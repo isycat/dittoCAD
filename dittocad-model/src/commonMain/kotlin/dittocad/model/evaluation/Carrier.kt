@@ -14,6 +14,7 @@ import dittocad.model.document.Anchor
 import dittocad.model.document.BodyId
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FeatureId
+import dittocad.model.document.SketchPointId
 import kotlin.math.abs
 
 /*
@@ -39,8 +40,27 @@ internal val Carrier.way: Vec3? get() = when (this) {
     is Carrier.Flat -> normal
 }
 
-/** The way [this] place faces among [bodies] and construction geometry [datums]; null for a point, or while it is not there. */
-fun Anchor.facingWay(bodies: Map<BodyId, Body>, datums: Map<FeatureId, DatumGeometry>): Vec3? = carrier(bodies, datums)?.way
+/** Where each sketch's points are as it is solved and placed: the point [point] of sketch [sketch], null where it is not there. */
+fun interface SketchPoints {
+    fun at(sketch: FeatureId, point: SketchPointId): Vec3?
+
+    companion object {
+        /** No sketch is read: a place a sketch names is not there. */
+        val NONE = SketchPoints { _, _ -> null }
+
+        /** The points of [sketches], each solved in its plane. */
+        fun of(sketches: Map<FeatureId, SolvedSketch>) = SketchPoints { sketch, point ->
+            sketches[sketch]?.let { solved -> solved.geometry.points[point]?.let { solved.frame.toWorld(Vec3(it.x, it.y, 0.0)) } }
+        }
+    }
+}
+
+/**
+ * The way [this] place faces among [bodies], construction geometry [datums] and sketches' [points]; null for a point, or
+ * while it is not there.
+ */
+fun Anchor.facingWay(bodies: Map<BodyId, Body>, datums: Map<FeatureId, DatumGeometry>, points: SketchPoints = SketchPoints.NONE): Vec3? =
+    carrier(bodies, datums, points)?.way
 
 /**
  * What [this] place is among [bodies] and construction geometry [datums]: a construction plane, line or point as it
@@ -48,24 +68,45 @@ fun Anchor.facingWay(bodies: Map<BodyId, Body>, datums: Map<FeatureId, DatumGeom
  * place between two others along the way from the first to the second; where lines and planes meet; the way square to two.
  * Null while what it is named by is not there, or does not meet.
  */
-internal fun Anchor.carrier(bodies: Map<BodyId, Body>, datums: Map<FeatureId, DatumGeometry>): Carrier? = when (this) {
+internal fun Anchor.carrier(
+    bodies: Map<BodyId, Body>,
+    datums: Map<FeatureId, DatumGeometry>,
+    points: SketchPoints = SketchPoints.NONE,
+): Carrier? = when (this) {
     is Anchor.Construction -> when (val geometry = datums[feature]) {
         is DatumGeometry.Plane -> Carrier.Flat(geometry.frame.origin, geometry.frame.z)
         is DatumGeometry.Line -> Carrier.Through(geometry.origin, geometry.direction)
         is DatumGeometry.Point -> Carrier.Point(geometry.at)
         null -> null
     }
-    is Anchor.Between -> ends.mapNotNull { it.point(bodies, datums) }.takeIf { it.size == ends.size && it.size >= 2 }?.let { (a, b) ->
+    is Anchor.Sketched -> points.at(sketch, point)?.let(Carrier::Point)
+    is Anchor.Between -> ends.mapNotNull {
+        it.point(bodies, datums, points)
+    }.takeIf { it.size == ends.size && it.size >= 2 }?.let { (a, b) ->
         Carrier.Through(a + (b - a) * share, (b - a).normalized())
     }
     is Anchor.Centroid -> centroidOf(this, bodies)?.let(Carrier::Point)
-    is Anchor.Meeting -> meetingOf(places.map { it.carrier(bodies, datums) ?: return null })
-    is Anchor.Square -> places.take(SQUARE_TO).map { it.carrier(bodies, datums) ?: return null }.takeIf { it.size == SQUARE_TO }
-        ?.let { (first, second) ->
-            val across = (first.way ?: return null) cross (second.way ?: return null)
-            if (across.length <= PARALLEL) null else Carrier.Through(first.at, across.normalized())
-        }
+    is Anchor.Meeting -> meetingOf(places.map { it.carrier(bodies, datums, points) ?: return null })
+    is Anchor.Square -> places.take(SQUARE_TO).map { it.carrier(bodies, datums, points) ?: return null }.takeIf { it.size == SQUARE_TO }
+        ?.let { (first, second) -> squareTo(first, second) }
+    is Anchor.Turned -> about.carrier(bodies, datums, points)?.let { line ->
+        from.carrier(bodies, datums, points)?.let { squareAbout(it, line) }
+    }
     else -> faceCarrier(this, bodies)
+}
+
+/** The way square to the ways of [first] and [second], through the first; null where either has none or they are parallel. */
+private fun squareTo(first: Carrier, second: Carrier): Carrier? {
+    val across = (first.way ?: return null) cross (second.way ?: return null)
+    return if (across.length <= PARALLEL) null else Carrier.Through(first.at, across.normalized())
+}
+
+/** The way of [from] taken square to the way of [line], through the line; null where either has none or they are parallel. */
+private fun squareAbout(from: Carrier, line: Carrier): Carrier? {
+    val axis = line.way?.normalized() ?: return null
+    val way = from.way ?: return null
+    val square = way - axis * (way dot axis)
+    return if (square.length <= PARALLEL) null else Carrier.Through(line.at, square.normalized())
 }
 
 /** A place on the faces of volumes as a link reads it: [Anchor.point] alone, with the way its face or edge runs where it has one. */

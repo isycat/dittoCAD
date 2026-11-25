@@ -41,8 +41,9 @@ internal class FaceSide(
  * branch is followed from the stops it passes, and no cell of the region is searched.
  *
  * Where the surfaces cross at a stop, its branch is followed both ways ([Marcher]). Where they touch there, the
- * branches leaving the touching point are ([touchingBranches]). A loop inside both faces passing no stop is ruled out
- * piece by piece over the parameters of one face, the one whose surface's distance is dearer to reach: a closed loop
+ * branches leaving the touching point are ([touchingBranches]); where none leaves it, two tubes touching from outside
+ * are shown by their spines to share that point alone ([touchingOnlyAt]). A loop inside both faces passing no stop is
+ * ruled out piece by piece over the parameters of one face, the one whose surface's distance is dearer to reach: a closed loop
  * lying in a patch of one surface, the patch in one piece with no hole, has a point where the gradient of the other
  * surface's distance along the patch vanishes, where the other surface's normal is parallel to the patch's. A patch
  * that holds no point of its face, that lies all within a touching point's caps, that keeps too far from the other
@@ -95,8 +96,12 @@ private class Following(
     fun curves(): SurfaceIntersection.Curves? {
         val sines = stops.associateWith(meeting::crossingSine)
         touches = touchesAt(sines)
-        // A touching point no curve leaves, where the surfaces only touch, holds no loop round it either: none is ruled out about it yet.
-        if (touches.any { it.directions.isEmpty() }) return null
+        // A touching point no curve leaves, where the surfaces only touch, holds no loop round it either: none is ruled out
+        // about it by patches. Two tubes touching only there, from outside, are shown to share nothing else by their spines.
+        if (touches.any { it.directions.isEmpty() }) {
+            val alone = touches.all { it.directions.isEmpty() } && touchingOnlyAt(first, second, touches.map(Touch::point), fine)
+            return if (alone) SurfaceIntersection.Curves(emptyList(), touches.map(Touch::point)) else null
+        }
         along = if (touches.isEmpty()) emptyList() else touchingBranches(meeting, touches, region)
         // Where loops are found on equators, no patch is halved, however slowly the surfaces part.
         val settled = (equators != null || !osculating()) &&

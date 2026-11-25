@@ -66,6 +66,7 @@ fun PartView.holds(picked: Selection): Set<BodyId> = when (picked) {
     is Selection.Bodies -> picked.ids.toSet()
     is Selection.Feature -> actedOnBy(picked.id)
     is Selection.Regions -> actedOnBy(picked.sketch)
+    is Selection.SketchedPoints -> actedOnBy(picked.sketch)
     is Selection.Element -> session.part.within(picked.id).let { inside ->
         session.part.features.filter { it.element in inside }.flatMapTo(HashSet()) { actedOnBy(it.id) }
     }

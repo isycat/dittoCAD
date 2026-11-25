@@ -1142,6 +1142,11 @@ and Sweep, each made of every profile in one step to undo. The tool asks for wha
 with them is the axis they revolve about and edges picked the path they sweep along; with none, each revolves about its
 own axis, and a sweep waits for the path clicked next, which every profile then takes. Held by ProfilesTogetherTest.
 
+**A selected sketch's points are picked as vertices are** (CON-03). While a sketch is selected and not open, its points
+are drawn as small dots over the model; a click within a vertex's reach of one picks that point in place of the region
+it is in, Ctrl or Shift adding or taking out another, the last taken out leaving the sketch selected. Construction ways
+take them as they take any point, and what they make is tied to the sketch's points. Held by SketchPointPicksTest.
+
 **Every action takes the whole selection** (owner, 2026-11-19). An action that acts on one thing picked acts on several
 picked together, however they were picked: rows of the elements panel, volumes or faces on the model, parts of the
 document; done to each, it is one step to undo (`Session.oneStep`). Actions read the selection one thing at a time

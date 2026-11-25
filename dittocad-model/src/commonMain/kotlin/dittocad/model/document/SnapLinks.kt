@@ -123,23 +123,46 @@ sealed interface Anchor {
         override val faces: List<FaceLink> get() = places.flatMap { it.faces }.distinct()
     }
 
+    /** The point [point] of sketch [sketch] as it is solved, where the sketch lies. */
+    @Serializable
+    @SerialName("sketched")
+    data class Sketched(override val part: PartId, val sketch: FeatureId, val point: SketchPointId) : Anchor {
+        override val faces: List<FaceLink> get() = emptyList()
+    }
+
     /** Facing, the way square to the ways of the first two of [places]; the point of the first. */
     @Serializable
     @SerialName("square")
     data class Square(override val part: PartId, val places: List<Anchor>) : Anchor {
         override val faces: List<FaceLink> get() = places.flatMap { it.faces }.distinct()
     }
+
+    /**
+     * Facing, the way of [from] taken square to the way of [about], then turned about that way by the angle its link's
+     * offset gives (a plane at an angle about a line); the point of [about].
+     */
+    @Serializable
+    @SerialName("turned")
+    data class Turned(override val part: PartId, val from: Anchor, val about: Anchor) : Anchor {
+        override val faces: List<FaceLink> get() = (from.faces + about.faces).distinct()
+    }
 }
 
 private const val HALF = 0.5
 
 /** The construction features [this] place is named by, itself or the places it is made from. */
-val Anchor.constructionRead: Set<FeatureId> get() = when (this) {
-    is Anchor.Construction -> setOf(feature)
-    is Anchor.Between -> ends.flatMapTo(HashSet()) { it.constructionRead }
-    is Anchor.Meeting -> places.flatMapTo(HashSet()) { it.constructionRead }
-    is Anchor.Square -> places.flatMapTo(HashSet()) { it.constructionRead }
-    else -> emptySet()
+val Anchor.constructionRead: Set<FeatureId> get() = named.filterIsInstance<Anchor.Construction>().mapTo(HashSet()) { it.feature }
+
+/** The sketches [this] place is named by, itself or the places it is made from. */
+val Anchor.sketchesRead: Set<FeatureId> get() = named.filterIsInstance<Anchor.Sketched>().mapTo(HashSet()) { it.sketch }
+
+/** The places [this] is made from, itself where it is made from none. */
+private val Anchor.named: List<Anchor> get() = when (this) {
+    is Anchor.Between -> ends.flatMap { it.named }
+    is Anchor.Meeting -> places.flatMap { it.named }
+    is Anchor.Square -> places.flatMap { it.named }
+    is Anchor.Turned -> from.named + about.named
+    else -> listOf(this)
 }
 
 /** This place found by [to] wherever it was found by [from]: the faces a corner or an edge lies on, or the face it is on. */
@@ -148,11 +171,12 @@ fun Anchor.relinked(from: FaceLink, to: FaceLink): Anchor = when (this) {
     is Anchor.OnEdge -> copy(faces = faces.map { it.relinked(from, to) })
     is Anchor.Centre -> copy(faces = faces.map { it.relinked(from, to) })
     is Anchor.OnFace -> copy(face = face.relinked(from, to))
-    is Anchor.OnPlane, is Anchor.Construction -> this
+    is Anchor.OnPlane, is Anchor.Construction, is Anchor.Sketched -> this
     is Anchor.Between -> copy(ends = ends.map { it.relinked(from, to) })
     is Anchor.Centroid -> copy(of = of.map { it.relinked(from, to) })
     is Anchor.Meeting -> copy(places = places.map { it.relinked(from, to) })
     is Anchor.Square -> copy(places = places.map { it.relinked(from, to) })
+    is Anchor.Turned -> copy(from = this.from.relinked(from, to), about = about.relinked(from, to))
 }
 
 /** The document with [link] made: one already made for any of the same numbers, an arrow of its handle, is replaced. */

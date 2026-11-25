@@ -1,6 +1,7 @@
 package dittocad.model.evaluation
 
 import dittocad.code.units.Dimension
+import dittocad.code.units.Quantity
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Anchor
@@ -20,10 +21,10 @@ import kotlin.math.atan2
 
 /** This feature with its rotation as [link] holds it, where it holds it facing or aiming; null where it is not one the model solves. */
 internal fun Feature.rotationSolved(link: SnapLink, reached: RunSoFar, writes: Notation): Feature? {
-    if (link.handle.of != HandleOwner.Feature(id) || link.offset.isNotBlank()) return null
+    if (link.handle.of != HandleOwner.Feature(id) || (link.offset.isNotBlank() && link.to !is Anchor.Turned)) return null
     val turned = when (link.handle.names) {
-        listOf(HandleNames.FACING) -> link.to.direction(reached)?.let { facing(it, reached) }
-        listOf(HandleNames.AIMING) -> link.to.point(reached.bodies, reached.datums)?.let { aiming(it, reached) }
+        listOf(HandleNames.FACING) -> link.facingWay(reached)?.let { facing(it, reached) }
+        listOf(HandleNames.AIMING) -> link.to.point(reached.bodies, reached.datums, reached.sketched)?.let { aiming(it, reached) }
         else -> null
     } ?: return null
     return rotatedBy(turned, reached, writes)
@@ -33,8 +34,20 @@ internal fun Feature.rotationSolved(link: SnapLink, reached: RunSoFar, writes: N
 internal val SnapLink.holdsRotation: Boolean get() = handle.names == listOf(HandleNames.FACING) ||
     handle.names == listOf(HandleNames.AIMING)
 
+/**
+ * The way [this] link holds a thing facing: its place's way, turned about the line of an [Anchor.Turned] by the angle its
+ * offset gives, none given turning it none; null where the place is not there or the offset is not an angle.
+ */
+private fun SnapLink.facingWay(reached: RunSoFar): Vec3? {
+    val way = to.direction(reached) ?: return null
+    val turned = to as? Anchor.Turned ?: return way
+    val angle = if (offset.isBlank()) 0.0 else angleOf(offset, reached.parameters) ?: return null
+    val axis = turned.about.direction(reached) ?: return null
+    return Transform.rotation(axis.normalized(), angle).direction(way)
+}
+
 /** The way the place [this] names faces, as the run has [reached] it ([carrier]): a plane's normal, a line's or an axis's way. */
-private fun Anchor.direction(reached: RunSoFar): Vec3? = carrier(reached.bodies, reached.datums)?.way
+private fun Anchor.direction(reached: RunSoFar): Vec3? = carrier(reached.bodies, reached.datums, reached.sketched)?.way
 
 /** Where this stands, in the model, its scope standing where [reached] places it. */
 private fun Feature.whole(reached: RunSoFar): Transform = reached.place after Locating.transformOf(this, reached.parameters)
@@ -75,9 +88,9 @@ private fun Feature.rotatedBy(turn: Transform, reached: RunSoFar, writes: Notati
     return if (turned == rotation) this else copy(rotation = turned)
 }
 
-/** What [written] comes to as an angle, in radians, where it is a number alone. */
-private fun angleOf(written: String): Double? =
-    evaluateExpression(written.trim(), emptyMap()).valueOrNull()?.takeIf { it.dimension == Dimension.ANGLE }?.value
+/** What [written] comes to as an angle, in radians, with [parameters] read; a number alone without them. */
+private fun angleOf(written: String, parameters: Map<String, Quantity> = emptyMap()): Double? =
+    evaluateExpression(written.trim(), parameters).valueOrNull()?.takeIf { it.dimension == Dimension.ANGLE }?.value
 
 // How far apart, as the sine of the angle between them, two ways may lean and still be one: the window's measure; and two angles, in radians, that are one.
 private const val PARALLEL = 1e-9

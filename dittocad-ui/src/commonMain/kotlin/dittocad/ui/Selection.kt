@@ -36,6 +36,7 @@ import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.RevolveFeature
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchFeature
+import dittocad.model.document.SketchPointId
 import dittocad.model.document.SweepFeature
 import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.baseOf
@@ -98,6 +99,12 @@ sealed interface Selection {
      * 633); never none, and the sketch stays drawn while they are picked.
      */
     data class Regions(val sketch: FeatureId, val regions: List<String>) : Selection
+
+    /**
+     * Points of sketch [sketch] picked on the model, out of the sketch, as construction ways take points; never none,
+     * and the sketch stays drawn while they are picked.
+     */
+    data class SketchedPoints(val sketch: FeatureId, val points: List<SketchPointId>) : Selection
 }
 
 /**
@@ -113,7 +120,7 @@ private fun highlightedFacesOf(session: Session, selection: Selection): List<Fac
     // selection, nothing picked included, named every face of a large file's 642 parts as each new result was drawn.
     val shown = session.view.shown
     return when (selection) {
-        Selection.Empty, is Selection.Edges, is Selection.Vertices, is Selection.Regions -> emptyList()
+        Selection.Empty, is Selection.Edges, is Selection.Vertices, is Selection.Regions, is Selection.SketchedPoints -> emptyList()
         is Selection.Faces -> selection.faces
         is Selection.Mixed -> selection.faces
         // Whole bodies' faces taken body by body, never found among every face drawn (the RC buggy's alváz picked whole
@@ -213,6 +220,7 @@ fun featureOf(selection: Selection): FeatureId? = when (selection) {
     is Selection.Bodies -> selection.ids.map { it.creator }.distinct().singleOrNull()
     is Selection.Feature -> selection.id
     is Selection.Regions -> selection.sketch
+    is Selection.SketchedPoints -> selection.sketch
 }
 
 /** [selection] in words, for the status line: "Top face of plate", "3 faces", "Volume block", "Element through hole". */
@@ -236,6 +244,7 @@ fun describe(session: Session, selection: Selection): String? = when (selection)
     is Selection.Assembly -> session.document.assemblies.firstOrNull { it.id == selection.id }?.let { "Assembly ${it.name}" }
     is Selection.Rows -> rowsInWords(selection)
     is Selection.Regions -> regionsInWords(session, selection)
+    is Selection.SketchedPoints -> sketchedPointsInWords(session, selection)
 }
 
 /** Regions picked in words: "Region of sketch 1", "2 regions of sketch 1". */

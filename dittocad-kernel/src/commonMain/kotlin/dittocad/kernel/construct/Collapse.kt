@@ -25,9 +25,10 @@ import kotlin.math.abs
  * that stays, along a rail, that face goes on past the rail; every other edge of it shrinks to a point. So a fillet,
  * with a rail either side, closes to one edge between the two faces it rounded, as sharp as before it was rounded; a
  * corner's ball, a hole or a pin, with no rail, closes to a point, and a loop or a face left with no edge goes with it.
- * A flat face closes the same way, its rails given by [railOf]: the edges whose ends have not passed each other.
+ * A flat face closes the same way, its rails given by [railOf]: the edges whose ends have not passed each other. Where
+ * [railOf] says null of a face's edge, it is a rail where the face runs smoothly into one that stays.
  */
-internal class Collapse(given: Body, shutting: Set<Face>, private val railOf: ((Face, Edge) -> Boolean)? = null) {
+internal class Collapse(given: Body, shutting: Set<Face>, private val railOf: ((Face, Edge) -> Boolean?)? = null) {
     // Pieces of one closing face a file parted along a line of it close as the one face they are.
     private val joined: Pair<Body, Set<Face>> = joinedPieces(given, shutting)
 

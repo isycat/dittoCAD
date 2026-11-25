@@ -7,9 +7,12 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.concurrent.Volatile
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.acos
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -492,10 +495,24 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
             val (shrinkMost, stretchMost) = leaningMost(from, to, bending)
             val shrink = minOf(ends.maxOf { it.endInclusive }.coerceAtLeast(0.0) * margin, shrinkMost)
             val stretch = minOf(ends.maxOf { -it.start }.coerceAtLeast(0.0) * margin, stretchMost)
-            val curvature = ((1 + stretch) * spine.curvatureOver(from, to) + bending * (1 + THIRD_ORDER * maxOf(stretch, shrink))) /
-                ((1 - shrink) * (1 - shrink))
-            Triple(from, to, if (shrink < 1.0) curvature * p.distanceTo(q) * ARC_PER_CHORD else Double.POSITIVE_INFINITY)
+            val curvature = curvatureOver(from, to, bending, shrink, stretch)
+            Triple(from, to, if (curvature.isFinite()) curvature * p.distanceTo(q) * ARC_PER_CHORD else Double.POSITIVE_INFINITY)
         }
+    }
+
+    /**
+     * A bound on the contact's curvature over the piece from [from] to [to], from the most the map onto the surface
+     * shrinks and stretches the spine's motion there: as the map's general bound gives it, or less where the ball keeps
+     * one distance off a surface whose map is known exactly ([evenCurvature]).
+     */
+    private fun curvatureOver(from: Double, to: Double, bending: Double, shrink: Double, stretch: Double): Double {
+        val spineBend = spine.curvatureOver(from, to)
+        val mapped = if (shrink < 1.0) {
+            ((1 + stretch) * spineBend + bending * (1 + THIRD_ORDER * maxOf(stretch, shrink))) / ((1 - shrink) * (1 - shrink))
+        } else {
+            Double.POSITIVE_INFINITY
+        }
+        return if (keepsDistance(from, to)) minOf(mapped, evenCurvature(from, to, spineBend)) else mapped
     }
 
     /**
@@ -537,9 +554,91 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
      */
     private fun evenlyAt(from: Double, to: Double): Boolean {
         if (surface !is Plane && surface !is Cylinder && surface !is Sphere) return false
+        return keepsDistance(from, to)
+    }
+
+    /** Whether the ball's centre keeps one distance off the surface over the piece from [from] to [to], taken from its ends and middle as [evenlyAt] takes it. */
+    private fun keepsDistance(from: Double, to: Double): Boolean {
         val (start, middle, end) = listOf(from, (from + to) / 2, to).map(::offset)
         val near = EVEN_OFFSET * (1.0 + abs(start))
         return abs(middle - start) <= near && abs(end - start) <= near
+    }
+
+    /**
+     * A bound on the contact's curvature over the piece from [from] to [to] where the ball's centre keeps one distance
+     * off a plane, a cylinder or a sphere all along it ([evenlyAt]), from [spineBend], a bound on the spine's there. The
+     * contact is then the spine carried by a fixed map. Off a plane it is the spine moved along the normal: it bends as
+     * much. Off a sphere it is the spine scaled about the centre, from the distance ρ of the centre to the radius R: it
+     * bends ρ/R as much. Off a cylinder, unrolled with the spine's own cylinder, it is the spine with its motion round
+     * the axis scaled by λ = R/ρ and along it kept. Its curvature has a part across the cylinder, the cylinder's normal
+     * curvature along it, at most cos²φ/R for the angle φ the contact runs at from round the axis, and a part along it,
+     * the unrolled curve's: a motion whose share along the axis is s, scaled to a speed μ = √(λ² + (1 − λ²)s²) of its
+     * own, bends at most λ/μ³ as much as the spine. The spine's tangent keeps within its turn over the piece, at most
+     * its curvature times its arc, of its tangent at either end, which bounds the least share along the axis.
+     */
+    private fun evenCurvature(from: Double, to: Double, spineBend: Double): Double = when (val surface = surface) {
+        is Plane -> spineBend
+        is Sphere -> {
+            val apart = listOf(from, (from + to) / 2, to).maxOf { spine.point(it).distanceTo(surface.frame.origin) }
+            spineBend * apart / surface.radius
+        }
+        is Cylinder -> {
+            val axis = surface.frame.z
+            val apart = listOf(from, (from + to) / 2, to).map { t ->
+                (spine.point(t) - surface.frame.origin).let { (it - axis * (it dot axis)).length }
+            }
+            val (scaleLeast, scaleMost) = surface.radius / apart.max() to surface.radius / apart.min()
+            val turn = spineBend * spine.point(from).distanceTo(spine.point(to)) * ARC_PER_CHORD
+            val nearest = if (turn <= SPINE_TURN) {
+                listOf(from, to).minOf { acos(abs(spine.derivative(it).normalized() dot axis).coerceAtMost(1.0)) } + turn
+            } else {
+                PI / 2
+            }
+            val along = if (nearest < PI / 2) cos(nearest) else 0.0
+            if (scaleLeast < 1.0 && scaleMost > 1.0) return Double.POSITIVE_INFINITY
+            if (scaleMost <= 1.0) {
+                val speed = sqrt(scaleLeast * scaleLeast + (1 - scaleLeast * scaleLeast) * along * along)
+                val unrolled = scaleMost * spineBend / (speed * speed * speed)
+                val across = scaleMost * scaleMost * (1 - along * along) / (speed * speed * surface.radius)
+                sqrt(unrolled * unrolled + across * across)
+            } else {
+                // Inside a bore the motion round it is stretched: no slower than the spine's, and the normal curvature at most the bore's.
+                sqrt(scaleMost * spineBend * scaleMost * spineBend + 1 / (surface.radius * surface.radius))
+            }
+        }
+        is Torus -> torusCurvature(surface, from, to, spineBend)
+        else -> Double.POSITIVE_INFINITY
+    }
+
+    /**
+     * Off a torus the contact's point is the nearest point q of the torus's middle circle, of radius R, moved toward the
+     * spine's point s by the share λ = r/ρ of the way, from the tube's radius r and the centre's distance ρ from the
+     * circle: c = q + λ(s − q). Along the spine at unit speed, bending by κ at most, with d its distance from the axis
+     * and φ its angle round it: q turns as φ does, φ' at most 1/d and φ'' at most κ/d + 1/d², so q'' is at most
+     * R√((κ/d + 1/d²)² + 1/d⁴) and c'' at most λκ + |1 − λ| that. The contact moves across the circle's plane through
+     * the axis at λ times the spine's speed and round the axis at λ + (1 − λ)R/d times it, no slower than the less of
+     * the two; its curvature is at most c'' over that squared. The spine keeps within half its arc of its ends' distances
+     * from the axis; that arc is its chord lengthened by [ARC_PER_CHORD] where it turns by no more than [SPINE_TURN].
+     */
+    private fun torusCurvature(torus: Torus, from: Double, to: Double, spineBend: Double): Double {
+        val chord = spine.point(from).distanceTo(spine.point(to))
+        if (spineBend * chord * ARC_PER_CHORD > SPINE_TURN) return Double.POSITIVE_INFINITY
+        val axis = torus.frame.z
+        val samples = listOf(from, (from + to) / 2, to).map { t -> spine.point(t) - torus.frame.origin }
+        val fromAxis = samples.map { (it - axis * (it dot axis)).length }
+        val nearest = minOf(fromAxis.first(), fromAxis.last()) - chord * ARC_PER_CHORD / 2
+        if (nearest <= 0.0) return Double.POSITIVE_INFINITY
+        val shares = samples.zip(fromAxis).map { (p, d) -> torus.minor / hypot(d - torus.major, p dot axis) }
+        val (shareLeast, shareMost) = shares.min() to shares.max()
+        val circle = torus.major * hypot(spineBend / nearest + 1 / (nearest * nearest), 1 / (nearest * nearest))
+        val bent = shareMost * spineBend + maxOf(abs(1 - shareLeast), abs(1 - shareMost)) * circle
+        // Round the axis λ + (1 − λ)R/d: above λ where the share is less than one, falling to nothing near the axis where it is more.
+        val speed = when {
+            shareMost < 1.0 -> shareLeast
+            shareLeast >= 1.0 -> shareLeast - (shareMost - 1) * torus.major / nearest
+            else -> 0.0
+        }
+        return if (speed > 0.0) bent / (speed * speed) else Double.POSITIVE_INFINITY
     }
 
     /**
@@ -563,6 +662,9 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
         /** Distances of a ball's centre from the surface that agree this nearly, against their size, are one. */
         const val EVEN_OFFSET = 1e-9
         const val THIRD_ORDER = 3.0
+
+        /** A spine piece turning by no more than this is no longer than its chord lengthens by [ARC_PER_CHORD]. */
+        const val SPINE_TURN = 1.0
     }
 }
 

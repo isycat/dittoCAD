@@ -22,6 +22,7 @@ val Selection.items: List<Selection> get() = rows.flatMap { row ->
 fun Selection.showsRow(row: Selection): Boolean = when (this) {
     is Selection.Rows -> row in rows
     is Selection.Regions -> row is Selection.Feature && row.id == sketch
+    is Selection.SketchedPoints -> row is Selection.Feature && row.id == sketch
     else -> row == this
 }
 

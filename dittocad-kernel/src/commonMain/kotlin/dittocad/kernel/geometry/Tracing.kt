@@ -270,6 +270,10 @@ object TracingWork {
     var spacingSpans: Long = 0L
         internal set
 
+    /** How many boxes of two tubes' spines' parameters were bounded to show they share only where they touch ([touchingOnlyAt]). */
+    var touchBoxes: Long = 0L
+        internal set
+
     /** How many patches of faces' parameters were halved in to rule out loops of where two faces meet ([followedBranches]). */
     var patches: Long = 0L
         internal set

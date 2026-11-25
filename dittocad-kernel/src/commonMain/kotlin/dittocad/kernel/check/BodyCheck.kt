@@ -112,9 +112,42 @@ object BodyCheck {
         loosened: Map<Vertex, Double> = emptyMap(),
         carried: Map<Edge, Double> = emptyMap(),
     ): List<Finding> {
-        val check = { body: Body -> findings(body, Tasks.ONE_BY_ONE, crossings = !onItsWay) { tolerance } }
         val found = findings(result, Tasks.ONE_BY_ONE, crossings = !onItsWay, before = operands) { tolerance }
+        return unexcused(found, result, operands, tolerance, onItsWay, loosened, carried)
+    }
+
+    /**
+     * Whether [result] has nothing wrong that its [operands] did not ([newFindings] finds nothing). What each face made
+     * anew is on its own is asked first ([faceFindings]): one wrong there, as a face a delete closed the wrong way round
+     * that bounds no area, settles it without the crossings of edges, the facing of shells and the rest of a whole
+     * check. A failing try at closing a gap had cost a whole check of what it made. Where nothing is found so, the
+     * whole check is made, as [newFindings] makes it.
+     */
+    internal fun soundSince(result: Body, operands: List<Body>, tolerance: Tolerance): Boolean =
+        unexcused(faceFindings(result, operands, tolerance), result, operands, tolerance).isEmpty() &&
+            newFindings(result, operands, tolerance).isEmpty()
+
+    /** What the faces of [result] not kept from [operands] are found on their own ([checked] finds them so too). */
+    private fun faceFindings(result: Body, operands: List<Body>, tolerance: Tolerance): List<Finding> = if (result.isEmpty) {
+        emptyList()
+    } else {
+        handedOut(result, Tasks.ONE_BY_ONE, Kept.of(result, operands)).flatMap { alone ->
+            offEdges(alone.face, alone.strays, tolerance) + listOfNotNull(alone.crossing, noArea(alone.face, alone.area, tolerance))
+        }
+    }
+
+    /** Those of [found] in [result] that its [operands] did not already have ([newFindings]). */
+    private fun unexcused(
+        found: List<Finding>,
+        result: Body,
+        operands: List<Body>,
+        tolerance: Tolerance,
+        onItsWay: Boolean = false,
+        loosened: Map<Vertex, Double> = emptyMap(),
+        carried: Map<Edge, Double> = emptyMap(),
+    ): List<Finding> {
         if (found.isEmpty()) return found
+        val check = { body: Body -> findings(body, Tasks.ONE_BY_ONE, crossings = !onItsWay) { tolerance } }
         val near = tolerance.linear * INHERITED_REACH
         val before = Inherited(operands.flatMap(check), near)
         val loose = operands.flatMap { it.looseness.entries }

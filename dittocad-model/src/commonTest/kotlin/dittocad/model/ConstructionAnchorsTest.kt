@@ -12,6 +12,8 @@ import dittocad.model.document.HandleNames
 import dittocad.model.document.HandleOwner
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPlane
 import dittocad.model.document.SnapLink
 import dittocad.model.document.SnappedHandle
@@ -19,6 +21,7 @@ import dittocad.model.document.linkingSnap
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
+import dittocad.model.evaluation.SketchPoints
 import dittocad.model.evaluation.edgePointAt
 import dittocad.model.evaluation.notHolding
 import kotlin.math.abs
@@ -132,6 +135,34 @@ class ConstructionAnchorsTest {
         assertNull(link.notHolding(made.bodies, made.datums), "holds while the point is there")
         val gone = Evaluator().evaluate(part.copy(features = part.features.filterNot { it.id == target }))
         assertNotNull(link.notHolding(gone.bodies, gone.datums), "says so once it is gone")
+    }
+
+    @Test
+    fun aPointTiedToASketchPointFollowsTheSketchAsItsPlaneRises() {
+        val (drawn, corner) = SketchDefinition(origin = listOf("0 mm", "0 mm", "h")).addingPoint(7.0, 4.0)
+        val (sketched, sketch) = Part().withParameter("h", "10 mm").adding("outline", SketchFeature(drawn))
+        val (part, tied) = sketched.held("tied", Datum.Point())
+        val document = Document.of(part).tying(part, tied, HandleNames.LOCATION, Anchor.Sketched(part.id, sketch, corner))
+            .updatingPart(part.id) { it.withParameter("h", "25 mm") }
+        val evaluation = Evaluator().evaluate(document, part.id)
+        assertEquals(emptyList(), evaluation.problems)
+        assertNear(Vec3(7.0, 4.0, 25.0), evaluation.point(tied), "on the sketch's point, raised with its plane")
+        assertEquals(1, evaluation.links.held.size, "held by the model")
+    }
+
+    @Test
+    fun aPointTiedToASketchPointThatIsGoneSaysSo() {
+        val (drawn, corner) = SketchDefinition().addingPoint(7.0, 4.0)
+        val (sketched, sketch) = Part().adding("outline", SketchFeature(drawn))
+        val (part, tied) = sketched.held("tied", Datum.Point())
+        val link =
+            SnapLink(SnappedHandle(part.id, HandleOwner.Feature(tied), HandleNames.LOCATION), Anchor.Sketched(part.id, sketch, corner))
+        val gone = Document.of(part.updating(sketch) { it.copy(definition = SketchFeature(SketchDefinition())) }).linkingSnap(link)
+        val evaluation = Evaluator().evaluate(gone, part.id)
+        assertNotNull(
+            link.notHolding(evaluation.bodies, evaluation.datums, SketchPoints.of(evaluation.sketches)),
+            "the point it was tied to is not drawn",
+        )
     }
 
     private companion object {

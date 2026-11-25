@@ -267,14 +267,14 @@ internal class LinkSolver(
             feature.meeting(links, reachedAmong(around, feature.element), solving.writes)
                 .takeIf { it.links.isNotEmpty() && it.feature == feature && it.parameters.isEmpty() }?.let { met[feature.id] = it }
         }
-        links.map { "${it.reached(around, parameters, datums)?.first}" }
+        links.map { "${it.reached(around, parameters, datums, reachedAmong(around).sketched)?.first}" }
     } + elements.flatMap { element ->
         val links = solving.elements[element.id].orEmpty()
         if (links.isNotEmpty()) {
             placeMeeting(element, links, reachedAmong(around, element.parent), solving.writes)
                 .takeIf { (now, used) -> used.isNotEmpty() && now == element }?.let { placedMet[element.id] = it }
         }
-        links.map { "${it.reached(around, parameters, datums)?.first}" }
+        links.map { "${it.reached(around, parameters, datums, reachedAmong(around).sketched)?.first}" }
     }
 
     /**
@@ -403,7 +403,17 @@ internal class RunSoFar(
     val settable: Settable = Settable.NONE,
     /** Construction geometry placed so far: the planes a feature may be reflected in. */
     val datums: Map<FeatureId, DatumGeometry> = emptyMap(),
-)
+) {
+    /** The points of the sketches placed among [bodies], each sketch solved there once as it is first asked. */
+    val sketched: SketchPoints by lazy {
+        val solved = HashMap<FeatureId, Pair<Frame, SketchGeometry>?>()
+        SketchPoints { sketch, point ->
+            solved.getOrPut(sketch) { sketchOn.of(sketch, bodies) }?.let { (frame, geometry) ->
+                geometry.points[point]?.let { frame.toWorld(Vec3(it.x, it.y, 0.0)) }
+            }
+        }
+    }
+}
 
 /**
  * This feature with the numbers [links] hold brought to where their places are among what the run has [reached], each
@@ -435,7 +445,7 @@ internal fun Feature.meeting(links: List<SnapLink>, reached: RunSoFar, writes: N
 private fun Feature.sizeSolved(link: SnapLink, reached: RunSoFar, writes: Notation): Feature? {
     val extrude = (definition as? ExtrudeFeature)?.takeIf { link.holdsOneOf(this) } ?: return null
     val motion = ownMotion(reached) ?: return null
-    val (place, standingOff) = link.reached(reached.bodies, reached.parameters, reached.datums) ?: return null
+    val (place, standingOff) = link.reached(reached.bodies, reached.parameters, reached.datums, reached.sketched) ?: return null
     // What its sizes move is carried by its own place and growth: the place, and how far off it, taken back to where it is made.
     val point = motion.back.point(place)
     val off = standingOff / motion.growth
@@ -556,7 +566,7 @@ private fun Feature.faceMoveSolved(link: SnapLink, reached: RunSoFar, writes: No
         link.holdsDistanceOf(this) && it.others.isEmpty() && it.rotations.isEmpty() && it.locations.isEmpty()
     } ?: return null
     val distance = reached.heldValue(move.distance) ?: return null
-    val (point, off) = link.reached(reached.bodies, reached.parameters, reached.datums) ?: return null
+    val (point, off) = link.reached(reached.bodies, reached.parameters, reached.datums, reached.sketched) ?: return null
     val face = reached.bodies.filterKeys { move.body == null || it == move.body }.values
         .flatMap { it.faces.filter { face -> face.name.value == move.face.value } }.singleOrNull() ?: return null
     val plane = (face.surface as? Plane)?.frame ?: return null
@@ -583,10 +593,11 @@ internal fun SnapLink.reached(
     bodies: Map<BodyId, Body>,
     parameters: Map<String, Quantity>,
     datums: Map<FeatureId, DatumGeometry> = emptyMap(),
+    points: SketchPoints = SketchPoints.NONE,
 ): Pair<Vec3, Double>? {
     if (to.faces.any { it.body !in bodies }) return null
     val off = if (offset.isBlank()) 0.0 else evaluateExpression(offset, parameters).length()
-    return to.point(bodies, datums)?.let { point -> off?.let { point to it } }
+    return to.point(bodies, datums, points)?.let { point -> off?.let { point to it } }
 }
 
 /**

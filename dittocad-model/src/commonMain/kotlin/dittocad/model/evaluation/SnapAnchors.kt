@@ -22,6 +22,7 @@ import dittocad.model.document.PartId
 import dittocad.model.document.SketchPlane
 import dittocad.model.document.constructionRead
 import dittocad.model.document.locationHolderOf
+import dittocad.model.document.sketchesRead
 import kotlin.math.abs
 
 /**
@@ -29,7 +30,7 @@ import kotlin.math.abs
  * the split ([whole]), and the creators of their bodies.
  */
 fun Anchor.reads(): Set<FeatureId> =
-    whole().faces.flatMap { featuresIn(FaceReference(it.made)) + it.body.creator }.toSet() + constructionRead
+    whole().faces.flatMap { featuresIn(FaceReference(it.made)) + it.body.creator }.toSet() + constructionRead + sketchesRead
 
 /**
  * [this] place named by whole faces where their surfaces alone find it: a corner, a round's centre and a point on a face
@@ -42,10 +43,11 @@ fun Anchor.whole(): Anchor = when (this) {
     is Anchor.Corner -> faces.wholeOrNull()?.let { copy(faces = it) } ?: this
     is Anchor.Centre -> faces.wholeOrNull()?.let { copy(faces = it) } ?: this
     is Anchor.OnFace -> copy(face = face.whole())
-    is Anchor.OnEdge, is Anchor.OnPlane, is Anchor.Construction, is Anchor.Centroid -> this
+    is Anchor.OnEdge, is Anchor.OnPlane, is Anchor.Construction, is Anchor.Centroid, is Anchor.Sketched -> this
     is Anchor.Between -> copy(ends = ends.map { it.whole() })
     is Anchor.Meeting -> copy(places = places.map { it.whole() })
     is Anchor.Square -> copy(places = places.map { it.whole() })
+    is Anchor.Turned -> copy(from = from.whole(), about = about.whole())
 }
 
 /** The document with each place a link made by snapping, or construction geometry, reaches named as [whole] names it. */
@@ -104,7 +106,11 @@ fun Document.linkReads(part: PartId): Map<FeatureId, Set<FeatureId>> {
 /**
  * Where [this] anchor is among [bodies] and construction geometry [datums] now; null while what it names is not there.
  */
-fun Anchor.point(bodies: Map<BodyId, Body>, datums: Map<FeatureId, DatumGeometry> = emptyMap()): Vec3? = when (this) {
+fun Anchor.point(
+    bodies: Map<BodyId, Body>,
+    datums: Map<FeatureId, DatumGeometry> = emptyMap(),
+    points: SketchPoints = SketchPoints.NONE,
+): Vec3? = when (this) {
     is Anchor.Corner -> cornersOf(faces, bodies).minByOrNull { (it - near.vec()).length } ?: planesMeet(faces, bodies)
     is Anchor.OnEdge -> edgesOf(faces, bodies).minByOrNull {
         it.distanceTo(near.vec())
@@ -112,7 +118,10 @@ fun Anchor.point(bodies: Map<BodyId, Body>, datums: Map<FeatureId, DatumGeometry
     is Anchor.Centre -> edgesOf(faces, bodies).mapNotNull { (it.curve as? Circle)?.frame?.origin }.minByOrNull { (it - near.vec()).length }
     is Anchor.OnFace -> face.faces(bodies).firstOrNull()?.surface?.point(Vec2(at[0], at[1]))
     is Anchor.OnPlane -> at.vec()
-    is Anchor.Construction, is Anchor.Between, is Anchor.Centroid, is Anchor.Meeting, is Anchor.Square -> carrier(bodies, datums)?.at
+    is Anchor.Construction, is Anchor.Between, is Anchor.Centroid, is Anchor.Meeting, is Anchor.Square, is Anchor.Sketched,
+    is Anchor.Turned,
+    ->
+        carrier(bodies, datums, points)?.at
 }
 
 /**

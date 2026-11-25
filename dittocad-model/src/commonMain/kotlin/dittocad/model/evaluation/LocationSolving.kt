@@ -56,7 +56,7 @@ internal fun placeMeeting(element: Element, links: List<SnapLink>, reached: RunS
 private fun Located.locationMeeting(link: SnapLink, reached: RunSoFar, holder: Transform, writes: Notation): List<String>? {
     val axes = axesHeldBy(link) ?: return null
     val written = location.map(reached::heldValue).takeIf { null !in it }?.filterNotNull() ?: return null
-    val (place, off) = link.reached(reached.bodies, reached.parameters, reached.datums) ?: return null
+    val (place, off) = link.reached(reached.bodies, reached.parameters, reached.datums, reached.sketched) ?: return null
     val values = reached.parameters
     val whole = holder after Locating.transformOf(this, values)
     val from = link.handle.from
@@ -113,7 +113,7 @@ internal fun Feature.faceLocationSolved(link: SnapLink, reached: RunSoFar, write
  */
 internal fun SnapLink.faceTarget(reached: RunSoFar): Pair<List<Vec3>, Pair<Vec3, Double>>? {
     val axes = handle.names.map(HandleNames.LOCATION::indexOf).takeIf { it.isNotEmpty() && -1 !in it } ?: return null
-    val (place, off) = reached(reached.bodies, reached.parameters, reached.datums) ?: return null
+    val (place, off) = reached(reached.bodies, reached.parameters, reached.datums, reached.sketched) ?: return null
     val from = handle.from.takeIf { it.size == AXES }?.let { (x, y, z) -> Vec3(x, y, z) } ?: Vec3.ZERO
     return axes.map { UNIT[it] } to (place - from to off)
 }

@@ -588,7 +588,7 @@ internal class Arrangement(
      * either face, crossings of edges included, within the box both reach and on both surfaces as nearly as a curve
      * stops at them. Null where the curves are not followed from them ([Follow]): where a point a surface closes to lies
      * there, as a cone's apex, which a curve through it stops at with no vertex to say so, or where an edge of either face
-     * lies along the other's surface, as a blend's edge along the face it rests on, where the surfaces touch all along.
+     * lies along the other's surface where they touch, as a blend's edge along the face it rests on ([liesAlong]).
      */
     private fun stopsOf(face: Face, other: Face): List<Vec3>? {
         val shared = face.extent.intersection(other.extent)
@@ -600,12 +600,16 @@ internal class Arrangement(
         }.map { it.position }
     }
 
-    /** Whether an edge of [face] lies along [other]'s surface: its points between its ends all as near it as the edge strays. */
+    /**
+     * Whether an edge of [face] lies along [other]'s surface, its points between its ends all as near it as the edge
+     * strays, where the two surfaces touch or cross too shallowly to follow at one of those points. A curve where they
+     * cross at a clear angle along the edge, as a blend cutter's side along the face it starts on, is followed from the
+     * edge's ends like any other.
+     */
     private fun liesAlong(face: Face, other: Face): Boolean = face.edges.any { edge ->
-        edge.bounds.overlaps(other.extent, reachAlong(edge)) && (1 until ALONG_SAMPLES).all { k ->
-            val t = edge.start + (edge.end - edge.start) * k / ALONG_SAMPLES
-            abs(other.surface.signedDistance(edge.curve.point(t))) <= reachAlong(edge)
-        }
+        val samples = (1 until ALONG_SAMPLES).map { k -> edge.curve.point(edge.start + (edge.end - edge.start) * k / ALONG_SAMPLES) }
+        edge.bounds.overlaps(other.extent, reachAlong(edge)) && samples.all { abs(other.surface.signedDistance(it)) <= reachAlong(edge) } &&
+            samples.any { (face.surface.gradient(it).normalized() cross other.surface.gradient(it).normalized()).length < CROSSING_ALONG }
     }
 
     /** What the meeting of [face] and [other] is followed from ([Follow]), or null where either face is not seen whole over its surface's parameters. */
@@ -1081,6 +1085,9 @@ private const val REACH_SAMPLES = 8
 
 /** How many samples of an edge are asked whether it lies along a surface ([Arrangement]'s stops). */
 private const val ALONG_SAMPLES = 4
+
+/** The sine of the angle two surfaces must cross at all along an edge lying on both for their curve to be followed there. */
+private const val CROSSING_ALONG = 0.05
 
 /** How many samples of each edge give the parameters a face's boundary runs over. */
 private const val SIDE_SAMPLES = 16

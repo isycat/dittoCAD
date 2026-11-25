@@ -22,14 +22,17 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.HoverTooltip
 import dittocad.code.units.Dimension
+import dittocad.model.document.Anchor
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.HandleNames
 import dittocad.model.document.HandleOwner
 import dittocad.model.document.Link
 import dittocad.model.document.PartId
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.SnapLink
 import dittocad.model.document.snapLinksOf
+import dittocad.model.evaluation.SketchPoints
 import dittocad.model.evaluation.frozenOf
 import dittocad.model.evaluation.linksOf
 import dittocad.model.evaluation.notHolding
@@ -91,12 +94,12 @@ fun LinksSection(session: Session, feature: FeatureId) {
 @Composable
 fun SnapLinkRows(session: Session, links: List<SnapLink>) = links.forEach { link ->
     Row(Modifier.fillMaxWidth().testTag(SNAP_LINK_ROW), verticalAlignment = Alignment.CenterVertically) {
-        Caption("Snapped to", Modifier)
+        Caption(link.holds, Modifier)
         Text(session.describe(link), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).padding(start = 6.dp))
         UnlinkButton { session.unlinkSnap(link) }
     }
     // A part that cannot hold says so here, with why; it holds again once what it is tied to is back.
-    session.resultOf(link.to.part).evaluation.let { link.notHolding(it.bodies, it.datums) }?.let { problem ->
+    session.resultOf(link.to.part).evaluation.let { link.notHolding(it.bodies, it.datums, SketchPoints.of(it.sketches)) }?.let { problem ->
         Text(
             "Not holding: ${problem.message}",
             style = MaterialTheme.typography.bodySmall,
@@ -104,13 +107,22 @@ fun SnapLinkRows(session: Session, links: List<SnapLink>) = links.forEach { link
             modifier = Modifier.padding(start = 6.dp).testTag(LINK_NOT_HOLDING),
         )
     }
-    // A link at a distance, as a face held off another, keeps that distance, typed here.
+    // A link at a distance, as a face held off another, keeps that distance, typed here; a facing turned about a line, its angle.
     if (link.offset.isNotBlank()) {
-        val check = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
-        NumberField("Distance", link.offset.trim().removePrefix("-").trim().removeSurrounding("(", ")"), check, {
+        val turned = link.to is Anchor.Turned
+        val check = expressionCheck(session.evaluation.parameters.inScope, if (turned) Dimension.ANGLE else Dimension.LENGTH)
+        NumberField(if (turned) "Angle" else "Distance", link.offset.trim().removePrefix("-").trim().removeSurrounding("(", ")"), check, {
             session.settingOffset(link, it)
         })
     }
+}
+
+/** What a link part holds, in words before what it is tied to: its location, its facing, its aim, or what was snapped. */
+private val SnapLink.holds: String get() = when {
+    handle.names == listOf(HandleNames.FACING) -> "Facing"
+    handle.names == listOf(HandleNames.AIMING) -> "Aimed at"
+    handle.names.all { it in HandleNames.LOCATION } -> "Located at"
+    else -> "Snapped to"
 }
 
 /** The links made by snapping a handle of [owner] of part [part], under their heading, where there are any. */

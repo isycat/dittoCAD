@@ -7,6 +7,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.evaluation.DatumGeometry
+import dittocad.model.evaluation.SketchPoints
 import kotlin.math.abs
 
 /**
@@ -137,10 +138,12 @@ internal fun Session.constructionInputs(): ConstructionInputs {
     val flat = picks.faces.filter { it.face.surface is Plane }
     // A volume, an element or a part picked: nothing construction places from.
     val whole = rows.count { row ->
-        row != Selection.Empty && row.picks.each().isEmpty() && row.picks.datums.isEmpty() && (row as? Selection.Feature)?.id !in datumIds
+        row != Selection.Empty && row !is Selection.SketchedPoints && row.picks.each().isEmpty() && row.picks.datums.isEmpty() &&
+            (row as? Selection.Feature)?.id !in datumIds
     }
     return ConstructionInputs(
-        points = picks.vertices.map { it.vertex.position } + datums.filterIsInstance<DatumGeometry.Point>().map { it.at },
+        points = picks.vertices.map { it.vertex.position } + datums.filterIsInstance<DatumGeometry.Point>().map { it.at } +
+            sketchedPoints(),
         lines =
         straight.map {
             LineAt(it.edge.startVertex.position, (it.edge.endVertex.position - it.edge.startVertex.position).normalized())
@@ -150,6 +153,11 @@ internal fun Session.constructionInputs(): ConstructionInputs {
         others = picks.faces.size - flat.size + picks.edges.size - straight.size + datums.count { it == null } + whole,
         round = picks.faces.size - flat.size + picks.edges.size - straight.size,
     )
+}
+
+/** Where the points of sketches picked on the model stand, each solved and placed on its sketch's plane. */
+private fun Session.sketchedPoints(): List<Vec3> = view.selection.rows.filterIsInstance<Selection.SketchedPoints>().flatMap { picked ->
+    picked.points.mapNotNull { SketchPoints.of(evaluation.sketches).at(picked.sketch, it) }
 }
 
 /**

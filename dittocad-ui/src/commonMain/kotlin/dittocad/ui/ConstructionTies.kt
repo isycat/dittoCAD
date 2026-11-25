@@ -29,11 +29,11 @@ internal class Tie(val names: List<String>, val to: Anchor)
 /**
  * The places picked, as construction ways read them (ConstructionInputs), each named as a link names it: a vertex by
  * the faces meeting there, a straight edge at its start by the faces it parts, a flat face at its plane's origin, and
- * construction by itself. Null for a pick none names.
+ * construction and a sketch's point by themselves. Null for a pick none names.
  */
-private class PickedPlaces(val points: List<Anchor?>, val lines: List<Anchor?>, val planes: List<Anchor?>)
+internal class PickedPlaces(val points: List<Anchor?>, val lines: List<Anchor?>, val planes: List<Anchor?>)
 
-private fun Session.pickedPlaces(): PickedPlaces {
+internal fun Session.pickedPlaces(): PickedPlaces {
     val picks = view.selection.rows.map { it.picks }
     val bodies = evaluation.bodies
     val datums = (picks.flatMap { it.datums } + view.selection.rows.mapNotNull { (it as? Selection.Feature)?.id })
@@ -47,8 +47,11 @@ private fun Session.pickedPlaces(): PickedPlaces {
     val faces = picks.flatMap { it.faces }.filter { it.face.surface is Plane }.map {
         facePointAt(active, BodyId(it.body), it.face, (it.face.surface as Plane).frame.origin, bodies)
     }
+    val sketched = view.selection.rows.filterIsInstance<Selection.SketchedPoints>().flatMap { picked ->
+        picked.points.map { Anchor.Sketched(active, picked.sketch, it) }
+    }
     return PickedPlaces(
-        vertices + construction { it is DatumGeometry.Point },
+        vertices + construction { it is DatumGeometry.Point } + sketched,
         edges + construction { it is DatumGeometry.Line },
         faces + construction { it is DatumGeometry.Plane },
     )
@@ -104,16 +107,17 @@ internal object ConstructionTies {
         located(Anchor.Meeting(session.active, planes.map { it ?: return null }))
     }
 
-    /** Located at [at] and, where [facing] is given, facing along it; null where either is a place no link names. */
-    private fun ties(at: Anchor?, facing: Anchor?): List<Tie>? = listOf(
-        Tie(listOf(HandleNames.FACING), facing ?: return null),
-        Tie(HandleNames.LOCATION, at ?: return null),
-    )
-
-    private fun located(at: Anchor): List<Tie> = listOf(Tie(HandleNames.LOCATION, at))
-
     private const val THREE = 3
 }
+
+/** Located at [at] and facing along [facing]; null where either is a place no link names. */
+internal fun ties(at: Anchor?, facing: Anchor?): List<Tie>? = listOf(
+    Tie(listOf(HandleNames.FACING), facing ?: return null),
+    Tie(HandleNames.LOCATION, at ?: return null),
+)
+
+/** Located at [at] alone. */
+internal fun located(at: Anchor): List<Tie> = listOf(Tie(HandleNames.LOCATION, at))
 
 /**
  * Construction [datum], placed by [way] from what is picked, as it is made tied to the picks: a plain plane, line or

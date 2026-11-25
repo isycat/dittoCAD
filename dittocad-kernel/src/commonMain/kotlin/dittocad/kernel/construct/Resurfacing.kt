@@ -178,7 +178,17 @@ internal class Resurfacing(
     /** The body without the faces the move closes up, the faces round each brought together ([Collapse]). */
     private val shut: Set<Face> = closing(whole)
 
-    private val body: Body = Collapse(whole, shut, move.railOf).result()
+    /**
+     * The rails of each face that closes: those the move gives for its own, and for a chamfer's turn closing with the
+     * round it turned about, the edges it runs on smoothly into the chamfer's flat pieces along, so that it closes to
+     * the edge where those meet, as the chamfer mitred at the corner the round leaves, and not to a point.
+     */
+    private val railsOf: ((Face, Edge) -> Boolean?)? = move.railOf?.let { given ->
+        val turns = shut.filterNot(move::closesUp).toSet()
+        if (turns.isEmpty()) given else { face, edge -> if (face in turns) null else given(face, edge) }
+    }
+
+    private val body: Body = Collapse(whole, shut, railsOf).result()
 
     /**
      * The edges the faces closed up leave between the faces round them, and the corners at their ends: met anew where

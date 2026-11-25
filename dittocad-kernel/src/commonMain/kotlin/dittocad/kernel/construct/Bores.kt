@@ -68,7 +68,7 @@ internal object Bores {
         val made = filled?.let { move(it.body) }?.let { filled.bored(it, tolerance) }
         // A face that answers to no name the body had was made up where the filled holes left the faces round them to meet.
         val known = made?.takeIf { all -> all.faces.all { it.origins.any(had::contains) } }
-        return known?.takeIf { BodyCheck.newFindings(it, listOf(body), tolerance.over(body)).isEmpty() }
+        return known?.takeIf { BodyCheck.soundSince(it, listOf(body), tolerance.over(body)) }
     }
 
     /**
@@ -89,7 +89,7 @@ internal object Bores {
         val had = body.faces.mapTo(HashSet()) { it.name }
         val walls = bore?.walls.orEmpty().mapTo(HashSet()) { it.name }
         val known = made.faces.all { it.origins.any(had::contains) } && made.faces.any { it.origins.any(walls::contains) }
-        return made.takeIf { known && BodyCheck.newFindings(it, listOf(body), worked).isEmpty() }
+        return made.takeIf { known && BodyCheck.soundSince(it, listOf(body), worked) }
     }
 
     /** The hole [face] is the wall or the floor of, where it is one hole, every face of it reached from that one. */

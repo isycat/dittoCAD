@@ -40,15 +40,44 @@ class CatDoorRimWorkTest {
         assertTrue(unfollowed <= MOST_UNFOLLOWED, "$unfollowed meetings searched, not followed from their stops")
     }
 
+    /**
+     * Past half the wall the inner rim's fillet passes the cavity's bottom round, its ball grazing the round's tube at one
+     * point at each of two corners: both meetings are shown to share that point alone from the tubes' spines. The
+     * cutters' sides start on the faces the blends rest on, crossing them at a clear angle along that edge, and are
+     * followed from the edge's ends. No meeting is searched in cells.
+     */
+    @Test
+    fun bothRimsFilletedPastHalfTheWallSearchNoCells() = assertNoCellsSearched(BlendShape.FILLET)
+
+    /** Both rims chamfered past half the wall: the chamfers' faces and the cutters' sides cross the faces they start on. */
+    @Test
+    fun bothRimsChamferedPastHalfTheWallSearchNoCells() = assertNoCellsSearched(BlendShape.CHAMFER)
+
+    private fun assertNoCellsSearched(shape: BlendShape) {
+        val blend = part.feature(RIM).definition as BlendFeature
+        val chosen = blend.copy(size = "1.6 mm", shape = shape)
+        val features = part.features.map { if (it.id == RIM) it.copy(definition = chosen) else it }
+        val before = TracingWork.cells
+        val unfollowedBefore = TracingWork.unfollowed
+        val evaluation = Evaluator().evaluate(part.copy(features = features))
+        val cells = TracingWork.cells - before
+        val unfollowed = TracingWork.unfollowed - unfollowedBefore
+        assertEquals(emptyList(), evaluation.problems.map { it.toString() })
+        assertTrue(cells <= MOST_CELLS, "both rims' blends looked at $cells cells")
+        assertTrue(unfollowed <= MOST_UNFOLLOWED, "$unfollowed meetings searched, not followed from their stops")
+    }
+
     private companion object {
         val RIM = FeatureId("F11")
 
         /**
          * Searching the boxes the faces share, the two fillets looked at about 322 000 cells; only where the faces are,
          * 167 000; following the meetings from their stops, about 104 000, all in the few meetings of the two fillets'
-         * tubes crossing too shallowly to follow; finding those tubes' loops on their equators, about 15 000.
+         * tubes crossing too shallowly to follow; finding those tubes' loops on their equators, about 15 000; following
+         * the cutters' sides along the faces they start on, none. At 1.6 mm the fillets took about 40 000 with their
+         * grazing meetings searched, 13 812 with those shown from the spines, the chamfers 24 792; now none.
          */
-        const val MOST_CELLS = 20_000L
+        const val MOST_CELLS = 0L
 
         /** Patches halved ruling out loops in the followed meetings: about 2 500. */
         const val MOST_PATCHES = 3_000L

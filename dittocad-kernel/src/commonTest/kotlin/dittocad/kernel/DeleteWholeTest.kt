@@ -80,6 +80,29 @@ class DeleteWholeTest {
         assertEquals(rounded.faces.map { it.name }.toSet(), sharp.faces.map { it.name }.toSet())
     }
 
+    /**
+     * The same block, one corner's round deleted: the chamfer's turn round it goes with it, having no corner left to turn,
+     * and the chamfer's flat pieces either side run on to meet at the sharp corner, as on a block chamfered with that
+     * corner never rounded (door stop front corners).
+     */
+    @Test
+    fun aRoundDeletedUnderAChamfersTurnLeavesTheChamferMitredAtTheSharpCorner() {
+        val block = box(40.0, 30.0, 10.0, name = "block")
+        val top = FaceName("block.top")
+        val uprights = block.edges.filter { edge -> abs(edge.curve.derivative(edge.start).normalized().z) > 0.5 }
+        val corner = uprights.maxBy { it.midpoint.x + it.midpoint.y }
+        val rounded = Blends.fillet(block, uprights, 6.0, "corner").orThrow()
+        val cut = Blends.chamfer(rounded, rounded.faces.single { it.name == top }.edges, 1.0, "bevel").orThrow()
+        val inCorner = { face: Face -> face.edges.any { it.midpoint.x > 15.0 && it.midpoint.y > 10.0 } }
+        val round = cut.faces.single { it.surface is Cylinder && inCorner(it) }.name
+        val turn = cut.faces.single { it.name.value.startsWith("bevel") && it.surface !is Plane && inCorner(it) }.name
+        val threeRounded = Blends.fillet(block, uprights - corner, 6.0, "corner").orThrow()
+        val expected = Blends.chamfer(threeRounded, threeRounded.faces.single { it.name == top }.edges, 1.0, "bevel").orThrow()
+        val sharp = Heals.deleteFaces(cut, setOf(round)).orThrow()
+        assertNear(expected.properties.volume, checkedProperties(sharp).volume, 1e-9, "the corner sharp, the chamfer mitred")
+        assertEquals(cut.faces.map { it.name }.toSet() - round - turn, sharp.faces.map { it.name }.toSet())
+    }
+
     /** [body] after Delete on [face]: without it where that heals, and otherwise without what it goes with. */
     private fun deleted(body: Body, face: FaceName): Body {
         val alone = Heals.deleteFaces(body, setOf(face)) as? Outcome.Done

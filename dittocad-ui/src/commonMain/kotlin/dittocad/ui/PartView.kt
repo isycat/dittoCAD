@@ -577,6 +577,9 @@ class PartView(internal val session: Session) {
     /** The region of a selected sketch under the pointer, lit as what a click picks (report 633). */
     var regionHovered: Input.Region? by mutableStateOf(null)
 
+    /** The point of a selected sketch under the pointer, lit as what a click picks, in place of the region it is in. */
+    var sketchPointHovered: SketchPointAt? by mutableStateOf(null)
+
     /** The handle being held, and the size it sets now, while it is: shown heads-up and drawn as a dimension. */
     var dragging: LiveDrag? by mutableStateOf(null)
 
@@ -1106,6 +1109,7 @@ class PartView(internal val session: Session) {
         }
         is Selection.Feature -> if (session.part.features.any { it.id == picked.id }) picked else Selection.Empty
         is Selection.Regions -> session.regionsStillThere(picked)
+        is Selection.SketchedPoints -> session.sketchedPointsStillThere(picked)
         is Selection.Element -> if (session.part.elements.any { it.id == picked.id }) picked else Selection.Empty
         is Selection.Part -> if (session.document.parts.any { it.id == picked.id }) picked else Selection.Empty
         is Selection.Assembly -> if (session.document.assemblies.any { it.id == picked.id }) picked else Selection.Empty

@@ -25,6 +25,9 @@ fun Session.describe(place: Anchor): String {
         is Anchor.Between -> "the point between ${to.ends.joinToString(" and ") { describe(it) }}"
         is Anchor.Centroid -> "the centroid of ${to.of.joinToString(" and ") { describe(it) }}"
         is Anchor.Meeting -> "where ${to.places.joinToString(" and ") { describe(it) }} meet"
+        is Anchor.Sketched -> part.featureOrNull(to.sketch)?.name?.let { "point ${to.point.value} of $it" }
+            ?: "a sketch not there now"
         is Anchor.Square -> "the way square to ${to.places.joinToString(" and ") { describe(it) }}"
+        is Anchor.Turned -> "${describe(to.from)}, turned about ${describe(to.about)}"
     }
 }

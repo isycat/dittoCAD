@@ -30,11 +30,13 @@ class ConstructionTiesTest {
     private val high = add("high", Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "50 mm")))
     private val higher = add("higher", Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "60 mm")))
     private val upright = add("upright", Datum.Line(Axis.Z, listOf("10 mm", "10 mm", "0 mm")))
+    private val beside = add("beside", Datum.Line(Axis.Z, listOf("30 mm", "10 mm", "0 mm")))
+    private val pointC = add("c", Datum.Point(listOf("10 mm", "30 mm", "40 mm")))
     private val session = Session(part, SampleModel.TITLE)
     private val workspace = Workspace(session)
 
-    private fun made(command: String, first: FeatureId, second: FeatureId): FeatureId {
-        session.view.select(picked(datums = listOf(first, second)))
+    private fun made(command: String, first: FeatureId, second: FeatureId? = null, third: FeatureId? = null): FeatureId {
+        session.view.select(picked(datums = listOfNotNull(first, second, third)))
         workspace.runCommand(command)
         return session.part.features.last().id
     }
@@ -83,7 +85,67 @@ class ConstructionTiesTest {
         assertEquals(65.0, (geometry(plane) as DatumGeometry.Plane).frame.origin.z, NEAR, "midway between them as one rises")
     }
 
+    @Test
+    fun aLineParallelToAConstructionLineThroughAPointTurnsWithTheLineAndFollowsThePoint() {
+        val line = made(HoldTools.LINE_PARALLEL, upright, pointB)
+        assertEquals(2, tiedTo(line).size, "tied at the point and along the line")
+        moving(upright, Datum.Line(Axis.X, listOf("10 mm", "10 mm", "0 mm")))
+        moving(pointB, Datum.Point(listOf("30 mm", "20 mm", "40 mm")))
+        val now = geometry(line) as DatumGeometry.Line
+        assertTrue(abs(abs(now.direction.normalized() dot Vec3.X) - 1) <= NEAR, "along the turned line: ${now.direction}")
+        assertTrue(((Vec3(30.0, 20.0, 40.0) - now.origin) cross now.direction).length <= NEAR, "through the moved point")
+    }
+
+    @Test
+    fun aLineNormalToAConstructionPlaneTurnsWithThePlane() {
+        val line = made(HoldTools.LINE_NORMAL, high, pointA)
+        moving(high, Datum.Plane(SketchPlane.YZ, listOf("0 mm", "0 mm", "50 mm")))
+        val now = geometry(line) as DatumGeometry.Line
+        assertTrue(abs(abs(now.direction.normalized() dot Vec3.X) - 1) <= NEAR, "square to the turned plane: ${now.direction}")
+        assertTrue(((Vec3(10.0, 10.0, 40.0) - now.origin) cross now.direction).length <= NEAR, "still through the point")
+    }
+
+    @Test
+    fun aLineMidwayBetweenConstructionLinesFollowsThem() {
+        val line = made(HoldTools.LINE_MIDWAY, upright, beside)
+        moving(beside, Datum.Line(Axis.Z, listOf("50 mm", "10 mm", "0 mm")))
+        val now = geometry(line) as DatumGeometry.Line
+        assertTrue(((Vec3(30.0, 10.0, 0.0) - now.origin) cross now.direction).length <= NEAR, "midway as one moves: $now")
+    }
+
+    @Test
+    fun aLineThroughAConstructionPointFollowsIt() {
+        val line = made(Commands.LINE_THROUGH_POINT, pointA)
+        moving(pointA, Datum.Point(listOf("15 mm", "5 mm", "40 mm")))
+        val now = geometry(line) as DatumGeometry.Line
+        assertTrue(((Vec3(15.0, 5.0, 40.0) - now.origin) cross now.direction).length <= NEAR, "through the moved point: $now")
+    }
+
+    @Test
+    fun aPlaneFromThreeConstructionPointsFollowsThemAndKeepsItsXAxis() {
+        val plane = made(Commands.PLANE_THROUGH_POINTS, pointA, pointB, pointC)
+        val before = (geometry(plane) as DatumGeometry.Plane).frame
+        moving(pointC, Datum.Point(listOf("10 mm", "10 mm", "60 mm")))
+        val frame = (geometry(plane) as DatumGeometry.Plane).frame
+        assertEquals(emptyList(), session.evaluation.problems)
+        assertTrue(abs(abs(frame.z.normalized() dot Vec3.Y) - 1) <= NEAR, "through the raised point: ${frame.z}")
+        assertNear(Vec3(10.0, 10.0, 40.0), frame.origin, "at the first point")
+        assertNear(before.x.normalized(), frame.x.normalized(), "its x axis still towards the second point")
+    }
+
+    @Test
+    fun pointsMidwayAndAtTheCentroidOfConstructionPointsFollowThem() {
+        val middle = made(Commands.POINT_AT_MIDPOINT, pointA, pointB)
+        val centroid = made(Commands.POINT_AT_CENTROID, pointA, pointB, pointC)
+        moving(pointA, Datum.Point(listOf("40 mm", "40 mm", "40 mm")))
+        assertNear(Vec3(35.0, 25.0, 40.0), (geometry(middle) as DatumGeometry.Point).at, "midway")
+        // A solved location is written as a typed length is, to a tenth of a micrometre.
+        val third = (geometry(centroid) as DatumGeometry.Point).at
+        assertTrue((Vec3(80.0 / 3, 80.0 / 3, 40.0) - third).length <= WRITTEN, "the centroid: $third")
+    }
+
     private companion object {
         const val NEAR = 1e-6
+        const val WRITTEN = 1e-4
     }
 }

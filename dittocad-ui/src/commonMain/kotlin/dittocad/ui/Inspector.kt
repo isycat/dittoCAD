@@ -163,6 +163,7 @@ fun inspectorTitle(session: Session, selection: Selection): String = when (selec
     is Selection.Bodies -> namesOf(session, selection)
     is Selection.Rows -> rowsInWords(selection)
     is Selection.Regions -> regionsInWords(session, selection)
+    is Selection.SketchedPoints -> sketchedPointsInWords(session, selection)
     is Selection.Faces, is Selection.Edges, is Selection.Vertices, is Selection.Mixed -> describe(session, selection) ?: PART
     is Selection.Element -> session.part.elements.firstOrNull { it.id == selection.id }?.name ?: PART
 }
@@ -302,6 +303,8 @@ private fun Selected(session: Session, selection: Selection) {
         is Selection.Regions -> session.evaluation.sketches[selection.sketch]?.let { solved ->
             RegionsSection(session, selection.sketch, solved, selection.regions)
         }
+        // Points of a sketch picked on the model, for construction to be placed from (CON-03).
+        is Selection.SketchedPoints -> Heading(sketchedPointsInWords(session, selection))
         // Each row picked, by name, as the elements panel shows it: a link to it alone (owner report 620).
         is Selection.Rows -> {
             selection.rows.forEach { row ->

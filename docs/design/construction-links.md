@@ -149,9 +149,16 @@ CON-03, first part: the ways placing from points, lines and planes (line from 2 
 plane through a line and a point, through 2 lines, normal to a line, parallel through a point, midway, point where a
 line meets a plane, where 3 planes meet) make a plain plane, line or point standing by its own location and rotation
 (model `evaluation/PlainStanding.kt`) and tie it to the picks, construction included, with Location and Facing parts
-(ui `ConstructionTies.kt`, `Way.ties`). Picks of volumes a linked variant already follows are left as they are. A
-plane tied by Facing alone keeps its x axis by the least turn, so no Aiming part yet. Still to do: `Anchor.Sketched`, an angle offset on Facing, older variants read as links (piece 9), links between parts
-(piece 7).
+(ui `ConstructionTies.kt`, `Way.ties`). Picks of volumes a linked variant already follows are left as they are. CON-03, second part: line through a point, parallel through
+a point, normal to a plane at a point and midway between two lines; plane from 3 points (located at the first, facing
+square to the ways to the other two, its x axis aimed at the second); points midway between two and at
+the centroid of three or more (each point in turn pulls the centroid a k-th of the way, `Anchor.Between` with its
+share) (ui `MoreConstructionTies.kt`). A
+plane tied by Facing alone keeps its x axis by the least turn, so no Aiming part yet. CON-08, second part: `Anchor.Sketched` (a sketch's point as it is solved where the sketch lies; model `SketchPoints`, read through `RunSoFar.sketched`); a part tied to a point no longer drawn says so. Third part: a selected sketch's points are picked on the model (ui `SketchPointAt.kt`, `Selection.SketchedPoints`) and
+every construction way reads them as points, tied by `Anchor.Sketched`. A Facing part may be turned about a line:
+`Anchor.Turned(from, about)` is the way of `from` taken square to the line, turned by the link's offset, an angle that
+stays live as a parameter (model `FacingSolving.kt`); a plane at an angle is Facing on it and Location on the line. Still
+to do: older variants read as links (piece 9), links between parts (piece 7).
 
 ## Other programs
 

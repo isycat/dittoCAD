@@ -717,10 +717,13 @@ private class ViewportGestures(private val session: Session, private val picture
         session.view.tool?.takeIf { it.waiting }?.let { it.aimed = picture().aim.placeAt(at) }
         if (hoverWaiting(at)) return
         actions.sketch()?.hover(at) ?: run {
-            // Inside a region of a selected sketch, the region is lit, not the model behind it (report 633).
-            val region = picture().aim.let { selectedRegionUnder(session, it.camera, it.size, at) }
+            // On a point of a selected sketch, the point is lit; else inside a region of one, the region is; not the model
+            // behind it (report 633, CON-03).
+            val point = sketchPointUnder(at)
+            val region = picture().aim.takeIf { point == null }?.let { selectedRegionUnder(session, it.camera, it.size, at) }
+            if (session.view.sketchPointHovered != point) session.view.sketchPointHovered = point
             if (session.view.regionHovered != region) session.view.regionHovered = region
-            actions.hover(if (region == null) picture().pickAt(at) else null)
+            actions.hover(if (region == null && point == null) picture().pickAt(at) else null)
         }
     }
 
@@ -1047,6 +1050,8 @@ private class ViewportGestures(private val session: Session, private val picture
             sketch != null && double && session.view.sketch.tool == SketchTool.SELECT && session.view.sketch.arming == null ->
                 sketch.pickConnected(at)
             sketch != null -> sketch.click(at, adding)
+            // On a point of a selected sketch, that point is picked, as construction ways take points (CON-03).
+            !double && clickedSketchPoint(at, adding) -> Unit
             // Inside a region of a selected sketch, that region is picked as a profile, Ctrl or Shift adding it (report 633).
             !double && clickedRegion(at, adding) -> Unit
             // On an edge, its chain of linked edges; anything else climbs to what it belongs to.
@@ -1058,6 +1063,18 @@ private class ViewportGestures(private val session: Session, private val picture
                 session.view.select(pick, adding)
             }
         }
+    }
+
+    /** The point of a selected sketch under [at], within the reach a vertex is picked at. */
+    private fun sketchPointUnder(at: Offset): SketchPointAt? =
+        picture().let { picture -> selectedSketchPointUnder(session, picture.aim.camera, picture.aim.size, at, picture.reaches.first) }
+
+    /** Picks the point of a selected sketch at [at], with [adding] added or taken out; false where there is none. */
+    private fun clickedSketchPoint(at: Offset, adding: Boolean): Boolean {
+        val point = sketchPointUnder(at) ?: return false
+        selectedBefore = session.view.selection
+        session.pickSketchPoint(point, adding)
+        return true
     }
 
     /** Picks the region of a selected sketch at [at], with [adding] added or taken out; false where there is none. */

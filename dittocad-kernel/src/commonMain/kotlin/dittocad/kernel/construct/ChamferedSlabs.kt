@@ -36,7 +36,7 @@ internal object ChamferedSlabs {
         val cut = Heals.deleteFaces(body, chamfers.flatMapTo(HashSet()) { it.faces }, tolerance).orNull()
             ?.let { sharp -> Slabs.moved(sharp, face, distance, tolerance) }
             ?.let { slab -> cutAgain(slab, face, walls.keys, size, tolerance) }
-        return cut?.let { named(it, walls) }?.takeIf { BodyCheck.newFindings(it, listOf(body), fine).isEmpty() }
+        return cut?.let { named(it, walls) }?.takeIf { BodyCheck.soundSince(it, listOf(body), fine) }
     }
 
     /** The one width every chamfer of [chamfers] has both ways; null where they differ. */

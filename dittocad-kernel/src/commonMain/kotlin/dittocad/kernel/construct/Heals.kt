@@ -48,8 +48,12 @@ object Heals {
                 val whole = asked.mapTo(HashSet(), rounds.value::getValue)
                 outcomeOf { refusingFaults(faces.toList(), FAULT) { Rounds.remove(body, whole, tolerance).orFail() } }
             }
+            // A fillet off whose body is no whole solid, as one with a later fillet left standing over where it was, is
+            // no delete: the later ones come off with it and go back ([relaid]).
+            val sound = { made: Body -> BodyCheck.newFindings(made, listOf(body), worked).isEmpty() }
+            val whole = unrounded?.takeIf { it.orNull()?.let(sound) == true }
             val healed =
-                unrounded?.takeIf { it is Outcome.Done }
+                whole
                     ?: outcomeOf {
                         // A chamfer cut along its side closes only once the run the cut left comes off.
                         filled(body, faces, worked) ?: outcomeOf { closed(body, faces, tolerance, worked) }.let { tried ->
@@ -57,7 +61,8 @@ object Heals {
                         }
                     }
             // A fillet under later ones is laid bare with those laid back before it is cut off flat under them.
-            healed.orNull() ?: unrounded?.let { relaid(body, faces, tolerance, worked) } ?: (unrounded ?: healed).orFail()
+            val refused = unrounded?.takeIf { it is Outcome.Failed } ?: healed
+            healed.orNull() ?: unrounded?.let { relaid(body, faces, tolerance, worked) } ?: refused.orFail()
         }
     }
 
@@ -66,7 +71,7 @@ object Heals {
      * later ones are laid back on what is left; null where there are none over them or what that makes is no whole solid.
      */
     private fun relaid(body: Body, faces: Set<FaceName>, tolerance: Tolerance, worked: Tolerance): Body? =
-        Rounds.removeFromUnder(body, faces, tolerance)?.orNull()?.takeIf { BodyCheck.newFindings(it, listOf(body), worked).isEmpty() }
+        Rounds.removeFromUnder(body, faces, tolerance)?.orNull()?.takeIf { BodyCheck.soundSince(it, listOf(body), worked) }
 
     /**
      * [body] without the strip [faces], a chamfer a later face cut along its side: the run it cut comes off, the face it
@@ -87,7 +92,7 @@ object Heals {
         } else {
             outcomeOf { Resurfacing(cut.body, Unrounding(cut.closing, rails), tolerance).result() }.orNull()
         }
-        return made?.takeIf { BodyCheck.newFindings(it, listOf(body), worked).isEmpty() }
+        return made?.takeIf { BodyCheck.soundSince(it, listOf(body), worked) }
     }
 
     /** How a delete the kernel could not work out for a fault of its own is refused. */
@@ -130,7 +135,7 @@ object Heals {
         val tries = (sequenceOf(emptySet<Edge>()) + Strips.railsOf(body, taken).asSequence()).map { rails ->
             outcomeOf {
                 val made = Resurfacing(body, Unrounding(faces, rails), tolerance).result()
-                if (BodyCheck.newFindings(made, listOf(body), worked).isNotEmpty()) {
+                if (!BodyCheck.soundSince(made, listOf(body), worked)) {
                     fail(FailureKind.INVALID_RESULT, "the faces round them do not close the gap they leave", faces = faces.toList())
                 }
                 made
@@ -142,5 +147,5 @@ object Heals {
     /** [body] without [faces] where the faces round them close the gap with no new corner ([Fills]); null where they do not. */
     private fun filled(body: Body, faces: Set<FaceName>, tolerance: Tolerance): Body? =
         Fills(body, body.faces.filterTo(HashSet()) { it.name in faces }, tolerance).result()
-            ?.takeIf { BodyCheck.newFindings(it, listOf(body), tolerance).isEmpty() }
+            ?.takeIf { BodyCheck.soundSince(it, listOf(body), tolerance) }
 }

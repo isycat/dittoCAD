@@ -190,6 +190,7 @@ object SketchCommands {
         val selected = when (val selection = session.view.selection) {
             is Selection.Feature -> selection.id
             is Selection.Regions -> selection.sketch
+            is Selection.SketchedPoints -> selection.sketch
             else -> null
         }
         selected?.takeIf { sketchOf(session, it) != null }?.let { session to it }

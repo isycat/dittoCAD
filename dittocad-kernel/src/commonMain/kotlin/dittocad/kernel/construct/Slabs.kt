@@ -40,7 +40,7 @@ internal object Slabs {
         val walls = slab?.let { wallsOf(sweep, prism, it) } ?: return null
         val joined = if (sweep.out) Booleans.union(body, slab, tolerance) else Booleans.subtract(body, slab, tolerance)
         return joined.orNull()?.let { named(it, face, endOf(sweep.out), sweep.out) }
-            ?.takeIf { walled(it, face, walls) && BodyCheck.newFindings(it, listOf(body), sweep.tolerance).isEmpty() }
+            ?.takeIf { walled(it, face, walls) && BodyCheck.soundSince(it, listOf(body), sweep.tolerance) }
     }
 
     /** [moved], a flat face of [body], swept [distance] along its outward normal: out of the body or into it. */

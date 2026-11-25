@@ -130,7 +130,7 @@ object HoldTools {
                 session.constructionInputs().takeIf { it.only(points = 3) }?.points?.let(ConstructionPicks::planeThrough)?.let { fixed ->
                     LinkedConstruction.throughCorners(session, PLANE_PLACES) ?: fixed
                 }
-            }.taking(Takes(points = PLANE_PLACES)),
+            }.also { it.ties = MoreConstructionTies::planeThroughPoints }.taking(Takes(points = PLANE_PLACES)),
             Way(PLANE_THROUGH_LINE_AND_POINT, "Plane through &line and point", PLANE_BASE, "Pick a line and a point off it") { session ->
                 ConstructionWays.planeThroughLineAndPoint(session)?.let { fixed -> LinkedConstruction.throughEdge(session) ?: fixed }
             }.also { it.ties = ConstructionTies::planeThroughLineAndPoint }.taking(Takes(lines = 1, points = 1)),
@@ -196,6 +196,7 @@ object HoldTools {
             ),
         ) + listOf(
             Way(LINE_NORMAL, "Line &normal to plane at point", LINE_BASE, "Pick a plane or flat face and a point", SurfaceWays::lineNormal)
+                .also { it.ties = MoreConstructionTies::lineNormal }
                 .taking(Takes(planes = 1, points = 1)),
             Way(LINE_NORMAL_TO_LINE, "Line normal to l&ine at point", LINE_BASE, "Pick a line and a point", PlaneAtAngle::lineNormal)
                 .also {
@@ -203,8 +204,10 @@ object HoldTools {
                     it.makes = Samples.atAngle(PlaneAtAngle.LINE_START, line = true)
                 }.taking(Takes(lines = 1, points = 1)),
             Way(LINE_PARALLEL, "Line parallel through poin&t", LINE_BASE, "Pick a line and a point", SurfaceWays::lineParallel)
+                .also { it.ties = MoreConstructionTies::lineParallel }
                 .taking(Takes(lines = 1, points = 1)),
             Way(LINE_MIDWAY, "Line mi&dway between 2 lines", LINE_BASE, "Pick 2 parallel lines", SurfaceWays::lineMidway)
+                .also { it.ties = MoreConstructionTies::lineMidway }
                 .taking(Takes(lines = 2)),
         ),
         HoldKind.INFERRED,
@@ -219,13 +222,16 @@ object HoldTools {
             }.taking(Takes(points = 1)),
             Way(Commands.POINT_AT_MIDPOINT, "Point at &midpoint", POINT_BASE, "Pick 2 points or a straight edge") {
                 LinkedConstruction.linkedMidpointOf(it)
-            }.taking(Takes(points = 2), Takes(lines = 1)),
+            }.also { it.ties = MoreConstructionTies::pointMidway }.taking(Takes(points = 2), Takes(lines = 1)),
             Way(Commands.POINT_AT_CENTRE, "Point at &centre", POINT_BASE, "Pick a round face, a circle or an arc") {
                 LinkedConstruction.linkedCentreOf(it)
             }.also { it.offered = ConstructionOffers::centreOffered }.taking(Takes(round = 1)),
             Way(Commands.POINT_AT_CENTROID, "Point at c&entroid", POINT_BASE, "Pick 3 or more points, or faces") {
                 LinkedConstruction.linkedCentroidOf(it)
-            }.also { it.offered = ConstructionOffers::centroidOffered }
+            }.also {
+                it.offered = ConstructionOffers::centroidOffered
+                it.ties = MoreConstructionTies::pointAtCentroid
+            }
                 .taking(Takes(points = Takes.ANY), Takes(planes = Takes.ANY, round = Takes.ANY)),
             Way(POINT_WHERE_LINE_MEETS_PLANE, "Point where &line meets plane", POINT_BASE, "Pick a line and a plane") {
                 ConstructionWays.pointWhereLineMeetsPlane(it)?.let(ConstructionPicks::pointAt)
@@ -303,7 +309,7 @@ object HoldTools {
         }.taking(Takes(lines = 1)),
         Way(ids.throughPoint, "Line through &point", LINE_BASE, "Pick a point") { session ->
             session.constructionInputs().takeIf { it.only(points = 1) }?.points?.single()?.let(ConstructionPicks::lineThrough)
-        }.taking(Takes(points = 1)),
+        }.also { it.ties = MoreConstructionTies::lineThroughPoint }.taking(Takes(points = 1)),
         Way(ids.fromPoints, "Line from &2 points", LINE_BASE, "Pick 2 points") { session ->
             ConstructionWays.lineThrough2(session)?.let { fixed -> LinkedConstruction.throughCorners(session, 2) ?: fixed }
         }.also { it.ties = ConstructionTies::lineThrough2 }.taking(Takes(points = 2)),
