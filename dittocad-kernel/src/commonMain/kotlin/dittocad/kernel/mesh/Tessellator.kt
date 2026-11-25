@@ -39,6 +39,7 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.TorusSection
 import dittocad.kernel.geometry.TouchingBranch
+import dittocad.kernel.geometry.TubeSeam
 import dittocad.kernel.geometry.chords
 import dittocad.kernel.geometry.closedSideSweep
 import dittocad.kernel.geometry.closings
@@ -384,6 +385,7 @@ class Tessellator(
                 is Ellipse -> ceil(span / turnFor(curve.major))
                 is TorusSection -> ceil(span / turnFor(curve.minor))
                 is MitreSeam -> ceil(span / turnFor(curve.radius))
+                is TubeSeam -> ceil(maxOf(span * PI / 2 / turnFor(curve.radius), span * curve.reach / fine.longest))
                 is TouchingBranch -> ceil(curve.chords(edge.start, edge.end, chordsFor))
                 is NormalFoot -> ceil(span / (curve.reach / FOOT_STEPS_PER_TURN))
                 is ChordSide -> ceil(span / (curve.reach / FOOT_STEPS_PER_TURN))

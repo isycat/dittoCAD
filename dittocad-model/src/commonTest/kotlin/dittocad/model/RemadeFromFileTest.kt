@@ -5,10 +5,12 @@ import dittocad.exchange.step.StepSolid
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.Axis2
+import dittocad.kernel.construct.PathPiece
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.construct.SweepPath
 import dittocad.kernel.construct.TurnedSections
 import dittocad.kernel.construct.Twist
 import dittocad.kernel.geometry.Plane
@@ -26,10 +28,12 @@ import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureConversion
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
+import dittocad.model.document.PathReference
 import dittocad.model.document.RevolveFeature
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchFeature
+import dittocad.model.document.SweepFeature
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.remadeAsFeatures
 import dittocad.model.exchange.StepDocuments
@@ -283,9 +287,9 @@ class RemadeFromFileTest {
 
     /**
      * [part] made again as features, checked as making the file's solid: every face within [near] of where the file's lay,
-     * the same volume.
+     * the same volume. Each face of the file is one face made again, or two halves where [halves].
      */
-    private fun remadeExactly(part: Part, near: Double = 1e-9): Part {
+    private fun remadeExactly(part: Part, near: Double = 1e-9, halves: Boolean = false): Part {
         val read = bodyOf(part)
         val remade = when (val conversion = part.remadeAsFeatures(part.features.single().id)) {
             is FeatureConversion.Done -> conversion.part
@@ -293,7 +297,7 @@ class RemadeFromFileTest {
         }
         val made = bodyOf(remade)
         assertEquals(emptyList(), BodyCheck.findings(made))
-        assertTrue(made.faces.size <= read.faces.size, "no face split in two")
+        assertTrue(made.faces.size <= read.faces.size * (if (halves) 2 else 1), "no face split in two")
         assertTrue(TurnedSections.matched(read, made, near).values.all { it != null }, "every face lies where the file's lay")
         assertTrue(TurnedSections.matched(made, read, near).values.all { it != null }, "no face the file has not")
         assertTrue(abs(read.properties.volume - made.properties.volume) <= near * read.properties.volume, "the same volume")
@@ -318,6 +322,8 @@ class RemadeFromFileTest {
         is SketchConstraint.HorizontalDistance -> constraint.value
         is SketchConstraint.VerticalDistance -> constraint.value
         is SketchConstraint.Radius -> constraint.value
+        is SketchConstraint.CurveGap -> constraint.value
+        is SketchConstraint.PointGap -> constraint.value
         else -> null
     }
 
@@ -521,6 +527,11 @@ class RemadeFromFileTest {
         val remade = remadeExactly(fileOf(read), ROUNDED)
         assertIs<ExtrudeFeature>(remade.features.first { it.definition !is SketchFeature }.definition, "the hexagon with its bore")
         assertEquals(2, remade.turnedCuts().size, "a chamfer ring at each end, each one turn")
+        val hexagon = (remade.features.first { it.definition is SketchFeature }.definition as SketchFeature).sketch
+        val sizes = hexagon.constraints.mapNotNull(::sizeOf)
+        // Drawn about its centre: 13 mm across each pair of flats, each flat 6.5 mm from the centre, the bore's radius.
+        assertEquals(listOf("4 mm", "13 mm", "13 mm", "13 mm"), sizes.filter { it != "6.5 mm" }, sizes.toString())
+        assertTrue(hexagon.constraints.count { it is SketchConstraint.Equal } == 5, "six sides alike")
     }
 
     @Test
@@ -549,5 +560,41 @@ class RemadeFromFileTest {
         val holes = listOf(-1.0, 1.0).map { side -> ProfileLoop.Round(Vec2(side * 3.6, -6.875), 0.85, counterclockwise = false) }
         val remade = remadeExactly(fileOf(Solids.extrude(Profile(outline, holes), Frame.WORLD, 1.2, "R").orThrow()), ROUNDED)
         assertEquals("1.2 mm", remade.made().single().distance)
+    }
+
+    @Test
+    fun aWireBentAlongLinesAndArcsIsACircleSweptAlongThem() {
+        // A lever's wire 1 mm thick, 3 mm above the ground: along x, a bend of 9 mm round to y, on, a bend of 8 mm back
+        // round to x, and on to its end.
+        val path = SweepPath(
+            Vec3(0.0, 0.0, 3.0),
+            listOf(
+                PathPiece.LineTo(Vec3(20.0, 0.0, 3.0)),
+                PathPiece.ArcTo(Vec3(29.0, 9.0, 3.0), Vec3(20.0, 9.0, 3.0), Vec3.Z),
+                PathPiece.LineTo(Vec3(29.0, 24.0, 3.0)),
+                PathPiece.ArcTo(Vec3(37.0, 32.0, 3.0), Vec3(37.0, 24.0, 3.0), -Vec3.Z),
+                PathPiece.LineTo(Vec3(47.0, 32.0, 3.0)),
+            ),
+        )
+        val wire = Solids.sweep(Profile(ProfileLoop.Round(Vec2(0.0, 0.0), 0.5)), Frame(Vec3(0.0, 0.0, 3.0), Vec3.Y, Vec3.Z), path, "W")
+        // A circle swept is two halves, as every sweep of one is; the file's are one face each.
+        val remade = remadeExactly(fileOf(wire.orThrow()), halves = true)
+        val swept = remade.features.single { it.definition is SweepFeature }.definition as SweepFeature
+        assertEquals(5, (swept.path as PathReference.Curves).curves.size, "three runs and two bends")
+    }
+
+    @Test
+    fun aCrossRecessIsTheHeadsRevolveAndASlotCutAlongEachArm() {
+        val head = turnedZ(Vec3.ZERO, 0.0 to 0.0, 0.0 to 3.5, 3.0 to 3.5, 3.0 to 0.0)
+        // Each arm 1 mm wide, its floor 1.5 mm up, its ends sloping out at 45 degrees through the top.
+        val arm = Profile.polygon(listOf(Vec2(-1.0, 1.5), Vec2(1.0, 1.5), Vec2(3.5, 4.0), Vec2(-3.5, 4.0)))
+        val alongX = Solids.extrude(arm, Frame(Vec3(0.0, 0.5, 0.0), Vec3.X, Vec3.Z), 1.0, "A").orThrow()
+        val alongY = Solids.extrude(arm, Frame(Vec3(-0.5, 0.0, 0.0), Vec3.Y, Vec3.Z), 1.0, "B").orThrow()
+        val read = Booleans.subtract(Booleans.subtract(head, alongX).orThrow(), alongY).orThrow()
+        val remade = remadeExactly(fileOf(read), ROUNDED)
+        assertIs<RevolveFeature>(remade.features.first { it.definition !is SketchFeature }.definition)
+        val cuts = remade.made()
+        assertEquals(2, cuts.size, "a slot along each arm")
+        assertTrue(cuts.all { it.operation is Operation.Cut && it.distance == "1 mm" }, cuts.toString())
     }
 }

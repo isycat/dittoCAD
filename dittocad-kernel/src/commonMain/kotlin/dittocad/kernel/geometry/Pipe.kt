@@ -6,6 +6,7 @@ import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -99,7 +100,11 @@ data class Pipe(
         val (duMinus, dvMinus) = derivatives(Vec2(uv.x - h, uv.y))
         val (_, dvRound) = derivatives(Vec2(uv.x, uv.y + angle))
         val (_, dvBack) = derivatives(Vec2(uv.x, uv.y - angle))
-        val normal = (du cross dv).normalized()
+        // Where the ball's circle folds on to the spine's centre of turning, as a ball no smaller than the curve it
+        // rolls round does, the tube comes to a point and has no normal: the point bounds nothing, its neighbours do.
+        val across = du cross dv
+        if (across.length <= FOLDED * du.length * dv.length) return 0.0
+        val normal = across.normalized()
         val (e, f, g) = Triple(du dot du, du dot dv, dv dot dv)
         val l = ((duPlus - duMinus) / (2 * h)) dot normal
         val m = ((dvPlus - dvMinus) / (2 * h)) dot normal
@@ -382,6 +387,9 @@ data class Pipe(
         const val CURVATURE_MARGIN = 1.25
         const val CURVATURE_ANGLE_STEP = 1e-4
 
+        /** How small a share of its two rates the tube's normal may be where it comes to a point. */
+        const val FOLDED = 1e-9
+
         const val SCAN_REACH = 2.0
         const val CANAL_STEPS = 8
     }
@@ -438,7 +446,16 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
      * `((1 + δ)κ + k(1 + 3 max(δ, ε))) / (1 - ε)²`. A ball inside a hollow is only stretched onto it, however near it
      * comes to filling the hollow; one over a ridge is shrunk, to nothing where the ridge is as sharp as the ball.
      */
-    internal fun pieces(over: Pair<Double, Double>? = null): List<Triple<Double, Double, Double>> {
+    internal fun pieces(over: Pair<Double, Double>? = null): List<Triple<Double, Double, Double>> =
+        bounded.firstOrNull { it.first == over }?.second ?: boundedPieces(over).also { found ->
+            bounded = (listOf(over to found) + bounded).take(PIECES_KEPT)
+        }
+
+    // The pieces of the last few stretches asked: an edge's own stretch is asked again by every scan across its face.
+    @Volatile
+    private var bounded: List<Pair<Pair<Double, Double>?, List<Triple<Double, Double, Double>>>> = emptyList()
+
+    private fun boundedPieces(over: Pair<Double, Double>?): List<Triple<Double, Double, Double>> {
         val (low, high) = over ?: spine.period?.let { 0.0 to it } ?: (spine as? ConicalSpiral)?.span?.let { it.start to it.endInclusive }
             ?: (spine as? EasedSpine)?.span?.let { it.start to it.endInclusive }
             ?: (spine as? IntersectionCurve)?.let { 0.0 to it.trace.lengths.last() }
@@ -514,6 +531,7 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
 
     private companion object {
         const val PIECES = 64
+        const val PIECES_KEPT = 4
         const val PARAMETER_STEPS = 16
 
         /** Where the spine moves a 64th of a turn over a piece its Hessian there is taken as at most this much above its ends'. */
@@ -540,7 +558,7 @@ internal fun Curve.curvatureBound(): Double = when (this) {
     is Line -> 0.0
     is Circle -> 1.0 / radius
     is Ellipse -> maxOf(major / (minor * minor), minor / (major * major))
-    is TorusSection, is MitreSeam, is NormalFoot, is ChordSide, is SectionAcross, is BSplineCurve -> Double.POSITIVE_INFINITY
+    is TorusSection, is MitreSeam, is TubeSeam, is NormalFoot, is ChordSide, is SectionAcross, is BSplineCurve -> Double.POSITIVE_INFINITY
     is ConicalSpiral -> curvatureBound
     is EasedSpine -> curvatureBound
     is Parabola -> curvatureBound

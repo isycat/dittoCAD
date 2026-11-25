@@ -1,0 +1,56 @@
+package dittocad.kernel.construct
+
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
+
+/**
+ * The names the new faces of a chain laid back take: each the name a face of the [whole] chain had in [was], by the
+ * faces it rounds, the nearest of those not yet taken. A face rounded is known by any of the [pieces] it is in now,
+ * where it was parted or made one with another. Where none rounded those faces, and one of them is not [kept], a fillet that came off with the one
+ * taken away ([gone], by the faces it rounded) is where the faces it rounded now meet: a fillet that rounded an edge
+ * of it is named so too.
+ */
+internal class PutBackNames(
+    private val was: Body,
+    private val whole: List<Round>,
+    private val into: (FaceName) -> FaceName,
+    private val pieces: (FaceName) -> List<FaceName>,
+    private val kept: (FaceName) -> Boolean,
+    private val gone: () -> Map<FaceName, Set<FaceName>>,
+) {
+    private val places = was.faces.associate { it.name to it.bounds.center }
+    private val taken = HashSet<FaceName>()
+    private val exact = namesBy(pieces)
+    private val throughGone by lazy {
+        namesBy { side -> (if (kept(side)) null else gone()[side])?.flatMap(pieces)?.distinct() ?: pieces(side) }
+    }
+
+    /** The nearest of [names] not yet taken to [face], taken now. */
+    fun nearest(names: List<FaceName>?, face: Face): FaceName? =
+        names.orEmpty().filter { it !in taken }.minByOrNull { places.getValue(it).distanceTo(face.bounds.center) }?.also(taken::add)
+
+    /** The name of [face], a new blend face between the faces named [sides]; null where none of the chain rounded them. */
+    fun of(face: Face, sides: Set<String>): FaceName? = nearest(exact[sides], face) ?: nearest(throughGone[sides], face)
+
+    /** The name each face of [whole] had in [was], by the names of the faces it rounds: a ball's, those its fillets round. */
+    private fun namesBy(pieces: (FaceName) -> List<FaceName>): Map<Set<String>, List<FaceName>> {
+        val neighbours = facesOfEdges(was)
+        val members = whole.associateBy { it.face }
+        val balls = was.faces.filter { it.name in whole.first().chain && it.name !in members }.associate { ball ->
+            val beside = ball.edges.flatMap { edge -> neighbours[edge].orEmpty() }.mapNotNull { members[it.name] }
+            beside.flatMap { it.sides.first + it.sides.second }.map { into(it).value }.toSet() to listOf(ball.name)
+        }
+        val fillets = whole.flatMap { round ->
+            round.pairs().flatMap { (a, b) ->
+                pieces(a).flatMap { one ->
+                    pieces(b).map { other ->
+                        setOf(one.value, other.value) to
+                            round.face
+                    }
+                }
+            }
+        }
+        return fillets.distinct().groupBy({ it.first }, { it.second }) + balls
+    }
+}

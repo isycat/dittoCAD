@@ -19,7 +19,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.crossedFrom
-import dittocad.kernel.topology.cutTilesOf
+import dittocad.kernel.topology.cutTilesIn
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.over
@@ -198,7 +198,7 @@ private class BooleanOperation(
         }
         // Each face is cut in pieces that hold no pole and no whole surface ([cutTilesOf]); the result joins them again.
         val (cutTarget, cutTool) = listOf(nearTarget, nearTool).map { body ->
-            body.faces.flatMap(::cutTilesOf).let { pieces -> if (pieces.size == body.faces.size) body else Body(pieces) }
+            cutTilesIn(body)
         }
         val arrangement = Arrangement(cutTarget, cutTool, tolerance, asked, going, split)
         BooleanWork.count(arrangement.pairs)

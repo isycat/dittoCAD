@@ -141,6 +141,25 @@ class WholeFaceTest {
     }
 
     @Test
+    fun aRingTurnedPartWayIsCutAcrossAndAlongIntoSoundPieces() {
+        val bent = turned(Profile(ProfileLoop.Round(Vec2(10.0, 0.0), 3.0)), PI, "bent")
+        val whole = PI * 10.0 * PI * 9.0
+        // Across its middle, through its axis; across near one end; along it, through the middle of its tube.
+        listOf(
+            box(30.0, 30.0, 2.0, Vec3(-15.0, -15.0, -1.0)),
+            box(2.0, 30.0, 30.0, Vec3(-1.0, -15.0, -15.0)),
+            box(30.0, 2.0, 30.0, Vec3(-15.0, -1.0, -15.0)),
+        ).forEach { tool ->
+            val cut = Booleans.subtract(bent, tool).orThrow()
+            val kept = Booleans.intersect(bent, tool).orThrow()
+            assertTrue(
+                abs(checkedProperties(cut).volume + checkedProperties(kept).volume - whole) < 1e-6 * whole,
+                "${tool.bounds}: the pieces make the bend",
+            )
+        }
+    }
+
+    @Test
     fun aBallABooleanDoesNotCutStaysOneWholeFace() {
         val apart = Booleans.union(ball, box(2.0, 2.0, 2.0, Vec3(4.0, 4.0, 4.0))).orThrow()
         assertSolid(apart, volume + 8.0, 4 * PI * radius * radius + 24.0, faces = 7, shells = 2)

@@ -38,7 +38,7 @@ class BlendsOnImportTest {
     fun aFileOpenedHasItsFilletsAsFilletsWithNothingToUndoOrSave() {
         val session = opened()
         assertEquals(1, session.part.features.size, "as read")
-        session.blendsAsFeatures()
+        session.blendsAsFeatures {}
         assertEquals(listOf("block", "Fillet"), session.part.features.map { it.name })
         assertIs<BlendFeature>(session.part.features.last().definition)
         assertTrue(session.evaluation.problems.isEmpty(), "${session.evaluation.problems}")
@@ -58,7 +58,7 @@ class BlendsOnImportTest {
             }
         }
         late = Session(read, "block", evaluations = changing)
-        late.blendsAsFeatures()
+        late.blendsAsFeatures {}
         assertEquals(1, late.part.features.size, "left as the user changed it")
         assertEquals("renamed", late.part.name)
     }

@@ -3,9 +3,11 @@ package dittocad.model
 import dittocad.exchange.step.StepExport
 import dittocad.exchange.step.StepSolid
 import dittocad.kernel.check.facesMeasured
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Face
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.EdgeReference
@@ -20,6 +22,7 @@ import dittocad.model.evaluation.removing
 import dittocad.model.evaluation.withBlendsAsFeatures
 import dittocad.model.exchange.StepDocuments
 import kotlin.math.abs
+import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -88,6 +91,50 @@ class BlendsAsFeaturesTest {
         assertEquals(before, facesMeasured, "no face's volume integral worked out")
     }
 
+    /** [cylinder] round the length of [face] as a file may write it: a rational B-spline, its seam away from the face. */
+    private fun splineOf(cylinder: Cylinder, face: Face): BSplineSurface {
+        val z = cylinder.frame.z
+        val x = (cylinder.frame.origin - face.bounds.center).let { it - z * (it dot z) }.normalized()
+        val y = z cross x
+        val along = face.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }.map { (it - cylinder.frame.origin) dot z }
+        val heights = listOf(along.min() - 1.0, along.max() + 1.0)
+        val square =
+            listOf(1.0 to 0.0, 1.0 to 1.0, 0.0 to 1.0, -1.0 to 1.0, -1.0 to 0.0, -1.0 to -1.0, 0.0 to -1.0, 1.0 to -1.0, 1.0 to 0.0)
+        return BSplineSurface(
+            2,
+            1,
+            listOf(0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0),
+            listOf(0.0, 0.0, 1.0, 1.0),
+            square.map { (a, b) -> heights.map { h -> cylinder.frame.origin + z * h + (x * a + y * b) * cylinder.radius } },
+            square.indices.map { i -> heights.map { if (i % 2 == 0) 1.0 else sqrt(0.5) } },
+        )
+    }
+
+    @Test
+    fun aFileFilletWrittenAsASplineIsAFilletFeature() {
+        val rounded = Part().adding("block", block).first.adding("round", BlendFeature(topEdges.take(1), "3 mm")).first
+        val body = bodyOf(rounded)
+        val round = body.faces.single { it.surface is Cylinder }
+        val written = Body(
+            body.faces.map {
+                if (it ===
+                    round
+                ) {
+                    Face(splineOf(round.surface as Cylinder, round), round.forward, round.loops, round.name)
+                } else {
+                    it
+                }
+            },
+        )
+        val step = StepExport.write("block", listOf(StepSolid("block", written)), "")
+        val read = StepDocuments.read(step, "block.step", asDocument = false).document.parts.single()
+        assertTrue(bodyOf(read).faces.any { it.surface is BSplineSurface }, "the round read as the file writes it")
+        val result = assertNotNull(read.withBlendsAsFeatures(read.features.single().id))
+        assertEquals("3 mm", (result.part.feature(result.rows.single()).definition as BlendFeature).size)
+        assertTrue(result.kept.isEmpty(), "kept ${result.kept}")
+        assertSameVolume(40.0 * 30.0 * 20.0, bodyOf(result.part.removing(result.rows.toSet())).properties.volume)
+    }
+
     @Test
     fun deletingTheFilletFeatureLeavesTheSolidSharp() {
         val rounded = Part().adding("block", block).first.adding("round", BlendFeature(topEdges, "3 mm")).first
@@ -152,7 +199,7 @@ class BlendsAsFeaturesTest {
     fun aFileImportedHasItsFilletsAsFilletFeatures() {
         val rounded = Part().adding("block", block).first.adding("round", BlendFeature(topEdges, "3 mm")).first
         val step = StepExport.write("block", listOf(StepSolid("block", bodyOf(rounded))), "")
-        val part = StepDocuments.read(step, "block.step", asDocument = false).document.withBlendsAsFeatures().parts.single()
+        val part = StepDocuments.read(step, "block.step", asDocument = false).document.withBlendsAsFeatures().document.parts.single()
         assertEquals(listOf("block", "Fillet"), part.features.map { it.name })
         assertSameVolume(bodyOf(rounded).properties.volume, bodyOf(part).properties.volume)
     }

@@ -2,15 +2,23 @@ package dittocad.kernel.blend
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Meeting
+import dittocad.kernel.geometry.Pipe
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Touch
+import dittocad.kernel.geometry.TubeSeam
 import dittocad.kernel.geometry.branchToward
 import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
@@ -41,6 +49,56 @@ internal class TouchingMitre(
 
     private fun other(ending: Ending, face: Face) = if (face === ending.first) ending.second else ending.first
 
+    /**
+     * Where both blends are balls of one radius rolling on `s`, flat, along lines, circles or ellipses a radius below
+     * it: where their paths meet, nearest the contacts' meeting, and the paths. Their seam is then a [TubeSeam], which
+     * follows it from there however flatly the two leave each other, as where the paths touch. Null otherwise.
+     */
+    private val tubes: Tubes? by lazy { tubesOf() }
+
+    private class Tubes(val first: Curve, val second: Curve, val frame: Frame, val start: Vec3)
+
+    /** Whether both blends are balls of one size, as [tubes] asks. */
+    private val balls: Boolean get() = !a.flat && !b.flat && abs(a.size - b.size) <= tolerance.linear
+
+    private fun tubesOf(): Tubes? {
+        val plane = s.surface as? Plane
+        val paths = pathOf(a.surface, a.size)?.let { first -> pathOf(b.surface, b.size)?.let { first to it } }?.takeIf { balls }
+        if (plane == null || paths == null) return null
+        val (first, second) = paths
+        val up = plane.frame.z * (if (s.forward) 1.0 else -1.0)
+        val near = crossing(a.contactOn(s), b.contactOn(s))
+        // Both paths lie a radius below the face, in planes square to its normal.
+        val below = { path: Curve ->
+            List(PATH_PROBES) { path.point(path.parameter(near) + it) }.all { p ->
+                abs(plane.signedDistance(p) * (if (s.forward) 1.0 else -1.0) + a.size) <= tolerance.linear
+            }
+        }
+        val met = TubeSeam.meeting(first, second, up, first.parameter(near), second.parameter(near), tolerance)
+            ?.takeIf { below(first) && below(second) }?.let { (t1, t2) ->
+                first.point(t1).takeIf {
+                    it.distanceTo(second.point(t2)) <=
+                        tolerance.linear
+                }
+            }
+        return met?.let { Tubes(first, second, Frame.fromZ(it, up), it + up * a.size) }
+    }
+
+    /** The line, circle or ellipse a ball of [size] rolls along, where [surface] is the tube it sweeps; null otherwise. */
+    private fun pathOf(surface: Surface, size: Double): Curve? = when (surface) {
+        is Cylinder -> Line(surface.frame.origin, surface.frame.z).takeIf { abs(surface.radius - size) <= tolerance.linear }
+        is Pipe -> surface.spine.takeIf { abs(surface.radius - size) <= tolerance.linear && (it is Line || it is Circle || it is Ellipse) }
+        else -> null
+    }
+
+    /** The way along the face's plane from [path] towards the other face of [ending]'s blend, as a [TubeSeam] side. */
+    private fun sideOf(path: Curve, ending: Ending, tubes: Tubes): Double {
+        val t = path.parameter(tubes.start)
+        val across = tubes.frame.z cross path.derivative(t)
+        val wall = ending.contactOn(other(ending, s)).let { it.point(it.parameter(path.point(t))) }
+        return if (((wall - path.point(t)) dot across) >= 0.0) 1.0 else -1.0
+    }
+
     fun joint(): Joint {
         if (convex(a) != convex(b)) {
             fail(
@@ -50,7 +108,7 @@ internal class TouchingMitre(
                 names,
             )
         }
-        val start = Vertex(crossing(a.contactOn(s), b.contactOn(s)))
+        val start = Vertex(tubes?.start ?: crossing(a.contactOn(s), b.contactOn(s)))
         val onX = crossing(a.contactOn(x), g.curve)
         val onY = crossing(b.contactOn(y), g.curve)
         val (reachX, reachY) = alongG(onX) to alongG(onY)
@@ -95,6 +153,18 @@ internal class TouchingMitre(
     private fun seam(start: Vertex, to: Vec3): Curve {
         // Chamfers do not touch where their contacts cross: they cross there, at the angle between their surfaces.
         if (a.flat && b.flat) return between(a.surface, b.surface, start.position, to, tolerance)
+        tubes?.let { tubes ->
+            return TubeSeam(
+                tubes.first,
+                tubes.second,
+                tubes.frame,
+                a.size,
+                sideOf(tubes.first, a, tubes),
+                sideOf(tubes.second, b, tubes),
+                start.position,
+                to,
+            )
+        }
         val margin = Vec3(1.0, 1.0, 1.0) * (start.position.distanceTo(to) * SEAM_MARGIN)
         val low = Vec3(minOf(start.position.x, to.x), minOf(start.position.y, to.y), minOf(start.position.z, to.z)) - margin
         val high = Vec3(maxOf(start.position.x, to.x), maxOf(start.position.y, to.y), maxOf(start.position.z, to.z)) + margin
@@ -139,5 +209,8 @@ internal class TouchingMitre(
     private companion object {
         const val MITRE_REACH = 8.0
         const val SEAM_MARGIN = 0.5
+
+        /** The parameter steps at which a path is checked to lie a radius below the face, from where the contacts meet. */
+        const val PATH_PROBES = 3
     }
 }

@@ -34,6 +34,7 @@ import dittocad.numbers.Message
 import dittocad.numbers.Rational
 import dittocad.numbers.Real
 import kotlin.concurrent.Volatile
+import kotlin.math.abs
 import kotlin.math.round
 
 /**
@@ -376,7 +377,8 @@ private class BlendBuild(
             !touched(face) ||
                 face.loops.any { loop -> loop.coedges.any { !touchesAtApex(it.edge, face) } }
         }
-            .map { face -> rebuilt(face).also { if (face.surface is Plane && touched(face)) requireSimple(it) } }
+            .map(::rebuilt)
+        val flat = body.faces.filter { it.surface is Plane && touched(it) }.mapTo(HashSet()) { it.name }
         val closed =
             rims.values.filter { it.edge.isClosed }.map(Rim::face) + balls.values.filter { it.edge.isClosed }.map(RollingBall::band) +
                 bands.values.filter { it.edge.isClosed }.map(ChamferBand::band)
@@ -387,7 +389,17 @@ private class BlendBuild(
         val chamfered = openBands.values.map { sweptFace(it.edge, it.first, it.second, it.surface, it.forward) }
         val canals = varyingRims.values.map { sweptFace(it.edge, it.plane, it.wall, it.surface, it.surfaceForward) }
         val swept = named(straight + round + rolled + conical + chamfered + canals + closed)
-        val blended = Body(faces + swept + joints.values.flatMap(Joint::corners))
+        // Blends that meet across a face leave it no room: what each made where they meet is made one.
+        val blended = MetAcross(
+            Body(faces + swept + joints.values.flatMap(Joint::corners)),
+            swept.mapTo(HashSet()) {
+                it.name
+            },
+            tolerance,
+        ).result()
+        // A flat face the blends changed is whole once what met across it is one: one left with contacts that run on
+        // into its boundary elsewhere has no room for the blend.
+        blended.faces.filter { it.name in flat && it.surface is Plane }.forEach(::requireSimple)
         val findings = BodyCheck.newFindings(blended, listOf(body), tolerance)
         if (findings.isNotEmpty()) {
             fail(
@@ -551,7 +563,9 @@ private class BlendBuild(
             contacts.filterKeys { it.first !in openBalls && it.first !in varying && it.first !in openBands && it.first !in varyingRims }
                 .map { (key, stretch) -> key.first to stretch } +
                 reEndings.toList()
-        val crowded = spans.filter { (_, now) -> now.length <= tolerance.linear }
+        // An edge the blends either side take the whole of, meeting across it, has no length left and is gone ([MetAcross]).
+        val met = reEndings.filterValues { abs(it.length) * it.curve.derivative(it.start).length <= tolerance.linear }.keys
+        val crowded = spans.filter { (was, now) -> was !in met && now.length <= tolerance.linear }
         val rimLimits = rims.values.associateWith { it.limit(chosen.toSet()) }
         val crowdedRims = rimLimits.filter { (rim, limit) -> limit - rim.size <= tolerance.linear }.keys
         if (crowded.isEmpty() && crowdedRims.isEmpty()) return

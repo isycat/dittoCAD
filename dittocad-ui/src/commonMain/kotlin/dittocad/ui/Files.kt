@@ -634,7 +634,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         // The new tab shows how its making and meshing go from here.
         opening = false
         openingName = null
-        val opening = OpenStart(file.name, asked, asked.elapsedNow(), workspace.opened)
+        val opening = OpenStart(file.name, asked, asked.elapsedNow(), workspace.opened, ::tell)
         val title = file.place?.takeIf { file.form == FileForm.FOLDER }?.let(::folderNameOf) ?: file.name
         val session = Session(document, title, place, workspace.evaluations, opening)
         // A document of several parts opens as a whole; one of a single part opens in that part.
@@ -652,9 +652,12 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
      * make them now, or each said to be unreadable.
      */
     private fun readOn(session: Session, geometryOnly: Boolean) {
-        if (geometryOnly) session.blendsAsFeatures()
+        if (geometryOnly) session.blendsAsFeatures { tell(session, it) }
         if (session.importedFiles().isNotEmpty()) request(FileRequest.RefreshImports(session))
     }
+
+    /** Tells the user, on [session]'s tab, [text]: how its document was read, nothing gone wrong in it. */
+    private fun tell(session: Session, text: String) = workspace.notices.notify(Tab.Part(session), Notice(text, failed = false))
 
     private suspend fun readF3d(file: OpenedFile): OpenedStep = try {
         readF3d(checkNotNull(file.bytes), "${file.name}.${file.form.extension}")

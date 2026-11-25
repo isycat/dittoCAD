@@ -44,7 +44,7 @@ class TracedOnCopiesJvmTest {
         val (a, b) = boreAgain.unshared() to flankAgain.unshared()
         val aside = curves(
             onAFreshThread {
-                intersectAside(Meet(a, b, Tolerance.DEFAULT, region, null)) { true }.onto(a, b, boreAgain, flankAgain)
+                intersectAside(Meet(a, b, Tolerance.DEFAULT, region, null), { true }).onto(a, b, boreAgain, flankAgain)
             },
         )
         assertTrue(own.isNotEmpty())

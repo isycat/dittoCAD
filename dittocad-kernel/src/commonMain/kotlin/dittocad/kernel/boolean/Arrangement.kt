@@ -19,6 +19,7 @@ import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.TouchingBranch
+import dittocad.kernel.geometry.Wanted
 import dittocad.kernel.geometry.beyond
 import dittocad.kernel.geometry.closings
 import dittocad.kernel.geometry.curveSurfaceContact
@@ -41,6 +42,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.LOOSEST_FIT
+import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.closelyBoxed
 import dittocad.kernel.topology.holds
@@ -169,14 +171,36 @@ internal class Arrangement(
         return asks.indices.map(found::getValue)
     }
 
-    /** The surfaces and curves one piece of [sharedOut] works on: the faces' and edges' own, or [copies] of its own. */
-    private class Own(val copies: Boolean) {
+    /**
+     * The surfaces, curves and faces one piece of [sharedOut] works on: the faces' and edges' own, or [copies] of its own,
+     * and the cells it tells hold no point of a face ([FaceCells]).
+     */
+    private inner class Own(val copies: Boolean) {
         private val surfaces = HashMap<Face, Surface>()
         private val curves = HashMap<Edge, Curve>()
+        private val faces = HashMap<Face, Face>()
+        private val edges = HashMap<Edge, Edge>()
+        private val ofCopies = HashMap<Edge, Edge>()
+
+        val cells: FaceCells = if (copies) FaceCells(tolerance) { reachAlong(ofCopies[it] ?: it) } else this@Arrangement.cells
 
         fun surfaceOf(face: Face): Surface = if (copies) surfaces.getOrPut(face) { face.surface.unshared() } else face.surface
 
         fun curveOf(edge: Edge): Curve = if (copies) curves.getOrPut(edge) { edge.curve.unshared() } else edge.curve
+
+        /** [face] on this piece's own surface, bounded by edges on its own curves. */
+        fun faceOf(face: Face): Face = if (!copies) {
+            face
+        } else {
+            faces.getOrPut(face) {
+                val loops = face.loops.map { loop -> Loop(loop.coedges.map { Coedge(edgeOf(it.edge), it.forward) }) }
+                Face(surfaceOf(face), face.forward, loops, face.name, face.origins)
+            }
+        }
+
+        private fun edgeOf(edge: Edge): Edge = edges.getOrPut(edge) {
+            Edge(curveOf(edge), edge.start, edge.end, edge.startVertex, edge.endVertex).also { ofCopies[it] = edge }
+        }
     }
 
     private val splits = (splitsAtVertices(target, tool) + splitsAtVertices(tool, target))
@@ -221,6 +245,22 @@ internal class Arrangement(
     /** How many pairs of faces, one of each solid, have boxes that meet: the pairs looked at. */
     val pairs: Int get() = met.size
 
+    /** The cells of space this thread tells hold no point of a face ([FaceCells]). */
+    private val cells by lazy { FaceCells(tolerance, ::reachAlong) }
+
+    /**
+     * Where [face] and [other] are asked to meet: within the box both reach, no further past their surfaces' borders than
+     * they reach, and, where either surface is searched, only on the two faces ([FaceValue]).
+     */
+    private fun askOf(face: Face, other: Face): Meet = Meet(
+        face.surface,
+        other.surface,
+        tolerance,
+        overlap(face.extent, other.extent),
+        maxOf(reachPast(face), reachPast(other)),
+        (FaceValue(face) to FaceValue(other)).takeIf { face.surface.isSearched || other.surface.isSearched },
+    )
+
     /**
      * Where the pairs of faces that are traced meet ([meetingOf]), worked out ahead and shared out among [split]'s
      * pieces ([sharedOut]) where it runs them side by side; none where it does not. Each answer, or the fault raised on
@@ -236,9 +276,7 @@ internal class Arrangement(
             (face.surface.isSearched || other.surface.isSearched) && twins[other] !== face && !eitherSideOfAPlane(face, other) &&
                 !ownPair(face, other) && !coincident(face, other, tolerance)
         }
-        val all = traced.map { (face, other) ->
-            Ahead(face, other, overlap(face.extent, other.extent), maxOf(reachPast(face), reachPast(other)))
-        }
+        val all = traced.map { (face, other) -> Ahead(face, other, askOf(face, other)) }
         // A meeting this thread keeps is the one asked here would give: it is taken as it is, never worked out again.
         val kept = all.mapNotNull { ask ->
             remembered(ask.on(ask.face.surface, ask.other.surface))?.let { (ask.face to ask.other) to Result.success(it) }
@@ -247,7 +285,9 @@ internal class Arrangement(
         if (asks.size < 2) return kept
         val found = sharedOut(asks) { ask, own ->
             val (a, b) = own.surfaceOf(ask.face) to own.surfaceOf(ask.other)
-            val meeting = if (own.copies) intersectAside(ask.on(a, b), going) else intersect(a, b, tolerance, ask.region, ask.past, going)
+            val asked = ask.on(a, b)
+            val wanted = asked.within?.let { Wanted(it, own.cells.holdsNone(own.faceOf(ask.face), own.faceOf(ask.other))) }
+            val meeting = if (own.copies) intersectAside(asked, going, wanted) else intersect(asked, wanted, going)
             Met(a, b, meeting)
         }
         // Each piece done, its curves are put on the surfaces themselves here, on the thread that goes on with them.
@@ -259,10 +299,10 @@ internal class Arrangement(
     /** A meeting worked out on [a] and [b], the faces' own surfaces or copies of them. */
     private class Met(val a: Surface, val b: Surface, val meeting: SurfaceIntersection)
 
-    /** A pair of faces whose surfaces are met ahead, within [region], no further than [past] beyond their borders. */
-    private inner class Ahead(val face: Face, val other: Face, val region: Aabb, val past: Double) {
+    /** A pair of faces whose surfaces are met ahead, as [asked] of their own surfaces. */
+    private class Ahead(val face: Face, val other: Face, val asked: Meet) {
         /** The meeting asked of surfaces [a] and [b], the faces' own or copies of them. */
-        fun on(a: Surface, b: Surface) = Meet(a, b, tolerance, region, past)
+        fun on(a: Surface, b: Surface) = asked.copy(a = a, b = b)
     }
 
     private val cuts = met
@@ -521,34 +561,15 @@ internal class Arrangement(
 
     private fun meetingOf(face: Face, other: Face): SurfaceIntersection {
         whileWanted(going)
+        val asked = askOf(face, other)
         ahead[face to other]?.let { met ->
             // Kept by this thread as the trace asked here would have kept it.
-            return met.getOrThrow().also { meeting ->
-                if (going()) {
-                    remember(
-                        Meet(
-                            face.surface,
-                            other.surface,
-                            tolerance,
-                            overlap(face.extent, other.extent),
-                            maxOf(reachPast(face), reachPast(other)),
-                        ),
-                        meeting,
-                    )
-                }
-            }
+            return met.getOrThrow().also { meeting -> if (going()) remember(asked, meeting) }
         }
         return if (coincident(face, other, tolerance)) {
             SurfaceIntersection.Coincident
         } else {
-            intersect(
-                face.surface,
-                other.surface,
-                tolerance,
-                overlap(face.extent, other.extent),
-                maxOf(reachPast(face), reachPast(other)),
-                going,
-            )
+            intersect(asked, asked.within?.let { Wanted(it, cells.holdsNone(face, other)) }, going)
         }
     }
 

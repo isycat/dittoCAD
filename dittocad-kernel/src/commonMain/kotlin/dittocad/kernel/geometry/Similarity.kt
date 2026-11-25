@@ -61,6 +61,24 @@ internal class Similarity(val factor: Double, val about: Vec3) {
         is ChordSide -> curve.grown(this)
         // Runs from 0 to 1 across the section, however large.
         is SectionAcross -> curve.grown(this)?.let { GrownCurve(it, 1.0) }
+        // Runs by the share of its chord, however large.
+        is TubeSeam -> curve(curve.first)?.let { one ->
+            curve(curve.second)?.let { other ->
+                GrownCurve(
+                    TubeSeam(
+                        one.curve,
+                        other.curve,
+                        frame(curve.frame),
+                        length(curve.radius),
+                        curve.firstSide,
+                        curve.secondSide,
+                        point(curve.start),
+                        point(curve.end),
+                    ),
+                    1.0,
+                )
+            }
+        }
         // Runs by the angle φ the balls' section turns through.
         is MitreSeam -> GrownCurve(
             MitreSeam(path(curve.first), path(curve.second), frame(curve.frame), length(curve.radius), point(curve.near)),

@@ -7,14 +7,16 @@ import dittocad.kernel.blend.Blends
 import dittocad.kernel.construct.Chamfers
 import dittocad.kernel.construct.Heals
 import dittocad.kernel.construct.Rounds
-import dittocad.kernel.construct.TurnedSections
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.interiorPoints
+import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.over
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
@@ -34,7 +36,7 @@ import kotlin.math.round
  * kinds, kinds the part already has): [part], with [rows] the blends made features, and [kept] the faces of blends left
  * on the solid, which a Fillet or Chamfer does not make again exactly.
  */
-class BlendsAsFeatures(val part: Part, val rows: List<FeatureId>, val kept: List<FaceName>)
+class BlendsAsFeatures(val part: Part, val rows: List<FeatureId>, val kept: List<FaceName>, val left: List<String> = emptyList())
 
 /**
  * This part with the fillets and chamfers of [feature], a solid read from a file, made Fillet and Chamfer features, as
@@ -53,7 +55,26 @@ fun Part.withBlendsAsFeatures(feature: FeatureId, evaluator: Evaluator = Evaluat
     val read = (original.definition as? ImportedFeature)?.takeIf { it.fromFile && it.placing != null && !moved }
     val solid = read?.let { runCatching { evaluator.solidsOf(this, it.step) }.getOrNull()?.singleOrNull() }
     val whole = solid?.let { evaluator.ownBodyOf(original, this) }
-    return whole?.let { Lifting(this, original, solid, it, evaluator).lifted() }
+    return whole?.let {
+        val lifted = tried { Lifting(this, original, solid, it, evaluator).lifted() }
+        lifted.failed?.let { why ->
+            BlendsAsFeatures(this, emptyList(), emptyList(), listOf("its fillets and chamfers stay as the file has them: $why"))
+        }
+            ?: lifted.value
+    }
+}
+
+/** What some work gave, [value], or why the kernel failed it, [failed]. */
+private class Tried<T>(val value: T?, val failed: String?)
+
+/**
+ * What [work] gives, or why where the kernel throws reading or remaking a file's geometry rather than saying why: what
+ * it was asked about then stays on the solid as the file has it, said so, and the file opens as read.
+ */
+private inline fun <T> tried(work: () -> T?): Tried<T> = runCatching(work).fold({ Tried(it, null) }) { failed ->
+    // Only the kernel's own errors are told and gone past: running out of memory or stack is no answer about the file.
+    if (failed !is RuntimeException) throw failed
+    Tried(null, "the engine failed (${failed.message ?: failed::class.simpleName})")
 }
 
 /**
@@ -93,52 +114,77 @@ private class Blend(
     }
 }
 
-/** The blends of [body]: its chains of fillets, and its chamfers cut the one distance back on either side. */
-private fun blendsOf(body: Body, near: Double, tolerance: Tolerance): List<Blend> {
-    val fillets = Rounds.withSwept(body, tolerance).groupBy { it.chain + it.face }.map { (faces, chain) ->
+/**
+ * The blends of [body]: its chains of fillets, and its chamfers cut the one distance back on either side; with why
+ * either could not be read, where it could not.
+ */
+private fun blendsOf(body: Body, near: Double, tolerance: Tolerance): Pair<List<Blend>, List<String>> {
+    val rounds = tried { Rounds.withSwept(body, tolerance) }
+    val cuts = tried { Chamfers.of(body, tolerance) }
+    val fillets = rounds.value.orEmpty().groupBy { it.chain + it.face }.map { (faces, chain) ->
         Blend(faces, chain.map { it.sides }, BlendShape.FILLET, chain.first().radius)
     }
-    val chamfers = Chamfers.of(body, tolerance).filter { cut ->
+    val chamfers = cuts.value.orEmpty().filter { cut ->
         cut.all { abs(it.distances.first - it.distances.second) <= near }
     }.map { cut ->
         Blend(cut.flatMapTo(HashSet()) { it.faces }, cut.map { it.first to it.second }, BlendShape.CHAMFER, cut.first().distances.first)
     }
-    return fillets + chamfers
+    val unread = listOfNotNull(
+        rounds.failed?.let { "its fillets stay as the file has them: $it" },
+        cuts.failed?.let { "its chamfers stay as the file has them: $it" },
+    )
+    return fillets + chamfers to unread
 }
 
 /**
  * [body] with [blend] off, where it of its size on the edges it blended makes [body] again: every face where one lay,
  * and the same volume; else null.
  */
-private fun peeled(body: Body, blend: Blend, near: Double, tolerance: Tolerance): Body? {
-    val sharp = blend.off(body, tolerance) ?: return null
-    val again = blend.on(sharp, sizeOf(blend.size, near), tolerance)
-    return sharp.takeIf { again != null && sameSolid(body, again, near) }
+private fun peeled(body: Body, blend: Blend, near: Double, tolerance: Tolerance): Tried<Body> = tried {
+    val sharp = blend.off(body, tolerance)
+    val again = sharp?.let { blend.on(it, sizeOf(blend.size, near), tolerance) }
+    sharp.takeIf { again != null && sameSolid(body, again, near) }
 }
 
 /**
- * Whether [made] is [read] again: each corner of either on an edge of the other, and each face of either on the surface
- * of a face of the other. Faces on the same surfaces meeting at the same corners bound the same solid, told without
- * integrating its volume or searching inside each face, which over a file's fitted faces takes seconds. A corner is
- * asked to lie on an edge, not at a corner, as a file may split an edge where nothing meets, or seat a closed edge's one
- * corner anywhere round it.
+ * Whether [made] is [read] again: each face of either lying where a face of the other lies ([facesMatched]), and each
+ * corner of either on an edge of the other. Faces lying where the other's lie and meeting at the same corners bound the
+ * same solid, told without integrating its volume, which over a file's fitted faces takes seconds. A corner is asked to
+ * lie on an edge, not at a corner, as a file may split an edge where nothing meets, or seat a closed edge's one corner
+ * anywhere round it.
  */
-private fun sameSolid(read: Body, made: Body, near: Double): Boolean {
-    val tolerance = Tolerance(linear = near, angular = near / maxOf((read.bounds.max - read.bounds.min).length, 1.0))
-    return cornersOn(read, made, near) && cornersOn(made, read, near) && facesOn(read, made, tolerance) && facesOn(made, read, tolerance)
-}
+private fun sameSolid(read: Body, made: Body, near: Double): Boolean = cornersOn(read, made, near) && cornersOn(made, read, near) &&
+    facesMatched(read, made, near).values.none { it == null } && facesMatched(made, read, near).values.none { it == null }
 
-/** Whether each face of [each] lies on the surface of a face of [of], the face of its own name asked first. */
-private fun facesOn(each: Body, of: Body, tolerance: Tolerance): Boolean {
-    val named = of.faces.groupBy { it.name }
-    return each.faces.all { face ->
+/**
+ * For each face of [read], the face of [made] that lies where it does, within [near]; null for one none does. The face
+ * of its own name is asked first, on its surface where one of its edges runs. Any other lies where it does on the same
+ * surface and holding a point inside it, or, as a file writes a fillet as a fitted patch where one made here is a torus,
+ * holding each of the points inside it a face is first asked about ([interiorPoints]).
+ */
+private fun facesMatched(read: Body, made: Body, near: Double): Map<FaceName, FaceName?> {
+    val tolerance = Tolerance(linear = near, angular = near / maxOf((read.bounds.max - read.bounds.min).length, 1.0))
+    val named = made.faces.groupBy { it.name }
+    return read.faces.associate { face ->
         val at = face.edges.firstOrNull()?.midpoint
-        val lies = { other: Face ->
+        val own = named[face.name].orEmpty().firstOrNull { other ->
             other.surface === face.surface || (at != null && other.surface.coincidesWith(face.surface, tolerance, at))
         }
-        named[face.name].orEmpty().any(lies) ||
-            of.faces.any { other -> at != null && other.bounds.contains(at, tolerance.linear) && lies(other) }
+        face.name to (own ?: elsewhere(face, made, tolerance))?.name
     }
+}
+
+/** The face of [made] lying where [face] lies, not of its name: on its surface, or holding the points inside it. */
+private fun elsewhere(face: Face, made: Body, tolerance: Tolerance): Face? {
+    val inside = face.interiorPoints().take(POINTS_ASKED).takeIf { it.isNotEmpty() } ?: return null
+    val holds = { other: Face, p: Vec3 -> other.bounds.contains(p, tolerance.linear) && other.locate(p, tolerance) != Containment.OUTSIDE }
+    return made.faces.firstOrNull { other ->
+        other.surface.coincidesWith(face.surface, tolerance, inside.first()) &&
+            holds(other, inside.first())
+    }
+        ?: made.faces.firstOrNull { other ->
+            inside.all { p -> abs(other.surface.signedDistance(p)) <= tolerance.linear && holds(other, p) }
+        }
 }
 
 /** Whether each corner of [each] lies within [near] of an edge of [of]. */
@@ -160,31 +206,64 @@ private class Lifting(val part: Part, val original: Feature, val solid: Imported
     private val near = maxOf(TOUCHING, whole.fit)
     private val tolerance = Tolerance.DEFAULT.over(solid.body)
 
-    /** The part with the solid's blends features where they can be, and the faces of those left on it; null where none can. */
+    /**
+     * The part with the solid's blends features where they can be, the faces of those left on it, and why each the
+     * engine failed on, or whose sharp solid a file cannot hold, stays; null where nothing comes off and nothing failed.
+     */
     fun lifted(): BlendsAsFeatures? {
-        val blends = underFirst(blendsOf(solid.body, near, tolerance))
-        val (sharp, off) = peeling(solid.body, blends.asReversed(), blends.asReversed(), emptyList())
+        val (found, unread) = blendsOf(solid.body, near, tolerance)
+        val blends = underFirst(found)
+        val (steps, failed) = peeling(solid.body, blends.asReversed(), blends.asReversed(), emptyList(), emptyMap())
+        // The most that come off, in the order they came off, whose sharp solid a file holds: the rest stay on the solid.
+        val written = steps.indices.reversed().firstNotNullOfOrNull { last -> written(steps[last].second)?.let { last + 1 to it } }
+        val off = steps.take(written?.first ?: 0).map { it.first }
+        val unwritable = steps.drop(off.size).map { (blend, _) -> blend to "taken off, the solid left is one a STEP file cannot hold" }
+        val left =
+            unread + (failed.filterKeys { it !in off } + unwritable).map { (blend, why) -> "${told(blend)} stays as the file has it: $why" }
         // Each goes back on in the order they came off, last first, so each feature makes what its put-back made.
-        val made = off.takeIf { it.isNotEmpty() }?.let { built(sharp, it.asReversed()) }
-        val kept = blends.filter { it !in off }.flatMap { it.faces }.distinct()
-        return made?.let { (part, rows) -> BlendsAsFeatures(part, rows, kept.map { FaceName(scope + it.value) }) }
+        val made = written?.let { (_, step) -> built(step, off.asReversed()) }
+        val kept = blends.filter { it !in off }.flatMap { it.faces }.distinct().map { FaceName(scope + it.value) }
+        return made?.let { (part, rows) -> BlendsAsFeatures(part, rows, kept, left) }
+            ?: left.takeIf { it.isNotEmpty() }?.let { BlendsAsFeatures(part, emptyList(), kept, it) }
     }
+
+    /** [blend] as a user reads it: what it is and the faces of the file it is. */
+    private fun told(blend: Blend): String = "the ${blend.shape.word} ${blend.faces.joinToString { it.value }}"
 
     /**
      * [body] with what of [tried], latest first, comes off, each once every blend over it is off and only where a feature
-     * puts it back, after [off], and those; then again with what is left beside one that came off, which may come off
-     * now its neighbour is gone, until nothing more does.
+     * puts it back, after [steps], each blend that came off with the solid it left; then again with what is left beside
+     * one that came off, which may come off now its neighbour is gone, until nothing more does. With them, why the
+     * engine failed each it failed on, [failed] those it failed on before.
      */
-    private tailrec fun peeling(body: Body, tried: List<Blend>, left: List<Blend>, off: List<Blend>): Pair<Body, List<Blend>> {
-        val (next, now) = tried.fold(body to emptyList<Blend>()) { (at, now), blend ->
-            val blocked = left.any { other -> other !== blend && other !in now && other.liesOver(blend) }
-            val peeled = if (blocked) null else peeled(at, blend, near, tolerance)
-            peeled?.let { it to now + blend } ?: (at to now)
+    private tailrec fun peeling(
+        body: Body,
+        tried: List<Blend>,
+        left: List<Blend>,
+        steps: List<Pair<Blend, Body>>,
+        failed: Map<Blend, String>,
+    ): Pair<List<Pair<Blend, Body>>, Map<Blend, String>> {
+        val (now, failing) = tried.fold(emptyList<Pair<Blend, Body>>() to failed) { (now, failing), blend ->
+            val blocked = left.any { other -> other !== blend && now.none { it.first === other } && other.liesOver(blend) }
+            val peeled = if (blocked) null else peeled(now.lastOrNull()?.second ?: body, blend, near, tolerance)
+            peeled?.value?.let { now + (blend to it) to failing } ?: (now to (peeled?.failed?.let { failing + (blend to it) } ?: failing))
         }
-        if (now.isEmpty()) return body to off
-        val rest = left.filter { it !in now }
-        val freed = now.flatMapTo(HashSet()) { blend -> blend.faces.flatMap { beside[it].orEmpty() } }
-        return peeling(next, rest.filter { blend -> (blend.faces + blend.sideFaces).any { it in freed } }, rest, off + now)
+        if (now.isEmpty()) return steps to failing
+        val rest = left.filter { blend -> now.none { it.first === blend } }
+        val freed = now.flatMapTo(HashSet()) { (blend, _) -> blend.faces.flatMap { beside[it].orEmpty() } }
+        val next = rest.filter { blend -> (blend.faces + blend.sideFaces).any { it in freed } }
+        return peeling(now.last().second, next, rest, steps + now, failing)
+    }
+
+    /** A STEP file of the solid as [sharp], its faces keeping their names; null where an edge of it is one a file cannot hold. */
+    private fun written(sharp: Body): String? {
+        val kept = sharp.faces.mapTo(HashSet()) { it.name }
+        val solids = listOf(StepSolid(solid.name, sharp, solid.colour, solid.faceColours.filterKeys { it in kept }))
+        return try {
+            StepExport.write(solid.name, solids, "")
+        } catch (_: IllegalStateException) {
+            null
+        }
     }
 
     /** The faces of the solid as read that share an edge with each. */
@@ -194,16 +273,10 @@ private class Lifting(val part: Part, val original: Feature, val solid: Imported
     }
 
     /**
-     * The part with the solid stored as [sharp], [blends] off it, and [blends], in the order they go on, features after
+     * The part with the solid stored as [step], [blends] off it, and [blends], in the order they go on, features after
      * it, with those features; null where it does not make the solid again.
      */
-    private fun built(sharp: Body, blends: List<Blend>): Pair<Part, List<FeatureId>>? {
-        val kept = sharp.faces.mapTo(HashSet()) { it.name }
-        val step = StepExport.write(
-            solid.name,
-            listOf(StepSolid(solid.name, sharp, solid.colour, solid.faceColours.filterKeys { it in kept })),
-            "",
-        )
+    private fun built(step: String, blends: List<Blend>): Pair<Part, List<FeatureId>>? {
         val start = part.updating(original.id) { it.copy(definition = (it.definition as ImportedFeature).copy(step = step)) }
         // Each row blends the faces lying where its sides lay as the features before it leave them.
         val (built, rows) = rowsOf(blends).fold(start to emptyList<FeatureId>()) { (at, rows), row ->
@@ -214,7 +287,7 @@ private class Lifting(val part: Part, val original: Feature, val solid: Imported
         }
         val made = evaluator.ownBodyOf(built.feature(original.id), built, rows.map(built::feature))?.takeIf { sameSolid(whole, it, near) }
         return made?.let {
-            val names = TurnedSections.matched(whole, it, near)
+            val names = facesMatched(whole, it, near)
             val renamed = names.entries.filter { (from, to) -> from != to }.associate { (from, to) -> from.value to checkNotNull(to).value }
             (if (renamed.isEmpty()) built else built.renamingFaces(original.id, renamed)) to rows
         }?.takeIf { (renamed, rows) -> readsNoBlend(built, renamed, rows) }
@@ -246,7 +319,7 @@ private class Lifting(val part: Part, val original: Feature, val solid: Imported
      */
     private fun namesOn(at: Part, rows: List<FeatureId>): Map<FaceName, FaceName>? {
         val made = evaluator.ownBodyOf(at.feature(original.id), at, rows.map(at::feature)) ?: return null
-        return TurnedSections.matched(whole, made, near).mapNotNull { (read, there) -> there?.let { read to it } }.toMap()
+        return facesMatched(whole, made, near).mapNotNull { (read, there) -> there?.let { read to it } }.toMap()
     }
 
     /** A Fillet or Chamfer of [row]'s shape and size on every edge between a face on one side of one of its pieces and one on the other. */
@@ -283,20 +356,31 @@ private fun freeName(base: String, taken: Collection<String>): String =
 private const val MOST_PLACES = 9
 private const val TEN = 10.0
 
+// How many points inside a face are asked to lie on another written another way: the middles and thirds of its chords.
+private const val POINTS_ASKED = 9
+
 // The name of a blend put back to check it, never kept.
 private const val PUT_BACK = "put back"
 
+/** A [document] with its files' fillets and chamfers made features where they can be, and [told], each left and why. */
+class BlendsFound(val document: Document, val told: List<String>)
+
 /**
  * This document with the fillets and chamfers of every solid its parts read from a file made Fillet and Chamfer
- * features where one makes them again exactly ([withBlendsAsFeatures]), as a file is imported; this same document where
- * none is.
+ * features where one makes them again exactly ([withBlendsAsFeatures]), as a file is imported, the same document where
+ * none is; and for the user, each that stays on its solid because the engine failed on it, by the solid's name.
  */
-fun Document.withBlendsAsFeatures(): Document {
-    val parts = parts.map { part ->
+fun Document.withBlendsAsFeatures(): BlendsFound {
+    val found = parts.map { part ->
         val evaluator = Evaluator()
-        part.features.filter { (it.definition as? ImportedFeature)?.fromFile == true }.fold(part) { at, solid ->
-            at.withBlendsAsFeatures(solid.id, evaluator)?.part ?: at
+        part.features.filter {
+            (it.definition as? ImportedFeature)?.fromFile == true
+        }.fold(part to emptyList<String>()) { (at, told), solid ->
+            val lifted = at.withBlendsAsFeatures(solid.id, evaluator)
+            (lifted?.part ?: at) to told + lifted?.left.orEmpty().map { "${solid.name}: $it" }
         }
     }
-    return if (parts.zip(this.parts).all { (now, was) -> now === was }) this else copy(parts = parts)
+    val parts = found.map { it.first }
+    val document = if (parts.zip(this.parts).all { (now, was) -> now === was }) this else copy(parts = parts)
+    return BlendsFound(document, found.flatMap { it.second })
 }

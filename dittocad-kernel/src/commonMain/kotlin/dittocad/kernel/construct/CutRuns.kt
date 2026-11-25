@@ -37,7 +37,7 @@ internal object CutRuns {
     fun of(body: Body, rounds: List<Round>, closing: Set<FaceName>, tolerance: Tolerance): Cut? {
         val run = Run.of(body, closing, tolerance) ?: return null
         val cutter = run.besideOf(rounds)?.let { beside -> cutterOf(run, beside, rounds.first().radius, tolerance) } ?: return null
-        val cut = Booleans.subtract(withoutPointEdges(body, run.worked.linear), cutter, tolerance).orNull() ?: return null
+        val cut = Booleans.subtract(body.withoutPointEdges(run.worked.linear), cutter, tolerance).orNull() ?: return null
         val named = named(cut, body)
         // What is left of the run, as a file's fitted fillet strays past the faces it rounded, closes with the rest.
         val left = closing + named.faces.map { it.name }.filter { it.value.startsWith(PREFIX) }
@@ -192,45 +192,6 @@ internal object CutRuns {
         return Body(faces, null)
     }
 
-    /**
-     * [body] with each edge no longer than [point], other than a closed one, taken out, its two ends one vertex: a file
-     * writes such an edge where a face it cut along ran out to nothing, as the door stop's pocket fillet does where the
-     * slope crosses the top of its side wall, and a cut through that place has no edge there to part.
-     */
-    private fun withoutPointEdges(body: Body, point: Double): Body {
-        val points = body.edges.filter { !it.isClosed && it.bounds.size.length <= point }
-        if (points.isEmpty()) return body
-        val one = HashMap<Vertex, Vertex>()
-        fun Vertex.kept(): Vertex = one[this]?.kept() ?: this
-        points.forEach { edge ->
-            if (edge.startVertex.kept() !==
-                edge.endVertex.kept()
-            ) {
-                one[edge.endVertex.kept()] = edge.startVertex.kept()
-            }
-        }
-        val gone = points.toSet()
-        val remade = HashMap<Edge, Edge>()
-        fun Edge.kept(): Edge = remade.getOrPut(this) {
-            if (startVertex.kept() === startVertex &&
-                endVertex.kept() === endVertex
-            ) {
-                this
-            } else {
-                Edge(curve, start, end, startVertex.kept(), endVertex.kept())
-            }
-        }
-        return Body(
-            body.faces.map { face ->
-                val loops = face.loops.map { loop ->
-                    Loop(loop.coedges.filter { it.edge !in gone }.map { Coedge(it.edge.kept(), it.forward) })
-                }
-                Face(face.surface, face.forward, loops, face.name, face.origins)
-            },
-            body.motion,
-        )
-    }
-
     /** How far back from a run's rail its cut starts, as a share of the fillet's radius. */
     private const val BACK = 0.5
 
@@ -241,4 +202,43 @@ internal object CutRuns {
     private const val FITTED = 1e-2
 
     private const val PREFIX = "cut-run:"
+}
+
+/**
+ * This body with each edge no longer than [point], other than a closed one, taken out, its two ends one vertex: a file
+ * writes such an edge where a face it cut along ran out to nothing, as the door stop's pocket fillet does where the
+ * slope crosses the top of its side wall, and a cut through that place has no edge there to part. Those [except] holds to stay.
+ */
+internal fun Body.withoutPointEdges(point: Double, except: (Edge) -> Boolean = { false }): Body {
+    val points = edges.filter { !it.isClosed && it.bounds.size.length <= point && !except(it) }
+    if (points.isEmpty()) return this
+    val one = HashMap<Vertex, Vertex>()
+    fun Vertex.kept(): Vertex = one[this]?.kept() ?: this
+    points.forEach { edge ->
+        if (edge.startVertex.kept() !==
+            edge.endVertex.kept()
+        ) {
+            one[edge.endVertex.kept()] = edge.startVertex.kept()
+        }
+    }
+    val gone = points.toSet()
+    val remade = HashMap<Edge, Edge>()
+    fun Edge.kept(): Edge = remade.getOrPut(this) {
+        if (startVertex.kept() === startVertex &&
+            endVertex.kept() === endVertex
+        ) {
+            this
+        } else {
+            Edge(curve, start, end, startVertex.kept(), endVertex.kept())
+        }
+    }
+    return Body(
+        faces.map { face ->
+            val loops = face.loops.map { loop ->
+                Loop(loop.coedges.filter { it.edge !in gone }.map { Coedge(it.edge.kept(), it.forward) })
+            }
+            Face(face.surface, face.forward, loops, face.name, face.origins)
+        },
+        motion,
+    )
 }

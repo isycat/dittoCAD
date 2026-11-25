@@ -25,6 +25,7 @@ import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.TouchingBranch
+import dittocad.kernel.geometry.TubeSeam
 import dittocad.kernel.geometry.closedSideSweep
 import dittocad.kernel.geometry.closings
 import dittocad.kernel.geometry.framed
@@ -1044,6 +1045,8 @@ private fun Face.along(curve: Curve, a: Double, b: Double, areaAlone: Boolean, a
     return when {
         exact != null -> gauss(a, b, exact, f)
         curve is BSplineCurve -> settled(a, b, Check(agreed()), f = f)
+        // Two blends' seam leaves its touching point flat and turns square to their paths' plane: no one rule fits it.
+        curve is TubeSeam -> settled(a, b, Check(agreed()), f = f)
         curve is IntersectionCurve && inRuns(curve) -> curve.runs(a, b).fold(Integrals.ZERO) { sum, run ->
             sum + spans(run, curve).zipWithNext().fold(Integrals.ZERO) { inRun, (from, to) ->
                 inRun + settled(from, to, Check(agreed(), rules = listOf(FOUR_POINT, EIGHT_POINT, SIXTEEN_POINT))) { at(run.at(it)) }

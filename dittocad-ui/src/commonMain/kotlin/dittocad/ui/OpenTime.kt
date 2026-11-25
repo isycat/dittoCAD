@@ -14,10 +14,14 @@ data class OpenTime(val name: String, val read: Duration, val made: Duration, va
     private fun Duration.ms() = "$inWholeMilliseconds ms"
 }
 
-/** A file being opened: [name], asked for at [asked] and read into a document after [read]; [done] is told how it went. */
+/**
+ * A file being opened: [name], asked for at [asked] and read into a document after [read]; [done] is told how it went,
+ * and [told] takes what the user is told of how its tab's document was read once it has opened.
+ */
 class OpenStart internal constructor(
     val name: String,
     val asked: TimeSource.Monotonic.ValueTimeMark,
     val read: Duration,
     val done: (OpenTime) -> Unit,
+    val told: (Session, String) -> Unit = { _, _ -> },
 )

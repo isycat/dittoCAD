@@ -505,7 +505,7 @@ class Session(
         view.findGroups()
         view.framedOnce()
         // A file from an older version is made as it was, as part of opening it: nothing to undo, nothing to save.
-        upgradeOnOpen()
+        upgradeOnOpen { opening?.told?.invoke(this, it) }
     }
 
     /**

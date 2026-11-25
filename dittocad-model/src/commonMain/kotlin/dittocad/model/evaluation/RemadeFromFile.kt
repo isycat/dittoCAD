@@ -10,6 +10,8 @@ import dittocad.kernel.construct.PrismSection
 import dittocad.kernel.construct.PrismSections
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
+import dittocad.kernel.construct.TubePath
+import dittocad.kernel.construct.Tubes
 import dittocad.kernel.construct.TurnedPiece
 import dittocad.kernel.construct.TurnedSection
 import dittocad.kernel.construct.TurnedSections
@@ -39,6 +41,7 @@ import dittocad.model.document.FixedPlane
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
+import dittocad.model.document.PathReference
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveAxis
 import dittocad.model.document.RevolveFeature
@@ -49,6 +52,7 @@ import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchDirection
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPointId
+import dittocad.model.document.SweepFeature
 import dittocad.model.document.TargetMode
 import dittocad.model.document.TargetScope
 import dittocad.model.document.UNSCALED
@@ -59,7 +63,8 @@ import kotlin.math.ceil
 /**
  * This part with [feature], a solid read from a file, made again as the features that make it (Model: closed kinds, kinds
  * the part already has): a prism as a sketch of its section and an extrusion of it, else a solid every face of which
- * turns about one axis as a sketch of its half section and a whole-turn revolve, else prisms stacked as an extrusion
+ * turns about one axis as a sketch of its half section and a whole-turn revolve, else a round bar bent along lines and
+ * arcs in one plane as a circle swept along a sketch of them, else prisms stacked as an extrusion
  * each, or a turned or stacked base with each hole, pocket, slot or flat in it an extrusion or a revolve cutting it, each
  * lug or pin standing out of it one adding to it. The first new
  * feature keeps the feature's id, name and where it stands, so its volume is the same volume, and every face another
@@ -90,7 +95,8 @@ fun Part.remadeAsFeatures(feature: FeatureId, evaluator: Evaluator = Evaluator()
 private fun Part.remadeAsFound(original: Feature, solid: Body, evaluator: Evaluator): FeatureConversion {
     val prism = PrismSections.of(solid, Tolerance.DEFAULT)
     val turned = if (prism is Outcome.Done) null else TurnedSections.of(solid, Tolerance.DEFAULT)
-    val several = if (prism is Outcome.Done || turned is Outcome.Done) null else Decompositions.of(solid, Tolerance.DEFAULT)
+    val tube = if (prism is Outcome.Done || turned is Outcome.Done) null else Tubes.of(solid, Tolerance.DEFAULT)
+    val several = if (tube == null || tube is Outcome.Done) null else Decompositions.of(solid, Tolerance.DEFAULT)
     val sizes = { rounded: Boolean -> Sizes(if (rounded) maxOf(TOUCHING, solid.fit) * ROUNDING_SHARE else null) }
     val readings: Sequence<(Boolean) -> List<MadeAgain>> = when {
         prism is Outcome.Done -> sequenceOf { rounded ->
@@ -99,6 +105,7 @@ private fun Part.remadeAsFound(original: Feature, solid: Body, evaluator: Evalua
         turned is Outcome.Done -> sequenceOf { rounded ->
             listOf(MadeAgain("profile", sketchOf(turned.value, sizes(rounded)), revolveOf(turned.value)))
         }
+        tube is Outcome.Done -> sequenceOf { rounded -> listOf(sweepOf(tube.value, sizes(rounded))) }
         several is Outcome.Done -> several.value.take(READINGS_TRIED).map { decomposition ->
             { rounded: Boolean ->
                 madeOf(decomposition, BodyId.of(original.id), (solid.bounds.max - solid.bounds.min).length, rounded, sizes(rounded))
@@ -135,8 +142,37 @@ private fun whyNot(solid: Body, several: String): String {
     }
 }
 
-/** One feature a solid is made again of: a sketch, named for what it draws, and what [definition] makes of it. */
-private class MadeAgain(val name: String, val sketch: SketchDefinition, val definition: (FeatureId) -> FeatureDefinition)
+/**
+ * One feature a solid is made again of: a sketch, named for what it draws, a sketch of the path it is carried [along]
+ * where it is swept, and what [definition] makes of the two.
+ */
+private class MadeAgain(
+    val name: String,
+    val sketch: SketchDefinition,
+    val along: SketchDefinition?,
+    val definition: (FeatureId, FeatureId?) -> FeatureDefinition,
+) {
+    constructor(name: String, sketch: SketchDefinition, definition: (FeatureId) -> FeatureDefinition) :
+        this(name, sketch, null, { drawn, _ -> definition(drawn) })
+}
+
+/**
+ * The bar [tube] is as a circle carried along its path: the circle drawn square to the path where it starts, the path's
+ * lines and arcs in the plane they lie in, sizes written by [sizes].
+ */
+private fun sweepOf(tube: TubePath, sizes: Sizes): MadeAgain {
+    val start = tube.place(tube.start)
+    // Its x in the path's plane, so where a bend divides the circle is where it starts round.
+    val across = FixedPlane(start.list, (tube.normal cross tube.startWay).list, tube.startWay.list)
+    val circle = SketchDefinition(fixed = across).withCircle(Vec2(0.0, 0.0) to tube.radius).sized(sizes, tube.radius)
+    val plane = FixedPlane(tube.origin.list, tube.x.list, tube.normal.list)
+    val corners = listOf(tube.start) + tube.segments.map(Segment::end)
+    val scale = corners.maxOf { maxOf(abs(it.x), abs(it.y)) }
+    val path = SketchDefinition(fixed = plane).withRun(tube.start, tube.segments, closed = false).sized(sizes, scale)
+    return MadeAgain("profile", circle, path) { drawn, along ->
+        SweepFeature(ProfileDefinition.Sketched(drawn), PathReference.Curves(checkNotNull(along), path.curves.map { it.id }))
+    }
+}
 
 /** The features [decomposition] says make the volume [body]: its base first, then each boss and cut, through-all cuts [size] long. */
 private fun madeOf(decomposition: Decomposition, body: BodyId, size: Double, whole: Boolean, sizes: Sizes): List<MadeAgain> {
@@ -215,11 +251,15 @@ private fun extrusionOf(section: PrismSection, operation: Operation, sizes: Size
 private fun Part.remadeAs(original: Feature, solid: Body, made: List<MadeAgain>, evaluator: Evaluator): FeatureConversion {
     val feature = original.id
     val (part, added) = made.foldIndexed(this to emptyList<FeatureId>()) { i, (part, added), one ->
-        val (sketched, sketch) = part.adding("${original.name} ${one.name}", SketchFeature(one.sketch), original.priority, original.element)
+        val (drawn, sketch) = part.adding("${original.name} ${one.name}", SketchFeature(one.sketch), original.priority, original.element)
+        val (sketched, path) = one.along?.let { along ->
+            drawn.adding("${original.name} path", SketchFeature(along), original.priority, original.element)
+        } ?: (drawn to null)
         if (i == 0) {
-            sketched.updating(feature) { it.copy(definition = one.definition(sketch)) } to added
+            sketched.updating(feature) { it.copy(definition = one.definition(sketch, path)) } to added
         } else {
-            val (next, id) = sketched.adding("${original.name} ${one.name}", one.definition(sketch), original.priority, original.element)
+            val made = one.definition(sketch, path)
+            val (next, id) = sketched.adding("${original.name} ${one.name}", made, original.priority, original.element)
             next.updating(id) { it.standingAs(original) } to added + id
         }
     }
@@ -299,12 +339,18 @@ private fun SketchDefinition.withCircle(circle: Pair<Vec2, Double>): SketchDefin
 }
 
 /** This sketch with [loop]'s corners as points and its pieces as lines and arcs through them, held as they lie. */
-private fun SketchDefinition.withLoop(loop: ProfileLoop.Path): SketchDefinition {
-    val corners = listOf(loop.start) + loop.segments.map(Segment::end).dropLast(1)
+private fun SketchDefinition.withLoop(loop: ProfileLoop.Path): SketchDefinition = withRun(loop.start, loop.segments, closed = true)
+
+/**
+ * This sketch with the pieces [segments] from [start] as lines and arcs, their corners as points, held as they lie: back
+ * to [start] where [closed], else ending where the last piece does.
+ */
+private fun SketchDefinition.withRun(start: Vec2, segments: List<Segment>, closed: Boolean): SketchDefinition {
+    val corners = listOf(start) + segments.map(Segment::end).let { if (closed) it.dropLast(1) else it }
     val (withPoints, ids) = corners.fold(this to emptyList<SketchPointId>()) { (sketch, ids), p ->
         sketch.addingPoint(p.x, p.y).let { (next, id) -> next to ids + id }
     }
-    val (drawn, curves) = loop.segments.foldIndexed(withPoints to emptyList<SketchCurveId>()) { i, (sketch, curves), segment ->
+    val (drawn, curves) = segments.foldIndexed(withPoints to emptyList<SketchCurveId>()) { i, (sketch, curves), segment ->
         val (from, to) = ids[i] to ids[(i + 1) % ids.size]
         when (segment) {
             is Segment.LineTo -> sketch.addingCurve { SketchCurve.Line(it, from, to) }
@@ -317,20 +363,20 @@ private fun SketchDefinition.withLoop(loop: ProfileLoop.Path): SketchDefinition 
         }.let { (next, curve) -> next to curves + curve }
     }
     val size = corners.maxOf { maxOf(abs(it.x), abs(it.y)) }
-    return held(loop, corners, size).fold(drawn) { sketch, relation -> sketch.constrained(relation(curves, ids)) }
+    return held(segments, corners, size, closed).fold(drawn) { sketch, relation -> sketch.constrained(relation(curves, ids)) }
 }
 
 /**
- * The relations the pieces of [loop], from [corners], hold exactly, to the share of [size] doubles carry: lines along
- * the sketch's x or its y, and pieces meeting smoothly. Each is given the sketch's curves and points.
+ * The relations the pieces [segments], from [corners], hold exactly, to the share of [size] doubles carry: lines along
+ * the sketch's x or its y, a regular polygon's sides alike, and pieces meeting smoothly. Each is given the sketch's curves and points.
  */
 private fun held(
-    loop: ProfileLoop.Path,
+    segments: List<Segment>,
     corners: List<Vec2>,
     size: Double,
+    closed: Boolean,
 ): List<(List<SketchCurveId>, List<SketchPointId>) -> SketchConstraint> {
     val near = EXACT_SHARE * size
-    val segments = loop.segments
     val lines = segments.indices.mapNotNull { i ->
         val way = segments[i].end - corners[i]
         when {
@@ -340,7 +386,53 @@ private fun held(
             else -> null
         }
     }
-    val smooth = segments.indices.mapNotNull { i ->
+    return lines + alike(segments, corners, near) + smoothOf(segments, corners, closed)
+}
+
+/**
+ * The relations a polygon's sides hold as a person draws a regular one, a hexagon: of the lines along neither the sketch's
+ * x nor its y, each parallel to the first running its way; and of three or more lines as long as one another, each as
+ * long as the first. Within [near] of exact.
+ */
+private fun alike(
+    segments: List<Segment>,
+    corners: List<Vec2>,
+    near: Double,
+): List<(List<SketchCurveId>, List<SketchPointId>) -> SketchConstraint> {
+    val sides = segments.indices.filter { segments[it] is Segment.LineTo }.map { i -> i to segments[i].end - corners[i] }
+    val slanted = sides.filter { (_, way) -> abs(way.x) > near && abs(way.y) > near }
+    val parallel = classes(slanted) { a, b -> abs(a.x * b.y - a.y * b.x) <= near * maxOf(a.length, b.length) }
+    val equal = classes(sides) { a, b -> abs(a.length - b.length) <= near }.filter { it.size >= REGULAR_SIDES }
+    return parallel.flatMap { same -> same.drop(1).map { i -> relation(same.first(), i, SketchConstraint::Parallel) } } +
+        equal.flatMap { same -> same.drop(1).map { i -> relation(same.first(), i, SketchConstraint::Equal) } }
+}
+
+/** The indices of [sides] in classes of those [same] says are alike to the first of each. */
+private fun classes(sides: List<Pair<Int, Vec2>>, same: (Vec2, Vec2) -> Boolean): List<List<Int>> =
+    sides.fold(emptyList<List<Pair<Int, Vec2>>>()) { found, side ->
+        val at = found.indexOfFirst { same(it.first().second, side.second) }
+        if (at < 0) found + listOf(listOf(side)) else found.mapIndexed { i, one -> if (i == at) one + side else one }
+    }.map { one -> one.map { it.first } }
+
+private fun relation(
+    a: Int,
+    b: Int,
+    make: (SketchCurveId, SketchCurveId) -> SketchConstraint,
+): (List<SketchCurveId>, List<SketchPointId>) -> SketchConstraint = { curves, _ -> make(curves[a], curves[b]) }
+
+/** How many sides as long as one another make a polygon regular, not a rectangle's two pairs. */
+private const val REGULAR_SIDES = 3
+
+/**
+ * Pieces [segments], from [corners], meeting smoothly: a line touching a round, or two rounds touching; the last meeting
+ * the first only where they are [closed].
+ */
+private fun smoothOf(
+    segments: List<Segment>,
+    corners: List<Vec2>,
+    closed: Boolean,
+): List<(List<SketchCurveId>, List<SketchPointId>) -> SketchConstraint> =
+    (0 until if (closed) segments.size else segments.size - 1).mapNotNull { i ->
         val next = (i + 1) % segments.size
         val at = corners[next]
         val (a, b) = segments[i] to segments[next]
@@ -357,8 +449,6 @@ private fun held(
             else -> { curves: List<SketchCurveId>, _: List<SketchPointId> -> SketchConstraint.RoundsTouching(curves[i], curves[next]) }
         }
     }
-    return lines + smooth
-}
 
 /** The unit direction [segment], from [from], runs in at [at], one of its ends. */
 private fun directionAt(segment: Segment, from: Vec2, at: Vec2): Vec2 = when (segment) {

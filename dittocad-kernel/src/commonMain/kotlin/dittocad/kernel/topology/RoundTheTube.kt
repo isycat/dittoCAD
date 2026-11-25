@@ -46,24 +46,27 @@ private fun unwrapped(torus: Torus, points: List<Vec3>): List<Vec2> {
  * above and above it for the part below, as a whole torus's tiles do; a part in pieces is a tile for each.
  */
 internal fun tubeTilesOf(face: Face): List<Face> {
+    val offset = partingOf(face)
+    val parted = face.edges.associateWith { edge -> partedAt(edge, crossingsOf(edge, offset)) }
+    return tubeTilesOf(face, parted::getValue)
+}
+
+/**
+ * The tiles of [face], a face round its torus's tube ([goesRoundTheTube]), each of its edges in the pieces [parted]
+ * gives: those its own parting plane cuts it in, and any other face's that shares the edge, so the faces still meet
+ * along whole edges.
+ */
+internal fun tubeTilesOf(face: Face, parted: (Edge) -> List<Edge>): List<Face> {
     val torus = face.surface as Torus
     val frame = torus.frame
-    val heightOf = { p: Vec3 -> (p - frame.origin) dot frame.z }
-    val level = levelClearOf(face.edges, heightOf, torus.minor)
+    val offset = partingOf(face)
+    val level = offset(frame.origin) * -1.0
     val reach = torus.minor * cos(asin(level / torus.minor))
     val (outer, inner) = listOf(reach, -reach).map { Circle(frame.copy(origin = frame.origin + frame.z * level), torus.major + it) }
-    val offset = { p: Vec3 -> heightOf(p) - level }
-    // Each edge in its pieces either side of the plane, the vertex at each crossing marked on the circle it lies on.
-    val parted = face.edges.associateWith { edge ->
-        val cuts = crossingsOf(edge, offset)
-        val vertices = cuts.map { Vertex(edge.curve.point(it)) }
-        val ends = listOf(edge.start) + cuts + edge.end
-        val corners = listOf(edge.startVertex) + vertices + edge.endVertex
-        ends.indices.drop(1).map { Edge(edge.curve, ends[it - 1], ends[it], corners[it - 1], corners[it]) }
-    }
     val sign = if (face.forward) 1.0 else -1.0
+    // Each crossing of the plane marked on the circle it lies on; a piece another face's plane parted off ends elsewhere.
     val marks = face.loops.flatMap(Loop::coedges).flatMap { use ->
-        parted.getValue(use.edge).dropLast(1).map { piece ->
+        parted(use.edge).dropLast(1).filter { abs(offset(it.endVertex.position)) <= Tolerance.DEFAULT.linear }.map { piece ->
             val at = piece.endVertex
             val along = use.edge.curve.derivative(piece.end) * (if (use.forward) 1.0 else -1.0)
             val circle = if ((at.position - frame.origin).let { hypot(it dot frame.x, it dot frame.y) } > torus.major) outer else inner
@@ -73,7 +76,7 @@ internal fun tubeTilesOf(face: Face): List<Face> {
     }.groupBy({ it.first }, { it.second })
     val arcs = listOf(outer, inner).associateWith { arcsWithin(it, marks[it].orEmpty()) }
     val uses = face.loops.flatMap(Loop::coedges).flatMap { use ->
-        parted.getValue(use.edge).let {
+        parted(use.edge).let {
             if (use.forward) it.map { piece -> Coedge(piece, true) } else it.asReversed().map { piece -> Coedge(piece, false) }
         }
     }
@@ -91,6 +94,24 @@ internal fun tubeTilesOf(face: Face): List<Face> {
     }
 }
 
+/** How far above the plane [face], a face round its torus's tube, is parted along a point lies. */
+internal fun partingOf(face: Face): (Vec3) -> Double {
+    val torus = face.surface as Torus
+    val frame = torus.frame
+    val heightOf = { p: Vec3 -> (p - frame.origin) dot frame.z }
+    val level = levelClearOf(face.edges, heightOf, torus.minor)
+    return { p -> heightOf(p) - level }
+}
+
+/** [edge] in the pieces [cuts], parameters along it in order, part it in: the edge itself where there are none. */
+internal fun partedAt(edge: Edge, cuts: List<Double>): List<Edge> {
+    if (cuts.isEmpty()) return listOf(edge)
+    val vertices = cuts.map { Vertex(edge.curve.point(it)) }
+    val ends = listOf(edge.start) + cuts + edge.end
+    val corners = listOf(edge.startVertex) + vertices + edge.endVertex
+    return ends.indices.drop(1).map { Edge(edge.curve, ends[it - 1], ends[it], corners[it - 1], corners[it]) }
+}
+
 /**
  * A height to part a face round a tube of [minor] radius at, of a few tried: the one [edges] stand clearest of, their
  * ends and the heights they turn back at, so the plane crosses each edge cleanly or not at all.
@@ -105,7 +126,7 @@ private fun levelClearOf(edges: List<Edge>, heightOf: (Vec3) -> Double, minor: D
 }
 
 /** Where along [edge] [offset] changes sign, in order. */
-private fun crossingsOf(edge: Edge, offset: (Vec3) -> Double): List<Double> {
+internal fun crossingsOf(edge: Edge, offset: (Vec3) -> Double): List<Double> {
     val at = { t: Double -> offset(edge.curve.point(t)) }
     val ts = (0..EDGE_STEPS).map { edge.start + (edge.end - edge.start) * it / EDGE_STEPS }
     val values = ts.mapIndexed { index, t ->

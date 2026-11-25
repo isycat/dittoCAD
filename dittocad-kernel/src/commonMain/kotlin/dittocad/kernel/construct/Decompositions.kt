@@ -1,5 +1,6 @@
 package dittocad.kernel.construct
 
+import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
@@ -11,6 +12,7 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -182,20 +184,26 @@ private class Decomposing(
         val groups = groupsOf(over)
         val healed = Heals.deleteFaces(body, over, tolerance).orFail()
         val volume = body.properties.volume
-        val adds = groups.map { group ->
-            val without = if (groups.size == 1) healed else Heals.deleteFaces(body, group.mapTo(HashSet()) { it.name }, tolerance).orFail()
-            without.properties.volume < volume
+        val withouts = groups.map { group ->
+            if (groups.size == 1) healed else Heals.deleteFaces(body, group.mapTo(HashSet()) { it.name }, tolerance).orFail()
         }
-        val pieces = groups.zip(adds) { group, added -> pieceOf(group, added) }
+        val pieces = groups.zip(withouts) { group, without -> piecesOf(group, without) }.flatten()
         return Decomposition(base.of(healed, tolerance), pieces)
     }
 
-    /** The piece [group] makes: extruded along one way, else, cut, turned about an axis. */
-    private fun pieceOf(group: List<Face>, adds: Boolean): FeaturePiece {
+    /**
+     * The pieces [group] makes, [without] the solid with the group's faces taken out: one extruded along one way, else,
+     * cut, one turned about an axis, else slots cut across one another, each along its own way.
+     */
+    private fun piecesOf(group: List<Face>, without: Body): List<FeaturePiece> {
+        val adds = without.properties.volume < body.properties.volume
         val extruded = outcomeOf { PieceOf(body, group, adds, linear, angular).section() }
-        if (extruded is Outcome.Done) return extruded.value
-        val turned = TurnedPieceOf(body, group, adds, linear).axes().asSequence().map { outcomeOf { it() } }
-        return (turned.firstOrNull { it is Outcome.Done } ?: extruded).orFail()
+        if (extruded is Outcome.Done) return listOf(extruded.value)
+        val axes = TurnedPieceOf(body, group, adds, linear).axes()
+        val turned = axes.asSequence().map { outcomeOf { it() } }.firstOrNull { it is Outcome.Done }
+        if (turned != null) return listOf(turned.orFail())
+        val crossing = if (adds) null else outcomeOf { CrossingSlots(body, group, without, tolerance, linear, angular).pieces() }
+        return (crossing as? Outcome.Done)?.value ?: listOf(extruded.orFail())
     }
 
     /**
@@ -224,6 +232,59 @@ private class Decomposing(
                 )
             }
         }
+    }
+}
+
+/**
+ * Slots cut across one another, as a screw's cross recess is: of the flat faces of [faces], each pair of walls facing
+ * one another across a slot, square to one way, is a slot running between them, its section where the cut [without]
+ * leaves over lies midway between the two. Two pairs at least, or it is no crossing.
+ */
+private class CrossingSlots(
+    private val body: Body,
+    private val faces: List<Face>,
+    private val without: Body,
+    private val tolerance: Tolerance,
+    private val linear: Double,
+    private val angular: Double,
+) {
+    fun pieces(): List<PieceSection> {
+        if (faces.any { it.surface !is Plane }) notCrossing("a face of the cut is not flat")
+        val pairs = wallPairs()
+        if (pairs.size < 2) notCrossing("the cut's walls do not face one another across two slots or more")
+        val cutter = Booleans.subtract(without, body, tolerance).orFail()
+        return pairs.map { (way, from, to) -> slotOf(cutter, way, from, to) }
+    }
+
+    /** Each way two flat faces of the cut lie square to, at exactly two heights along it: the way and the two heights. */
+    private fun wallPairs(): List<Triple<Vec3, Double, Double>> {
+        val normals = faces.map { (it.surface as Plane).frame }
+        val ways = normals.map { it.z }.fold(emptyList<Vec3>()) { kept, way ->
+            if (kept.any { (it cross way).length <= angular }) kept else kept + way.normalized()
+        }
+        return ways.mapNotNull { way ->
+            val heights = normals.filter { (it.z cross way).length <= angular }.map { it.origin dot way }
+                .fold(emptyList<Double>()) { kept, h -> if (kept.any { abs(it - h) <= linear }) kept else kept + h }
+            heights.takeIf { it.size == 2 }?.let { Triple(way, it.min(), it.max()) }
+        }
+    }
+
+    /** The slot between the heights [from] and [to] along [way]: what [cutter] holds midway, carried from one to the other. */
+    private fun slotOf(cutter: Body, way: Vec3, from: Double, to: Double): PieceSection {
+        val x = alignedSquareTo(way, body.faces, angular, listOf(Vec3.X, Vec3.Y, Vec3.Z))
+        val frame = Frame(way * from, x, way cross x)
+        val mid = Splits.byPlane(cutter, way * ((from + to) / 2), way, MID, tolerance).orFail()
+        val section = mid.front.flatMap { it.faces }.filter { it.name.value == "$MID.cut" }
+        if (section.isEmpty()) notCrossing("a slot holds nothing midway between its walls")
+        val loops = section.flatMap { face -> Prisms.profileOf(face, frame, tolerance).loops.map { it.asPath() } }
+        if (loops.any { loop -> loop.segments.any { it is Segment.CurveTo } }) notCrossing("a slot's section is not lines and arcs")
+        return PieceSection(frame.origin, x, way, loops, PieceReach.Depth(to - from), adds = false)
+    }
+
+    private fun notCrossing(why: String): Nothing = fail(FailureKind.INVALID_INPUT, why, faces = faces.map { it.name })
+
+    private companion object {
+        const val MID = "slot"
     }
 }
 

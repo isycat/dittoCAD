@@ -2,6 +2,7 @@ package dittocad.kernel.construct
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -43,8 +44,11 @@ internal class Collapse(given: Body, shutting: Set<Face>, private val railOf: ((
     /** Edges shrunk to a point. */
     private val shrunk = HashSet<Edge>()
 
-    /** A fillet's second rail, given up for its first: the rail kept, and whether the two run the same way. */
-    private val rails = HashMap<Edge, Pair<Edge, Boolean>>()
+    /**
+     * A fillet's second rail, given up for its first: the rail kept, in the pieces it runs in along the faces beside
+     * it, as the closing face's loop runs them, and whether that runs the way the given one does.
+     */
+    private val rails = HashMap<Edge, Pair<List<Edge>, Boolean>>()
 
     /**
      * The further pieces of a rail a face beside the closing one cuts into from one side, as a pocket does that breaks
@@ -80,7 +84,9 @@ internal class Collapse(given: Body, shutting: Set<Face>, private val railOf: ((
                         // Kept as it was until the side it lies on is put back ([SidesBetween]).
                         coedge.edge in between -> cut + coedge
                         rail == null -> cut + Coedge(standing(coedge.edge), coedge.forward)
-                        else -> cut + Coedge(standing(rail.first), coedge.forward == rail.second)
+                        else -> cut + (coedge.forward == rail.second).let { same ->
+                            (if (same) rail.first else rail.first.reversed()).map { Coedge(standing(it), same) }
+                        }
                     }
                 }
                 if (loop.coedges.any { it.edge in spared || it.edge in cuts }) cycles(left) else listOf(Loop(left))
@@ -146,17 +152,17 @@ internal class Collapse(given: Body, shutting: Set<Face>, private val railOf: ((
             join(coedge.startVertex, coedge.endVertex)
         }
         val (kept, given) = sides?.let { it.kept to it.given } ?: return
-        rails[given.first().edge] = kept.edge to (kept.forward != given.first().forward)
+        rails[given.first().edge] = kept.map { it.edge } to (kept.first().forward != given.first().forward)
         spared += given.drop(1).map { it.edge }
         sides.cuts.forEach { (piece, stretch) -> cuts[piece.edge] = stretch }
         // Rails in one loop are joined end to end by what closes between them; a rail in a loop of its own, where the other's pieces meet.
         if (sides.apart) {
             (given + given.first()).zipWithNext().filter { (piece, _) -> piece !in sides.cuts }.forEach { (piece, _) ->
-                join(kept.startVertex, piece.endVertex)
+                join(kept.first().startVertex, piece.endVertex)
             }
         } else {
-            join(kept.startVertex, given.last().endVertex)
-            join(kept.endVertex, given.first().startVertex)
+            join(kept.first().startVertex, given.last().endVertex)
+            join(kept.last().endVertex, given.first().startVertex)
         }
     }
 
@@ -172,7 +178,8 @@ internal class Collapse(given: Body, shutting: Set<Face>, private val railOf: ((
             face.normalAt(rail.edge.midpoint).let { at -> if (found.any { it.distanceTo(at) <= SIDE }) found else found + at }
         }
         val loop = face.loops.singleOrNull()?.coedges
-        if (places.size != DOUBLE || loop == null) return false
+        // Only a cylinder's section is the same all along it, so that its rails' normals tell the places of its section.
+        if (places.size != DOUBLE || loop == null || face.surface !is Cylinder) return false
         val middle = places.minBy { place -> places.maxOf { it.distanceTo(place) } }
         val inMiddle = { rail: Coedge -> face.normalAt(rail.edge.midpoint).distanceTo(middle) <= SIDE }
         loop.indices.filter { loop[it] !in along }.forEach { at ->
@@ -203,20 +210,40 @@ internal class Collapse(given: Body, shutting: Set<Face>, private val railOf: ((
      * runs them, where a face beside the closing one [cuts] into it across that rail alone: what it cut, by the piece
      * before each cut. The two are [apart] where each runs a loop of its own.
      */
-    private class Sides(val kept: Coedge, val given: List<Coedge>, val cuts: Map<Coedge, List<Coedge>>, val apart: Boolean)
+    private class Sides(val kept: List<Coedge>, val given: List<Coedge>, val cuts: Map<Coedge, List<Coedge>>, val apart: Boolean)
 
     /** The [Sides] of [face], whose rails are [along]: the two of a fillet, or one and the pieces of the other. Null where they are neither. */
     private fun sides(face: Face, along: List<Coedge>): Sides? {
         val across = { rail: Coedge -> facesOf.getValue(rail.edge).firstOrNull { it !== face } }
         val cuts = face.loops.flatMap { loop -> cutsOf(loop, along, across) }.toMap()
-        if (cuts.isEmpty()) return Sides(along.first(), along.drop(1), cuts, false).takeIf { along.size == 2 }
+        if (cuts.isEmpty()) return Sides(along.take(1), along.drop(1), cuts, false).takeIf { along.size == 2 } ?: inPieces(face, along)
         val bySide = along.groupBy(across)
         val uncut = bySide.values.singleOrNull { side -> side.none { it in cuts } }
         val kept = uncut?.singleOrNull()?.takeIf { bySide.size == 2 } ?: return null
         val loop = face.loops.single { loop -> cuts.keys.first() in loop.coedges }.coedges
         val from = loop.indexOf(kept)
         val given = (loop.drop(from + 1) + loop.take(from + 1)).filter { it in along && it != kept }
-        return Sides(kept, given, cuts, from < 0).takeIf { given.size == along.size - 1 }
+        return Sides(listOf(kept), given, cuts, from < 0).takeIf { given.size == along.size - 1 }
+    }
+
+    /**
+     * The [Sides] of [face] whose one rail runs on one side and whose other runs in pieces, end to end, on the other,
+     * as a fillet a file laid along an edge it had parted: the pieces kept, the face across the one rail going on along
+     * them. Null where its rails do not lie so.
+     */
+    private fun inPieces(face: Face, along: List<Coedge>): Sides? {
+        val loop = face.loops.singleOrNull()?.coedges.orEmpty()
+        val first = loop.indexOfFirst { it !in along }
+        val turned = if (first < 0) emptyList() else loop.drop(first) + loop.take(first)
+        val runs = turned.fold(listOf(emptyList<Coedge>())) { runs, coedge ->
+            when {
+                coedge in along -> runs.dropLast(1) + listOf(runs.last() + coedge)
+                runs.last().isEmpty() -> runs
+                else -> runs + listOf(emptyList())
+            }
+        }.filter { it.isNotEmpty() }
+        val (one, pieces) = runs.partition { it.size == 1 }
+        return if (runs.size == 2 && one.size == 1 && pieces.size == 1) Sides(pieces.single(), one.single(), emptyMap(), false) else null
     }
 
     /**

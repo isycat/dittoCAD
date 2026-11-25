@@ -43,7 +43,8 @@ interface McpHost {
 /**
  * dittoCAD as an MCP server (owner, 2026-11-16): every command of the window a tool, run as a click on it runs, with
  * tools to read the document, pick what commands act on, and write the document whole, each change one undo step.
- * On unless turned off in Settings, and kept so; it listens on this machine alone.
+ * Off until turned on in Settings, and kept so (owner, 2026-11-25: AI features are never forced on users); it
+ * listens on this machine alone.
  */
 class Mcp(private val preferences: Preferences, private val host: McpHost?, private val workspace: () -> Workspace) {
     /** Whether the platform can serve one, so Settings shows the choice. */
@@ -57,15 +58,15 @@ class Mcp(private val preferences: Preferences, private val host: McpHost?, priv
     var address: String? by mutableStateOf(null)
         private set
 
-    /** Starts serving unless the user turned it off. */
+    /** Starts serving only where the user turned it on. */
     fun resume() {
-        if (preferences[MCP_SERVER] != OFF) serve(true)
+        if (preferences[MCP_SERVER] == ON) serve(true)
     }
 
     /** Turns serving on or off, and keeps the choice. */
     fun serve(on: Boolean) {
         val host = host ?: return
-        preferences[MCP_SERVER] = if (on) null else OFF
+        preferences[MCP_SERVER] = if (on) ON else OFF
         if (!on) {
             host.stop()
             serving = false
@@ -355,6 +356,7 @@ class Mcp(private val preferences: Preferences, private val host: McpHost?, priv
     private companion object {
         const val AXES = 3
         const val MCP_SERVER = "mcp.server"
+        const val ON = "on"
         const val OFF = "off"
         const val PROTOCOL = "2025-06-18"
         const val PARSE_ERROR = -32700

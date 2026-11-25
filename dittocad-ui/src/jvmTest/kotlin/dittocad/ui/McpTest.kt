@@ -32,7 +32,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** dittoCAD as an MCP server: off at first, every command a tool, the document read and written (owner, 2026-11-16). */
+/** dittoCAD as an MCP server: off by default, every command a tool, the document read and written (owner, 2026-11-16). */
 class McpTest {
     /** A host that listens nowhere, answering what it is given as a client's requests. */
     private class Host : McpHost {
@@ -53,18 +53,24 @@ class McpTest {
         call(mcp, id, "tools/call", """{"name":"$name","arguments":$arguments}""").getValue("result").jsonObject
 
     @Test
-    fun itIsOnUntilTurnedOffAndKeptOff() {
+    fun itIsOffUntilTurnedOnAndKeptSo() {
         val preferences = RunPreferences()
         val host = Host()
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences, mcpHost = host)
         workspace.mcp.resume()
-        assertTrue(workspace.mcp.serving, "on by default")
-        assertEquals("test", workspace.mcp.address)
-        workspace.mcp.serve(false)
+        assertFalse(workspace.mcp.serving, "off by default")
         assertNull(host.answer)
+        workspace.mcp.serve(true)
+        assertTrue(workspace.mcp.serving)
+        assertEquals("test", workspace.mcp.address)
         val again = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences, mcpHost = Host())
         again.mcp.resume()
-        assertFalse(again.mcp.serving, "kept off")
+        assertTrue(again.mcp.serving, "kept on")
+        workspace.mcp.serve(false)
+        assertNull(host.answer)
+        val last = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences, mcpHost = Host())
+        last.mcp.resume()
+        assertFalse(last.mcp.serving, "kept off")
     }
 
     @Test

@@ -34,6 +34,7 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.TorusSection
 import dittocad.kernel.geometry.TouchingBranch
+import dittocad.kernel.geometry.TubeSeam
 import dittocad.kernel.geometry.chords
 import dittocad.kernel.geometry.curvatureBound
 import dittocad.kernel.geometry.ends
@@ -247,7 +248,7 @@ private fun Face.heldPole(): Closing? {
  * Points of the face's interior, the best separated from its boundary first: the middle of each chord a scan cuts
  * across the face, then its thirds, so a face whose middles all lie on one line still has points off it.
  */
-internal fun Face.interiorPoints(): List<Vec3> {
+fun Face.interiorPoints(): List<Vec3> {
     if (tiled) return tiles.flatMap { it.interiorPoints() }
     (surface as? SetbackPatch)?.let { return it.interior() }
     if (surface.splineBase != null) return rim.interior()
@@ -567,6 +568,8 @@ private fun Curve.polylineSteps(span: Double, from: Double, to: Double): Int = w
         ceil(abs(span) / (PI / ARC_STEPS_PER_HALF_TURN)).toInt(),
     )
     is IntersectionCurve -> max(MIN_ARC_STEPS, ceil(chords(from, to, ::arcSteps)).toInt())
+    // Its sections turn a quarter over the whole of its parameter as it runs its chord's length, a radius at a time.
+    is TubeSeam -> max(MIN_ARC_STEPS, ceil(abs(span) * (PI / 2 + reach / radius) / (PI / ARC_STEPS_PER_HALF_TURN)).toInt())
     is TouchingBranch -> max(MIN_ARC_STEPS, ceil(chords(from, to, ::arcSteps)).toInt())
     is ContactCurve -> max(MIN_ARC_STEPS, ceil(abs(span) / (period ?: abs(span)) * CONTACT_STEPS_PER_TURN).toInt())
     is Parabola -> max(MIN_ARC_STEPS, ceil(abs(span) * PARABOLA_STEPS).toInt())

@@ -39,12 +39,13 @@ internal fun tracedBranches(
     region: Aabb,
     going: () -> Boolean = { true },
     past: Double? = null,
+    wanted: Wanted? = null,
 ): SurfaceIntersection.Curves {
     RegionTraces.count()
     val meeting = Meeting(a, b)
     val closed = closedOn(meeting, region)
     val levels = LevelCurves(meeting, region, region.size.length * SMALLEST_CELL, region.size.length * SMALLEST_CELL * LEVEL_WITH, closed)
-    val cover = Cover(meeting, region, going, levels, past)
+    val cover = Cover(meeting, region, going, levels, past, wanted)
     val cells = cover.cells()
     val crossed = cells.filterIsInstance<Found.Crossing>()
     // Where the surfaces may touch is known of the cells before any is asked for a seed: the curves they touch along
@@ -279,6 +280,7 @@ private class Cover(
     private val going: () -> Boolean,
     private val levels: LevelCurves,
     past: Double? = null,
+    private val wanted: Wanted? = null,
 ) {
     private val a = meeting.first
     private val b = meeting.second
@@ -747,12 +749,11 @@ private class Cover(
         // The second surface is not asked where the first lies clear of the cell already.
         val toB = if (abs(toA) > radius) Double.POSITIVE_INFINITY else b.signedDistance(centre)
         if (abs(toA) > radius || abs(toB) > radius) return emptyList()
-        // Nor does it hold one a surface with a border reaches: the cell's every point is further past it than curves are sought.
-        if (meeting.beyond(centre) > radius + soughtPast) return emptyList()
         val ka = a.bendAbout(centre, radius)
         val kb = b.bendAbout(centre, radius)
         val flat = radius * max(ka, kb) <= FLAT
         val (normalA, normalB) = a.gradient(centre) to b.gradient(centre)
+        if (leftOut(Cell(centre, radius, a, toA, normalA, ka), Cell(centre, radius, b, toB, normalB, kb))) return emptyList()
         // Two tubes are told apart, or crossing, by how their spines' squared distances differ where they lie close beside each other.
         val squares = tubes?.at(centre, radius)
         val crossing = crosses(normalA to normalB, ka to kb, radius) || squares?.normal?.let { level ->
@@ -772,6 +773,13 @@ private class Cover(
             else -> halves(box).flatMap { cell(it, soughtBelow(level, radius, sought)) }
         }
     }
+
+    /**
+     * Whether the cell, seen from [first] and [second], holds no point of the curve sought: it lies all further past a
+     * surface's border than curves are sought, or holds no point of a face the curves are wanted on ([wanted]).
+     */
+    private fun leftOut(first: Cell, second: Cell): Boolean = meeting.beyond(first.centre) > first.radius + soughtPast ||
+        wanted?.let { it.holdsNone(first) || it.holdsNone(second) } == true
 
     /**
      * Whether two surfaces, their unit [normals] at a cell's centre and bending by no more than [bends] within its

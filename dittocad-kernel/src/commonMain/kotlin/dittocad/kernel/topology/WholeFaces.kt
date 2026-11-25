@@ -101,6 +101,74 @@ private fun closedBothWays(surface: BSplineSurface): Boolean {
 private const val CAP = PI / 4
 
 /**
+ * The pieces a Boolean cuts [body]'s faces in ([cutTilesOf]), a face round a torus's tube parted along its edges as
+ * well as across it, and each other face that shares one of those edges given the same pieces of it.
+ */
+internal fun cutTilesIn(body: Body): Body {
+    val tubes = body.faces.filter { !it.isWhole && it.tiled }
+    if (tubes.isEmpty()) {
+        return body.faces.flatMap(::cutTilesOf).let { pieces ->
+            if (pieces.size ==
+                body.faces.size
+            ) {
+                body
+            } else {
+                Body(pieces)
+            }
+        }
+    }
+    // Every edge of a face round a tube parted where any such face's plane crosses it, once, for each face that has it.
+    val cuts = HashMap<Edge, List<Double>>()
+    tubes.forEach { face ->
+        val offset = partingOf(face)
+        face.edges.forEach { edge -> cuts[edge] = (cuts[edge].orEmpty() + crossingsOf(edge, offset)).sorted() }
+    }
+    val parted = cuts.mapValues { (edge, at) ->
+        partedAt(
+            edge,
+            at.fold(emptyList()) { kept, t ->
+                if (kept.isNotEmpty() &&
+                    t - kept.last() <= SAME_CUT * (edge.end - edge.start)
+                ) {
+                    kept
+                } else {
+                    kept + t
+                }
+            },
+        )
+    }
+    val pieces = { edge: Edge -> parted[edge] ?: listOf(edge) }
+    return Body(
+        body.faces.flatMap { face ->
+            if (face in tubes) {
+                tubeTilesOf(face, pieces)
+            } else {
+                cutTilesOf(face).map { tile ->
+                    if (tile.edges.none(parted::containsKey)) {
+                        tile
+                    } else {
+                        tile.withLoops(
+                            tile.loops.map { loop ->
+                                Loop(
+                                    loop.coedges.flatMap { use ->
+                                        pieces(use.edge).let {
+                                            if (use.forward) it.map { Coedge(it, true) } else it.asReversed().map { Coedge(it, false) }
+                                        }
+                                    },
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+        },
+    )
+}
+
+/** Two cuts of one edge nearer than this share of it apart are one. */
+private const val SAME_CUT = 1e-9
+
+/**
  * The pieces a Boolean cuts [face] in: a whole face's tiles ([tilesOf]); a face of a sphere that holds a pole of it, as
  * a dome does, less a cap round each pole it holds, and the caps, each framed with its poles off it; any other face
  * itself; a face round a torus's tube, its tiles. A curve another solid leaves across a sphere through one of its poles passes through the one point of it that

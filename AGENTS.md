@@ -136,3 +136,7 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
 
 - Plain technical language. State a result, a cause or a timing only after a test or a measurement shows it; say
   "untested" otherwise.
+
+## AI features are opt-in
+
+The MCP server is off by default (owner, 2026-11-25: we do not force AI-related features on users). Any test, deploy check or probe that needs it turns it on itself with `workspace.mcp.serve(true)`; never rely on the default. A choice saved in Settings is kept.

@@ -64,7 +64,7 @@ private fun searchedContact(curve: Curve, start: Double, end: Double, surface: S
         is Sphere -> when (curve) {
             is Line -> lineSphereRoots(curve, surface, tolerance)
             is Circle -> circleSphereRoots(curve, surface)
-            is Ellipse, is TorusSection, is IntersectionCurve, is ContactCurve, is MitreSeam, is NormalFoot, is ChordSide,
+            is Ellipse, is TorusSection, is IntersectionCurve, is ContactCurve, is MitreSeam, is TubeSeam, is NormalFoot, is ChordSide,
             is TouchingBranch, is SectionAcross, is ConicalSpiral, is EasedSpine, is Parabola, is BSplineCurve,
             -> null
         }
@@ -106,7 +106,7 @@ private fun planeRoots(curve: Curve, plane: Plane): List<Double>? {
         // The height along a parabola is a quadratic in its parameter.
         is Parabola -> quadraticRoots((curve.bend dot normal) / 2.0, curve.derivative(0.0) dot normal, height)
 
-        is TorusSection, is IntersectionCurve, is ContactCurve, is MitreSeam, is NormalFoot, is ChordSide, is TouchingBranch,
+        is TorusSection, is IntersectionCurve, is ContactCurve, is MitreSeam, is TubeSeam, is NormalFoot, is ChordSide, is TouchingBranch,
         is SectionAcross, is ConicalSpiral, is EasedSpine, is BSplineCurve,
         -> null
     }
@@ -118,7 +118,8 @@ private fun curveCentre(curve: Curve): Vec3? = when (curve) {
     is Ellipse -> curve.frame.origin
     is TorusSection -> curve.origin
     is Parabola -> curve.start
-    is IntersectionCurve, is ContactCurve, is MitreSeam, is NormalFoot, is ChordSide, is TouchingBranch, is SectionAcross, is ConicalSpiral,
+    is IntersectionCurve, is ContactCurve, is MitreSeam, is TubeSeam, is NormalFoot, is ChordSide, is TouchingBranch,
+    is SectionAcross, is ConicalSpiral,
     is EasedSpine, is BSplineCurve,
     -> null
 }
@@ -667,7 +668,8 @@ private fun Curve.speedLimit(): Double? = when (this) {
     is Circle -> radius
     is Ellipse -> max(major, minor)
     is BSplineCurve -> speedLimit
-    is TorusSection, is IntersectionCurve, is ContactCurve, is MitreSeam, is NormalFoot, is ChordSide, is TouchingBranch, is SectionAcross,
+    is TorusSection, is IntersectionCurve, is ContactCurve, is MitreSeam, is TubeSeam, is NormalFoot, is ChordSide, is TouchingBranch,
+    is SectionAcross,
     is ConicalSpiral, is EasedSpine, is Parabola,
     -> null
 }

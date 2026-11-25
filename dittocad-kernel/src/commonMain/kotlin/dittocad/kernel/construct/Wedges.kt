@@ -226,9 +226,10 @@ internal object Wedges {
     /** The ring that fills [round], a fillet all the way round a rim on [torus], out to the sharp edge it rounds. */
     private fun ringOf(round: Round, torus: Torus, byName: Map<FaceName, Face>): Body {
         val axis = torus.frame
+        // Each side's face that holds a rail: a side of several faces may hold it on any of them.
         val rails = listOf(round.sides.first, round.sides.second).map { side ->
-            val face = side.firstNotNullOfOrNull { byName[it] } ?: unsupported(listOf(round), "a face it rounded is gone")
-            face to round.rails.first { it in face.edges }
+            side.mapNotNull { byName[it] }.firstNotNullOfOrNull { face -> round.rails.firstOrNull { it in face.edges }?.let { face to it } }
+                ?: unsupported(listOf(round), "a face it rounded is gone")
         }
         if (rails.any { !it.second.isClosed }) unsupported(listOf(round), "a fillet part of the way round a rim")
         val radial = across(rails.first().second.midpoint - axis.origin, axis.z).normalized()

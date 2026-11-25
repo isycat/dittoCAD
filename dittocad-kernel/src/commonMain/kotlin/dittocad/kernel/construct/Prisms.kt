@@ -64,7 +64,7 @@ object Prisms {
     }
 
     /** The region [face] bounds, drawn in [frame], the face's plane: its largest loop outside, the others its holes. */
-    private fun profileOf(face: Face, frame: Frame, tolerance: Tolerance): Profile {
+    internal fun profileOf(face: Face, frame: Frame, tolerance: Tolerance): Profile {
         val loops = face.loops.map { loopOf(it, frame, tolerance) }
         val outer = loops.maxBy { abs(areaOf(it)) }
         return Profile(outer, loops.filterNot { it === outer })

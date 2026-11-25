@@ -128,15 +128,17 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
             val attributes = solid.attributes()
             val name = attributes[0].label().ifBlank { "solid ${solid.id}" }.let { unique(it, names) }
             val outerShell = file[attributes[1]]
+            // One solid's faces go by names apart, its voids' with the rest: each shell counts its faces from the first.
+            val faceNames = HashSet<String>()
             // A shell written with a few faces against the rest is read with all facing alike, and out of what they bound.
-            val written = shell(outerShell, name, turned = false)
+            val written = shell(outerShell, name, faceNames, turned = false)
             val outer = facingAlike(written).let { if (it === written) it else facingOut(it) }
             val voids = if (solid.has("BREP_WITH_VOIDS")) {
                 attributes[2].items().flatMap { void ->
                     val oriented = file[void]
                     val turned = oriented.attributes()[3].flag()
                     // Some writers write a void's shell facing into the void already and turn it all the same.
-                    facingIn(facingAlike(shell(file[oriented.attributes()[2]], name, turned = !turned)))
+                    facingIn(facingAlike(shell(file[oriented.attributes()[2]], name, faceNames, turned = !turned)))
                 }
             } else {
                 emptyList()
@@ -208,9 +210,8 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
      * The faces of [shell] that can be read: a face on geometry the kernel cannot hold yet is left out, and said, so the
      * rest of the solid, and the rest of the file, are still read.
      */
-    private fun shell(shell: StepEntity, solid: String, turned: Boolean): List<Face> {
-        val names = HashSet<String>()
-        return shell.attributes()[1].items().flatMapIndexed { index, reference ->
+    private fun shell(shell: StepEntity, solid: String, names: MutableSet<String>, turned: Boolean): List<Face> =
+        shell.attributes()[1].items().flatMapIndexed { index, reference ->
             try {
                 faces(file[reference], solid, index, names, turned)
             } catch (unreadable: StepException) {
@@ -223,7 +224,6 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
                 emptyList()
             }
         }
-    }
 
     /**
      * [read], or where it is a B-spline surface closed along v alone, it turned closed along u, where the kernel follows a

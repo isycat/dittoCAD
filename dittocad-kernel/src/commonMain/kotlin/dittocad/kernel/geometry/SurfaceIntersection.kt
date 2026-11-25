@@ -51,21 +51,26 @@ fun intersect(
     region: Aabb? = null,
     past: Double? = null,
     going: () -> Boolean = { true },
-): SurfaceIntersection {
-    val asked = Meet(a, b, tolerance, region, past)
+): SurfaceIntersection = intersect(Meet(a, b, tolerance, region, past), null, going)
+
+/**
+ * [intersect] as [asked], its traced curves sought only where [wanted] says they may lie on the faces they are wanted
+ * on: a curve of the surfaces that keeps off those faces is not found.
+ */
+internal fun intersect(asked: Meet, wanted: Wanted?, going: () -> Boolean): SurfaceIntersection {
     val memory = meetings.get()
     memory[asked]?.let { return it }
     TracingWork.meetings += 1
-    return worked(asked, going).also { if (going()) memory[asked] = it }
+    return worked(asked, going, wanted).also { if (going()) memory[asked] = it }
 }
 
 /**
  * [intersect] worked out on a thread that keeps nothing of it: the thread works for another, which keeps the answer
  * ([remember]), and what it kept would hold on to the copies of the surfaces it was given ([unshared]).
  */
-internal fun intersectAside(asked: Meet, going: () -> Boolean): SurfaceIntersection {
+internal fun intersectAside(asked: Meet, going: () -> Boolean, wanted: Wanted? = null): SurfaceIntersection {
     TracingWork.meetings += 1
-    return worked(asked, going)
+    return worked(asked, going, wanted)
 }
 
 /**
@@ -111,25 +116,50 @@ internal fun Curve.unshared(): Curve = when (this) {
     else -> transformed(Transform.IDENTITY)
 }
 
-/** One surface pair's intersection as asked: the surfaces are values, so a pair asked again by an edit that left them alone is the same ask. */
-internal data class Meet(val a: Surface, val b: Surface, val tolerance: Tolerance, val region: Aabb?, val past: Double?)
+/**
+ * One surface pair's intersection as asked: the surfaces are values, so a pair asked again by an edit that left them
+ * alone is the same ask. [within] names, as values, the faces the curves are wanted on, where they are asked so ([Wanted]).
+ */
+internal data class Meet(
+    val a: Surface,
+    val b: Surface,
+    val tolerance: Tolerance,
+    val region: Aabb?,
+    val past: Double?,
+    val within: Any? = null,
+)
+
+/**
+ * Where the curves of a meeting are wanted: on two faces, [key] as values, and nowhere a cell that [holdsNone] says
+ * holds no point of the face on the surface it is seen from, which a trace's search of the region then leaves out.
+ */
+internal class Wanted(val key: Any, val holdsNone: (Cell) -> Boolean)
+
+/**
+ * A cell of a search seen from one [surface]: its [centre] and [radius], the surface's signed [distance] from the centre
+ * and its unit [normal] at the nearest point, and how sharply it may [bend] within the cell.
+ */
+internal class Cell(val centre: Vec3, val radius: Double, val surface: Surface, val distance: Double, val normal: Vec3, val bend: Double) {
+    /** The surface's point nearest the centre. */
+    val nearest: Vec3 get() = centre - normal * distance
+}
 
 /** The intersections each thread worked out lately: an edit's every step meets again the surfaces it left alone. */
 private val meetings = perThread { Recent<Meet, SurfaceIntersection>(MEETINGS_KEPT) }
 
 private const val MEETINGS_KEPT = 512
 
-private fun worked(asked: Meet, going: () -> Boolean): SurfaceIntersection = with(asked) {
+private fun worked(asked: Meet, going: () -> Boolean, wanted: Wanted?): SurfaceIntersection = with(asked) {
     when {
-        b is Plane && a !is Plane -> worked(Meet(b, a, tolerance, region, past), going)
-        a is Plane -> withPlane(a, b, tolerance, region, going, past)
+        b is Plane && a !is Plane -> worked(copy(a = b, b = a), going, wanted)
+        a is Plane -> withPlane(a, b, tolerance, region, going, past, wanted)
         a is Cylinder && b is Cylinder -> cylinderCylinder(a, b, tolerance)
         a is Sphere && b is Sphere -> sphereSphere(a, b, tolerance)
         a is Sphere && b is Cylinder -> cylinderSphere(b, a, tolerance)
         a is Cylinder && b is Sphere -> cylinderSphere(a, b, tolerance)
         a is Pipe && b is Pipe && apart(a, b, tolerance) -> NO_CURVES
         else -> pipeTouching(a, b, tolerance, region) ?: aboutATorusAxis(a, b, tolerance) ?: aboutAConesAxis(a, b, tolerance)
-            ?: traced(a, b, tolerance, region, going, past)
+            ?: traced(a, b, tolerance, region, going, past, wanted)
     }
 }
 
@@ -227,11 +257,12 @@ private fun traced(
     region: Aabb?,
     going: () -> Boolean,
     past: Double? = null,
+    wanted: Wanted? = null,
 ): SurfaceIntersection = when {
     region == null -> SurfaceIntersection.Unsupported("a curve with no closed form is traced only within the region where it is wanted")
     a.coincidesWith(b, tolerance, region.center) -> SurfaceIntersection.Coincident
     else -> intersectionOrGap {
-        tracedBySmoothPieces(a, b, tolerance, region) { one, other, within -> tracedBranches(one, other, within, going, past) }
+        tracedBySmoothPieces(a, b, tolerance, region) { one, other, within -> tracedBranches(one, other, within, going, past, wanted) }
     }
 }
 
@@ -324,6 +355,7 @@ private fun withPlane(
     region: Aabb?,
     going: () -> Boolean,
     past: Double? = null,
+    wanted: Wanted? = null,
 ): SurfaceIntersection = when (other) {
     is Plane -> planePlane(plane, other, tolerance)
     is Cylinder -> planeCylinder(plane, other, tolerance)
@@ -336,11 +368,11 @@ private fun withPlane(
     is Cone -> when {
         square(plane, other.frame.z, tolerance) -> planeCone(plane, other, tolerance)
         throughApex(plane, other, tolerance) -> apexLines(plane, other, tolerance)
-        else -> coneEllipse(plane, other, tolerance) ?: traced(plane, other, tolerance, region, going, past)
+        else -> coneEllipse(plane, other, tolerance) ?: traced(plane, other, tolerance, region, going, past, wanted)
     }
     is Pipe -> pipeClear(plane, other, tolerance) ?: pipeOnSurface(plane, other, tolerance, region)
-        ?: traced(plane, other, tolerance, region, going, past)
-    is Ruled, is SetbackPatch, is BSplineSurface, is OffsetSurface -> traced(plane, other, tolerance, region, going, past)
+        ?: traced(plane, other, tolerance, region, going, past, wanted)
+    is Ruled, is SetbackPatch, is BSplineSurface, is OffsetSurface -> traced(plane, other, tolerance, region, going, past, wanted)
 }
 
 /**

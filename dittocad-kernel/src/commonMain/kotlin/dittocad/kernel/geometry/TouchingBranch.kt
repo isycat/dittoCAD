@@ -391,13 +391,29 @@ class TouchingBranch internal constructor(
         return inCaps + tail.extremes(axis).map { start.length + it }
     }
 
-    override fun coincidesWith(other: Curve, tolerance: Tolerance): Boolean = other === this
+    /**
+     * Whether [other] runs where this does: the branch where two surfaces meet, each the same as one of this one's, as
+     * the two halves of a full round each meet a wall along the one branch (each point of either on the other).
+     */
+    override fun coincidesWith(other: Curve, tolerance: Tolerance): Boolean = other === this ||
+        (
+            other is TouchingBranch &&
+                samples().all { other.distanceTo(it) <= tolerance.linear } &&
+                other.samples().all { distanceTo(it) <= tolerance.linear }
+            )
+
+    private fun samples(): List<Vec3> = (0..SAMPLES).map { point(total * it / SAMPLES) }
+
+    private fun distanceTo(p: Vec3): Double = point(parameter(p)).distanceTo(p)
 
     override fun toString(): String = "TouchingBranch(${first::class.simpleName}, ${second::class.simpleName})"
 
     private companion object {
         const val CAP_SAMPLES = 16
         const val AXIS_SLOT_BITS = 4
+
+        /** How many chords the points [coincidesWith] compares divide the branch into. */
+        const val SAMPLES = 16
     }
 }
 

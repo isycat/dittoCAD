@@ -171,9 +171,12 @@ private class Along(way: Vec3, private val body: Body, private val linear: Doubl
         slabs.firstOrNull { it.third.isEmpty() }?.let {
             fail(FailureKind.INVALID_INPUT, "no wall passes between two heights its flat ends lie at", faces = ends.map { it.name })
         }
-        // From the solid's corner least along x and y, so the section's points read plainly.
+        // From where the part's own origin lies across it, where that is within the section, as a nut drawn about its
+        // centre is; else from the solid's corner least along x and y: either way the section's points read plainly.
         val corners = slabs.flatMap { it.third }.flatMap { corners(it.path) }
-        val start = Vec2(corners.minOf { it.x }, corners.minOf { it.y })
+        val (low, high) = Vec2(corners.minOf { it.x }, corners.minOf { it.y }) to Vec2(corners.maxOf { it.x }, corners.maxOf { it.y })
+        val own = across.flat(Vec3.ZERO)
+        val start = own.takeIf { it.x in low.x..high.x && it.y in low.y..high.y } ?: low
         return slabs.map { (bottom, top, loops) ->
             PrismSection(
                 across.point(start, bottom),

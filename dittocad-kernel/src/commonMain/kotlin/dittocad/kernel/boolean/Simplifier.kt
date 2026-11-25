@@ -276,9 +276,10 @@ internal class Simplifier(
             val direction = (end.position - start.position).normalized()
             return Edge(Line(start.position, direction), 0.0, start.position.distanceTo(end.position), start, end)
         }
-        val a = curve.parameter(start.position)
-        val m = curve.parameter(second.startVertex.position)
-        val b = curve.parameter(end.position)
+        // Where the two meet and where [first] starts are on its own edge.
+        val a = if (first.forward) first.edge.start else first.edge.end
+        val m = if (first.forward) first.edge.end else first.edge.start
+        val b = farEnd(first, second, m)
         val closed = start === end
         val period = curve.period
         val turn = { angle: Double -> period?.let { positiveTurn(angle, it) } ?: angle }
@@ -289,6 +290,20 @@ internal class Simplifier(
         }
         val (fromVertex, toVertex) = if (first.forward) start to (if (closed) start else end) else (if (closed) start else end) to start
         return if (span > 0.0) Edge(curve, from, from + span, fromVertex, toVertex) else null
+    }
+
+    /**
+     * Where on [first]'s curve [second] ends: as the curve reads that place, or at [second]'s own end where that reads
+     * behind where the two meet, [meet]: a curve that comes back to where it left, as a branch between two places two
+     * surfaces touch, reads both its ends as one.
+     */
+    private fun farEnd(first: Coedge, second: Coedge, meet: Double): Double {
+        val curve = first.edge.curve
+        val end = second.endVertex.position
+        val own = if (second.forward) second.edge.end else second.edge.start
+        val t = curve.parameter(end)
+        val behind = if (first.forward) t <= meet else t >= meet
+        return if (curve.period == null && behind && curve.point(own).distanceTo(end) <= tolerance.linear) own else t
     }
 
     /** The direction [use] sets out in from its start. */

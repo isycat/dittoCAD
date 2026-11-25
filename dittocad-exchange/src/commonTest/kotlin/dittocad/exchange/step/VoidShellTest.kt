@@ -63,4 +63,12 @@ class VoidShellTest {
         assertTrue(turned != written, "the void's faces were not turned")
         assertSound(turned, "facing into the void")
     }
+
+    @Test
+    fun theFacesOfAVoidAFileLeftUnnamedAreNamedApartFromTheOuterShells() {
+        val unnamed = written.replace(Regex("""ADVANCED_FACE\('[^']*'"""), "ADVANCED_FACE(''")
+        val names = StepImport.read(unnamed).single().body.faces.map { it.name }
+        assertEquals(12, names.size, "the block's six faces and the hollow's six")
+        assertEquals(names.size, names.toSet().size, "each face is named apart from the rest: $names")
+    }
 }
