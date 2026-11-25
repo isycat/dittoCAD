@@ -1,5 +1,6 @@
 package dittocad.exchange.step
 
+import dittocad.exchange.Alone
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
@@ -13,6 +14,7 @@ import kotlin.test.assertTrue
  * set and a sorted list, and each was cut from the text before it was written out again: splitting MiniSB took as
  * long as parsing it (2026-11-24). They are now gathered as plain numbers and written straight from the text.
  */
+@Alone
 class SplitGarbageJvmTest {
     private val parts = (0 until PARTS).map { index ->
         val solid = Solids.box(Vec3(10.0 + index, 4.0, 2.0), "block$index", Frame.WORLD).orThrow()

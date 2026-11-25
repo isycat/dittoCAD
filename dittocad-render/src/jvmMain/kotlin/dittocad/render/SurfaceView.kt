@@ -89,7 +89,28 @@ class SurfaceView(private val surface: Component) {
      * off the calling thread, unless it draws as the frame shown last does in the same place. [shown] is called from
      * that thread once the frame is presented, where it is the first of its scene to be.
      */
-    fun show(frame: ModelFrame, at: Rectangle? = null, shown: () -> Unit = {}) = driver.show(Shown(frame, at, shown, System.nanoTime()))
+    fun show(frame: ModelFrame, at: Rectangle? = null, shown: () -> Unit = {}) = synchronized(ready) {
+        lastAsked = Asked(frame, at, shown)
+        driver.show(Shown(ready.pass(frame), at, shown, System.nanoTime()))
+    }
+
+    /** Each body mesh's faces and lines as the GPU takes them, made ahead on [packers] so the frames' thread only copies them. */
+    private val packs = KeptPacks()
+    private val packers = Executors.newFixedThreadPool(PACKERS) { Thread(it, "dittoCAD packs").apply { isDaemon = true } }
+
+    /** What [show] was asked for last. Guarded by [ready]. */
+    private var lastAsked: Asked? = null
+
+    /** The frames whose scenes' packs are made, and those standing in for the rest meanwhile. */
+    private val ready: ReadyFrames = ReadyFrames(packs, packers, PACKERS) {
+        synchronized(ready) { lastAsked?.let { (frame, at, shown) -> driver.show(Shown(ready.pass(frame), at, shown, System.nanoTime())) } }
+    }
+
+    /** How many frames stood in for one whose scene's meshes were not yet made ready for the GPU. */
+    val stoodIn: Int get() = ready.stoodIn
+
+    /** How many body meshes the frames' thread made ready for the GPU itself, none being made ready ahead. */
+    val packedOnFramesThread: Int get() = packs.madeOnUse
 
     /** When each frame reached the surface, and when the window gave what it shows: what the pace check measures. */
     val presentTimes = PresentTimes()
@@ -326,7 +347,7 @@ class SurfaceView(private val surface: Component) {
             gpu.mailboxWanted = System.getProperty(PRESENT_MODE).equals("mailbox", ignoreCase = true)
         }
         contextMadeAt = System.nanoTime()
-        return ModelView().also {
+        return ModelView(packs = packs).also {
             context.scenes += it.kool
             view = it
         }
@@ -348,9 +369,15 @@ class SurfaceView(private val surface: Component) {
 
         /** The property that asks for a present mode other than the default, Fifo: `mailbox`. */
         const val PRESENT_MODE = "dittocad.presentMode"
+
+        /** Threads making body meshes ready for the GPU ahead of the frames' thread: half the processors, four at most. */
+        val PACKERS = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, MOST_PACKERS)
+        const val MOST_PACKERS = 4
     }
 
-    /** A frame and where on the surface it is shown. */
+    /** A frame asked for, where on the surface it is shown, and what is called once it is presented. */
+    private data class Asked(val frame: ModelFrame, val at: Rectangle?, val shown: () -> Unit)
+
     private class Shown(val frame: ModelFrame, val at: Rectangle?, val shown: () -> Unit, val given: Long) {
         /** Whether it has been presented once already. */
         var presented = false

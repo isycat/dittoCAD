@@ -25,6 +25,7 @@ private const val RAYS = 400
 private const val RAY_BYTES = 3_500L
 
 /** A ray cast through the model, as placing sizes casts them every frame of a turn, makes little garbage. */
+@Alone
 class RayGarbageTest {
     private val parts = (0 until 6).map { index ->
         val round = Solids.cylinder(10.0, 30.0, "round $index", Frame(Vec3(index * 25.0, 0.0, 0.0), Vec3.X, Vec3.Y)).orThrow()

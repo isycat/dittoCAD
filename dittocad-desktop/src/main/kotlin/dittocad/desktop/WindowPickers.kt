@@ -112,7 +112,8 @@ private fun save(window: PickerWindow, parts: Path) = with(window) {
 
 private fun export(window: PickerWindow, parts: Path) = with(window) {
     onWindow { workspace.runCommand(Commands.EXPORT) }
-    waitUntil("the export dialog") { workspace.exporting != null }
+    // Shown, it takes the keyboard as it is first drawn: Enter is pressed once it has it, as a person presses it on seeing it.
+    waitUntil("the export dialog taking the keyboard") { workspace.exporting != null && workspace.keysOwned }
     keys(window, KeyEvent.VK_ENTER)
     asked(window, PickerMode.SAVE, "Export")
     waitUntil("the export picker in the last folder") { picker.asking?.browser?.let { it.folder == parts && !it.loading } == true }

@@ -2,10 +2,13 @@
 # is the orbit check's: off every screen, never focused, driven by events posted inside the app, its own pixels only,
 # and the run is ended after -Limit seconds whatever happens. Prints the pace lines of each phase (the window's frames,
 # and the model's frames as they reached its surface) and the stalls the stall watch caught.
-#   powershell -File tools\deploy\pace-probe.ps1 -Config <settings.psd1> -File <model or STEP file> [-Seconds 5] [-Limit 900] [-Mailbox]
+#   powershell -File tools\deploy\pace-probe.ps1 -Config <settings.psd1> -File <model or STEP file> [-Seconds 5] [-Limit 900] [-Mailbox] [-NoStallWatch]
+# The app runs as the installed one does, with the AOT cache the deploy trained for the image where there is one, so a
+# frame that loads or compiles code the cache holds is not counted against the app. The stall watch looks at every
+# thread every 2 ms, which stops them all for a moment: -NoStallWatch measures the pace without it.
 # Off every screen Windows lets a Fifo surface present only every other refresh: half the screen's rate is full pace
 # there. -Mailbox asks the surface for Mailbox, which is not capped off-screen.
-param([Parameter(Mandatory)][string]$Config, [Parameter(Mandatory)][string]$File, [int]$Seconds = 5, [int]$Limit = 900, [switch]$Mailbox)
+param([Parameter(Mandatory)][string]$Config, [Parameter(Mandatory)][string]$File, [int]$Seconds = 5, [int]$Limit = 900, [switch]$Mailbox, [switch]$NoStallWatch)
 $ErrorActionPreference = 'Stop'
 $cfg = Import-PowerShellDataFile $Config
 $img = "$($cfg.Worktree)\dittocad-desktop\build\app-image\dittoCAD"
@@ -24,13 +27,16 @@ $out = Join-Path $cfg.StateDir 'pace-probe.log'
 # JVM, its drive's colon being -Xlog's separator, and the quotes escaped so the command line keeps them.
 $gc = Join-Path $cfg.StateDir 'pace-probe-gc.log'
 Remove-Item $gc -ErrorAction SilentlyContinue
-$jvm = @('-Djpackage.app-version=1.0', '--enable-native-access=ALL-UNNAMED', '-XX:+ExplicitGCInvokesConcurrent', '-Ddittocad.stallWatch=true', "-Xlog:gc,safepoint:file=\`"$gc\`":time")
+$jvm = @('-Djpackage.app-version=1.0', '--enable-native-access=ALL-UNNAMED', '-XX:+ExplicitGCInvokesConcurrent', "-Xlog:gc,safepoint:file=\`"$gc\`":time")
+if (-not $NoStallWatch) { $jvm += '-Ddittocad.stallWatch=true' }
+$aot = "$img\app\dittoCAD.aot"
+if (Test-Path $aot) { $jvm += "-XX:AOTCache=\`"$aot\`"" }
 if ($Mailbox) { $jvm += '-Ddittocad.presentMode=mailbox' }
 $args_ = $jvm + @('-cp', "`"$($jar.FullName)`"", 'dittocad.desktop.MainKt', '--orbit-check', "$Seconds", "`"$File`"")
 $p = Start-Process $java -ArgumentList $args_ -PassThru -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError "$out.err"
 $null = $p.Handle
 $ended = if ($p.WaitForExit($Limit * 1000)) { "exit $($p.ExitCode)" } else { $p.Kill(); "STOPPED after ${Limit}s" }
-"PACE PROBE commit $commit, $(Split-Path $File -Leaf), $Seconds s a phase$(if ($Mailbox) { ', Mailbox' }): $ended"
+"PACE PROBE commit $commit, $(Split-Path $File -Leaf), $Seconds s a phase$(if ($Mailbox) { ', Mailbox' })$(if ($NoStallWatch) { ', no stall watch' })$(if (Test-Path $aot) { ', AOT cache' } else { ', no AOT cache' }): $ended"
 Select-String -Path $out -Pattern '^orbit check|^stall watch|^  ' | ForEach-Object Line
 Select-String -Path "$out.err" -Pattern '(?i)exception|check failed' | Select-Object -First 5 | ForEach-Object Line
 # The pauses of 20 ms or more: a collection's own line ends in its milliseconds, a safepoint's in its total nanoseconds.

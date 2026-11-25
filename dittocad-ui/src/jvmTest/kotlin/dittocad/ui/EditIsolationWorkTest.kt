@@ -19,6 +19,7 @@ import kotlin.test.assertTrue
  * thread, and the work it does is counted in both: parts evaluated, bodies meshed, Booleans run,
  * pairs of parts asked whether they clash, and the bytes all of it allocates. Counted, never timed.
  */
+@Alone
 class EditIsolationWorkTest {
     /** What one edit cost, all of it on the test's thread. */
     private data class Work(val parts: Int, val meshed: Int, val booleans: Long, val asked: Int, val bytes: Long)

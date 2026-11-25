@@ -33,6 +33,7 @@ private const val TRIANGLE_BYTES = 5L
  * from 0.7 to 7.8 GB as it went: what it keeps holds nothing its searches found, and looking at a pair's meshes makes
  * next to no garbage.
  */
+@Alone
 class ClashGarbageTest {
     // A block and a rod run half into it, standing where each was drawn, and a rod beside it, apart, whose box meets
     // the block's box only at a corner.

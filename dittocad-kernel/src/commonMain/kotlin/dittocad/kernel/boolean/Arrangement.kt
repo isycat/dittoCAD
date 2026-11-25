@@ -135,6 +135,9 @@ internal class Arrangement(
     private fun crossing(edges: Body, faces: Body, shared: Set<Face>): List<Pair<Edge, Face>> =
         overlapping(edges.edges, faces.faces.filter { it !in shared }, tolerance.linear, Edge::bounds, Face::extent)
 
+    /** The faces of the solids, on this thread, as their surfaces' parameters hold them ([followOf]): made before any is asked. */
+    private val sides = HashMap<Face, Sided>()
+
     /**
      * The cells of space this thread tells hold no point of a face ([FaceCells]). Made before anything worked out ahead
      * ([contacts], [ahead]) as the arrangement is made, whose first piece reads them.
@@ -192,6 +195,9 @@ internal class Arrangement(
         private val ofCopies = HashMap<Edge, Edge>()
 
         val cells: FaceCells = if (copies) FaceCells(tolerance) { reachAlong(ofCopies[it] ?: it) } else this@Arrangement.cells
+
+        /** Its faces as their surfaces' parameters hold them ([sideOf]), each seen once: the arrangement's own on its faces. */
+        val sides: MutableMap<Face, Sided> = if (copies) HashMap() else this@Arrangement.sides
 
         fun surfaceOf(face: Face): Surface = if (copies) surfaces.getOrPut(face) { face.surface.unshared() } else face.surface
 
@@ -294,7 +300,7 @@ internal class Arrangement(
             val asked = ask.on(a, b)
             val (face, other) = own.faceOf(ask.face) to own.faceOf(ask.other)
             val wanted = asked.within?.let {
-                Wanted(it, own.cells.holdsNone(face, other), ask.stops?.let { stops -> followOf(face, other, stops) })
+                Wanted(it, own.cells.holdsNone(face, other), ask.stops?.let { stops -> followOf(face, other, stops, own.sides) })
             }
             val meeting = if (own.copies) intersectAside(asked, going, wanted) else intersect(asked, wanted, going)
             Met(a, b, meeting)
@@ -578,7 +584,7 @@ internal class Arrangement(
         return if (coincident(face, other, tolerance)) {
             SurfaceIntersection.Coincident
         } else {
-            val follow = asked.within?.let { stopsOf(face, other) }?.let { followOf(face, other, it) }
+            val follow = asked.within?.let { stopsOf(face, other) }?.let { followOf(face, other, it, sides) }
             intersect(asked, asked.within?.let { Wanted(it, cells.holdsNone(face, other), follow) }, going)
         }
     }
@@ -612,11 +618,18 @@ internal class Arrangement(
             samples.any { (face.surface.gradient(it).normalized() cross other.surface.gradient(it).normalized()).length < CROSSING_ALONG }
     }
 
-    /** What the meeting of [face] and [other] is followed from ([Follow]), or null where either face is not seen whole over its surface's parameters. */
-    private fun followOf(face: Face, other: Face, stops: List<Vec3>): Follow? {
-        val sides = listOf(face, other).map { sideOf(it) ?: return null }
+    /**
+     * What the meeting of [face] and [other] is followed from ([Follow]), or null where either face is not seen whole
+     * over its surface's parameters. Each face is seen so once, kept in [seen]: a face meets many of the other solid's,
+     * as a tyre's each meet a few of its rim's, and was seen again for each, the most of the rim's clash with its tyre.
+     */
+    private fun followOf(face: Face, other: Face, stops: List<Vec3>, seen: MutableMap<Face, Sided>): Follow? {
+        val sides = listOf(face, other).map { seen.getOrPut(it) { Sided(sideOf(it)) }.side ?: return null }
         return Follow(stops, sides)
     }
+
+    /** A face as its surface's parameters hold it, or null where it is not seen whole so ([sideOf]): kept either way. */
+    private class Sided(val side: FaceSide?)
 
     /**
      * [face] as its surface's parameters hold it ([FaceSide]): the box of its boundary's parameters, which holds the
@@ -624,6 +637,7 @@ internal class Arrangement(
      * between them; where the boundary goes all round a period, the whole period from where it was first met.
      */
     private fun sideOf(face: Face): FaceSide? {
+        BooleanWork.sides++
         val surface = face.surface
         val runs = face.edges.map { edge ->
             (0..SIDE_SAMPLES).map { k -> surface.parameters(edge.curve.point(edge.start + (edge.end - edge.start) * k / SIDE_SAMPLES)) }

@@ -1,5 +1,6 @@
 package dittocad.kernel.check
 
+import dittocad.kernel.Alone
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Line
@@ -26,6 +27,7 @@ import kotlin.test.assertTrue
  * vectors and five more for the products and the integrals that held them, and every step of a search boxed the ends
  * of its stretch: a clash search's volumes left a fifth of its garbage behind them.
  */
+@Alone
 class MeasureGarbageJvmTest {
     private fun height(x: Double) = 2.0 + 0.3 * sin(1.7 * x)
 

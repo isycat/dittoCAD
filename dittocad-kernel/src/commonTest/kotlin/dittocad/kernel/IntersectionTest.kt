@@ -330,10 +330,10 @@ class IntersectionTest {
             -2.7e-6 + 1e-9 * t
         }
         val length = 1.6e-3
-        assertEquals(emptyList(), rootsOfRate(0.0 to slight(0.0), length to slight(length), 0.05, length, slight))
+        assertEquals(emptyList(), rootsOfRate(0.0 to slight(0.0), length to slight(length), 0.05, length, rate = slight))
         assertTrue(asked < 1000, "the rate was asked $asked times")
         val crossing = { t: Double -> t - length / 3 }
-        val roots = rootsOfRate(0.0 to crossing(0.0), length to crossing(length), 0.05, length, crossing)
+        val roots = rootsOfRate(0.0 to crossing(0.0), length to crossing(length), 0.05, length, rate = crossing)
         assertEquals(1, roots.size)
         assertNear(length / 3, roots.single(), length, "the candidate")
     }

@@ -30,6 +30,7 @@ private const val SIDES = 64
 private const val BYTES_A_FACE = 25L
 
 /** The faces of a mesh new to the scene, as an edit's result is, are told by their makers with little garbage. */
+@Alone
 class MakersReadTest {
     private fun scene(at: Double) = Scene(
         (0 until PRISMS).map { index ->

@@ -20,6 +20,7 @@ import kotlin.test.assertTrue
  * 2026-11-17). The model drawn on the GPU is FrameAllocationTest's; this is the rest of the window.
  */
 @OptIn(ExperimentalTestApi::class)
+@Alone
 class FrameGarbageTest {
     @Test
     fun turningTheViewAllocatesLittleAFrame() = turning(picked = false, TURN_BYTES)

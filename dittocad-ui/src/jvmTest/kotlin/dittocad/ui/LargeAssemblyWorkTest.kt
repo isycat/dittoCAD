@@ -40,6 +40,7 @@ import kotlin.test.Test
  * made, and where the window's thread was found working over the phase, as the recording sampled it every millisecond.
  */
 @OptIn(ExperimentalTestApi::class)
+@Alone
 class LargeAssemblyWorkTest {
     @Test
     fun theWindowsWorkInEachPhaseOfALargeFileCounted() {

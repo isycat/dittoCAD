@@ -1,5 +1,6 @@
 package dittocad.kernel.geometry
 
+import dittocad.kernel.Alone
 import dittocad.kernel.math.Vec3
 import java.lang.management.ManagementFactory
 import kotlin.math.PI
@@ -14,6 +15,7 @@ import kotlin.test.assertTrue
  * or lists of its own. A branch where threads touch has millions of pieces, and the cubic's control points and their differences
  * each piece kept held more than half of the RC buggy's 6.9 GB heap (2026-11-19). Counted in bytes made, never timed.
  */
+@Alone
 class TraceKeptJvmTest {
     private val threads = ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
 

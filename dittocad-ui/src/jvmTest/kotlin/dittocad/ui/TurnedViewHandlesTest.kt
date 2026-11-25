@@ -25,6 +25,7 @@ import kotlin.test.assertTrue
  * The handles a selection shows are found once for what is selected and made: as the view only turns, the side of a
  * size shown is chosen again, and nothing else is found again. Counted, never timed.
  */
+@Alone
 class TurnedViewHandlesTest {
     private class Block(made: Part) {
         constructor(profile: ProfileDefinition) : this(Part().adding("block", ExtrudeFeature(profile, "10 mm")).first)

@@ -20,6 +20,7 @@ import kotlin.test.assertTrue
  * part (the RC buggy's 642, 2026-11-20). Counted in bytes the window's thread allocates, never timed.
  */
 @OptIn(ExperimentalTestApi::class)
+@Alone
 class ManyPartsFrameTest {
     private fun bytesAFrame(parts: Int): Long {
         var each = 0L

@@ -25,9 +25,6 @@ private const val OWN = 3
 /** The fourth of a texel's floats. */
 private const val LAST_FLOAT = 3
 
-/** The lines a batch's list has room for as it is made; it grows as they are added. */
-private const val BATCH_LINES_AT_FIRST = 4096
-
 /** Batches beyond this many are made into one: each costs two draws a frame. */
 private const val MOST_BATCHES = 8
 
@@ -127,17 +124,22 @@ internal class Slots {
  * body's slot, so the whole batch is two draws however many bodies it holds. Built once; a body that leaves it is left
  * out by its slot ([Slots.hide]) until the batch is made again.
  */
-internal class Batch(bodies: List<Pair<BodyMesh, Int>>, scratch: OutlineScratch, culling: LineCulling?) : Node("batch") {
+internal class Batch(bodies: List<Pair<BodyMesh, Int>>, packs: BodyPacks, culling: LineCulling?) : Node("batch") {
     /** The slot of each body the batch holds, and the mesh it holds for it. */
     val held: List<Pair<BodyMesh, Int>> = bodies
 
+    private val packed = bodies.map { (body, slot) -> packs.of(body) to slot }
+
     val faces = Mesh(IndexedVertexList(FaceCorner), name = "batch faces").also { mesh ->
-        bodies.forEach { (body, slot) -> BodyGeometry.addFaces(mesh.geometry, body, slot) }
+        val geometry = mesh.geometry
+        geometry.checkBufferSize(packed.sumOf { it.first.faces.numVertices })
+        geometry.checkIndexSize(packed.sumOf { it.first.faces.numIndices })
+        packed.forEach { (pack, slot) -> geometry.addPacked(pack.faces, slot) }
         mesh.isFrustumChecked = false
         addNode(mesh)
     }
-    private val lines = MeshInstanceList(LineCorner, BATCH_LINES_AT_FIRST).also { list ->
-        bodies.forEach { (body, slot) -> BodyGeometry.addLines(list, body, scratch, slot) }
+    private val lines = MeshInstanceList(LineCorner, maxOf(1, packed.sumOf { it.first.lines.numInstances })).also { list ->
+        packed.forEach { (pack, slot) -> list.addPacked(pack.lines, slot) }
     }
 
     /**
@@ -184,7 +186,7 @@ internal fun trianglesOf(mesh: BodyMesh): Int = mesh.faces.sumOf { it.triangles.
  */
 internal class Batches(
     private val parent: Node,
-    private val scratch: OutlineScratch,
+    private val packs: BodyPacks,
     private val culling: LineCulling?,
     private val made: (Batch) -> Unit,
 ) {
@@ -217,7 +219,7 @@ internal class Batches(
         }
         if (fresh.isNotEmpty()) {
             val held = fresh.map { index -> meshes[index] to take().also { slots[index] = it } }
-            add(Batch(held, scratch, culling))
+            add(Batch(held, packs, culling))
             uploads += held.size
         }
         val taken = slots.toHashSet()
@@ -236,7 +238,7 @@ internal class Batches(
         free.clear()
         next = 0
         val slots = IntArray(meshes.size) { take() }
-        if (meshes.isNotEmpty()) add(Batch(meshes.mapIndexed { index, mesh -> mesh to slots[index] }, scratch, culling))
+        if (meshes.isNotEmpty()) add(Batch(meshes.mapIndexed { index, mesh -> mesh to slots[index] }, packs, culling))
         uploads += meshes.size
         return slots to emptyList()
     }
@@ -271,4 +273,28 @@ internal class Batches(
     val each: List<Batch> get() = all
 
     fun release() = all.toList().forEach(::remove)
+}
+
+/** Adds [pack]'s corners and triangles, copied in whole, with their body's slot [slot]. */
+internal fun IndexedVertexList<FaceCorner>.addPacked(pack: IndexedVertexList<FaceCorner>, slot: Int) {
+    val base = numVertices
+    checkBufferSize(pack.numVertices)
+    vertexData.put(pack.vertexData)
+    if (slot != 0) {
+        val inSlot = slot.toFloat()
+        for (vertex in base until numVertices) vertexData.set(vertex) { set(FaceCorner.slot, inSlot) }
+    }
+    checkIndexSize(pack.numIndices)
+    for (index in 0 until pack.numIndices) addIndex(base + pack.indices[index])
+    incrementModCount()
+}
+
+/** Adds [pack]'s lines, copied in whole, with their body's slot [slot]. */
+internal fun MeshInstanceList<LineCorner>.addPacked(pack: MeshInstanceList<LineCorner>, slot: Int) {
+    val base = numInstances
+    addInstances(pack.numInstances) { it.put(pack.instanceData) }
+    if (slot != 0) {
+        val inSlot = slot.toFloat()
+        for (line in base until numInstances) instanceData.set(line) { set(LineCorner.slot, inSlot) }
+    }
 }

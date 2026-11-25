@@ -1,6 +1,7 @@
 package dittocad.kernel
 
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.curvatureBound
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.test.Test
@@ -38,10 +39,10 @@ class BendsBesideACornerTest {
     @Test
     fun aTightCornerStandsForTheWallBesideItAlone() {
         val corner = wall.point(Vec2(0.5, 0.5))
-        val atCorner = wall.bends.bound(corner, REACH)
+        val atCorner = wall.curvatureBound(corner, REACH)
         val beside = listOf(0.3, 0.7).map { wall.point(Vec2(it, 0.5)) }
         beside.forEach { p ->
-            val bound = wall.bends.bound(p, REACH)
+            val bound = wall.curvatureBound(p, REACH)
             val away = p.distanceTo(corner)
             assertTrue(bound < atCorner / 2, "$away mm from a corner that bends $atCorner, the wall is taken to bend $bound")
         }

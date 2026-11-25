@@ -1345,8 +1345,13 @@ data class BSplineSurface(
      */
     internal val metKept = HashMap<Set<Surface>, MutableList<Curve>>()
 
+    /** How it bends, read once of its shape and shared with every copy of it a thread traces on ([unshared]). */
+    internal var shapeRead = ShapeRead()
+
     /** How sharply each open side of the surface bends along itself ([SideBends.read]). */
-    internal val sideBends: SideBends by lazy { SideBends.read(this, basisU.samples, basisV.samples, closedU) }
+    internal val sideBends: SideBends by lazy {
+        shapeRead.sideBends ?: SideBends.read(this, basisU.samples, basisV.samples, closedU).also { shapeRead.sideBends = it }
+    }
 
     /** How sharply the surface bends at each of a spread of its points, and near the points its net closes to ([SurfaceBends.read]). */
     internal val bends: SurfaceBends by lazy {
@@ -1357,7 +1362,7 @@ data class BSplineSurface(
             val closing = (at.du cross at.dv).length <= crossFloor
             SurfaceBends.Bend(at.point, if (closing) Double.NaN else curvature(uv), closing)
         }
-        SurfaceBends.read(basisU.samples, basisV.samples, bend) { curvature(parameters(it)) }
+        shapeRead.bends ?: SurfaceBends.read(basisU.samples, basisV.samples, bend).also { shapeRead.bends = it }
     }
 
     /**

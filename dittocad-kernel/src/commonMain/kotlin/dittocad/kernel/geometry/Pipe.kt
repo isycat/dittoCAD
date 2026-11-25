@@ -452,7 +452,7 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
         tangent: (Double) -> Vec3 = tangentsMeasured(),
     ): List<Double> = pieces.flatMap { (from, to, bend) ->
         val rate = { t: Double -> tangent(t) dot axis }
-        rootsOfRate(from to rate(from), to to rate(to), bend, rate = rate)
+        rootsOfRate(from to rate(from), to to rate(to), bend, turn = ::chordTurn, rate = rate)
     }
 
     /** The unit tangent at a parameter, measured the first time it is asked for in one search and given again after. */
@@ -488,17 +488,25 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
             ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "contacts along open centre paths are not built yet")
         return (0 until PIECES).map { index ->
             val (from, to) = low + (high - low) * index / PIECES to low + (high - low) * (index + 1) / PIECES
-            val (p, q) = point(from) to point(to)
-            val bending = surface.curvatureBound((p + q) / 2.0, p.distanceTo(q))
-            val ends = listOf(from, to).map(::leaning)
-            val margin = if (evenlyAt(from, to)) 1.0 else marginOver(from, to)
-            val (shrinkMost, stretchMost) = leaningMost(from, to, bending)
-            val shrink = minOf(ends.maxOf { it.endInclusive }.coerceAtLeast(0.0) * margin, shrinkMost)
-            val stretch = minOf(ends.maxOf { -it.start }.coerceAtLeast(0.0) * margin, stretchMost)
-            val curvature = curvatureOver(from, to, bending, shrink, stretch)
-            Triple(from, to, if (curvature.isFinite()) curvature * p.distanceTo(q) * ARC_PER_CHORD else Double.POSITIVE_INFINITY)
+            Triple(from, to, bendOver(from, to))
         }
     }
+
+    /** A bound on how far the contact's tangent turns over the parameters from [from] to [to]: its curvature's over its arc. */
+    private fun bendOver(from: Double, to: Double): Double {
+        val (p, q) = point(from) to point(to)
+        val bending = surface.curvatureBound((p + q) / 2.0, p.distanceTo(q))
+        val ends = listOf(from, to).map(::leaning)
+        val margin = if (evenlyAt(from, to)) 1.0 else marginOver(from, to)
+        val (shrinkMost, stretchMost) = leaningMost(from, to, bending)
+        val shrink = minOf(ends.maxOf { it.endInclusive }.coerceAtLeast(0.0) * margin, shrinkMost)
+        val stretch = minOf(ends.maxOf { -it.start }.coerceAtLeast(0.0) * margin, stretchMost)
+        val curvature = curvatureOver(from, to, bending, shrink, stretch)
+        return if (curvature.isFinite()) curvature * p.distanceTo(q) * ARC_PER_CHORD else Double.POSITIVE_INFINITY
+    }
+
+    /** [bendOver] where it is within [PIECE_BEND], as its arc's bound from the chord needs; no bound past it. */
+    private fun chordTurn(from: Double, to: Double): Double = bendOver(from, to).takeIf { it <= PIECE_BEND } ?: Double.POSITIVE_INFINITY
 
     /**
      * A bound on the contact's curvature over the piece from [from] to [to], from the most the map onto the surface
@@ -700,6 +708,7 @@ internal fun Curve.curvatureBound(): Double = when (this) {
 internal fun Curve.curvatureOver(from: Double, to: Double): Double = when (this) {
     is IntersectionCurve -> trace.curvatureOver(from, to)
     is TouchingBranch -> curvatureOver(from, to)
+    is EasedSpine -> curvatureOver(from, to)
     else -> curvatureBound()
 }
 

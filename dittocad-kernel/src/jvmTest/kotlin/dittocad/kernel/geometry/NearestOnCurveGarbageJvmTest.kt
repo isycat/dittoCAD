@@ -1,5 +1,6 @@
 package dittocad.kernel.geometry
 
+import dittocad.kernel.Alone
 import dittocad.kernel.math.Vec3
 import java.lang.management.ManagementFactory
 import kotlin.math.cos
@@ -12,6 +13,7 @@ import kotlin.test.assertTrue
  * the curve searched each of the curve's spread near it for where a step from it heads: a pair, a triple and a list for
  * each, a vector for every step of that, and its numbers boxed. Each search now leaves a fifth of that.
  */
+@Alone
 class NearestOnCurveGarbageJvmTest {
     private val curve: BSplineCurve = run {
         val points = List(POINTS) { Vec3(it * 0.5, sin(it * 0.7), 0.3 * cos(it * 0.4)) }

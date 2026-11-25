@@ -1,5 +1,7 @@
 package dittocad.desktop
 
+import androidx.compose.ui.geometry.Offset
+import dittocad.ui.PointerFraction
 import java.awt.AWTEvent
 import java.awt.EventQueue
 import java.awt.GraphicsEnvironment
@@ -20,6 +22,7 @@ import java.util.concurrent.TimeUnit
 internal class PointerPace(private val frameNanos: Long) : EventQueue() {
     private var heldMove: MouseEvent? = null
     private var heldWheel: MouseWheelEvent? = null
+    private val cursor = SystemCursor()
 
     // When what is kept may next be handed on: a frame after the last time it was due, so a late hand-on never puts the
     // next one later; or a frame on from now, after the pointer rested.
@@ -93,7 +96,18 @@ internal class PointerPace(private val frameNanos: Long) : EventQueue() {
         heldWheel = null
         if (move == null && wheel == null) return
         handed++
-        move?.let { super.dispatchEvent(it) }
+        move?.let {
+            // What the system's cursor says of where the pointer is, to the part of a point the event rounded away: read
+            // here, once for each move handed on, at most once a frame.
+            PointerFraction.now = cursor.fractionOf(it)
+            PointerFraction.handing = true
+            try {
+                super.dispatchEvent(it)
+            } finally {
+                PointerFraction.now = Offset.Zero
+                PointerFraction.handing = false
+            }
+        }
         wheel?.let { super.dispatchEvent(it) }
     }
 
@@ -104,7 +118,13 @@ internal class PointerPace(private val frameNanos: Long) : EventQueue() {
          */
         fun install(): PointerPace = PointerPace(NANOS_PER_SECOND / fastestScreen()).also {
             Toolkit.getDefaultToolkit().systemEventQueue.push(it)
+            installed = it
         }
+
+        /** The pace put, once it is: what a check counts. */
+        @Volatile
+        var installed: PointerPace? = null
+            private set
 
         private fun fastestScreen(): Int = runCatching {
             GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices.maxOf { it.displayMode.refreshRate }

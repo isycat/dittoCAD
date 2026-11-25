@@ -4,9 +4,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.scene.ComposeScene
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
@@ -15,6 +21,8 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import java.awt.Component
+import java.awt.event.InputEvent
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
@@ -23,9 +31,10 @@ import kotlin.io.path.deleteRecursively
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import java.awt.event.KeyEvent as AwtKey
 
 /** The file picker drawn as the window draws it: its rows, places and foot show, and keys reach it as they are pressed. */
-@OptIn(ExperimentalTestApi::class, kotlin.io.path.ExperimentalPathApi::class)
+@OptIn(ExperimentalTestApi::class, InternalComposeUiApi::class, kotlin.io.path.ExperimentalPathApi::class)
 class FilePickerViewTest {
     private val root: Path = Files.createTempDirectory("picker-view").toRealPath()
 
@@ -39,36 +48,7 @@ class FilePickerViewTest {
 
     @Test
     fun savingShowsTheFolderAndAltSSavesWhatIsNamed() = uiTest {
-        val places = listOf(PlaceGroup("Places", listOf(FilePlace("Home", root, PlaceKind.HOME))))
-        val picker = FilePicker({ places }, HostOs.WINDOWS)
-        val keys = PickerAction.entries.associate { it.id to it.keysOn(HostOs.WINDOWS) }
-        var answer: Deferred<Path?>? = null
-        setContent {
-            val scope = rememberCoroutineScope()
-            if (answer ==
-                null
-            ) {
-                answer =
-                    scope.async {
-                        picker.ask(
-                            PickerRequest(
-                                "Save as",
-                                PickerMode.SAVE,
-                                listOf(FileType("STEP files", listOf("step"))),
-                                "plate",
-                                root.resolve("parts"),
-                            ),
-                        )
-                    }
-            }
-            DittoTheme {
-                CompositionLocalProvider(LocalKeys provides keys::get) {
-                    Box(Modifier.size(1000.dp, 700.dp)) { FilePickerView(picker) }
-                }
-            }
-        }
-        waitUntil(timeoutMillis = 10_000) { picker.showing && picker.asking?.browser?.entries?.isNotEmpty() == true }
-        waitForIdle()
+        val (_, answer) = shown(root.resolve("parts"))
         onNodeWithTag(FILE_PICKER).assertIsDisplayed()
         onNodeWithTag(FILE_PICKER_ROW + "lid.step").assertIsDisplayed()
         onNodeWithTag(FILE_PICKER_PLACE + "Home").assertIsDisplayed()
@@ -78,7 +58,85 @@ class FilePickerViewTest {
             pressKey(Key.S)
             keyUp(Key.AltLeft)
         }
-        waitUntil(timeoutMillis = 10_000) { answer?.isCompleted == true }
-        assertEquals(root.resolve("parts/plate.step"), answer?.await())
+        waitUntil(timeoutMillis = 10_000) { answer().isCompleted }
+        assertEquals(root.resolve("parts/plate.step"), answer().await())
+    }
+
+    /**
+     * Keys pressed straight after Ctrl+L, before the window draws again, reach the location it opened, as the system
+     * hands them over (pressed, typed, let go): none goes to the name that had the keyboard, and Enter opens what was
+     * typed; the name typed straight after Alt+N replaces it. The window is not drawn between the keys, as when keys come
+     * faster than frames.
+     */
+    @Test
+    fun keysTypedStraightAfterCtrlLAndAltNReachWhereTheyMoved() = uiTest {
+        val (picker, _) = shown(root)
+        val scene = (this as SkikoComposeUiTest).scene
+        runOnUiThread {
+            scene.press(AwtKey.VK_L, InputEvent.CTRL_DOWN_MASK)
+            "parts".forEach(scene::type)
+            scene.press(AwtKey.VK_ENTER, 0, '\n')
+        }
+        val parts = root.resolve("parts")
+        waitUntil("the typed location opening", 10_000) { picker.asking?.browser?.let { it.folder == parts && !it.loading } == true }
+        assertEquals("plate.step", picker.asking?.browser?.name, "the name kept as it was")
+        runOnUiThread {
+            scene.press(AwtKey.VK_N, InputEvent.ALT_DOWN_MASK)
+            "lid".forEach(scene::type)
+        }
+        waitForIdle()
+        assertEquals("lid.step", picker.asking?.browser?.name, "the name typed over straight after Alt+N, its extension kept")
+    }
+
+    /** The picker asking to save a STEP file named plate, opened in [start], drawn as the window draws it. */
+    private fun ComposeUiTest.shown(start: Path): Pair<FilePicker, () -> Deferred<Path?>> {
+        val places = listOf(PlaceGroup("Places", listOf(FilePlace("Home", root, PlaceKind.HOME))))
+        val picker = FilePicker({ places }, HostOs.WINDOWS)
+        val keys = PickerAction.entries.associate { it.id to it.keysOn(HostOs.WINDOWS) }
+        var answer: Deferred<Path?>? = null
+        setContent {
+            val scope = rememberCoroutineScope()
+            if (answer == null) {
+                val request = PickerRequest("Save as", PickerMode.SAVE, listOf(STEP), "plate", start)
+                answer = scope.async { picker.ask(request) }
+            }
+            DittoTheme {
+                CompositionLocalProvider(LocalKeys provides keys::get) {
+                    Box(Modifier.size(1000.dp, 700.dp)) { FilePickerView(picker) }
+                }
+            }
+        }
+        waitUntil(timeoutMillis = 10_000) { picker.showing && picker.asking?.browser?.entries?.isNotEmpty() == true }
+        waitForIdle()
+        return picker to { checkNotNull(answer) }
+    }
+
+    private companion object {
+        val STEP = FileType("STEP files", listOf("step"))
     }
 }
+
+private val keySource = object : Component() {}
+
+/**
+ * [code] pressed and let go with [modifiers], as the system hands keys over: each carries the system's own event, as the
+ * window's do (UiCheck makes them the same way); [char] typed between, where it types one.
+ */
+@OptIn(InternalComposeUiApi::class)
+private fun ComposeScene.press(code: Int, modifiers: Int, char: Char = AwtKey.CHAR_UNDEFINED) {
+    val now = System.currentTimeMillis()
+    val ctrl = modifiers and InputEvent.CTRL_DOWN_MASK != 0
+    val alt = modifiers and InputEvent.ALT_DOWN_MASK != 0
+    fun send(id: Int, type: KeyEventType, keyCode: Int) {
+        val awt = AwtKey(keySource, id, now, modifiers, keyCode, char)
+        val typed = if (char == AwtKey.CHAR_UNDEFINED) 0 else char.code
+        sendKeyEvent(KeyEvent(Key(keyCode), type, typed, isCtrlPressed = ctrl, isAltPressed = alt, nativeEvent = awt))
+    }
+    send(AwtKey.KEY_PRESSED, KeyEventType.KeyDown, code)
+    if (char != AwtKey.CHAR_UNDEFINED) send(AwtKey.KEY_TYPED, KeyEventType.Unknown, AwtKey.VK_UNDEFINED)
+    send(AwtKey.KEY_RELEASED, KeyEventType.KeyUp, code)
+}
+
+/** [char] typed as the system hands it over. */
+@OptIn(InternalComposeUiApi::class)
+private fun ComposeScene.type(char: Char) = press(AwtKey.getExtendedKeyCodeForChar(char.code), 0, char)

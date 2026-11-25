@@ -57,6 +57,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.parametersFrom
 import dittocad.numbers.Message
 import kotlin.math.PI
@@ -83,6 +84,16 @@ class FaceMesh internal constructor(
 ) {
     constructor(face: Face, positions: List<Vec3>, normals: List<Vec3>, triangles: IntArray, passing: Boolean = false) :
         this(face, positions, normals, triangles, passing, null)
+
+    // The box a mesh this one keeps the points of found already.
+    private var boxKept: Aabb? = null
+
+    /** A box round its points, null where it has none: found once for its points, however many edits keep them. */
+    val box: Aabb? by lazy { boxKept ?: positions.takeIf { it.isNotEmpty() }?.let(Aabb::of) }
+
+    /** This mesh for [face], made anew of the same edges divided as they were: its points, and their box, kept. */
+    internal fun keptFor(face: Face): FaceMesh =
+        FaceMesh(face, positions, normals, triangles, passing, laid?.on(face)).also { it.boxKept = box }
 
     /** The middle of its area, each triangle weighed by its own: found once a mesh; null for a face of no area. */
     val centroid: Vec3? by lazy {
@@ -124,7 +135,7 @@ class BodyMesh(val faces: List<FaceMesh>, val edges: List<EdgePolyline>, val mot
         motion?.let { moved -> moved.source.box?.let { box -> Aabb.of(box.corners.map(moved.transform::point)) } }
             // Each face's bounded and the boxes joined: all the points put in one list first was the most a part's first
             // placing among the others made.
-            ?: faces.mapNotNull { face -> face.positions.takeIf { it.isNotEmpty() }?.let(Aabb::of) }.reduceOrNull(Aabb::union)
+            ?: faces.mapNotNull { it.box }.reduceOrNull(Aabb::union)
     }
 
     /** Whether any face's mesh here is one made while a drag went on ([FaceMesh.passing]). */
@@ -132,11 +143,23 @@ class BodyMesh(val faces: List<FaceMesh>, val edges: List<EdgePolyline>, val mot
 }
 
 /**
- * The [body] a mesher divided the edges of at [rule], its settings, with the edges of other loops [beside] each: an
- * edge's division turns on its curve, the surfaces of the faces it bounds and those of the edges beside it that come
- * near it alone, so another body's mesh by the same rule takes the division of each edge for which they are the same.
+ * The [body] a mesher divided the edges of at [rule], its settings: an edge's division turns on its curve, the surfaces
+ * of the faces it bounds and the edges of their other loops that come near it alone, so another body's mesh by the same
+ * rule takes the division of each edge for which they are the same.
  */
-internal class Divided(val body: Body, val rule: List<Double>, val beside: Beside)
+internal class Divided(val body: Body, val rule: List<Double>)
+
+/** The loops of a face an edit changed: those [now] the face has that it had not, and those it [was] bounded by and is not. */
+private class Changed(val now: List<Loop>, val was: List<Loop>) {
+    companion object {
+        fun of(was: Face, now: Face): Changed {
+            if (was.loops === now.loops) return Changed(emptyList(), emptyList())
+            val before = was.loops.toHashSet()
+            val after = now.loops.toHashSet()
+            return Changed(now.loops.filter { it !in before }, was.loops.filter { it !in after })
+        }
+    }
+}
 
 /**
  * Each edge of [body] with the edges of the other loops of each face it bounds, found for an edge when first asked: an
@@ -220,10 +243,19 @@ class Tessellator(
             val alike = bySurface[face.surface]?.filter { it.face.forward == face.forward } ?: return null
             // The very face, its edges divided as they were, is its mesh before: its points need no comparing.
             alike.firstOrNull { old -> old.face === face && face.edges.all { points[it] === rims.points(it) } }?.let { return it }
+            // A face made anew of the very edges, each divided as it was: its mesh before, the points not compared.
+            alike.firstOrNull { old -> sameRim(old.face, face, rims) }
+                ?.let { return it.keptFor(face) }
             val rim = face.edges.map(rims::points).toSet()
             return alike.firstOrNull { old -> old.face.edges.map { points[it] }.toSet() == rim }
-                ?.let { FaceMesh(face, it.positions, it.normals, it.triangles, it.passing, it.laid?.on(face)) }
+                ?.let { it.keptFor(face) }
                 ?: if (passing) patched(face, loopPoints(face, rims::points), alike) else null
+        }
+
+        private fun sameRim(old: Face, face: Face, rims: Rims): Boolean {
+            val was = old.edges
+            val now = face.edges
+            return was.size == now.size && now.indices.all { was[it] === now[it] && points[now[it]] === rims.points(now[it]) }
         }
 
         private fun patched(face: Face, loops: List<List<Vec3>>, alike: List<FaceMesh>): FaceMesh? =
@@ -249,10 +281,12 @@ class Tessellator(
      * The edges [beside] [edge], those of the other loops of each face it bounds, that may come within a gap's reach of
      * it, meeting it at no corner ([Rims.nearest]).
      */
-    private fun nearIn(beside: Beside, edge: Edge): List<Edge> {
+    private fun nearIn(beside: Beside, edge: Edge): List<Edge> = nearIn(beside[edge], edge)
+
+    private fun nearIn(beside: List<Edge>, edge: Edge): List<Edge> {
         val reach = chordTolerance / GAP_SHARE
         val corners = setOf(edge.startVertex, edge.endVertex)
-        return beside[edge].filter { other ->
+        return beside.filter { other ->
             other !== edge && other.startVertex !in corners && other.endVertex !in corners &&
                 other.bounds.overlaps(edge.bounds, reach) && !apart(edge, other, reach) && !apart(other, edge, reach)
         }
@@ -290,19 +324,30 @@ class Tessellator(
         private fun keptOf(previous: BodyMesh?): Map<Edge, List<Vec3>> = previous?.divided?.takeIf { it.rule == rule }?.let { before ->
             val then = before.body.facesOf
             val now = body.facesOf
+            // Each face's loops the edit changed, worked out once a face: only through those can what lies near an
+            // edge differ, so a hole's edge is held against the moved rim alone, not against every other hole again.
+            val changed = HashMap<Face, Changed>()
             previous.edges.filter { line ->
                 val edge = line.edge
                 val was = then[edge] ?: return@filter false
                 val bounds = now[edge] ?: return@filter false
                 was.size == bounds.size && was.indices.all { was[it].surface === bounds[it].surface } &&
-                    nearIn(before.beside, edge).let { old ->
-                        near(edge).let {
-                            it.size == old.size &&
-                                it.indices.all { k -> it[k] === old[k] }
-                        }
+                    was.indices.all { k ->
+                        val loops = changed.getOrPut(bounds[k]) { Changed.of(was[k], bounds[k]) }
+                        sameEdges(nearAmong(loops.was, edge), nearAmong(loops.now, edge))
                     }
             }.associate { it.edge to it.points }
         }.orEmpty()
+
+        // The edges of [loops] but the one [edge] lies in that come near [edge], as [near] finds them among all loops.
+        private fun nearAmong(loops: List<Loop>, edge: Edge): List<Edge> {
+            if (loops.isEmpty()) return emptyList()
+            val beside = loops.filter { loop -> loop.coedges.none { it.edge === edge } }.flatMap { loop -> loop.coedges.map { it.edge } }
+            return nearIn(beside, edge)
+        }
+
+        // Whether [a] and [b] hold the very same edges.
+        private fun sameEdges(a: List<Edge>, b: List<Edge>) = a.size == b.size && a.all { edge -> b.any { it === edge } }
 
         /**
          * Where an edge passes through a point one of its faces' surfaces closes to, between its ends: the edge is divided
@@ -329,7 +374,7 @@ class Tessellator(
         private fun near(edge: Edge): List<Edge> = nearIn(besideOf, edge)
 
         /** What [mesh] tells a later mesh of how this body's edges were divided. */
-        fun divided(): Divided = Divided(body, rule, besideOf)
+        fun divided(): Divided = Divided(body, rule)
 
         /** How finely [edge] is divided: within the mesh's tolerance, or finer where it runs near another loop of a face it bounds. */
         private fun finenessOf(edge: Edge): Fineness = fineness.getValue(edge).value

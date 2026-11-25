@@ -27,6 +27,7 @@ import kotlin.test.assertTrue
  * the step changed: the rest are named and bounded as they were. Counted in the bytes the window's thread allocates for
  * the step's edges and vertices found and the pointer over them, never timed.
  */
+@Alone
 class ManyFacesWindowWorkTest {
     /** An imported plate with [pockets] square pockets in its top, open in a session, a chamfer on its side's edges. */
     private class Plate(pockets: Int) {

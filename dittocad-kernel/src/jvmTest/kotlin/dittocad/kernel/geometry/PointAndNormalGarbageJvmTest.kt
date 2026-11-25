@@ -1,5 +1,6 @@
 package dittocad.kernel.geometry
 
+import dittocad.kernel.Alone
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import java.lang.management.ManagementFactory
@@ -13,6 +14,7 @@ import kotlin.test.assertTrue
  * evaluation was kept as an object holding three new vectors, the normal crossed and scaled two more and its
  * derivatives handed out in a pair: a tenth of what the search left behind it. Each now leaves only what it hands out.
  */
+@Alone
 class PointAndNormalGarbageJvmTest {
     private fun surface(rational: Boolean): BSplineSurface {
         val net = List(SIZE) { i -> List(SIZE) { j -> Vec3(i.toDouble(), j.toDouble(), 0.4 * sin(i * 1.3) * cos(j * 0.9)) } }

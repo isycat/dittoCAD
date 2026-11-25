@@ -149,8 +149,11 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
 
     /** How sharply the offset bends at each of a spread of its points, and near the points its base's net closes to ([SurfaceBends.read]). */
     internal val bends: SurfaceBends by lazy {
-        SurfaceBends.read(spread(base.breaksU, base.degreeU), spread(base.breaksV, base.degreeV), ::bend) { bend(parameters(it)).bend }
+        SurfaceBends.read(spread(base.breaksU, base.degreeU), spread(base.breaksV, base.degreeV), ::bend)
     }
+
+    /** The bound [bends] takes for the offset's bends within [reach] of [p], measured near a point its base closes to. */
+    internal fun bendBound(p: Vec3, reach: Double): Double = bends.bound(p, reach) { bend(parameters(it)).bend }
 
     private val crossFloor: Double by lazy { base.crossFloor() }
 
@@ -158,6 +161,7 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
      * The larger of the offset's two principal curvatures at [uv], whichever way each bends: each way its base bends
      * there, round a centre the distance nearer or farther, and without bound where the distance comes to that centre.
      */
+
     private fun bend(uv: Vec2): SurfaceBends.Bend {
         val at = base.curved(uv)
         val cross = at.du cross at.dv

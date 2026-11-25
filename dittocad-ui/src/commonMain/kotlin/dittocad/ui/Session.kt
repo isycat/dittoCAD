@@ -199,6 +199,8 @@ class Session(
      */
     internal val lastGoodScene: Scene? get() = lastGood[active]?.takeIf { it !== resultOf(active) }?.scene
 
+    internal val placingsAside = PlacingsAside()
+
     /** Where the parts clash, as last found beside the engine; null before it is, or with one part. */
     internal var clashing: Clashing? by mutableStateOf(null)
 

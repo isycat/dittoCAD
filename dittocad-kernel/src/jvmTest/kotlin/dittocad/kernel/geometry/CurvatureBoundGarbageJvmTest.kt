@@ -1,5 +1,6 @@
 package dittocad.kernel.geometry
 
+import dittocad.kernel.Alone
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import java.lang.management.ManagementFactory
@@ -12,6 +13,7 @@ import kotlin.test.assertTrue
  * A trace across a B-spline surface asks how sharply the surface may bend near each point it steps to. Each bound
  * made two functions, a search state and the bound boxed; it now makes one object.
  */
+@Alone
 class CurvatureBoundGarbageJvmTest {
     private val surface: BSplineSurface = run {
         val knots = List(4) { 0.0 } + List(SIZE - 4) { it + 1.0 } + List(4) { SIZE - 3.0 }

@@ -16,15 +16,15 @@ class SurfaceBendsSizeTest {
     fun aSplinesBendsAreReadAtABoundedNumberOfPoints() {
         val samples = List(SAMPLES) { it.toDouble() }
         var read = 0L
-        val bends = SurfaceBends.read(samples, samples, { uv: Vec2 ->
+        val bends = SurfaceBends.read(samples, samples) { uv: Vec2 ->
             read++
             // One sharp corner in the middle of a wide, flat spread.
             val sharp = uv.x in CORNER && uv.y in CORNER
             SurfaceBends.Bend(Vec3(uv.x, uv.y, 0.0), if (sharp) SHARP else 0.0, closing = false)
-        }) { 0.0 }
+        }
         assertTrue(read <= SAMPLES * SAMPLES + MOST_READ, "bends read at $read points")
         // Where the corner is, the bound still holds it.
-        assertTrue(bends.bound(Vec3(SAMPLES / 2.0, SAMPLES / 2.0, 0.0), 1.0) >= SHARP, "the corner's bend is still bound")
+        assertTrue(bends.bound(Vec3(SAMPLES / 2.0, SAMPLES / 2.0, 0.0), 1.0) { 0.0 } >= SHARP, "the corner's bend is still bound")
     }
 
     private companion object {

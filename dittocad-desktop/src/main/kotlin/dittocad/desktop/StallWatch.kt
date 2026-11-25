@@ -4,6 +4,8 @@ import java.awt.AWTEvent
 import java.awt.EventQueue
 import java.awt.Toolkit
 import java.util.ArrayDeque
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /** The property that has the orbit check watch where every thread stands during its slow frames: `true`. */
 internal const val STALL_WATCH = "dittocad.stallWatch"
@@ -14,8 +16,11 @@ private const val KEPT_NANOS = 3_000_000_000L
 private const val NANOS_IN_MILLI = 1_000_000L
 private const val NANOS_IN_MICRO = 1_000L
 
+/** How long closing the watch waits for what it has still to tell. */
+private const val TELLING_SECONDS = 10L
+
 /** How many of a stack's frames are told, from its top. */
-private const val FRAMES_TOLD = 14
+private val FRAMES_TOLD = Integer.getInteger("dittocad.stallWatch.frames", 14)
 
 /**
  * Where every thread stood, looked at every [LOOK_NANOS], and every event the window's thread dispatched with how long
@@ -73,7 +78,12 @@ internal class StallWatch : AutoCloseable {
      * that ran in the span, each stack it stood in with how many looks found it there, and every event the window's
      * thread dispatched in the span, with how long it took.
      */
-    fun tell(name: String, from: Long, to: Long) {
+    fun tell(name: String, from: Long, to: Long) = teller.execute { told(name, from, to) }
+
+    // Told off the window's thread: writing what was seen took the window's thread most of a slow frame it was telling.
+    private val teller = Executors.newSingleThreadExecutor { Thread(it, "stall watch telling").apply { isDaemon = true } }
+
+    private fun told(name: String, from: Long, to: Long) {
         val inSpan = synchronized(looks) { looks.filter { it.at in from..to } }
         val dispatched = synchronized(events) { events.filter { it.at + it.took >= from && it.at <= to } }
         println("stall watch, $name: a frame of ${(to - from) / NANOS_IN_MILLI} ms, ${inSpan.map { it.at }.distinct().size} looks")
@@ -91,6 +101,8 @@ internal class StallWatch : AutoCloseable {
     override fun close() {
         watching = false
         looker.join()
+        teller.shutdown()
+        teller.awaitTermination(TELLING_SECONDS, TimeUnit.SECONDS)
     }
 
     companion object {

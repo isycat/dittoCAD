@@ -163,11 +163,22 @@ private const val LOOK_MILLIS = 100L
 private const val SLACK = 1.1
 
 /** The work done at most once a frame of the screen, by kind, and over how many seconds of the motion it is done. */
-private val ONCE_A_FRAME = mapOf("hover looks" to 1.0, "view steps" to 1.0, "camera changes" to 2.0, "model draws" to 3.3)
+private val ONCE_A_FRAME = mapOf(
+    "hover looks" to 1.0,
+    "view steps" to 1.0,
+    "camera changes" to 2.0,
+    "model draws" to 3.3,
+    "turned draws" to 3.3,
+)
 private const val FRAMES_SLACK = 4
 
-/** Work done for what a frame changed, by kind, and the work that changes it: weighed by how often that was done. */
-private val FOR_FRAMES = mapOf("compositions" to listOf("camera changes", "hover looks"))
+/**
+ * Work done for what a frame changed, by kind, and the work that changes it: weighed by how often that was done. A turn
+ * composes once for each frame drawn turned, however many times the camera was set in it: a slower run whose window was
+ * held back set the camera twice in some frames, and weighed by its camera changes alone (76 sets in 63 turned frames
+ * against the faster run's 266 in 264, 2026-11-25) it looked as though the faster composed more for each.
+ */
+private val FOR_FRAMES = mapOf("compositions" to listOf("turned draws", "camera changes", "hover looks"))
 
 // Hovering, panning and the wheel, a second each.
 private const val MOTION_SECONDS = 3

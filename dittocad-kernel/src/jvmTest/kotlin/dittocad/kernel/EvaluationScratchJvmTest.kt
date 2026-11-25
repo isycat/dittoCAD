@@ -16,6 +16,7 @@ import kotlin.test.assertTrue
  * a surface of the fifth degree: a picked face's range of moves on a file's solid left 16 GB behind it in nine seconds,
  * for the collector to clear while the app stood still.
  */
+@Alone
 class EvaluationScratchJvmTest {
     private val knots = List(DEGREE + 1) { 0.0 } + listOf(0.25, 0.5, 0.75) + List(DEGREE + 1) { 1.0 }
     private val along = knots.size - DEGREE - 1

@@ -1,5 +1,6 @@
 import io.gitlab.arturbosch.detekt.Detekt
 import io.gitlab.arturbosch.detekt.extensions.DetektExtension
+import org.gradle.api.internal.tasks.testing.filter.DefaultTestFilter
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.targets.wasm.binaryen.BinaryenEnvSpec
 import org.jetbrains.kotlin.gradle.targets.wasm.binaryen.BinaryenPlugin
@@ -68,6 +69,59 @@ val lint by tasks.registering {
  */
 val testTimeLimitSeconds = 60.0 *
     (providers.gradleProperty("testTimeScale").orElse(providers.environmentVariable("DITTOCAD_TEST_TIME_SCALE")).orNull?.toDouble() ?: 5.0)
+
+/** The JUnit tag of the tests [apart] runs each in a JVM of its own. */
+val aloneTag = "alone"
+
+/**
+ * Runs the test classes of [suite] tagged [aloneTag] after it, each class in a JVM of its own, and leaves them out of it.
+ * A test that counts the bytes its thread allocates measures what the JIT made of the code it runs, and the tests run
+ * before it in the same JVM change that: code they called with other kinds of curves and surfaces is compiled to
+ * allocate where it did not, and a count measured at 95 bytes alone read 155 among the rest of the kernel's tests. Run
+ * together in one JVM of their own, they still shift one another's: a dip search's count failed among the others.
+ * Asked for with `--tests`, the suite's patterns pick among these too, and the run fails only where neither task found
+ * a test. Every test source that reads a thread's allocated bytes carries the tag, or the run fails naming it.
+ */
+fun Project.apart(suite: Test) {
+    // The patterns of --tests, which Gradle keeps apart from those a build script sets.
+    val asked = providers.provider { (suite.filter as DefaultTestFilter).commandLineIncludePatterns.toList() }
+    val reports = listOf(suite.reports.junitXml.outputLocation, layout.buildDirectory.dir("test-results/${suite.name}Alone"))
+    val sources = listOf("jvmTest", "test").map { layout.projectDirectory.dir("src/$it/kotlin").asFile }
+    val tag = aloneTag
+    suite.useJUnitPlatform { excludeTags(tag) }
+    suite.filter.isFailOnNoMatchingTests = false
+    val alone = tasks.register<Test>("${suite.name}Alone") {
+        description = "Runs the tests of ${suite.name} tagged $aloneTag, each class in a JVM of its own."
+        group = "verification"
+        testClassesDirs = suite.testClassesDirs
+        classpath = suite.classpath
+        javaLauncher.set(suite.javaLauncher)
+        useJUnitPlatform { includeTags(tag) }
+        forkEvery = 1
+        systemProperties(suite.systemProperties)
+        jvmArgs(suite.jvmArgs.orEmpty())
+        maxHeapSize = suite.maxHeapSize
+        maxParallelForks = suite.maxParallelForks
+        dependsOn(suite.dependsOn)
+        filter.setExcludePatterns(*suite.filter.excludePatterns.toTypedArray())
+        filter.isFailOnNoMatchingTests = false
+        inputs.property("asked", asked)
+        doFirst {
+            val untagged = sources.filter(File::isDirectory).flatMap { it.walkTopDown().filter { file -> file.extension == "kt" } }
+                .filter { file -> file.readText().let { "AllocatedBytes" in it && "@Tag(\"$tag\")" !in it && "@Alone" !in it } }
+            if (untagged.isNotEmpty()) {
+                throw GradleException(untagged.joinToString("\n", "These tests read allocated bytes but are not tagged \"$tag\":\n"))
+            }
+            filter.setIncludePatterns(*asked.get().toTypedArray())
+        }
+        doLast {
+            val found = reports.map { it.get().asFile }.filter(File::isDirectory)
+                .sumOf { dir -> dir.listFiles { file -> file.extension == "xml" }.orEmpty().sumOf { "<testcase".toRegex().findAll(it.readText()).count() } }
+            if (asked.get().isNotEmpty() && found == 0) throw GradleException("No tests found for given includes: ${asked.get()}")
+        }
+    }
+    suite.finalizedBy(alone)
+}
 
 val detektSources = listOf("commonMain", "commonTest", "jvmMain", "jvmTest", "wasmJsMain", "wasmJsTest", "main", "test")
     .map { "src/$it/kotlin" }
@@ -140,6 +194,11 @@ subprojects {
             events("failed")
             exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
         }
+    }
+
+    // Tests that count the bytes their thread allocates run apart, each class in a JVM of its own ([apart]).
+    afterEvaluate {
+        listOf("jvmTest", "test").mapNotNull { tasks.findByName(it) as? Test }.forEach { apart(it) }
     }
 
     // The check before a push (-PlandingCheck, tools/check.ps1) leaves the tests in config/daily-tests.txt to the daily full check.

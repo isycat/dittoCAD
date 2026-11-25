@@ -270,7 +270,7 @@ class IntersectionCurve internal constructor(
             val low = if (from > piece.from) from to rate(from) else piece.from to (piece.start.tangent dot axis)
             val high = if (to < piece.to) to to rate(to) else piece.to to (piece.end.tangent dot axis)
             val share = (high.first - low.first) / piece.length
-            rootsOfRate(low, high, piece.bend * along * share, piece.length * share * ARC_PER_CHORD, rate)
+            rootsOfRate(low, high, piece.bend * along * share, piece.length * share * ARC_PER_CHORD, rate = rate)
         }
     }
 
@@ -299,7 +299,8 @@ class IntersectionCurve internal constructor(
                 val turns = if (along == 0.0) {
                     emptyList()
                 } else {
-                    rootsOfRate(low to lowRate, high to highRate, piece.bend * along * share, piece.length * share * ARC_PER_CHORD, rate)
+                    val arc = piece.length * share * ARC_PER_CHORD
+                    rootsOfRate(low to lowRate, high to highRate, piece.bend * along * share, arc, rate = rate)
                 }
                 listOf(low) + turns + high
             }
@@ -380,12 +381,19 @@ internal class Run(private val meeting: Meeting, val knots: List<Passing>) {
  * cannot stray by more than [FLAT_LENGTH], its rate's least end and the bend over all its length, is as flat: its ends
  * stand for any extreme in it, and its middle for one where its rate changes sign, as a long run-on line of a trace, traced in steps of microns, all but square to the
  * direction asks; halved to [ROOT_BEND] each of its pieces cost sixteen thousand points of the curve.
+ *
+ * A half is given half the bend, or, where a caller can bound the turn over any stretch ([turn]) and the half may still
+ * turn more than [REBOUND_TURN], what [turn] bounds over the half alone where that is less. A bend taken over a whole
+ * piece holds every part of it to the piece's sharpest place; halved alike, a span turning a hundred thousand times less
+ * than its bound keeps that many of its parts at every halving, as a fillet's corner whose centres pass the axis of the
+ * round beside it did, and ran out of memory.
  */
 internal fun rootsOfRate(
     from: Pair<Double, Double>,
     to: Pair<Double, Double>,
     bend: Double,
     arc: Double = Double.POSITIVE_INFINITY,
+    turn: ((Double, Double) -> Double)? = null,
     rate: (Double) -> Double,
 ): List<Double> {
     // A turn with no bound prunes no span and ends no halving: the search would not end.
@@ -407,11 +415,18 @@ internal fun rootsOfRate(
             if (listOf(from, atMiddle, to).all { abs(it.second) <= FLAT_RATE }) {
                 listOf(middle)
             } else {
-                rootsOfRate(from, atMiddle, bend / 2, arc / 2, rate) + rootsOfRate(atMiddle, to, bend / 2, arc / 2, rate)
+                val half = { a: Double, b: Double ->
+                    turn?.takeIf { bend / 2 > REBOUND_TURN }?.let { minOf(bend / 2, it(a, b)) } ?: (bend / 2)
+                }
+                rootsOfRate(from, atMiddle, half(from.first, middle), arc / 2, turn, rate) +
+                    rootsOfRate(atMiddle, to, half(middle, to.first), arc / 2, turn, rate)
             }
         }
     }
 }
+
+/** A turn past which a halved span's bend is bounded again over the half alone, where its caller can: a radian. */
+private const val REBOUND_TURN = 1.0
 
 /** A turn small enough that the rate of a tangent along a span changes sign at most once. */
 private const val ROOT_BEND = 1e-6

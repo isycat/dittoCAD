@@ -128,6 +128,14 @@ internal object BooleanWork {
     var loops = 0L
         private set
 
+    /**
+     * The faces seen whole over their surfaces' parameters, to follow where they meet another from their stops
+     * ([Arrangement]'s sides): each the parameters of points along every edge of it, searched for on a spline.
+     */
+    @Volatile
+    var sides = 0L
+        internal set
+
     fun sought() {
         holes++
     }

@@ -17,6 +17,7 @@ import kotlin.test.assertTrue
  * inspector, the sizes and handles on the model and the marks lit for the new face, once the JIT has compiled them.
  */
 @OptIn(ExperimentalTestApi::class)
+@Alone
 class PickGarbageTest {
     @Test
     fun pickingAFaceAllocatesLittle() {

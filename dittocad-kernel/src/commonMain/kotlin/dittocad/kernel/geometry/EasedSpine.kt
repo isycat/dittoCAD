@@ -1,5 +1,6 @@
 package dittocad.kernel.geometry
 
+import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import kotlin.math.PI
@@ -39,11 +40,20 @@ data class Easing(val from: Double, val to: Double, val start: Double, val end: 
         value(t) * abs(bend) * (if (allRound) SQRT2 + 1 else SQRT2 - 1) < (1 + rate * rate) * (if (allRound) ROUND_SPARE else SPARE)
     }
 
-    /** The largest the size is anywhere, and bounds on its rate and its bend. */
+    /** The most its rate's and its bend's sizes are over the parameters from [a] to [b]: at an end, or where either turns. */
+    fun rateMost(a: Double, b: Double): Double = most(a, b, RATE_TURNS) { abs(rate(it)) }
+
+    fun bendMost(a: Double, b: Double): Double = most(a, b, BEND_TURNS) { abs(bend(it)) }
+
+    private fun most(a: Double, b: Double, turns: List<Double>, size: (Double) -> Double): Double {
+        val (low, high) = minOf(x(a), x(b)) to maxOf(x(a), x(b))
+        return (listOf(a, b) + turns.filter { it > low && it < high }.map { start + length * it }).maxOf(size)
+    }
+
+    /** The largest the size is anywhere, the least, and a bound on its rate. */
     val largest: Double get() = max(from, to)
     val smallest: Double get() = minOf(from, to)
     val rateBound: Double get() = abs((to - from) / length) * STEEPEST
-    val bendBound: Double get() = abs((to - from) / (length * length)) * SHARPEST
 
     private companion object {
         const val SIX = 6.0
@@ -52,9 +62,12 @@ data class Easing(val from: Double, val to: Double, val start: Double, val end: 
         const val THIRTY = 30.0
         const val SIXTY = 60.0
 
-        /** The smootherstep's greatest rate, 15/8 at its middle, and its greatest bend, 10/√3, a little over. */
+        /** The smootherstep's greatest rate, 15/8 at its middle. */
         const val STEEPEST = 1.875
-        const val SHARPEST = 5.7736
+
+        /** Where the rate's size is greatest, its middle, and where the bend's is, (3 ∓ √3)/6, as shares of the easing. */
+        val RATE_TURNS = listOf(0.5)
+        val BEND_TURNS = listOf((3 - sqrt(3.0)) / 6, (3 + sqrt(3.0)) / 6)
 
         const val REGULARITY_SAMPLES = 400
         const val SQRT2 = 1.4142135623730951
@@ -123,32 +136,66 @@ class EasedSpine internal constructor(
 
     private val offsetLength: Double get() = sqrt((lift dot lift) + spread * spread)
 
-    /**
-     * The least speed and the greatest acceleration over the span. Along a line the offset is square to it, so the
-     * speed is at least the line's; round a circle the motion round it is square to the offset, at least the radius
-     * out to the nearest centre.
-     */
-    private val leastSpeed: Double get() = circle?.let { minOf(abs(it.radius + spread * size.from), abs(it.radius + spread * size.to)) }
-        ?: 1.0
-
     internal val greatestSpeed: Double get() {
         val round = circle?.let { it.radius + abs(spread) * size.largest } ?: 1.0
         return sqrt(round * round + (size.rateBound * offsetLength).let { it * it })
     }
 
-    private val greatestAcceleration: Double get() =
-        (circle?.radius ?: 0.0) + size.bendBound * offsetLength + abs(spread) * (2 * size.rateBound + size.largest)
+    /**
+     * A bound on the acceleration's length over the parameters from [a] to [b]. Round a circle the base's own turning and
+     * the offset's spread are both along the way out from the centre, so they are taken together, `radius + spread·size`,
+     * whose size is greatest at an end, the size running one way along: taken apart they would bound a centre path
+     * narrowed to nothing by the radius and the ball together, as where a ball the round's size eases round its end.
+     */
+    private fun accelerationOver(a: Double, b: Double): Double {
+        val round = circle?.let { c ->
+            maxOf(abs(c.radius + spread * size.value(a)), abs(c.radius + spread * size.value(b))) + 2 * abs(spread) * size.rateMost(a, b)
+        } ?: 0.0
+        return round + (lift.length + abs(spread)) * size.bendMost(a, b)
+    }
 
-    /** A bound on the curvature over the span: the greatest acceleration over the least speed, squared. */
-    internal val curvatureBound: Double get() = greatestAcceleration / (leastSpeed * leastSpeed)
+    /**
+     * Bounds over the parameters from [a] to [b] on how far the tangent turns, the integral of the acceleration over the
+     * speed, and on the curvature, the acceleration over the speed squared: the speed is at least its middle's less the
+     * acceleration's bound over half the stretch. Where that leaves none, each half is bounded, the turns added and the
+     * curvatures the larger, down to [SPEED_HALVINGS] halvings; past those, no bound is known.
+     */
+    private fun bounded(a: Double, b: Double, halvings: Int = 0): Bound {
+        val acceleration = accelerationOver(a, b)
+        val least = derivative((a + b) / 2).length - acceleration * abs(b - a) / 2
+        return when {
+            least > 0.0 -> Bound(acceleration * abs(b - a) / least, acceleration / (least * least))
+            halvings == SPEED_HALVINGS -> Bound(Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY)
+            else -> {
+                stillWanted()
+                val middle = (a + b) / 2
+                val (before, after) = bounded(a, middle, halvings + 1) to bounded(middle, b, halvings + 1)
+                Bound(before.turn + after.turn, maxOf(before.curvature, after.curvature))
+            }
+        }
+    }
 
-    /** Where the tangent's share along [axis] changes sign, isolated over pieces of the span whose bend the curvature bounds. */
+    private class Bound(val turn: Double, val curvature: Double)
+
+    /** A bound on how far the tangent turns over the parameters from [a] to [b]. */
+    internal fun turnOver(a: Double, b: Double): Double = bounded(a, b).turn
+
+    /** A bound on the curvature over the parameters from [a] to [b]. */
+    internal fun curvatureOver(a: Double, b: Double): Double = bounded(a, b).curvature
+
+    /** A bound on the curvature over the span. */
+    internal val curvatureBound: Double by lazy { curvatureOver(span.start, span.endInclusive) }
+
+    /**
+     * Where the tangent's share along [axis] changes sign, isolated over pieces of the span, each bounded on how far its
+     * tangent turns, and each part of a piece the search halves bounded again on its own.
+     */
     override fun extremes(axis: Vec3): List<Double> {
         val step = (span.endInclusive - span.start) / PIECES
         val rate = { t: Double -> derivative(t).normalized() dot axis }
         return (0 until PIECES).flatMap { index ->
             val (from, to) = span.start + step * index to span.start + step * (index + 1)
-            rootsOfRate(from to rate(from), to to rate(to), curvatureBound * greatestSpeed * step, rate = rate)
+            rootsOfRate(from to rate(from), to to rate(to), turnOver(from, to), turn = ::turnOver, rate = rate)
         }
     }
 
@@ -164,5 +211,8 @@ class EasedSpine internal constructor(
     private companion object {
         const val NEAREST_STEPS = 8
         const val PIECES = 16
+
+        /** As many halvings as a stretch may take for its speed to be bounded away from nothing: to a part in four billion. */
+        const val SPEED_HALVINGS = 32
     }
 }

@@ -13,6 +13,7 @@ fun Session.pointerWork(): Map<String, Long> = mapOf(
     "compositions" to PanelWork.by.values.sumOf { it.toLong() },
     "camera changes" to view.cameraChanges,
     "model draws" to view.modelDraws,
+    "turned draws" to view.turnedDraws,
 )
 
 /** The interface's compositions so far, by what was composed: where the "compositions" of [pointerWork] went. */

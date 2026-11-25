@@ -229,6 +229,10 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
             session.view.modelDraws++
             val (w, h) = size.width.roundToInt().coerceAtLeast(1) to size.height.roundToInt().coerceAtLeast(1)
             val framing = Framing(session.view.camera, w, h)
+            if (framing.camera != session.view.lastDrawnCamera) {
+                session.view.turnedDraws++
+                session.view.lastDrawnCamera = framing.camera
+            }
             val grid = if (session.view.grid) grids.of(framing, gridStyle, session.viewFrame()) else null
             val lit = session.view.dragging?.let(::keyOf) ?: session.view.overHandle
             val gizmo = moving.value?.takeIf { it.isNotEmpty() }?.let { gizmoOf(it, Seen(framing.camera, w, h), lit, centreColour) }
@@ -686,6 +690,7 @@ private class ViewportGestures(private val session: Session, private val picture
         pivot = null
         orbiting = null
         grabbed = null
+        OrbitStarts.log?.pressed()
     }
 
     /**
@@ -700,6 +705,7 @@ private class ViewportGestures(private val session: Session, private val picture
         if (button != null && !dragging && away > slop) {
             dragging = true
             if (button == PointerButton.Primary) last = start + (at - start) * (slop / away)
+            if (movingView) OrbitStarts.log?.leftDeadZone()
         }
         session.view.pointer = at
         when {
@@ -825,6 +831,8 @@ private class ViewportGestures(private val session: Session, private val picture
 
     private fun drag(button: PointerButton, by: Offset, height: Int) {
         session.view.viewSteps++
+        // The first step of the drag that moves the view, once a drag: what its start is logged by.
+        if (pivot == null && grabbed == null) OrbitStarts.log?.moved(button == PointerButton.Primary, behindOf(session))
         session.view.camera = if (button == PointerButton.Primary) {
             // About one point for the whole drag, found as it starts.
             val about = pivot ?: orbitPivot(session, picture().aim, session.view.orbitAbout, start).also { pivot = it }

@@ -97,7 +97,7 @@ private const val BYTE = 0xff
  * Opaque bodies are drawn in batches ([Batches]), two draws a batch however many bodies it holds; a body seen through is
  * drawn alone, in its place in the order of what is seen through.
  */
-class ModelView(cullLines: Boolean = true) {
+class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksMadeHere()) {
     /** What a context draws: the model's picture, shown on the surface. */
     val kool: KoolScene = KoolScene("model view")
 
@@ -117,12 +117,11 @@ class ModelView(cullLines: Boolean = true) {
     private var eyes: de.fabmax.kool.scene.Camera = perspective
     private val states = FaceStates()
     private val shaders = BodyShaders(states)
-    private val scratch = OutlineScratch()
     private val slots = Slots()
 
     /** Where lines are culled on the GPU each frame before they are drawn: with [cullLines], else every line is drawn. */
     private val culling = if (cullLines) LineCulling(ComputePass("line culling").also(kool::addComputePass)) else null
-    private val batches = Batches(model, scratch, culling) { batch ->
+    private val batches = Batches(model, packs, culling) { batch ->
         batch.shade(shaders.batchFaces, shaders.batchLines)
         batch.faces.drawGroupId = OPAQUE_FACES
         batch.edges.drawGroupId = OPAQUE_EDGES
@@ -453,7 +452,7 @@ class ModelView(cullLines: Boolean = true) {
             val (source, motion) = placing.placed[index].let { it.source to it.motion }
             slots.put(placing.slots[index], motion, first, shown = !through)
             if (through) {
-                val node = spare[source]?.removeFirstOrNull() ?: BodyNode(source, shaders, scratch).also {
+                val node = spare[source]?.removeFirstOrNull() ?: BodyNode(source, shaders, packs.of(source)).also {
                     aloneUploads++
                     model.addNode(it)
                 }
@@ -549,7 +548,7 @@ private class EdgeStyle(val rgb: Vec3f, val width: Float, val picture: Vec2f, va
 private class Shading(val light: Light, val sight: Sight, val edges: EdgeStyle, val blackLevel: Float)
 
 /** A body's mesh as the GPU holds it: the [source] mesh uploaded, and the rigid [motion] it is drawn under, if any. */
-private class Placed(val source: BodyMesh, val motion: Transform?)
+internal class Placed(val source: BodyMesh, val motion: Transform?)
 
 /** A scene's bodies' slots in their batches and their placements, a body's each in the scene's order. */
 private class Placing(val slots: IntArray, val placed: List<Placed>)
@@ -558,7 +557,7 @@ private class Placing(val slots: IntArray, val placed: List<Placed>)
  * The mesh this one is a rigid move of, and the whole motion from it; itself where it is no move. A motion that
  * reflects ends the walk: it turns triangles round, so its mesh is uploaded as it is.
  */
-private fun BodyMesh.placed(): Placed {
+internal fun BodyMesh.placed(): Placed {
     var source = this
     var whole: Transform? = null
     while (true) {
@@ -700,15 +699,18 @@ private class LineValues {
  * curved faces' outlines as lines, of the [mesh] it was made with, drawn under the model matrix of the body's motion
  * from it. Its edges behind its faces are drawn under them from a second mesh, the rest over them.
  */
-private class BodyNode(val mesh: BodyMesh, private val shaders: BodyShaders, scratch: OutlineScratch) : Node("body") {
+private class BodyNode(val mesh: BodyMesh, private val shaders: BodyShaders, pack: BodyPack) : Node("body") {
     private val placement = MatrixTransformF().also { transform = it }
     private var motion: Transform? = null
     private var centre = Vec3(0.0, 0.0, 0.0)
     private val faceValues = BodyValues()
-    private val faces = BodyGeometry.facesOf(mesh, faceValues.list).also { it.shader = shaders.through }
+    private val faces = Mesh(IndexedVertexList(FaceCorner), faceValues.list, name = "faces").also {
+        it.geometry.addPacked(pack.faces, 0)
+        it.shader = shaders.through
+    }
 
     // The body's lines, each held once; a mesh draws them all as instances of its own strip of four corners.
-    private val lines = BodyGeometry.linesOf(mesh, scratch)
+    private val lines = MeshInstanceList(LineCorner, maxOf(1, pack.lines.numInstances)).also { it.addPacked(pack.lines, 0) }
     private val edgeValues = LineValues()
     private val edges = Mesh(edgeValues.strip, lines, name = "edges").also { it.shader = shaders.lines }
 

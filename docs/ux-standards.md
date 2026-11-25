@@ -1344,6 +1344,8 @@ read the disk, and its file input is the only way a browser hands it a file.
 - **Search first.** Opening, the search has the keyboard as the picker opens; saving, the name does. Reaching the
   name (as it opens, or Alt+N) selects it without its extension, as Windows' save dialog does, so what is typed replaces
   the name and keeps the type; Ctrl+L selects the whole location, so what is typed or pasted replaces it.
+- **The keyboard moves with the key.** A key that moves the keyboard (Ctrl+L, Alt+N, Tab) moves it at once, not when
+  the window next draws: keys typed straight after, however fast, reach where it went, never the field it left.
 - **Closing gives the keyboard back.** However the picker closes, the window's shortcuts act at once: Ctrl+O right after
   Escape opens the picker again.
 - **Checked in the real window.** `--window-check --ui-edit file-pickers` saves, saves over (the replace question),

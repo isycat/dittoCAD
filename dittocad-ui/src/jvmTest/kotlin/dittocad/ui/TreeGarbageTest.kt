@@ -29,6 +29,7 @@ private const val TRIANGLE_BYTES = 200L
 private const val SIDES = 96
 
 /** Faces bounded for picking, as each step of an edit bounds those it changed, make little garbage for their trees. */
+@Alone
 class TreeGarbageTest {
     // Prisms of many sides, each side a face of few triangles, and round faces of many: trees of faces and of triangles.
     private val parts = (0 until 6).map { index ->

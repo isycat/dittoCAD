@@ -33,6 +33,7 @@ private const val SIDES = 64
 private const val BYTES_A_FACE = 10L
 
 /** In a blend's edit context, each step of its edit finds the faces it marks without reading every face's maker. */
+@Alone
 class ContextFacesWorkTest {
     private val part = (1..PRISMS).fold(Part().adding("b0", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")).first) {
             made,

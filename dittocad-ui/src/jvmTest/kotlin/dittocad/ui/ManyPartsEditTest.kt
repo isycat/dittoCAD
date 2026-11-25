@@ -20,6 +20,7 @@ import kotlin.test.assertTrue
  * stand about it: the parts it cannot change are neither evaluated again nor placed again for the view (the RC buggy's
  * 642, 2026-11-20). Counted in parts evaluated and in bytes the engine's thread allocates, never timed.
  */
+@Alone
 class ManyPartsEditTest {
     private class Costs(val evaluated: Int, val bytes: Long)
 

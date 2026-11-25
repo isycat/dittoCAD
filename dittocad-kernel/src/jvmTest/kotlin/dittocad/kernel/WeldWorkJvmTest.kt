@@ -22,6 +22,7 @@ import kotlin.test.assertTrue
  * without a key and a list made for each of the 27 cells about each point (a twelfth of meshing MiniSB's solids,
  * 2026-11-20). Counted in the bytes meshing makes beyond those of the same face with its edge on the surface.
  */
+@Alone
 class WeldWorkJvmTest {
     private class Made(val bytes: Long, val points: Int)
 

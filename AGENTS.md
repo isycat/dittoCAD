@@ -87,6 +87,9 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
 - Every claim in the plan's Proven column has a test that executes it; a claim without one moves to Experimental.
 - Tests run the real code path and check results (volumes, names, orders, pixels), not implementation details.
 - No regression is acceptable: before a commit, re-run everything the change can affect.
+- A test that counts the bytes its thread allocates is tagged with its module's `@Alone`: the build runs each such class
+  after the rest, in a JVM of its own, since the tests before it change what the JIT compiles. The build fails a test
+  that reads allocated bytes without it.
 - **A failing test is never dismissed.** Never as "not mine", "pre-existing" or "needs a GPU". Pull dev head and run it
   again; then fix it, or report it to the coordinator with its cause.
 - Tests that draw need a GPU adapter. Where there is none, as in a cloud container, install the software one first

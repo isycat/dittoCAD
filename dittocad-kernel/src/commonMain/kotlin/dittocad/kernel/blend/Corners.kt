@@ -168,8 +168,11 @@ internal class Corners(
                 fanMitre(vertex, blended[0], blended[1], faces, between)
             } else if (faces.size > CORNER_FACES) {
                 twoApart(vertex, blended[0], blended[1], between)
-            } else if (blended[0].convex == blended[1].convex) {
+            } else if (blended[0].convex == blended[1].convex && !roundsApart(blended[0], blended[1])) {
                 mitre(vertex, blended[0], blended[1], between)
+            } else if (blended[0].convex == blended[1].convex) {
+                // Fillets of different radii meet in no plane: their seam is the branch of their surfaces' meeting from where they touch.
+                TouchingMitre(vertex, blended[0].ending, blended[1].ending, between, tolerance).joint()
             } else {
                 wrapJoint(vertex, blended[0], blended[1], between)
             }
@@ -366,6 +369,9 @@ internal class Corners(
         val s = if (a.forward === b.forward || a.forward === b.backward) a.forward else a.backward
         val (x, y) = a.other(s) to b.other(s)
         val z = faces.single { it !== s && it !== x && it !== y }
+        if (roundsApart(a, b)) {
+            notBuilt("two fillets of different radii sharing a face where four faces meet", vertex, faces.map(Face::name))
+        }
         val start = Vertex(meet(a.contact(s), b.contact(s), tolerance))
         val seam = seam(a, b, vertex)
         val triple = Vertex(seamCrossing(seam, planeOf(z), vertex.position))
@@ -433,6 +439,9 @@ internal class Corners(
         is Section.Round -> mitrePlane(near, far, vertex)
         is Section.Flat -> far.surface as Plane
     }
+
+    /** Whether [a] and [b] are fillets of different radii, which no plane mirrors into each other. */
+    internal fun roundsApart(a: Sweep, b: Sweep): Boolean = a.section is Section.Round && a.section != b.section
 
     /** The plane through the meeting of two fillets' axes in which they mirror each other: one radius, one side of a shared face. */
     internal fun mitrePlane(a: Sweep, b: Sweep, vertex: Vertex): Plane {
@@ -886,6 +895,14 @@ internal fun Corners.wrapJoint(vertex: Vertex, a: Sweep, b: Sweep, between: (Fac
     val squared = listOf(convex to concave, concave to convex).firstOrNull { (core, wrapper) -> square(wrapper, core) }
     val radius = (convex.section as? Section.Round)?.radius ?: return chamferWrap(vertex, convex, concave, s, between)
     if (squared == null) return ObliqueWrap(vertex, Wrapping(convex, concave, s), between, name, tolerance).joint()
+    if (roundsApart(a, b)) {
+        fail(
+            FailureKind.UNSUPPORTED_GEOMETRY,
+            "a convex and a concave fillet of different radii, one's face square to the other's, are not built yet",
+            listOf(vertex.position),
+            listOf(a.forward, a.backward, b.forward, b.backward).distinct().map(Face::name),
+        )
+    }
     val (core, wrapper) = squared
     val (x, y) = core.other(s) to wrapper.other(s)
     val g = between(x, y)

@@ -18,6 +18,7 @@ import kotlin.test.assertTrue
  * each ray's searches are kept and used again, so a frame of a selection's sizes costs what the sizes do. Counted,
  * never timed.
  */
+@Alone
 class TurnedViewRaysTest {
     private val block = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm")).first
     private val session = Session(block, "block")

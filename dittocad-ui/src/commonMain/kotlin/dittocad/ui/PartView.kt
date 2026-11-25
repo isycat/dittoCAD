@@ -126,6 +126,13 @@ class PartView(internal val session: Session) {
     /** How many times the model view has been drawn: once a frame at most, however fast the pointer reports. */
     internal var modelDraws = 0L
 
+    /**
+     * How many of those drawings showed the view turned or moved since the one before: the frames a turn of the view
+     * composes for, once each however many times the camera was set within one.
+     */
+    internal var turnedDraws = 0L
+    internal var lastDrawnCamera: Camera? = null
+
     /** The scene the viewport shows; null until it has shown one. */
     var painting: Scene? by mutableStateOf(null)
         internal set

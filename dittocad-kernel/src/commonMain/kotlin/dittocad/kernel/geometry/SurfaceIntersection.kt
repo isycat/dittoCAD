@@ -106,9 +106,16 @@ internal fun remember(asked: Meet, meeting: SurfaceIntersection) {
 
 /**
  * A copy of the surface with nothing found on it yet, the same surface as a value: a thread of its own searches it,
- * keeping what it finds there, and no other thread reads what it keeps.
+ * keeping what it finds there, and no other thread reads what it keeps. How a B-spline bends, read once of its shape
+ * and holding nothing a search finds, it shares ([BSplineSurface.shapeRead]).
  */
-internal fun Surface.unshared(): Surface = if (this is BSplineSurface) copy() else transformed(Transform.IDENTITY)
+internal fun Surface.unshared(): Surface = if (this is BSplineSurface) {
+    copy().also {
+        it.shapeRead = shapeRead
+    }
+} else {
+    transformed(Transform.IDENTITY)
+}
 
 /** A copy of the curve with nothing found on it yet, as [Surface.unshared]: a line, a circle or an ellipse finds nothing it keeps. */
 internal fun Curve.unshared(): Curve = when (this) {

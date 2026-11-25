@@ -1,5 +1,6 @@
 package dittocad.kernel.geometry
 
+import dittocad.kernel.Alone
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import java.lang.management.ManagementFactory
@@ -13,6 +14,7 @@ import kotlin.test.assertTrue
  * the surface's spread that may lie nearer than the first found. Each dip was a start, a lazy heading with its
  * function, and where it heads a model, two bends and three parameter pairs; they are now one object and numbers.
  */
+@Alone
 class DipSearchGarbageJvmTest {
     private val surface: BSplineSurface = run {
         val knots = List(4) { 0.0 } + List(SIZE - 4) { it + 1.0 } + List(4) { SIZE - 3.0 }

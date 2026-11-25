@@ -42,6 +42,7 @@ import dittocad.ui.FileRequest
 import dittocad.ui.InterfaceWarmUp
 import dittocad.ui.ModelDrawing
 import dittocad.ui.ModelSurface
+import dittocad.ui.OrbitStarts
 import dittocad.ui.ReportFolders
 import dittocad.ui.Session
 import dittocad.ui.Workspace
@@ -126,6 +127,7 @@ fun main(args: Array<String>) {
     val preferences = FilePreferences(kept.resolve("preferences.properties"))
     val engine = EngineThread()
     val drawing = if (launch.gpuReadback) gpuDrawing() else surfaceDrawing({ frame }, java.awt.Color(DittoColorScheme.background.toArgb()))
+    logOrbitStarts(launch, kept, drawing)
     val workspace = desktopWorkspace(preferences, DesktopFiles(), engine, drawing, reportsIn(kept, drawing) { frame })
     workspace.opened = OpenTimes(kept.resolve("open-times"))::record
     launch.recover?.let { Recovery.restore(workspace, Path.of(it), engine) }
@@ -304,6 +306,15 @@ private fun desktopWorkspace(
     DesktopSlicers(),
 ).also { it.mcp.resume() }
 
+/**
+ * Each drag that turns or pans the view, how long its start took to show and what else was at work, in the log beside
+ * the errors in [kept]: a person's drags, never a check's.
+ */
+private fun logOrbitStarts(launch: Launch, kept: Path, drawing: ModelDrawing) {
+    val checking = launch.orbitCheck != null || launch.windowCheck || launch.uiCheck != null || launch.mcpCheck
+    if (!checking) OrbitStarts.log = OrbitLog(kept, times = { (drawing as? ModelSurface)?.presentTimes })
+}
+
 /** Bug reports kept in [kept], beside the error log, unless the user chose elsewhere, of what [window] shows. */
 internal fun reportsIn(kept: Path, drawing: ModelDrawing, window: () -> java.awt.Window?) =
     ReportFolders(kept.resolve(REPORTS).toString(), runningBuild(), kept.resolve(LOG)) {
@@ -328,7 +339,15 @@ private fun runningBuild(): String = runCatching {
 /** The counts of [drawing]'s surface as they are when asked, where it draws on a surface of its own. */
 private fun surfaceCounts(drawing: Any?): () -> SurfaceCounts = {
     (drawing as? ModelSurface).let {
-        SurfaceCounts(it?.presented ?: 0, it?.skipped ?: 0, it?.asked ?: SurfaceAsked(), it?.presentMode ?: "", it?.presentTimes)
+        SurfaceCounts(
+            it?.presented ?: 0,
+            it?.skipped ?: 0,
+            it?.asked ?: SurfaceAsked(),
+            it?.presentMode ?: "",
+            it?.presentTimes,
+            it?.stoodIn ?: 0,
+            it?.packedOnFramesThread ?: 0,
+        )
     }
 }
 

@@ -6,6 +6,7 @@ import dittocad.kernel.topology.transformed
 import dittocad.model.document.PartId
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
+import kotlin.concurrent.Volatile
 
 /** How part [part] is drawn from where the view stands: placed where its joints put it, seen from [viewFrame]. */
 internal fun Session.seenFromActive(part: PartId): Transform = viewFrame().inverse() after (joined().placements[part] ?: Transform.IDENTITY)
@@ -111,17 +112,33 @@ internal fun Session.placedAhead(part: PartId, scene: Scene, at: Transform): Pla
 /**
  * Places the other parts' volumes as the view [seen] from draws them, behind the window, and calls [done] on the
  * window once they are, with the evaluation that is the latest then; false where nothing runs beside the engine, and
- * the window places them as it draws them.
+ * the window places them as it draws them. A later placing stands for this one: where it is asked before this one is
+ * worked out, this one is not, and its [done] is never called.
  */
 internal fun Session.placeAside(seen: SeenFrom, done: () -> Unit): Boolean {
     if (!evaluations.hasBesides) return false
     val from = evaluated
-    evaluations.runAside({ from.placedFrom(seen, from) }) { placed ->
+    val asked = ++placingsAside.asked
+    val latest = { placingsAside.asked == asked }
+    evaluations.runAside({ if (latest()) from.placedFrom(seen, from).also { placingsAside.made++ } else from }) { placed ->
+        if (!latest()) return@runAside
         if (evaluated === from) evaluated = placed
         // A later evaluation came meanwhile, placed from where the view stood: placed again from it.
         if (evaluated === placed || !placeAside(seen, done)) done()
     }
     return true
+}
+
+/**
+ * How many times the other parts were asked to be placed behind the window for where the view is to stand
+ * ([placeAside]), asked on the window's thread, and how many of those were worked out: the latest only.
+ */
+internal class PlacingsAside {
+    @Volatile
+    var asked = 0
+
+    @Volatile
+    var made = 0
 }
 
 /**

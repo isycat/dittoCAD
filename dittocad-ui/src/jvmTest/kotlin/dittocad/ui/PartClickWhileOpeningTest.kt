@@ -28,6 +28,7 @@ import kotlin.test.assertTrue
  * build/part-click-cost.md, with where the costliest frame's work went, as a recording of the window's allocations sampled it.
  */
 @OptIn(ExperimentalTestApi::class)
+@Alone
 class PartClickWhileOpeningTest {
     @Test
     fun aPartPickedWhileALargeFileOpensCostsTheWindowLittle() {

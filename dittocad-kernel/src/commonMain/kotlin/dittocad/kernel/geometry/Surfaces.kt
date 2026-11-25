@@ -128,8 +128,8 @@ internal fun Surface.curvatureBound(p: Vec3, reach: Double): Double = when (this
     }
     is Ruled -> bendBound(p, reach)
     is SetbackPatch -> notCrossable()
-    is BSplineSurface -> bends.bound(p, reach)
-    is OffsetSurface -> bends.bound(p, reach)
+    is BSplineSurface -> bends.bound(p, reach) { curvature(parameters(it)) }
+    is OffsetSurface -> bendBound(p, reach)
 }
 
 /**

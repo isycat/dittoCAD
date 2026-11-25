@@ -71,15 +71,23 @@ class ConicalSpiral internal constructor(
         return sqrt(widest * widest + 4 * rhoRate * rhoRate) / (rhoRate * rhoRate + narrowest * narrowest + heightRate * heightRate)
     }
 
-    /** Where the tangent's share along [axis] changes sign, isolated over pieces of the span whose bend the curvature bounds. */
+    /**
+     * A bound on how far the tangent turns over the angles from [a] to [b]: the acceleration's largest length over the
+     * speed's least, both from the radius, which runs one way along, times the angle.
+     */
+    internal fun turnOver(a: Double, b: Double): Double {
+        val (narrowest, widest) = listOf(abs(radiusAt(a)), abs(radiusAt(b))).let { it.min() to it.max() }
+        return sqrt(widest * widest + (2 * rhoRate) * (2 * rhoRate)) * abs(b - a) /
+            sqrt(rhoRate * rhoRate + narrowest * narrowest + heightRate * heightRate)
+    }
+
+    /** Where the tangent's share along [axis] changes sign, isolated over pieces of the span, each part the search halves bounded on its own. */
     override fun extremes(axis: Vec3): List<Double> {
-        val widest = max(abs(radiusAt(span.start)), abs(radiusAt(span.endInclusive)))
-        val speed = sqrt(rhoRate * rhoRate + widest * widest + heightRate * heightRate)
         val step = (span.endInclusive - span.start) / PIECES
         val rate = { t: Double -> derivative(t).normalized() dot axis }
         return (0 until PIECES).flatMap { index ->
             val (from, to) = span.start + step * index to span.start + step * (index + 1)
-            rootsOfRate(from to rate(from), to to rate(to), curvatureBound * speed * step, rate = rate)
+            rootsOfRate(from to rate(from), to to rate(to), turnOver(from, to), turn = ::turnOver, rate = rate)
         }
     }
 

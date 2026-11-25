@@ -64,6 +64,7 @@ private const val BODY_SHADERS = 4
  * What a frame costs the garbage collector: the bytes every thread allocates while the view is turned, a frame a
  * step. The pixels and the GPU's buffers are kept from frame to frame, so a frame allocates little.
  */
+@Alone
 class FrameAllocationTest {
     private val bodies = (0 until BODIES).map { index ->
         val at = Frame(Vec3((index % 8) * 70.0, (index / 8) * 50.0, 0.0), Vec3.X, Vec3.Y)

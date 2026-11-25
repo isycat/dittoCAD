@@ -82,6 +82,13 @@ internal fun ModelSurface.picture(): SurfacePicture? = (this as? WindowSurface)?
 /** When each frame reached the window's surface, and when the window gave what it shows; null where none is drawn there. */
 internal val ModelSurface.presentTimes: PresentTimes? get() = (this as? WindowSurface)?.view?.presentTimes
 
+/**
+ * How many frames stood in for one whose scene's meshes were not yet made ready for the GPU, and how many meshes the
+ * frames' thread made ready itself: what the orbit check prints of new results arriving while the view turns.
+ */
+internal val ModelSurface.stoodIn: Int get() = (this as? WindowSurface)?.view?.stoodIn ?: 0
+internal val ModelSurface.packedOnFramesThread: Int get() = (this as? WindowSurface)?.view?.packedOnFramesThread ?: 0
+
 /** How the window's surface presents frames: Fifo, or Mailbox where asked for and offered. */
 internal val ModelSurface.presentMode: String get() = (this as? WindowSurface)?.view?.presentMode ?: ""
 

@@ -6,6 +6,7 @@ import dittocad.model.document.FeatureId
 import dittocad.render.Pace
 import dittocad.render.PresentTimes
 import dittocad.render.SurfaceAsked
+import dittocad.ui.PointerFraction
 import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.ui.Tab
@@ -26,6 +27,9 @@ import kotlin.math.sin
 
 /** Bodies of a part tried for a chamfer before the next part is. */
 private const val CHAMFER_BODIES = 5
+
+/** The most parts looked into for a chamfer. */
+private const val CHAMFER_PARTS = 3
 
 /** The chamfer the check makes, and the sizes it is dragged through, in millimetres. */
 private const val CHAMFER_FIRST = "0.2 mm"
@@ -154,7 +158,11 @@ internal suspend fun orbitCheck(
  * edges; the first part, body and face that take one. Null where none does.
  */
 private suspend fun chamferInSomePart(session: Session): FeatureId? {
-    for (part in session.document.parts) {
+    // The first few parts with a volume of more than one face, as the whole shows them: opening each of the RC buggy's
+    // 642 parts in turn placed the others again for each, five minutes of work behind the window.
+    val whole = session.view.drawing
+    val chamferable = session.view.shown.bodies.filter { it.body.faces.size > 1 }.map { whole.partOf(it.id) }.distinct().take(CHAMFER_PARTS)
+    for (part in session.document.parts.filter { it.id in chamferable }) {
         session.view.enterPart(part.id)
         withFrameNanos { }
         val scene = session.view.shown
@@ -246,54 +254,83 @@ private suspend fun pointerChecks(workspace: Workspace, session: Session, target
  * a start should cost.
  */
 private suspend fun orbitStarts(session: Session, target: Component, how: String) {
-    val queue = Toolkit.getDefaultToolkit().systemEventQueue
-    val held = InputEvent.BUTTON1_DOWN_MASK
-    fun post(id: Int, x: Int, y: Int, modifiers: Int, button: Int) =
-        queue.postEvent(MouseEvent(target, id, System.currentTimeMillis(), modifiers, x, y, 1, false, button))
-    val (x0, y0) = target.width / 2 to target.height / 2
-    val refresh = refreshPeriod.takeIf { it > 0 } ?: (NANOS_IN_SECOND / DEFAULT_REFRESH)
+    val probe = OrbitStartProbe(session, target, refreshPeriod.takeIf { it > 0 } ?: (NANOS_IN_SECOND / DEFAULT_REFRESH))
+    val readBefore = PointerFraction.readWhileHanding
+    val handedBefore = PointerPace.installed?.handed ?: 0L
     repeat(ORBIT_STARTS) { start ->
-        post(MouseEvent.MOUSE_MOVED, x0, y0, 0, MouseEvent.NOBUTTON)
+        val drag = probe.drag()
+        val first = drag.turned.firstOrNull()?.second ?: 0
+        println(
+            "orbit check, orbit start ${start + 1} $how: the view first turned with pixel $first moved; from the move that left the " +
+                "dead zone (pixel $first): ${probe.said(drag, first)}; from pixel $MID_PIXEL, mid-drag: ${probe.said(drag, MID_PIXEL)}",
+        )
+    }
+    // A move the system's cursor is read for is read by the interface as it is handed on, so the part of a point read
+    // for it is what the interface adds to it, never another's.
+    println(
+        "orbit check, orbit starts $how: of ${(PointerPace.installed?.handed ?: 0L) - handedBefore} pointer events handed on, " +
+            "${PointerFraction.readWhileHanding - readBefore} moves read by the interface as they were handed",
+    )
+}
+
+/** When each move of a drag was posted, a pixel at a time, and the window frames that turned the view, with the last pixel posted by each. */
+private class OrbitDrag(val posted: LongArray, val turned: List<Pair<Long, Int>>)
+
+/** Drags from the middle of [target] as [orbitStarts] does, through the window's own event queue, and says how long each took to show. */
+private class OrbitStartProbe(private val session: Session, private val target: Component, private val refresh: Long) {
+    private val queue = Toolkit.getDefaultToolkit().systemEventQueue
+    private val middle = target.width / 2 to target.height / 2
+
+    private fun post(id: Int, x: Int, modifiers: Int, button: Int) =
+        queue.postEvent(MouseEvent(target, id, System.currentTimeMillis(), modifiers, x, middle.second, 1, false, button))
+
+    /** The pointer rested, pressed, dragged a pixel a millisecond and let go: when each move went, and the frames that turned. */
+    suspend fun drag(): OrbitDrag {
+        val held = InputEvent.BUTTON1_DOWN_MASK
+        post(MouseEvent.MOUSE_MOVED, middle.first, 0, MouseEvent.NOBUTTON)
         delay(REST_MILLIS)
-        post(MouseEvent.MOUSE_PRESSED, x0, y0, held, MouseEvent.BUTTON1)
+        post(MouseEvent.MOUSE_PRESSED, middle.first, held, MouseEvent.BUTTON1)
         delay(PRESS_MILLIS)
         val posted = LongArray(DRAG_PIXELS + 1)
         val mover = Thread {
             for (pixel in 1..DRAG_PIXELS) {
                 posted[pixel] = System.nanoTime()
-                post(MouseEvent.MOUSE_DRAGGED, x0 + pixel, y0, held, MouseEvent.NOBUTTON)
+                post(MouseEvent.MOUSE_DRAGGED, middle.first + pixel, held, MouseEvent.NOBUTTON)
                 Thread.sleep(1)
             }
         }.apply { start() }
-        // The window frame each camera came in, polled each frame: the first to differ, and the one after the middle move.
+        val turned = turnedWhile(posted) { mover.isAlive }
+        mover.join()
+        post(MouseEvent.MOUSE_RELEASED, middle.first + DRAG_PIXELS, 0, MouseEvent.BUTTON1)
+        delay(SETTLE_AFTER_MILLIS)
+        return OrbitDrag(posted, turned)
+    }
+
+    /** The window frames, polled each frame while [moving], whose camera differs from the frame's before, with the last pixel [posted] by then. */
+    private suspend fun turnedWhile(posted: LongArray, moving: () -> Boolean): List<Pair<Long, Int>> {
         var camera = session.view.camera
         val turned = ArrayList<Pair<Long, Int>>()
-        while (mover.isAlive || turned.isEmpty()) {
+        while (moving() || turned.isEmpty()) {
             withFrameNanos { }
             val now = System.nanoTime()
             if (session.view.camera != camera) {
                 camera = session.view.camera
                 turned += now to ((1..DRAG_PIXELS).lastOrNull { posted[it] in 1..now } ?: 0)
             }
-            if (now - posted[1] > GIVE_UP_NANOS && posted[1] > 0) break
+            if (posted[1] > 0 && now - posted[1] > GIVE_UP_NANOS) break
         }
-        mover.join()
-        post(MouseEvent.MOUSE_RELEASED, x0 + DRAG_PIXELS, y0, 0, MouseEvent.BUTTON1)
-        delay(SETTLE_AFTER_MILLIS)
-        val times = surfaceNow().times
-        fun said(pixel: Int): String {
-            val from = posted[pixel]
-            val frame = turned.firstOrNull { it.second >= pixel }?.first ?: return "never turned"
-            val shown = times?.firstBegunSince(frame)
-            val ms = { nanos: Long -> "%.1f ms (%.1f refreshes)".format(nanos / NANOS_IN_MILLI, nanos.toDouble() / refresh) }
-            return "turned ${ms(frame - from)}, presented ${shown?.let { ms(it - from) } ?: "not seen"}"
-        }
-        val first = turned.firstOrNull()?.second ?: 0
-        println(
-            "orbit check, orbit start ${start + 1} $how: the view first turned with pixel $first moved; from the move that left the " +
-                "dead zone (pixel $first): ${said(first)}; from pixel $MID_PIXEL, mid-drag: ${said(MID_PIXEL)}",
-        )
+        return turned
     }
+
+    /** How long from the move of [pixel] of [drag] to the frame that turned the view for it, and to that frame on the screen. */
+    fun said(drag: OrbitDrag, pixel: Int): String {
+        val from = drag.posted[pixel]
+        val frame = drag.turned.firstOrNull { it.second >= pixel }?.first ?: return "never turned"
+        val shown = surfaceNow().times?.firstBegunSince(frame)
+        return "turned ${ms(frame - from)}, presented ${shown?.let { ms(it - from) } ?: "not seen"}"
+    }
+
+    private fun ms(nanos: Long) = "%.1f ms (%.1f refreshes)".format(nanos / NANOS_IN_MILLI, nanos.toDouble() / refresh)
 }
 
 /** Window frames for [nanos] nanoseconds, [each] run in every one, their pace printed under [name]; how many there were. */
@@ -341,7 +378,8 @@ private suspend fun paced(name: String, each: (Int) -> Unit = {}, more: () -> Bo
             "for the slowest 1%, ${millis(sorted.last())} ms at worst, ending $worstEnded; $late over ${LATE_MILLIS.toInt()} ms; " +
             "ended $ended; the model's surface presented ${surface.presented - surfaceBefore.presented} frames, " +
             "skipped ${surface.skipped - surfaceBefore.skipped}, presenting ${surface.presentMode}; its surface was " +
-            "${surface.asked - surfaceBefore.asked}",
+            "${surface.asked - surfaceBefore.asked}; ${surface.stoodIn - surfaceBefore.stoodIn} frames stood in for a scene not yet " +
+            "ready for the GPU, ${surface.packedOnFramesThread - surfaceBefore.packedOnFramesThread} meshes made ready on its thread",
     )
     surface.times?.since(began, refreshPeriod)?.let { println("orbit check, $name, the model's frames: ${paceSaid(it, seconds)}") }
     return took.size
@@ -371,6 +409,8 @@ internal class SurfaceCounts(
     val asked: SurfaceAsked = SurfaceAsked(),
     val presentMode: String = "",
     val times: PresentTimes? = null,
+    val stoodIn: Int = 0,
+    val packedOnFramesThread: Int = 0,
 )
 
 /** How long the screen the window is paced by takes to refresh, in nanoseconds: 0 where it does not say. */

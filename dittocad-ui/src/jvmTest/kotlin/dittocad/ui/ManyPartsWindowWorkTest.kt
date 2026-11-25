@@ -26,6 +26,7 @@ import kotlin.test.assertTrue
  * show, what the pointer looks things up in made for the new scene and the pointer over it, and which volumes each
  * feature made. Counted in the bytes the window's thread allocates for each step, never timed.
  */
+@Alone
 class ManyPartsWindowWorkTest {
     /** Each phase's bytes a step, in the order [steps] counts them. */
     private class Costs(each: List<Long>) {

@@ -143,6 +143,25 @@ class PartOpenedPlacedBehindTest {
         }
     }
 
+    /**
+     * Parts opened one after another faster than the others are placed for each, as a check that looks into every part
+     * of the RC buggy did (642 placings queued, five minutes of the measures' thread, 2026-11-25): only the placing for
+     * where the view is to stand last is worked out, and the view goes there.
+     */
+    @Test
+    fun partsOpenedOneAfterAnotherPlaceTheOthersOnceForTheLast() {
+        val session = Session(checkNotNull(assemblyOf(StepSplit.of(text, "three"), "three.step")), "three", evaluations = evaluations)
+        session.view.enterPart(null)
+        runAside()
+        val before = session.placingsAside.made
+        val parts = session.document.parts.map { it.id }
+        parts.forEach(session.view::enterPart)
+        runAside()
+        assertEquals(1, session.placingsAside.made - before, "placings worked out for ${parts.size} parts opened in a row")
+        assertTrue(!session.view.placing, "placed")
+        assertEquals(session.joined().placements[parts.last()] ?: Transform.IDENTITY, session.viewFrame(), "the view stands at the last")
+    }
+
     private companion object {
         const val PARTS = 3
         const val WIDTH = 800

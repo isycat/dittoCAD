@@ -11,6 +11,7 @@ import kotlin.test.assertTrue
  * were gathered so, and a solid of hundreds of faces many rings deep copied the set for each ring, at each check of what
  * a blend made of it. Counted in the bytes made for each item reached along a chain, where each ring holds one.
  */
+@Alone
 class ReachableWorkJvmTest {
     @Test
     fun whatIsReachableIsFoundWithoutCopyingWhatWasSeenAtEachRing() {

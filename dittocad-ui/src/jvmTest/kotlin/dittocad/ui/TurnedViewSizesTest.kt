@@ -21,6 +21,7 @@ import kotlin.test.assertTrue
  * The sizes a selection shows on the model are found once for what is selected and made: as the view only turns, each
  * size chooses again among the places found for it, and nothing else is found again. Counted, never timed.
  */
+@Alone
 class TurnedViewSizesTest {
     private fun block(profile: ProfileDefinition) = Session(Part().adding("block", ExtrudeFeature(profile, "20 mm")).first, "block")
 

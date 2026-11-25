@@ -1,5 +1,6 @@
 package dittocad.kernel.geometry
 
+import dittocad.kernel.Alone
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import java.lang.management.ManagementFactory
@@ -12,6 +13,7 @@ import kotlin.test.assertTrue
  * A B-spline's bends are read at every point of its spread. Each made the second derivatives with a dozen vectors on
  * the way and five matrices besides; they are worked out in numbers now.
  */
+@Alone
 class CurvatureGarbageJvmTest {
     private val surface: BSplineSurface = run {
         val knots = List(4) { 0.0 } + List(SIZE - 4) { it + 1.0 } + List(4) { SIZE - 3.0 }

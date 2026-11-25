@@ -63,6 +63,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -75,6 +76,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,6 +85,7 @@ import com.isycat.compose.components.DialogAnswer
 import com.isycat.compose.components.SlimDialog
 import com.isycat.compose.components.inFrameOfItsOwn
 import com.isycat.compose.components.outerShadow
+import dittocad.ui.FilePicker.Companion.baseOf
 import java.nio.file.Path
 import java.text.NumberFormat
 import java.time.Instant
@@ -117,8 +120,15 @@ fun FilePickerView(picker: FilePicker) {
     val colors = MaterialTheme.colorScheme
     BoxWithConstraints(
         Modifier.fillMaxSize().background(colors.scrim.copy(alpha = SCRIM)).taps(Unit) {}
-            // Its keys come before the field that has the keyboard: a field keeps only what it types and edits with.
-            .onPreviewKeyEvent { event -> event.type == KeyEventType.KeyDown && keysOf(event)?.let { picker.key(it, keys) } == true }
+            // Its keys come before the field that has the keyboard: a field keeps only what it types and edits with. A key
+            // that moves the keyboard (Ctrl+L, Alt+N, Tab) moves it at once, before the window draws again, so what is
+            // typed straight after reaches where it went, never the field it left.
+            .onPreviewKeyEvent { event ->
+                val taken = event.type == KeyEventType.KeyDown && keysOf(event)?.let { picker.key(it, keys) } == true
+                val moved = taken && picker.asking === now && browser.edits.renaming == null
+                if (moved) runCatching { focus.getValue(now.area).requestFocus() }
+                taken
+            }
             .fileDrops(now::dropped)
             .testTag(FILE_PICKER),
         contentAlignment = Alignment.Center,
@@ -189,16 +199,17 @@ private fun Toolbar(picker: FilePicker, now: FilePicker.Asking, focus: Map<Picke
         PanelButton(PickerAction.UP.icon, said(PickerAction.UP, keysFor), enabled = browser.history.canGoUp) { picker.act(PickerAction.UP) }
         Spacer(Modifier.width(4.dp))
         Box(Modifier.weight(1f)) {
-            if (now.editingLocation) {
-                Field(
-                    now.location,
-                    { now.location = it },
-                    Modifier.fillMaxWidth().focusRequester(focus.getValue(PickerArea.LOCATION)).testTag(FILE_PICKER_LOCATION),
-                    FieldLook(placeholder = "Folder or file"),
-                )
-            } else {
-                Steps(browser) { now.moveTo(PickerArea.LOCATION) }
-            }
+            // The field is always there, under the steps while they show, so Ctrl+L gives it the keyboard at once. Under
+            // them it holds what Ctrl+L puts in it, the folder all selected, so keys typed before it is drawn again edit that.
+            val idle = browser.folder?.toString().orEmpty().let { TextFieldValue(it, TextRange(0, it.length)) }
+            Field(
+                if (now.editingLocation) now.location else idle,
+                { now.location = it },
+                Modifier.fillMaxWidth().alpha(if (now.editingLocation) 1f else 0f).focusRequester(focus.getValue(PickerArea.LOCATION))
+                    .then(if (now.editingLocation) Modifier.testTag(FILE_PICKER_LOCATION) else Modifier),
+                FieldLook(placeholder = "Folder or file"),
+            )
+            if (!now.editingLocation) Steps(browser) { now.moveTo(PickerArea.LOCATION) }
         }
         Spacer(Modifier.width(4.dp))
         SearchBox(
@@ -480,8 +491,10 @@ private fun Foot(picker: FilePicker, now: FilePicker.Asking, focus: Map<PickerAr
                         underlinedMark(markedAt(FilePicker.NAME_LABEL, letters[FilePicker.NAME_LABEL])),
                         style = MaterialTheme.typography.bodyMedium,
                     )
+                    // Away from it, it holds the selection reaching it gives, so keys typed straight after Alt+N, before it is
+                    // drawn again, replace the name as they do once it is.
                     Field(
-                        TextFieldValue(browser.name, now.nameSelection),
+                        TextFieldValue(browser.name, if (now.area == PickerArea.NAME) now.nameSelection else baseOf(browser.name)),
                         { typed ->
                             browser.name = typed.text
                             now.nameSelection = typed.selection
