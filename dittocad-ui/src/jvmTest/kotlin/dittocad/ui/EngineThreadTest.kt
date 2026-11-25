@@ -51,6 +51,22 @@ class EngineThreadTest {
         assertEquals(42, shown)
     }
 
+    /**
+     * The warm-up's model is evaluated on the engine's thread, the window left free, and neither supersedes the file
+     * opened meanwhile nor is superseded by it: the file's model is shown, and the warm-up has its own to compose.
+     */
+    @Test
+    fun aWarmUpRunsOnTheEngineAndNeitherSupersedesNorIsSuperseded() {
+        val shown = mutableListOf<String>()
+        engine.run({ "file" }) { shown += it.getOrThrow() }
+        engine.warming.run({ "warm-up" }) { shown += it.getOrThrow() }
+        engine.run({ "second file" }) { shown += it.getOrThrow() }
+        assertTrue(shown.isEmpty(), "nothing is evaluated on the window's thread")
+        runEngine()
+        runHanded()
+        assertEquals(listOf("warm-up", "second file"), shown, "the warm-up superseded the second file, or was superseded")
+    }
+
     @Test
     fun aSlowResultLeavesTheUiThreadFreeAndIsHandedOverWhenItComes() {
         var shown: Int? = null

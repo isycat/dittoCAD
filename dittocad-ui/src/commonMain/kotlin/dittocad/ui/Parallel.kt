@@ -40,3 +40,12 @@ internal object SideBySide : Tasks {
 
     override fun <T> all(work: List<() -> T>): List<T> = inParallel(work) { it() }
 }
+
+/**
+ * The pieces each step the engine makes shares the traces of its Booleans among ([sharingTraces]), as many as the
+ * platform has processors: a blend's cut meets hundreds of pairs of faces.
+ */
+internal val featureTraces: Tasks by lazy { alongside(FEATURE_TRACES, PROCESSORS) }
+
+// The worker the engine's own steps share their traces as: the clash search's workers count up from 0.
+private const val FEATURE_TRACES = -1

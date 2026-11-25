@@ -13,9 +13,6 @@ import com.sunnychung.lib.multiplatform.kotlite.lexer.Lexer
 import com.sunnychung.lib.multiplatform.kotlite.model.ASTNode
 import com.sunnychung.lib.multiplatform.kotlite.model.ExecutionEnvironment
 import com.sunnychung.lib.multiplatform.kotlite.model.ExecutionLimits
-import com.sunnychung.lib.multiplatform.kotlite.stdlib.CollectionsLibModule
-import com.sunnychung.lib.multiplatform.kotlite.stdlib.CoreLibModule
-import com.sunnychung.lib.multiplatform.kotlite.stdlib.RangeLibModule
 import dittocad.code.Checked
 import dittocad.code.CodeToken
 import dittocad.code.Control
@@ -39,7 +36,8 @@ import dittocad.code.units.Quantity
  * [limits] steps or calls nested, so a runaway script reports where it was rather than hanging the app.
  *
  * A script is compiled once per shape a person writes: parsed and type-checked against kotl's library, whose
- * built-ins are analysed once; every compilation runs on one interpreter, the library registered in it once. A script
+ * built-ins are analysed once per thread ([ScriptLibrary]), not once per document or front end; every compilation on a
+ * thread runs on that thread's one interpreter, the library registered in it once. A script
  * runs on its compilation for as long as it is cached: when the model's parameters change, when the model is evaluated
  * again, and when only the numbers it writes change, as a control's edit changes them. The cache keeps the [CACHED]
  * shapes used last. It belongs to one thread at a time, as the evaluator's caches do.
@@ -51,33 +49,13 @@ class KotlinScripts(private val limits: ExecutionLimits = DEFAULT_LIMITS) : Fron
     var compilations: Int = 0
         private set
 
-    /** Where the run under way is, for the modelling API every compilation shares. */
-    private val slot = RunSlot()
-
     /**
-     * kotl's library for scripts: its core, collections and ranges modules and the modelling API, set up once and
-     * shared by every compilation. Each compilation analyses and runs in an environment of its own made from it, with
-     * the model's parameters it reads, so a script never sees another's declarations or another document's parameters.
+     * The library this front end's scripts are made from: its thread's, shared with every other front end there, or,
+     * for limits other than [DEFAULT_LIMITS], its own.
      */
-    private val library: ExecutionEnvironment by lazy {
-        librariesSetUp++
-        ExecutionEnvironment(limits = limits).apply {
-            install(CoreLibModule())
-            install(CollectionsLibModule())
-            install(RangeLibModule())
-            install(ModellingModule(slot))
-        }
-    }
+    private val own: ScriptLibrary? by lazy { if (limits === DEFAULT_LIMITS) null else ScriptLibrary(limits) }
 
-    /**
-     * The interpreter every compilation runs on, one run at a time: kotl registers the library's classes, functions
-     * and properties in it once, and each run starts the script's own declarations afresh.
-     */
-    private var runner: Interpreter? = null
-
-    /** How many times the library has been set up: once, however many scripts are compiled. */
-    internal var librariesSetUp: Int = 0
-        private set
+    private fun library(): ScriptLibrary = own ?: ScriptLibrary.here()
 
     override fun run(source: String, parameters: Map<String, Quantity>, faces: Map<String, FaceValue>): Checked<Script> =
         when (val read = ScriptSource.read(source)) {
@@ -89,25 +67,31 @@ class KotlinScripts(private val limits: ExecutionLimits = DEFAULT_LIMITS) : Fron
         val model = parameters.filterKeys { it in source.identifiers }
             .mapNotNull { (name, value) -> ModelKind.of(value)?.let { name to it } }
             .toMap()
-        val cached = take(CompileKey(source.shape, shaped = true, model))
-            ?: take(CompileKey(source.text, shaped = false, model))
-            ?: compile(source, model).also { put(it.key(model), it) }
+        val library = library()
+        val cached = take(CompileKey(source.shape, shaped = true, model), library)
+            ?: take(CompileKey(source.text, shaped = false, model), library)
+            ?: compile(source, model, library).also { put(it.key(model), it) }
         return when (cached) {
             is Compilation.Failed -> cached.diagnostic
             is Compilation.Compiled -> run(cached, source, parameters, faces)
         }
     }
 
-    private fun take(key: CompileKey): Compilation? = cache.remove(key)?.also { cache[key] = it }
+    /** The compilation kept under [key], made from [library]: one made on another thread's is never run on this one. */
+    private fun take(key: CompileKey, library: ScriptLibrary): Compilation? =
+        cache[key]?.takeIf { it !is Compilation.Compiled || it.library === library }?.also {
+            cache.remove(key)
+            cache[key] = it
+        }
 
     private fun put(key: CompileKey, compilation: Compilation) {
         cache[key] = compilation
         if (cache.size > CACHED) cache.remove(cache.keys.first())
     }
 
-    private fun compile(source: ScriptSource, model: Map<String, ModelKind>): Compilation {
+    private fun compile(source: ScriptSource, model: Map<String, ModelKind>, library: ScriptLibrary): Compilation {
         compilations++
-        val environment = library.forProgram(modelParameters(slot, model))
+        val environment = library.environment.forProgram(modelParameters(library.slot, model))
         return try {
             val parser = Parser(Lexer(FILE_NAME, source.text))
             val tree = parser.script()
@@ -115,7 +99,7 @@ class KotlinScripts(private val limits: ExecutionLimits = DEFAULT_LIMITS) : Fron
             // Reused for other numbers only where the source reads its numbers as the parser does, and the analysis
             // read none of their values.
             val shaped = analyzer.literalsRead.isEmpty() && parser.literalPositions == source.numbers.map { it.start }.toSet()
-            Compilation.Compiled(source, tree, environment, shaped)
+            Compilation.Compiled(source, tree, environment, shaped, library)
         } catch (failure: ParseException) {
             Compilation.Failed(source, rejected(source, failure.detail, failure.position?.index))
         } catch (failure: SemanticException) {
@@ -132,11 +116,13 @@ class KotlinScripts(private val limits: ExecutionLimits = DEFAULT_LIMITS) : Fron
         val same = compiled.source.text == source.text
         val at: (Int) -> Int = { index -> if (same) index else compiled.source.offsetIn(source, index) }
         val run = ScriptRun(source, parameters, at, faces)
+        val library = compiled.library
+        val slot = library.slot
         check(slot.current == null) { "a script started while another was running: KotlinScripts runs one at a time" }
         slot.current = run
         fun rejected(message: String, index: Int?) = rejected(source, message, index?.let(at))
         return try {
-            val runner = runner ?: Interpreter(compiled.tree, compiled.environment).also { runner = it }
+            val runner = library.runner ?: Interpreter(compiled.tree, compiled.environment).also { library.runner = it }
             runner.reset(compiled.tree, compiled.environment, compiled.source.numbersIn(source))
             Checked.Accepted(run.result(runner.eval()))
         } catch (failure: ExecutionLimitException) {
@@ -249,6 +235,8 @@ class KotlinScripts(private val limits: ExecutionLimits = DEFAULT_LIMITS) : Fron
             /** The script's own environment, made from the library, holding the model's parameters it reads. */
             val environment: ExecutionEnvironment,
             private val shaped: Boolean,
+            /** The library it was made from, whose interpreter and run slot it runs with. */
+            val library: ScriptLibrary,
         ) : Compilation {
             override fun key(model: Map<String, ModelKind>) =
                 if (shaped) CompileKey(source.shape, shaped = true, model) else CompileKey(source.text, shaped = false, model)
@@ -261,6 +249,17 @@ class KotlinScripts(private val limits: ExecutionLimits = DEFAULT_LIMITS) : Fron
     }
 
     companion object {
+        /**
+         * How many times kotl's library has been set up in this process: once for each thread that ran scripts, never
+         * for each document or front end. Work, counted.
+         */
+        val librariesSetUp: Int get() = ScriptLibrary.setUp
+
+        /** Sets this thread's library up now, where it is not yet: before the first script run on it needs it. */
+        fun prepareHere() {
+            ScriptLibrary.here()
+        }
+
         /** About a second of interpreting on the desktop, and calls nested no deeper than the interpreter's stack allows. */
         val DEFAULT_LIMITS = ExecutionLimits(steps = 2_000_000, callDepth = 100)
 

@@ -53,12 +53,34 @@ class IntersectionCurve internal constructor(
      * curve runs on past its knots, null.
      */
     internal fun enclosure(from: Double, to: Double): Aabb? {
-        val lengths = trace.lengths
-        val within = from >= 0.0 && to <= lengths.last()
+        val within = from >= 0.0 && to <= trace.lengths.last()
         if (trace.closed || from > to || !within) return null
-        val first = lengths.indexOfLast { it <= from }
-        val last = lengths.indexOfFirst { it >= to }
-        return Aabb.of(trace.points.subList(first, last + 1)).grown(errorBound)
+        return knotsBox(from, to)
+    }
+
+    /**
+     * A box the curve keeps within over [range], as [enclosure] gives, and on a closed trace too: the span brought round
+     * into one turn, and where it runs on past the turn's end, the box of each part. Null where an open trace's span
+     * reaches past its ends.
+     */
+    internal fun boxOver(range: ClosedFloatingPointRange<Double>): Aabb? {
+        val period = trace.period ?: return enclosure(range.start, range.endInclusive)
+        val length = range.endInclusive - range.start
+        if (length >= period) return Aabb.of(trace.points).grown(errorBound)
+        val from = wrapped(range.start, 0.0, period)
+        return if (from + length <= period) {
+            knotsBox(from, from + length)
+        } else {
+            knotsBox(from, period).union(knotsBox(0.0, from + length - period))
+        }
+    }
+
+    private fun knotsBox(from: Double, to: Double): Aabb {
+        val lengths = trace.lengths
+        val first = lengths.indexOfLast { it <= from }.coerceAtLeast(0)
+        val last = lengths.indexOfFirst { it >= to }.takeIf { it >= 0 } ?: lengths.lastIndex
+        // A closed trace's last length is the turn's, back at its first knot.
+        return Aabb.of((first..last).map { trace.points[it % trace.points.size] }).grown(errorBound)
     }
 
     /**

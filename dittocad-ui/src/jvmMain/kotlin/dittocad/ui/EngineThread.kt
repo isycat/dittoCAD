@@ -25,9 +25,32 @@ class EngineThread(
 ) : Evaluations {
     private val latest = AtomicLong()
 
-    override fun <T : Any> run(work: () -> T, done: (Result<T>) -> Unit) = start(work, done, apart = false)
+    override fun <T : Any> run(work: () -> T, done: (Result<T>) -> Unit) = start(work, done, apart = false, latest)
 
-    override fun <T : Any> runApart(work: () -> T, done: (Result<T>) -> Unit) = start(work, done, apart = true)
+    override fun <T : Any> runApart(work: () -> T, done: (Result<T>) -> Unit) = start(work, done, apart = true, latest)
+
+    override fun ofOneDocument(): Evaluations = OneDocument()
+
+    /** One document's runs, on the same engine, superseding only each other: [latest] of their own. */
+    private inner class OneDocument : Evaluations {
+        private val latest = AtomicLong()
+
+        override fun <T : Any> run(work: () -> T, done: (Result<T>) -> Unit) = start(work, done, apart = false, latest)
+
+        override fun <T : Any> runApart(work: () -> T, done: (Result<T>) -> Unit) = start(work, done, apart = true, latest)
+
+        override val hasBesides: Boolean get() = this@EngineThread.hasBesides
+
+        override val behindWidth: Int get() = this@EngineThread.behindWidth
+
+        override fun <T : Any> runAside(work: () -> T, done: (T) -> Unit) = this@EngineThread.runAside(work, done)
+
+        override fun <T : Any> runBehind(work: () -> T, done: (T) -> Unit) = this@EngineThread.runBehind(work, done)
+
+        override val warming: Evaluations get() = this@EngineThread.warming
+
+        override fun ofOneDocument(): Evaluations = this@EngineThread.ofOneDocument()
+    }
 
     override val hasBesides: Boolean get() = true
 
@@ -36,6 +59,13 @@ class EngineThread(
     override val behindWidth: Int get() = (PROCESSORS / 2).coerceIn(1, MOST_BEHIND)
 
     override fun <T : Any> runAside(work: () -> T, done: (T) -> Unit) = handed(work, done, besides)
+
+    // On the engine's own thread, which then has kotl's script library set up and the evaluator warm for the first file.
+    override val warming: Evaluations = object : Evaluations {
+        override fun <T : Any> run(work: () -> T, done: (Result<T>) -> Unit) {
+            CompletableFuture.supplyAsync({ ended(work) }, engine).thenAccept { result -> deliver { done(result) } }
+        }
+    }
 
     override fun <T : Any> runBehind(work: () -> T, done: (T) -> Unit) = handed(work, done, behind)
 
@@ -48,7 +78,7 @@ class EngineThread(
         }
     }
 
-    private fun <T : Any> start(work: () -> T, done: (Result<T>) -> Unit, apart: Boolean) {
+    private fun <T : Any> start(work: () -> T, done: (Result<T>) -> Unit, apart: Boolean, latest: AtomicLong) {
         val ticket = latest.incrementAndGet()
         val result = CompletableFuture.supplyAsync({ if (latest.get() == ticket) ended(work) else null }, engine)
         // Done already only where the engine runs work as it is given it, as a test's does.

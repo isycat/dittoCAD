@@ -39,6 +39,7 @@ import dittocad.ui.DrawingCommands
 import dittocad.ui.EngineThread
 import dittocad.ui.FilePreferences
 import dittocad.ui.FileRequest
+import dittocad.ui.InterfaceWarmUp
 import dittocad.ui.ModelDrawing
 import dittocad.ui.ModelSurface
 import dittocad.ui.ReportFolders
@@ -47,7 +48,6 @@ import dittocad.ui.Workspace
 import dittocad.ui.caught
 import dittocad.ui.handleKey
 import dittocad.ui.selectHoleWall
-import dittocad.ui.warmInterface
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.EncodedImageFormat
 import java.awt.AWTEvent
@@ -131,6 +131,9 @@ fun main(args: Array<String>) {
     launch.recover?.let { Recovery.restore(workspace, Path.of(it), engine) }
     val recovery = Recovery(kept.resolve("recovery"))
     launch.files.forEach { workspace.files?.request(FileRequest.OpenAt(File(it).absolutePath)) }
+    // With no file to open first, the engine evaluates the warm-up's model while the window opens: the file opened
+    // from the start page then finds kotl's library set up and the evaluator warm. A file named at launch goes first.
+    val warm = if (launch.files.isEmpty() && launch.recover == null) InterfaceWarmUp(engine.warming) else null
     card?.step(OPENING_WINDOW)
     application {
         val icon = rememberAppIcon()
@@ -168,7 +171,7 @@ fun main(args: Array<String>) {
             SideEffect { frame = window }
             val titleBar = rememberTitleBarWindow(state, close, background = DittoColorScheme.background)
             LaunchedEffect(Unit) { WindowsTitleBar.setDarkMode(window, enabled = true) }
-            Opened(workspace, drawing, card)
+            Opened(workspace, drawing, card, warm)
             App(workspace, titleBar, icon, quit = ::exitApplication)
         }
     }
@@ -209,19 +212,23 @@ private fun ApplicationScope.CaughtWindow(
 /**
  * Once the window's first frame has drawn: the GPU makes ready all a model's first picture and first turns need, while
  * the start page covers the model's place (or before a file named at launch has opened), the opening [card] closes, and
- * the interface a first pick composes is warmed a frame at a time ([warmInterface]) until a file opens.
+ * the interface a first pick composes is warmed a frame at a time ([warmUp], an [InterfaceWarmUp]) until a file opens,
+ * its model evaluated on the engine's thread: from launch where [warmUp] was made then, else from the first composition.
  */
 @Composable
-internal fun Opened(workspace: Workspace, drawing: ModelDrawing, card: OpeningCard?) {
+internal fun Opened(workspace: Workspace, drawing: ModelDrawing, card: OpeningCard?, warmUp: InterfaceWarmUp? = null) {
     LaunchedEffect(Unit) {
+        // The warm-up's model is evaluated on the engine's thread from now, where it was not from launch.
+        val warm = warmUp ?: InterfaceWarmUp(workspace.evaluations.warming)
         // The first frame has drawn by the time the second one starts.
         withFrameNanos { }
-        (drawing as? ModelSurface)?.warmUp()
+        // In the smoothing the view draws in alone: those nobody chose compile their own when chosen.
+        (drawing as? ModelSurface)?.warmUp(workspace.viewing.smoothing)
         withFrameNanos { }
         card?.close()
         // And what the window composes for a first pick, a frame of it between the window's own, until a file opens.
         val opened = workspace.documents.size
-        warmInterface(stop = { workspace.documents.size != opened || workspace.files?.opening == true }) { withFrameNanos { } }
+        warm.run(stop = { workspace.documents.size != opened || workspace.files?.opening == true }) { withFrameNanos { } }
     }
 }
 

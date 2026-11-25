@@ -93,6 +93,7 @@ class CompileCacheTest {
 
     @Test
     fun everyCompilationSharesOneLibrary() {
+        val setUp = librariesAfterOne()
         listOf(
             "volume(\"a\", box(1.mm, 1.mm, 1.mm))",
             "volume(\"b\", cylinder(1.mm, 1.mm))",
@@ -100,11 +101,12 @@ class CompileCacheTest {
         )
             .forEach { accepted(runAsFresh(it)) }
         assertEquals(3, scripts.compilations)
-        assertEquals(1, scripts.librariesSetUp, "kotl's library is set up once, not for each compilation")
+        assertEquals(setUp, ScriptLibrary.setUp, "kotl's library is set up once, not for each compilation")
     }
 
     @Test
     fun eachScriptSeesItsOwnDeclarationsAndTheModelsParameters() {
+        val setUp = librariesAfterOne()
         fun script(order: String) = "class V(val n: Int) : Comparable<V> { override fun compareTo(other: V): Int = $order }\n" +
             "val w = if (V(1) < V(2)) 10.mm else 1.mm\nvolume(\"b\", box(w, depth, depth))"
         val ascending = script("n - other.n")
@@ -120,7 +122,24 @@ class CompileCacheTest {
         }
         rejected(runAsFresh(ascending, emptyMap()))
         rejected(runAsFresh("volume(\"b\", box(V(1).n.mm, 1.mm, 1.mm))", model))
-        assertEquals(1, scripts.librariesSetUp)
+        assertEquals(setUp, ScriptLibrary.setUp)
+    }
+
+    /**
+     * Each document has front ends of its own (the window's, the engine's, conversions'), and opening one set kotl's
+     * library up again: most of opening the sample model. Front ends on one thread share one library, set up once.
+     */
+    @Test
+    fun anotherFrontEndOnTheThreadSetsUpNoLibrary() {
+        val setUp = librariesAfterOne()
+        repeat(3) { accepted(KotlinScripts().run("val s by param(2.mm)\nvolume(\"c\", box(s, s, s))", emptyMap())) }
+        assertEquals(setUp, ScriptLibrary.setUp, "front ends made for new documents set kotl's library up again")
+    }
+
+    /** How many libraries are set up once this thread's is: what no later compilation on it may change. */
+    private fun librariesAfterOne(): Int {
+        accepted(scripts.run("volume(\"a\", box(1.mm, 1.mm, 1.mm))", emptyMap()))
+        return ScriptLibrary.setUp
     }
 
     @Test

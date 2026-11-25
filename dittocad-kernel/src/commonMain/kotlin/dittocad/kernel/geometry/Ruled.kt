@@ -40,10 +40,11 @@ class NormalFoot internal constructor(
     /** Newton's method on the surface, the normal plane and the sphere of the distance about the edge's point. */
     private fun solvedFoot(t: Double): Vec3 {
         RuledWork.feet += 1
-        val centre = edge.point(t)
-        val tangent = edge.derivative(t).takeIf { it.length > 0.0 }?.normalized()
+        val along = edgeAt(t)
+        val centre = along.point
+        val tangent = along.velocity.takeIf { it.length > 0.0 }?.normalized()
             ?: fail(FailureKind.INVALID_INPUT, "a chamfer's edge has no direction at a point", listOf(centre))
-        val start = centre + across(t) * distance
+        val start = centre + across(along) * distance
         return generateSequence(start to Double.MAX_VALUE) { (p, _) ->
             val step = solve(
                 surface.gradient(p),
@@ -65,14 +66,23 @@ class NormalFoot internal constructor(
             )
     }
 
-    /** The direction from the edge's point at [t] into the surface, square to the edge: the side the foot lies on. */
-    private fun across(t: Double): Vec3 {
-        val square = surface.gradient(edge.point(t)) cross edge.derivative(t)
+    /** The direction from the edge's point [along] into the surface, square to the edge: the side the foot lies on. */
+    private fun across(along: EdgeAt): Vec3 {
+        val square = surface.gradient(along.point) cross along.velocity
         if (square.length == 0.0) {
-            fail(FailureKind.INVALID_INPUT, "a chamfer's edge runs along the normal of a face beside it", listOf(edge.point(t)))
+            fail(FailureKind.INVALID_INPUT, "a chamfer's edge runs along the normal of a face beside it", listOf(along.point))
         }
         return square.normalized() * side
     }
+
+    /** The edge's point and velocity at one parameter. */
+    private class EdgeAt(val t: Double, val point: Vec3, val velocity: Vec3)
+
+    // The edge at the last parameter asked: a foot and its tangent each need it, and a traced edge finds both by projection.
+    private var lastEdge: EdgeAt? = null
+
+    private fun edgeAt(t: Double): EdgeAt =
+        lastEdge?.takeIf { it.t == t } ?: EdgeAt(t, edge.point(t), edge.derivative(t)).also { lastEdge = it }
 
     // The last tangent found, at its parameter: a ruled face between two cuts asks each for it, and a cutter's side
     // standing on one asks it again.
@@ -84,8 +94,9 @@ class NormalFoot internal constructor(
     private fun solvedRate(t: Double): Vec3 {
         RuledWork.rates += 1
         val p = foot(t)
-        val centre = edge.point(t)
-        val velocity = edge.derivative(t)
+        val along = edgeAt(t)
+        val centre = along.point
+        val velocity = along.velocity
         val speed = velocity.length
         val tangent = velocity / speed
         val turn = edge.curvature(t) * speed
@@ -389,7 +400,7 @@ data class Ruled(val first: Curve, val second: Curve, val within: ClosedFloating
      * surface is not searched for at its points over the far side of the handle: the cuts of a cutter's side were
      * searched for there at points tens of millimetres off, where the search never settles.
      */
-    internal fun clearance(p: Vec3): Double = searchedBox?.let { box ->
+    internal fun clearance(p: Vec3): Double = searchedBoxes?.minOf { box ->
         val outside = Vec3(
             max(max(box.min.x - p.x, p.x - box.max.x), 0.0),
             max(max(box.min.y - p.y, p.y - box.max.y), 0.0),
@@ -398,14 +409,23 @@ data class Ruled(val first: Curve, val second: Curve, val within: ClosedFloating
         outside.length
     } ?: 0.0
 
-    private val searchedBox: Aabb? by lazy {
+    /**
+     * The boxes of the searched patch over [CLEARANCE_PIECES] equal stretches of u, each spanned at v = -1 and v = 2 by
+     * the boxes of the curves over that stretch. One box for the whole patch of a chamfer along a rim loop holds the
+     * whole part, and a line tens of millimetres off was searched along at every knot.
+     */
+    private val searchedBoxes: List<Aabb>? by lazy {
         val range = within?.let { r -> ((r.endInclusive - r.start) * WITHIN_REACH).let { r.start - it..r.endInclusive + it } }
             ?: (first as? NormalFoot)?.open ?: first.period?.let { 0.0..it } ?: return@lazy null
-        val (a, b) = (first.boxOver(range) ?: return@lazy null) to (second.boxOver(range) ?: return@lazy null)
-        // (1 - v) a + v b is linear in v, so it is furthest out at v = -1, 2 a - b, or at v = 2, 2 b - a.
-        val beyond = { near: Aabb, far: Aabb -> Aabb(near.min * 2.0 - far.max, near.max * 2.0 - far.min) }
-        val box = beyond(a, b).union(beyond(b, a))
-        box.grown(BOX_SLACK * (1.0 + box.max.largestComponent + box.min.largestComponent))
+        val piece = (range.endInclusive - range.start) / CLEARANCE_PIECES
+        val ends = List(CLEARANCE_PIECES + 1) { if (it == CLEARANCE_PIECES) range.endInclusive else range.start + piece * it }
+        ends.zipWithNext { from, to ->
+            val (a, b) = (first.boxOver(from..to) ?: return@lazy null) to (second.boxOver(from..to) ?: return@lazy null)
+            // (1 - v) a + v b is linear in v, so it is furthest out at v = -1, 2 a - b, or at v = 2, 2 b - a.
+            val beyond = { near: Aabb, far: Aabb -> Aabb(near.min * 2.0 - far.max, near.max * 2.0 - far.min) }
+            val box = beyond(a, b).union(beyond(b, a))
+            box.grown(BOX_SLACK * (1.0 + box.max.largestComponent + box.min.largestComponent))
+        }
     }
 
     override fun uRate(uv: Vec2, tangent: Vec3): Double {
@@ -585,6 +605,9 @@ data class Ruled(val first: Curve, val second: Curve, val within: ClosedFloating
         /** The share of its size a searched box is grown by, for the rounding of the points it bounds. */
         const val BOX_SLACK = 1e-9
 
+        /** How many equal stretches of u the searched patch is boxed over: along a part's rim loop, a few millimetres each. */
+        const val CLEARANCE_PIECES = 64
+
         /** How little a step of the search moves the point, against its size, once it has settled. */
         const val SETTLED = 1e-12
         const val HALF = 0.5
@@ -615,6 +638,7 @@ internal fun Curve.boxOver(range: ClosedFloatingPointRange<Double>): Aabb? = whe
     }
     is NormalFoot -> edge.boxOver(range)?.grown(distance)
     is ChordSide -> contact.boxOver(range)?.grown(lift)
+    is IntersectionCurve -> boxOver(range)
     else -> null
 }
 

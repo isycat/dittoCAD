@@ -81,6 +81,29 @@ class SplitTracesJvmTest {
     }
 
     /**
+     * A Boolean that takes no tasks, as a feature's cut or a blend's, run within [sharingTraces], shares its traces
+     * among those tasks' pieces and is the Boolean worked out one pair after another.
+     */
+    @Test
+    fun aBooleanWithinSharingTracesSharesThemOut() {
+        val alone = onAFreshThread {
+            val (block, ridge) = operands()
+            Booleans.subtract(block, ridge).orThrow()
+        }
+        val split = OnThreads(3)
+        val (block, ridge) = operands()
+        val shared = try {
+            onAFreshThread { split.sharingTraces { Booleans.subtract(block, ridge).orThrow() } }
+        } finally {
+            split.close()
+        }
+        assertTrue(split.taken.size == 3 && split.taken.all { it > 0 }, "traces taken by the pieces: ${split.taken}")
+        assertEquals(alone.faces.map { it.name }, shared.faces.map { it.name })
+        val (one, other) = MassProperties.of(alone) to MassProperties.of(shared)
+        assertEquals(one.volume.toRawBits(), other.volume.toRawBits(), "volumes ${one.volume} and ${other.volume}")
+    }
+
+    /**
      * Shared out again and again, which piece traces which pair of faces changing from one run to the next, the
      * Boolean is the very same every time: a curve traced on a piece's copies finds its points as one traced on the
      * surfaces themselves.

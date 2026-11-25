@@ -1,7 +1,9 @@
 package dittocad.kernel
 
 import dittocad.kernel.construct.CarriedFace
+import dittocad.kernel.construct.Going
 import dittocad.kernel.construct.OffsetMove
+import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
@@ -12,6 +14,7 @@ import dittocad.kernel.geometry.breaksCrossed
 import dittocad.kernel.geometry.cutAt
 import dittocad.kernel.geometry.piecesAt
 import dittocad.kernel.geometry.piecesNear
+import dittocad.kernel.geometry.runOnPastBorders
 import dittocad.kernel.geometry.seamed
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
@@ -121,6 +124,93 @@ class CarriedFaceTest {
     }
 
     @Test
+    fun aSideAlongALooseEdgeFollowsAsNearlyAsItCan() {
+        // The bent face's side again, the flat face's edge along it written loosely, its middle a little above the face
+        // as a file's edge may lie: the side is fitted as near the moved face's offset as a tight edge's would be, and
+        // as loosely as the edge lies only where it cannot be fitted so near (the Voron toolhead's faces by face 439).
+        val corners = listOf(Vec3(0.0, DEPTH, 0.0), Vec3(WIDTH, DEPTH, 0.0), Vec3(WIDTH, 0.0, 0.0), Vec3(0.0, 0.0, 0.0))
+        val vertices = corners.map(::Vertex)
+        val lifted = BSplineCurve(3, CUBIC, (0..3).map { i -> Vec3(WIDTH * i / 3, DEPTH, if (i in 1..2) LIFTED else 0.0) })
+        val side = Edge(lifted, 0.0, 1.0, vertices[0], vertices[1])
+        val edges = listOf(side) + (1 until vertices.size).map { i -> line(vertices[i], vertices[(i + 1) % vertices.size]) }
+        val face = Face(flat(Vec2(WIDTH, DEPTH)), true, listOf(Loop(edges.map { Coedge(it, true) })), FaceName("carried"))
+        val moved = Face(bent(), true, emptyList(), FaceName("moved"))
+        val loose = mapOf(side to LIFTED)
+        val carrying = assertNotNull(CarriedFace.of(face, listOf(side to moved), Tolerance.DEFAULT, loose), "the face is carried")
+        val offset = OffsetMove({ if (it === moved) MOVE else 0.0 }, Tolerance.DEFAULT)
+        val carried = assertNotNull(carrying.carried(offset), "carried along the loose edge")
+        (0..COUNT).map { Vec3(WIDTH * it / COUNT, DEPTH, 0.0) }.forEach { p ->
+            val went = carried.point(face.surface.parameters(p)) - p
+            val asked = moved.normalAt(p) * MOVE
+            assertTrue(went.distanceTo(asked) <= MISS, "the side's point at $p went $went, asked $asked")
+        }
+    }
+
+    @Test
+    fun aSideAlongAFaceCarriedItselfKinksWhereThatFaceDid() {
+        // A flat face carried along a side, its carried B-spline kinked across that side at x = 1, as a face carried along
+        // a moved face whose offset kinks there is; the face beside it along y = 1 is carried in turn as the first went
+        // there, and follows it through the kink (the Voron toolhead's face 424 by face 425, refused past 0.1 mm).
+        val first = Face(flat(Vec2(WIDTH, DEPTH)), true, emptyList(), FaceName("carried first"))
+        val kinked = BSplineSurface(
+            1,
+            1,
+            listOf(0.0, 0.0, HALF, 1.0, 1.0),
+            listOf(0.0, 0.0, 1.0, 1.0),
+            listOf(0.0 to 0.0, 1.0 to MOVE, WIDTH to MOVE / 2).map { (x, z) -> listOf(Vec3(x, 0.0, 0.0), Vec3(x, DEPTH, z)) },
+        )
+        val goes = { p: Vec3 -> kinked.point(first.surface.parameters(p)) - p }
+        val corners = listOf(Vec3(0.0, DEPTH, 0.0), Vec3(WIDTH, DEPTH, 0.0), Vec3(WIDTH, 2 * DEPTH, 0.0), Vec3(0.0, 2 * DEPTH, 0.0))
+        val vertices = corners.map(::Vertex)
+        val edges = vertices.indices.map { i -> line(vertices[i], vertices[(i + 1) % vertices.size]) }
+        val beside =
+            BSplineSurface(3, 3, CUBIC, CUBIC, (0..3).map { i -> (0..3).map { j -> Vec3(WIDTH * i / 3, DEPTH * (1 + j / 3.0), 0.0) } })
+        val face = Face(beside, true, listOf(Loop(edges.map { Coedge(it, true) })), FaceName("carried in turn"))
+        val carrying =
+            assertNotNull(CarriedFace.of(face, listOf(edges.first() to first), Tolerance.DEFAULT, emptyMap()), "the face is carried")
+        val going = Going({ 0.0 }, mapOf(first.name to (kinked to goes)))
+        val carried = assertNotNull(carrying.carried(going), "carried as the first went, through its kink")
+        (0..COUNT).map { Vec3(WIDTH * it / COUNT, DEPTH, 0.0) }.forEach { p ->
+            val went = carried.point(face.surface.parameters(p)) - p
+            assertTrue(went.distanceTo(goes(p)) <= MISS, "the side's point at $p went $went, asked ${goes(p)}")
+        }
+    }
+
+    @Test
+    fun aSideRunOnPastTheFilesBorderFollowsTheMovedFaceThere() {
+        // Two halves of one surface bent along v, the half u < 1/2 moved, the other carried along the seam between them;
+        // the surface run on straight past its border at v = 0, as a move runs on the walls beside a moved face. A face
+        // crossing there at a slant puts the moved corner past the border, on the seam run on: the carried half's run-on
+        // follows the moved half's offset there too, though the seam's curve, drawn on past its end, bends off the
+        // straight run-on (the Voron toolhead's face 440 by face 439, its bottom corner a quarter of a micron off at 0.15 mm).
+        val profile = listOf(0.0 to 0.0, DEPTH / 3 to 0.0, 2 * DEPTH / 3 to BEND, DEPTH to 2 * BEND)
+        // Each line along v leaves the border leaning its own way, so that the run-on is twisted, and its offset no
+        // longer straight.
+        val lean = { x: Double -> listOf(0.0, TWIST * x, 0.0, 0.0) }
+        val row = { x: Double -> profile.zip(lean(x)) { (y, z), up -> Vec3(x, y, z + up) } }
+        val surface = BSplineSurface(3, 3, CUBIC, CUBIC, (0..3).map { i -> row(WIDTH * i / 3) }).runOnPastBorders(REACH, Tolerance.DEFAULT)
+        val at = { u: Double, v: Double -> Vertex(surface.point(Vec2(u, v))) }
+        val corners = listOf(at(HALF, 0.0), at(HALF, 1.0), at(1.0, 1.0), at(1.0, 0.0))
+        val across = { x: Double -> BSplineCurve(3, CUBIC, row(x)) }
+        val seam = Edge(across(WIDTH / 2), 0.0, 1.0, corners[0], corners[1])
+        val far = Edge(across(WIDTH), 0.0, 1.0, corners[3], corners[2])
+        val edges = listOf(seam, line(corners[1], corners[2]), far, line(corners[3], corners[0]))
+        val face = Face(surface, true, listOf(Loop(edges.map { Coedge(it, it !== far) })), FaceName("carried"))
+        val moved = Face(surface, true, emptyList(), FaceName("moved"))
+        val carrying = assertNotNull(CarriedFace.of(face, listOf(seam to moved), Tolerance.DEFAULT, emptyMap()), "the face is carried")
+        val offset = OffsetMove({ if (it === moved) MOVE else 0.0 }, Tolerance.DEFAULT)
+        val carried = assertNotNull(carrying.carried(offset), "carried along the seam")
+        val speed = surface.derivatives(Vec2(HALF, 0.0)).second.length
+        (1..COUNT).map { k -> Vec2(HALF, -MOVE * k / COUNT / speed) }.forEach { uv ->
+            // How far the carried point lies off the moved half's offset, measured from its foot on the surface.
+            val went = carried.point(uv)
+            val foot = surface.point(surface.parameters(went))
+            val off = went.distanceTo(foot + moved.normalAt(foot) * MOVE)
+            assertTrue(off <= MISS, "the seam's run-on at ${surface.point(uv)} went to $went, $off off the moved half's offset")
+        }
+    }
+
+    @Test
     fun aCurveAlongAJoinOfAFacesPiecesCrossesNone() {
         // A curve lying along the join of the bent face's pieces, x = 1, as a file's edge is written on it.
         val along = Line(Vec3(1.0, DEPTH - HALF, 0.0), Vec3.Y)
@@ -172,6 +262,34 @@ class CarriedFaceTest {
         val went = carried.point(face.surface.parameters(corner.position)) - corner.position
         val asked = moved.normalAt(corner.position) * MOVE
         assertTrue(went.distanceTo(asked) <= MISS, "the corner went $went, asked $asked")
+    }
+
+    @Test
+    fun aSideFittedLooselyStillTakesItsCornersAlong() {
+        // The face's side y = 1 along the cylinder again, its two edges ending far apart about their corner at x = 1,
+        // as a file's edges end off their vertex: the cylinder's normal leans apart over that, and a move this far asks
+        // more than the side can follow as near as a tight edge's points. Fitted as loosely as the edges lie, its
+        // corners still go as asked, as near as a tight edge's, for the faces round them meet there (the Voron
+        // toolhead's face 417 by face 439, its corner with face 418 a third of a micron off at 0.2 mm).
+        val corner = Vertex(Vec3(1.0, DEPTH, 0.0))
+        val ends = listOf(Vertex(Vec3(0.0, DEPTH, 0.0)), Vertex(Vec3(WIDTH, DEPTH, 0.0)))
+        val far = listOf(Vertex(Vec3(WIDTH, 0.0, 0.0)), Vertex(Vec3(0.0, 0.0, 0.0)))
+        val before = loose(ends.first(), corner, ends.first().position, Vec3(1.0, DEPTH + ASTRAY, 0.0))
+        val after = loose(corner, ends.last(), Vec3(1.0, DEPTH - ASTRAY, 0.0), ends.last().position)
+        val rest = listOf(line(ends.last(), far.first()), line(far.first(), far.last()), line(far.last(), ends.first()))
+        val loop = Loop((listOf(before, after) + rest).map { Coedge(it, true) })
+        val face = Face(flat(Vec2(WIDTH, DEPTH)), true, listOf(loop), FaceName("carried"))
+        val moved = Face(Cylinder(Frame(Vec3(0.0, DEPTH, -RADIUS), Vec3.Y, Vec3.Z), RADIUS), true, emptyList(), FaceName("moved"))
+        val along = listOf(before to moved, after to moved)
+        val carrying =
+            assertNotNull(CarriedFace.of(face, along, Tolerance.DEFAULT, mapOf(before to ASTRAY, after to ASTRAY)), "the face is carried")
+        val offset = OffsetMove({ if (it === moved) BIG_MOVE else 0.0 }, Tolerance.DEFAULT)
+        val carried = assertNotNull(carrying.carried(offset), "carried along both edges, loosely")
+        (ends + corner).map { it.position }.forEach { p ->
+            val went = carried.point(face.surface.parameters(p)) - p
+            val asked = moved.normalAt(p) * BIG_MOVE
+            assertTrue(went.distanceTo(asked) <= Tolerance.DEFAULT.linear, "the corner at $p went $went, asked $asked")
+        }
     }
 
     @Test
@@ -240,6 +358,9 @@ class CarriedFaceTest {
         /** How far past a knot, in its parameters, a file's corner lies a rounding off it: the toolhead's side by face 439. */
         const val PAST = 6.6e-11
 
+        /** How far above its face a file's loose edge's middle lies: well past the fit's own resolution. */
+        const val LIFTED = 3e-5
+
         /** How high the bent face rises over its bent piece. */
         const val BEND = 0.3
 
@@ -250,12 +371,24 @@ class CarriedFaceTest {
         const val ON_SIDE = 1e-3
         const val MOVE = 0.05
 
+        /** How far a surface is run on past its borders, as a move runs on the walls beside a moved face. */
+        const val REACH = 1.0
+
+        /** How far up a bent face's first leg along v leans for each unit along x. */
+        const val TWIST = 0.3
+
         /** How far a carried corner may go from where it was asked to: the fit's own resolution. */
         const val MISS = 1e-6
 
         /** How far apart across a side a file's two loose edges end about their corner. */
         const val LOOSE = 1e-6
         const val RADIUS = 1.0
+
+        /** How far across the side a file's two loose edges end either side of their corner. */
+        const val ASTRAY = 1e-5
+
+        /** A move far enough for the cylinder's normal leaning apart over [ASTRAY] to ask more than a tight fit takes. */
+        const val BIG_MOVE = 0.2
 
         /** How far past a knot of v, in its parameters, a face's side lies: within [ON_SIDE] of it. */
         const val PAST_KNOT = 4e-4

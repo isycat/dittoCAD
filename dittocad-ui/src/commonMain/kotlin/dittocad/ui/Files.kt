@@ -640,11 +640,20 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         // A document of several parts opens as a whole; one of a single part opens in that part.
         if (session.document.parts.size > 1) session.view.enterPart(null)
         workspace.open(session)
-        // Its imported parts as their files make them now, or each said to be unreadable.
-        if (session.importedFiles().isNotEmpty()) request(FileRequest.RefreshImports(session))
+        readOn(session, geometryOnly = place == null)
         // How the file was read is the new tab's to tell, and nothing went wrong.
         notice?.let { workspace.notices.notify(Tab.Part(session), Notice(it, failed = false)) }
         file.place?.let(::remember)
+    }
+
+    /**
+     * What [session], just opened, reads on from here: a file's fillets as Fillets, where it was opened from a file's
+     * geometry alone, beside the engine with the file's solids showing meanwhile; and its imported parts as their files
+     * make them now, or each said to be unreadable.
+     */
+    private fun readOn(session: Session, geometryOnly: Boolean) {
+        if (geometryOnly) session.blendsAsFeatures()
+        if (session.importedFiles().isNotEmpty()) request(FileRequest.RefreshImports(session))
     }
 
     private suspend fun readF3d(file: OpenedFile): OpenedStep = try {

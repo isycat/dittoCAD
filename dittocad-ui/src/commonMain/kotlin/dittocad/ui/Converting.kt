@@ -15,6 +15,8 @@ import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureConversion
 import dittocad.model.document.ImportedFeature
+import dittocad.model.document.RevolveFeature
+import dittocad.model.document.SketchFeature
 import dittocad.model.document.converting
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.remadeAsFeatures
@@ -28,11 +30,32 @@ const val CONVERT_TO_CODE = "Convert to code"
 /** What converting a code feature to its visual form is called. */
 const val CONVERT_TO_VISUAL = "Convert to visual"
 
+/** What converting is called where what it makes is not said: the inspector's button for a solid read from a file. */
+const val CONVERT_TITLE = "Convert"
+
+/** What Convert's tooltip says before why, where a solid read from a file cannot be converted. */
+const val CANNOT_BE_CONVERTED = "Cannot be converted"
+
 /** What making a turned solid read from a file again as a sketch and a revolve is called. */
 const val CONVERT_TO_REVOLVE = "Convert to revolve"
 
 /** What making a prism read from a file again as a sketch and an extrusion is called. */
 const val CONVERT_TO_EXTRUSION = "Convert to extrusion"
+
+/** What making a solid read from a file again as several extrusions, stacked or cutting it, is called. */
+const val CONVERT_TO_EXTRUSIONS = "Convert to extrusions"
+
+/** What making a solid read from a file again as a revolve and extrusions cutting it is called. */
+const val CONVERT_TO_REVOLVE_AND_EXTRUSIONS = "Convert to revolve and extrusions"
+
+/** What making a solid read from a file again as extrusions and revolves cutting it, as drilled holes, is called. */
+const val CONVERT_TO_EXTRUSIONS_AND_REVOLVES = "Convert to extrusions and revolves"
+
+/** What making a solid read from a file again as a revolve and revolves cutting it is called. */
+const val CONVERT_TO_REVOLVES = "Convert to revolves"
+
+/** What making a solid read from a file again as a revolve, revolves and extrusions cutting it is called. */
+const val CONVERT_TO_REVOLVES_AND_EXTRUSIONS = "Convert to revolves and extrusions"
 
 /** What the selected element's feature is asked of, to know its other form; null where no feature is selected. */
 private fun Session.conversionAsked(): ConversionAsked? =
@@ -133,15 +156,37 @@ internal fun Session.selectedIsCode(): Boolean =
 /** How the convert command looks for a solid read from a file: as what it is made again as. */
 private fun Session.remadeLook(): Look {
     val id = (view.selection as? Selection.Feature)?.id
-    val made = (selectedConversion() as? FeatureConversion.Done)?.part?.featureOrNull(id)?.definition
+    val remade = (selectedConversion() as? FeatureConversion.Done)?.part
+    val made = remade?.featureOrNull(id)?.definition
+    val before = part.features.mapTo(HashSet()) { it.id }
+    val added = remade?.features.orEmpty().filter { it.id !in before && it.definition !is SketchFeature }.map { it.definition }
+    val (extrusions, revolves) = added.any { it is ExtrudeFeature } to added.any { it is RevolveFeature }
     return if (made is ExtrudeFeature) {
-        Look(
-            CONVERT_TO_EXTRUSION,
-            Icons.Outlined.Upload,
-        )
+        val title = when {
+            revolves -> CONVERT_TO_EXTRUSIONS_AND_REVOLVES
+            extrusions -> CONVERT_TO_EXTRUSIONS
+            else -> CONVERT_TO_EXTRUSION
+        }
+        Look(title, Icons.Outlined.Upload)
     } else {
-        Look(CONVERT_TO_REVOLVE, Icons.Outlined.Autorenew)
+        val title = when {
+            revolves && extrusions -> CONVERT_TO_REVOLVES_AND_EXTRUSIONS
+            revolves -> CONVERT_TO_REVOLVES
+            extrusions -> CONVERT_TO_REVOLVE_AND_EXTRUSIONS
+            else -> CONVERT_TO_REVOLVE
+        }
+        Look(title, Icons.Outlined.Autorenew)
     }
+}
+
+/**
+ * What Convert says on pointing at it for the selected solid read from a file: what it is made again as, or why it
+ * cannot be; until that is worked out, its name alone.
+ */
+internal fun Session.convertTip(): String = when (val answer = selectedConversion()) {
+    is FeatureConversion.Done -> remadeLook().title
+    is FeatureConversion.Refused -> "$CANNOT_BE_CONVERTED: ${answer.reason}"
+    null -> CONVERT_TITLE
 }
 
 /** Whether the selected element's feature is a solid read from a file. */
@@ -158,7 +203,8 @@ fun Session.convertSelected() {
 /**
  * The selected element's action that gives it its other form, in [category]: an extrusion becomes the script that
  * declares it, a script declaring one extrusion becomes it again, and a solid read from a file becomes a sketch and an
- * extrusion of it, where it is a prism, or a revolve, where it is turned. Available where the element has an exact other form, outside a sketch.
+ * extrusion of it, where it is a prism, or a revolve, where it is turned, or several, stacked or cutting it, where one
+ * does not make it. Available where the element has an exact other form, outside a sketch.
  */
 internal fun convertCommand(category: String) = Command(
     CONVERT,

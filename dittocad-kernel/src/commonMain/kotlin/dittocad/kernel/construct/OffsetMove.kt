@@ -220,7 +220,7 @@ internal class OffsetMove(
                     else -> null
                 }
             } ?: edge.curve.takeIf { it !is BSplineCurve && a.surface is BSplineSurface }
-                ?.let { carried(it.asCubic(edge.start, edge.end, tolerance.linear), a, distance) }
+                ?.let { carried(it.asCubic(edge.start, edge.end, tolerance.linear * AS_CUBIC), a, distance) }
                 ?: fail(
                     FailureKind.UNSUPPORTED_GEOMETRY,
                     "offsetting a smooth edge along a ${edge.curve::class.simpleName} is not built yet",
@@ -321,6 +321,12 @@ internal fun BSplineCurve.carriedRunOn(distance: Double, tolerance: Tolerance, f
     return joinedEnds(runOn(from, -1.0), along, runOn(to, 1.0))
 }
 
+/**
+ * How near a line, circle or other curve that is not a B-spline its cubic is drawn to be carried, as a share of the
+ * resolution: next to nothing of what the fits of the faces beside it and of the curve carried are each given.
+ */
+internal const val AS_CUBIC = 1e-2
+
 /** How many points along an edge carried along a face are read for where it crosses a join of the face's pieces. */
 private const val KINK_SAMPLES = 48
 
@@ -332,15 +338,20 @@ private fun BSplineCurve.closes(tolerance: Tolerance): Boolean = point(from).dis
 
 /**
  * Points of [curve] run on past each of its ends, [count] each way, as far as an edge on it carried [distance] along a
- * face is run on ([CARRIED_RUN_ON]); none where it is no B-spline, which runs on so.
+ * face is run on ([CARRIED_RUN_ON]); none where it is no B-spline, which runs on so. Given the face's surface [onto],
+ * each point is put back as far off it as the curve's end lay, as the edge carried runs on onto the face's offset
+ * ([OffsetMove.carriedAlong]): the curve drawn on past its end bends off the surface run on straight past the rim.
  */
-internal fun runOnPoints(curve: Curve, distance: Double, count: Int): List<Vec3> {
+internal fun runOnPoints(curve: Curve, distance: Double, count: Int, onto: Surface? = null): List<Vec3> {
     if (curve !is BSplineCurve || curve.weights != null || curve.closes(Tolerance.DEFAULT)) return emptyList()
     return listOf(curve.from to -1.0, curve.to to 1.0).flatMap { (end, way) ->
         val speed = curve.derivative(end).length
         if (speed <= 0.0) return@flatMap emptyList()
         val past = end + way * abs(distance) * CARRIED_RUN_ON / speed
         val longer = curve.extendedTo(past)
-        (1..count).map { longer.point(end + (past - end) * it / count) }
+        val offAtEnd = onto?.signedDistance(curve.point(end))
+        (1..count).map { longer.point(end + (past - end) * it / count) }.map { p ->
+            if (onto == null || offAtEnd == null) p else p - onto.gradient(p).normalized() * (onto.signedDistance(p) - offAtEnd)
+        }
     }
 }

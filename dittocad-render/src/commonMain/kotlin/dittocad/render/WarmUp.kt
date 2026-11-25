@@ -53,3 +53,10 @@ fun warmUpFrames(last: Smoothing = Smoothing.FAST): List<ModelFrame> {
     }
     return frames + frames.last().emptied()
 }
+
+/**
+ * The warm-up frames ([warmUpFrames]) of [smoothing] alone, the one the view draws in: all a model's first picture and
+ * first turns need, without the pipelines of the smoothings nobody chose, which compiled (multisampling's seven) on
+ * the way to the first file's first picture. A smoothing chosen later compiles its own, once.
+ */
+fun warmUpFramesFor(smoothing: Smoothing): List<ModelFrame> = warmUpFrames(smoothing).filter { it.smoothing == smoothing }

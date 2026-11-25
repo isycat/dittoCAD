@@ -264,7 +264,8 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
         // Each shell's faces in the body's own order, so a reader builds the same body, face for face.
         val order = solid.body.faces.withIndex().associate { (index, face) -> face to index }
         val shells = solid.body.shells.map { shell -> shell.sortedBy(order::getValue) }
-        val (outer, voids) = shells.partition { MassProperties.of(Body(it)).volume > 0.0 }
+        // A solid of one shell is that shell; of more, each that bounds material is an outer one, told by its volume.
+        val (outer, voids) = if (shells.size == 1) shells to emptyList() else shells.partition { MassProperties.of(Body(it)).volume > 0.0 }
         return outer.map { shell ->
             val inside = voids.filter { void ->
                 // A void that is one whole face, as a ball's hollow, has no edge: any point of its surface is on it.

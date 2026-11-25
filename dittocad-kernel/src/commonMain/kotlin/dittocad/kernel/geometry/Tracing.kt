@@ -53,7 +53,8 @@ internal fun tracedBranches(
     val branches = Branches(meeting, region, closed)
     cover.passed = branches::passes
     val seeded = crossed.all { cell ->
-        branches.runsThrough(cell.box.center, cell.box.size.length / 2) ||
+        val (centre, radius) = cell.box.center to cell.box.size.length / 2
+        branches.runsThrough(centre, radius) || first.runsThrough(centre, radius) ||
             cover.seeds(cell).onEach { (it as? Found.Seed)?.takeUnless(first::holds)?.let(branches::take) }.all { it is Found.Seed }
     }
     if (seeded) return first.with(branches.followed, levels.curves, closed)
@@ -80,6 +81,14 @@ private class Touched(meeting: Meeting, found: List<Found>, region: Aabb) {
     fun holds(seed: Found.Seed): Boolean = along.any { it.passesWithin(seed.point, seed.radius) || it.nearTouch(seed.point) }
 
     /**
+     * Whether the one arc a crossing cell's ball of [radius] about [centre] holds is on a curve the surfaces touch along:
+     * one runs through the ball, in and out again ([TouchingBranch.runsThrough]), or all the ball lies nearer its
+     * touching point than its cap reaches, where every point of their curve is on a cap ([TouchingBranch.nearTouch]).
+     * Such a cell is asked for no seed, which [holds] would only drop.
+     */
+    fun runsThrough(centre: Vec3, radius: Double): Boolean = along.any { it.runsThrough(centre, radius) || it.nearTouch(centre, radius) }
+
+    /**
      * All the surfaces share: these with the [plain] branches and the [level] curves they touch along, and the points of
      * [closed] none comes to.
      */
@@ -101,6 +110,12 @@ private fun closedOn(meeting: Meeting, region: Aabb): List<Vec3> = meeting.drawn
 /** Those of [closed] that none of [curves] ends at: a point a surface closes to that no curve comes to is all the surfaces share there. */
 private fun alone(closed: List<Vec3>, curves: List<IntersectionCurve>): List<Vec3> =
     closed.filter { at -> curves.none { at == it.trace.points.first() || at == it.trace.points.last() } }
+
+/**
+ * A function within a cell, its [value] at the centre, its unit [normal] there and how far it may [stray], at most,
+ * from changing at the rate of one along that normal anywhere in the cell.
+ */
+internal class NearlyLinear(val value: Double, val normal: Vec3, val stray: Double)
 
 /** The share of the region a cell is of, at least: one smaller that still shows no crossing is left as it is. */
 private const val SMALLEST_CELL = 1e-7
@@ -243,6 +258,14 @@ object TracingWork {
 
     /** How many surface pairs' intersections were worked out, not found among those the thread worked out lately. */
     var meetings: Long = 0L
+        internal set
+
+    /** How many cells the curve was taken to cross were asked for a seed on its arc there ([Cover.seeds]). */
+    var seeds: Long = 0L
+        internal set
+
+    /** How many spans of a tube's spine were asked whether they keep clear of another tube's spine ([TubeSpacing]). */
+    var spacingSpans: Long = 0L
         internal set
 
     /** How many points of traced curves were found by projecting onto both surfaces ([IntersectionCurve.point]), not kept from before. */
@@ -699,6 +722,7 @@ private class Cover(
      * less than the cell is wide, the curve may come back onto the surface within the cell, and its halves are asked.
      */
     fun seeds(crossing: Found.Crossing): List<Found> {
+        TracingWork.seeds += 1
         crossing.seeded?.invoke()?.let { return it }
         val centre = crossing.box.center
         val radius = crossing.box.size.length / 2
@@ -719,7 +743,9 @@ private class Cover(
         count(box.center)
         val centre = box.center
         val radius = box.size.length / 2
-        val (toA, toB) = a.signedDistance(centre) to b.signedDistance(centre)
+        val toA = a.signedDistance(centre)
+        // The second surface is not asked where the first lies clear of the cell already.
+        val toB = if (abs(toA) > radius) Double.POSITIVE_INFINITY else b.signedDistance(centre)
         if (abs(toA) > radius || abs(toB) > radius) return emptyList()
         // Nor does it hold one a surface with a border reaches: the cell's every point is further past it than curves are sought.
         if (meeting.beyond(centre) > radius + soughtPast) return emptyList()
@@ -735,6 +761,7 @@ private class Cover(
         val level = flat && level(toA to toB, normalA to normalB, ka + kb, radius)
         return when {
             squares?.clear == true || spacing?.holdsNone(centre, radius) == true -> emptyList()
+            meetsNowhere(radius, toA to toB, normalA to normalB, ka to kb, squares) -> emptyList()
             crossing -> listOf(Found.Crossing(box))
             flat && apart(toA to toB, normalA to normalB, ka + kb, radius) -> emptyList()
             radius <= closing && (a.closesWithin(centre, radius) || b.closesWithin(centre, radius)) -> throughClosing(centre)
@@ -788,6 +815,43 @@ private class Cover(
         val slope = (normalA - normalB * sense).length
         val turn = bend / (1.0 - 2 * bend * radius)
         return abs(toA - toB * sense) > slope * radius + turn * radius * radius * HALF
+    }
+
+    /**
+     * Whether a cell of [radius] holds no point of both surfaces, told by where two of their distances,
+     * each nearly linear in it, vanish together ([meetBeyond]): the surfaces' own, their [distances] with unit
+     * [normals] and [bends], where both are flat in it, and either flat one's with the level two tubes meet on
+     * ([squares]).
+     */
+    private fun meetsNowhere(
+        radius: Double,
+        distances: Pair<Double, Double>,
+        normals: Pair<Vec3, Vec3>,
+        bends: Pair<Double, Double>,
+        squares: TubePair.Reading?,
+    ): Boolean {
+        val stray = { bend: Double -> (bend * radius).takeIf { it <= FLAT }?.let { bend / (1.0 - 2 * it) * radius * radius * HALF } }
+        val first = stray(bends.first)?.let { NearlyLinear(distances.first, normals.first, it) }
+        val second = stray(bends.second)?.let { NearlyLinear(distances.second, normals.second, it) }
+        val level = squares?.linear(radius)
+        val pairs = listOf(first to second, first to level, second to level)
+        return pairs.any { (one, other) -> one != null && other != null && meetBeyond(one, other, radius) }
+    }
+
+    /**
+     * Whether two functions nearly linear in a cell of [radius] ([NearlyLinear]) vanish together nowhere in it. Where each
+     * changes as its normal at the centre says, the two vanish together on a line, at its nearest to the centre as far
+     * off as √((a² + b² − 2ab·c) / (1 − c²)), a and b their values and c the normals' cosine; their strays move it by no
+     * more than their sum over the sine between the normals. A cell that line keeps further from than its radius holds
+     * no point of both: the curve crosses the cells beside it.
+     */
+    private fun meetBeyond(one: NearlyLinear, other: NearlyLinear, radius: Double): Boolean {
+        val (a, b) = one.value to other.value
+        val cosine = one.normal dot other.normal
+        val sine = sqrt(max(0.0, 1.0 - cosine * cosine))
+        if (sine <= 0.0) return false
+        val nearest = sqrt(max(0.0, a * a + b * b - 2 * cosine * a * b)) / sine
+        return nearest - (one.stray + other.stray) / sine > radius
     }
 
     /**

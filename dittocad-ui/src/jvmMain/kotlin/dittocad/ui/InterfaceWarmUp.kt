@@ -14,41 +14,62 @@ private const val FRAMES_EACH = 4
 private const val FRAME_NANOS = 16_000_000L
 
 /**
- * Composes the window's content for the sample model, never shown, with a face picked, the feature that made it, and
- * nothing: the first face a user clicks then builds no inspector, sizes or action bar cold. The stall watch on the
+ * Composes the window's content for the sample model, never shown, with a face of each of its features picked in turn,
+ * the feature that made the first, and nothing: the first face a user clicks then builds no inspector, sizes or action bar cold. The stall watch on the
  * owner's PC found a first click spending 204 ms on the window's thread, a third of it loading the inspector's classes
  * and the rest composing and laying out its text for the first time (2026-11-18).
  *
  * It runs on the window's thread, a frame of it at a time with [between] waiting between them, so the window's own
  * frames go on: Compose hands a scene's layout callbacks to the window's thread whatever thread draws the scene, and a
  * scene drawn on a thread of its own had its layout changed by both at once and failed ("LayoutNode not found in
- * RectList"). It stops where [stop] says the user has begun, and it never fails what the user does: a failure of its
- * own goes to the error log and ends it.
+ * RectList"). Its model is evaluated by [evaluations], on the engine's thread in the app ([Evaluations.warming]), never
+ * on the window's: evaluated there, the sample model held the window's thread for most of a second as the app opened,
+ * and the first file opened waited for it to hand its model over. It stops where [stop] says the user has begun, and it
+ * never fails what the user does: a failure of its own goes to the error log and ends it.
  */
-suspend fun warmInterface(stop: () -> Boolean = { false }, between: suspend () -> Unit) {
-    runCatching {
-        WarmUp().use { warm ->
-            while (!stop() && warm.next()) between()
+class InterfaceWarmUp(evaluations: Evaluations = EvaluateNow) {
+    /** The sample model, being evaluated by the warm-up's evaluations from the moment the warm-up is made. */
+    internal val session = Session(SampleModel.document(), SampleModel.TITLE, evaluations = evaluations)
+
+    /** Waits for the model a frame at a time, then composes the warm-up's frames, [between] between each two. */
+    suspend fun run(stop: () -> Boolean = { false }, between: suspend () -> Unit) {
+        runCatching {
+            while (session.evaluating && !stop()) between()
+            if (stop()) return@runCatching
+            WarmUp(session).use { warm ->
+                while (!stop() && warm.next()) between()
+            }
+        }.onFailure { failed ->
+            if (failed is kotlinx.coroutines.CancellationException) throw failed
+            System.err.println("The interface warm-up stopped: ${failed.stackTraceToString()}")
         }
-    }.onFailure { failed ->
-        if (failed is kotlinx.coroutines.CancellationException) throw failed
-        System.err.println("The interface warm-up stopped: ${failed.stackTraceToString()}")
     }
 }
 
-/** [warmInterface]'s work, all at once, on the calling thread. */
+/** The warm-up ([InterfaceWarmUp]) of the sample model evaluated on the calling thread. */
+suspend fun warmInterface(stop: () -> Boolean = { false }, between: suspend () -> Unit) = InterfaceWarmUp().run(stop, between)
+
+/**
+ * [warmInterface]'s work, all at once, as the app does it: on the window's thread, the changes made sent between frames
+ * (drawn on another thread, a scene's layout races the window's thread, which Compose posts its callbacks to).
+ */
 internal fun warmInterfaceNow() {
-    WarmUp().use { warm -> while (warm.next()) Unit }
+    java.awt.EventQueue.invokeAndWait {
+        kotlinx.coroutines.runBlocking { warmInterface { androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications() } }
+    }
 }
 
 /** The warm-up's scene and the picks it frames in turn, a frame each [next]. */
-private class WarmUp : AutoCloseable {
-    private val session = Session(SampleModel.document(), SampleModel.TITLE)
+private class WarmUp(private val session: Session) : AutoCloseable {
     private val scene = ImageComposeScene(WARM_WIDTH, WARM_HEIGHT, Density(1f), coroutineContext = Dispatchers.Unconfined) {
         App(Workspace(session))
     }
-    private val face = session.scene.faces.first()
-    private val picks = listOf(Selection.Faces(listOf(face)), Selection.Feature(makerOf(face.face.name)), Selection.Empty)
+
+    // A face of each feature: a face its maker sizes, and one no size of its maker moves, which a pick shows the handle
+    // of a face move for (the code block's), so a first pick of either kind composes nothing cold.
+    private val faces = session.scene.faces.distinctBy { makerOf(it.face.name) }
+    private val picks = faces.map { Selection.Faces(listOf(it)) } +
+        listOf(Selection.Feature(makerOf(faces.first().face.name)), Selection.Empty)
     private var frame = 0
     private var time = 0L
 

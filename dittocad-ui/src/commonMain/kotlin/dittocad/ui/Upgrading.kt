@@ -4,10 +4,20 @@ import dittocad.model.document.Document
 import dittocad.model.evaluation.Upgrades
 
 /**
+ * The document read from a file of an older version made as files write it now, as part of opening it: what its volumes
+ * tell at once ([upgradedOnOpen]), and its file's fillets and chamfers made Fillets and Chamfers beside the engine ([blendsAsFeatures]).
+ */
+internal fun Session.upgradeOnOpen() {
+    val from = document.upgradeFrom ?: return
+    upgradedOnOpen()?.let { asOpened = it }
+    if (Upgrades.findsBlends(from)) blendsAsFeatures()
+}
+
+/**
  * The document read from a file of an older version, once evaluated, holding what it holds as files write it now, made
  * as the file made it ([Upgrades]); null where it was read as written now, or this is done.
  */
-internal fun Session.upgradedOnOpen(): Document? = document.upgradeFrom?.let { from ->
+private fun Session.upgradedOnOpen(): Document? = document.upgradeFrom?.let { from ->
     val upgraded = document.parts.map { part ->
         if (part.link != null) {
             part to emptyList()

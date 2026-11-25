@@ -187,4 +187,25 @@ class SketchTest {
     private fun assertNear(expected: Double, actual: Double, what: String) {
         assertTrue(abs(expected - actual) <= 1e-6 * expected, "$what: expected $expected, got $actual")
     }
+
+    @Test
+    fun roundsTouchingInsideOneAnotherExactlyStayWhereTheyAreDrawn() {
+        // A circle of 2 mm touching an arc of 10 mm from inside it: their centres exactly the difference of the radii apart.
+        val (withCentre, centre) = SketchDefinition().addingPoint(0.0, 0.0)
+        val (withEnds, ends) = listOf(10.0 to 0.0, 0.0 to 10.0).fold(withCentre to emptyList<SketchPointId>()) { (sketch, ids), (x, y) ->
+            sketch.addingPoint(x, y).let { (next, id) -> next to ids + id }
+        }
+        val (withArc, arc) = withEnds.addingCurve { SketchCurve.Arc(it, centre, ends[0], ends[1], 10.0) }
+        val inner = 8.0 * kotlin.math.sqrt(0.5)
+        val (withSmall, small) = withArc.addingPoint(inner, inner)
+        val (withCircle, circle) = withSmall.addingCurve { SketchCurve.Circle(it, small, 2.0) }
+        val sketch = listOf(
+            SketchConstraint.Coincident(SketchPointId.ORIGIN, centre),
+            SketchConstraint.Radius(arc, "10 mm"),
+            SketchConstraint.Radius(circle, "2 mm"),
+            SketchConstraint.RoundsTouching(arc, circle),
+        ).fold(withCircle, SketchDefinition::constrained)
+        val solved = dittocad.model.evaluation.solveSketch(sketch, emptyMap()).geometry.points.getValue(small)
+        assertTrue(abs(solved.x - inner) <= 1e-9 && abs(solved.y - inner) <= 1e-9, "still inside, touching: $solved")
+    }
 }

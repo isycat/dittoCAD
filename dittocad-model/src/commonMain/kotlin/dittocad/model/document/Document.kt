@@ -1237,7 +1237,7 @@ data class Document(
         // part's edges, said by its kind; one before it was a sketch's curves. Version 133 a volume and a part lockable,
         // as an element is; unlocked where it does not say. Version 134 no blend with a switch for the edges its own run on
         // into smoothly: each such edge named.
-        const val VERSION = 134
+        const val VERSION = 136
 
         /** The overlap warning threshold a document has until it is set: every overlap is warned of. */
         const val NO_THRESHOLD = "0 mm"

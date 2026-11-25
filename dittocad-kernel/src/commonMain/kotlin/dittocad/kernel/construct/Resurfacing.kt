@@ -1952,7 +1952,7 @@ private class Pieces(
  * as loose, each within the resolution besides. An edge a hair within it off a face, carried with faces each fitted
  * within the resolution, may end a hair past it.
  */
-private fun looseCarried(body: Body, edges: Map<Edge, Edge>): Map<Edge, Double> {
+internal fun looseCarried(body: Body, edges: Map<Edge, Edge>): Map<Edge, Double> {
     val strays = body.faces.flatMap { it.strays.entries }.groupBy({ it.key }, { it.value })
     return body.edges.mapNotNull { edge ->
         val by = maxOf(edge.endGap, strays[edge]?.maxOrNull() ?: 0.0)

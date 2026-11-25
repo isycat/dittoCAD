@@ -2,10 +2,12 @@ package dittocad.kernel.construct
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -116,7 +118,7 @@ internal class SectionLoops(private val linear: Double, private val angular: Dou
         size == other.size && all { end -> other.any { it.distanceTo(end) <= linear } }
 
     /** Where the traces [meeting] at a corner cross, the crossing nearest [measured], where the edges put it. */
-    private fun place(meeting: List<Traced>, measured: Vec2): Vec2 {
+    fun place(meeting: List<Traced>, measured: Vec2): Vec2 {
         val (a, b) = meeting
         if (a.sameAs(b)) return a.nearest(measured)
         val found = touching(a, b) ?: crossings(a, b).minByOrNull { it.distanceTo(measured) }
@@ -145,7 +147,7 @@ internal class SectionLoops(private val linear: Double, private val angular: Dou
     }
 
     /** The piece [piece]'s trace makes from [from] to [to]: a line, or the way round its circle that passes its inner point. */
-    private fun segmentTo(piece: SectionPiece, from: Vec2, to: Vec2): Segment = when (val trace = piece.trace) {
+    fun segmentTo(piece: SectionPiece, from: Vec2, to: Vec2): Segment = when (val trace = piece.trace) {
         is Traced.Line -> Segment.LineTo(to)
         is Traced.Round -> {
             val angle = { p: Vec2 -> atan2(p.y - trace.centre.y, p.x - trace.centre.x) }
@@ -196,3 +198,22 @@ internal fun squareTo(axis: Vec3, preferring: List<Vec3> = listOf(Vec3.Z, Vec3.Y
     val principal = preferring.minBy { abs(it dot axis) }
     return (principal - axis * (principal dot axis)).normalized()
 }
+
+/**
+ * The direction square to [axis] the longest straight edge of [faces] square to it runs in, within [angular], so the
+ * section's sides lie along the sketch's axes as the solid was drawn; else [squareTo]. Turned to lie with [squareTo]'s
+ * direction, or with the one square to both where it lies across it.
+ */
+internal fun alignedSquareTo(axis: Vec3, faces: List<Face>, angular: Double, preferring: List<Vec3>): Vec3 {
+    val plain = squareTo(axis, preferring)
+    val longest = faces.asSequence().flatMap { it.edges }.filter { it.curve is Line }
+        .map { it.endVertex.position - it.startVertex.position }
+        .filter { it.length > 0.0 && abs(it dot axis) <= angular * it.length }
+        .maxByOrNull { it.length } ?: return plain
+    val way = (longest - axis * (longest dot axis)).normalized()
+    val against = if (abs(way dot plain) >= HALF_SQRT2) way dot plain else way dot (axis cross plain)
+    return if (against < 0.0) way * -1.0 else way
+}
+
+/** Past this share of the length, two unit directions lie more with each other than across. */
+private const val HALF_SQRT2 = 0.7071

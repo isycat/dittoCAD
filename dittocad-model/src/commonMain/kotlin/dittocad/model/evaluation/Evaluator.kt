@@ -19,6 +19,7 @@ import dittocad.code.parseMaths
 import dittocad.code.readNames
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
+import dittocad.exchange.step.ImportedSolid
 import dittocad.exchange.step.StepException
 import dittocad.exchange.step.motionOf
 import dittocad.kernel.Tasks
@@ -45,6 +46,7 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.remembered
+import dittocad.kernel.sharingTraces
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.EdgeChains
@@ -123,12 +125,15 @@ import dittocad.code.units.Unit as MeasureUnit
  * reports each code feature as a problem. The files a part imports are read through [tasks]: side by side where the
  * platform has threads. So are the chains of a part's steps that read nothing of each other made, the first time the
  * part is evaluated ([Ahead]): what each makes apart is kept as any result is, and the evaluation, in the part's order
- * as ever, takes it where what it saw of the volumes holds among them all.
+ * as ever, takes it where what it saw of the volumes holds among them all. The steps it makes on its own thread share
+ * the traces of their Booleans' surfaces among [traces]' pieces ([sharingTraces]), each made as one trace after another
+ * makes it.
  */
 class Evaluator(
     private val tolerance: Tolerance = Tolerance.DEFAULT,
     private val scripts: Frontend? = null,
     private val tasks: Tasks = Tasks.ONE_BY_ONE,
+    private val traces: Tasks = Tasks.ONE_BY_ONE,
 ) {
     private val parts = HashMap<PartId, PartEvaluator>()
     private var computedByGoneParts = 0
@@ -211,8 +216,11 @@ class Evaluator(
         solving: Solving = Solving.NONE,
         superseded: () -> Boolean,
     ): Evaluation? = evaluatorOf(part.id).let {
-        it.evaluate(part, shared, links, passing, superseded, solving = solving.reading(part, it::referencedNames))
+        traces.sharingTraces { it.evaluate(part, shared, links, passing, superseded, solving = solving.reading(part, it::referencedNames)) }
     }
+
+    /** The solids the STEP file [step] that [part] holds reads as, read once for every evaluation of it. */
+    internal fun solidsOf(part: Part, step: String): List<ImportedSolid> = evaluatorOf(part.id).stepFiles.solidsOf(step)
 
     private fun evaluatorOf(part: PartId): PartEvaluator = parts.getOrPut(part) { PartEvaluator(tolerance, scripts, tasks) }
 

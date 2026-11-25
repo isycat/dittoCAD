@@ -43,6 +43,20 @@ interface Evaluations {
      * ([Started]): how many pairs a search for clashes asks at once. One where nothing runs beside the caller.
      */
     val behindWidth: Int get() = 1
+
+    /**
+     * Evaluations of what is evaluated only to warm the app up as it opens (the interface warm-up's model): run where
+     * [run] runs its work, so they warm what a file opened next uses, but never superseding a run nor superseded by one,
+     * and never holding up the window's thread.
+     */
+    val warming: Evaluations get() = this
+
+    /**
+     * Evaluations of one document: a run there supersedes only that document's earlier runs, never another's, so
+     * documents opened together (several files named at launch) each come, and an edit in one never leaves another
+     * loading. Everything else is as here.
+     */
+    fun ofOneDocument(): Evaluations = this
 }
 
 /**

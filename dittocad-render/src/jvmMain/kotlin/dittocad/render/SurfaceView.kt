@@ -8,6 +8,7 @@ import de.fabmax.kool.platform.swing.SwingWindowSubsystem
 import de.fabmax.kool.util.Uint8Buffer
 import dittocad.viewport.ModelFrame
 import dittocad.viewport.Scene
+import dittocad.viewport.Smoothing
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import java.awt.Component
@@ -103,12 +104,23 @@ class SurfaceView(private val surface: Component) {
     @Volatile var warmed = false
         private set
 
+    /** The smoothing the warm-up draws in: the one the view draws in. */
+    @Volatile private var warmSmoothing = Smoothing.FAST
+
+    /** When the GPU's context was made and when the warm-up was drawn, on [System.nanoTime]'s clock; 0 until then. */
+    @Volatile var contextMadeAt = 0L
+        private set
+
+    @Volatile var warmedAt = 0L
+        private set
+
     /**
-     * Draws the warm-up frames ([warmUpFrames]) on the surface in a corner, then nothing: to be called while nothing of
-     * the surface is seen, as the window's start page covers it, so a model's first picture compiles and links
-     * nothing. Done on the frames' own thread as soon as the surface shows, before any frame shown after it.
+     * Draws the warm-up frames of [smoothing] ([warmUpFramesFor]) on the surface in a corner, then nothing: to be called
+     * while nothing of the surface is seen, as the window's start page covers it, so a model's first picture compiles
+     * and links nothing. Done on the frames' own thread as soon as the surface shows, before any frame shown after it.
      */
-    fun warmUp() {
+    fun warmUp(smoothing: Smoothing = Smoothing.FAST) {
+        warmSmoothing = smoothing
         warmPending = true
         thread.execute(::warmIfPending)
     }
@@ -124,7 +136,7 @@ class SurfaceView(private val surface: Component) {
         watch.over {
             runBlocking {
                 val model = view ?: start()
-                warmUpFrames().forEach { frame ->
+                warmUpFramesFor(warmSmoothing).forEach { frame ->
                     model.show(frame)
                     model.place(ModelPlace(0, 0, frame.framing.width, frame.framing.height))
                     // A picture takes a new size or smoothing with the frame after: both are drawn.
@@ -134,6 +146,7 @@ class SurfaceView(private val surface: Component) {
             }
         }
         warmed = true
+        warmedAt = System.nanoTime()
     }
 
     /** Where on the surface the model was drawn last, in its pixels. */
@@ -312,6 +325,7 @@ class SurfaceView(private val surface: Component) {
             // between frames and came back on each hover (2026-11-17), where Fifo had shown it for weeks.
             gpu.mailboxWanted = System.getProperty(PRESENT_MODE).equals("mailbox", ignoreCase = true)
         }
+        contextMadeAt = System.nanoTime()
         return ModelView().also {
             context.scenes += it.kool
             view = it

@@ -749,7 +749,10 @@ private class Setup(
     private fun roundGap(a: SketchCurveId, b: SketchCurveId, gap: Double, index: Int): SketchRelation {
         val (first, second) = round(a, index) to round(b, index)
         val (outer, inner) = if (drawnRadius(a) >= drawnRadius(b)) first to second else second to first
-        val inside = drawn[first.first].distanceTo(drawn[second.first]) < abs(drawnRadius(a) - drawnRadius(b))
+        // One inside the other where their centres lie nearer where [gap] inside would put them than where outside would:
+        // touching inside, they lie exactly the difference of their radii apart, which a test against it reads either way.
+        val apart = drawn[first.first].distanceTo(drawn[second.first])
+        val inside = abs(apart - (abs(drawnRadius(a) - drawnRadius(b)) - gap)) < abs(apart - (drawnRadius(a) + drawnRadius(b) + gap))
         return if (inside) {
             // Held round one centre, they are read as one point, so only their radii differ.
             val centre = if (heldConcentric(a, b)) outer.first else inner.first

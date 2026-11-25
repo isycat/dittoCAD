@@ -48,6 +48,12 @@ object Upgrades {
     fun linkingConstraints(part: Part, evaluation: Evaluation, from: Int): Pair<Part, List<SnapLink>> =
         if (from < CONSTRAINTS_LINKED) ConstraintsLinked(part, evaluation, from).linked() else part to emptyList()
 
+    /**
+     * Whether a part written by format version [from] has its file's blends to make Fillets and Chamfers
+     * ([withBlendsAsFeatures]): before 135 its fillets, before 136 its chamfers too.
+     */
+    fun findsBlends(from: Int): Boolean = from < BLENDS_AS_FEATURES
+
     // Before 128 a feature acting on a composite's joined solid could be made inside the composite; before 126 a face
     // constrained to another was an element; before 121 a turn's line in numbers was read in the
     // part's coordinates; before 119 a loop picked was kept as edges.
@@ -56,6 +62,7 @@ object Upgrades {
     private const val LINES_IN_ELEMENTS = 121
     private const val CHAINS = 119
     private const val TANGENTS_NAMED = 134
+    private const val BLENDS_AS_FEATURES = 136
 }
 
 /**

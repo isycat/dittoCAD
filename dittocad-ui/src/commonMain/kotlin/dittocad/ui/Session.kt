@@ -94,9 +94,12 @@ class Session(
     /** The same language, as the engine runs it, on the engine's thread only. */
     internal val engineScripts = KotlinScripts()
 
+    /** This document's evaluations: a later one supersedes only this document's earlier ones, never another's. */
+    private val ownRuns = evaluations.ofOneDocument()
+
     /** Whether the selected feature converts, last asked: kept while what it reads stands. */
     internal val conversions = ConversionAnswers()
-    private val evaluator = Evaluator(scripts = engineScripts, tasks = SideBySide)
+    private val evaluator = Evaluator(scripts = engineScripts, tasks = SideBySide, traces = featureTraces)
 
     // The sketch of a drag in an open sketch, solved on the UI thread step by step, apart from the engine's evaluator.
     private val sketching = Evaluator(scripts = engineScripts, tasks = SideBySide)
@@ -472,7 +475,7 @@ class Session(
         loading = Loading(meshed = 0, of = null)
         val shown = Units.shown
         val seen = seenNow()
-        evaluations.run({ evaluate(opened, previous = null, emptySet(), shown, dragging = false).placedFrom(seen) }) { ended ->
+        ownRuns.run({ evaluate(opened, previous = null, emptySet(), shown, dragging = false).placedFrom(seen) }) { ended ->
             ended.fold({ placedForNow(it) { placed -> openedCame(asked, placed, opening) } }) { if (asked == revision) stopped(it) }
         }
     }
@@ -502,7 +505,7 @@ class Session(
         view.findGroups()
         view.framedOnce()
         // A file from an older version is made as it was, as part of opening it: nothing to undo, nothing to save.
-        upgradedOnOpen()?.let { upgraded -> show(upgraded.also { saved = it }) }
+        upgradeOnOpen()
     }
 
     /**
@@ -700,6 +703,11 @@ class Session(
         return true
     }
 
+    /** The document as it opened, set as part of opening it, as a file of an older version is made: nothing to undo or save. */
+    internal var asOpened: Document
+        get() = saved
+        set(value) = show(value.also { saved = it })
+
     /** Marks the document as it is now as saved, in the file [title] at [place]. */
     fun markSaved(title: String, place: String?) {
         saved = document
@@ -787,7 +795,7 @@ class Session(
         // While a drag goes on, the window waits for no evaluation: each frame's step is evaluated apart, its result
         // shown when it comes.
         val running: (() -> Evaluated, (Result<Evaluated>) -> Unit) -> Unit =
-            if (gestureStart == null) evaluations::run else evaluations::runApart
+            if (gestureStart == null) ownRuns::run else ownRuns::runApart
         // What the engine needs of the window's state is read here, never by the engine.
         val drawn = drawingsShown
         // How sizes are written: on drawings, and the numbers the engine solves links to, as a drag here writes them.

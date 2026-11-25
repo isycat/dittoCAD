@@ -218,7 +218,11 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
 - **convert**: giving an element its other form: **Convert to code** writes the script that declares the same volume,
   **Convert to visual** makes the element a script declares, **Convert to extrusion** and **Convert to revolve** make a
   solid read from a file again as a sketch and an extrusion of it (a prism) or a revolve of its half section (a turned
-  solid). What reads it keeps reading it. Never "bake", "flatten",
+  solid, as far round as it turns); **Convert to extrusions** and **Convert to revolve and extrusions** where it takes
+  several, extrusions stacked on the first or cutting holes, pockets, slots and flats into it, and **Convert to
+  extrusions and revolves**, **Convert to revolves** and **Convert to revolves and extrusions** where revolves cut too
+  (a drilled hole with its point, a ball-ended hole, a dimple). In a read solid's inspector, **Convert** says which on
+  pointing at it, or, disabled, "Cannot be converted: …" and why. What reads it keeps reading it. Never "bake", "flatten",
   "export to code".
 
 ## The window

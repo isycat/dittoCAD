@@ -47,6 +47,33 @@ class InterfaceWarmUpTest {
         }
     }
 
+    /**
+     * The warm-up's model is evaluated where its evaluations run it, the engine's thread in the app, never on the
+     * window's: there it held the window's thread for most of a second as the app opened, and the first file opened
+     * waited for it to be handed over. The warm-up waits for it a frame at a time, and composes once it has come.
+     */
+    @Test
+    fun theWarmUpEvaluatesNothingOnTheWindowsThread() {
+        val queued = ArrayDeque<() -> Unit>()
+        val later = object : Evaluations {
+            override fun <T : Any> run(work: () -> T, done: (Result<T>) -> Unit) {
+                queued += { done(ended(work)) }
+            }
+        }
+        java.awt.EventQueue.invokeAndWait {
+            val warm = InterfaceWarmUp(later)
+            assertTrue(warm.session.evaluating && queued.size == 1, "its model was evaluated where the warm-up was made")
+            var waited = 0
+            kotlinx.coroutines.runBlocking { warm.run(stop = { waited == WAITED }) { waited++ } }
+            assertTrue(warm.session.evaluating, "its model was evaluated while it waited")
+            assertTrue(queued.size == 1, "its model is evaluated once, where its evaluations run it")
+            queued.removeFirst()()
+            var frames = 0
+            kotlinx.coroutines.runBlocking { warm.run { frames++ } }
+            assertTrue(frames > 0, "once its model came, it drew frames")
+        }
+    }
+
     @Test
     fun aFirstFacePickedAfterTheWarmUpLoadsNextToNoClasses() {
         warmInterfaceNow()
@@ -79,5 +106,6 @@ class InterfaceWarmUpTest {
         // Without the warm-up it loaded 427 (2026-11-18), with it 12.
         const val MOST = 40L
         const val POSTED_MILLIS = 300L
+        const val WAITED = 3
     }
 }

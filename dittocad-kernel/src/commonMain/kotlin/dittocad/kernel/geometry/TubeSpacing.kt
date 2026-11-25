@@ -86,6 +86,7 @@ internal class TubeSpacing(first: TubePair.Tube, second: TubePair.Tube, region: 
      * [other]'s spine by more than both radii, or shown not to be: f, the distance from the other spine less the radii,
      * bends along the spine's arc by no more than M, the other spine's distance function's Hessian and this spine's
      * curvature together, so over a span of arc s it lies above the least of its ends' values by no less than M s²/8.
+     * Nor does f change faster than the point along the spine moves, whatever the other spine's shape.
      */
     private class Spans(
         private val tube: TubePair.Tube,
@@ -142,6 +143,7 @@ internal class TubeSpacing(first: TubePair.Tube, second: TubePair.Tube, region: 
 
         /** What the span from [from] to [to] shows. */
         private fun shown(from: Double, to: Double): Told {
+            TracingWork.spacingSpans += 1
             val (f0, f1) = excess(from) to excess(to)
             if (f0 <= 0.0 && f1 <= 0.0) return Told.NOT
             val arc = fastest * (to - from)
@@ -149,6 +151,10 @@ internal class TubeSpacing(first: TubePair.Tube, second: TubePair.Tube, region: 
             val bend = bend((p + q) * HALF, arc * HALF)
             val low = min(f0, f1)
             return when {
+                // A point's distance from a curve changes no faster than the point moves: f falls from either end by no
+                // more than the arc run from it, so it stays above (f₀ + f₁ − s) / 2 all over the span, near the other
+                // spine's ends and past its centres of curvature too, where its bend is not bounded.
+                low > 0.0 && f0 + f1 > arc -> Told.CLEAR
                 bend != null && low > bend * arc * arc * EIGHTH -> Told.CLEAR
                 arc <= smallest || halvings >= SPANS_MOST -> Told.NOT
                 // No span as short as the smallest would prove so little a distance clear.

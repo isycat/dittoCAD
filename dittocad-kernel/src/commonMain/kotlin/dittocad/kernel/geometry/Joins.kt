@@ -1,6 +1,7 @@
 package dittocad.kernel.geometry
 
 import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
 import kotlin.math.abs
 import kotlin.math.sign
 
@@ -35,16 +36,26 @@ private const val AT_KNOT = 1e-12
  * Where [curve], over [from] to [to], crosses a line of this surface's parameters at a knot where the surface is no
  * more than once smooth (a knot written at least one less often than the degree, as a file joins a round's pieces where
  * its curvature changes): the surface's normal turns there at a rate that jumps, and the curve offset along it kinks.
- * Read at [samples] points and each crossing found by halving, to a rounding of the curve's parameters.
+ * Read at [samples] points and each crossing found by halving, to a rounding of the curve's parameters. With [kinked],
+ * only the lines where the surface itself kinks, at a knot of the full degree. A curve that lay on the surface before
+ * it was carried is read in the parameters it had then ([paramsOf]), which the carried surface keeps.
  */
-internal fun BSplineSurface.breaksCrossed(curve: Curve, from: Double, to: Double, samples: Int): List<Double> {
+internal fun BSplineSurface.breaksCrossed(
+    curve: Curve,
+    from: Double,
+    to: Double,
+    samples: Int,
+    kinked: Boolean = false,
+    paramsOf: (Vec3) -> Vec2 = ::parameters,
+): List<Double> {
     val breaks = { degree: Int, knots: List<Double> ->
-        knots.distinct().filter { k -> k > knots.first() && k < knots.last() && knots.count { it == k } >= degree - 1 }
+        val least = if (kinked) degree else degree - 1
+        knots.distinct().filter { k -> k > knots.first() && k < knots.last() && knots.count { it == k } >= least }
     }
     val lines = listOf(Triple(breaks(degreeU, knotsU), Vec2::x, spanU), Triple(breaks(degreeV, knotsV), Vec2::y, spanV))
     if (lines.all { it.first.isEmpty() }) return emptyList()
     val ts = (0..samples).map { from + (to - from) * it / samples }
-    val uvs = ts.map { parameters(curve.point(it)) }
+    val uvs = ts.map { paramsOf(curve.point(it)) }
     return lines.flatMap { (knots, read, span) ->
         val band = (span.endInclusive - span.start) * ON_LINE
         knots.flatMap { k ->
@@ -58,7 +69,7 @@ internal fun BSplineSurface.breaksCrossed(curve: Curve, from: Double, to: Double
             }.map { (i, j) ->
                 generateSequence(ts[i] to ts[j]) { (a, b) ->
                     val middle = (a + b) * HALVED
-                    if ((read(parameters(curve.point(middle))) - k) * sides[i] > 0.0) middle to b else a to middle
+                    if ((read(paramsOf(curve.point(middle))) - k) * sides[i] > 0.0) middle to b else a to middle
                 }.take(CROSSING_HALVINGS).last().let { (a, b) -> (a + b) * HALVED }
             }
         }

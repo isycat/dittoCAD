@@ -11,6 +11,7 @@ import dittocad.render.SurfacePicture
 import dittocad.render.SurfaceView
 import dittocad.ui.ModelSurface
 import dittocad.viewport.ModelFrame
+import dittocad.viewport.Smoothing
 import java.awt.Rectangle
 import java.awt.Window
 import java.awt.event.ComponentAdapter
@@ -53,7 +54,11 @@ fun surfaceDrawing(window: () -> Window?, background: java.awt.Color): ModelSurf
  * Has the GPU draw on the window's surface what makes a model's first picture and first turns quick: every pipeline
  * compiled, every native call linked. Call once the window shows, while nothing of its surface is seen.
  */
-internal fun ModelSurface.warmUp() = (this as? WindowSurface)?.warmUp()
+internal fun ModelSurface.warmUp(smoothing: Smoothing) = (this as? WindowSurface)?.warmUp(smoothing)
+
+/** When the GPU's context was made and the warm-up drawn, on [System.nanoTime]'s clock; 0 until then or off the window. */
+internal val ModelSurface.contextMadeAt: Long get() = (this as? WindowSurface)?.view?.contextMadeAt ?: 0L
+internal val ModelSurface.warmedAt: Long get() = (this as? WindowSurface)?.view?.warmedAt ?: 0L
 
 /** Whether the warm-up has been drawn ([warmUp]); true where the model is not drawn on the window's surface. */
 internal val ModelSurface.warmed: Boolean get() = (this as? WindowSurface)?.warmed ?: true
@@ -94,8 +99,8 @@ private class WindowSurface(private val window: () -> Window?) : ModelSurface {
     /** Where the viewport is in the window, in pixels. */
     private var place: Rectangle? = null
 
-    fun warmUp() {
-        (view ?: window()?.let(::viewOn))?.warmUp()
+    fun warmUp(smoothing: Smoothing) {
+        (view ?: window()?.let(::viewOn))?.warmUp(smoothing)
     }
 
     val warmed: Boolean get() = view?.warmed ?: false

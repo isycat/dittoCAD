@@ -1,6 +1,7 @@
 package dittocad.kernel.boolean
 
 import dittocad.kernel.Tasks
+import dittocad.kernel.ambientTraces
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
@@ -66,7 +67,7 @@ object Booleans {
         target: Body,
         tool: Body,
         tolerance: Tolerance = Tolerance.DEFAULT,
-        split: Tasks = Tasks.ONE_BY_ONE,
+        split: Tasks = ambientTraces() ?: Tasks.ONE_BY_ONE,
         going: () -> Boolean,
     ): Outcome<Body>? = unlessDropped {
         wanting(going) {
@@ -172,8 +173,8 @@ private class BooleanOperation(
     /** Names whose faces stay apart from faces of other names on one surface, as the target's own do ([Simplifier]). */
     val apart: Set<FaceName> = emptySet(),
     val going: () -> Boolean = { true },
-    /** How the traces of surfaces met are shared out ([Arrangement]). */
-    val split: Tasks = Tasks.ONE_BY_ONE,
+    /** How the traces of surfaces met are shared out ([Arrangement]): as the thread says ([sharingTraces]), or one after another. */
+    val split: Tasks = ambientTraces() ?: Tasks.ONE_BY_ONE,
 ) {
     /** What the tool holds of the target, lump by lump, each closed by the tool's faces within the target. Known once [run]. */
     var taken: List<Body> = emptyList()

@@ -12,6 +12,7 @@ import dittocad.viewport.ModelFrame
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
+import dittocad.viewport.Smoothing
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -79,5 +80,27 @@ class FirstPictureWorkTest {
         println("the first picture after warming up: $first")
         assertEquals(0, first.pipelines, "a first picture after the warm-up compiles no pipeline")
         assertEquals(0, first.shaderModules, "a first picture after the warm-up compiles no shader module")
+    }
+
+    /**
+     * The window's surface is warmed in the smoothing the view draws in alone: that leaves a first picture in it
+     * nothing to compile, and compiles nothing of the smoothings nobody chose on the way to the first file's picture.
+     */
+    @Test
+    fun aViewWarmedInItsOwnSmoothingCompilesNothingForItsFirstPicture() {
+        Smoothing.entries.forEach { smoothing ->
+            assertEquals(setOf(smoothing), warmUpFramesFor(smoothing).map { it.smoothing }.toSet(), "the warm-up for $smoothing")
+        }
+        val warm = OffscreenView()
+        warmUpFramesFor(Smoothing.FAST).forEach(warm::drawOnly)
+        val before = warm.gpuWork
+        val view = OffscreenView()
+        val fast = frame(Scene(bodies)).let {
+            ModelFrame(it.scene, it.sheets, it.look, it.framing, it.backdrop, it.hidden, Smoothing.FAST)
+        }
+        view.drawOnly(fast)
+        val first = view.gpuWork - before
+        assertEquals(0, first.pipelines, "a first picture after its own smoothing's warm-up compiles a pipeline")
+        assertEquals(0, first.shaderModules, "a first picture after its own smoothing's warm-up compiles a shader module")
     }
 }

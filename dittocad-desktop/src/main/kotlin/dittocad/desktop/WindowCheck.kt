@@ -22,6 +22,7 @@ import dittocad.ui.EngineThread
 import dittocad.ui.EvaluateNow
 import dittocad.ui.FilePreferences
 import dittocad.ui.FileRequest
+import dittocad.ui.InterfaceWarmUp
 import dittocad.ui.ModelDrawing
 import dittocad.ui.ModelSurface
 import dittocad.ui.Selection
@@ -123,6 +124,8 @@ fun windowCheck(files: List<String>, edits: List<String> = emptyList()): Nothing
     val surface = surfaceDrawing({ awtWindow }, java.awt.Color(DittoColorScheme.background.toArgb()))
     val kept = Files.createTempDirectory("dittocad-window-check")
     val workspace = checkWorkspace(kept, surface) { awtWindow }
+    // As the app opens with no file named: the warm-up's model evaluated on the engine's thread while the window opens.
+    val warm = InterfaceWarmUp(workspace.evaluations.warming)
     var layer: SkiaLayer? = null
     // Anything that fails anywhere while the check runs fails it: in the app it would be said and take back what the
     // user was doing.
@@ -165,7 +168,7 @@ fun windowCheck(files: List<String>, edits: List<String> = emptyList()): Nothing
             }
         }
         CompositionLocalProvider(LocalWindowExceptionHandlerFactory provides handler) {
-            CheckWindow(workspace, surface, failing, failed) { window ->
+            CheckWindow(workspace, surface, warm, failing, failed) { window ->
                 awtWindow = window
                 layer = findLayer(window)
             }
@@ -186,6 +189,7 @@ fun windowCheck(files: List<String>, edits: List<String> = emptyList()): Nothing
 private fun ApplicationScope.CheckWindow(
     workspace: Workspace,
     surface: ModelSurface,
+    warm: InterfaceWarmUp,
     failing: androidx.compose.runtime.State<Boolean>,
     failed: java.util.concurrent.atomic.AtomicBoolean,
     made: (ComposeWindow) -> Unit,
@@ -197,7 +201,7 @@ private fun ApplicationScope.CheckWindow(
         made(window)
         if (failing.value && failed.compareAndSet(false, true)) error("the window check's failure in composition")
         // As the app opens: the GPU and the interface warmed up after the first frame, while the first file opens.
-        Opened(workspace, surface, card = null)
+        Opened(workspace, surface, card = null, warm)
         App(workspace, PictureWindow, rememberAppIcon())
     }
 }
@@ -295,6 +299,13 @@ private class WindowRun(
         answers("opening $name")
         presents("$name's model on the window's surface (the viewport stays blank)")
         println("Window check: $name's model was presented ${(System.nanoTime() - asked) / NANOS_PER_MILLI} ms after it was asked to open")
+        // Where the GPU stood by then: a context made or a warm-up drawn after the open was asked held the model back.
+        fun since(at: Long) = if (at == 0L) "never" else "${(at - asked) / NANOS_PER_MILLI} ms"
+        println(
+            "Window check: $name: the GPU's context made at ${since(
+                surface.contextMadeAt,
+            )}, its warm-up drawn at ${since(surface.warmedAt)}, from the ask",
+        )
         val at = clickFace(session)
         pointerRateCheck(layer, session, at, pace)?.let { stop("$name: $it") }
         hover(at)

@@ -4,13 +4,18 @@ import dittocad.kernel.geometry.ChordSide
 import dittocad.kernel.geometry.CurveContact
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Ellipse
+import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.NormalFoot
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.RuledWork
+import dittocad.kernel.geometry.Sphere
+import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.curveSurfaceContact
+import dittocad.kernel.geometry.intersect
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -161,6 +166,53 @@ class RuledRailWorkTest {
         assertTrue(taken <= FAR_LINE_STEPS, "a line ${FAR.toInt()} mm off the face took $taken steps")
     }
 
+    @Test
+    fun aLineAcrossALargeRimsHoleIsNotSearchedForAlongItsLength() {
+        // Inside the box of the whole face, but clear of each stretch of it: the line crosses the hole the rim goes round.
+        val big = Ellipse(Frame(Vec3.ZERO, Vec3(cos(slant), 0.0, sin(slant)), Vec3.Y), LARGE / cos(slant), LARGE)
+        val cuts = listOf(top to -Vec3.X, Cylinder(Frame.WORLD, LARGE) to -Vec3.Z).map { (surface, inside) ->
+            listOf(1.0, -1.0).map { NormalFoot(big, surface, DISTANCE, it) }.first { ((it.point(0.0) - big.point(0.0)) dot inside) > 0.0 }
+        }
+        val across = Line(Vec3(-ACROSS, 0.0, 0.0), Vec3.X)
+        var met: CurveContact? = null
+        val taken = steps { met = curveSurfaceContact(across, 0.0, 2 * ACROSS, Ruled(cuts[0], cuts[1]), Tolerance.DEFAULT) }
+        assertEquals(CurveContact.NONE, met)
+        assertTrue(taken <= ACROSS_LINE_STEPS, "a line across the rim's hole took $taken steps")
+    }
+
+    @Test
+    fun aStripAcrossTheFaceHasItAskedOnlyInCellsTheStripComesNear() {
+        // A flat strip standing across the rim at one side, itself ruled: the face is not asked where the strip is clear.
+        val foot = Vec3(RADIUS - DISTANCE, -STRIP, 0.0)
+        val strip = Ruled(Line(foot - Vec3.Z * STRIP, Vec3.Y), Line(foot + Vec3.X * (2 * DISTANCE) - Vec3.Z * STRIP, Vec3.Y))
+        val asked = feet {
+            intersect(
+                strip,
+                face,
+                Tolerance.DEFAULT,
+                Aabb(
+                    Vec3(-RADIUS, -RADIUS, -STRIP) * 1.5,
+                    Vec3(RADIUS, RADIUS, STRIP) * 1.5,
+                ),
+            )
+        }
+        assertTrue(asked <= ACROSS_STRIP_FEET, "a strip across the face solved the cuts $asked times")
+    }
+
+    @Test
+    fun aClosedTracedCurveKeepsWithinItsBoxOverAStretchRunningPastItsTurn() {
+        val ball = Sphere(Frame(Vec3(RADIUS, 0.0, 0.0), Vec3.X, Vec3.Y), BALL)
+        val curves = (intersect(upright, ball, Tolerance.DEFAULT) as SurfaceIntersection.Curves).curves
+        val traced = curves.filterIsInstance<IntersectionCurve>().single()
+        val turn = checkNotNull(traced.period)
+        listOf(0.0..turn / 3, turn * 0.8..turn * 1.3, -turn * 0.4..turn * 0.1, turn * 2.9..turn * 3.05).forEach { range ->
+            val box = checkNotNull(traced.boxOver(range))
+            (0..BOX_SAMPLES).map { range.start + (range.endInclusive - range.start) * it / BOX_SAMPLES }.forEach { t ->
+                assertTrue(box.contains(traced.point(t), 0.0), "the point at $t lies in the box over $range")
+            }
+        }
+    }
+
     /** The cutter's side between its far curve and the cut along the top, the far curve first, as a cutter makes it. */
     private val sideFace = Ruled(side, onTop, 0.0..PI / 2)
 
@@ -208,6 +260,18 @@ class RuledRailWorkTest {
 
         /** 80 measured for 40 points; before, each ran eight steps unsettled and was searched again from its cold start. */
         const val PAST_STEPS = 3L
+
+        const val LARGE = 40.0
+        const val ACROSS = 30.0
+
+        /** 1 measured; 465 before, the line inside the box of the whole face and asked at every knot along it. */
+        const val ACROSS_LINE_STEPS = 20L
+
+        /** 91,078 measured; 129,280 before, the face asked in every cell even where the strip lay clear of it. */
+        const val ACROSS_STRIP_FEET = 100_000L
+        const val STRIP = 2.0
+        const val BALL = 2.0
+        const val BOX_SAMPLES = 50
 
         /** 320 measured for 40 points; 626 before, each start found the far curve's nearest by its own search. */
         const val SIDE_FACE_FEET = 10L

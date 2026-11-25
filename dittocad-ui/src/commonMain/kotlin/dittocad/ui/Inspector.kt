@@ -14,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.Autorenew
 import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Flip
@@ -771,12 +772,28 @@ private fun FeatureButtons(session: Session, feature: FeatureId, suppressed: Boo
             SuppressAction(suppressed) { session.update(feature) { it.copy(suppressed = !suppressed) } }
         }
         if (session.part.featureOrNull(feature)?.link != null) MakeIndependentButton(session)
+        if (session.selectedIsRead()) ConvertReadButton(session)
         if (session.isLinked(feature) || session.unlinkableCopies(feature).isNotEmpty()) {
             val tip = if (session.isLinked(feature)) FEATURE_UNLINK_TIP else COPY_UNLINK_TIP
             UnlinkButton(session, session.linkChoices(feature), tip) { session.unlink(feature) }
         }
         if (!failing) DeleteButton("Delete this feature") { session.delete(feature) }
     }
+}
+
+/**
+ * Convert, for a solid read from a file: what it is made again as on pointing at it, or, shown disabled, why it cannot
+ * be, on the button itself (owner report 621); while that is worked out, disabled without a reason.
+ */
+@Composable
+private fun ConvertReadButton(session: Session) {
+    InspectorAction(
+        CONVERT_TITLE,
+        Icons.Outlined.Autorenew,
+        enabled = session.selectedConverts(),
+        worded = false,
+        tip = session.convertTip(),
+    ) { session.convertSelected() }
 }
 
 /** What a feature's Edit says on pointing at it. */

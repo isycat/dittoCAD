@@ -44,6 +44,13 @@ internal class TubePair private constructor(private val first: Tube, private val
         /** Whether G stays off nothing all over the ball, which then holds no point of both tubes. */
         val clear: Boolean get() = abs(value) > slope * radius + bend * radius * radius * HALF
 
+        /**
+         * G over its slope at the centre, which changes at the rate of one along its [normal] there and strays from that
+         * by no more than half its Hessian over its slope times [within] squared: none where it has no slope.
+         */
+        internal fun linear(within: Double): NearlyLinear? =
+            normal?.let { NearlyLinear(value / slope, it, bend * within * within * HALF / slope) }
+
         /** G's unit normal at the centre; none where its gradient is nothing. */
         val normal: Vec3? get() = gradient.takeIf { slope > 0.0 }?.let { it / slope }
 

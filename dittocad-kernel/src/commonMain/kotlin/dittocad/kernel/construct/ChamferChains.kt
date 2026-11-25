@@ -64,13 +64,21 @@ internal object ChamferChains {
         kept?.takeIf { it.body === body && face in it.names } ?: read(body, face, tolerance)?.also { kept = it }
 
     private fun read(body: Body, face: FaceName, tolerance: Tolerance): Chain? {
+        val stretches = stretchesOf(body, face, tolerance) ?: return null
+        val sharp = Heals.deleteFaces(body, stretches.flatMapTo(HashSet()) { it.faces }, tolerance).orNull()
+        return sharp?.let { Chain(body, stretches, it, stretches.first().distances.first) }
+    }
+
+    /**
+     * The stretches of the chamfer that turns round corners [face] is one of, cut the one distance back from the edge all
+     * along; null where it is none.
+     */
+    fun stretchesOf(body: Body, face: FaceName, tolerance: Tolerance): List<Chamfer>? {
         val fine = tolerance.over(body)
         val strip = body.faces.singleOrNull { it.name == face }?.let { Strips.chainOf(body, it) }?.takeIf { it.size > 1 }
         val stretches = strip?.mapNotNull { ChamferMoves.stretchOf(body, it.name, tolerance) }?.takeIf { it.size == strip.size }
         val size = stretches?.first()?.distances?.first ?: return null
-        val even = stretches.all { stretch -> stretch.distances.toList().all { abs(it - size) <= fine.linear * EVEN } }
-        val sharp = if (even) Heals.deleteFaces(body, strip.mapTo(HashSet()) { it.name }, tolerance).orNull() else null
-        return sharp?.let { Chain(body, stretches, it, size) }
+        return stretches.takeIf { all -> all.all { stretch -> stretch.distances.toList().all { abs(it - size) <= fine.linear * EVEN } } }
     }
 
     /** [chain]'s sharp body chamfered [size] along the edges the chain was cut from, each new face named for the stretch it is, moved [distance]. */

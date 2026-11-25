@@ -336,10 +336,25 @@ class TouchingBranch internal constructor(
     }
 
     /**
+     * Whether the branch runs through the ball of [radius] about [centre], in and out again, as a plain branch is asked
+     * to ([Branches.runsThrough]): its traced part passes within the ball and neither of its ends lies in it. Only the
+     * traced part's chords are read, never a nearest point on it; a branch whose caps alone pass the ball is not said to.
+     */
+    internal fun runsThrough(centre: Vec3, radius: Double): Boolean {
+        val slack = tail.errorBound
+        val ends = listOf(start.touch.point, end?.touch?.point ?: tail.trace.points.last())
+        return ends.all { it.distanceTo(centre) > radius + slack } && tail.trace.passes(centre, radius - slack)
+    }
+
+    /**
      * Whether [p] lies nearer a touching point the branch leaves or comes into than its cap there reaches: there the
      * surfaces meet only along the null directions, so every point of their curve so near is on one of its caps.
      */
-    internal fun nearTouch(p: Vec3): Boolean = listOfNotNull(start, end).any { p.distanceTo(it.touch.point) <= it.length }
+    internal fun nearTouch(p: Vec3): Boolean = nearTouch(p, 0.0)
+
+    /** Whether all the ball of [radius] about [p] lies nearer a touching point the branch leaves or comes into than its cap reaches. */
+    internal fun nearTouch(p: Vec3, radius: Double): Boolean =
+        listOfNotNull(start, end).any { p.distanceTo(it.touch.point) + radius <= it.length }
 
     /** Grown by [by]: the surfaces, the caps' touching points and lengths and the traced part, all by length. */
     internal fun grown(by: Similarity): TouchingBranch? {
