@@ -26,7 +26,9 @@ internal fun Session.faceRadiusSize(face: FaceKey, radius: Annotation.Radius, in
  */
 internal fun Session.roundMoveOf(body: String, radius: Annotation.Radius, taking: (FaceKey) -> Boolean = { true }): SpanMove? {
     if (toolOf(body) != null) return null
-    return view.shown.facesOf(body).filter { taking(it) && onFaceOf(it)(radius.to) }
+    // Only a face [spanMove] moves is asked whether the radius meets it: finding a point on a B-spline face, which none
+    // moves, took the first pick of the RC buggy's round faces 72 ms on the window's thread (PC, 2026-11-26).
+    return view.shown.facesOf(body).filter { taking(it) && movesBySpan(it) && onFaceOf(it)(radius.to) }
         .firstNotNullOfOrNull { spanMove(it, radius.centre, radius.to) }
 }
 

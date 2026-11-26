@@ -122,6 +122,14 @@ are needed of a B-spline besides evaluating it, and each is built for the shapes
   round a period), so the face needs no boundary edge there. A face whose loops run round such a surface on the whole holds the side
   they leave on their left: a dome's rim alone bounds the dome up to its pole, on a sphere or on a B-spline patch whose
   last row is the pole (`DomeTest`).
+- **Lying on a quadric.** A file writes a cylinder's wall, a flat or a ball as a B-spline that lies on it to the file's
+  accuracy. Whether a B-spline lies within the tolerance of a plane, a cylinder or a sphere, or keeps to one side of it
+  crossing it nowhere, is proven, not sampled (`SplineOnQuadric.kt`): the quadric's implicit value along each Bézier
+  piece of the surface is a polynomial bounded by its Bernstein coefficients, and a piece they do not settle is halved
+  until they do or one of its points does not keep the bound. It is asked at the tolerance less as far as the faces
+  reach past their surfaces' borders, so it holds of the faces out there too. A surface that lies on the quadric meets it as one
+  surface (`Coincident`); one that keeps to one side touches it at most and is met in no curve, with no search along
+  where it rests on it (`SplineOnAQuadricTest`).
 
 Surfaces of linear extrusion and of revolution, and offsets of B-spline surfaces (`OffsetSurface`), are evaluated from
 their curve or base surface. They are not converted to B-splines.

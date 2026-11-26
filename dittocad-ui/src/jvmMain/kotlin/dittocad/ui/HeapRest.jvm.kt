@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import com.sun.management.HotSpotDiagnosticMXBean
 import java.lang.management.ManagementFactory
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -52,9 +53,30 @@ internal actual fun handBackAtRest() {
         val memory = ManagementFactory.getMemoryMXBean()
         val held = ManagementFactory.getMemoryPoolMXBeans().sumOf { pool -> pool.collectionUsage?.used ?: 0L }
         // The platform's own way to ask for one: with the option above it starts a concurrent cycle, never a stop.
-        if (worthHandingBack(memory.heapMemoryUsage.committed, held)) memory.gc()
+        if (worthHandingBack(memory.heapMemoryUsage.committed, held)) fittedClose { memory.gc() }
     }
 }
+
+/**
+ * [collect] run with the heap made to fit what it holds as closely as it is ever let shrink to while working: the
+ * least room it keeps free (`MinHeapFreeRatio`) taken as the most too (`MaxHeapFreeRatio`), the working most given back
+ * after. While working the heap keeps the working most free, so that it is not grown again at once; at rest that room
+ * holds nothing, and on the RC buggy it was 640 MB of 1.72 GB (the PC, 2026-11-26).
+ */
+private fun fittedClose(collect: () -> Unit) {
+    val options = ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean::class.java)
+    val working = runCatching { options.getVMOption(MOST_FREE).value }.getOrNull()
+    val least = runCatching { options.getVMOption(LEAST_FREE).value }.getOrNull()
+    val fitted = working != null && least != null && runCatching { options.setVMOption(MOST_FREE, least) }.isSuccess
+    try {
+        collect()
+    } finally {
+        if (fitted) options.setVMOption(MOST_FREE, working)
+    }
+}
+
+private const val MOST_FREE = "MaxHeapFreeRatio"
+private const val LEAST_FREE = "MinHeapFreeRatio"
 
 /** Whether a heap of [committed] bytes holding [held] has room worth handing back: more than half of it and [LEAST_ROOM]. */
 internal fun worthHandingBack(committed: Long, held: Long): Boolean = committed - held > maxOf(LEAST_ROOM, held / 2)

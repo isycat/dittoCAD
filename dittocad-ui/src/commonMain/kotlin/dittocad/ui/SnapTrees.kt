@@ -63,6 +63,22 @@ class SnapTrees(val scene: Scene, previous: SnapTrees? = null) {
         SightTree(lows, highs)
     }
 
+    /**
+     * Makes each body's places, pieces and their trees ahead of the pointer, off the window's thread, body by body while
+     * [going] says to: the first look near the pointer at a body finds them made, where it made them on the window's
+     * thread mid-hover, 76 to 109 ms for a body of the RC buggy (PC, 2026-11-26). A body kept from the trees before was
+     * made then, and costs nothing. A look made while a body is being made waits for it, and makes nothing twice.
+     */
+    fun warm(going: () -> Boolean) {
+        for (body in bodies) {
+            if (!going()) return
+            body.box
+            body.placeTree
+            body.segmentTree
+        }
+        if (going() && bodies.isNotEmpty()) bodyTree
+    }
+
     /** The places [aim] draws within [reach] pixels of [pixel], and perhaps some further: corners first, then middles, then centres. */
     internal fun placesNear(aim: Aim, pixel: Offset, reach: Float): List<SnapSpot> {
         val hits = ArrayList<Long>()

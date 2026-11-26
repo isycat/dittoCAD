@@ -505,6 +505,9 @@ structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Ruled.k
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SetbackPatch.kt	HALF	0.5
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Side.kt	HALF	0.5
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SideBends.kt	HALF	0.5
+structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SpanPatch.kt	AXES	3
+structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SpanPatch.kt	HALF	0.5
+structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SpanPatch.kt	HOMOGENEOUS	4
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SpreadBounds.kt	AXES	3
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Tracing.kt	CORNERS	8
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Tracing.kt	HALF	0.5

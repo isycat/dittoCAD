@@ -17,6 +17,7 @@ data class Launch(
     val uiEdits: List<String> = emptyList(),
     val recover: String? = null,
     val mcpCheck: Boolean = false,
+    val afterWarmUp: Boolean = false,
 ) {
     /**
      * Pictures drawn off-screen: the window's content to [picture], the opening card's face to [card] where named, and a
@@ -44,6 +45,7 @@ data class Launch(
                 valued.filter { it.value == UI_EDIT }.map { args[it.index + 1] },
                 valueOf(RECOVER),
                 MCP_CHECK in args,
+                AFTER_WARM_UP in args,
             )
         }
 
@@ -78,6 +80,12 @@ data class Launch(
 
         /** Serves the file opened over MCP on this runtime and asks it as a client does ([mcpCheck]). */
         private const val MCP_CHECK = "--mcp-check"
+
+        /**
+         * Opens the files named once the interface warm-up has ended, as a user who opens them from the start page a
+         * little after the app starts finds it, rather than at once.
+         */
+        private const val AFTER_WARM_UP = "--after-warm-up"
 
         /** Reopens the documents a window that failed wrote ([Recovery]), as they were. */
         const val RECOVER = "--recover"

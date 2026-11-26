@@ -26,6 +26,7 @@ import kotlin.math.PI
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -109,6 +110,38 @@ class PartPlaceSolvingTest {
         val linked = linking(linking(start, "C", "B"), "B", "A")
         assertEquals(setOf(PartId("B"), PartId("A")), linked.partPlaceReads(PartId("C")), "B's, and A's through B's")
         assertTrue(linked.partPlaceReads(PartId("A")).isEmpty(), "A's place is held by nothing")
+    }
+
+    @Test
+    fun linksSolvedAgainOnlyFromThePartsMovedPlaceThePartsAsSolvingEveryLinkDoes() {
+        // C on B on A, and F on E on D: a part moved reaches the links of its own chain alone; C, itself held, moved too.
+        val start = document(part("A", "30 mm"), part("B"), part("C"), part("D", "15 mm"), part("E"), part("F"))
+        var linked = listOf("B" to "A", "C" to "B", "E" to "D", "F" to "E").fold(start) { at, (held, to) -> linking(at, held, to) }
+        var placed = solved(linked)
+        var solvedIn = placed.placedIn(linked)
+        val moves = listOf("A" to Vec3(0.0, 0.0, 7.0), "D" to Vec3(3.0, 0.0, -4.0), "C" to Vec3(0.0, 9.0, 2.0), "A" to Vec3(1.0, 0.0, 0.0))
+        for ((part, by) in moves) {
+            val id = PartId(part)
+            val moved = Joining.placing(solvedIn, mapOf(id to (Transform.translation(by) after Joining.placementOf(solvedIn, id))))
+            val links = assertNotNull(placed.links)
+            val counted = PartPlaceSolving.linksSolved
+            val again = PartPlaceSolving.solved(moved, bodiesOf(moved), { emptyMap() }, Notation.DEFAULT, links, placed to setOf(id))
+            val reached = mapOf("A" to 2L, "D" to 2L, "C" to 1L).getValue(part)
+            assertEquals(reached, PartPlaceSolving.linksSolved - counted, "only the links $part's move reaches solved again")
+            val whole = solved(moved)
+            val (partsAgain, partsWhole) = listOf(again, whole).map { it.placedIn(moved) }
+            for (each in moved.parts) {
+                assertEquals(
+                    Joining.placementOf(partsWhole, each.id),
+                    Joining.placementOf(partsAgain, each.id),
+                    "${each.id} after $part moved",
+                )
+            }
+            assertEquals(whole.held, again.held, "the same links held after $part moved")
+            placed = again
+            solvedIn = partsAgain
+            linked = moved
+        }
     }
 
     @Test

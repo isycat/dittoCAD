@@ -62,22 +62,20 @@ class InterfaceWarmUpTest {
         }
         java.awt.EventQueue.invokeAndWait {
             val warm = InterfaceWarmUp(later)
-            val both = warm.session.evaluating && warm.other.evaluating
-            assertTrue(both && queued.size == 2, "its models were evaluated where the warm-up was made")
+            assertTrue(warm.session.evaluating && queued.size == 1, "its model was evaluated where the warm-up was made")
             var waited = 0
             kotlinx.coroutines.runBlocking { warm.run(stop = { waited == WAITED }) { waited++ } }
             assertTrue(warm.session.evaluating, "its model was evaluated while it waited")
-            assertTrue(queued.size == 2, "each model is evaluated once, where its evaluations run it")
-            queued.removeFirst()()
+            assertTrue(queued.size == 1, "its model is evaluated once, where its evaluations run it")
             queued.removeFirst()()
             var frames = 0
             kotlinx.coroutines.runBlocking { warm.run { frames++ } }
-            assertTrue(frames > 0, "once its models came, it drew frames")
+            assertTrue(frames > 0, "once its model came, it drew frames")
         }
     }
 
     /**
-     * The warm-up shows a part's tab and another's in turn, each composing the whole part screen anew as a tab first
+     * The warm-up shows the start page and a part's tab in turn, the tab composing the whole part screen anew as a tab first
      * shown does, counted in the elements panels composed: a second file's tab first shown then runs code run before,
      * where cold it held the window's thread for 402 to 605 ms on the owner's PC (2026-11-26).
      */

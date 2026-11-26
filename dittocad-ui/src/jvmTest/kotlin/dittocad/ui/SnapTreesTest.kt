@@ -111,6 +111,23 @@ class SnapTreesTest {
     }
 
     /**
+     * Warmed off the window's thread, every body's places are found there, and the pointer's looks over the whole view
+     * find none: a body first aimed at made its places mid-hover, 76 to 109 ms on the RC buggy (PC, 2026-11-26).
+     */
+    @Test
+    fun warmedEveryBodysPlacesAreMadeAndALookFindsNone() {
+        val snaps = SnapTrees(scene)
+        snaps.warm { true }
+        assertEquals(scene.bodies.size.toLong(), snaps.found.count, "each body's places found once, warming")
+        val aim = Aim(scene, picking, framed, WIDTH to HEIGHT, REACH, snaps)
+        (0 until WIDTH step STEP).forEach { x -> snaps.placesNear(aim, Offset(x.toFloat(), HEIGHT / 2f), WIDTH.toFloat()) }
+        assertEquals(scene.bodies.size.toLong(), snaps.found.count, "none found again by the pointer's looks")
+        var asked = 0
+        val stopped = SnapTrees(scene).also { it.warm { asked++ < 1 } }
+        assertEquals(1L, stopped.found.count, "warming stops when told")
+    }
+
+    /**
      * An edit of one body finds the places and pieces of that body alone: every other body's trees are the scene's
      * before, kept while it is drawn by the same mesh, and what is near the pointer is what the scene's own lists hold.
      */

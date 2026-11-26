@@ -17,12 +17,49 @@ import dittocad.numbers.Notation
  * placed, before their joints: each part changed, with its place in the document, and every link [held], changed or
  * already holding. The window follows only the part places not held.
  */
-class PartsPlaced(val places: Map<PartId, Transform>, val held: Set<SnapLink>) {
+class PartsPlaced(
+    val places: Map<PartId, Transform>,
+    val held: Set<SnapLink>,
+    /** The links solved, as found for the document: for the next solve of a document with the same ones to read. */
+    val links: PartLinks? = null,
+) {
     /** [document] with each part standing where these put it; [document] itself where they changed none. */
     fun placedIn(document: Document): Document = if (places.isEmpty()) document else Joining.placing(document, places)
 
     companion object {
         val NONE = PartsPlaced(emptyMap(), emptySet())
+    }
+}
+
+/**
+ * The links of [document] that hold a part's place to a place on another part, by the part they hold, and the parts
+ * each part's place is read by: found once for the document's links, however many solves read them.
+ */
+class PartLinks(document: Document) {
+    /** Each part's links holding its place, of the parts the document has. */
+    val byPart: Map<PartId, List<SnapLink>> = document.snapLinks
+        .filter { it.handle.of == HandleOwner.Part && it.to.part != it.handle.part }
+        .groupBy { it.handle.part }
+        .filterKeys { it in document.partsById }
+
+    private val readers: Map<PartId, List<PartId>> =
+        byPart.entries.flatMap { (part, links) -> links.map { it.to.part to part } }.groupBy({ it.first }, { it.second })
+
+    /** The document's links these were found from: they are another document's where it holds these same ones. */
+    val of: List<SnapLink> = document.snapLinks
+
+    /** The parts whose places links hold among [changed], and those whose links read one of those, in turn. */
+    fun reaching(changed: Set<PartId>): MutableSet<PartId> {
+        val reached = changed.filterTo(HashSet()) { it in byPart }
+        val asked = ArrayDeque(changed)
+        val seen = HashSet(changed)
+        while (asked.isNotEmpty()) {
+            for (reader in readers[asked.removeFirst()].orEmpty()) {
+                if (seen.add(reader)) asked += reader
+                reached += reader
+            }
+        }
+        return reached
     }
 }
 
@@ -43,26 +80,32 @@ object PartPlaceSolving {
         bodiesOf: (PartId) -> Map<BodyId, Body>,
         parametersOf: (PartId) -> Map<String, Quantity>,
         writes: Notation,
+        links: PartLinks = PartLinks(document),
+        again: Pair<PartsPlaced, Set<PartId>>? = null,
     ): PartsPlaced {
-        val byPart = document.snapLinks.filter { it.handle.of == HandleOwner.Part && it.to.part != it.handle.part }
-            .groupBy { it.handle.part }
-            .filterKeys { it in document.partsById }
-        if (byPart.isEmpty()) return PartsPlaced.NONE
+        val byPart = links.byPart
+        if (byPart.isEmpty()) return PartsPlaced(emptyMap(), emptySet(), links)
         val places = HashMap<PartId, Transform>()
         val held = HashSet<SnapLink>()
         fun placeOf(part: PartId) = places[part] ?: Joining.placementOf(document, part)
-        val pending = byPart.keys.toMutableSet()
+        // Where [document] is one these links were solved in, [again]'s, with only some parts made or placed otherwise
+        // since: the parts their links read from those, in turn, alone placed again; every other stands where it was
+        // solved to, and its links hold as they did (PERF-60).
+        val pending = again?.let { (before, changed) ->
+            links.reaching(changed).also { solving -> before.held.filterTo(held) { it.handle.part !in solving } }
+        } ?: byPart.keys.toMutableSet()
         // A part waits for every part its links read whose place links hold too.
         val rounds = generateSequence { pending.filter { part -> byPart.getValue(part).none { it.to.part in pending } }.ifEmpty { null } }
         rounds.flatten().forEach { part ->
             pending -= part
             val was = placeOf(part)
+            linksSolved += byPart.getValue(part).size
             val now = byPart.getValue(part).fold(was) { at, link ->
                 link.placing(at, placeOf(link.to.part), bodiesOf(link.to.part), parametersOf(part), writes)?.also { held += link } ?: at
             }
             if (now != was) places[part] = now
         }
-        return PartsPlaced(places, held)
+        return PartsPlaced(places, held, links)
     }
 
     /**
@@ -88,6 +131,10 @@ object PartPlaceSolving {
     }
 
     private val AXES = listOf(Vec3.X, Vec3.Y, Vec3.Z)
+
+    /** How many links holding parts' places have been solved: work, counted and never timed. */
+    var linksSolved = 0L
+        private set
 }
 
 /**

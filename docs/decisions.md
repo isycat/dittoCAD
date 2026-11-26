@@ -97,3 +97,14 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
   (PERF-59), pinched and degenerate spans handled rather than given up at. The B-spline bend bound (`SurfaceBends`),
   sampled today with a margin, is made proven by the same work. Sampling the difference at a step's ends and middle
   with a margin was faster to build and was not taken.
+
+### Decided by the coordinator while the owner was away; hers to reverse
+
+- **Our own copy of skiko, keeping Skia's compiled shaders on disk.** The window's first frame spends 119 to 217 ms
+  compiling Skia's Direct3D shaders on the window's thread (the local machine, 2026-11-26), and skiko gives no way to hand Skia a
+  persistent shader cache. The app keeps its own copy of skiko, as it does of kool: as small a change as does it, in
+  the same style as the kool copy, its licence checked, so every launch after the first skips the compile.
+  **Held, on reading Skia (2026-11-26):** Skia's Direct3D back end keeps only each shader's HLSL in such a cache and
+  compiles it with `D3DCompile` again at every launch (`GrD3DPipelineStateBuilder::loadHLSLFromCache`), and the
+  pipeline states are made anew too, so the copy would save the translation alone, not the compile. Keeping the
+  compiled shaders needs a change to Skia itself, which skiko ships prebuilt: not started without the owner's word.

@@ -16,11 +16,13 @@ import dittocad.model.document.JointKind
 import dittocad.model.document.Part
 import dittocad.model.document.PartFace
 import dittocad.model.document.PartId
+import dittocad.model.document.SnapLink
 import dittocad.model.document.placedSince
 import dittocad.model.evaluation.AxisInference
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Joined
 import dittocad.model.evaluation.Joining
+import dittocad.model.evaluation.PartLinks
 import dittocad.model.evaluation.PartPlaceSolving
 import dittocad.model.evaluation.PartsPlaced
 import dittocad.model.evaluation.Pull
@@ -170,9 +172,37 @@ internal class JointPlacing private constructor(
     val joined: Joined,
     val solves: Int,
 ) {
+    // The links that hold parts' places, and the parts a joint or one of them names: [key]'s.
+    @Suppress("UNCHECKED_CAST")
+    private val links get() = key[1] as List<SnapLink>
+
+    @Suppress("UNCHECKED_CAST")
+    private val named get() = key[2] as List<PartId>
+
+    private val namedSet: Set<PartId> by lazy { named.toHashSet() }
+
     /** Whether this placing read [key] and the parts as made in [now], each the very same evaluation. */
-    private fun reads(key: List<Any>, parts: List<Part>, now: List<Evaluation>): Boolean =
-        this.key == key && sameIds(parts) && made.size == now.size && made.zip(now).all { (was, then) -> was === then }
+    private fun reads(key: List<Any>, parts: List<Part>, now: List<Evaluation>): Boolean = this.key == key && sameIds(parts) &&
+        (now === made || (made.size == now.size && made.zip(now).all { (was, then) -> was === then }))
+
+    /**
+     * Whether [document] holds the joints and links this placing read and the same parts: then it names the same parts,
+     * found again from none of them.
+     */
+    private fun namesAsIn(document: Document): Boolean =
+        document.joints === key[0] && document.parts === start.parts && document.snapLinks === start.snapLinks
+
+    /**
+     * What the links holding parts' places solve again from in [document], where it is the one this placing solved them
+     * in with only some parts placed elsewhere since and [remade] made again: what they placed, and those parts.
+     */
+    private fun linksAgain(document: Document, writes: Notation, remade: Set<PartId>?): Pair<PartsPlaced, Set<PartId>>? {
+        if (remade == null || key.last() != writes) return null
+        return document.placedSince(start)?.let { moved -> placed to (moved + remade) }
+    }
+
+    /** The evaluations of the parts it names, where only [remade] may be made otherwise since and none of them is named: its own. */
+    private fun madeAgain(remade: Set<PartId>?): List<Evaluation>? = made.takeIf { remade != null && remade.none { it in namedSet } }
 
     // Whether [parts] have the ids of the parts it placed, in their order: compared one by one, never listed, which made
     // a list of every part's id for each edit of one (PERF-28).
@@ -185,20 +215,32 @@ internal class JointPlacing private constructor(
          * kept where nothing it read changed, and carried on where only some parts were placed elsewhere since, their
          * joints' pieces alone placed again ([Joining.placedAgain]).
          */
-        fun of(document: Document, evaluationOf: (PartId) -> Evaluation, previous: JointPlacing?, writes: Notation): JointPlacing {
-            val links = document.snapLinks.filter { it.handle.of == HandleOwner.Part }
-            val named = (document.joints.flatMap { listOf(it.a.part, it.b.part) } + links.map { it.to.part })
+        fun of(
+            document: Document,
+            evaluationOf: (PartId) -> Evaluation,
+            previous: JointPlacing?,
+            writes: Notation,
+            remade: Set<PartId>? = null,
+        ): JointPlacing {
+            // The same joints, links and parts as [previous]: what they name is its, and where no part it names was made
+            // again, so are their evaluations, none of them looked at (PERF-60).
+            val carried = previous?.takeIf { it.namesAsIn(document) }
+            val links = carried?.links ?: document.snapLinks.filter { it.handle.of == HandleOwner.Part }
+            val named = carried?.named ?: (document.joints.flatMap { listOf(it.a.part, it.b.part) } + links.map { it.to.part })
                 .distinct().filter { it in document.partsById }
-            val made = named.map(evaluationOf)
+            val made = carried?.madeAgain(remade) ?: named.map(evaluationOf)
             val parameters = document.parts.firstOrNull()?.let { evaluationOf(it.id).parameters.ofDocument }.orEmpty()
             val placed = PartPlaceSolving.solved(
                 document,
                 { evaluationOf(it).bodies },
                 { evaluationOf(it).parameters.inScope },
                 writes,
+                carried?.placed?.links?.takeIf { it.of === document.snapLinks } ?: PartLinks(document),
+                carried?.linksAgain(document, writes, remade),
             )
             // Read as the links leave the places, which the window writes into the document: the next run reads them so.
             val start = placed.placedIn(document)
+            // The notation written with last: read so ([linksAgain]).
             val key = listOf(document.joints, links, named, parameters, writes)
             val same = previous?.takeIf { it.reads(key, document.parts, made) }
             val moved = same?.let { start.placedSince(it.start) }

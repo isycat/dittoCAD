@@ -3,6 +3,7 @@ package dittocad.kernel.mesh
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import kotlin.concurrent.Volatile
 
 /**
  * This mesh of [body]'s [motion source][Body.motion] as the mesh of [body]: each face's and edge's points moved as the
@@ -29,14 +30,14 @@ fun BodyMesh.movedTo(body: Body, source: Body, transform: Transform): BodyMesh {
             val first = from.faces[index]
             FaceMesh(
                 body.faces[placeOf(mesh.face, source.faces, index)],
-                MovedPoints(first.positions, by::point),
-                MovedPoints(first.normals, by::direction),
+                MovedPoints(first.positions, by, points = true),
+                MovedPoints(first.normals, by, points = false),
                 mesh.triangles,
                 mesh.passing,
             )
         },
         edges.mapIndexed { index, line ->
-            EdgePolyline(body.edges[placeOf(line.edge, source.edges, index)], MovedPoints(from.edges[index].points, by::point))
+            EdgePolyline(body.edges[placeOf(line.edge, source.edges, index)], MovedPoints(from.edges[index].points, by, points = true))
         },
         MeshMotion(from, by),
     )
@@ -57,12 +58,18 @@ private fun <T : Any> placeOf(item: T, all: List<T>, guess: Int): Int {
  * [source]'s points moved by [move], worked out all at once the first time one is read: the GPU draws a moved mesh as
  * its source under the motion, so a drag step moves no point that nothing on the CPU reads.
  */
-private class MovedPoints(private val source: List<Vec3>, private val move: (Vec3) -> Vec3) : AbstractList<Vec3>() {
-    private val moved by lazy { source.map(move) }
+private class MovedPoints(private val source: List<Vec3>, private val move: Transform, private val points: Boolean) :
+    AbstractList<Vec3>() {
+    // Kept in a field of its own, not a lazy value with its own work to run: a moved mesh is made for each body a part
+    // places, 210 thousand of these on the RC buggy, and each lazy value held its work and itself, 40 bytes, till read.
+    // Two threads that read it first at once each move the points, alike.
+    @Volatile private var moved: List<Vec3>? = null
 
     override val size: Int get() = source.size
 
-    override fun get(index: Int): Vec3 = moved[index]
+    override fun get(index: Int): Vec3 = (moved ?: movedNow())[index]
+
+    private fun movedNow(): List<Vec3> = source.map { if (points) move.point(it) else move.direction(it) }.also { moved = it }
 }
 
 /**

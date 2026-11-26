@@ -14,6 +14,7 @@ import dittocad.ui.Session
 import dittocad.ui.Tab
 import dittocad.ui.Workspace
 import dittocad.ui.chamferPickedEdge
+import dittocad.ui.enterAssembly
 import dittocad.ui.update
 import dittocad.ui.workingBehind
 import dittocad.viewport.FaceKey
@@ -162,6 +163,21 @@ internal suspend fun orbitCheck(
 }
 
 /**
+ * A part of [session]'s document entered and left in turn, as a double click on it and Back do: another part than the
+ * one open where a part is open, else the first. Nothing where the document holds no other part to enter.
+ */
+private suspend fun enteringAPart(session: Session, limit: Long) {
+    val view = session.view
+    val (inPart, active, assembly) = Triple(view.inPart, session.active, view.assembly)
+    val entered = session.document.parts.map { it.id }.firstOrNull { !inPart || it != active } ?: return
+    val leave = { if (assembly != null) view.enterAssembly(assembly) else view.enterPart(active.takeIf { inPart }) }
+    paced("entering a part and leaving it", limit) { frame ->
+        if (frame % TAB_FRAMES == 0) if (frame / TAB_FRAMES % 2 == 0) view.enterPart(entered) else leave()
+    }
+    leave()
+}
+
+/**
  * A chamfer made as a person makes one: a part opened, a face of it picked and the chamfer asked for on one of its
  * edges; the first part, body and face that take one. Null where none does.
  */
@@ -241,6 +257,7 @@ private suspend fun pointerChecks(workspace: Workspace, session: Session, target
         }
         workspace.show(part)
     }
+    enteringAPart(session, limit)
     // Pressed on the bare view's middle with nothing picked, so the drag turns the view: on a picked face's handle, a
     // size or a panel, it would drag that instead, and the view would not turn at all.
     session.view.select(Selection.Empty)

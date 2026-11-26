@@ -38,4 +38,12 @@ class LaunchTest {
         assertEquals(listOf("part.dittocad"), launch.files)
         assertEquals(null, launch.snapshot)
     }
+
+    @Test
+    fun filesOpenedAfterTheWarmUpAreStillTheFilesNamed() {
+        val launch = Launch.of(arrayOf("--orbit-check", "20", "--after-warm-up", "a.step", "b.step"))
+        assertEquals(listOf("a.step", "b.step"), launch.files)
+        assertEquals(true, launch.afterWarmUp)
+        assertEquals(false, Launch.of(arrayOf("a.step")).afterWarmUp)
+    }
 }

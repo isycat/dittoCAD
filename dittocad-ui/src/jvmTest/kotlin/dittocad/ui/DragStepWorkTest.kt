@@ -3,7 +3,11 @@ package dittocad.ui
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Document
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceReference
+import dittocad.model.document.Joint
+import dittocad.model.document.JointKind
 import dittocad.model.document.Part
+import dittocad.model.document.PartFace
 import dittocad.model.document.PartId
 import dittocad.model.document.PartPlace
 import dittocad.model.document.ProfileDefinition
@@ -19,7 +23,7 @@ import kotlin.test.assertTrue
 /**
  * A step of a part's drag in the window costs what it would if the other parts were not there (PERF-60): the drag's
  * joints solved for the part's piece, its place written alone, no part made again, the joints' placing carried on but
- * for the part's piece, and of the parts drawn only it drawn again. The same drag among 40 parts and among 1,000,
+ * for the part's piece, none of the other parts' joints looked at, and of the parts drawn only it drawn again. The same drag among 40 parts and among 1,000,
  * counted on one thread: parts made, and the bytes each step allocates. Counted, never timed.
  */
 @Alone
@@ -27,7 +31,7 @@ class DragStepWorkTest {
     /** What the steps of one drag cost, all of it on the test's thread. */
     private data class Work(val parts: Int, val bytes: Long)
 
-    /** [count] blocks: the first at the origin, the rest in rows far from it and from each other. */
+    /** [count] blocks: the first at the origin, the rest in rows far from it and from each other, in pairs joined. */
     private fun document(count: Int): Document {
         val parts = (1..count).map { i ->
             Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("20 mm", "20 mm"), "10 mm")).first
@@ -37,7 +41,16 @@ class DragStepWorkTest {
             val (x, y) = if (i == 0) listOf(0.0, 0.0) else listOf(FAR + (i % ROW) * APART, (i / ROW) * APART)
             PartPlace(part.id, listOf(x, y, 0.0))
         }
-        return Document(parts = parts, nextPart = count + 1, places = places)
+        // The rest held in pairs, one on the other, by joints the dragged block has no part in.
+        val joints = (1 until count - 1 step 2).map { i ->
+            Joint(
+                "Joint $i",
+                PartFace(parts[i].id, FaceReference("F1.top")),
+                PartFace(parts[i + 1].id, FaceReference("F1.bottom")),
+                JointKind.MATE,
+            )
+        }
+        return Document(parts = parts, nextPart = count + 1, places = places, joints = joints)
     }
 
     private fun allocated(): Long {

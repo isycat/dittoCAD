@@ -13,15 +13,15 @@ private const val WARM_HEIGHT = 900
 private const val FRAMES_EACH = 4
 private const val FRAME_NANOS = 16_000_000L
 
-/** How many times the warm-up shows another tab. */
+/** How many times the warm-up shows the model's tab again, after the start page each time. */
 private const val TAB_TURNS = 12
 
 /**
  * Composes the window's content for the sample model, never shown, with a face of each of its features picked in turn,
  * the feature that made the first, and nothing: the first face a user clicks then builds no inspector, sizes or action bar cold. The stall watch on the
  * owner's PC found a first click spending 204 ms on the window's thread, a third of it loading the inspector's classes
- * and the rest composing and laying out its text for the first time (2026-11-18). Then it shows a second tab of the
- * model and the first in turn, [TAB_TURNS] times, each composing the whole part screen as a tab first shown does: a
+ * and the rest composing and laying out its text for the first time (2026-11-18). Then it shows the start page and
+ * the model's tab in turn, [TAB_TURNS] times, the tab composing the whole part screen as a tab first shown does: a
  * second file's tab first shown held the window's thread 402 to 605 ms on the local machine running that code cold (2026-11-26).
  *
  * It runs on the window's thread, a frame of it at a time with [between] waiting between them, so the window's own
@@ -36,15 +36,12 @@ class InterfaceWarmUp(evaluations: Evaluations = EvaluateNow) {
     /** The sample model, being evaluated by the warm-up's evaluations from the moment the warm-up is made. */
     internal val session = Session(SampleModel.document(), SampleModel.TITLE, evaluations = evaluations)
 
-    /** A second tab of it, which the warm-up opens and leaves in turn, as a user opening another file does. */
-    internal val other = Session(SampleModel.document(), SampleModel.TITLE, evaluations = evaluations)
-
     /** Waits for the model a frame at a time, then composes the warm-up's frames, [between] between each two. */
     suspend fun run(stop: () -> Boolean = { false }, between: suspend () -> Unit) {
         runCatching {
-            while ((session.evaluating || other.evaluating) && !stop()) between()
+            while (session.evaluating && !stop()) between()
             if (stop()) return@runCatching
-            WarmUp(session, other).use { warm ->
+            WarmUp(session).use { warm ->
                 while (!stop() && warm.next()) between()
             }
         }.onFailure { failed ->
@@ -68,7 +65,7 @@ internal fun warmInterfaceNow() {
 }
 
 /** The warm-up's scene and the picks it frames in turn, a frame each [next]. */
-private class WarmUp(private val session: Session, private val other: Session) : AutoCloseable {
+private class WarmUp(private val session: Session) : AutoCloseable {
     private val workspace = Workspace(session)
     private val scene = ImageComposeScene(WARM_WIDTH, WARM_HEIGHT, Density(1f), coroutineContext = Dispatchers.Unconfined) {
         App(workspace)
@@ -85,11 +82,12 @@ private class WarmUp(private val session: Session, private val other: Session) :
     /** Draws the next frame, picking the next pick at the first of its frames; false once all are drawn. */
     fun next(): Boolean {
         val step = frame / FRAMES_EACH
-        if (step >= picks.size + TAB_TURNS) return false
+        if (step >= picks.size + 2 * TAB_TURNS) return false
         if (frame % FRAMES_EACH == 0) {
             val pick = picks.getOrNull(step)
-            // Then each tab in turn, whose whole part screen a tab first shown composes.
-            if (pick != null) session.view.select(pick) else workspace.open(Tab.Part(if (step % 2 == 0) session else other))
+            // Then the start page and the part's tab in turn: the part's tab shown again composes its whole part screen
+            // anew, as a tab first shown does, with no second model for the engine to evaluate ahead of a file opened.
+            if (pick != null) session.view.select(pick) else workspace.open(if (step % 2 == 0) Tab.Start else Tab.Part(session))
         }
         time += FRAME_NANOS
         scene.render(time)

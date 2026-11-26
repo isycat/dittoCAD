@@ -128,6 +128,8 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         // What the pointer looks things up in, made off the window's thread as the scene arrives.
         LaunchedEffect(pickables) { withContext(Dispatchers.Default) { pickables.warm() } }
         LaunchedEffect(picking) { withContext(Dispatchers.Default) { picking.warm { isActive } } }
+        val snaps = remember(shown) { lastPicks.snapsOf(shown) }
+        LaunchedEffect(snaps) { withContext(Dispatchers.Default) { snaps.warm { isActive } } }
         // What the pointer is on, by the one pick a click makes there: lit as the click would pick it.
         val pointerOn = session.view.hovering
         // What the list under a held press points at is lit as the pointer on the model lights it.
@@ -173,8 +175,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
             }
         val corner = with(density) { CORNER_SNAP.toPx() }
         val aims =
-            remember(shown, picking, width, height, corner) {
-                val snaps = lastPicks.snapsOf(shown)
+            remember(shown, picking, snaps, width, height, corner) {
                 ByCamera { seen -> Aim(shown, picking, seen, width to height, corner, snaps) }
             }
         val aimNow = remember(aims) { { aims.of(session.view.camera) } }

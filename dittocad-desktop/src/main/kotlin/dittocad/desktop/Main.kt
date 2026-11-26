@@ -110,6 +110,8 @@ private fun runCheck(launch: Launch) {
  */
 fun main(args: Array<String>) {
     val launch = Launch.of(args).also { neverCollectOnASchedule() }
+    // The driver is set up for Direct3D while the app starts, not by the window's first frame on the window's thread.
+    Direct3DStart.start()
     darkWindows(java.awt.Color(DittoColorScheme.background.toArgb()))
     if (launch.orbitCheck != null) System.setProperty("dittocad.frameStats", "true")
     runCheck(launch)
@@ -136,10 +138,7 @@ fun main(args: Array<String>) {
     workspace.opened = OpenTimes(kept.resolve("open-times"))::record
     launch.recover?.let { Recovery.restore(workspace, Path.of(it), engine) }
     val recovery = Recovery(kept.resolve("recovery"))
-    launch.files.forEach { workspace.files?.request(FileRequest.OpenAt(File(it).absolutePath)) }
-    // With no file to open first, the engine evaluates the warm-up's model while the window opens: the file opened
-    // from the start page then finds kotl's library set up and the evaluator warm. A file named at launch goes first.
-    val warm = if (launch.files.isEmpty() && launch.recover == null) InterfaceWarmUp(engine.warming) else null
+    val (warm, warmed) = warmUpAndOpen(launch, workspace, engine)
     card?.step(OPENING_WINDOW)
     application {
         val icon = rememberAppIcon()
@@ -154,7 +153,7 @@ fun main(args: Array<String>) {
             // paced by: windows are paced by the screen nearest them).
             SwingWindow(onKeyEvent = keys, create = { checkWindow("$APP_NAME orbit check") }, dispose = ComposeWindow::dispose) {
                 SideEffect { frame = window }
-                Opened(workspace, drawing, card = null)
+                Opened(workspace, drawing, card = null, warm, warmed)
                 LaunchedEffect(Unit) {
                     // The window closes however the check ends: one that failed never stays on the screen.
                     try {
@@ -178,7 +177,7 @@ fun main(args: Array<String>) {
             SideEffect { frame = window }
             val titleBar = rememberTitleBarWindow(state, close, background = DittoColorScheme.background)
             LaunchedEffect(Unit) { WindowsTitleBar.setDarkMode(window, enabled = true) }
-            Opened(workspace, drawing, card, warm)
+            Opened(workspace, drawing, card, warm, warmed)
             // The pointer's moves are handed on as each frame of the window is drawn.
             LaunchedEffect(Unit) { PointerPace.installed?.handOnFrames() }
             App(workspace, titleBar, icon, quit = ::exitApplication)
@@ -219,18 +218,40 @@ private fun ApplicationScope.CaughtWindow(
 }
 
 /**
+ * Opens the files named at launch, at once or ([Launch.afterWarmUp]) once the warm-up has ended, which it answers with
+ * the warm-up and what is done after it. With no file to open first, the engine evaluates the warm-up's model while the
+ * window opens: the file opened from the start page then finds kotl's library set up and the evaluator warm. A file
+ * named at launch goes first, unless it is opened after the warm-up, as from the start page.
+ */
+private fun warmUpAndOpen(launch: Launch, workspace: Workspace, engine: EngineThread): Pair<InterfaceWarmUp?, () -> Unit> {
+    val named = { launch.files.forEach { workspace.files?.request(FileRequest.OpenAt(File(it).absolutePath)) } }
+    if (!launch.afterWarmUp) named()
+    val waits = launch.files.isEmpty() || launch.afterWarmUp
+    val warm = if (waits && launch.recover == null) InterfaceWarmUp(engine.warming) else null
+    return warm to (if (launch.afterWarmUp) named else ({}))
+}
+
+/**
  * Once the window's first frame has drawn: the GPU makes ready all a model's first picture and first turns need, while
  * the start page covers the model's place (or before a file named at launch has opened), the opening [card] closes, and
  * the interface a first pick composes is warmed a frame at a time ([warmUp], an [InterfaceWarmUp]) until a file opens,
  * its model evaluated on the engine's thread: from launch where [warmUp] was made then, else from the first composition.
  */
 @Composable
-internal fun Opened(workspace: Workspace, drawing: ModelDrawing, card: OpeningCard?, warmUp: InterfaceWarmUp? = null) {
+internal fun Opened(
+    workspace: Workspace,
+    drawing: ModelDrawing,
+    card: OpeningCard?,
+    warmUp: InterfaceWarmUp? = null,
+    warmed: () -> Unit = {},
+) {
     LaunchedEffect(Unit) {
         // The warm-up's model is evaluated on the engine's thread from now, where it was not from launch.
         val warm = warmUp ?: InterfaceWarmUp(workspace.evaluations.warming)
         // The first frame has drawn by the time the second one starts.
         withFrameNanos { }
+        // The window's own device holds the driver set up from here: the one made ahead goes.
+        Direct3DStart.release()
         // In the smoothing the view draws in alone: those nobody chose compile their own when chosen.
         (drawing as? ModelSurface)?.warmUp(workspace.viewing.smoothing)
         withFrameNanos { }
@@ -238,6 +259,7 @@ internal fun Opened(workspace: Workspace, drawing: ModelDrawing, card: OpeningCa
         // And what the window composes for a first pick, a frame of it between the window's own, until a file opens.
         val opened = workspace.documents.size
         warm.run(stop = { workspace.documents.size != opened || workspace.files?.opening == true }) { withFrameNanos { } }
+        warmed()
     }
 }
 

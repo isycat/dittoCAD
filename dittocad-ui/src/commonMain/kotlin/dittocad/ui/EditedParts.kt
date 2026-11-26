@@ -109,10 +109,11 @@ internal fun Document.evaluationCarriedOn(
     if (!dragging && !previous.atRest) return null
     val reached = partsReachedSince(previous.document) ?: return null
     val once = Remaking(this, previous, make).made(reached, null, emptyMap())
-    val placing = JointPlacing.of(this, { once.resultOf(it)?.evaluation ?: none }, previous.placing, writes)
+    val placing = JointPlacing.of(this, { once.resultOf(it)?.evaluation ?: none }, previous.placing, writes, reached)
     val placed = jointPlacedRead(placing.joined.placements) ?: return once.carried(placing)
-    val again = Remaking(this, previous, make).made(reachedFrom(reached + partsReadingOthers), placed, once.made)
-    return again.carried(JointPlacing.of(this, { again.resultOf(it)?.evaluation ?: none }, placing, writes))
+    val remade = reachedFrom(reached + partsReadingOthers)
+    val again = Remaking(this, previous, make).made(remade, placed, once.made)
+    return again.carried(JointPlacing.of(this, { again.resultOf(it)?.evaluation ?: none }, placing, writes, remade))
 }
 
 /** The parts [reached] of [document] made again from [previous] by [make], each other part's result carried on. */
