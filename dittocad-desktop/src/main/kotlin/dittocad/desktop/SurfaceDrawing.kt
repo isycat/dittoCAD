@@ -89,6 +89,10 @@ internal val ModelSurface.presentTimes: PresentTimes? get() = (this as? WindowSu
 internal val ModelSurface.stoodIn: Int get() = (this as? WindowSurface)?.view?.stoodIn ?: 0
 internal val ModelSurface.packedOnFramesThread: Int get() = (this as? WindowSurface)?.view?.packedOnFramesThread ?: 0
 
+/** How many batches' meshes the frames' thread joined itself, and how many were joined aside, too many for it. */
+internal val ModelSurface.joinedOnFramesThread: Int get() = (this as? WindowSurface)?.view?.joinedOnFramesThread ?: 0
+internal val ModelSurface.joinedAside: Int get() = (this as? WindowSurface)?.view?.joinedAside ?: 0
+
 /** How the window's surface presents frames: Fifo, or Mailbox where asked for and offered. */
 internal val ModelSurface.presentMode: String get() = (this as? WindowSurface)?.view?.presentMode ?: ""
 

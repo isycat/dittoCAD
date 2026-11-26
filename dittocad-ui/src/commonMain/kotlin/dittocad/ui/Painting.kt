@@ -24,8 +24,8 @@ import dittocad.viewport.SceneBody
  */
 internal class Painting(part: Part, private val evaluation: Evaluation, private val start: Int, private val palette: List<Rgb>) {
     // The group each feature in one stands in: the outermost element holding it.
-    private val groupOf: Map<FeatureId, ElementId> = run {
-        if (part.elements.isEmpty()) return@run emptyMap()
+    private val groupOf: Map<FeatureId, ElementId> by lazy {
+        if (part.elements.isEmpty()) return@lazy emptyMap()
         val parentOf = part.elements.associate { it.id to it.parent }
         val outermost = HashMap<ElementId, ElementId>()
         fun outermostOf(element: ElementId): ElementId = outermost.getOrPut(element) {
@@ -63,7 +63,7 @@ internal class Painting(part: Part, private val evaluation: Evaluation, private 
      * ([partColour]), but where the user or its file gave it a material of its own, and with its faces' own colours kept
      * (report 511).
      */
-    fun outsideContext(shown: SceneBody): SceneBody = if (materialOf(BodyId(shown.id)) != null || shown.color == partColour) {
+    fun outsideContext(shown: SceneBody): SceneBody = if (shown.color == partColour || materialOf(BodyId(shown.id)) != null) {
         shown
     } else {
         SceneBody(shown.id, shown.body, shown.mesh, partColour, shown.faceColors, shown.finish, shown.faceFinishes, shown.shown)
@@ -117,5 +117,5 @@ internal fun Painting.sceneOf(bodies: Map<BodyId, Body>, meshOf: (Body) -> BodyM
  * A scene of [drawn], each body [before] drew as it is drawn now drawn by the same scene body, with what it keeps of
  * itself: a volume an edit left as it was is not named anew.
  */
-internal fun List<SceneBody>.keepingBodiesOf(before: Scene?): Scene =
-    Scene(if (before == null) this else map { drawn -> before.body(drawn.id)?.takeIf { it.looksAs(drawn) } ?: drawn })
+internal fun List<SceneBody>.keepingBodiesOf(before: Scene?): List<SceneBody> =
+    if (before == null) this else map { drawn -> before.body(drawn.id)?.takeIf { it.looksAs(drawn) } ?: drawn }

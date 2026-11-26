@@ -165,15 +165,7 @@ internal class TouchingMitre(
                 to,
             )
         }
-        val margin = Vec3(1.0, 1.0, 1.0) * (start.position.distanceTo(to) * SEAM_MARGIN)
-        val low = Vec3(minOf(start.position.x, to.x), minOf(start.position.y, to.y), minOf(start.position.z, to.z)) - margin
-        val high = Vec3(maxOf(start.position.x, to.x), maxOf(start.position.y, to.y), maxOf(start.position.z, to.z)) + margin
-        return branchToward(
-            Meeting(a.surface, b.surface),
-            Touch(a.surface, b.surface, start.position),
-            to - start.position,
-            Aabb(low, high),
-        )
+        return touchingSeam(a.surface, b.surface, start.position, to)
     }
 
     /** The seam ends on [near]'s contact with its other face, which cuts [far] on to [farFoot] on `g`. */
@@ -208,9 +200,21 @@ internal class TouchingMitre(
 
     private companion object {
         const val MITRE_REACH = 8.0
-        const val SEAM_MARGIN = 0.5
 
         /** The parameter steps at which a path is checked to lie a radius below the face, from where the contacts meet. */
         const val PATH_PROBES = 3
     }
 }
+
+/**
+ * The branch of [first] and [second]'s meeting that leaves [start], where they touch, towards [to], traced only about
+ * the two, within half their distance again on every side.
+ */
+internal fun touchingSeam(first: Surface, second: Surface, start: Vec3, to: Vec3): Curve {
+    val margin = Vec3(1.0, 1.0, 1.0) * (start.distanceTo(to) * SEAM_MARGIN)
+    val low = Vec3(minOf(start.x, to.x), minOf(start.y, to.y), minOf(start.z, to.z)) - margin
+    val high = Vec3(maxOf(start.x, to.x), maxOf(start.y, to.y), maxOf(start.z, to.z)) + margin
+    return branchToward(Meeting(first, second), Touch(first, second, start), to - start, Aabb(low, high))
+}
+
+private const val SEAM_MARGIN = 0.5

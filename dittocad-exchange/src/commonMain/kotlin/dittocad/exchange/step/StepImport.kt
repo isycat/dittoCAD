@@ -21,6 +21,7 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.offsetAlongNormal
+import dittocad.kernel.geometry.readTo
 import dittocad.kernel.geometry.startingAt
 import dittocad.kernel.geometry.transposed
 import dittocad.kernel.math.Frame
@@ -432,7 +433,8 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
     private val vertexPoints: List<Vec3> by lazy { file.ofType("VERTEX_POINT").map { point(file[it.attributes("VERTEX_POINT")[1]]) } }
 
     private fun elementary(entity: StepEntity): Surface {
-        if (StepSplines.isSurface(entity)) return StepSplines.surface(entity, file, scale)
+        // Its edges lie off it by up to the accuracy the file states, and a point beside the last along one is trusted that near.
+        if (StepSplines.isSurface(entity)) return StepSplines.surface(entity, file, scale).readTo(accuracy)
         if (entity.records.size > 1) throw StepException("#${entity.id}: a face on a ${described(entity)} is not read yet")
         val attributes = entity.attributes()
         val frame = { frame(file[attributes[1]]) }

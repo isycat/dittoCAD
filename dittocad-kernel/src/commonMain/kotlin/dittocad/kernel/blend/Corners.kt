@@ -363,18 +363,18 @@ internal class Corners(
 
     /**
      * Two blends sharing face `s` where four faces meet: they meet in a seam down from `s` until it reaches the fourth
-     * face `z`, which then cuts each blend on to where its contact with its other face meets `z`.
+     * face `z`, which then cuts each blend on to where its contact with its other face meets `z`. Fillets of different
+     * radii meet in the branch of their surfaces' meeting from where they touch on `s` to where both meet `z`.
      */
     private fun fanMitre(vertex: Vertex, a: Sweep, b: Sweep, faces: List<Face>, between: (Face, Face) -> Edge): Joint {
         val s = if (a.forward === b.forward || a.forward === b.backward) a.forward else a.backward
         val (x, y) = a.other(s) to b.other(s)
         val z = faces.single { it !== s && it !== x && it !== y }
-        if (roundsApart(a, b)) {
-            notBuilt("two fillets of different radii sharing a face where four faces meet", vertex, faces.map(Face::name))
-        }
         val start = Vertex(meet(a.contact(s), b.contact(s), tolerance))
-        val seam = seam(a, b, vertex)
-        val triple = Vertex(seamCrossing(seam, planeOf(z), vertex.position))
+        val triple = Vertex(
+            if (roundsApart(a, b)) commonPoint(a, b, planeOf(z), vertex) else seamCrossing(seam(a, b, vertex), planeOf(z), vertex.position),
+        )
+        val seam = if (roundsApart(a, b)) touchingSeam(a.surface, b.surface, start.position, triple.position) else seam(a, b, vertex)
         if (listOf(a, b).any { it.across(triple.position) !in 0.0..1.0 }) {
             notBuilt(
                 "two blends whose seam leaves their sections before it reaches the fourth face at their vertex",
@@ -407,6 +407,15 @@ internal class Corners(
                 listOf(near),
                 remedy = "use a smaller radius",
             )
+    }
+
+    /** Where [plane] meets both [a]'s and [b]'s surfaces within their sections, nearest [vertex]. */
+    private fun commonPoint(a: Sweep, b: Sweep, plane: Plane, vertex: Vertex): Vec3 {
+        val cut = section(a.surface, plane, tolerance)
+        return curveSurfaceContact(cut, 0.0, checkNotNull(cut.period), b.surface, tolerance).parameters.map(cut::point)
+            .filter { a.across(it) in 0.0..1.0 && b.across(it) in 0.0..1.0 }
+            .minByOrNull { it.distanceTo(vertex.position) }
+            ?: notBuilt("two fillets of different radii whose seam misses the fourth face at their vertex", vertex, listOf(a.forward.name))
     }
 
     /** A mitre seen from the blend whose contact line on its other face `x` reaches the third edge `g` first. */
@@ -882,8 +891,9 @@ private const val REACH_IN_SETBACKS = 1000.0
 
 /**
  * A convex and a concave fillet sharing face `s`, where the other face `y` of one of them (the wrapper) is square to the
- * other (the core) and to `s`: the wrapper's ball rolls on over the core's cylinder, so its path bends round the core's
- * axis in a circle twice the radius out, sweeping a torus patch that the core's other face `x` cuts in a [TorusSection].
+ * other (the core) and to `s`: the wrapper's ball rolls on over the core's cylinder, so its centre bends round the core's
+ * axis in a circle both radii out, sweeping a torus patch, the wrapper's radius round, that the core's other face `x`
+ * cuts in a [TorusSection].
  */
 internal fun Corners.wrapJoint(vertex: Vertex, a: Sweep, b: Sweep, between: (Face, Face) -> Edge): Joint {
     val s = if (a.forward === b.forward || a.forward === b.backward) a.forward else a.backward
@@ -893,41 +903,34 @@ internal fun Corners.wrapJoint(vertex: Vertex, a: Sweep, b: Sweep, between: (Fac
     }
     val (convex, concave) = if (a.convex) a to b else b to a
     val squared = listOf(convex to concave, concave to convex).firstOrNull { (core, wrapper) -> square(wrapper, core) }
-    val radius = (convex.section as? Section.Round)?.radius ?: return chamferWrap(vertex, convex, concave, s, between)
+    if (convex.section !is Section.Round) return chamferWrap(vertex, convex, concave, s, between)
     if (squared == null) return ObliqueWrap(vertex, Wrapping(convex, concave, s), between, name, tolerance).joint()
-    if (roundsApart(a, b)) {
-        fail(
-            FailureKind.UNSUPPORTED_GEOMETRY,
-            "a convex and a concave fillet of different radii, one's face square to the other's, are not built yet",
-            listOf(vertex.position),
-            listOf(a.forward, a.backward, b.forward, b.backward).distinct().map(Face::name),
-        )
-    }
     val (core, wrapper) = squared
+    val (round, ball) = core.section.size to wrapper.section.size
     val (x, y) = core.other(s) to wrapper.other(s)
     val g = between(x, y)
     val inward = if (core.convex) 1.0 else -1.0
     val up = outwardNormal(y) * (if (wrapper.convex) -1.0 else 1.0)
     val toS = outwardNormal(s) * inward
     val toX = outwardNormal(x) * inward
-    val centre = crossing(checkNotNull(core.axis), Plane(Frame.fromZ(planeOf(y).frame.origin + up * radius, up)), tolerance)
+    val centre = crossing(checkNotNull(core.axis), Plane(Frame.fromZ(planeOf(y).frame.origin + up * ball, up)), tolerance)
     val start = Vertex(meet(core.contact(s), wrapper.contact(s), tolerance))
-    val junction = centre + toS * (2 * radius)
-    val onWall = Vertex(junction - up * radius)
-    val node = Vertex(centre + toX * radius)
-    val wallCentre = centre - up * radius
+    val junction = centre + toS * (round + ball)
+    val onWall = Vertex(junction - up * ball)
+    val node = Vertex(centre + toX * round)
+    val wallCentre = centre - up * ball
     val across = (up cross toX).let { if ((it dot toS) > 0.0) it else -it }
-    val section = TorusSection(centre, up, toX, across, 2 * radius, radius)
+    val section = TorusSection(centre, up, toX, across, round + ball, ball)
     // Where x's section of the torus reaches the wall: on the third edge short of the corner where that edge is convex,
     // as at a step, and past it where it is concave, as at a post's foot.
     val foot = Vertex(section.point(3 * PI / 2))
     val middle = (toS + toX).normalized()
-    val torus = Torus(Frame.fromZ(centre, up, -middle), 2 * radius, radius, PI / 4)
-    val equator = along(Circle(Frame.fromZ(centre, up), radius), start, node, centre + middle * radius)
-    val junctionCircle = Circle(Frame.fromZ(junction, wrapper.direction), radius)
-    val junctionArc = along(junctionCircle, start, onWall, junction - (toS + up).normalized() * radius)
+    val torus = Torus(Frame.fromZ(centre, up, -middle), round + ball, ball, PI / 4)
+    val equator = along(Circle(Frame.fromZ(centre, up), round), start, node, centre + middle * round)
+    val junctionCircle = Circle(Frame.fromZ(junction, wrapper.direction), ball)
+    val junctionArc = along(junctionCircle, start, onWall, junction - (toS + up).normalized() * ball)
     val wallMiddle = ((onWall.position - wallCentre).normalized() + (foot.position - wallCentre).normalized()).normalized()
-    val wallArc = along(Circle(Frame.fromZ(wallCentre, up), 2 * radius), onWall, foot, wallCentre + wallMiddle * (2 * radius))
+    val wallArc = along(Circle(Frame.fromZ(wallCentre, up), round + ball), onWall, foot, wallCentre + wallMiddle * (round + ball))
     val cut = Edge(section, PI, 3 * PI / 2, node, foot)
     val forward = wrapper.convex
     val patch = Face(

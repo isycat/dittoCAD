@@ -11,6 +11,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.renamed
 import dittocad.kernel.topology.transformed
+import dittocad.model.document.Feature
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Part
 
@@ -53,6 +54,16 @@ internal class StepFiles(private val tolerance: Tolerance, private val tasks: Ta
         if (wanted.isEmpty()) return
         wanted.zip(tasks.all(wanted.map { step -> { readable(step) } })).forEach { (step, found) -> keep(step, found) }
     }
+
+    /** Reads the file [feature] of [part] holds, the one feature an edit changed, where it is not kept yet ([readFor]). */
+    fun readFor(part: Part, feature: Feature) {
+        val step = (feature.definition as? ImportedFeature)?.takeIf { it.fromFile && !feature.suppressed }?.step ?: return
+        if (step !in solids) readFor(part)
+    }
+
+    /** Whether the file [feature] holds, where it holds one and is not suppressed, is kept. */
+    fun keeps(feature: Feature): Boolean =
+        (feature.definition as? ImportedFeature)?.takeIf { it.fromFile && !feature.suppressed }?.step?.let { it in solids } ?: true
 
     /** The files the features of [part] that are not suppressed hold and that are not kept yet. */
     fun unreadOf(part: Part): List<String> = part.features.filterNot {

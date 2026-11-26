@@ -227,6 +227,32 @@ class PathSweepTest {
         assertTrue(torus.faces.all { it.surface is Torus })
     }
 
+    /**
+     * A square swept round a skew hexagon along six edges of a cube, each corner a quarter turn of radius 5: the path is
+     * not flat, so a frame carried round it comes back turned, and the square meets its own start turned. The tube's
+     * volume is its square's area along the path's length, the square centred on the path.
+     */
+    @Test
+    fun aClosedPathRoundACubesEdgesClosesTheTubeTurned() {
+        val corners = listOf(0 to 0 to 0, 1 to 0 to 0, 1 to 1 to 0, 1 to 1 to 1, 0 to 1 to 1, 0 to 0 to 1)
+            .map { (xy, z) -> Vec3(20.0 * xy.first, 20.0 * xy.second, 20.0 * z) }
+        // Laid so the path leaves the origin along +z, square to the profile's plane.
+        val laid = { v: Vec3 -> Vec3(v.y, v.z, v.x - 10.0) }
+        val turn = { v: Vec3 -> Vec3(v.y, v.z, v.x) }
+        val radius = 5.0
+        val pieces = (1..6).flatMap { i ->
+            val corner = corners[i % 6]
+            val coming = (corner - corners[i - 1]).normalized()
+            val going = (corners[(i + 1) % 6] - corner).normalized()
+            listOf(
+                PathPiece.LineTo(laid(corner - coming * radius)),
+                PathPiece.ArcTo(laid(corner + going * radius), laid(corner - coming * radius + going * radius), turn(coming cross going)),
+            )
+        } + PathPiece.LineTo(Vec3.ZERO)
+        val tube = swept(Profile.rectangle(2.0, 2.0, Vec2(-1.0, -1.0)), SweepPath(Vec3.ZERO, pieces))
+        assertNear(4.0 * (6 * 10.0 + 6 * PI / 2 * radius), checkedProperties(tube).volume, 1e-12)
+    }
+
     @Test
     fun aPathMayLeaveToEitherSideOfItsProfile() {
         val bar = Profile.rectangle(4.0, 3.0, Vec2(-1.0, -2.0))

@@ -117,6 +117,22 @@ class EditIsolationWorkTest {
         assertIsolated("volumes", few, many, MANY - FEW, BYTES_PER_VOLUME)
     }
 
+    @Test
+    fun anEditOfTheLastVolumeAmongManyInOnePartCostsWhatItDoesAmongFew() {
+        val edit = { document: Document, k: Int ->
+            document.updatingPart(document.parts.single().id) { part ->
+                part.updating(part.features.last().id) {
+                    it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = height(k)))
+                }
+            }
+        }
+        perEdit(elementsDocument(FEW), edit)
+        val many = perEdit(elementsDocument(MANY), edit)
+        val few = perEdit(elementsDocument(FEW), edit)
+        assertEquals(1, few.meshed, "the edited block alone meshed")
+        assertIsolated("the last volume", few, many, MANY - FEW, BYTES_PER_LAST_VOLUME)
+    }
+
     private companion object {
         const val FEW = 40
         const val MANY = 400
@@ -134,9 +150,17 @@ class EditIsolationWorkTest {
         // bytes a part.
         const val BYTES_PER_PART = 2_000L
 
-        // What one volume more in the part may cost an edit of another: a ceiling while the part's evaluation still goes
-        // through every feature, its kept result recorded again (PERF-29). About 8,300 bytes a volume before each
-        // feature's reads were found once a feature and a chain's steps were found among its own.
-        const val BYTES_PER_VOLUME = 8_500L
+        // What one volume more in the part may cost an edit of another (PERF-29). About 8,300 bytes a volume before each
+        // feature's reads were found once a feature and a chain's steps were found among its own, about 3,200 once the
+        // steps before the edited one were carried on, about 520 once the steps after it that read nothing it wrote were
+        // taken as they stood, about 180 once the window drew the volume made anew in its place among those as found, about
+        // 60 once the part's box was found again without a box made for each volume, about 40 once the order was checked
+        // for the edited feature alone and the part's own volumes were drawn without being listed again.
+        const val BYTES_PER_VOLUME = 64L
+
+        // What one volume more before the edited one may cost: the part's evaluation carries the steps before it on,
+        // never going through them again (PERF-29), and the window carries on what it found of the volumes they made, their
+        // scene, meshes and box (window intake), about 50 bytes a volume. About 5,000 bytes a volume before both.
+        const val BYTES_PER_LAST_VOLUME = 64L
     }
 }

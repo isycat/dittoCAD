@@ -51,6 +51,8 @@ internal class PlacedAhead(
     /** Where the view was put back from and where the part stood, that [at] was found from; null where not kept. */
     val from: Transform? = null,
     val placement: Transform? = null,
+    /** The first of [bodies], those of the volumes [scene] drew as found before it ([SceneBodies.leadSharedWith]), placed. */
+    val lead: List<SceneBody> = emptyList(),
 )
 
 /**
@@ -68,14 +70,11 @@ internal fun placedAhead(
 ): Map<PartId, PlacedAhead> {
     val (frame, seenAs, active) = seen
     val from = (frame ?: placements[seenAs] ?: Transform.IDENTITY).inverse()
-    fun placed(part: PartId, result: Session.PartResult, at: Transform, place: (SceneBody) -> SceneBody): PlacedAhead =
-        before?.get(part)?.takeIf { it.scene === result.scene && it.at == at }
-            ?: PlacedAhead(result.scene, at, result.scene.bodies.map(place), result.scene.bodies.size)
     // What the window frames the parts by, and picks their volumes by, found here, off its thread: each volume's box
     // side by side, as a placed copy of a file's solid measures each of its edges anew.
     // Only the parts made anew since [before]: the others' boxes were found when they were.
     val fresh = parts.entries.filter { (part, result) -> before?.get(part)?.scene !== result.scene }.map { it.value }
-    inParallel(fresh.flatMap { result -> result.scene.bodies.map { it.body } }) { it.bounds }
+    inParallel(fresh.flatMap { result -> result.unbounded().map { it.body } }) { it.bounds }
     fresh.forEach { it.bounds }
     val all = HashMap<PartId, PlacedAhead>(order.size * 2)
     for (part in order) {
@@ -86,9 +85,33 @@ internal fun placedAhead(
     // Looked at in its part, or whole from where it stands, the part opened is drawn where it is made.
     parts[active]?.let { result ->
         val at = ownPlaced(frame, placements[seenAs]) ?: return@let
-        all[seenAs] = placed(seenAs, result, at) { result.painting.outsideContext(it).movedBy(at) }
+        all[seenAs] = placedAgain(result, at, before?.get(seenAs)) { result.painting.outsideContext(it).movedBy(at) }
     }
     return all
+}
+
+/**
+ * [result]'s volumes placed by [place] where [at] puts them: as [before] placed them where it placed this scene so, else
+ * those the scene draws first as found for the scene [before] placed carried on, and only those after them placed anew.
+ */
+private fun placedAgain(result: Session.PartResult, at: Transform, before: PlacedAhead?, place: (SceneBody) -> SceneBody): PlacedAhead {
+    val was = before?.takeIf { it.at == at }
+    if (was != null && was.scene === result.scene) return was
+    // The volumes an edit left as they were, drawn first as found before, stand where they were placed for the
+    // scene before: only those after them are placed anew.
+    val own = result.scene.own
+    val shared = was?.let { result.scene.found.sharedWith(it.scene.found) }
+    val count = shared?.count ?: 0
+    val kept = when {
+        count == 0 -> own.subList(0, 0).map(place)
+        was?.lead?.size == count -> was.lead
+        else -> was?.bodies?.subList(0, count)?.toList().orEmpty()
+    }
+    // Those an edit made anew in their places are placed anew in them: no other.
+    val lead =
+        shared?.differing?.takeIf { it.isNotEmpty() }?.let { places -> patchedList(kept, places.associateWith { place(own[it]) }) } ?: kept
+    val after = own.subList(lead.size, own.size).map(place)
+    return PlacedAhead(result.scene, at, if (lead.isEmpty()) after else JoinedList(lead, after), after.size, lead = lead)
 }
 
 /**

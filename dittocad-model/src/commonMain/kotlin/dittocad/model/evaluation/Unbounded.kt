@@ -47,6 +47,33 @@ internal class Reach {
     /** The volumes come since the box was last asked for, not yet measured. */
     private val coming = ArrayList<Body>()
 
+    // Of those, the ones that came before this was copied from another ([copy]): shared with it, never changed; by
+    // their places there, those gone since.
+    private var inherited: List<Body> = emptyList()
+    private var inheritedGone: MutableSet<Int>? = null
+
+    /**
+     * This as it stands, to go on apart from it: the volumes not yet measured shared, not copied, so a scope begun
+     * from another's record costs what comes after.
+     */
+    fun copy(): Reach = Reach().also { copy ->
+        least.copyInto(copy.least)
+        most.copyInto(copy.most)
+        atLeast.copyInto(copy.atLeast)
+        atMost.copyInto(copy.atMost)
+        copy.count = count
+        copy.lost = lost
+        copy.box = box
+        if (!lost) {
+            val gone = inheritedGone
+            copy.inherited = when {
+                coming.isEmpty() && gone.isNullOrEmpty() -> inherited
+                inherited.isEmpty() -> coming.toList()
+                else -> inherited.filterIndexed { place, _ -> gone?.contains(place) != true } + coming
+            }
+        }
+    }
+
     /** [body] is one of them now. */
     fun add(body: Body) {
         box = null
@@ -81,6 +108,7 @@ internal class Reach {
             coming.removeAt(waiting)
             return
         }
+        if (forgetInherited(body)) return
         val (low, high) = body.bounds.let { it.min.list() to it.max.list() }
         count--
         var emptied = false
@@ -89,7 +117,24 @@ internal class Reach {
             if (high[axis] == most[axis] && --atMost[axis] == 0) emptied = true
         }
         lost = emptied && count > 0
-        if (lost) coming.clear()
+        if (lost) forgetComing()
+    }
+
+    /** Forgets [body] where it is among those inherited and not measured yet; false where it is not. */
+    private fun forgetInherited(body: Body): Boolean {
+        val gone = inheritedGone
+        // Looked for from the last back, no place boxed but the one found.
+        var shared = inherited.size - 1
+        while (shared >= 0 && !(inherited[shared] === body && gone?.contains(shared) != true)) shared--
+        if (shared < 0) return false
+        (gone ?: HashSet<Int>().also { inheritedGone = it }) += shared
+        return true
+    }
+
+    private fun forgetComing() {
+        coming.clear()
+        inherited = emptyList()
+        inheritedGone = null
     }
 
     /** The box they lie in together, found anew from [all] of them where a side lost its last; null of none. */
@@ -97,11 +142,12 @@ internal class Reach {
         if (lost) {
             lost = false
             count = 0
-            coming.clear()
+            forgetComing()
             all().forEach(::counted)
         }
+        inherited.forEachIndexed { place, body -> if (inheritedGone?.contains(place) != true) counted(body) }
         coming.forEach(::counted)
-        coming.clear()
+        forgetComing()
         if (count == 0) return null
         return box ?: Aabb(Vec3(least[0], least[1], least[2]), Vec3(most[0], most[1], most[2])).also { box = it }
     }

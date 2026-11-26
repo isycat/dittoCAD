@@ -20,6 +20,7 @@ import dittocad.kernel.topology.Body
 import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
 import dittocad.model.document.FaceLink
+import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ModelPlace
 import dittocad.model.document.Part
@@ -293,11 +294,14 @@ private fun on(point: Int, found: Found, off: Double?): List<SpaceRelation> = wh
     is Found.Ring -> listOf(SpaceRelation.OnTorus(point, found.centre, found.axis, found.major, found.minor))
 }
 
-/** Each sketch of [part] drawn in space, solved with [parameters] against [bodies]: what the part made. */
-internal fun spaceSketchesOf(part: Part, parameters: Map<String, Quantity>, bodies: Map<BodyId, Body>): Map<FeatureId, SolvedSpaceSketch> =
-    part.features.filterNot { it.suppressed }.mapNotNull { feature ->
-        ((feature.definition as? SketchFeature)?.sketch?.space)?.let { feature.id to solveSpaceSketch(it, parameters, bodies) }
-    }.toMap()
+/** Of [sketches], each 3D sketch solved among [bodies]. */
+internal fun spaceSketchesOf(
+    sketches: List<Feature>,
+    parameters: Map<String, Quantity>,
+    bodies: Map<BodyId, Body>,
+): Map<FeatureId, SolvedSpaceSketch> = sketches.mapNotNull { feature ->
+    ((feature.definition as? SketchFeature)?.sketch?.space)?.let { feature.id to solveSpaceSketch(it, parameters, bodies) }
+}.toMap()
 
 /** The faces [space] holds to, and those its edges lie between: what must be made before it is solved. */
 internal fun spaceFacesOf(space: SpaceSketch): List<FaceLink> = space.constraints.flatMap { constraint ->

@@ -32,8 +32,8 @@ internal class Wrapping(val core: Sweep, val wrapper: Sweep, val s: Face)
 /**
  * A concave fillet meeting a convex one on shared face `s` where the concave one's other face `y` is not square to the
  * convex one: the concave ball climbs onto the convex fillet as where they are square, its centre now running where the
- * cylinder twice the radius from the convex fillet's axis meets `y` moved out by the radius, an ellipse, so it sweeps a
- * pipe. The pipe touches the concave fillet's end ring, `y` along the path moved back onto it, and the convex fillet along
+ * cylinder both radii from the convex fillet's axis meets `y` moved out by the concave radius, an ellipse, so it sweeps
+ * a pipe of that radius. The pipe touches the concave fillet's end ring, `y` along the path moved back onto it, and the convex fillet along
  * the path's nearest points on it; the convex fillet's other face `x` cuts it along a branch leaving the point where it
  * touches the pipe.
  */
@@ -50,15 +50,16 @@ internal class ObliqueWrap(
     private val x = core.other(s)
     private val y = wrapper.other(s)
     private val names = listOf(s, x, y).map(Face::name)
-    private val radius = (core.section as Section.Round).radius
-    private val reach = radius * WRAP_REACH
+    private val round = core.section.size
+    private val ball = wrapper.section.size
+    private val reach = maxOf(round, ball) * WRAP_REACH
     private val axis = checkNotNull(core.axis)
     private val frame = Frame.fromZ(axis.origin, axis.direction)
-    private val wide = Cylinder(frame, 2 * radius)
+    private val wide = Cylinder(frame, round + ball)
     private val inward = if (core.convex) 1.0 else -1.0
     private val toX = outwardNormal(x) * inward
 
-    /** Where the concave ball's centre, keeping to its own axis, comes twice the radius from the convex fillet's. */
+    /** Where the concave ball's centre, keeping to its own axis, comes both radii from the convex fillet's. */
     private val junction: Vec3 = run {
         val wrapperAxis = checkNotNull(wrapper.axis)
         val near = wrapperAxis.parameter(vertex.position)
@@ -76,20 +77,20 @@ internal class ObliqueWrap(
     private val up: Vec3 = (junction - y.surface.point(y.surface.parameters(junction))).normalized()
 
     private val start = Vertex(meet(core.contact(s), wrapper.contact(s), tolerance))
-    private val onWall = Vertex(junction - up * radius)
+    private val onWall = Vertex(junction - up * ball)
 
     /** Where the ball's path is straight out from the convex fillet's axis towards `x`: there it touches the fillet on `x`. */
     private val node: Vertex = run {
         val rise = up dot axis.direction
         if (abs(rise) <= tolerance.angular) notBuilt("a concave fillet climbing a convex one along a straight path")
-        Vertex(axis.point((up dot (junction - axis.origin - toX * (2 * radius))) / rise) + toX * radius)
+        Vertex(axis.point((up dot (junction - axis.origin - toX * (round + ball))) / rise) + toX * round)
     }
 
     private val path: Curve = section(wide, Plane(Frame.fromZ(junction, up)), tolerance)
 
     /** Where the ball's contact with `y` meets the edge between `x` and `y`. */
     private val foot: Vertex = run {
-        val footCylinder = Cylinder(frame.copy(origin = frame.origin - up * radius), 2 * radius)
+        val footCylinder = Cylinder(frame.copy(origin = frame.origin - up * ball), round + ball)
         val line = lineOf(between(x, y))
         val near = line.parameter(vertex.position)
         Vertex(
@@ -106,7 +107,7 @@ internal class ObliqueWrap(
     }
 
     /** The pipe, seamed half a turn from the middle of the patch's angular span. */
-    private val pipe: Pipe = Pipe(path, radius, y.surface, -PI).let { probe ->
+    private val pipe: Pipe = Pipe(path, ball, y.surface, -PI).let { probe ->
         val from = probe.parameters(onWall.position).y
         probe.copy(seam = from + wrapped(probe.parameters(start.position).y - from, -PI, TWO_PI) / 2 - PI)
     }
@@ -125,13 +126,13 @@ internal class ObliqueWrap(
         val cut = along(branch, node, foot, middle(node, foot))
         val toS = outwardNormal(s) * inward
         val junctionArc = along(
-            Circle(Frame.fromZ(junction, wrapper.direction), radius),
+            Circle(Frame.fromZ(junction, wrapper.direction), ball),
             start,
             onWall,
-            junction - (toS + up).normalized() * radius,
+            junction - (toS + up).normalized() * ball,
         )
-        val wallArc = along(shifted(path, up * -radius), onWall, foot, middle(onWall, foot))
-        val equator = along(ContactCurve(path, Cylinder(frame, radius)), start, node, middle(start, node))
+        val wallArc = along(shifted(path, up * -ball), onWall, foot, middle(onWall, foot))
+        val equator = along(ContactCurve(path, Cylinder(frame, round)), start, node, middle(start, node))
         val patch = Face(
             pipe,
             wrapper.convex,

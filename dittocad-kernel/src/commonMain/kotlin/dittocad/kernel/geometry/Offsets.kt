@@ -81,6 +81,35 @@ internal fun Surface.hessian(p: Vec3): Matrix3 = when (this) {
         ?: distanceHessian(p)
 }
 
+/**
+ * [hessian]'s form along [along], `aᵀ H a`: how sharply the offset of the surface through [p] bends along it, times its
+ * length squared. Worked as numbers where the surface's kind lets it be: a point's every step onto a curve two surfaces
+ * meet in asks it of both, and the matrices each made were most of the garbage a clash search's traces left.
+ */
+internal fun Surface.bendAlong(p: Vec3, along: Vec3): Double = when (this) {
+    is Plane -> 0.0
+    is Cylinder -> roundAlong(frame, p, along)
+    is Cone -> roundAlong(frame, p, along) / sqrt(1.0 + slope * slope)
+    is Sphere -> {
+        val offset = p - frame.origin
+        val distance = offset.length
+        val share = (offset dot along) / distance
+        ((along dot along) - share * share) / distance
+    }
+    is BSplineSurface -> distanceBendAlong(p, along)
+    else -> hessian(p).form(along)
+}
+
+/** [circling]'s form along [along] about [frame]'s z axis, weighed by one over [p]'s distance from the axis. */
+private fun roundAlong(frame: Frame, p: Vec3, along: Vec3): Double {
+    val axis = frame.z
+    val offset = p - frame.origin
+    val across = offset - axis * (offset dot axis)
+    val distance = across.length
+    val round = (axis cross across) dot along
+    return round / distance * (round / distance) / distance
+}
+
 /** The unit direction from [frame]'s z axis to [p], square to the axis, with the distance. */
 private fun around(frame: Frame, p: Vec3): Pair<Vec3, Double> {
     val offset = p - frame.origin
@@ -187,7 +216,8 @@ internal fun Curve.curvature(t: Double): Vec3 = when (this) {
  */
 internal fun bendingBetween(first: Surface, second: Surface, p: Vec3, tangent: Vec3): Vec3 {
     val (na, nb) = first.gradient(p) to second.gradient(p)
-    val (ka, kb) = first.hessian(p).form(tangent) to second.hessian(p).form(tangent)
+    val ka = first.bendAlong(p, tangent)
+    val kb = second.bendAlong(p, tangent)
     val c = na dot nb
     val squeeze = 1.0 - c * c
     return na * ((-ka + c * kb) / squeeze) + nb * ((-kb + c * ka) / squeeze)
@@ -219,8 +249,7 @@ private fun Surface.pastSides(
     val uv = parameters(p)
     val pastU = !closedU && (uv.x <= spanU.start || uv.x >= spanU.endInclusive)
     val pastV = uv.y <= spanV.start || uv.y >= spanV.endInclusive
-    val (offset, normal) = (p - point(uv)) to normal(uv)
-    val sideways = (offset - normal * (offset dot normal)).length > SIDEWAYS * maxOf(1.0, p.length)
+    val sideways = standsSideways(p - point(uv), normal(uv), p)
     return when {
         !sideways || (!pastU && !pastV) -> null
         pastU && pastV -> Matrix3.ZERO
@@ -233,6 +262,10 @@ private fun Surface.pastSides(
 
 /** How far sideways, as a share of a point's distance from the origin, a point stands off a side of a patch to lie past it. */
 private const val SIDEWAYS = 1e-9
+
+/** Whether [p], [offset] from its nearest point of a surface whose unit normal there is [normal], stands off it sideways. */
+internal fun standsSideways(offset: Vec3, normal: Vec3, p: Vec3): Boolean =
+    (offset - normal * (offset dot normal)).length > SIDEWAYS * maxOf(1.0, p.length)
 
 /** The second derivatives of a distance whose [gradient] is known, measured about [p] over a step as fine as rounding allows. */
 private fun measuredHessian(p: Vec3, gradient: (Vec3) -> Vec3): Matrix3 {

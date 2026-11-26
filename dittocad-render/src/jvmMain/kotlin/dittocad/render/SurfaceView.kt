@@ -45,7 +45,9 @@ class SurfaceView(private val surface: Component) {
         }
     }
     private val window = SwingWindowSubsystem(providedCanvas = surface, makeFocusable = false)
-    private var view: ModelView? = null
+
+    // Set on the frames' thread, read by [ready] on the window's.
+    @Volatile private var view: ModelView? = null
 
     /** The GPU the frames are drawn with, once the first is. */
     private var backend: RenderBackendWgpu4k? = null
@@ -106,11 +108,20 @@ class SurfaceView(private val surface: Component) {
         synchronized(ready) { lastAsked?.let { (frame, at, shown) -> driver.show(Shown(ready.pass(frame), at, shown, System.nanoTime())) } }
     }
 
-    /** How many frames stood in for one whose scene's meshes were not yet made ready for the GPU. */
-    val stoodIn: Int get() = ready.stoodIn
+    /** The batches too big to join on the frames' thread, joined on [packers] while the scene shown last stands in. */
+    private val joins = JoinsAside(packs, packers, JOINED_ON_FRAMES_THREAD) { driver.again() }
+
+    /** How many frames stood in for one whose scene's meshes were not yet made ready for the GPU, or joined. */
+    val stoodIn: Int get() = ready.stoodIn + joins.stoodIn
+
+    /** How many batches' meshes were joined off the frames' thread, too many to join on it. */
+    val joinedAside: Int get() = joins.joinedAside
 
     /** How many body meshes the frames' thread made ready for the GPU itself, none being made ready ahead. */
     val packedOnFramesThread: Int get() = packs.madeOnUse
+
+    /** How many batches' meshes the frames' thread joined itself, none being joined ahead for them. */
+    val joinedOnFramesThread: Int get() = packs.joinedOnUse
 
     /** When each frame reached the surface, and when the window gave what it shows: what the pace check measures. */
     val presentTimes = PresentTimes()
@@ -254,7 +265,7 @@ class SurfaceView(private val surface: Component) {
                 model.show(shown.frame.emptied())
                 window.renderFrame()
             }
-            model.show(shown.frame)
+            model.show(joins.pass(shown.frame, model::toJoin))
             placed = within
             // kool takes a new size with the frame after the one it first sees it in, as [Offscreen.render] allows for:
             // that frame is drawn and not kept. The size in pixels: a window moved to a screen of another scale keeps
@@ -356,6 +367,9 @@ class SurfaceView(private val surface: Component) {
     private companion object {
         /** How many times a frame its surface gave no texture for is shown again by itself, and how long after each. */
         const val TRIES = 40
+
+        /** The most corners and lines a frame joins into batches on the frames' thread: a few milliseconds' copying. */
+        const val JOINED_ON_FRAMES_THREAD = 100_000L
         const val AGAIN_MILLIS = 25L
 
         /** How long a screenshot waits for the model's picture, and how many frames it draws for it at most. */

@@ -10,8 +10,10 @@ import de.fabmax.kool.platform.headless.HeadlessFrame
 import de.fabmax.kool.platform.headless.HeadlessFrameLoop
 import de.fabmax.kool.platform.headless.HeadlessPixelFormat
 import de.fabmax.kool.platform.headless.HeadlessWindowSubsystem
+import dittocad.kernel.mesh.BodyMesh
 import dittocad.viewport.Framing
 import dittocad.viewport.ModelFrame
+import dittocad.viewport.Scene
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
@@ -131,6 +133,12 @@ class OffscreenView(private val cullLines: Boolean = true, private val packs: Bo
     internal fun place(place: ModelPlace?) {
         val model = view
         Offscreen.on { model.place(place) }
+    }
+
+    /** The meshes showing [scene] would join into batches on the frames' thread ([ModelView.toJoin]). */
+    internal fun toJoin(scene: Scene): List<BodyMesh> {
+        val model = view
+        return Offscreen.on { model.toJoin(scene) }
     }
 
     /** How many body meshes have been uploaded since this was made. */

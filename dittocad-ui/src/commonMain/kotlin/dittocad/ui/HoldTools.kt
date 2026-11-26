@@ -366,8 +366,40 @@ private class LineIds(
 
 /** Whether [way] places something from what is picked in the part in front, outside a sketch. */
 private fun Workspace.places(way: Way): Boolean = way.usable?.invoke(this) ?: (
-    front?.let { it.view.sketch.feature == null && (way.offered?.invoke(it) ?: (way.datum(it) != null)) } == true
+    front?.let { it.view.sketch.feature == null && (way.offered?.invoke(it) ?: waysPlaced.of(it, way)) } == true
     )
+
+/**
+ * Whether each way places a datum from what is picked, found once for each pick in each evaluation: a click asked every
+ * way twice over and more, the action bar's and the hold menus' questions, each building its datum, its corners and
+ * links found on the window's thread (a 53 ms click frame on the Wabeco support, 2026-11-26). Counted in [built].
+ */
+internal class WaysPlaced {
+    private var asked: Asked? = null
+    private val placed = HashMap<Way, Boolean>()
+
+    /** How many datums the ways built to answer whether they place one. */
+    var built = 0L
+        private set
+
+    fun of(session: Session, way: Way): Boolean {
+        val now = Asked(session, session.view.selection, session.evaluation, session.document)
+        if (asked?.isAsOf(now) != true) {
+            placed.clear()
+            asked = now
+        }
+        return placed.getOrPut(way) {
+            built++
+            way.datum(session) != null
+        }
+    }
+
+    /** What the ways are asked about: the same session, picks, evaluation and document, each the very same. */
+    private class Asked(val session: Session, val selection: Selection, val evaluation: Any, val document: Any) {
+        fun isAsOf(other: Asked) = session === other.session && evaluation === other.evaluation &&
+            document === other.document && selection == other.selection
+    }
+}
 
 /**
  * Whether what is picked is a start on a way of [tool], its first picks, and no way of it places anything from them yet:

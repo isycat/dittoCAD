@@ -42,6 +42,9 @@ class Solving(
     /** The parameters the links may set or read as numbers, and those set in an earlier run. */
     val settable: Settable = Settable.NONE,
 ) {
+    /** Whether these solve nothing: no link holds a feature or an element, and nothing is placed or made anew. */
+    val inert: Boolean get() = links.isEmpty() && elements.isEmpty() && placed.isEmpty() && anew.isEmpty()
+
     /** These but those holding [features] and [elements], which stand as they are written. */
     fun without(features: Set<FeatureId>, elements: Set<ElementId> = emptySet()): Solving =
         Solving(links - features, writes, this.elements - elements, placed - elements, anew - features, settable.without(features))
@@ -254,7 +257,7 @@ internal class LinkSolver(
     }
 
     /** The faces whose whole shape the links holding [feature] read ([Anchor.shapesRead]). */
-    fun shapesReadOf(feature: FeatureId): List<FaceLink> = solving.links[feature].orEmpty().flatMap { it.to.shapesRead }.distinct()
+    fun shapesReadOf(feature: FeatureId): List<FaceLink> = solving.links[feature]?.flatMap { it.to.shapesRead }?.distinct().orEmpty()
 
     /** Whether any of [links] reaches a body made by what is to be made anew: solved once that is. */
     private fun reachesRemade(links: List<SnapLink>): Boolean =

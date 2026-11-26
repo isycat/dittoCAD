@@ -201,6 +201,9 @@ class Workspace(
 
     /** What the selection in front offers in the action bar, as last asked ([Offers]). */
     internal val offers = Offers()
+
+    /** Whether each way of the hold tools places a datum from what is picked, found once for it ([WaysPlaced]). */
+    internal val waysPlaced = WaysPlaced()
     val files: PartFiles? = documentFiles?.let { PartFiles(this, it, preferences) }
 
     /**

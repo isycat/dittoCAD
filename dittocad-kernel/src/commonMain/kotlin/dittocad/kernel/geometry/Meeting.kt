@@ -8,6 +8,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.numbers.Message
 import kotlin.math.abs
 import kotlin.math.asin
+import kotlin.math.sqrt
 
 /** How far, in radians, a branch's tangent may turn over one piece of its trace. */
 internal const val PIECE_BEND = 0.1
@@ -105,9 +106,9 @@ internal class Meeting(val first: Surface, val second: Surface) {
     /** The sine of the angle at which the surfaces cross at [p]. */
     fun crossingSine(p: Vec3): Double = (first.gradient(p) cross second.gradient(p)).length
 
-    /** The unit tangent of the curve at [p], in the sense of [along]. */
-    fun tangentAt(p: Vec3, along: Vec3): Vec3 {
-        val across = first.gradient(p) cross second.gradient(p)
+    /** The unit tangent of the curve at [p], in the sense of [along], where the surfaces' gradients there are [na] and [nb]. */
+    fun tangentAt(p: Vec3, along: Vec3, na: Vec3 = first.gradient(p), nb: Vec3 = second.gradient(p)): Vec3 {
+        val across = na cross nb
         if (across.length == 0.0) {
             fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
@@ -179,7 +180,7 @@ internal class Meeting(val first: Surface, val second: Surface) {
     private fun alongSheets(near: Vec3, direction: Vec3, beside: OnSheets): OnSheets? = if (splined) {
         val (onFirst, onSecond) = Sheet(first, beside.point, kept = false, beside.first) to
             Sheet(second, beside.point, kept = false, beside.second)
-        settled(near, inPlane(near, direction, onFirst::at, onSecond::at))?.takeIf(::settledOnBoth)?.let {
+        settled(near, inPlane(near, direction, onFirst, onSecond))?.takeIf(::settledOnBoth)?.let {
             OnSheets(it, onFirst.uv, onSecond.uv)
         }
     } else {
@@ -212,27 +213,68 @@ internal class Meeting(val first: Surface, val second: Surface) {
      */
     private fun overParameters(formed: Surface, surface: Surface, aim: Aim): OnParameters? {
         val base = checkNotNull(surface.splineBase)
-        val (near, direction) = aim.near to aim.direction
-        val steps = generateSequence((aim.from ?: surface.parameters(aim.beside)) to Double.MAX_VALUE) { (uv, _) ->
-            val at = surface.point(uv)
-            val (du, dv) = surface.derivatives(uv)
-            val (a, b) = formed.gradient(at).let { (it dot du) to (it dot dv) }
-            val (c, d) = (direction dot du) to (direction dot dv)
-            val (f, g) = formed.signedDistance(at) to ((at - near) dot direction)
+        val near = aim.near
+        val direction = aim.direction
+        // Each step's point and derivatives, and the parameters, as numbers, and the steps a loop: a sequence of pairs
+        // and triples, boxed numbers and parameters among them, was made for every point of a curve found, and a trace
+        // finds millions.
+        val framed = DoubleArray(Framed.SIZE + AXES)
+        val start = aim.from ?: surface.parameters(aim.beside)
+        var u = start.x
+        var v = start.y
+        val spline = surface as? BSplineSurface
+        spline?.framed(u, v, framed, keep = true)
+        repeat(NEWTON_STEPS) {
+            if (spline == null) surface.framed(u, v, framed)
+            val at = framed.vectorAt(Framed.POINT)
+            formed.gradientInto(at, framed, Framed.SIZE)
+            val a = framed.along(Framed.ALONG_U, framed, Framed.SIZE)
+            val b = framed.along(Framed.ALONG_V, framed, Framed.SIZE)
+            val c = framed.along(Framed.ALONG_U, direction)
+            val d = framed.along(Framed.ALONG_V, direction)
+            val f = formed.signedDistance(at)
+            val g = (at.x - near.x) * direction.x + (at.y - near.y) * direction.y + (at.z - near.z) * direction.z
             val determinant = a * d - b * c
-            val step = Vec2((d * f - b * g) / determinant, (a * g - c * f) / determinant)
-            within(base, uv - step)?.let { it to (du * step.x + dv * step.y).length }
-        }
-        return steps.drop(1).take(NEWTON_STEPS)
-            .map { (uv, moved) -> Triple(surface.point(uv), uv, moved) }
-            .firstOrNull { (p, _, moved) -> moved <= SETTLED * (1.0 + p.largestComponent) }
-            ?.let { (p, uv, _) ->
-                (surface as? OffsetSurface)?.known(p, uv)
-                // The point's parameters are these: its normal, asked for next, is not searched for.
-                (surface as? BSplineSurface)?.parametersNear(p, uv, SETTLED * (1.0 + p.largestComponent))
-                OnParameters(p, uv)
+            val stepU = (d * f - b * g) / determinant
+            val stepV = (a * g - c * f) / determinant
+            val nextU = base.periodU?.let { wrapped(u - stepU, base.spanU.start, it) } ?: (u - stepU)
+            val nextV = base.periodV?.let { wrapped(v - stepV, base.spanV.start, it) } ?: (v - stepV)
+            if (!inside(nextU, base.spanU, base.periodU) || !inside(nextV, base.spanV, base.periodV)) return null
+            val movedX = framed[Framed.ALONG_U] * stepU + framed[Framed.ALONG_V] * stepV
+            val movedY = framed[Framed.ALONG_U + 1] * stepU + framed[Framed.ALONG_V + 1] * stepV
+            val movedZ = framed[Framed.ALONG_U + 2] * stepU + framed[Framed.ALONG_V + 2] * stepV
+            val moved = sqrt(movedX * movedX + movedY * movedY + movedZ * movedZ)
+            // The point stepped to: on a spline, its evaluation kept, as the next step and its normal read it.
+            val largest = if (spline != null) {
+                spline.framed(nextU, nextV, framed, keep = true)
+                maxOf(abs(framed[Framed.POINT]), maxOf(abs(framed[Framed.POINT + 1]), abs(framed[Framed.POINT + 2])))
+            } else {
+                surface.point(Vec2(nextU, nextV)).largestComponent
             }
+            if (moved <= SETTLED * (1.0 + largest)) {
+                val next = Vec2(nextU, nextV)
+                val p = surface.point(next)
+                (surface as? OffsetSurface)?.known(p, next)
+                // The point's parameters are these: its normal, asked for next, is not searched for.
+                spline?.parametersNear(p, next, SETTLED * (1.0 + p.largestComponent))
+                return OnParameters(p, next)
+            }
+            u = nextU
+            v = nextV
+        }
+        return null
     }
+
+    /** The vector [framed] holds from [from] on, dotted with [v] as [Vec3.dot] works it. */
+    private fun DoubleArray.along(from: Int, v: Vec3): Double = this[from] * v.x + this[from + 1] * v.y + this[from + 2] * v.z
+
+    /** The vector [framed] holds from [from] on, dotted with the one [other] holds from [at] on, as [Vec3.dot] works it. */
+    private fun DoubleArray.along(from: Int, other: DoubleArray, at: Int): Double =
+        other[at] * this[from] + other[at + 1] * this[from + 1] + other[at + 2] * this[from + 2]
+
+    /** Whether [t] lies inside [span]: on a border is past it, unless the parameter closes round with [period]. */
+    private fun inside(t: Double, span: ClosedFloatingPointRange<Double>, period: Double?): Boolean =
+        if (period == null) t > span.start && t < span.endInclusive else t in span
 
     /** A point of the curve found over a surface's parameters, with them. */
     private class OnParameters(val point: Vec3, val uv: Vec2)
@@ -244,31 +286,21 @@ internal class Meeting(val first: Surface, val second: Surface) {
      */
     private class Aim(val near: Vec3, val direction: Vec3, val beside: Vec3, val from: Vec2?)
 
-    /** [uv] inside the parameters of [base], brought round where they close; null on or past a border, or where it is no number. */
-    private fun within(base: BSplineSurface, uv: Vec2): Vec2? {
-        val u = base.periodU?.let { wrapped(uv.x, base.spanU.start, it) } ?: uv.x
-        val v = base.periodV?.let { wrapped(uv.y, base.spanV.start, it) } ?: uv.y
-        val inside = { t: Double, span: ClosedFloatingPointRange<Double>, period: Double? ->
-            if (period == null) t > span.start && t < span.endInclusive else t in span
-        }
-        return Vec2(u, v).takeIf { inside(u, base.spanU, base.periodU) && inside(v, base.spanV, base.periodV) }
-    }
-
     /**
      * Newton's step from a point towards the curve's point in the plane through [near] square to [direction], where
      * [onFirst] and [onSecond] give the gradient of each surface's signed distance at a point, and the distance.
      */
-    private fun inPlane(
-        near: Vec3,
-        direction: Vec3,
-        onFirst: (Vec3) -> Pair<Vec3, Double> = { first.gradient(it) to first.signedDistance(it) },
-        onSecond: (Vec3) -> Pair<Vec3, Double> = { second.gradient(it) to second.signedDistance(it) },
-    ): (Vec3) -> Vec3 = { p ->
-        val (na, fa) = onFirst(p)
-        val (nb, fb) = onSecond(p)
-        val across = nb cross direction
-        (across * fa + (direction cross na) * fb + (na cross nb) * ((p - near) dot direction)) / (na dot across)
-    }
+    private fun inPlane(near: Vec3, direction: Vec3, onFirst: Sheet = Sheet(first), onSecond: Sheet = Sheet(second)): (Vec3) -> Vec3 =
+        { p ->
+            onFirst.at(p)
+            onSecond.at(p)
+            val na = onFirst.gradient
+            val fa = onFirst.distance
+            val nb = onSecond.gradient
+            val fb = onSecond.distance
+            val across = nb cross direction
+            (across * fa + (direction cross na) * fb + (na cross nb) * ((p - near) dot direction)) / (na dot across)
+        }
 
     /**
      * The curve's point in the plane through [near] square to [direction]; a failure where it is not settled on, which
@@ -287,8 +319,12 @@ internal class Meeting(val first: Surface, val second: Surface) {
     fun nearest(near: Vec3): Vec3? {
         val (a, b) = Sheet(first, near) to Sheet(second, near)
         return settled(near) { p ->
-            val (na, fa) = a.at(p)
-            val (nb, fb) = b.at(p)
+            a.at(p)
+            b.at(p)
+            val na = a.gradient
+            val fa = a.distance
+            val nb = b.gradient
+            val fb = b.distance
             val c = na dot nb
             (na * (fa - c * fb) + nb * (fb - c * fa)) / (1.0 - c * c)
         }
@@ -298,20 +334,42 @@ internal class Meeting(val first: Surface, val second: Surface) {
      * One surface's sheet of the distance a Newton search follows from [start]: a spline's nearest point searched for from
      * the last one's, the first from the whole spread; any other surface's in closed form.
      */
-    private class Sheet(private val surface: Surface, start: Vec3, private val kept: Boolean = true, from: Vec2? = null) {
-        private var at: Vec2? = (surface as? BSplineSurface)?.let { from ?: it.parameters(start) }
+    private class Sheet(private val surface: Surface, private var on: Vec2?, private val kept: Boolean = true) {
+        /** The sheet of a spline's distance followed from [start], whose parameters are [from] where known. */
+        constructor(surface: Surface, start: Vec3, kept: Boolean = true, from: Vec2? = null) :
+            this(surface, (surface as? BSplineSurface)?.let { from ?: it.parameters(start) }, kept)
 
-        /** The parameters of the last point asked about, on a spline. */
-        val uv: Vec2? get() = at
+        /** The surface's whole distance, each point's nearest searched for over its spread. */
+        constructor(surface: Surface) : this(surface, null as Vec2?)
+
+        /** The parameters of the last point asked about, on a spline followed along a sheet. */
+        val uv: Vec2? get() = on
+
+        /** The gradient of the distance at the last point asked about ([at]). */
+        var gradient: Vec3 = Vec3.ZERO
+            private set
+
+        /** The distance at the last point asked about ([at]). */
+        var distance: Double = 0.0
+            private set
 
         /**
-         * The gradient of the surface's signed distance at [p], and the distance. Where [kept], the parameters found are
-         * the point's own when next asked for ([BSplineSurface.parametersNear]); else the surface is asked anew.
+         * The gradient of the surface's signed distance at [p], and the distance, kept as [gradient] and [distance]: a
+         * pair of them, the distance boxed, was made at every step of every point a trace found. Where [kept], the
+         * parameters found are the point's own when next asked for ([BSplineSurface.parametersNear]); else the surface
+         * is asked anew.
          */
-        fun at(p: Vec3): Pair<Vec3, Double> {
-            val spline = surface as? BSplineSurface ?: return surface.gradient(p) to surface.signedDistance(p)
-            val uv = spline.parametersNear(p, checkNotNull(at), Double.POSITIVE_INFINITY, kept).also { at = it }
-            return spline.distanceGradient(p, uv) to ((p - spline.point(uv)) dot spline.normal(uv))
+        fun at(p: Vec3) {
+            val spline = surface as? BSplineSurface
+            val from = on
+            if (spline == null || from == null) {
+                gradient = surface.gradient(p)
+                distance = surface.signedDistance(p)
+                return
+            }
+            val uv = spline.parametersNear(p, from, Double.POSITIVE_INFINITY, kept).also { on = it }
+            gradient = spline.distanceGradient(p, uv)
+            distance = (p - spline.point(uv)) dot spline.normal(uv)
         }
     }
 
@@ -350,9 +408,20 @@ internal class Meeting(val first: Surface, val second: Surface) {
      * that sine, is a step longer than [SETTLED] at every step, and where they all but touch, as a round at a bore it is
      * tangent to at a corner, it may send the point millimetres off from where it already was.
      */
-    private fun settled(near: Vec3, step: (Vec3) -> Vec3): Vec3? =
-        stepping(near, step).firstOrNull { (p, length) -> length <= SETTLED * (1.0 + p.largestComponent) }?.first
-            ?: (sequenceOf(near) + stepping(near, step).map { it.first }).firstOrNull(::onBoth)
+    private fun settled(near: Vec3, step: (Vec3) -> Vec3): Vec3? {
+        // The steps a loop, as [stepping] takes them: a sequence of pairs, each length boxed, was made for every point a
+        // trace stepped to.
+        var p = near
+        var steps = 0
+        while (steps++ < NEWTON_STEPS) {
+            val taken = step(p)
+            val length = taken.length
+            if (!length.isFinite()) break
+            p -= taken
+            if (length <= SETTLED * (1.0 + p.largestComponent)) return p
+        }
+        return (sequenceOf(near) + stepping(near, step).map { it.first }).firstOrNull(::onBoth)
+    }
 
     /**
      * The points the Newton [step] leads through from [near], each with the length of the step that reached it. They
@@ -367,6 +436,9 @@ internal class Meeting(val first: Surface, val second: Surface) {
         const val START_KNOTS = 32
         const val MAX_HALVINGS = 40
         const val NEWTON_STEPS = 40
+
+        /** The numbers a vector is written in. */
+        const val AXES = 3
         const val STEPS_SAID = 3
 
         /** A Newton step this small against the coordinates leaves an error of its square: the step lands on the curve. */

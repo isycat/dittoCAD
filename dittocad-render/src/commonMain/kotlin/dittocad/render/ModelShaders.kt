@@ -220,6 +220,21 @@ private const val FACE_OFFSET = 1f
 private const val FACE_OFFSET_SLOPE = 3f
 
 /**
+ * A batch's faces drawn as one instance of this: the first slot of the batch's bodies, which each corner's own slot, its
+ * body's place among them, is counted from. So a batch's corners are written wherever the batch's slots fall, off the
+ * frames' thread, before the batch is given its slots.
+ */
+internal object BatchInstance : Struct("BatchInstance", MemoryLayout.TightlyPacked) {
+    val base = float1("batchBase")
+}
+
+/**
+ * The first slot of a batch's bodies, for a shader drawing its lines pulled from storage, where each line holds its
+ * body's place among them; a line drawn as an instance holds its slot.
+ */
+internal const val BATCH_BASE = "uBatchBase"
+
+/**
  * What a body's meshes are drawn with besides their corners, one value a mesh: the id of the body's first face, and
  * for its edges which of them the mesh draws ([EdgeLayer]). They are the mesh's own, so every body is drawn by the
  * same shaders.
@@ -345,7 +360,7 @@ internal fun faceShader(seeThrough: Boolean, batched: Boolean = false) = KslShad
     vertexStage {
         main {
             // A body moved rigidly is its source's mesh under the motion: the model matrix, or its slot's in a batch.
-            val placement = placement(slots, { vertexAttrib(FaceCorner.slot) }) {
+            val placement = placement(slots, { vertexAttrib(FaceCorner.slot) + instanceAttribFloat1(BatchInstance.base.name) }) {
                 Placement(modelMatrix().matrix, instanceAttribFloat1(BodyInstance.first.name).toInt1(), 1f.const)
             }
             val model by placement.model
@@ -443,8 +458,7 @@ internal fun lineShader(batched: Boolean = false, pulled: Boolean = false) = Ksl
     val tangentShows = uniformFloat1(TANGENT_SHOWS)
     val states = texture2d(FACE_STATES)
     val slots = if (batched) texture2d(SLOTS, isUnfilterable = true) else null
-    val lines = if (pulled) storage<KslFloat4>(LINES) else null
-    val visible = if (pulled) storage<KslInt1>(VISIBLE) else null
+    val pulledFrom = if (pulled) PulledLines(storage(LINES), storage(VISIBLE), uniformFloat1(BATCH_BASE)) else null
     // The faces the line is between.
     val (idA, idB) = interStageInt1() to interStageInt1()
     val shows = interStageFloat1(interpolation = KslInterStageInterpolation.Flat)
@@ -452,7 +466,7 @@ internal fun lineShader(batched: Boolean = false, pulled: Boolean = false) = Ksl
     val across = interStageFloat1(interpolation = KslInterStageInterpolation.NoPerspective)
     vertexStage {
         main {
-            val line = lineOf(this@vertexStage, lines, visible)
+            val line = lineOf(this@vertexStage, pulledFrom)
             // A batch's line is placed by its body's slot, and draws every edge (layer 0).
             val placement = placement(slots, { line.slot }) {
                 Placement(modelMatrix().matrix, vertexAttrib(LineQuad.first).toInt1(), 1f.const)
@@ -762,7 +776,7 @@ internal fun seenShader(batched: Boolean = false) =
         val id = interStageInt1()
         vertexStage {
             main {
-                val placement = placement(slots, { vertexAttrib(FaceCorner.slot) }) {
+                val placement = placement(slots, { vertexAttrib(FaceCorner.slot) + instanceAttribFloat1(BatchInstance.base.name) }) {
                     Placement(modelMatrix().matrix, instanceAttribFloat1(BodyInstance.first.name).toInt1(), 1f.const)
                 }
                 id.input set placement.first + vertexAttrib(FaceCorner.face).toInt1()
@@ -788,7 +802,7 @@ internal fun glowShader(batched: Boolean = false) =
         val id = interStageInt1()
         vertexStage {
             main {
-                val placement = placement(slots, { vertexAttrib(FaceCorner.slot) }) {
+                val placement = placement(slots, { vertexAttrib(FaceCorner.slot) + instanceAttribFloat1(BatchInstance.base.name) }) {
                     Placement(modelMatrix().matrix, instanceAttribFloat1(BodyInstance.first.name).toInt1(), 1f.const)
                 }
                 id.input set placement.first + vertexAttrib(FaceCorner.face).toInt1()

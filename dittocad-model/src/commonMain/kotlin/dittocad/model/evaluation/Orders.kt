@@ -14,6 +14,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.ShellFeature
+import dittocad.model.document.SketchFeature
 
 /**
  * The order of each scope of a part as last worked out ([scopeOrder]), kept while nothing that decides it is another:
@@ -23,12 +24,14 @@ import dittocad.model.document.ShellFeature
  * step before it.
  */
 internal class Orders(private val did: Did = Did()) {
-    private class Kept(
+    class Kept(
         val elements: List<Element>,
         val active: List<Feature>,
         val also: List<Pair<List<FeatureId>, List<FaceLink>>>,
         val order: ScopeOrder,
         val flips: Map<OrderStep, List<OrderStep>>,
+        /** The part the order was last asked for. */
+        var part: Part,
     )
 
     private val kept = HashMap<ElementId?, Kept>()
@@ -48,17 +51,21 @@ internal class Orders(private val did: Did = Did()) {
         part: Part,
         element: ElementId?,
         alsoNeeds: (Feature) -> List<FeatureId>,
+        edited: Pair<Part, FeatureId>? = null,
         readsShape: (Feature) -> List<FaceLink> = { emptyList() },
     ): ScopeOrder {
         asked += element
+        kept[element]?.takeIf { it.elements == part.elements && it.standsFor(part, edited, alsoNeeds, readsShape) }?.let {
+            it.part = part
+            return it.order
+        }
         val active = part.features.filter { !it.suppressed && it.takesAPlace }
         val also = active.map { alsoNeeds(it) to readsShape(it) }
-        kept[element]?.takeIf { it.elements == part.elements && it.also == also && alike(it.active, active) }?.let { return it.order }
         did.ordersWorked++
         kept.keys.retainAll { it == null || it in part.elementsById }
         return scopeOrder(part, element, alsoNeeds, readsShape).also {
             kept[element] =
-                Kept(part.elements, active, also, it, scopeFlips(part, element, alsoNeeds, it, readsShape))
+                Kept(part.elements, active, also, it, scopeFlips(part, element, alsoNeeds, it, readsShape), part)
         }
     }
 
@@ -68,8 +75,49 @@ internal class Orders(private val did: Did = Did()) {
     /** The order of scope [element] as last worked out; empty where none was. */
     fun stepsOf(element: ElementId?): List<OrderStep> = kept[element]?.order?.steps.orEmpty()
 
-    private fun alike(before: List<Feature>, now: List<Feature>): Boolean =
-        before.size == now.size && before.indices.all { before[it] === now[it] || before[it].standing() == now[it].standing() }
+    /**
+     * Whether what decides the order this was worked out by is as it was in [part]: each step that takes a place the very
+     * same, or alike but for what no order reads, and what each reads besides as it was. Gone through step by step, so
+     * keeping the order costs no list of the steps.
+     */
+    private fun Kept.standsFor(
+        part: Part,
+        edited: Pair<Part, FeatureId>?,
+        alsoNeeds: (Feature) -> List<FeatureId>,
+        readsShape: (Feature) -> List<FaceLink>,
+    ): Boolean {
+        if (edited != null && edited.first === this.part) standsForEdited(part, edited.second, alsoNeeds, readsShape)?.let { return it }
+        var at = 0
+        val alike = part.features.all { feature ->
+            if (feature.suppressed || !feature.takesAPlace) return@all true
+            val before = active.getOrNull(at++)
+            before != null && (before === feature || before.standing() == feature.standing()) &&
+                also[at - 1].let { (needs, shapes) -> needs == alsoNeeds(feature) && shapes == readsShape(feature) }
+        }
+        return alike && at == active.size
+    }
+}
+
+/**
+ * Whether [part], the part this order was last asked for but for feature [feature], edited, goes in the same order: the
+ * feature takes a place as it did, alike but for what no order reads, and reads besides what it did. Every other feature
+ * is the one it was, reading what it did, so none is gone through. Null where the feature is or was a sketch: what the
+ * features drawing it read is where it lies, which they are gone through for.
+ */
+private fun Orders.Kept.standsForEdited(
+    part: Part,
+    feature: FeatureId,
+    alsoNeeds: (Feature) -> List<FeatureId>,
+    readsShape: (Feature) -> List<FaceLink>,
+): Boolean? {
+    if (listOf(this.part, part).any { it.featureOrNull(feature)?.definition is SketchFeature }) return null
+    val now = part.featureOrNull(feature)?.takeIf { !it.suppressed && it.takesAPlace }
+    val at = active.indexOfFirst { it.id == feature }
+    if (at < 0 || now == null) return at < 0 && now == null
+    val before = active[at]
+    return (before === now || before.standing() == now.standing()) && also[at].let { (needs, shapes) ->
+        needs == alsoNeeds(now) && shapes == readsShape(now)
+    }
 }
 
 /**
@@ -109,4 +157,5 @@ internal class Did {
     var resultsChecked = 0
     var ordersWorked = 0
     var targetsTold = 0
+    var stepsTaken = 0
 }

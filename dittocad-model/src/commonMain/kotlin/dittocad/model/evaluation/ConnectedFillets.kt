@@ -7,9 +7,12 @@ import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 
-/** Whether [row] may be made together with fillets it meets: a fillet of one size throughout, applied, and no linked copy. */
+/**
+ * Whether [row] may be made together with fillets it meets: a fillet of one size throughout, applied, and no linked copy.
+ * One an older file saved with the tangent switch runs on round the faces earlier rows made, so it is made after them.
+ */
 internal fun joinable(row: Feature): Boolean =
-    (row.definition as? BlendFeature)?.let { it.shape == BlendShape.FILLET && it.forks.isEmpty() } == true &&
+    (row.definition as? BlendFeature)?.let { it.shape == BlendShape.FILLET && it.forks.isEmpty() && !it.tangentFromOldFile } == true &&
         !row.suppressed && row.link == null
 
 /**

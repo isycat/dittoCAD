@@ -16,6 +16,7 @@ import dittocad.kernel.check.areaMoments
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.mesh.movedTo
@@ -49,6 +50,7 @@ import dittocad.model.evaluation.buildsOn
 import dittocad.model.evaluation.elementMaking
 import dittocad.model.evaluation.followingInstances
 import dittocad.model.evaluation.isMirrorImage
+import dittocad.model.evaluation.leadSharedWith
 import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.solvedAs
 import dittocad.model.evaluation.sourceOf
@@ -56,6 +58,7 @@ import dittocad.numbers.Message
 import dittocad.numbers.Notation
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
+import dittocad.viewport.SceneBodies
 import dittocad.viewport.SceneBody
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -1091,58 +1094,113 @@ class Session(
         val evaluated = checkNotNull(evaluator.evaluateAsMade(document, part.id, dragging, writes = writes, across = across))
             .reflectedWhere(reflected)
         val made = making.elapsedNow()
-        val meshed = previous?.meshes?.byBody.orEmpty()
-        // A mesh a step of a drag patched is shown for no volume once the drag is over.
-        val before = if (dragging) meshed else meshed.filterValues { !it.first.passing }
-        // A source's mesh is kept as it was: one meshed as a source, or as a body shown where it stood, as each volume of a
-        // group is until the group first moves (report 551: the first move of a group meshed all it holds again).
-        val kept = previous?.meshes?.sources.orEmpty() + before.mapValues { it.value.first }
-        // What is meshed anew: each body moved from another as that other, once, and each other body itself; all of it
-        // at once, on as many processors as the platform has, each body on its own.
-        val anew = evaluated.bodies.entries.filter { (_, body) -> body !in before }
-        val sourcesWanted = anew.mapNotNull { it.value.motion?.source }.distinct().filter { it !in kept }
-        val plain = anew.filter { it.value.motion == null }
-        val count = sourcesWanted.size + plain.size
-        val done = AtomicInt(0)
-        // While the document opens, each volume meshed is counted where the user sees it.
-        val counted = { if (loading != null) loading = Loading(done.addAndFetch(1), count) }
-        if (loading != null && count > 0) loading = Loading(0, count)
-        val meshedSources = inParallel(sourcesWanted) { source ->
-            (source to Tessellator(CHORD_TOLERANCE, tasks = SideBySide).mesh(source)).also { counted() }
-        }
-        // A body an edit made anew keeps the meshes of the faces the edit left as they were.
-        val was = previous?.evaluation?.bodies.orEmpty()
-        val meshedPlain = inParallel(plain) { (id, body) ->
-            (body to meshOf(body, was[id]?.let(meshed::get)?.first, dragging)).also { counted() }
-        }.toMap()
-        bodiesMeshed += sourcesWanted.size + plain.size
-        val sources = HashMap<Body, BodyMesh>()
-        meshedSources.forEach { (source, mesh) -> (mesh as? Outcome.Done)?.let { sources[source] = it.value } }
-        val meshes = evaluated.bodies.entries.associate { (id, body) ->
-            body to (
-                before[body] ?: meshedPlain[body] ?: movedMeshOf(body, kept, sources)?.let { it to emptyList() }
-                    ?: meshOf(body).also { bodiesMeshed++ }
-                )
-        }
-        keepSources(evaluated.bodies.values, kept, sources)
         // Each part's colours start further along the palette, so parts side by side tell apart.
         val painting = Painting(part, evaluated, colours, PALETTE)
-        val scene = painting.sceneOf(evaluated.bodies) { meshes.getValue(it).first }.keepingBodiesOf(previous?.scene)
+        val taken = takenIn(evaluated, painting, carriedOn(evaluated, colours, dragging, previous, reflected), previous, dragging)
+        val lead = taken.lead
+        val meshes = taken.meshes
         // A face that cannot be drawn is named as the user calls it, in the user's words, as every problem is.
-        val refused = meshes.values.flatMap { it.second }.map { Names.inProblem(part, it) }
+        val refused = taken.refused.map { Names.inProblem(part, it) }
         return PartResult(
             // The part as made: with the numbers the links it holds were solved to, which the window writes into it.
             part.solvedAs(evaluated),
             document.parametersAbove(part.id),
             evaluated.withProblems(refused),
-            scene,
+            Scene(lead?.scene?.then(taken.drawn) ?: SceneBodies(taken.drawn), SceneBodies.NONE),
             colours,
-            Meshes(meshes, sources),
+            meshes,
             painting,
             made,
             reflected,
             document.linksReadBy(part.id, across),
+            lead,
         )
+    }
+
+    /**
+     * What the window makes of [evaluated]'s volumes, painted by [painting]: where [found] carries on what [previous]
+     * found of its first volumes, those made anew in their places drawn in them and those after them alone meshed and
+     * drawn; else all of them, those [found] made meshed once. A step of a drag, [dragging], is meshed in passing.
+     */
+    private fun takenIn(
+        evaluated: Evaluation,
+        painting: Painting,
+        found: VolumesCarried?,
+        previous: PartResult?,
+        dragging: Boolean,
+    ): TakenIn {
+        // Made for each result: the first evaluation runs as the session is made, before what is declared after it.
+        val carried = found?.let { Meshing().of(it.bodies, previous, dragging, it.sources) }
+        val drawn = carried?.let { meshed ->
+            painting.sceneOf(checkNotNull(found).bodies) { meshed.byBody.getValue(it).first }.keepingBodiesOf(previous?.scene)
+        }
+        // The volumes an edit made anew in their places drawn in them, where they draw as many faces as those they stand in for.
+        val lead = found?.let { it.lead.patched(checkNotNull(drawn).subList(0, it.replaced.size), it.was, checkNotNull(carried)) }
+        if (found != null && lead != null) {
+            val meshed = checkNotNull(carried)
+            val meshes = Meshes(JoinedMap(lead.meshes, meshed.byBody), meshed.sources, lead.passing || meshed.passing)
+            val refused = lead.refused + found.after.values.flatMap { meshed.byBody.getValue(it).second }
+            return TakenIn(lead, checkNotNull(drawn).let { it.subList(found.replaced.size, it.size) }, meshes, refused)
+        }
+        val meshed = Meshing().of(evaluated.bodies, previous, dragging, null, carried)
+        val all = painting.sceneOf(evaluated.bodies) { meshed.byBody.getValue(it).first }.keepingBodiesOf(previous?.scene)
+        return TakenIn(null, all, meshed, meshed.byBody.values.flatMap { it.second })
+    }
+
+    /** What [takenIn] made: what was carried on, [lead], the volumes [drawn] after it, all their [meshes], and the faces [refused]. */
+    private class TakenIn(val lead: Lead?, val drawn: List<SceneBody>, val meshes: Meshes, val refused: List<Problem>)
+
+    /** Meshes the bodies of each part's result, keeping what the result before it meshed. */
+    private inner class Meshing {
+        /** [body]'s mesh moved from its source's, among [found] or [kept], else meshed itself. */
+        private fun movedOrMeshed(body: Body, kept: (Body) -> BodyMesh?, found: HashMap<Body, BodyMesh>): Pair<BodyMesh, List<Problem>> =
+            movedMeshOf(body, kept, found)?.let { it to emptyList() } ?: meshOf(body).also { bodiesMeshed++ }
+
+        /**
+         * [bodies]' meshes: those [previous] has, kept, and the rest meshed, each body moved from another as that other, once,
+         * and each other body itself; all of it at once, on as many processors as the platform has, each body on its own.
+         * [sources] holds the meshes others are moved from, as found so far, and [also] those made for this result already.
+         */
+        fun of(
+            bodies: Map<BodyId, Body>,
+            previous: PartResult?,
+            dragging: Boolean,
+            sources: HashMap<Body, BodyMesh>?,
+            also: Meshes? = null,
+        ): Meshes {
+            val meshed = previous?.meshes?.byBody.orEmpty()
+            val made = also?.byBody.orEmpty()
+            // A mesh a step of a drag patched is shown for no volume once the drag is over; one just made, [also], is kept.
+            val before = { body: Body -> made[body] ?: meshed[body]?.takeIf { dragging || !it.first.passing } }
+            // A source's mesh is kept as it was: one meshed as a source, or as a body shown where it stood, as each volume of a
+            // group is until the group first moves (report 551: the first move of a group meshed all it holds again).
+            val keptSources = previous?.meshes?.sources.orEmpty()
+            val kept = { body: Body -> before(body)?.first ?: keptSources[body] }
+            val anew = bodies.entries.filter { (_, body) -> before(body) == null }
+            val sourcesWanted = anew.mapNotNull { it.value.motion?.source }.distinct().filter { kept(it) == null }
+            val plain = anew.filter { it.value.motion == null }
+            val count = sourcesWanted.size + plain.size
+            val done = AtomicInt(0)
+            // While the document opens, each volume meshed is counted where the user sees it.
+            val counted = { if (loading != null) loading = Loading(done.addAndFetch(1), count) }
+            if (loading != null && count > 0) loading = Loading(0, count)
+            val meshedSources = inParallel(sourcesWanted) { source ->
+                (source to Tessellator(CHORD_TOLERANCE, tasks = SideBySide).mesh(source)).also { counted() }
+            }
+            // A body an edit made anew keeps the meshes of the faces the edit left as they were.
+            val was = previous?.evaluation?.bodies.orEmpty()
+            val meshedPlain = inParallel(plain) { (id, body) ->
+                (body to meshOf(body, was[id]?.let(meshed::get)?.first, dragging)).also { counted() }
+            }.toMap()
+            bodiesMeshed += sourcesWanted.size + plain.size
+            val found = sources ?: HashMap()
+            meshedSources.forEach { (source, mesh) -> (mesh as? Outcome.Done)?.let { found[source] = it.value } }
+            val meshes = bodies.values.associateWith { body ->
+                before(body) ?: meshedPlain[body] ?: movedOrMeshed(body, kept, found)
+            }
+            keepSources(bodies.values, kept, found)
+            return Meshes(meshes, found, meshes.values.any { it.first.passing })
+        }
     }
 
     /**
@@ -1186,6 +1244,8 @@ class Session(
         internal val reflected: Boolean = false,
         /** The links that hold what [part] holds, as it was made with them: one changed makes it anew. */
         internal val links: List<SnapLink> = emptyList(),
+        /** What was found of the first of its volumes, carried on from a result before it ([carriedOn]); null where none was. */
+        private val lead: Lead? = null,
     ) {
         /** Whether all of it holds: no problem, and no feature failed. Found once a result. */
         internal val holds: Boolean by lazy {
@@ -1193,7 +1253,7 @@ class Session(
         }
 
         /** Whether this is the part as opening the document shows it: every step in its order, and no mesh a step of a drag patched. */
-        internal val atRest: Boolean get() = evaluation.inOrder && meshes.byBody.values.none { it.first.passing }
+        internal val atRest: Boolean get() = evaluation.inOrder && !meshes.passing
 
         /**
          * About all its volumes where it is made, null for a part of none: found once a result, on the engine's thread
@@ -1201,9 +1261,41 @@ class Session(
          * window found them first, framing a large file as it opened (the RC buggy's 642 parts', 2026-11-19).
          */
         internal val bounds: Aabb? by lazy {
-            scene.bodies.forEach { it.mesh.box }
-            scene.bodies.map { it.body.bounds }.reduceOrNull(Aabb::union)
+            val unbounded = unbounded()
+            unbounded.forEach { it.mesh.box }
+            (listOfNotNull(lead?.bounds) + unbounded.map { it.body.bounds }).reduceOrNull(Aabb::union)
         }
+
+        /** Its volumes as drawn whose boxes are not found yet: those after what was carried on ([lead]), and those made anew in it. */
+        internal fun unbounded(): List<SceneBody> =
+            scene.own.let { own -> if (lead == null) own else lead.anew + own.subList(lead.count, own.size) }
+
+        /**
+         * What was found of its first [count] volumes, for a result whose evaluation shares them ([carriedOn]): carried on
+         * where it was itself carried on so, else found here once. Null where its scene does not draw its volumes in order.
+         */
+        internal fun leadOf(count: Int): Lead? {
+            lead?.takeIf { it.count == count }?.let { return it }
+            val own = scene.own
+            val bodies = evaluation.bodies.values.take(count)
+            val found = bodies.associateWith { meshes.byBody[it] }
+            if (own.size != evaluation.bodies.size || count > own.size || null in found.values) return null
+            val drawn = if (count == own.size) scene.found else SceneBodies(own.subList(0, count).toList())
+            val meshes = found.mapValues { checkNotNull(it.value) }
+            return Lead(
+                count,
+                drawn,
+                meshes,
+                meshes.values.any { it.first.passing },
+                meshes.values.flatMap { it.second },
+                bodies.map { it.bounds }.reduceOrNull(Aabb::union),
+            )
+        }
+
+        /** This result with [evaluation] for its own, all else as it is. */
+        internal fun withEvaluation(evaluation: Evaluation) =
+            PartResult(part, shared, evaluation, scene, colours, meshes, painting, making, reflected, links, lead)
+
         internal val inPlace = HashMap<ElementId, Scene>()
         internal val inOperation = HashMap<FeatureId, Scene>()
         internal val underOperation = HashMap<FeatureId, Scene>()
@@ -1214,7 +1306,56 @@ class Session(
      * A part's meshes: [byBody], each body's, with the problems of the faces it could not draw, and [sources], those of
      * the bodies others are moved from.
      */
-    internal class Meshes(val byBody: Map<Body, Pair<BodyMesh, List<Problem>>>, val sources: Map<Body, BodyMesh>)
+    internal class Meshes(
+        val byBody: Map<Body, Pair<BodyMesh, List<Problem>>>,
+        val sources: Map<Body, BodyMesh>,
+        /** Whether a step of a drag patched any of them. */
+        val passing: Boolean = byBody.values.any { it.first.passing },
+    )
+
+    /**
+     * What was found of a part's first [count] volumes, carried on to each result whose evaluation shares them
+     * ([carriedOn]): their [scene] bodies, their [meshes], whether a step of a drag patched any, the faces they could
+     * not draw ([refused]) and the box round them ([bounds]).
+     */
+    internal class Lead(
+        val count: Int,
+        val scene: SceneBodies,
+        val meshes: Map<Body, Pair<BodyMesh, List<Problem>>>,
+        val passing: Boolean,
+        val refused: List<Problem>,
+        val bounds: Aabb?,
+        /** Those of its volumes drawn in place of others' by the edit that made it ([patched]). */
+        val anew: List<SceneBody> = emptyList(),
+    ) {
+        /**
+         * This with [drawn] in place of the volumes they stand in for, which were [was], meshed among [found]: all else as
+         * found here, never found again but where [drawn] change it, as a box at its edge. Null where [scene] cannot
+         * draw them so ([SceneBodies.patched]).
+         */
+        fun patched(drawn: List<SceneBody>, was: List<Body>, found: Meshes): Lead? {
+            if (drawn.isEmpty()) return this
+            val scene = scene.patched(drawn) ?: return null
+            val made = drawn.associate { it.body to found.byBody.getValue(it.body) }
+            val meshes = PatchedMap.of(meshes, was.filter { it !in made }, made)
+            val gone = was.mapNotNull { this.meshes[it] }
+            val passing = if (gone.any { it.first.passing }) {
+                meshes.values.any { it.first.passing }
+            } else {
+                passing ||
+                    made.values.any { it.first.passing }
+            }
+            val same = gone.all { it.second.isEmpty() } && made.values.all { it.second.isEmpty() }
+            val refused = if (same) refused else scene.bodies.flatMap { meshes.getValue(it.body).second }
+            val box = bounds
+            val bounds = if (box != null && was.all { it.bounds.clearInside(box) }) {
+                drawn.fold(box) { all, body -> all.union(body.body.bounds) }
+            } else {
+                boundsOf(scene.bodies)
+            }
+            return Lead(count, scene, meshes, passing, refused, bounds, drawn)
+        }
+    }
 
     /** A state undo and redo go to: [document], and what was [hiding] in it. */
     internal class Step(val document: Document, val hiding: Hiding) {
@@ -1320,8 +1461,8 @@ private fun measurePicked(parts: Collection<Session.PartResult>, picked: List<Pa
  * Every source one of [bodies] is moved from keeps the mesh it had in [kept] among [sources], for the next edit to move
  * again, however this one found the body's own mesh: kept as it was, a source not asked for would be lost (report 551).
  */
-private fun keepSources(bodies: Collection<Body>, kept: Map<Body, BodyMesh>, sources: MutableMap<Body, BodyMesh>) =
-    bodies.forEach { body -> body.motion?.source?.let { source -> kept[source]?.let { sources.getOrPut(source) { it } } } }
+private fun keepSources(bodies: Collection<Body>, kept: (Body) -> BodyMesh?, sources: MutableMap<Body, BodyMesh>) =
+    bodies.forEach { body -> body.motion?.source?.let { source -> kept(source)?.let { sources.getOrPut(source) { it } } } }
 
 /** [this] result with each part's sketches as [shown] has them: a solid of an earlier step under the newest sketch. */
 private fun Evaluated.sketchedAs(shown: Evaluated): Evaluated =
@@ -1353,8 +1494,7 @@ private fun Session.PartResult.standsFor(next: Document, part: Part, dragging: B
 /** [this] result with the sketches of [sketched] over its own, standing for the part it was made of. */
 private fun Session.PartResult.withSketchesOf(sketched: Session.PartResult) = withSketchesOf(sketched.evaluation)
 
-private fun Session.PartResult.withSketchesOf(sketched: Evaluation) =
-    Session.PartResult(part, shared, evaluation.withSketchesOf(sketched), scene, colours, meshes, painting, making, reflected, links)
+private fun Session.PartResult.withSketchesOf(sketched: Evaluation) = withEvaluation(evaluation.withSketchesOf(sketched))
 
 /**
  * [body]'s mesh where it is another body moved rigidly ([Body.motion]), as an element moved or a file's solid placed
@@ -1362,9 +1502,9 @@ private fun Session.PartResult.withSketchesOf(sketched: Evaluation) =
  * meshed once however many times and wherever it is placed. Null where it is not moved, or its source has a face
  * the mesher refuses, which its own meshing names.
  */
-private fun movedMeshOf(body: Body, kept: Map<Body, BodyMesh>, sources: MutableMap<Body, BodyMesh>): BodyMesh? {
+private fun movedMeshOf(body: Body, kept: (Body) -> BodyMesh?, sources: MutableMap<Body, BodyMesh>): BodyMesh? {
     val source = body.motion?.source ?: return null
-    val mesh = sources[source] ?: kept[source] ?: return null
+    val mesh = sources[source] ?: kept(source) ?: return null
     sources[source] = mesh
     return mesh.movedTo(body)
 }
@@ -1407,3 +1547,64 @@ private fun partsSolvedIn(next: Document, result: Evaluated): Document {
  */
 private fun Document.lockedBy(changed: List<Pair<Part, Part>>, proposed: Document): LockedThing? =
     changed.firstNotNullOfOrNull { (was, next) -> was.lockedChanged(next) } ?: lockedPartChanged(proposed)
+
+/**
+ * Where [evaluated] shares its first volumes with [previous]'s evaluation ([leadSharedWith]), as an edit of a later
+ * step leaves them: what [previous] found of those, carried on, and the volumes after them, which alone are meshed
+ * and painted anew. So an edit of the last of many volumes costs what that one does. Null where they share none, or
+ * where what is found of a volume is not its own alone, as the material one is given, the palette or a mirror image.
+ */
+private fun carriedOn(
+    evaluated: Evaluation,
+    colours: Int,
+    dragging: Boolean,
+    previous: Session.PartResult?,
+    reflected: Boolean,
+): VolumesCarried? {
+    if (previous == null || reflected || previous.reflected) return null
+    if (previous.colours != colours || evaluated.materials.isNotEmpty() || previous.evaluation.materials.isNotEmpty()) return null
+    val shared = evaluated.bodies.leadSharedWith(previous.evaluation.bodies)?.takeIf { it.count > 0 }
+    return shared?.let { previous.leadOf(it.count) }?.takeIf { dragging || !it.passing }?.let { lead ->
+        val replaced = checkNotNull(shared).replaced.associateWithTo(LinkedHashMap()) { evaluated.bodies.getValue(it) }
+        val was = shared.replaced.map { previous.evaluation.bodies.getValue(it) }
+        VolumesCarried(lead, shared.after, HashMap(previous.meshes.sources), replaced, was)
+    }
+}
+
+/** The box round [bodies], found side by side without a box made for each: null where there are none. */
+private fun boundsOf(bodies: List<SceneBody>): Aabb? {
+    if (bodies.isEmpty()) return null
+    val low = DoubleArray(3) { Double.POSITIVE_INFINITY }
+    val high = DoubleArray(3) { Double.NEGATIVE_INFINITY }
+    for (at in bodies.indices) {
+        val box = bodies[at].body.bounds
+        low[0] = minOf(low[0], box.min.x)
+        low[1] = minOf(low[1], box.min.y)
+        low[2] = minOf(low[2], box.min.z)
+        high[0] = maxOf(high[0], box.max.x)
+        high[1] = maxOf(high[1], box.max.y)
+        high[2] = maxOf(high[2], box.max.z)
+    }
+    return Aabb(Vec3(low[0], low[1], low[2]), Vec3(high[0], high[1], high[2]))
+}
+
+/** Whether this lies inside [box] clear of each of its sides: taken out of what [box] bounds, it leaves [box] as it is. */
+private fun Aabb.clearInside(box: Aabb): Boolean =
+    listOf(min.x - box.min.x, min.y - box.min.y, min.z - box.min.z, box.max.x - max.x, box.max.y - max.y, box.max.z - max.z).all {
+        it > 0.0
+    }
+
+/**
+ * What [carriedOn] carries on: what was found of the volumes shared, [lead], those of them an edit [replaced] in their
+ * places, which [was] there before, and the volumes [after] them.
+ */
+private class VolumesCarried(
+    val lead: Session.Lead,
+    val after: Map<BodyId, Body>,
+    val sources: HashMap<Body, BodyMesh>,
+    val replaced: Map<BodyId, Body>,
+    val was: List<Body>,
+) {
+    /** The volumes made anew here: those replaced, then those after the lead. */
+    val bodies: Map<BodyId, Body> = if (replaced.isEmpty()) after else LinkedHashMap(replaced).apply { putAll(after) }
+}

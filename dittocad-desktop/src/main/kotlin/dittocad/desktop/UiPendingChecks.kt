@@ -172,6 +172,8 @@ internal fun UiRun.typedLive(): String {
     fun distance() = step("the box's distance") { (session.part.feature(box.creator).definition as ExtrudeFeature).distance }
     val before = distance()
     clickAt(step("finding Distance") { nodesTagged(field).first().boundsInRoot.center }, "the box's Distance")
+    // Typed only once the click has put the caret in Distance: keys sent before land nowhere, as on a slow PC.
+    if (!settles("Distance open to type in") { focused(field) }) fail("$name: a click on Distance did not open it to type in")
     key(KeyEvent.VK_3, '3', "3")
     key(KeyEvent.VK_5, '5', "5")
     if (!settles("35 taken as typing pauses") { distance().trim().startsWith("35") }) {

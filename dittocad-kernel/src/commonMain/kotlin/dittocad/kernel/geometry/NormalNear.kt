@@ -26,3 +26,28 @@ internal fun Surface.normalNear(p: Vec3): Vec3? = when (this) {
     }
     else -> null
 }
+
+/**
+ * [gradient] at [p], written [into] three places from [at]: a cylinder's as numbers, with no vector made, to the last
+ * bit as [normalNear] gives it. Each step of every point a trace finds over a spline's parameters asks it of the
+ * surface met, most often a cylinder.
+ */
+internal fun Surface.gradientInto(p: Vec3, into: DoubleArray, at: Int) {
+    if (this is Cylinder) {
+        val ox = p.x - frame.origin.x
+        val oy = p.y - frame.origin.y
+        val oz = p.z - frame.origin.z
+        val x = frame.x
+        val y = frame.y
+        val along = ox * x.x + oy * x.y + oz * x.z
+        val across = ox * y.x + oy * y.y + oz * y.z
+        val out = hypot(along, across)
+        if (out > 0.0) {
+            into[at] = (x.x * along + y.x * across) / out
+            into[at + 1] = (x.y * along + y.y * across) / out
+            into[at + 2] = (x.z * along + y.z * across) / out
+            return
+        }
+    }
+    into.put(at, gradient(p))
+}

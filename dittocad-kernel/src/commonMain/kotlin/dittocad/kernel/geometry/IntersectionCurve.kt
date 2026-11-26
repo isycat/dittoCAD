@@ -101,18 +101,21 @@ class IntersectionCurve internal constructor(
      * Points found, each in a slot by its parameter: a point and its tangent are most often asked together, and the
      * faces an edit leaves alone are measured and checked again at the same parameters along the same curves.
      */
-    private val found = arrayOfNulls<Pair<Double, Vec3>>(1 shl FOUND_SLOT_BITS)
+    private val found = arrayOfNulls<Found>(1 shl FOUND_SLOT_BITS)
+
+    /** A point found at [t]: one object, where a pair and the parameter boxed were two for every point a trace found. */
+    private class Found(val t: Double, val point: Vec3)
 
     /** The curve's point in the plane through the guide's point at [at], square to the guide there. */
     private fun onCurve(t: Double, at: Double, piece: TracePiece): Vec3 {
         val slot = slotFor(t.hashCode(), FOUND_SLOT_BITS)
-        found[slot]?.takeIf { it.first == t }?.let { return it.second }
+        found[slot]?.takeIf { it.t == t }?.let { return it.point }
         val knot = searched(trace.numbers.along, t, trace.numbers.count).takeIf { it >= 0 }
         knot?.let { atKnots[it] }?.let { return it }
         TracingWork.curvePoints += 1
         return meeting.projectOnto(piece.position(at), piece.velocity(at), trace.points[piece.index], startOf(piece.index))
             .also { point ->
-                found[slot] = t to point
+                found[slot] = Found(t, point)
                 knot?.let { atKnots[it] = point }
             }
     }
@@ -148,11 +151,34 @@ class IntersectionCurve internal constructor(
     /** The tangent's direction is the surfaces' normals crossed; its length follows from keeping in the guide's plane. */
     override fun derivative(t: Double): Vec3 {
         val at = trace.within(t)
-        val piece = trace.pieceAt(at)
-        val guide = piece.velocity(at)
+        return derivativeOn(t, at, trace.pieceAt(at))
+    }
+
+    /** [derivative] at [t], [at] within the trace on its [piece]. */
+    private fun derivativeOn(t: Double, at: Double, piece: TracePiece): Vec3 {
         val p = onCurve(t, at, piece)
-        val tangent = meeting.tangentAt(p, guide)
-        return tangent * (((guide dot guide) - ((p - piece.position(at)) dot piece.acceleration(at))) / (tangent dot guide))
+        return velocityOn(at, piece, p, first.gradient(p), second.gradient(p))
+    }
+
+    /** [derivative] at the curve's point [p], [at] within the trace on its [piece], where the surfaces' gradients are [na] and [nb]. */
+    private fun velocityOn(at: Double, piece: TracePiece, p: Vec3, na: Vec3, nb: Vec3): Vec3 {
+        val guide = piece.velocity(at)
+        val tangent = meeting.tangentAt(p, guide, na, nb)
+        return tangent * (((guide dot guide) - piece.offAlongAcceleration(at, p)) / (tangent dot guide))
+    }
+
+    /**
+     * How the curve bends towards [off] at its point [p], where it runs along [velocity] and the surfaces' gradients
+     * are [na] and [nb]: `off · bendingBetween(...)`, worked as numbers from each surface's bend along the velocity over
+     * its length squared, with no vector made.
+     */
+    private fun bentToward(p: Vec3, na: Vec3, nb: Vec3, velocity: Vec3, off: Vec3): Double {
+        val speed = velocity dot velocity
+        val ka = first.bendAlong(p, velocity) / speed
+        val kb = second.bendAlong(p, velocity) / speed
+        val c = na dot nb
+        val squeeze = 1.0 - c * c
+        return (off dot na) * ((-ka + c * kb) / squeeze) + (off dot nb) * ((-kb + c * ka) / squeeze)
     }
 
     /**
@@ -160,34 +186,50 @@ class IntersectionCurve internal constructor(
      * step counts how the curve bends towards [p] or away: without that a point as far off as the curve's own radius of
      * bending, as a ball's contact is from its centre's path, is closed in on by a fixed share a step and never reached.
      */
-    override fun parameter(p: Vec3): Double = feet.firstOrNull { it.first == p }?.second
-        ?: nearestTo(p).also { feet = (listOf(p to it) + feet).take(FEET) }
+    override fun parameter(p: Vec3): Double {
+        val kept = feet
+        if (kept != null && kept.last == p) return kept.lastAt
+        if (kept?.earlier == p) return kept.earlierAt
+        return nearestTo(p).also { feet = Feet(p, it, kept?.last, kept?.lastAt ?: 0.0) }
+    }
 
     /**
-     * The last [FEET] points whose parameters were asked for, with them. A surface round the curve, as a ball rolled
-     * along it sweeps, is asked its distance to a point and its normal there in turn, and each asks the point's place
-     * on the curve: found once, with all its steps, it is not stepped to again.
+     * The last two points whose parameters were asked for, with them. A surface round the curve, as a ball rolled along
+     * it sweeps, is asked its distance to a point and its normal there in turn, and each asks the point's place on the
+     * curve: found once, with all its steps, it is not stepped to again. One object, not a list of pairs: each point a
+     * trace stepped to made a list, two pairs and a boxed number. Replaced whole, so another thread reads one or the other.
      */
-    private var feet: List<Pair<Vec3, Double>> = emptyList()
+    private var feet: Feet? = null
+
+    private class Feet(val last: Vec3, val lastAt: Double, val earlier: Vec3?, val earlierAt: Double)
 
     private fun nearestTo(p: Vec3): Double {
         val span = trace.lengths.last()
+        var t = trace.nearest(p)
         // Once a step moves the point less than [SETTLED], the rest would move it less still and are not taken.
-        val refined = (0 until NEAREST_STEPS).fold(trace.nearest(p) to false) { (t, settled), _ ->
-            if (settled) return@fold t to true
-            val velocity = derivative(t)
+        for (step in 0 until NEAREST_STEPS) {
+            // The piece found once a step, for the curve's point, its tangent and how far a step may go.
+            val within = trace.within(t)
+            val piece = trace.pieceAt(within)
+            // The surfaces' gradients found once a step, for the tangent and for how the curve bends.
+            val at = onCurve(t, within, piece)
+            val na = first.gradient(at)
+            val nb = second.gradient(at)
+            val velocity = velocityOn(within, piece, at, na, nb)
             // Where the surfaces touch, as at a canal's crease, the curve has no way to go and no step leads anywhere.
-            if (!velocity.isFinite || velocity.length <= SETTLED) return@fold t to true
-            val off = point(t) - p
-            val bent = 1.0 + (off dot bendingBetween(first, second, point(t), velocity.normalized()))
-            val reach = trace.locate(t).second.length
+            if (!velocity.isFinite || velocity.length <= SETTLED) break
+            val off = at - p
+            val bent = 1.0 + bentToward(at, na, nb, velocity, off)
+            val reach = piece.length
             // Where the surfaces touch the bending is not told, and past the curve's own centre of bending it leads away.
-            val rate = (velocity dot velocity) * (bent.takeIf { it.isFinite() && it >= LEAST_BENT } ?: 1.0)
-            val step = ((off dot velocity) / rate).coerceIn(-reach, reach)
-            val next = (t - step).let { if (trace.closed) it else it.coerceIn(0.0, span) }
-            next to (abs(next - t) * velocity.length <= SETTLED)
-        }.first
-        return trace.period?.let { wrapped(refined, 0.0, it) } ?: refined
+            val rate = (velocity dot velocity) * (if (bent.isFinite() && bent >= LEAST_BENT) bent else 1.0)
+            val moved = ((off dot velocity) / rate).coerceIn(-reach, reach)
+            val next = (t - moved).let { if (trace.closed) it else it.coerceIn(0.0, span) }
+            val settled = abs(next - t) * velocity.length <= SETTLED
+            t = next
+            if (settled) break
+        }
+        return trace.period?.let { wrapped(t, 0.0, it) } ?: t
     }
 
     /** The same curve run the other way, the surfaces it lies on taken in the other order, so that its tangent turns with it. */
@@ -327,8 +369,6 @@ class IntersectionCurve internal constructor(
         /** A step along the curve that moves its point less than this, in millimetres, a thousandth of a nanometre, settles it. */
         const val SETTLED = 1e-12
 
-        /** How many points' parameters are kept: a point's distance and normal, and the point stepped to after it. */
-        const val FEET = 2
         const val FOUND_SLOT_BITS = 6
         const val EXTREMES_SLOT_BITS = 5
 
@@ -740,18 +780,31 @@ internal class TracePiece(private val trace: TraceNumbers, val index: Int, priva
 
     fun velocity(t: Double): Vec3 = fraction(t).let { s ->
         Vec3(
-            casteljau(CONTROLS - 1, s) { firstDifference(it, X) },
-            casteljau(CONTROLS - 1, s) { firstDifference(it, Y) },
-            casteljau(CONTROLS - 1, s) { firstDifference(it, Z) },
-        ) * (CUBIC / length)
+            casteljau(CONTROLS - 1, s) { firstDifference(it, X) } * (CUBIC / length),
+            casteljau(CONTROLS - 1, s) { firstDifference(it, Y) } * (CUBIC / length),
+            casteljau(CONTROLS - 1, s) { firstDifference(it, Z) } * (CUBIC / length),
+        )
     }
 
     fun acceleration(t: Double): Vec3 = fraction(t).let { s ->
         Vec3(
-            casteljau(CONTROLS - 2, s) { secondDifference(it, X) },
-            casteljau(CONTROLS - 2, s) { secondDifference(it, Y) },
-            casteljau(CONTROLS - 2, s) { secondDifference(it, Z) },
-        ) * (CUBIC * (CUBIC - 1) / (length * length))
+            casteljau(CONTROLS - 2, s) { secondDifference(it, X) } * (CUBIC * (CUBIC - 1) / (length * length)),
+            casteljau(CONTROLS - 2, s) { secondDifference(it, Y) } * (CUBIC * (CUBIC - 1) / (length * length)),
+            casteljau(CONTROLS - 2, s) { secondDifference(it, Z) } * (CUBIC * (CUBIC - 1) / (length * length)),
+        )
+    }
+
+    /**
+     * How far [p] stands from the point at [t], along the acceleration there: `(p − position(t)) · acceleration(t)`,
+     * number by number as those vectors work it, with neither made. A curve's every tangent asks it.
+     */
+    fun offAlongAcceleration(t: Double, p: Vec3): Double {
+        val s = fraction(t)
+        val scale = CUBIC * (CUBIC - 1) / (length * length)
+        val x = (p.x - casteljau(CONTROLS, s) { control(it, X) }) * (casteljau(CONTROLS - 2, s) { secondDifference(it, X) } * scale)
+        val y = (p.y - casteljau(CONTROLS, s) { control(it, Y) }) * (casteljau(CONTROLS - 2, s) { secondDifference(it, Y) } * scale)
+        val z = (p.z - casteljau(CONTROLS, s) { control(it, Z) }) * (casteljau(CONTROLS - 2, s) { secondDifference(it, Z) } * scale)
+        return x + y + z
     }
 
     // The chord from the first knot to the last, a coordinate at a time.

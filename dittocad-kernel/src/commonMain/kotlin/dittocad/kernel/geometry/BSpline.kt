@@ -9,6 +9,7 @@ import dittocad.kernel.math.Matrix3
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.LOOSEST_FIT
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
@@ -1179,11 +1180,11 @@ data class BSplineSurface(
         weights?.forEach { checkWeights(it, basisV.count) }
     }
 
-    /** The parameters its knots span along u. */
-    val spanU: ClosedFloatingPointRange<Double> get() = basisU.from..basisU.to
+    /** The parameters its knots span along u: kept, as every step of every search reads it, and each read made it anew. */
+    val spanU: ClosedFloatingPointRange<Double> = basisU.from..basisU.to
 
-    /** The parameters its knots span along v. */
-    val spanV: ClosedFloatingPointRange<Double> get() = basisV.from..basisV.to
+    /** The parameters its knots span along v, kept as [spanU] is. */
+    val spanV: ClosedFloatingPointRange<Double> = basisV.from..basisV.to
 
     private val closedU = net.first().indices.all { j ->
         net.first()[j].distanceTo(net.last()[j]) <= Tolerance.DEFAULT.linear && weights?.let { it.first()[j] == it.last()[j] } != false
@@ -1286,12 +1287,6 @@ data class BSplineSurface(
 
     private fun DoubleArray.sumAt(alongU: Int, alongV: Int, k: Int): Double = this[(alongU * DERIVED + alongV) * HOMOGENEOUS + k]
 
-    /**
-     * How the surface bends at a point: its derivatives [du] and [dv] there and how its unit normal turns, as the
-     * matrix [turn] taking a step along the surface, in parts of du and dv, to the normal's change in the same parts.
-     */
-    private class Bending(val point: Vec3, val du: Vec3, val dv: Vec3, val normal: Vec3, val metric: Matrix2, val turn: Matrix2)
-
     /** The point at parameters, its derivatives there and its second derivatives. */
     internal class Curved(val point: Vec3, val du: Vec3, val dv: Vec3, val duu: Vec3, val duv: Vec3, val dvv: Vec3)
 
@@ -1318,17 +1313,6 @@ data class BSplineSurface(
         }
     }
 
-    /**
-     * The normal turns against the surface's bend towards it (Weingarten). Where a side of the net is one point the
-     * derivatives cross to nothing: the normal is the one the surface comes to there, and its turn has no bound.
-     */
-    private fun bending(uv: Vec2): Bending = curved(uv).let { at ->
-        val normal = normal(uv)
-        val metric = Matrix2(at.du dot at.du, at.du dot at.dv, at.du dot at.dv, at.dv dot at.dv)
-        val second = Matrix2(at.duu dot normal, at.duv dot normal, at.duv dot normal, at.dvv dot normal)
-        Bending(at.point, at.du, at.dv, normal, metric, metric.inverse() * second * -1.0)
-    }
-
     /** The larger of the two principal curvatures at [uv], whichever way each bends. */
     internal fun curvature(uv: Vec2): Double =
         DoubleArray(CurvedAt.SIZE).also { curvedInto(uv.x, uv.y, it) }.let { largestCurvature(it, normal(uv)) }
@@ -1348,6 +1332,17 @@ data class BSplineSurface(
     /** How it bends, read once of its shape and shared with every copy of it a thread traces on ([unshared]). */
     internal var shapeRead = ShapeRead()
 
+    /**
+     * The accuracy, in millimetres, the file it was read from states its solid to; nothing for one the kernel made. A
+     * file's edges lie off the surface by up to that, and a point of one found beside the last along the edge is the
+     * same place that near ([dittocad.kernel.topology.parametersFrom]): decision 10.
+     */
+    var fileAccuracy: Double = 0.0
+        internal set
+
+    /** How near a point of a file's edge found beside the last along it is trusted to lie: the file's accuracy, at least the loosest fit. */
+    internal val edgeFit: Double get() = maxOf(LOOSEST_FIT, fileAccuracy)
+
     /** How sharply each open side of the surface bends along itself ([SideBends.read]). */
     internal val sideBends: SideBends by lazy {
         shapeRead.sideBends ?: SideBends.read(this, basisU.samples, basisV.samples, closedU).also { shapeRead.sideBends = it }
@@ -1366,19 +1361,19 @@ data class BSplineSurface(
     }
 
     /**
-     * The second derivatives of the signed distance at [p]: how the normal at the nearest point turns as [p] moves.
-     * A step of [p] is a step along the surface and the normal's own turn over the distance besides, so the turn seen
-     * from [p] is the surface's own with that taken out.
+     * [distanceHessian]'s form along [along], `aᵀ H a`, worked number by number: a point's every step onto a curve two
+     * surfaces meet in asks it of both, and the matrices, pairs and lists each made were most of the garbage a clash
+     * search's traces left. Past a side, where [hessian] measures the bend, that measure's form.
      */
-    internal fun distanceHessian(p: Vec3): Matrix3 {
-        val at = bending(parameters(p))
-        val distance = (p - at.point) dot at.normal
-        val seen = at.turn * (Matrix2.IDENTITY + at.turn * distance).inverse() * at.metric.inverse()
-        val sides = listOf(at.du, at.dv)
-        return listOf(0 to 0, 0 to 1, 1 to 0, 1 to 1).fold(Matrix3.ZERO) { sum, (i, j) ->
-            sum +
-                Matrix3.outer(sides[i], sides[j]) * seen[i, j]
-        }
+    internal fun distanceBendAlong(p: Vec3, along: Vec3): Double {
+        val uv = parameters(p)
+        val at = bendScratch.get().also { curvedInto(uv.x, uv.y, it) }
+        val normal = normal(uv)
+        val offset = Vec3(p.x - at[CurvedAt.POINT], p.y - at[CurvedAt.POINT + 1], p.z - at[CurvedAt.POINT + 2])
+        val pastU = periodU == null && (uv.x <= spanU.start || uv.x >= spanU.endInclusive)
+        val pastV = uv.y <= spanV.start || uv.y >= spanV.endInclusive
+        if ((pastU || pastV) && standsSideways(offset, normal, p)) return hessian(p).form(along)
+        return distanceBendAlong(at, normal, offset dot normal, along)
     }
 
     /**
@@ -1427,9 +1422,14 @@ data class BSplineSurface(
 
     /**
      * As [evaluate] gives them, number by number. An evaluation kept is read; one made here is not kept, and the one
-     * kept before it is let go, so what is asked next is evaluated as it would have been.
+     * kept before it is let go, so what is asked next is evaluated as it would have been; unless told to [keep] it, as
+     * [point] keeps it, for a point that is asked about next.
      */
-    internal fun framed(u: Double, v: Double, into: DoubleArray) {
+    internal fun framed(u: Double, v: Double, into: DoubleArray, keep: Boolean = false) {
+        if (keep) {
+            evaluate(u, v).copyInto(into, endIndex = Framed.SIZE)
+            return
+        }
         kept.held(u, v)?.let {
             it.copyInto(into, endIndex = Framed.SIZE)
             return
@@ -1946,7 +1946,7 @@ data class BSplineSurface(
             BSplineSurface(degreeU, degreeV, basisU.reversedKnots(), knotsV, moved.reversed(), weights?.reversed())
         } else {
             copy(net = moved)
-        }
+        }.also { it.fileAccuracy = fileAccuracy }
     }
 
     override fun coincidesWith(other: Surface, tolerance: Tolerance, at: Vec3): Boolean =
@@ -2864,4 +2864,10 @@ private class WeightedNet(net: List<List<Vec3>>, weights: List<List<Double>>?, p
         sums[into + 2] = z
         sums[into + WEIGHT] = weight
     }
+}
+
+/** The same surface, read from a file stating its solid's [accuracy] ([BSplineSurface.fileAccuracy]). */
+fun BSplineSurface.readTo(accuracy: Double): BSplineSurface = copy().also {
+    it.shapeRead = shapeRead
+    it.fileAccuracy = accuracy
 }

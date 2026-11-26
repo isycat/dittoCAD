@@ -7,7 +7,8 @@ import kotlin.math.sin
 
 /** A right-handed orthonormal coordinate system. */
 data class Frame(val origin: Vec3, val x: Vec3, val y: Vec3) {
-    val z: Vec3 get() = x cross y
+    /** Kept once made: every bend and distance of a surface round an axis reads it, and each read made it again. */
+    val z: Vec3 = x cross y
 
     fun toWorld(local: Vec3): Vec3 = origin + x * local.x + y * local.y + z * local.z
 

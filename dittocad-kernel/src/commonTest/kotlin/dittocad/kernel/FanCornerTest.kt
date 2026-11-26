@@ -60,7 +60,11 @@ class FanCornerTest {
 
     /** [body] less every edge's swept section, one after another. */
     private fun lessSections(body: Body, edges: List<Edge>, size: Double, round: Boolean): Body =
-        edges.fold(body) { cut, edge -> Booleans.subtract(cut, sweptSection(body, edge, size, round)).orThrow() }
+        lessSections(body, edges.associateWith { size }, round)
+
+    /** [body] less each edge's swept section of its own size, one after another. */
+    private fun lessSections(body: Body, sizes: Map<Edge, Double>, round: Boolean): Body =
+        sizes.entries.fold(body) { cut, (edge, size) -> Booleans.subtract(cut, sweptSection(body, edge, size, round)).orThrow() }
 
     /**
      * Three of the apex's four edges blended: each meets its neighbour in a seam, the two seams meet at a point on all
@@ -91,6 +95,24 @@ class FanCornerTest {
                 checkedProperties(lessSections(body, opposite, size, round)).volume,
                 checkedProperties(blended.orThrow()).volume,
                 what = "the ${if (round) "fillets" else "chamfers"} of $size against their swept sections cut away",
+            )
+        }
+    }
+
+    /**
+     * Two neighbouring edges of the apex filleted at different radii: they meet in the branch of their surfaces' meeting
+     * from where they touch on the face they share, down to the fourth face, which cuts each on to its own edge.
+     */
+    @Test
+    fun twoNeighbouringEdgesFilletedAtDifferentRadiiAtAnApexMeetInASeamTheFourthFaceCuts() {
+        val body = pyramid()
+        val (first, second) = edge(body, "c0.bottom", "c1.bottom").single() to edge(body, "c1.bottom", "c2.bottom").single()
+        for ((a, b) in listOf(1.0 to 1.5, 1.5 to 1.0, 1.0 to 1.0 + 1e-5)) {
+            val radii = mapOf(first to a, second to b)
+            assertNear(
+                checkedProperties(lessSections(body, radii, round = true)).volume,
+                checkedProperties(Blends.filletEach(body, radii, "f").orThrow()).volume,
+                what = "fillets of $a and $b against their swept sections cut away",
             )
         }
     }

@@ -121,6 +121,14 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
 
     /** Where lines are culled on the GPU each frame before they are drawn: with [cullLines], else every line is drawn. */
     private val culling = if (cullLines) LineCulling(ComputePass("line culling").also(kool::addComputePass)) else null
+
+    /**
+     * The meshes showing [scene] would join into batches on the calling thread, the frames': none where it is the scene
+     * shown last, else those no batch holds, or all where the batches would be made again, less those joined ahead.
+     */
+    fun toJoin(scene: Scene): List<BodyMesh> =
+        if (synced?.first === scene) emptyList() else packs.outsideRuns(batches.toJoin(meshesDrawnFor(scene)))
+
     private val batches = Batches(model, packs, culling) { batch ->
         batch.shade(shaders.batchFaces, shaders.batchLines)
         batch.faces.drawGroupId = OPAQUE_FACES

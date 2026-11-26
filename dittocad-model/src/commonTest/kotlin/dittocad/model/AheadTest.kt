@@ -188,6 +188,26 @@ class AheadTest {
         assertEquals(8, evaluator.computations - all, "and the evaluation in order computes none of them anew")
     }
 
+    /**
+     * PERF-22: an edit of one of the chains makes that chain again and takes every other from what was made before, again
+     * and again, whichever plate it edits: a chain alone has nothing to be made beside.
+     */
+    @Test
+    fun anEditOfOneChainMakesThatChainAloneAndTakesTheOthersAsMade() {
+        val part = plates()
+        val evaluator = Evaluator(tasks = Backwards)
+        evaluator.evaluate(part)
+        listOf("F4" to "11 mm", "F4" to "12 mm", "F10" to "11 mm", "F1" to "13 mm").fold(part) { before, (plate, height) ->
+            val edited = before.updating(FeatureId(plate)) { step ->
+                step.copy(definition = (step.definition as ExtrudeFeature).copy(distance = height))
+            }
+            val all = evaluator.computations
+            assertAsOnOneProcessor(edited, evaluator.evaluate(edited))
+            assertEquals(3, evaluator.computations - all, "$plate $height: the plate, its hole and its pattern computed, no other")
+            edited
+        }
+    }
+
     @Test
     fun anEditOfTwoPlatesMakesTheirChainsAgainAheadAndNoOther() {
         val part = plates()

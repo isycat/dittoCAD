@@ -22,10 +22,46 @@ class BodyPack internal constructor(internal val faces: IndexedVertexList<FaceCo
     }
 }
 
-/** Where a view finds each body mesh's pack. */
+/**
+ * The packs of a batch's meshes joined into what the batch gives the GPU: all their corners in one list and all their
+ * lines in another, each with its body's place among the meshes, which the batch's first slot is added to as it draws
+ * ([BatchInstance]). Joined on any thread, so a batch of many new meshes costs the frames' thread nothing but its upload.
+ */
+class BatchRun internal constructor(
+    internal val meshes: List<BodyMesh>,
+    internal val faces: IndexedVertexList<FaceCorner>,
+    internal val lines: MeshInstanceList<LineCorner>,
+) {
+    internal companion object {
+        /** [meshes]' packs, found in [packs], joined in order. */
+        fun of(meshes: List<BodyMesh>, packs: BodyPacks): BatchRun {
+            val packed = meshes.map(packs::of)
+            val faces = IndexedVertexList(FaceCorner).apply {
+                checkBufferSize(packed.sumOf { it.faces.numVertices })
+                checkIndexSize(packed.sumOf { it.faces.numIndices })
+                packed.forEachIndexed { place, pack -> addPacked(pack.faces, place) }
+            }
+            val lines = MeshInstanceList(LineCorner, maxOf(1, packed.sumOf { it.lines.numInstances })).apply {
+                packed.forEachIndexed { place, pack -> addPacked(pack.lines, place) }
+            }
+            return BatchRun(meshes, faces, lines)
+        }
+    }
+}
+
+/** Where a view finds each body mesh's pack, and the runs its batches are made of. */
 interface BodyPacks {
     /** [mesh]'s pack: made on the calling thread where none was made for it beforehand. */
     fun of(mesh: BodyMesh): BodyPack
+
+    /** [meshes]' packs joined, in order, on the calling thread. */
+    fun runOf(meshes: List<BodyMesh>): BatchRun = BatchRun.of(meshes, this)
+
+    /** Runs joined ahead most of whose meshes are among [meshes], each mesh for one alone: taken, for batches of them. */
+    fun runsWithin(meshes: List<BodyMesh>): List<BatchRun> = emptyList()
+
+    /** Of [meshes], those [runsWithin] would leave: what a batch would be joined of on the calling thread. */
+    fun outsideRuns(meshes: List<BodyMesh>): List<BodyMesh> = meshes
 }
 
 /** Packs made as they are asked for and not kept: a view on a thread of its own with nothing to make them ahead. */

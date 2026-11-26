@@ -114,49 +114,153 @@ data class VertexKey(val body: String, val vertex: Vertex, val faces: Set<FaceNa
  * stands among them: found once, however many scenes draw them after their own ([Scene]). The volumes of every part but
  * the one being edited, drawn alike at each step of its edit.
  */
-class SceneBodies(val bodies: List<SceneBody>) {
-    // Where each body's faces start among theirs.
-    internal val firsts = IntArray(bodies.size).also { firsts ->
-        bodies.indices.fold(0) { first, at -> first.also { firsts[at] = it } + bodies[at].mesh.faces.size }
+class SceneBodies private constructor(
+    // Bodies drawn first, as found before: those an edit left as they were, found once however many edits come after.
+    private val lead: SceneBodies?,
+    // The bodies drawn after [lead], found here.
+    private val own: List<SceneBody>,
+    // Bodies drawn in place of [lead]'s, by their places, each with the id and as many faces as the one it stands in
+    // for: so where everything stands is as [lead] found it ([patched]). None where [own] are drawn after the lead.
+    private val patches: Map<Int, SceneBody> = emptyMap(),
+) {
+    constructor(bodies: List<SceneBody>) : this(null, bodies)
+
+    /** The bodies, in order. */
+    val bodies: List<SceneBody> = when {
+        patches.isNotEmpty() -> Patched(checkNotNull(lead).bodies, patches)
+        lead == null || lead.bodies.isEmpty() -> own
+        else -> Joined(lead.bodies, own)
+    }
+
+    private val leadCount = lead?.bodies?.size ?: 0
+
+    private val leadFaces = lead?.faceCount ?: 0
+
+    // Where each of its own bodies' faces start among theirs, after the lead's.
+    private val firsts = IntArray(own.size).also { firsts ->
+        own.indices.fold(0) { first, at -> first.also { firsts[at] = it } + own[at].mesh.faces.size }
     }
 
     /** How many faces they have. */
-    val faceCount: Int = bodies.sumOf { it.mesh.faces.size }
+    val faceCount: Int = leadFaces + own.sumOf { it.mesh.faces.size }
 
-    // Each body id's first place among [bodies], and the places of the few ids drawn more than once: one map entry a
-    // body, no list for each.
-    internal val first: Map<String, Int> get() = index.first
-    internal val repeated: Map<String, List<Int>> get() = index.second
-
+    // Each of its own bodies' ids' first place among [bodies], and the places of the few ids drawn more than once: one
+    // map entry a body, no list for each.
     private val index: Pair<Map<String, Int>, Map<String, List<Int>>> by lazy {
-        val first = HashMap<String, Int>(bodies.size * 2)
+        val first = HashMap<String, Int>(own.size * 2)
         val repeated = HashMap<String, MutableList<Int>>()
-        bodies.forEachIndexed { at, body ->
-            first.put(body.id, at)?.let { was ->
-                first[body.id] = was
-                repeated.getOrPut(body.id) { mutableListOf(was) } += at
+        own.forEachIndexed { index, body ->
+            val at = leadCount + index
+            val was = lead?.firstPlaceOf(body.id) ?: first[body.id]
+            if (was == null) {
+                first[body.id] = at
+            } else {
+                repeated.getOrPut(body.id) { lead?.placesOf(body.id).orEmpty().toMutableList().ifEmpty { mutableListOf(was) } } += at
             }
         }
         first to repeated
     }
 
+    /** These bodies, then [after], [lead]'s found once, however many come after them. */
+    fun then(after: List<SceneBody>): SceneBodies =
+        if (lead == null || patches.isNotEmpty()) SceneBodies(this, after) else SceneBodies(bodies + after)
+
+    /**
+     * How many of the first of these bodies [other] draws first as well, as found once for both: those of the lead
+     * both were found after ([then]), or 0 where they were not.
+     */
+    fun leadSharedWith(other: SceneBodies): Int = if (lead != null && (other === lead || other.lead === lead)) leadCount else 0
+
+    /**
+     * What of the bodies these were found after ([then]) [other] draws first as well, as found once for both: those of
+     * the lead both were found after, but at the places one of them draws a body in place of the lead's ([patched]).
+     * Null where they share none so.
+     */
+    fun sharedWith(other: SceneBodies): Shared? {
+        val mine = lead ?: return null
+        val (root, ownPatches) = mine.rooted()
+        val theirs = listOfNotNull(other, other.lead).firstOrNull { it.rooted().first === root } ?: return null
+        val differing = theirs.rooted().second.keys.let { if (it.isEmpty()) ownPatches.keys else ownPatches.keys + it }
+        return Shared(mine.bodies.size, differing)
+    }
+
+    // The bodies these draw in place of others' as found, and those others: themselves where they draw none in place.
+    private fun rooted(): Pair<SceneBodies, Map<Int, SceneBody>> = if (patches.isNotEmpty()) {
+        checkNotNull(lead) to patches
+    } else {
+        this to
+            emptyMap()
+    }
+
+    /**
+     * These bodies with each of [drawn] in place of the one of its id, all else as found here, never found again:
+     * an edit that made a few volumes anew where they stood. Null where one of them stands in for none, or for more than
+     * one, or has another number of faces than the one it stands in for.
+     */
+    fun patched(drawn: List<SceneBody>): SceneBodies? {
+        if (drawn.isEmpty()) return this
+        val (root, before) = rooted()
+        val into = HashMap(before)
+        for (body in drawn) {
+            val at = root.firstPlaceOf(body.id)?.takeIf {
+                !root.repeats(body.id) && root.bodies[it].mesh.faces.size == body.mesh.faces.size
+            }
+            into[at ?: return null] = body
+        }
+        return SceneBodies(root, emptyList(), into)
+    }
+
+    /**
+     * What one [SceneBodies] shares with another ([sharedWith]): their first [count] bodies, the same but at the places
+     * [differing].
+     */
+    class Shared(val count: Int, val differing: Set<Int>)
+
+    /** Where the faces of the body at [at] start among theirs. */
+    internal fun firstAt(at: Int): Int = if (at < leadCount) checkNotNull(lead).firstAt(at) else leadFaces + firsts[at - leadCount]
+
+    /** The first place of a body of id [id] among them; null where none is. */
+    internal fun firstPlaceOf(id: String): Int? = lead?.firstPlaceOf(id) ?: index.first[id]
+
+    /** Whether a body of id [id] is among them. */
+    operator fun contains(id: String): Boolean = firstPlaceOf(id) != null
+
+    /** Whether more than one body of id [id] is among them. */
+    internal fun repeats(id: String): Boolean = id in index.second || lead?.repeats(id) == true
+
     /** The places of the bodies of id [id] among them, in order. */
-    internal fun placesOf(id: String): List<Int> = repeated[id] ?: first[id]?.let(::listOf).orEmpty()
+    internal fun placesOf(id: String): List<Int> =
+        index.second[id] ?: lead?.placesOf(id)?.takeIf { it.isNotEmpty() } ?: firstPlaceOf(id)?.let(::listOf).orEmpty()
 
     // The last body whose faces start at or before [face] holds it: every body after that one starts past it.
     internal fun holding(face: Int): Int {
+        if (face < leadFaces && lead != null) return lead.holding(face)
         var low = 0
         var high = firsts.size - 1
         while (low < high) {
             val middle = (low + high + 1) / 2
-            if (firsts[middle] <= face) low = middle else high = middle - 1
+            if (leadFaces + firsts[middle] <= face) low = middle else high = middle - 1
         }
-        return low
+        return leadCount + low
     }
 
     companion object {
         /** No bodies. */
         val NONE = SceneBodies(emptyList())
+    }
+}
+
+/** [base]'s items, but at the places [patches] names, read through, never copied. */
+private class Patched<T>(private val base: List<T>, patches: Map<Int, T>) : AbstractList<T>() {
+    // The few places patched, looked through in order: no place boxed to be looked up, each item read.
+    private val places = patches.keys.toIntArray()
+    private val items = places.map { patches.getValue(it) }
+
+    override val size: Int get() = base.size
+
+    override fun get(index: Int): T {
+        for (at in places.indices) if (places[at] == index) return items[at]
+        return base[index]
     }
 }
 
@@ -173,14 +277,20 @@ private class Joined<T>(private val head: List<T>, private val tail: List<T>) : 
  * found once however many scenes draw it, so a scene made each step of an edit of one part finds only its own bodies'.
  */
 class Scene(
-    /** Its own bodies, drawn first. */
-    val own: List<SceneBody>,
+    /** Its own bodies, as found: drawn first. */
+    private val ownIndex: SceneBodies,
     /** The bodies drawn after its own, as found once however many scenes draw them. */
     val after: SceneBodies,
 ) {
+    constructor(own: List<SceneBody>, after: SceneBodies) : this(SceneBodies(own), after)
+
     constructor(bodies: List<SceneBody>) : this(bodies, SceneBodies.NONE)
 
-    private val ownIndex = SceneBodies(own)
+    /** Its own bodies, drawn first. */
+    val own: List<SceneBody> get() = ownIndex.bodies
+
+    /** Its own bodies as found, for a scene that draws them as this one does to find them no more. */
+    val found: SceneBodies get() = ownIndex
 
     /** Every body drawn: its own, then those after them. */
     val bodies: List<SceneBody> = if (after.bodies.isEmpty()) own else Joined(own, after.bodies)
@@ -195,7 +305,7 @@ class Scene(
 
     // Where the faces of the body at [at] start among the scene's: a face's id is found from its body and its place in
     // the body's mesh, which the mesh keeps however many scenes draw it.
-    private fun firstOf(at: Int): Int = if (at < ownCount) ownIndex.firsts[at] else ownIndex.faceCount + after.firsts[at - ownCount]
+    private fun firstOf(at: Int): Int = if (at < ownCount) ownIndex.firstAt(at) else ownIndex.faceCount + after.firstAt(at - ownCount)
 
     /**
      * Every face, in id order: each body's keys read through, never copied into one list, so a scene made each step of
@@ -227,7 +337,7 @@ class Scene(
     }
 
     // The first place of a body of id [id] among [bodies]; null where none is.
-    private fun placeOf(id: String): Int? = ownIndex.first[id] ?: after.first[id]?.let { it + ownCount }
+    private fun placeOf(id: String): Int? = ownIndex.firstPlaceOf(id) ?: after.firstPlaceOf(id)?.let { it + ownCount }
 
     fun idOf(key: FaceKey): Int {
         work.add()
@@ -244,8 +354,8 @@ class Scene(
 
     /** The faces of the bodies of id [body], in order: looked up, never found by asking every face of the scene. */
     fun facesOf(body: String): List<FaceKey> {
-        val (inOwn, inAfter) = ownIndex.first[body] to after.first[body]
-        val once = body !in ownIndex.repeated && body !in after.repeated
+        val (inOwn, inAfter) = ownIndex.firstPlaceOf(body) to after.firstPlaceOf(body)
+        val once = !ownIndex.repeats(body) && !after.repeats(body)
         // A body drawn once, as nearly every one is, gives its mesh's keys themselves, never a copy of them.
         if (once && (inOwn == null || inAfter == null)) return (inOwn ?: inAfter?.let { it + ownCount })?.let(::keysOf).orEmpty()
         return (ownIndex.placesOf(body) + after.placesOf(body).map { it + ownCount }).flatMap(::keysOf)

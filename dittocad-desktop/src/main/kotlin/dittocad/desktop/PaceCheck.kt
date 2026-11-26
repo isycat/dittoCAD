@@ -379,7 +379,9 @@ private suspend fun paced(name: String, each: (Int) -> Unit = {}, more: () -> Bo
             "ended $ended; the model's surface presented ${surface.presented - surfaceBefore.presented} frames, " +
             "skipped ${surface.skipped - surfaceBefore.skipped}, presenting ${surface.presentMode}; its surface was " +
             "${surface.asked - surfaceBefore.asked}; ${surface.stoodIn - surfaceBefore.stoodIn} frames stood in for a scene not yet " +
-            "ready for the GPU, ${surface.packedOnFramesThread - surfaceBefore.packedOnFramesThread} meshes made ready on its thread",
+            "ready for the GPU, ${surface.packedOnFramesThread - surfaceBefore.packedOnFramesThread} meshes made ready on its thread, " +
+            "${surface.joinedOnFramesThread - surfaceBefore.joinedOnFramesThread} batches joined on it, " +
+            "${surface.joinedAside - surfaceBefore.joinedAside} joined aside",
     )
     surface.times?.since(began, refreshPeriod)?.let { println("orbit check, $name, the model's frames: ${paceSaid(it, seconds)}") }
     return took.size
@@ -411,6 +413,8 @@ internal class SurfaceCounts(
     val times: PresentTimes? = null,
     val stoodIn: Int = 0,
     val packedOnFramesThread: Int = 0,
+    val joinedOnFramesThread: Int = 0,
+    val joinedAside: Int = 0,
 )
 
 /** How long the screen the window is paced by takes to refresh, in nanoseconds: 0 where it does not say. */

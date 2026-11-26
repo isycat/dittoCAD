@@ -121,32 +121,34 @@ internal class Slots {
 
 /**
  * Bodies drawn together: their faces' triangles in one mesh and their lines in one list, each corner and line with its
- * body's slot, so the whole batch is two draws however many bodies it holds. Built once; a body that leaves it is left
- * out by its slot ([Slots.hide]) until the batch is made again.
+ * body's place among them, so the whole batch is two draws however many bodies it holds. Its bodies have the slots from
+ * [base] on, one each in order, which its draws add the place to. Built once, of a [run] joined anywhere; a body that
+ * leaves it is left out by its slot ([Slots.hide]) until the batch is made again.
  */
-internal class Batch(bodies: List<Pair<BodyMesh, Int>>, packs: BodyPacks, culling: LineCulling?) : Node("batch") {
+internal class Batch(run: BatchRun, val base: Int, culling: LineCulling?) : Node("batch") {
     /** The slot of each body the batch holds, and the mesh it holds for it. */
-    val held: List<Pair<BodyMesh, Int>> = bodies
+    val held: List<Pair<BodyMesh, Int>> = run.meshes.mapIndexed { place, mesh -> mesh to base + place }
 
-    private val packed = bodies.map { (body, slot) -> packs.of(body) to slot }
+    private val first = MeshInstanceList(BatchInstance, 1).apply { addInstance { set(BatchInstance.base, base.toFloat()) } }
 
-    val faces = Mesh(IndexedVertexList(FaceCorner), name = "batch faces").also { mesh ->
-        val geometry = mesh.geometry
-        geometry.checkBufferSize(packed.sumOf { it.first.faces.numVertices })
-        geometry.checkIndexSize(packed.sumOf { it.first.faces.numIndices })
-        packed.forEach { (pack, slot) -> geometry.addPacked(pack.faces, slot) }
+    val faces = Mesh(run.faces, first, name = "batch faces").also { mesh ->
         mesh.isFrustumChecked = false
         addNode(mesh)
     }
-    private val lines = MeshInstanceList(LineCorner, maxOf(1, packed.sumOf { it.first.lines.numInstances })).also { list ->
-        packed.forEach { (pack, slot) -> list.addPacked(pack.lines, slot) }
-    }
+    private val lines = run.lines
 
     /**
      * Where the view culls lines, this batch's: its lines kept in storage, culled each frame, and only those kept drawn;
      * else null, and every line is drawn each frame, the lines' list an instance each.
      */
-    val culler: LineCuller? = culling?.cullerFor(lines)
+    val culler: LineCuller? = culling?.cullerFor(lines, base).also { culled ->
+        // Drawn as instances, each line is placed by its own slot: the batch's first added to each here.
+        if (culled == null && base != 0) {
+            for (line in 0 until lines.numInstances) {
+                lines.instanceData.set(line) { set(LineCorner.slot, get(LineCorner.slot) + base) }
+            }
+        }
+    }
 
     /** How many lines the batch holds. */
     val lineCount: Int = lines.numInstances
@@ -191,7 +193,9 @@ internal class Batches(
     private val made: (Batch) -> Unit,
 ) {
     private val all = mutableListOf<Batch>()
-    private val free = ArrayDeque<Int>()
+
+    /** Runs of slots a batch left, free for a batch of as many bodies or fewer: each from its first, as many. */
+    private val free = mutableListOf<Pair<Int, Int>>()
     private var next = 0
 
     /** How many body meshes have been built into batches since this was made. */
@@ -209,6 +213,34 @@ internal class Batches(
      * Slots for [meshes], a body's each in order, and the slots no body has now, whose batches must leave them out.
      */
     fun hold(meshes: List<BodyMesh>): Pair<IntArray, List<Int>> {
+        val plan = planFor(meshes)
+        if (plan.remake) return remake(meshes)
+        val slots = plan.slots
+        if (plan.fresh.isNotEmpty()) {
+            val made = made(plan.fresh.map { meshes[it] })
+            plan.fresh.forEachIndexed { place, index -> slots[index] = made[place] }
+        }
+        val taken = slots.toHashSet()
+        // A batch none of whose bodies shows any more goes, and its slots are free again.
+        all.filter { batch -> batch.held.none { it.second in taken } }.forEach(::remove)
+        return slots to unusedBy(taken)
+    }
+
+    private fun unusedBy(taken: Set<Int>) = all.flatMap { batch -> batch.held.map { it.second }.filter { it !in taken } }
+
+    /**
+     * The meshes holding [meshes] would join into new batches: those no batch holds, or all of them where the batches
+     * would be made again. Found as [hold] finds them, and nothing changed: what to join aside before it is held.
+     */
+    fun toJoin(meshes: List<BodyMesh>): List<BodyMesh> {
+        val plan = planFor(meshes)
+        return if (plan.remake) meshes else plan.fresh.map { meshes[it] }
+    }
+
+    /** Of [meshes], the slots of those held already, the indices of the rest, and whether every batch is made again. */
+    private class Plan(val slots: IntArray, val fresh: List<Int>, val remake: Boolean)
+
+    private fun planFor(meshes: List<BodyMesh>): Plan {
         val spare = HashMap<BodyMesh, ArrayDeque<Int>>()
         all.forEach { batch -> batch.held.forEach { (mesh, slot) -> spare.getOrPut(mesh) { ArrayDeque() }.addLast(slot) } }
         val slots = IntArray(meshes.size) { -1 }
@@ -217,19 +249,12 @@ internal class Batches(
             val slot = spare[mesh]?.removeFirstOrNull()
             if (slot != null) slots[index] = slot else fresh += index
         }
-        if (fresh.isNotEmpty()) {
-            val held = fresh.map { index -> meshes[index] to take().also { slots[index] = it } }
-            add(Batch(held, packs, culling))
-            uploads += held.size
-        }
         val taken = slots.toHashSet()
-        // A batch none of whose bodies shows any more goes, and its slots are free again.
-        all.filter { batch -> batch.held.none { it.second in taken } }.forEach(::remove)
-        if (all.size > MOST_BATCHES || unshownTriangles(taken) > shownTriangles(taken)) {
-            return remake(meshes)
-        }
-        val unused = all.flatMap { batch -> batch.held.map { it.second }.filter { it !in taken } }
-        return slots to unused
+        val kept = all.filter { batch -> batch.held.any { it.second in taken } }
+        val count = kept.size + if (fresh.isEmpty()) 0 else 1
+        // The new batch's bodies all show.
+        val shown = shownTriangles(kept, taken) + fresh.sumOf { trianglesOf(meshes[it]).toLong() }
+        return Plan(slots, fresh, count > MOST_BATCHES || unshownTriangles(kept, taken) > shown)
     }
 
     /** Makes every batch into one holding [meshes] alone, a body's each in order. */
@@ -237,19 +262,48 @@ internal class Batches(
         all.toList().forEach(::remove)
         free.clear()
         next = 0
-        val slots = IntArray(meshes.size) { take() }
-        if (meshes.isNotEmpty()) add(Batch(meshes.mapIndexed { index, mesh -> mesh to slots[index] }, packs, culling))
-        uploads += meshes.size
-        return slots to emptyList()
+        val slots = if (meshes.isEmpty()) IntArray(0) else made(meshes)
+        return slots to unusedBy(slots.toHashSet())
     }
 
-    private fun shownTriangles(taken: Set<Int>): Long =
-        all.sumOf { batch -> batch.held.sumOf { (mesh, slot) -> if (slot in taken) trianglesOf(mesh).toLong() else 0L } }
+    /**
+     * New batches of [meshes]: one of each run joined ahead within them ([BodyPacks.runsWithin]), and one of the rest,
+     * joined here. Each mesh's slot, in order.
+     */
+    private fun made(meshes: List<BodyMesh>): IntArray {
+        val slots = IntArray(meshes.size) { -1 }
+        val at = HashMap<BodyMesh, ArrayDeque<Int>>()
+        meshes.forEachIndexed { index, mesh -> at.getOrPut(mesh) { ArrayDeque() }.addLast(index) }
+        for (run in packs.runsWithin(meshes)) {
+            val batch = Batch(run, take(run.meshes.size), culling)
+            // A mesh of the run the scene no longer has is held unshown, its slot taken by no body.
+            run.meshes.forEachIndexed { place, mesh -> at[mesh]?.removeFirstOrNull()?.let { slots[it] = batch.base + place } }
+            add(batch)
+        }
+        val rest = meshes.indices.filter { slots[it] < 0 }
+        if (rest.isNotEmpty()) {
+            val batch = Batch(packs.runOf(rest.map { meshes[it] }), take(rest.size), culling)
+            rest.forEachIndexed { place, index -> slots[index] = batch.base + place }
+            add(batch)
+        }
+        uploads += meshes.size
+        return slots
+    }
 
-    private fun unshownTriangles(taken: Set<Int>): Long =
-        all.sumOf { batch -> batch.held.sumOf { (mesh, slot) -> if (slot !in taken) trianglesOf(mesh).toLong() else 0L } }
+    private fun shownTriangles(batches: List<Batch>, taken: Set<Int>): Long =
+        batches.sumOf { batch -> batch.held.sumOf { (mesh, slot) -> if (slot in taken) trianglesOf(mesh).toLong() else 0L } }
 
-    private fun take(): Int = free.removeFirstOrNull() ?: next++
+    private fun unshownTriangles(batches: List<Batch>, taken: Set<Int>): Long =
+        batches.sumOf { batch -> batch.held.sumOf { (mesh, slot) -> if (slot !in taken) trianglesOf(mesh).toLong() else 0L } }
+
+    /** The first of [count] slots in a row for a new batch: where a batch left as many or more, else after every slot taken. */
+    private fun take(count: Int): Int {
+        val fits = free.indexOfFirst { it.second >= count }
+        if (fits < 0) return next.also { next += count }
+        val (first, length) = free.removeAt(fits)
+        if (length > count) free += first + count to length - count
+        return first
+    }
 
     private fun add(batch: Batch) {
         all += batch
@@ -261,7 +315,7 @@ internal class Batches(
     private fun remove(batch: Batch) {
         all -= batch
         parent.removeNode(batch)
-        batch.held.forEach { (_, slot) -> free.addLast(slot) }
+        if (batch.held.isNotEmpty()) free += batch.base to batch.held.size
         batch.release()
         faces = all.map { it.faces }.toSet()
     }
@@ -275,7 +329,7 @@ internal class Batches(
     fun release() = all.toList().forEach(::remove)
 }
 
-/** Adds [pack]'s corners and triangles, copied in whole, with their body's slot [slot]. */
+/** Adds [pack]'s corners and triangles, copied in whole, with [slot]: their body's slot drawn alone, its place in a batch. */
 internal fun IndexedVertexList<FaceCorner>.addPacked(pack: IndexedVertexList<FaceCorner>, slot: Int) {
     val base = numVertices
     checkBufferSize(pack.numVertices)
@@ -289,7 +343,7 @@ internal fun IndexedVertexList<FaceCorner>.addPacked(pack: IndexedVertexList<Fac
     incrementModCount()
 }
 
-/** Adds [pack]'s lines, copied in whole, with their body's slot [slot]. */
+/** Adds [pack]'s lines, copied in whole, with [slot]: their body's slot drawn alone, its place in a batch. */
 internal fun MeshInstanceList<LineCorner>.addPacked(pack: MeshInstanceList<LineCorner>, slot: Int) {
     val base = numInstances
     addInstances(pack.numInstances) { it.put(pack.instanceData) }

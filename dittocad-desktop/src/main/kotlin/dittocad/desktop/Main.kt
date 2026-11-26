@@ -347,6 +347,8 @@ private fun surfaceCounts(drawing: Any?): () -> SurfaceCounts = {
             it?.presentTimes,
             it?.stoodIn ?: 0,
             it?.packedOnFramesThread ?: 0,
+            it?.joinedOnFramesThread ?: 0,
+            it?.joinedAside ?: 0,
         )
     }
 }

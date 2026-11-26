@@ -21,6 +21,15 @@ internal class Lineage(private val steps: Steps) {
     var changed: MutableSet<BodyId>? = HashSet()
         private set
 
+    /** This as it stands, for a scope begun where it stands to go on from ([take]). */
+    fun copy(): Lineage = Lineage(steps).also { it.take(this) }
+
+    /** Stands as [other] does, each going on apart from there. */
+    fun take(other: Lineage) {
+        base = other.base
+        changed = other.changed?.let(::HashSet)
+    }
+
     /** The volumes that may differ now from how they were in state [state]; null where that is not known. */
     fun besideFor(state: Int): Set<BodyId>? = changed?.let { changed ->
         if (state == base) changed else steps.between(base, state)?.let { changed + it }
@@ -110,6 +119,8 @@ internal class Steps {
      * applied from or to, nor lies on the way to one: what is kept grows with the part, not with the edits made.
      */
     fun keepFor(part: Part) {
+        // States are forgotten once they have doubled since last time, so an edit pays for the few it made, not for all kept.
+        if (made.size <= 2 * keptAfter + SPARE) return
         if (last.size > 2 * (part.features.size + part.elements.size) + SPARE) {
             last.keys.retainAll { step ->
                 when (step) {
@@ -125,7 +136,11 @@ internal class Steps {
             }
         }
         made.keys.retainAll(wanted)
+        keptAfter = made.size
     }
+
+    // How many states were kept after they were last forgotten.
+    private var keptAfter = 0
 
     private companion object {
         const val SPARE = 16

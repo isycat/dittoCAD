@@ -83,10 +83,10 @@ internal class ReadyFrames(
 }
 
 /** This frame's scene, sheets, look and hidden layers, seen as [asked] sees its own. */
-private fun ModelFrame.seenAs(asked: ModelFrame) =
+internal fun ModelFrame.seenAs(asked: ModelFrame) =
     ModelFrame(scene, sheets, look, asked.framing, asked.backdrop, hidden, asked.smoothing, asked.owner, asked.gizmo, asked.bloom)
 
 /** This frame with [scene] in place of its own, and nothing that names its faces. */
-private fun ModelFrame.withScene(scene: Scene) = emptied().let {
+internal fun ModelFrame.withScene(scene: Scene) = emptied().let {
     ModelFrame(scene, it.sheets, it.look, it.framing, it.backdrop, it.hidden, it.smoothing, it.owner, gizmo = null, bloom = false)
 }

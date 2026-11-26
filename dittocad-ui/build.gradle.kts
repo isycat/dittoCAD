@@ -108,3 +108,9 @@ tasks.named<Test>("jvmTest") {
     // SelectionOffersTest reads the standards' table of what each selection offers: an edit to it runs the tests again.
     inputs.file(rootProject.file("docs/ux-standards.md")).withPathSensitivity(PathSensitivity.RELATIVE)
 }
+
+// A test given a real assembly runs in a JVM of its own (jvmTestAlone): run again for the same file it is never taken as
+// done already, which handed back the last run's report as this one's (PERF-36).
+providers.gradleProperty("assemblyFile").orNull?.let {
+    tasks.matching { it.name == "jvmTestAlone" }.configureEach { outputs.upToDateWhen { false } }
+}

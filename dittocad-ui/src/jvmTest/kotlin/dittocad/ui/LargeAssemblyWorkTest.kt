@@ -27,6 +27,9 @@ import java.time.Instant
 import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.test.Test
@@ -87,16 +90,17 @@ class LargeAssemblyWorkTest {
     /** The window's work on [document], opened in a window of its own: its opening alone where [openingOnly], else every phase. */
     private fun worked(document: Document, title: String, openingOnly: Boolean): String {
         val handed = ConcurrentLinkedQueue<() -> Unit>()
-        val engine = EngineThread(deliver = { handed.add(it) })
+        val behind = Watched()
+        val engine = EngineThread(deliver = { handed.add(it) }, behind = behind)
         val report = StringBuilder()
         uiTest {
-            val counter = Counter(this, handed)
+            lateinit var session: Session
+            val counter = Counter(this, handed) { !session.evaluating && behind.idle }
             val recording = Recording().apply {
                 enable(ALLOCATIONS).with("throttle", "100000/s")
                 enable(SAMPLES).withPeriod(Duration.ofMillis(1))
                 start()
             }
-            lateinit var session: Session
             // Timed from the window taking the document: the session starts evaluating it as it is made.
             val opened = opening(counter, { session }) {
                 session = Session(document, title, null, engine)
@@ -125,20 +129,17 @@ class LargeAssemblyWorkTest {
         return report.toString()
     }
 
-    /** Frames until the file has opened and what it evaluates has settled. */
+    /** Frames until the file has opened, what it evaluates has settled and the work behind the engine is done. */
     private fun opening(counter: Counter, session: () -> Session, open: () -> Unit) = counter.phase("opening") {
-        var quiet = 0
         val start = System.nanoTime()
         open()
         var shown: Long? = null
-        while (quiet < QUIET_FRAMES && System.nanoTime() - start < LIMIT_NANOS) {
-            frame()
+        val after = settled(start) {
             if (shown == null && session().scene.faces.isNotEmpty()) shown = System.nanoTime() - start
-            quiet = if (!handing && !session().evaluating && session().scene.faces.isNotEmpty()) quiet + 1 else 0
+            session().scene.faces.isNotEmpty()
         }
         // Timed, as a report of where opening goes, never as a test: what the owner waits for.
-        note = "The model first drawn ${(shown ?: 0) / NANOS_PER_MILLI} ms after the window took the document; settled after " +
-            "${(System.nanoTime() - start) / NANOS_PER_MILLI} ms, the last $QUIET_FRAMES frames quiet.\n"
+        note = "The model first drawn ${(shown ?: 0) / NANOS_PER_MILLI} ms after the window took the document; $after.\n"
         everyThread = true
     }
 
@@ -158,6 +159,7 @@ class LargeAssemblyWorkTest {
                 }
                 frame()
             }
+            note = settled() + "\n"
         }
     }
 
@@ -181,7 +183,13 @@ class LargeAssemblyWorkTest {
                 drawn.add(session.view.drawing)
             }
             session.endGesture()
+            val after = settled {
+                taken.add(session.evaluated)
+                drawn.add(session.view.drawing)
+                true
+            }
             resultsTaken(taken.size - 1, drawn.size - 1)
+            note += "; $after"
             // The engine's work for each step too, and its tasks': where an edit's wait goes.
             everyThread = true
         }
@@ -210,19 +218,23 @@ class LargeAssemblyWorkTest {
                 drawn.add(session.view.drawing)
             }
             session.endGesture()
-            val start = System.nanoTime()
-            while ((handing || session.evaluating) && System.nanoTime() - start < LIMIT_NANOS) {
-                frame()
+            val after = settled {
                 taken.add(session.evaluated)
                 drawn.add(session.view.drawing)
+                true
             }
             resultsTaken(taken.size - 1, drawn.size - 1)
+            note += "; $after"
             everyThread = true
         }
     }
 
     /** The window's frames, each with the engine's results handed over first, as the app's are, its bytes counted. */
-    private inner class Counter(val test: ComposeUiTest, private val handed: ConcurrentLinkedQueue<() -> Unit>) {
+    private inner class Counter(
+        val test: ComposeUiTest,
+        private val handed: ConcurrentLinkedQueue<() -> Unit>,
+        private val calm: () -> Boolean,
+    ) {
         private val threads = ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
 
         // The window's threads, the test's own and AWT's, found once: found by every count, that was counted.
@@ -242,6 +254,24 @@ class LargeAssemblyWorkTest {
             val bytes = allocated() - before
             frames?.add(bytes to (began to Instant.now()))
             return bytes
+        }
+
+        /**
+         * Frames until the window and everything behind it is quiet, [QUIET_FRAMES] frames on end where [ready] says so
+         * too: nothing handed over untaken, no evaluation under way, and no work behind the engine (the search for
+         * clashes, fillets found in a file's solids) running or waiting. Every phase waits for that work alike, so a
+         * search that starts late counts in the phase that started it, never in whichever phase it happened to fall
+         * (PERF-36: one commit's opening settled after 2.6 to 8.2 s as the clash search fell in it or not). Says how long
+         * after [start] it settled.
+         */
+        fun settled(start: Long = System.nanoTime(), ready: () -> Boolean = { true }): String {
+            var quiet = 0
+            while (quiet < QUIET_FRAMES && System.nanoTime() - start < LIMIT_NANOS) {
+                frame()
+                quiet = if (ready() && !handing && calm()) quiet + 1 else 0
+            }
+            return "settled, the work behind the engine done, after ${(System.nanoTime() - start) / NANOS_PER_MILLI} ms, " +
+                "the last $QUIET_FRAMES frames quiet"
         }
 
         /** What the phase run says of itself, written first in its report. */
@@ -387,5 +417,33 @@ class LargeAssemblyWorkTest {
         const val CHAMFER_SMALLEST = 0.2
         const val CHAMFER_STEP = 0.05
         const val CHAMFER_SIZES = 20
+    }
+}
+
+/**
+ * The engine's work behind everything else ([Evaluations.runBehind]) on a thread of its own at the least priority, as
+ * the app's, with whether any of it is running or waiting to: the search for clashes and for a file's fillets.
+ */
+private class Watched : Executor {
+    private val on = Executors.newSingleThreadExecutor {
+        Thread(it, EngineThread.BEHIND).apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY
+        }
+    }
+    private val busy = AtomicInteger()
+
+    /** Whether no work behind runs or waits: what it hands over is handed before it counts as done. */
+    val idle: Boolean get() = busy.get() == 0
+
+    override fun execute(command: Runnable) {
+        busy.incrementAndGet()
+        on.execute {
+            try {
+                command.run()
+            } finally {
+                busy.decrementAndGet()
+            }
+        }
     }
 }

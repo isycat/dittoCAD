@@ -622,7 +622,7 @@ private const val FEET_KEPT = 32
  */
 private fun Surface.parametersBeside(p: Vec3, before: Vec2?): Vec2 = when {
     before == null -> parameters(p)
-    this is BSplineSurface -> parametersNear(p, before, LOOSEST_FIT)
+    this is BSplineSurface -> parametersNear(p, before, edgeFit)
     // A file's edge lies a few micrometres off a face set off from another (1.2 to 4.8 on the cut bench's bottle).
     this is OffsetSurface -> parametersNear(p, before, OFFSET_EDGE_FIT)
     else -> parameters(p)

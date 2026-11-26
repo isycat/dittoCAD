@@ -110,9 +110,7 @@ internal fun remember(asked: Meet, meeting: SurfaceIntersection) {
  * and holding nothing a search finds, it shares ([BSplineSurface.shapeRead]).
  */
 internal fun Surface.unshared(): Surface = if (this is BSplineSurface) {
-    copy().also {
-        it.shapeRead = shapeRead
-    }
+    readTo(fileAccuracy)
 } else {
     transformed(Transform.IDENTITY)
 }

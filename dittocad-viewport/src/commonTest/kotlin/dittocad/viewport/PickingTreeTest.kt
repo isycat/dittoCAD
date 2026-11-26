@@ -9,6 +9,7 @@ import dittocad.kernel.mesh.FaceMesh
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.mesh.movedTo
 import dittocad.kernel.topology.transformed
+import kotlin.math.log2
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -167,6 +168,83 @@ class PickingTreeTest {
         }
     }
 
+    /**
+     * Each step of an edit puts in a tree the boxes of the faces it changed, every other face kept in the tree it was
+     * in, the small trees of those changed joined as they grow: the faces changed since the first step were treed again
+     * at every step, 210 over 20 steps of a face each, till a quarter of the body had changed and it was treed whole.
+     */
+    @Test
+    fun anEditStepTreesTheFacesItChangedAlone() {
+        val large = BodyMesh(scene.bodies.flatMap { it.mesh.faces }, emptyList())
+        val box = Solids.box(Vec3(1.0, 1.0, 1.0), "large").orThrow()
+        var mesh = large
+        var picking = Picking(Scene(listOf(SceneBody("large", box, mesh, grey)))).also { it.warm { true } }
+        var treed = 0L
+        var most = 0L
+        repeat(STEPS * 4) { step ->
+            // A face made anew at each step, each another of the body's.
+            val changed = step * 7 % mesh.faces.size
+            mesh = BodyMesh(
+                mesh.faces.mapIndexed { index, face ->
+                    if (index == changed) {
+                        FaceMesh(face.face, face.positions.map { it + Vec3(0.0, 0.0, 0.01) }, face.normals, face.triangles.copyOf())
+                    } else {
+                        face
+                    }
+                },
+                emptyList(),
+            )
+            picking = Picking(Scene(listOf(SceneBody("large", box, mesh, grey))), picking).also { it.warm { true } }
+            treed += picking.treed.count
+            most = maxOf(most, picking.treed.count)
+            val ray = Ray(Vec3(3.2, 4.1, 20.0), Vec3(0.0, 0.0, -1.0))
+            assertEquals(picking.hitsAlong(ray).firstOrNull(), picking.hitAt(ray), "step $step: the ray down")
+        }
+        // A face a step, the layers joined as they grow, each face joined again as often as its layer doubles: a face's
+        // tree about as many times as the steps' count has twos in it, never the body whole.
+        val steps = STEPS * 4
+        assertTrue(treed <= steps * (log2(steps.toDouble()).toLong() + 1), "$treed faces treed over $steps steps of a face each")
+        assertTrue(most < large.faces.size / 4, "at most $most treed in a step, of ${large.faces.size}")
+    }
+
+    /**
+     * Each step of an edit lists, of the faces of the meshes it replaces, only those it changed, to find its faces among:
+     * a large body with one face changed a step, and beside it a body new at each step that shares no face, as a
+     * preview does, listed every face of every mesh replaced again at each step (about 1 MB a step, 2026-11-25).
+     */
+    @Test
+    fun anEditStepListsOnlyTheFacesItChangedToFindItsFacesAmong() {
+        val large = BodyMesh(scene.bodies.flatMap { it.mesh.faces }, emptyList())
+        val box = Solids.box(Vec3(1.0, 1.0, 1.0), "preview").orThrow()
+        fun preview() = Tessellator().mesh(box).orThrow()
+        fun sceneOf(mesh: BodyMesh, shown: BodyMesh) =
+            Scene(listOf(SceneBody("large", box, mesh, grey), SceneBody("preview", box, shown, grey)))
+        var mesh = large
+        var picking = Picking(sceneOf(mesh, preview())).also { it.warm { true } }
+        val listedFirst = picking.listed.count
+        var listed = 0L
+        repeat(STEPS) { step ->
+            // One face made anew, the rest kept as the mesher keeps them.
+            val changed = step % mesh.faces.size
+            mesh = BodyMesh(
+                mesh.faces.mapIndexed { index, face ->
+                    if (index == changed) {
+                        FaceMesh(face.face, face.positions.map { it + Vec3(0.0, 0.0, 0.01) }, face.normals, face.triangles.copyOf())
+                    } else {
+                        face
+                    }
+                },
+                emptyList(),
+            )
+            picking = Picking(sceneOf(mesh, preview()), picking).also { it.warm { true } }
+            listed += picking.listed.count
+        }
+        assertTrue(
+            listed <= large.faces.size + STEPS * (STEPS + PREVIEW_FACES),
+            "$listed faces listed over $STEPS steps (first $listedFirst), of ${large.faces.size}",
+        )
+    }
+
     @Test
     fun aMovedMeshIsSearchedAsItsSourceAndARayFindsWhatMeasuringEveryFaceFinds() {
         val picking = Picking(moved)
@@ -238,5 +316,6 @@ class PickingTreeTest {
 
     private companion object {
         const val STEPS = 5
+        const val PREVIEW_FACES = 6
     }
 }

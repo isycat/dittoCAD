@@ -293,7 +293,9 @@ class PartView(internal val session: Session) {
 
     private fun drawingOf(toolShown: FeatureId?): Drawing {
         val drawnOwn = session.sceneFor(editing.takeIf { inPart }, operation.takeIf { inPart }, toolShown, under = peeksUnder)
-        val (tools, ownBodies) = drawnOwn.bodies.partition { toolOf(it.id) != null }
+        // Most scenes show no tool: their bodies are the part's own as they are, never listed again.
+        val (tools, ownBodies) = drawnOwn.bodies.takeIf { all -> all.any { toolOf(it.id) != null } }?.partition { toolOf(it.id) != null }
+            ?: (emptyList<SceneBody>() to drawnOwn.bodies)
         // Outside a part's editing context its volumes take the part's own colour (owner report 511), and stand where
         // the part does, moved from where the view stands: as the engine placed them with the evaluation where it
         // placed them so, else here, once for the scene and the place, as the other parts are.
@@ -325,7 +327,7 @@ class PartView(internal val session: Session) {
         }
         // The other parts' volumes drawn after the part's own as found for the drawing before, where nothing is hidden and
         // no tool shown: a step of one part's edit finds where its own volumes' faces stand alone.
-        val joined = Scene(own, after)
+        val joined = if (own === drawnOwn.bodies && drawnOwn.after.bodies.isEmpty()) Scene(drawnOwn.found, after) else Scene(own, after)
         val scene = if (hidden.isEmpty() && shownTools.isEmpty()) {
             joined
         } else {
@@ -421,7 +423,9 @@ class PartView(internal val session: Session) {
 
     // The part opened's volumes, [bodies] of [drawn], looked at whole and placed at [placed].
     private fun ownPlacedAt(drawn: Scene, bodies: List<SceneBody>, placed: Transform): List<SceneBody> = when {
-        placed == Transform.IDENTITY -> bodies.map(session.painting::outsideContext)
+        // Drawn as they are where each already is in the part's own colour: listed again only where one is not.
+        placed == Transform.IDENTITY -> bodies.takeIf { all -> all.any { session.painting.outsideContext(it) !== it } }
+            ?.map(session.painting::outsideContext) ?: bodies
         drawn === session.scene -> ownDrawn?.takeIf { (scene, at, _) -> scene === drawn && at == placed }?.third
             ?: (
                 session.placedAhead(session.seenAs, drawn, placed)?.also { meshesMoved += it.moved }?.bodies

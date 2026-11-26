@@ -146,21 +146,30 @@ internal fun KslScopeBuilder.lineFromAttributes(stage: KslVertexStage): LineData
     )
 }
 
-/** This instance's line: the one the culling listed at its place in [visible], from [lines]; else its attributes. */
-internal fun KslScopeBuilder.lineOf(
-    stage: KslVertexStage,
-    lines: KslPrimitiveStorage<KslPrimitiveStorageType<KslFloat4>>?,
-    visible: KslPrimitiveStorage<KslPrimitiveStorageType<KslInt1>>?,
-): LineData = if (lines != null && visible != null) lineAt(lines, visible[stage.inInstanceIndex.toInt1()]) else lineFromAttributes(stage)
+/** A batch's lines in storage, those the culling listed in [visible], and the batch's first slot ([BATCH_BASE]). */
+internal class PulledLines(
+    val lines: KslPrimitiveStorage<KslPrimitiveStorageType<KslFloat4>>,
+    val visible: KslPrimitiveStorage<KslPrimitiveStorageType<KslInt1>>,
+    val base: KslExprFloat1,
+)
 
-/** Line [index] of [lines], read from its four float4s. */
-internal fun KslScopeBuilder.lineAt(lines: KslPrimitiveStorage<KslPrimitiveStorageType<KslFloat4>>, index: KslExprInt1): LineData {
+/** This instance's line: the one the culling listed at its place, pulled from the batch's storage; else its attributes. */
+internal fun KslScopeBuilder.lineOf(stage: KslVertexStage, pulled: PulledLines?): LineData =
+    if (pulled != null) lineAt(pulled.lines, pulled.visible[stage.inInstanceIndex.toInt1()], pulled.base) else lineFromAttributes(stage)
+
+/** Line [index] of [lines], read from its four float4s; its slot its place among the batch's bodies counted from [base]. */
+internal fun KslScopeBuilder.lineAt(
+    lines: KslPrimitiveStorage<KslPrimitiveStorageType<KslFloat4>>,
+    index: KslExprInt1,
+    base: KslExprFloat1,
+): LineData {
     val first = int1Var(index * LINE_TEXELS.const)
+    val last = float4Var(lines[first + 3.const])
     return LineData(
         float4Var(lines[first]),
         float4Var(lines[first + 1.const]),
         float4Var(lines[first + 2.const]),
-        float4Var(lines[first + 3.const]),
+        float4Var(float4Value(last.x, last.y, last.z, last.w + base)),
     )
 }
 
@@ -200,6 +209,7 @@ internal fun lineMarkShader() = KslComputeShader("dittoCAD line marks") {
     val lines = storage<KslFloat4>(LINES)
     val keep = storage<KslInt1>(KEEP)
     val slots = texture2d(SLOTS, isUnfilterable = true)
+    val base = uniformFloat1(BATCH_BASE)
     val eye = uniformFloat3(EYE)
     val toEye = uniformFloat3(TO_EYE)
     val parallel = uniformFloat1(PARALLEL)
@@ -210,7 +220,7 @@ internal fun lineMarkShader() = KslComputeShader("dittoCAD line marks") {
         main {
             val index = int1Var(invocation(stride))
             `if`(index lt count) {
-                val line = lineAt(lines, index)
+                val line = lineAt(lines, index, base)
                 val placement = slotPlacement(slots, line.slot)
                 val model = placement.model
                 val at = float3Var(float4Var(model * float4Value(line.at, 1f.const)).xyz)
@@ -352,10 +362,10 @@ private const val MOST_LINE_BYTES = 128L shl 20
  */
 internal class LineCulling(val pass: ComputePass) {
     /** A culler for [lines], or null where they are too many to keep in one storage buffer: they are then all drawn. */
-    fun cullerFor(lines: MeshInstanceList<LineCorner>): LineCuller? {
+    fun cullerFor(lines: MeshInstanceList<LineCorner>, base: Int): LineCuller? {
         val count = lines.numInstances
         if (count.toLong() * LineCorner.structSize > MOST_LINE_BYTES) return null
-        return LineCuller(this, lines)
+        return LineCuller(this, lines, base)
     }
 }
 
@@ -364,16 +374,14 @@ internal class LineCulling(val pass: ComputePass) {
  * in index order, with their count as the draw's arguments; and the line shader that draws those alone, pulling each by
  * the index listed.
  */
-internal class LineCuller(private val culling: LineCulling, lines: MeshInstanceList<LineCorner>) {
+internal class LineCuller(private val culling: LineCulling, lines: MeshInstanceList<LineCorner>, base: Int) {
     val count = lines.numInstances
     private val blocks = (count + BLOCK - 1) / BLOCK
     private val spans = (blocks + SPAN - 1) / SPAN
 
+    // The lines' own bytes given as they are, a line's four texels in a row: copied by nobody on the frames' thread.
     private val data = storage(GpuType.Float4, count * LINE_TEXELS).also { buffer ->
-        val floats = Float32Buffer(maxOf(1, count * LINE_TEXELS) * FLOATS_A_TEXEL)
-        val source = lines.instanceData.buffer
-        for (i in 0 until count * LINE_TEXELS * FLOATS_A_TEXEL) floats[i] = source.getFloat32(i * FLOAT_BYTES)
-        buffer.uploadData(floats)
+        buffer.uploadData = if (count > 0) lines.instanceData.buffer else Float32Buffer(FLOATS_A_TEXEL)
     }
     private val keep = storage(GpuType.Int1, count)
     private val blockCount = storage(GpuType.Int1, blocks)
@@ -388,6 +396,7 @@ internal class LineCuller(private val culling: LineCulling, lines: MeshInstanceL
         it.bindStorage(LINES, data)
         it.bindStorage(KEEP, keep)
         it.bindUniformInt1(LINE_COUNT).set(count)
+        it.bindUniformFloat1(BATCH_BASE).set(base.toFloat())
     }
 
     // Run in this order in the pass: WebGPU makes each dispatch see what the ones before it wrote.
@@ -448,6 +457,7 @@ internal class LineCuller(private val culling: LineCulling, lines: MeshInstanceL
     val lineShader = lineShader(batched = true, pulled = true).also { shader ->
         shader.bindStorage(LINES, data)
         shader.bindStorage(VISIBLE, visible)
+        shader.bindUniformFloat1(BATCH_BASE).set(base.toFloat())
     }
 
     /**
@@ -475,7 +485,6 @@ internal class LineCuller(private val culling: LineCulling, lines: MeshInstanceL
 
     private companion object {
         const val FLOATS_A_TEXEL = 4
-        const val FLOAT_BYTES = 4
         const val DRAW_WORDS = 5
 
         /** A storage buffer of [size] values, one at least. */
