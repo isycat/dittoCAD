@@ -53,8 +53,6 @@ import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.spanAlong
 import dittocad.numbers.Message
-import kotlin.concurrent.atomics.AtomicInt
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.sin
@@ -156,31 +154,18 @@ internal class Arrangement(
         val found = sharedOut(asks) { (edge, face), own ->
             curveSurfaceContact(own.curveOf(edge), edge.start, edge.end, own.surfaceOf(face), tolerance).parameters
         }
-        asks.zip(found).toMap()
+        asks.zip(found).mapNotNull { (ask, answer) -> answer?.let { ask to it } }.toMap()
     }
 
     /**
-     * What [work] gives for each of [asks], in their order, shared out among [split]'s pieces: each piece takes the next
-     * ask left, and works on surfaces and curves of its own ([Own]): the first piece, on the asking thread, on the very
-     * ones, the others on copies ([unshared]). A surface or curve keeps what its searches found, and two threads never
-     * share one. Each answer is the value or the fault raised on the way, raised again where it is taken.
+     * What [work] gives for each of [asks], in their order, shared out among [split]'s pieces ([sharedOut]): each
+     * works on surfaces and curves of its own ([Own]): the first piece, on the asking thread, on the very ones, the
+     * others on copies ([unshared]). A surface or curve keeps what its searches found, and two threads never share one.
+     * An answer is raised again where it is taken, and null for an ask after one whose answer [ends] the work.
      */
-    @OptIn(ExperimentalAtomicApi::class)
-    private fun <A, R> sharedOut(asks: List<A>, work: (A, Own) -> R): List<Result<R>> {
-        val taken = AtomicInt(0)
-        val pieces = split.all(
-            List(minOf(split.width, asks.size)) { piece ->
-                {
-                    val own = Own(copies = piece > 0)
-                    wanting(going) {
-                        generateSequence { taken.fetchAndAdd(1).takeIf { it < asks.size } }
-                            .map { index -> index to runCatching { work(asks[index], own) } }.toList()
-                    }
-                }
-            },
-        )
-        val found = pieces.flatten().toMap()
-        return asks.indices.map(found::getValue)
+    private fun <A, R> sharedOut(asks: List<A>, ends: (R) -> Boolean = { false }, work: (A, Own) -> R): List<Result<R>?> {
+        val owns = List(minOf(split.width, asks.size)) { Own(copies = it > 0) }
+        return sharedOut(split, asks, ends) { ask, piece -> wanting(going) { work(ask, owns[piece]) } }
     }
 
     /**
@@ -295,7 +280,10 @@ internal class Arrangement(
         }.toMap()
         val asks = all.filter { (it.face to it.other) !in kept }
         if (asks.size < 2) return kept
-        val found = sharedOut(asks) { ask, own ->
+        // A pair whose surfaces' meeting is not found fails the arrangement as it is come to: the pairs after it are
+        // never asked. Worked out ahead regardless, a face of the buggy whose meetings are not built met fifty faces at
+        // six million basis evaluations each, half again the whole clash search's work at width 1.
+        val found = sharedOut(asks, { it.meeting is SurfaceIntersection.Unsupported }) { ask, own ->
             val (a, b) = own.surfaceOf(ask.face) to own.surfaceOf(ask.other)
             val asked = ask.on(a, b)
             val (face, other) = own.faceOf(ask.face) to own.faceOf(ask.other)
@@ -306,8 +294,10 @@ internal class Arrangement(
             Met(a, b, meeting)
         }
         // Each piece done, its curves are put on the surfaces themselves here, on the thread that goes on with them.
-        return kept + asks.zip(found).associate { (ask, met) ->
-            (ask.face to ask.other) to met.map { it.meeting.onto(it.a, it.b, ask.face.surface, ask.other.surface) }
+        return kept + asks.zip(found).mapNotNull { (ask, met) ->
+            met?.let { answer ->
+                (ask.face to ask.other) to answer.map { it.meeting.onto(it.a, it.b, ask.face.surface, ask.other.surface) }
+            }
         }
     }
 

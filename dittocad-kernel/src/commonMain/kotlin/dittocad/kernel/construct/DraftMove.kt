@@ -12,6 +12,7 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.gradient
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
@@ -114,4 +115,31 @@ internal class DraftMove(
     private companion object {
         const val HALF = 0.5
     }
+}
+
+/**
+ * The cylinders about [pull] of this body, not among [drafted], whose straight edges along the pull all lie between
+ * them and drafted faces they meet smoothly, at least one: rounds a draft of the faces round them carries, as a box's rounded uprights
+ * between its drafted sides. A round the draft carries may in turn carry the next.
+ */
+internal fun Body.roundsCarried(drafted: Set<FaceName>, pull: Vec3, tolerance: Tolerance): Set<FaceName> {
+    val users = faces.flatMap { face -> face.edges.map { it to face } }.groupBy({ it.first }, { it.second })
+    val carried = HashSet<FaceName>()
+    // A drafted face, or a round already carried, meeting the round smoothly along [edge].
+    val carries = { other: Face, round: Face, edge: Edge ->
+        val (a, b) = round.surface.gradient(edge.midpoint).normalized() to other.surface.gradient(edge.midpoint).normalized()
+        (other.name in drafted || other.name in carried) && (a cross b).length <= tolerance.angular
+    }
+    do {
+        val more = faces.filter { face ->
+            val cylinder = face.surface as? Cylinder
+            val along = face.edges.filter { edge -> ((edge.curve as? Line)?.direction?.cross(pull)?.length ?: 1.0) <= tolerance.angular }
+            val others = { edge: Edge -> users[edge].orEmpty().filter { it !== face } }
+            face.name !in drafted && face.name !in carried && cylinder != null &&
+                (cylinder.frame.z cross pull).length <= tolerance.angular && along.isNotEmpty() &&
+                along.all { edge -> others(edge).isNotEmpty() && others(edge).all { carries(it, face, edge) } }
+        }
+        carried += more.map { it.name }
+    } while (more.isNotEmpty())
+    return carried
 }

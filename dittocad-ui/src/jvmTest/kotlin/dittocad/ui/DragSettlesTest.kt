@@ -1,5 +1,7 @@
 package dittocad.ui
 
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.mesh.meshPointsPut
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
@@ -14,7 +16,7 @@ import kotlin.test.assertTrue
 
 /**
  * While a cut is dragged it is applied after the later cuts that lie clear of it, so a step of the drag computes that
- * cut alone, and a flat face is meshed round the hole dragged alone; once the drag is over, or the tool it was made in
+ * cut alone, and a flat face is meshed round the hole dragged alone, into the mesh opening the document makes; once the drag is over, or the tool it was made in
  * is applied or cancelled, the document is evaluated with every cut in its place and meshed as from nothing, and what is
  * shown is what opening the document shows.
  */
@@ -42,6 +44,13 @@ class DragSettlesTest {
     /** Each face's points and triangles, volume by volume. */
     private fun Session.triangles() = meshes().map { mesh -> mesh.faces.map { Triple(it.face.name, it.positions, it.triangles.toList()) } }
 
+    /** The meshes of the plate's flat faces, point for point. */
+    private fun Session.flat() = meshes().map { mesh ->
+        mesh.faces.filter { it.face.surface is Plane }.map { Triple(it.face.name, it.positions, it.triangles.toList()) }
+    }
+
+    private fun <T> counted(work: () -> T): Pair<T, Long> = meshPointsPut().let { before -> work() to meshPointsPut() - before }
+
     private fun Session.dragFirstHole() = (1..STEPS).forEach { step -> update(first) { it.copy(definition = hole(PITCH, MIDDLE + step)) } }
 
     @Test
@@ -65,8 +74,13 @@ class DragSettlesTest {
         listOf(1, HOLES).forEach { k ->
             val session = Session(plate, "plate")
             session.beginGesture()
-            (1..STEPS).forEach { step -> session.update(FeatureId("F${k + 1}")) { it.copy(definition = hole(PITCH * k, MIDDLE + step)) } }
-            assertTrue(session.meshes().any { it.passing }, "the plate's flat faces patched round hole $k while the drag goes on")
+            val step = { at: Int -> session.update(FeatureId("F${k + 1}")) { it.copy(definition = hole(PITCH * k, MIDDLE + at)) } }
+            (1 until STEPS).forEach(step)
+            val put = counted { step(STEPS) }.second
+            val (opened, open) = counted { Session(session.part, "plate") }
+            assertTrue(put * LESS < open, "a step round hole $k puts in $put points, opening the document $open")
+            assertEquals(opened.flat(), session.flat(), "the plate's flat faces at the step are those opening the document makes")
+            assertFalse(opened.meshes().any { it.passing })
             session.endGesture()
             assertFalse(session.meshes().any { it.passing }, "no patched mesh once the drag is over")
             assertEquals(Session(session.part, "plate").triangles(), session.triangles(), "meshed as opening the document meshes it")
@@ -94,7 +108,7 @@ class DragSettlesTest {
         val workspace = Workspace(session)
         session.beginGesture()
         session.dragFirstHole()
-        assertTrue(session.meshes().any { it.passing }, "patched while the drag goes on")
+        assertFalse(session.shown().inOrder, "the drag's evaluation is shown")
         workspace.caught(IndexOutOfBoundsException("Index 1 out of bounds for length 1"))
         assertFalse(session.meshes().any { it.passing }, "no patched mesh once a fault took the drag back")
         assertEquals(Session(session.part, "plate").triangles(), session.triangles(), "meshed as opening the document meshes it")
@@ -108,12 +122,13 @@ class DragSettlesTest {
         session.beginGesture()
         val moves = listOf(6.0, 3.0, 1.0, -1.0, 1.0, 4.0).map { y -> hole(PITCH, y) }
         val grows = listOf(5.0, 9.0, 14.0, 19.0, 22.0, 17.0).map { r -> hole(8.0, 6.0).copy(profile = ProfileDefinition.Circle("$r mm")) }
-        var patched = 0
+        var put = 0L
+        var opened = 0L
         (moves + grows).forEachIndexed { step, made ->
             val y = step
-            session.update(first) { it.copy(definition = made) }
-            patched += session.meshes().flatMap { it.faces }.count { it.passing }
-            val fresh = Session(session.part, "plate")
+            put += counted { session.update(first) { it.copy(definition = made) } }.second
+            val (fresh, open) = counted { Session(session.part, "plate") }
+            opened += open
             val areas = { mesh: List<dittocad.kernel.mesh.BodyMesh> ->
                 mesh.flatMap { it.faces }.associate { face -> face.face.name to areaOf(face) }
             }
@@ -122,7 +137,7 @@ class DragSettlesTest {
                 assertEquals(area, now[name] ?: 0.0, 1e-3 * maxOf(1.0, area), "$name at step $y: no triangle off the face")
             }
         }
-        assertTrue(patched > 0, "faces were patched while the hole was dragged")
+        assertTrue(put * LESS < opened, "the drag's steps put in $put points, opening the document at each $opened")
         session.endGesture()
     }
 
@@ -183,5 +198,8 @@ class DragSettlesTest {
         const val PITCH = 20.0
         const val MIDDLE = 20.0
         const val STEPS = 3
+
+        /** How many times fewer points a step of a drag puts in than opening the document does, at the least. */
+        const val LESS = 2
     }
 }

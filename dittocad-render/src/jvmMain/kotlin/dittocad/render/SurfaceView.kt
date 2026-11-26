@@ -192,10 +192,21 @@ class SurfaceView(private val surface: Component) {
      * coloured"); this never does. Null where nothing is drawn yet, or the GPU gave nothing back within a few frames.
      */
     fun picture(): SurfacePicture? = runCatching {
-        thread.submit(Callable { runBlocking { readBack() } }).get(PICTURE_SECONDS, TimeUnit.SECONDS)
+        // Only the readback is the frames' thread's: its pixels are made into colours on the asking thread.
+        thread.submit(Callable { runBlocking { readBack() } }).get(PICTURE_SECONDS, TimeUnit.SECONDS)?.let { (at, image) ->
+            val bytes = image.data as Uint8Buffer
+            val pixels = IntArray(image.width * image.height) { i ->
+                val r = bytes[i * 4].toInt() and BYTE
+                val g = bytes[i * 4 + 1].toInt() and BYTE
+                val b = bytes[i * 4 + 2].toInt() and BYTE
+                (r shl 16) or (g shl 8) or b
+            }
+            SurfacePicture(at, image.width, image.height, pixels)
+        }
     }.getOrNull()
 
-    private suspend fun readBack(): SurfacePicture? {
+    /** The model's picture read back on the frames' thread, and where on the surface it is. */
+    private suspend fun readBack(): Pair<Rectangle, BufferedImageData2d>? {
         val model = view ?: return null
         val at = placed ?: return null
         val read = model.readPicture()
@@ -206,14 +217,7 @@ class SurfaceView(private val surface: Component) {
             }
         }
         val image = read.takeIf { it.isCompleted }?.getCompleted() as? BufferedImageData2d
-        val bytes = image?.data as? Uint8Buffer ?: return null
-        val pixels = IntArray(image.width * image.height) { i ->
-            val r = bytes[i * 4].toInt() and BYTE
-            val g = bytes[i * 4 + 1].toInt() and BYTE
-            val b = bytes[i * 4 + 2].toInt() and BYTE
-            (r shl 16) or (g shl 8) or b
-        }
-        return SurfacePicture(at, image.width, image.height, pixels)
+        return if (image?.data is Uint8Buffer) at to image else null
     }
 
     /** Presents the frame shown last again: the surface lost what it showed, or has only now come to be. */

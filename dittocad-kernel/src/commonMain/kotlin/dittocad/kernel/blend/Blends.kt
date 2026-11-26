@@ -206,17 +206,28 @@ object Blends {
     }
 
     /**
-     * A chamfer of two distances: only the cut makes it, as it cuts a chamfer the sweep cannot build; refused, saying
-     * so, where it does not apply to these edges.
+     * A chamfer of two distances: cut where the cut applies to these edges, else swept, each face cut back by its own
+     * distance and the corners met by the planes of the chamfers there, as a concave chamfer climbing a convex one does
+     * ([chamferWrap]); refused, saying so, where neither builds it, unless the sweep says the distances are too large.
      */
     private fun unevenlyCut(body: Body, edges: List<Edge>, section: Section.Flat, name: String, tolerance: Tolerance): Body {
         val made = SectionCut.of(body, edges, section, name, tolerance)?.let { outcomeOf(it::result) }
-            ?: fail(
-                FailureKind.UNSUPPORTED_GEOMETRY,
-                "a chamfer of two distances is not built yet on these edges",
-                edges.take(1).map { it.midpoint },
-                remedy = "use one distance, equal on both faces",
-            )
+            ?: outcomeOf {
+                if (!amongPlanes(body, edges)) {
+                    fail(FailureKind.UNSUPPORTED_GEOMETRY, "a chamfer of two distances is swept only among planes")
+                }
+                BlendBuild(body, edges, { section }, name, tolerance).result()
+            }.let { swept ->
+                if (swept is Outcome.Failed && swept.failure.kind != FailureKind.INVALID_INPUT) {
+                    fail(
+                        FailureKind.UNSUPPORTED_GEOMETRY,
+                        "a chamfer of two distances is not built yet on these edges",
+                        edges.take(1).map { it.midpoint },
+                        remedy = "use one distance, equal on both faces",
+                    )
+                }
+                swept
+            }
         return when (made) {
             is Outcome.Done -> made.value.takeUnless { it.isEmpty } ?: fail(
                 FailureKind.INVALID_INPUT,
@@ -225,6 +236,18 @@ object Blends {
                 remedy = "use smaller distances",
             )
             is Outcome.Failed -> throw FailureException(made.failure)
+        }
+    }
+
+    /**
+     * Whether [edges] are straight and every face at them and round their ends is a plane: there the sweep meets a
+     * chamfer of two distances by the planes of the chamfers at each corner, each face cut back by its own distance.
+     */
+    private fun amongPlanes(body: Body, edges: List<Edge>): Boolean {
+        val picked = edges.toHashSet()
+        val ends = edges.flatMapTo(HashSet()) { listOf(it.startVertex, it.endVertex) }
+        return edges.all { it.curve is Line } && body.faces.all { face ->
+            face.surface is Plane || face.edges.none { edge -> edge in picked || edge.startVertex in ends || edge.endVertex in ends }
         }
     }
 

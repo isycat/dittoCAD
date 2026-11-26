@@ -27,7 +27,7 @@ $out = Join-Path $cfg.StateDir 'pace-probe.log'
 # JVM, its drive's colon being -Xlog's separator, and the quotes escaped so the command line keeps them.
 $gc = Join-Path $cfg.StateDir 'pace-probe-gc.log'
 Remove-Item $gc -ErrorAction SilentlyContinue
-$jvm = @('-Djpackage.app-version=1.0', '--enable-native-access=ALL-UNNAMED', '-XX:+ExplicitGCInvokesConcurrent', "-Xlog:gc,safepoint:file=\`"$gc\`":time")
+$jvm = @('-Djpackage.app-version=1.0', '--enable-native-access=ALL-UNNAMED', '-XX:+ExplicitGCInvokesConcurrent', '-XX:GCTimeRatio=4', '-XX:MaxHeapFreeRatio=30', '-XX:MinHeapFreeRatio=10', '-XX:G1PeriodicGCInterval=5000', "-Xlog:gc,safepoint:file=\`"$gc\`":time")
 if (-not $NoStallWatch) { $jvm += '-Ddittocad.stallWatch=true' }
 $aot = "$img\app\dittoCAD.aot"
 if (Test-Path $aot) { $jvm += "-XX:AOTCache=$aot" }

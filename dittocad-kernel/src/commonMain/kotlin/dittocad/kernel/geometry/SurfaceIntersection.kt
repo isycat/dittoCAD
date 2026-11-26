@@ -590,8 +590,13 @@ private fun parallelCylinderLines(a: Cylinder, b: Cylinder, across: Vec3, tolera
     val along = (apart * apart + a.radius * a.radius - b.radius * b.radius) / (2.0 * apart)
     val squared = a.radius * a.radius - along * along
     val foot = a.frame.origin + toward * along
-    val tangent = squared <= tolerance.linear * tolerance.linear
-    if (tangent) return listOf(Line(foot, axis))
+    // A touch is told by how far apart the surfaces lie, from outside or one inside the other, not by the half-width of
+    // where they would cross: that grows as the root of how far one lies into the other.
+    val gap = minOf(abs(apart - (a.radius + b.radius)), abs(apart - abs(a.radius - b.radius)))
+    if (squared >= 0.0 && squared <= tolerance.linear * tolerance.linear) return listOf(Line(foot, axis))
+    // Apart a hair more than touching, the foot lies past the first cylinder by more than the gap: on it instead.
+    val onA = a.frame.origin + toward * (if (along < 0.0) -a.radius else a.radius)
+    if (gap <= tolerance.linear || squared < 0.0) return listOf(Line(onA, axis))
     val half = sqrt(squared)
     val sideways = axis cross toward
     return listOf(Line(foot + sideways * half, axis), Line(foot - sideways * half, axis))

@@ -243,13 +243,25 @@ class Tessellator(
             val alike = bySurface[face.surface]?.filter { it.face.forward == face.forward } ?: return null
             // The very face, its edges divided as they were, is its mesh before: its points need no comparing.
             alike.firstOrNull { old -> old.face === face && face.edges.all { points[it] === rims.points(it) } }?.let { return it }
-            // A face made anew of the very edges, each divided as it was: its mesh before, the points not compared.
-            alike.firstOrNull { old -> sameRim(old.face, face, rims) }
-                ?.let { return it.keptFor(face) }
-            val rim = face.edges.map(rims::points).toSet()
-            return alike.firstOrNull { old -> old.face.edges.map { points[it] }.toSet() == rim }
-                ?.let { it.keptFor(face) }
-                ?: if (passing) patched(face, loopPoints(face, rims::points), alike) else null
+            sameEdges(face, rims, alike)?.let { return it.keptFor(face) }
+            val loops = loopPoints(face, rims::points)
+            return rested(face, loops, alike) ?: if (passing) patched(face, loops, alike) else null
+        }
+
+        /**
+         * The mesh of [alike] for a face made anew of [face]'s very edges, each divided as it was, the points not compared;
+         * or of one whose edges run through the same points.
+         */
+        private fun sameEdges(face: Face, rims: Rims, alike: List<FaceMesh>): FaceMesh? =
+            alike.firstOrNull { old -> sameRim(old.face, face, rims) } ?: face.edges.map(rims::points).toSet().let { rim ->
+                alike.firstOrNull { old -> old.face.edges.map { points[it] }.toSet() == rim }
+            }
+
+        /** [face]'s mesh made from one of [alike] round the loops that changed, as it would be made from nothing ([RestPatch]). */
+        private fun rested(face: Face, loops: List<List<Vec3>>, alike: List<FaceMesh>): FaceMesh? = if (bounded || face.tiled) {
+            null
+        } else {
+            alike.firstNotNullOfOrNull { old -> RestPatch.of(face, loops, old, loopPoints(old.face, points::getValue)) }
         }
 
         private fun sameRim(old: Face, face: Face, rims: Rims): Boolean {
@@ -527,11 +539,32 @@ class Tessellator(
         refinement?.let { refine(placed, it, seeded(placed, pieces(polygons), it.bound * SEED_SIDE)) }
         MeshWork.put(triangulation.points.size)
         // A chart drawn with its axes swapped is the parameters seen in a mirror: its triangles wind the other way.
-        val (indices, used) = numbered(triangulation.liveCorners(turned = face.forward == chart.swapped), triangulation.points.size)
-        val welds = Welds(rims.flatten(), unwrapped.maxOfOrNull { it.gap } ?: 0.0)
-        val positions = used.map { index -> placed[index].let { if (index < boundary) welds.onEdge(it) else it } }
+        val live = triangulation.liveCorners(turned = face.forward == chart.swapped)
+        // A mesh of its boundary's points alone is the constrained Delaunay triangulation of them, the same however made:
+        // its triangles in their places' order, so one made again round a few loops ([RestPatch]) is this one exactly.
+        val canonical = refinement == null
+        val (indices, used) = numbered(if (canonical) placesOrdered(live, triangulation.points::get) else live, triangulation.points.size)
+        val positions = positions(placed, used, boundary, rims, unwrapped)
         val normals = normalsAt(face, placed, used, positions)
-        return FaceMesh(face, positions, normals, indices, passing = false, laid(chart, unwrapped, triangulation, used))
+        return FaceMesh(face, positions, normals, indices, passing = false, laid(chart, unwrapped, triangulation, used, canonical))
+    }
+
+    /**
+     * The mesh's points at the points [used] of [placed]: a boundary point, one of the first [boundary], its edge's own
+     * where that lies off the surface ([welded]), found among the face's points on its edges, [rims], where the loops
+     * [unwrapped] have none for it; the surface's elsewhere.
+     */
+    private fun positions(placed: Placed, used: List<Int>, boundary: Int, rims: List<List<Vec3>>, unwrapped: List<Unwrapped>): List<Vec3> {
+        val edges = buildMap { unwrapped.forEach { putAll(it.edges) } }
+        val feet = buildMap { unwrapped.forEach { putAll(it.points) } }
+        val welds by lazy { Welds(rims.flatten(), unwrapped.maxOfOrNull { it.gap } ?: 0.0) }
+        return used.map { index ->
+            val at = placed.triangulation.points[index]
+            when {
+                index >= boundary -> placed[index]
+                else -> edges[at]?.let { welded(it, feet.getValue(at)) } ?: welds.onEdge(placed[index])
+            }
+        }
     }
 
     /**
@@ -559,14 +592,14 @@ class Tessellator(
      * How a mesh of the points [used] of [triangulation] lies in [chart]: which of them each of its face's loops,
      * [unwrapped], runs through, but one that goes round the surface or has a point that is not among them.
      */
-    private fun laid(chart: Chart, unwrapped: List<Unwrapped>, triangulation: Triangulation, used: List<Int>): Laid {
+    private fun laid(chart: Chart, unwrapped: List<Unwrapped>, triangulation: Triangulation, used: List<Int>, canonical: Boolean): Laid {
         val numbers = renumbered(used, triangulation.points.size)
         val runs = unwrapped.map { loop ->
             loop.loop.takeIf { loop.points.size == it.size && !chart.goesRound(it) }
                 ?.let { run -> IntArray(run.size) { at -> triangulation.indices[run[at]]?.let(numbers::get) ?: UNPLACED } }
                 ?.takeIf { run -> run.none { it < 0 } }
         }
-        return Laid(chart, used.map(triangulation.points::get), runs)
+        return Laid(chart, used.map(triangulation.points::get), runs, canonical)
     }
 
     /** The pieces of [polygons], each closed, one after another. */
@@ -1220,7 +1253,17 @@ internal class Axis(parameters: List<Double>, places: List<Double>, private val 
  * A [loop] laid in a chart, the surface's [points] at the places of those of its points that have one of their own, and
  * the furthest any of its points lies from the surface's point for it, [gap].
  */
-internal class Unwrapped(val loop: List<Vec2>, val gap: Double, val points: Map<Vec2, Vec3>)
+internal class Unwrapped(val loop: List<Vec2>, val gap: Double, val points: Map<Vec2, Vec3>, val edges: Map<Vec2, Vec3> = emptyMap()) {
+    /** The mesh's point for the loop's point laid at [at]: its edge's own where that lies off the surface, else the surface's ([welded]). */
+    fun position(at: Vec2): Vec3? = edges[at]?.let { welded(it, points.getValue(at)) }
+
+    /** This loop moved along the chart by [moved]. */
+    fun moved(moved: (Vec2) -> Vec2): Unwrapped =
+        Unwrapped(loop.map(moved), gap, points.mapKeys { moved(it.key) }, edges.mapKeys { moved(it.key) })
+
+    /** This loop laid [sided], its points where the surface closes to one drawn as sides of the chart. */
+    fun sided(sided: List<Vec2>): Unwrapped = Unwrapped(sided, gap, points, edges)
+}
 
 /**
  * How a face's mesh lies in the [chart] it was made in: the chart's point at each of the mesh's, its [places], and for
@@ -1228,12 +1271,12 @@ internal class Unwrapped(val loop: List<Vec2>, val gap: Double, val points: Map<
  * mesh does not run through point for point, as one that goes round the surface, passes a point it closes to, or was a
  * sliver left out.
  */
-internal class Laid(val chart: Chart, val places: List<Vec2>, val loops: List<IntArray?>) {
+internal class Laid(val chart: Chart, val places: List<Vec2>, val loops: List<IntArray?>, val canonical: Boolean = false) {
     /** The middle of the mesh's run along the chart's x. */
     val middle: Double by lazy { ((places.minOfOrNull { it.x } ?: 0.0) + (places.maxOfOrNull { it.x } ?: 0.0)) / 2 }
 
     /** This, of the same mesh given to [face], one on the same surface facing the same way. */
-    fun on(face: Face) = Laid(chart.on(face), places, loops)
+    fun on(face: Face) = Laid(chart.on(face), places, loops, canonical)
 }
 
 /** The point a mesh takes for a boundary point of its face: the surface's, [foot], or the [edge]'s own where that lies off the surface. */
@@ -1285,7 +1328,7 @@ internal class Chart(
         val laid = unwrap(points).takeUnless { goesRound(it.loop) } ?: return null
         val shift = period?.let { -round((middle(laid.loop) - middle) / it) * it } ?: 0.0
         val moved = { p: Vec2 -> Vec2(p.x + shift, p.y) }
-        return if (shift == 0.0) laid else Unwrapped(laid.loop.map(moved), laid.gap, laid.points.mapKeys { moved(it.key) })
+        return if (shift == 0.0) laid else laid.moved(moved)
     }
 
     /** The surface's point nearest [p], and its place in the chart. */
@@ -1354,7 +1397,12 @@ internal class Chart(
                 Vec2(x, raw[next].y)
             }
         }
-        val found = Unwrapped(flat, gaps.maxOrNull() ?: 0.0, flat.indices.associate { flat[it] to feet[it].second })
+        val found = Unwrapped(
+            flat,
+            gaps.maxOrNull() ?: 0.0,
+            flat.indices.associate { flat[it] to feet[it].second },
+            flat.indices.associate { flat[it] to points[open[it]] },
+        )
         if (open.size == points.size || open.isEmpty()) return found
         val placed = open.zip(flat).toMap()
         val sided = points.indices.flatMap { index ->
@@ -1366,7 +1414,7 @@ internal class Chart(
                 listOf(Vec2(before.x, level), Vec2(after.x, level)).distinct()
             }
         }
-        return Unwrapped(sided, found.gap, found.points)
+        return found.sided(sided)
     }
 
     /** How far the chart's u runs along the side where the surface closes to [passed], between the points either side of it. */

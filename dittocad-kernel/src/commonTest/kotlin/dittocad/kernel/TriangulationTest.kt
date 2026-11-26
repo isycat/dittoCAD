@@ -139,6 +139,35 @@ class TriangulationTest {
         }
     }
 
+    /**
+     * The triangles of an outline with round holes and a grid inside, where many points lie on common circles, are the
+     * same whatever order the points come in: ties are broken by where the points lie, never by when they came, so a
+     * region triangulated again is triangulated as the whole was.
+     */
+    @Test
+    fun theSamePointsInAnyOrderGiveTheSameTriangles() {
+        val square = listOf(Vec2(0.0, 0.0), Vec2(4.0, 0.0), Vec2(4.0, 4.0), Vec2(0.0, 4.0))
+        val rim = square.indices.flatMap { k -> List(8) { step -> square[k] + (square[(k + 1) % 4] - square[k]) * (step / 8.0) } }
+        val centres = listOf(Vec2(1.0, 1.0), Vec2(3.0, 1.0), Vec2(1.0, 3.0), Vec2(3.0, 3.0))
+        val holes = centres.map { circle(it, 0.4, 16).asReversed() }
+        val grid = (1 until 8).flatMap { i -> (1 until 8).map { j -> Vec2(i * 0.5, j * 0.5) } }
+            .filter { p -> centres.none { p.distanceTo(it) <= 0.6 } }
+        val loops = listOf(rim) + holes
+        val found = (0 until 6).map { seed ->
+            val random = Random(seed)
+            val order = loops.map { it.shuffled(random) }.shuffled(random).flatten() + grid.shuffled(random)
+            val triangulation = Triangulation(order)
+            loops.forEach { loop ->
+                val run = loop.map(triangulation::insert)
+                run.indices.forEach { triangulation.constrain(run[it], run[(it + 1) % run.size]) }
+            }
+            grid.forEach { triangulation.insert(it) }
+            triangulation.removeOutside()
+            triangulation.live.map { t -> triangulation.triangle(t)!!.map(triangulation.points::get).toSet() }.toSet()
+        }
+        found.drop(1).forEachIndexed { k, triangles -> assertEquals(found.first(), triangles, "order ${k + 1} against order 0") }
+    }
+
     @Test
     fun aPointOutsideTheBoundaryOrAlreadyThereIsNotPutIn() {
         val square = listOf(Vec2(0.0, 0.0), Vec2(10.0, 0.0), Vec2(10.0, 10.0), Vec2(0.0, 10.0))

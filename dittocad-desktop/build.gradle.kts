@@ -45,7 +45,19 @@ dependencies {
 // outside the heap. Asked for the usual way that stops every thread for a whole collection: 90 ms measured on the
 // sample model, more on a larger heap, felt as a hitch the moment the pointer moves again. Collected alongside the app
 // instead, nothing stops.
-val appJvmOptions = listOf("--enable-native-access=ALL-UNNAMED", "-XX:+ExplicitGCInvokesConcurrent")
+// The heap is held near what the app keeps, and given back once it rests. Left to itself the collector grew the heap
+// toward its quarter of the machine and kept it: the RC buggy's clash search keeps 3 GB live at most but made the heap
+// 12.4 GB, kept after; so (2026-11-26, PC, 16 GB allowed) it reaches 7.1 to 7.5 GB, down to 3.4 to 3.7 GB after 20 s at
+// rest, the search no slower. The collector may take a fifth of the time rather than an eighth before it grows the
+// heap; once the heap is more than 30% free after a collection it is made smaller; idle, one is made every 5 s.
+val appJvmOptions = listOf(
+    "--enable-native-access=ALL-UNNAMED",
+    "-XX:+ExplicitGCInvokesConcurrent",
+    "-XX:GCTimeRatio=4",
+    "-XX:MaxHeapFreeRatio=30",
+    "-XX:MinHeapFreeRatio=10",
+    "-XX:G1PeriodicGCInterval=5000",
+)
 
 application {
     mainClass.set(appMain)

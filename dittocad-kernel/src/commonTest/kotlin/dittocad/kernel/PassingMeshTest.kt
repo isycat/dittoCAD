@@ -22,9 +22,9 @@ import kotlin.test.assertTrue
 
 /**
  * While a hole is dragged over a plate of holes, each step's mesh is the one before it with the triangles round the hole
- * made again: the plate's flat faces are covered exactly, through the same points of their boundaries as a mesh made
- * from nothing, at a cost that does not grow with the plate's holes. No such mesh is kept once the drag is over: the
- * faces are then meshed as from nothing.
+ * made again, at a cost that does not grow with the plate's holes: the plate's flat faces are the meshes made from
+ * nothing, triangle for triangle ([dittocad.kernel.mesh.RestPatch]), and a side that bends is covered from the mesh
+ * before it, which is not kept once the drag is over: that face is then meshed as from nothing.
  */
 class PassingMeshTest {
     private val tessellator = Tessellator(CHORD)
@@ -105,17 +105,27 @@ class PassingMeshTest {
         }
     }
 
+    /** Holds each flat face of [patched] to be [fresh]'s, a mesh made from nothing, point for point, and a mesh at rest. */
+    private fun assertFlatFacesFresh(fresh: BodyMesh, patched: BodyMesh, case: String) {
+        fresh.faces.zip(patched.faces).filter { it.first.face.surface is Plane }.forEach { (whole, made) ->
+            assertEquals(whole.positions, made.positions, "$case: ${whole.face.name} runs through the fresh mesh's points")
+            assertTrue(whole.triangles.contentEquals(made.triangles), "$case: ${whole.face.name}'s triangles are the fresh mesh's")
+            assertFalse(made.passing, "$case: ${whole.face.name}'s mesh is one at rest")
+        }
+    }
+
     @Test
     fun eachStepOfADragCoversTheFlatFacesExactlyFromTheMeshBeforeIt() {
         val plate = plate(FEW)
         val last = (1..STEPS).fold(tessellator.mesh(dragged(plate, 0)).orThrow()) { before, step ->
             val body = dragged(plate, step)
             val passing = tessellator.mesh(body, before, passing = true).orThrow()
-            assertCoversAlike(tessellator.mesh(body).orThrow(), passing, body)
-            assertEquals(2, passing.faces.count { it.passing }, "the plate's two flat faces are patched at step $step, no other")
+            val fresh = tessellator.mesh(body).orThrow()
+            assertCoversAlike(fresh, passing, body)
+            assertFlatFacesFresh(fresh, passing, "step $step")
             passing
         }
-        assertTrue(last.passing)
+        assertFalse(last.passing, "no face of the plate passes")
     }
 
     @Test
@@ -125,8 +135,9 @@ class PassingMeshTest {
         (1..STEPS).fold(tessellator.mesh(dragged(plate, 0, frame)).orThrow()) { before, step ->
             val body = dragged(plate, step, frame)
             val passing = tessellator.mesh(body, before, passing = true).orThrow()
-            assertCoversAlike(tessellator.mesh(body).orThrow(), passing, body)
-            assertEquals(2, passing.faces.count { it.passing }, "the tilted plate's two flat faces are patched at step $step")
+            val fresh = tessellator.mesh(body).orThrow()
+            assertCoversAlike(fresh, passing, body)
+            assertFlatFacesFresh(fresh, passing, "the tilted plate's step $step")
             passing
         }
     }

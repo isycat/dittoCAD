@@ -73,7 +73,8 @@ if (-not (Select-String -Path $log -Pattern 'BUILD SUCCESSFUL' -Quiet)) {
 $img = "$wt\dittocad-desktop\build\app-image\dittoCAD"
 $jarFile = Get-ChildItem "$img\app" -Filter *.jar | Sort-Object Length -Descending | Select-Object -First 1
 $java = "$img\runtime\bin\java.exe"
-$jvm = @('-Djpackage.app-version=1.0', '--enable-native-access=ALL-UNNAMED', '-XX:+ExplicitGCInvokesConcurrent')
+# As the app's own options (appJvmOptions in dittocad-desktop/build.gradle.kts), so what is trained is what runs.
+$jvm = @('-Djpackage.app-version=1.0', '--enable-native-access=ALL-UNNAMED', '-XX:+ExplicitGCInvokesConcurrent', '-XX:GCTimeRatio=4', '-XX:MaxHeapFreeRatio=30', '-XX:MinHeapFreeRatio=10', '-XX:G1PeriodicGCInterval=5000')
 $model = Join-Path $home_ 'smoke-model.dittocad'
 Copy-Item -Force "$wt\samples\sample-model.dittocad" $model
 $quoted = @($stepFiles | ForEach-Object { "`"$_`"" })

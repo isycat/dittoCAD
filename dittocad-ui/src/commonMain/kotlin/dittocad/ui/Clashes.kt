@@ -224,6 +224,9 @@ internal class Clashing private constructor(
         /** How many pairs of parts whose boxes meet there are to ask. */
         val pairs: Int get() = candidates.pairs.size
 
+        /** How many of the [pairs] are still to be answered or being answered, as far as told: none before they are found. */
+        val left: Int get() = if (begun) light.size + heavy.size + inFlight.size else 0
+
         // The answers so far, published whole after each: a search dropped for a later one hands them on ([soFar]) from
         // the thread that drops it, while a step behind the engine may still be finishing. Null till the pairs are found.
         @Volatile

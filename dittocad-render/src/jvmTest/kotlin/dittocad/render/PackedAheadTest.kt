@@ -158,6 +158,21 @@ class PackedAheadTest {
         }
         assertTrue(remade, "the batches were made again within $BATCHES_ONCE_REMADE steps")
     }
+
+    /**
+     * A batch whose lines are drawn as instances, too many to cull, is placed by its own line shader's first slot: no
+     * line's slot is written as it is made. The frames' thread wrote each of the RC buggy's lines' a frame of 304 ms on
+     * its first turn (2026-11-26).
+     */
+    @Test
+    fun aBatchOfLinesDrawnAsInstancesWritesNoneOfTheirSlots() {
+        val run = BatchRun.of(bodies.map { it.mesh }, PacksMadeHere())
+        val floats = run.lines.numInstances * LineCorner.structSize / Float.SIZE_BYTES
+        fun read() = FloatArray(floats) { run.lines.instanceData.buffer.getFloat32(it * Float.SIZE_BYTES) }
+        val before = read()
+        Offscreen.on { Batch(run, base = BODIES, culling = null) }
+        assertContentEquals(before, read(), "the lines as joined")
+    }
 }
 
 /** More edit steps than a view keeps batches for before it makes them into one. */

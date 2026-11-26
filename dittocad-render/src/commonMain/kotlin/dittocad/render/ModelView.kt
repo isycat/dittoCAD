@@ -130,14 +130,12 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
         if (synced?.first === scene) emptyList() else packs.outsideRuns(batches.toJoin(meshesDrawnFor(scene)))
 
     private val batches = Batches(model, packs, culling) { batch ->
-        batch.shade(shaders.batchFaces, shaders.batchLines)
+        batch.shade(shaders.batchFaces)
         batch.faces.drawGroupId = OPAQUE_FACES
         batch.edges.drawGroupId = OPAQUE_EDGES
-        batch.culler?.let { culler ->
-            culler.lineShader.bind(states)
-            culler.lineShader.bindTexture2d(SLOTS).set(slots.texture)
-            culler.mark.bindTexture2d(SLOTS).set(slots.texture)
-        }
+        batch.lineShader.bind(states)
+        batch.lineShader.bindTexture2d(SLOTS).set(slots.texture)
+        batch.culler?.mark?.bindTexture2d(SLOTS)?.set(slots.texture)
         shaders.bindSlots(slots.texture)
     }
 
@@ -337,10 +335,8 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
         if (slots.room(batches.slotsUsed)) {
             shaders.bindSlots(slots.texture)
             batches.forEach { batch ->
-                batch.culler?.let { culler ->
-                    culler.lineShader.bindTexture2d(SLOTS).set(slots.texture)
-                    culler.mark.bindTexture2d(SLOTS).set(slots.texture)
-                }
+                batch.lineShader.bindTexture2d(SLOTS).set(slots.texture)
+                batch.culler?.mark?.bindTexture2d(SLOTS)?.set(slots.texture)
             }
         }
         unused.forEach(slots::hide)
@@ -399,7 +395,7 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
         }
         if (rebind) {
             shaders.rebind()
-            batches.forEach { batch -> batch.culler?.lineShader?.bind(states) }
+            batches.forEach { batch -> batch.lineShader.bind(states) }
         }
         val seeThrough = mutableListOf<Pair<Double, Node>>()
         val throughs = seenThrough(frame)
@@ -407,10 +403,8 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
         slots.upload()
         shaders.shade(shading, seeThrough.isNotEmpty())
         batches.forEach { batch ->
-            batch.culler?.let { culler ->
-                culler.lineShader.shadeLines(shading)
-                culler.mark.shadeCulling(shading)
-            }
+            batch.lineShader.shadeLines(shading)
+            batch.culler?.mark?.shadeCulling(shading)
         }
         sheets.second.forEachIndexed { index, sheet ->
             sheet.colour(frame.look.sheets.getOrElse(index) { 0 })
@@ -618,7 +612,6 @@ private class BodyShaders(private val states: FaceStates) {
     }
 
     val batchFaces by lazy { make(faceShader(seeThrough = false, batched = true), Drawing.FACES, batched = true) }
-    val batchLines by lazy { make(lineShader(batched = true), Drawing.LINES, batched = true) }
     val batchSeen by lazy { make(seenShader(batched = true), Drawing.SEEN, batched = true) }
     val batchGlow by lazy { make(glowShader(batched = true), Drawing.GLOW, batched = true) }
     val through by lazy { make(faceShader(seeThrough = true), Drawing.FACES, batched = false) }

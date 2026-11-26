@@ -955,20 +955,17 @@ class Session(
             clashing = search.found()
         }
         if (!evaluations.hasBesides) return
-        val started = TimeSource.Monotonic.markNow()
+        val unmeshed = made.parts.sumOf { part -> parts[part.id]?.evaluation?.bodies?.values?.count { meshOf(part.id, it) == null } ?: 0 }
+        val told = ClashSearchTold(made.parts.size, unmeshed)
 
         // One pair behind after another while it is the search wanted, each clash shown as soon as it is found.
         fun searchOn(asked: Clashing.Search) {
             if (clashSearch !== asked) return
             asked.toShow(clashing)?.let { clashing = it }
+            told.after(asked, clashing?.clashes?.size ?: 0)
             if (asked.done) {
                 clashSearch = null
                 clashPairsAsked += asked.asked
-                println(
-                    "clash search: ${asked.pairs} pairs of parts, ${asked.exact} pairs of bodies intersected exactly, " +
-                        "${asked.apart} apart by their meshes, ${clashing?.clashes?.size ?: 0} clashes, " +
-                        "${started.elapsedNow().inWholeMilliseconds} ms",
-                )
             } else {
                 evaluations.runBehind(asked::step, ::searchOn)
             }

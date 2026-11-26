@@ -141,13 +141,15 @@ internal class Batch(run: BatchRun, val base: Int, culling: LineCulling?) : Node
      * Where the view culls lines, this batch's: its lines kept in storage, culled each frame, and only those kept drawn;
      * else null, and every line is drawn each frame, the lines' list an instance each.
      */
-    val culler: LineCuller? = culling?.cullerFor(lines, base).also { culled ->
-        // Drawn as instances, each line is placed by its own slot: the batch's first added to each here.
-        if (culled == null && base != 0) {
-            for (line in 0 until lines.numInstances) {
-                lines.instanceData.set(line) { set(LineCorner.slot, get(LineCorner.slot) + base) }
-            }
-        }
+    val culler: LineCuller? = culling?.cullerFor(lines, base)
+
+    /**
+     * What the batch's lines are drawn with, its own, as its first slot is: the culler's, or one drawing every line as an
+     * instance, its slot its place added to the first. Never a line's slot written here: the RC buggy's lines, too many
+     * to cull, had the frames' thread write each line's a frame of 304 ms on its first turn (2026-11-26).
+     */
+    val lineShader: KslShader = culler?.lineShader ?: lineShader(batched = true).also {
+        it.bindUniformFloat1(BATCH_BASE).set(base.toFloat())
     }
 
     /** How many lines the batch holds. */
@@ -160,10 +162,10 @@ internal class Batch(run: BatchRun, val base: Int, culling: LineCulling?) : Node
             addNode(mesh)
         }
 
-    /** Draws the batch's faces with [faceShader], and its lines with [lineShader] where it culls none of them. */
-    fun shade(faceShader: KslShader, lineShader: KslShader) {
+    /** Draws the batch's faces with [faceShader], and its lines with its own [lineShader]. */
+    fun shade(faceShader: KslShader) {
         faces.shader = faceShader
-        edges.shader = culler?.lineShader ?: lineShader
+        edges.shader = lineShader
     }
 
     override fun doRelease() {

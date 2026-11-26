@@ -313,3 +313,34 @@ private const val UNUSED = -1
 
 /** How many times a mesh's straying from its surface was measured, over the process's life. */
 fun meshStrays(): Long = MeshWork.strays
+
+/**
+ * [corners], three a triangle, each triangle started at its corner first by [placeOrder] of their [place]s, and the
+ * triangles in the order of those first corners and then their second: an order that turns on the triangles alone,
+ * never on how they were made. Two triangles that wind the same way and share their first two corners in turn are one.
+ */
+internal fun placesOrdered(corners: IntArray, place: (Int) -> Vec2): IntArray {
+    val started = startedFirst(corners, place)
+    val order = (0 until corners.size / TRIANGLE).sortedWith { a, b -> placesCompared(started, a, started, b, place) }
+    return IntArray(corners.size) { started[order[it / TRIANGLE] * TRIANGLE + it % TRIANGLE] }
+}
+
+/** [corners], three a triangle, each triangle started at its corner first by [placeOrder] of their [place]s. */
+internal fun startedFirst(corners: IntArray, place: (Int) -> Vec2): IntArray = IntArray(corners.size).also { started ->
+    for (t in 0 until corners.size / TRIANGLE) {
+        val first = (1 until TRIANGLE).fold(0) { best, k ->
+            if (placeOrder(place(corners[t * TRIANGLE + k]), place(corners[t * TRIANGLE + best])) < 0) k else best
+        }
+        for (k in 0 until TRIANGLE) started[t * TRIANGLE + k] = corners[t * TRIANGLE + (first + k) % TRIANGLE]
+    }
+}
+
+/** How triangle [a] of [one] stands in [placesOrdered]'s order to triangle [b] of [other], their points placed by [place]. */
+internal fun placesCompared(one: IntArray, a: Int, other: IntArray, b: Int, place: (Int) -> Vec2): Int =
+    placeOrder(place(one[a * TRIANGLE]), place(other[b * TRIANGLE])).takeIf { it != 0 }
+        ?: placeOrder(place(one[a * TRIANGLE + 1]), place(other[b * TRIANGLE + 1]))
+
+private const val TRIANGLE = 3
+
+/** How many points were put into triangulations to mesh faces, over the process's life: counted, never timed. */
+fun meshPointsPut(): Long = MeshWork.points

@@ -36,7 +36,9 @@ object Shells {
     /**
      * [body] with its faces named [faces] drafted by [angle] radians for pulling from a mould along [neutral]'s normal:
      * each turned about where it crosses the neutral plane, [neutral]'s xy plane, so the body narrows along the pull, a
-     * hole widening. Flat faces and cylinders about the pull draft; the faces round them meet them anew.
+     * hole widening. Flat faces and cylinders about the pull draft; the faces round them meet them anew. A round about
+     * the pull that every face it runs smoothly into along its straight edges is drafted, as a rounded upright between
+     * two drafted sides, is carried with them, drafted alike, so it meets them smoothly still ([roundsCarried]).
      */
     fun draft(body: Body, faces: Set<FaceName>, angle: Double, neutral: Frame, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
         outcomeOf {
@@ -47,7 +49,8 @@ object Shells {
             if (missing.isNotEmpty()) {
                 fail(FailureKind.INVALID_INPUT, "the faces ${missing.joinToString()} to draft are not faces of the body")
             }
-            Resurfacing(body, DraftMove(faces, angle, neutral, tolerance), tolerance).result()
+            val drafted = faces + body.roundsCarried(faces, neutral.z, tolerance)
+            Resurfacing(body, DraftMove(drafted, angle, neutral, tolerance), tolerance).result()
         }
 
     /**

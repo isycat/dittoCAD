@@ -10,7 +10,13 @@ import kotlin.random.Random
  * A constrained triangulation of points in a plane: Bowyer–Watson insertion with exact orientation and in-circle tests,
  * the first points in a biased randomised order (Amenta, Choi and Rote 2003) so cavities stay small and each point is
  * found by a short walk; constraint segments recovered by flipping the edges they cross (Sloan 1993), found by walking
- * along the segment; further points inserted without crossing constraints.
+ * along the segment, and the triangles round them flipped back to Delaunay (Lawson); further points inserted without
+ * crossing constraints.
+ *
+ * Points on a common circle are told apart as if each were lifted off the circle by its own vanishing amount, the more
+ * the earlier it comes by x and then by y ([inCircle]). The in-circle test then never ties, and the triangulation is
+ * the constrained Delaunay one of its points and constraints: one and the same whatever order they came in, so a region
+ * triangulated again within the same constraints is triangulated as the whole was.
  *
  * Triangles are held in arrays, three slots each: a triangle's corners counterclockwise, the triangle across the edge
  * from each corner to the next, and whether that edge is a constraint. A triangle that an insertion or a flip replaces
@@ -168,6 +174,7 @@ internal class Triangulation(initial: List<Vec2>) {
     /** Makes the segment between points [a] and [b] an edge of the triangulation that later insertions keep. */
     fun constrain(a: Int, b: Int) {
         if (a == b) return
+        val first = count
         if (triangleOn(a, b) < 0) {
             when (val course = course(a, b)) {
                 is Course.Through -> {
@@ -180,6 +187,40 @@ internal class Triangulation(initial: List<Vec2>) {
         }
         val t = triangleOn(a, b)
         if (t >= 0) hold(t, a, b)
+        if (count > first) restore(first)
+    }
+
+    /**
+     * Flips each edge of the triangles made since there were [first], and each edge those flips leave beside a new
+     * triangle, that is not Delaunay and not a constraint, until none is: Lawson's flips, which end at the constrained
+     * Delaunay triangulation.
+     */
+    private fun restore(first: Int) {
+        val waiting = ArrayDeque<Long>()
+        for (t in first until count) {
+            if (!alive(t)) continue
+            for (side in 0 until VERTICES) waiting += key(corners[t * VERTICES + side], corners[t * VERTICES + (side + 1) % VERTICES])
+        }
+        // Each flip lifts the triangulation on the paraboloid, so no edge is flipped twice: the flips end within one per pair of points.
+        val limit = waiting.size.toLong() * waiting.size + points.size.toLong() * points.size
+        var steps = 0L
+        while (waiting.isNotEmpty()) {
+            val edge = waiting.removeLast()
+            val flipped = unDelaunay(edge)?.let(::flipIfConvex) ?: continue
+            val u = lower(edge)
+            val v = upper(edge)
+            val w1 = lower(flipped)
+            val w2 = upper(flipped)
+            waiting += key(w1, u)
+            waiting += key(w1, v)
+            waiting += key(w2, u)
+            waiting += key(w2, v)
+            if (++steps >
+                limit
+            ) {
+                fail(FailureKind.LIMIT_EXCEEDED, "a mesh's triangles did not come back to Delaunay within $limit edge flips")
+            }
+        }
     }
 
     /**
@@ -265,6 +306,16 @@ internal class Triangulation(initial: List<Vec2>) {
 
     private fun walkFailed(): Nothing =
         fail(FailureKind.LIMIT_EXCEEDED, "a boundary segment of a mesh could not be followed through its triangles")
+
+    /** [edge], where it is an edge, no constraint, and the point across it lies in the circle of a triangle on it: one to flip. */
+    private fun unDelaunay(edge: Long): Long? {
+        val u = lower(edge)
+        val v = upper(edge)
+        val one = triangleOn(u, v)
+        val side = if (one < 0) NONE else sideOf(one, u, v)
+        val other = if (side < 0 || held[one * VERTICES + side]) NONE else beyond[one * VERTICES + side]
+        return edge.takeIf { other >= 0 && inCircumcircle(one, points[third(other, u, v)]) }
+    }
 
     /** Flips the [crossing] edges out of the way of segment [a]–[b] until it is an edge. */
     private fun recover(a: Int, b: Int, crossing: List<Long>) {
@@ -436,7 +487,7 @@ internal class Triangulation(initial: List<Vec2>) {
     }
 
     private fun inCircumcircle(t: Int, p: Vec2) =
-        Predicates.inCircle(points[corners[t * VERTICES]], points[corners[t * VERTICES + 1]], points[corners[t * VERTICES + 2]], p) > 0
+        inCircle(points[corners[t * VERTICES]], points[corners[t * VERTICES + 1]], points[corners[t * VERTICES + 2]], p) > 0
 
     /** The live triangles at point [a], found by turning about it both ways from the one it is known by. */
     private fun around(a: Int): List<Int> {
@@ -685,3 +736,48 @@ internal class Triangulation(initial: List<Vec2>) {
         }
     }
 }
+
+/**
+ * Positive when [d] lies inside the circle through counterclockwise [a], [b], [c], negative outside, and never nothing for
+ * four points not all on a line: four on one circle are told apart as if each were lifted off the paraboloid the test is
+ * taken on by its own vanishing amount, the more the earlier it comes by x and then by y (Edelsbrunner and Mücke's
+ * simulation of simplicity). Of those the other three of which do not lie on a line, the one lifted most decides:
+ * lifting a point takes it out of the circle of the others in turn, as the determinant's cofactors alternate.
+ */
+internal fun inCircle(a: Vec2, b: Vec2, c: Vec2, d: Vec2): Int {
+    val exact = Predicates.inCircle(a, b, c, d)
+    if (exact != 0) return exact
+    var taken = 0
+    repeat(TESTED) {
+        var k = -1
+        for (i in 0 until TESTED) {
+            if (taken and (1 shl i) == 0 &&
+                (k < 0 || placeOrder(tested(i, a, b, c, d), tested(k, a, b, c, d)) < 0)
+            ) {
+                k = i
+            }
+        }
+        taken = taken or (1 shl k)
+        val turn = when (k) {
+            0 -> Predicates.orient2d(b, c, d)
+            1 -> Predicates.orient2d(a, c, d)
+            2 -> Predicates.orient2d(a, b, d)
+            else -> Predicates.orient2d(a, b, c)
+        }
+        if (turn != 0) return if (k % 2 == 0) turn else -turn
+    }
+    return 0
+}
+
+private fun tested(k: Int, a: Vec2, b: Vec2, c: Vec2, d: Vec2): Vec2 = when (k) {
+    0 -> a
+    1 -> b
+    2 -> c
+    else -> d
+}
+
+/** Points by x, then by y: the order that breaks ties, the same for a point wherever it is triangulated. */
+internal fun placeOrder(p: Vec2, q: Vec2): Int = if (p.x != q.x) p.x.compareTo(q.x) else p.y.compareTo(q.y)
+
+/** The points an in-circle test weighs. */
+private const val TESTED = 4

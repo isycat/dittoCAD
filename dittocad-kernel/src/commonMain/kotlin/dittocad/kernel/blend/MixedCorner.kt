@@ -59,6 +59,7 @@ internal class MixedCorner(
                 if ((odd.direction cross normal).length > tolerance.angular) {
                     notBuilt("three chamfers of both kinds at a corner whose odd edge is not square to the face the other two share")
                 }
+                if (!section.even) notBuilt("chamfers of two distances of both kinds at a corner of three faces")
                 chamfered(section.distance)
             }
         }
