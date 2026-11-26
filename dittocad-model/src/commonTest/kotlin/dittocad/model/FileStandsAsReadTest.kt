@@ -56,4 +56,36 @@ class FileStandsAsReadTest {
             "where the file puts it",
         )
     }
+
+    /**
+     * Two faces a file rounds in two places at two sizes, a row for each size, each row names the same two faces: each
+     * holds its own round, and the file's solid stands as the file has it (the RC buggy's fuel tank, Fillets 63 and 64).
+     */
+    @Test
+    fun twoRoundsBetweenTheSameFacesAreEachTheirOwnRows() {
+        val once = file
+        val twice = Blends.fillet(once, frontTop(once), 2.0, "round 2").orThrow()
+        val step = StepExport.write("block", listOf(StepSolid("block", twice)), "")
+        val part = StepDocuments.read(step, "block.step", asDocument = false).document.parts.single()
+        assertEquals(2, part.features.count { it.definition is BlendFeature }, "a row for each size")
+        val opened = Evaluator().evaluate(part)
+        assertEquals(emptyList(), opened.problems.map { it.said.toString() })
+        val body = opened.bodies.values.single()
+        assertEquals(2, body.faces.count { it.surface is Cylinder }, "the file's two rounds")
+        assertTrue(
+            abs(body.properties.volume - twice.properties.volume) < 1e-6,
+            "volume ${body.properties.volume}, the file's ${twice.properties.volume}",
+        )
+        // Resizing one row remakes its own round alone.
+        val small = part.features.first { (it.definition as? BlendFeature)?.size == "2 mm" }
+        val resized = Evaluator().evaluate(
+            part.updating(small.id) {
+                it.copy(definition = (it.definition as BlendFeature).copy(size = "2.5 mm"))
+            },
+        )
+        assertEquals(emptyList(), resized.problems.map { it.said.toString() })
+        val radii = resized.bodies.values.single().faces.mapNotNull { (it.surface as? Cylinder)?.radius }.sorted()
+        assertEquals(2, radii.size, "$radii")
+        assertTrue(abs(radii[0] - 2.5) < 1e-6 && abs(radii[1] - 3.0) < 1e-6, "$radii")
+    }
 }

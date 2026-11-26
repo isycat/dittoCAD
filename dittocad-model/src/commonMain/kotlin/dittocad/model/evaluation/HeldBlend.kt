@@ -32,12 +32,20 @@ internal class HeldBlend(val faces: Set<FaceName>, val size: Double, val second:
 }
 
 /**
+ * A row of a part's blends at its [size]: the rows of one part naming the same two faces share the blends between them
+ * ([heldBlendsOf]).
+ */
+internal class SizedRow(val definition: BlendFeature, val size: Double)
+
+/**
  * The blends of [body] that [definition] holds: where two faces an edge of it names meet across faces that lie between
  * them, beside both, a fillet's round or a chamfer's cut of the row's kind, as a file's solid has its blends
  * ([withBlendsAsFeatures]), whether or not the two also meet in an edge past where the blend ends. Read from those faces
- * and their neighbours alone, never the whole solid.
+ * and their neighbours alone, never the whole solid. Two faces a file blends in two places, at two sizes, are named by
+ * the row of each: the rows of the part naming them, [rows] in the part's order with this one among them, each hold
+ * the blend of their own size ([shared]).
  */
-internal fun heldBlendsOf(definition: BlendFeature, body: Body, tolerance: Tolerance): List<HeldBlend> {
+internal fun heldBlendsOf(definition: BlendFeature, body: Body, tolerance: Tolerance, rows: List<SizedRow> = emptyList()): List<HeldBlend> {
     val beside = { face: Face -> body.facesBeside(face) }
     return definition.edgesNamed.flatMap { edge ->
         val (a, b) = FaceName(edge.first.value) to FaceName(edge.second.value)
@@ -45,8 +53,39 @@ internal fun heldBlendsOf(definition: BlendFeature, body: Body, tolerance: Toler
         // The two faces may meet as well elsewhere, past where the file's blend ends: that edge the file left sharp.
         if (first.isEmpty() || second.isEmpty()) return@flatMap emptyList()
         val between = first.flatMapTo(HashSet(), beside).intersect(second.flatMapTo(HashSet(), beside))
-        between.mapNotNull { face -> heldAt(definition.shape, body, face, tolerance)?.takeIf { it.lies(a, b) } }
+        val blends = between.mapNotNull { face -> heldAt(definition.shape, body, face, tolerance)?.takeIf { it.lies(a, b) } }
+            .distinctBy { it.faces }
+        val naming = rows.filter { row -> row.definition.shape == definition.shape && row.definition.edgesNamed.any { it.joins(a, b) } }
+        val own = naming.indexOfFirst { it.definition == definition }.takeIf { it >= 0 }
+            ?: naming.indexOfFirst { it.definition.edges == definition.edges }
+        if (blends.size < 2 || naming.size < 2 || own < 0) blends else shared(blends, naming, maxOf(TOUCHING, body.fit))[own].orEmpty()
     }.distinctBy { it.faces }
+}
+
+/** Whether this edge is named by the faces [a] and [b], either way round. */
+private fun EdgeReference.joins(a: FaceName, b: FaceName): Boolean =
+    (first.value == a.value && second.value == b.value) || (first.value == b.value && second.value == a.value)
+
+/**
+ * [blends] between two faces, each given to one of the [rows] naming them: first one to each row of its size, within
+ * [near]; those left, in the order of their sizes, to the rows given none in the order of theirs, so a row resized keeps
+ * its own; any left still to the row nearest its size.
+ */
+private fun shared(blends: List<HeldBlend>, rows: List<SizedRow>, near: Double): Map<Int, List<HeldBlend>> {
+    val given = HashMap<Int, MutableList<HeldBlend>>()
+    val left = blends.filterNot { blend ->
+        val row = rows.indices.firstOrNull { it !in given && abs(rows[it].size - blend.size) <= near }
+        if (row != null) given[row] = mutableListOf(blend)
+        row != null
+    }
+    val free = rows.indices.filter { it !in given }.sortedBy { rows[it].size }
+    val sorted = left.sortedBy { it.size }
+    sorted.zip(free).forEach { (blend, row) -> given[row] = mutableListOf(blend) }
+    sorted.drop(free.size).forEach { blend ->
+        val row = rows.indices.minBy { abs(rows[it].size - blend.size) }
+        given.getOrPut(row) { ArrayList() } += blend
+    }
+    return given
 }
 
 /** The blend of the row's [shape] whose face is [face], with the size the file made it; null where it is no such blend. */
@@ -63,11 +102,15 @@ private fun heldAt(shape: BlendShape, body: Body, face: Face, tolerance: Toleran
  * The blends a row, [definition], holds on each volume it is asked of ([heldBlendsOf]), read once for the row however
  * often its evaluation asks: each read from the faces the row names, never the whole volume.
  */
-internal class HeldBlends(private val definition: BlendFeature, private val tolerance: Tolerance) {
+internal class HeldBlends(
+    private val definition: BlendFeature,
+    private val tolerance: Tolerance,
+    private val rows: List<SizedRow> = emptyList(),
+) {
     private val read = HashMap<Body, List<HeldBlend>>()
 
-    /** The blends the row holds on [body]. */
-    fun of(body: Body): List<HeldBlend> = read.getOrPut(body) { heldBlendsOf(definition, body, tolerance) }
+    /** The blends the row holds on [body], among the [rows] of its part. */
+    fun of(body: Body): List<HeldBlend> = read.getOrPut(body) { heldBlendsOf(definition, body, tolerance, rows) }
 
     /**
      * [body] with the blends the row holds that it makes at another [size] and [second] than the file did taken off,
@@ -121,7 +164,9 @@ private fun Part.withOff(row: BlendFeature, evaluator: Evaluator): Outcome<Part>
             if (own.isEmpty()) return@fold at
             val file = runCatching { evaluator.solidsOf(part, read.step) }.getOrNull()?.singleOrNull() ?: return@fold at
             val tolerance = Tolerance.DEFAULT.over(file.body)
-            val held = heldBlendsOf(row.unscoped(scope), file.body, tolerance).flatMapTo(HashSet()) { it.faces }
+            val rows = sizedRows(scope)
+            val unscoped = rows.firstOrNull { it.original == row }?.row?.definition ?: row.unscoped(scope)
+            val held = heldBlendsOf(unscoped, file.body, tolerance, rows.map { it.row }).flatMapTo(HashSet()) { it.faces }
             if (held.isEmpty()) return@fold at
             val off = takenOff(row.shape, file.body, held, tolerance).orElse {
                 part.withNeighboursOff(row, scope, file.body, held, tolerance)?.let { bare -> takenOff(row.shape, bare, held, tolerance) }
@@ -140,6 +185,20 @@ private fun Part.withOff(row: BlendFeature, evaluator: Evaluator): Outcome<Part>
                 }
             }
         }
+
+/** A row of this part as [row], its edges of the solid under [scope] named on the solid itself, at its size. */
+private class Unscoped(val original: BlendFeature, val row: SizedRow)
+
+/** This part's blend rows whose sizes are numbers, each with its edges of the solid under [scope] named on it ([heldBlendsOf]). */
+private fun Part.sizedRows(scope: String): List<Unscoped> = blendRows { measuredLength(it, "size", emptyMap()) }.map { row ->
+    Unscoped(row.definition, SizedRow(row.definition.unscoped(scope), row.size))
+}
+
+/** This part's blend rows, each at its size as [length] reads it; a row whose size reads as none is left out. */
+internal fun Part.blendRows(length: (String) -> Double): List<SizedRow> = features.mapNotNull { feature ->
+    val row = feature.definition as? BlendFeature
+    row?.let { runCatching { length(it.size) }.getOrNull() }?.let { size -> SizedRow(row, size) }
+}
 
 /** This row with only its edges on the solid under [scope], named as the solid names its faces. */
 private fun BlendFeature.unscoped(scope: String): BlendFeature {

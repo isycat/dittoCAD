@@ -48,8 +48,7 @@ internal class BlendBridges(
 ) {
     private val facesOf: Map<Edge, List<Face>> = facesOfEdges(body)
 
-    private val edgesAt: Map<Vertex, List<Edge>> =
-        body.edges.flatMap { edge -> listOf(edge.startVertex to edge, edge.endVertex to edge) }.groupBy({ it.first }, { it.second })
+    private val edgesAt: Map<Vertex, List<Edge>> get() = body.edgesAtEnds
 
     /** One end of a section: its [corner], the face beside the first round there, the face beside the second, and the edge between those two. */
     private class End(val corner: Vertex, val early: Face, val late: Face, val junction: Edge)

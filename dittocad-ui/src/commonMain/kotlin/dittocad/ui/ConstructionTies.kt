@@ -17,7 +17,7 @@ import dittocad.model.document.SnappedHandle
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.Tie
 import dittocad.model.evaluation.cornerAt
-import dittocad.model.evaluation.edgePointAt
+import dittocad.model.evaluation.edgePointOn
 import dittocad.model.evaluation.facePointAt
 import dittocad.model.evaluation.facingWay
 import dittocad.model.evaluation.levelFor
@@ -42,7 +42,7 @@ internal fun Session.pickedPlaces(): PickedPlaces {
         datums.filter { evaluation.datums[it]?.let(kind) == true }.map { Anchor.Construction(active, it) }
     val vertices = picks.flatMap { it.vertices }.map { cornerAt(active, BodyId(it.body), it.vertex.position, bodies) }
     val edges = picks.flatMap { it.edges }.filter { it.edge.curve is Line }.map {
-        edgePointAt(active, BodyId(it.body), it.edge.startVertex.position, AT_START, bodies)
+        edgePointOn(active, BodyId(it.body), it.edge, it.edge.startVertex.position, bodies)
     }
     val faces = picks.flatMap { it.faces }.filter { it.face.surface is Plane }.map {
         facePointAt(active, BodyId(it.body), it.face, (it.face.surface as Plane).frame.origin, bodies)
@@ -148,4 +148,3 @@ internal fun Document.tying(part: PartId, feature: FeatureId, place: TiedPlace):
         .let { it.copy(snapLinks = it.snapLinks.filterNot { link -> link.handle.of == HandleOwner.Feature(feature) } + place.links) }
 
 // How near a vertex picked must be to the start of the edge it names.
-private const val AT_START = 1e-6

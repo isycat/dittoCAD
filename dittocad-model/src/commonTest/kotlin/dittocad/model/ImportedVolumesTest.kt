@@ -107,13 +107,20 @@ class ImportedVolumesTest {
         assertEquals(Evaluator().evaluate(part).bodies.mapValues { it.value.bounds }, bounds)
     }
 
-    /** Opening a file parses it once: its document is looked for, its solids taken apart and each read from that one reading. */
+    /**
+     * Opening a file parses it once: its document is looked for, its solids taken apart and each read from that one
+     * reading, as it is opened, and the document is evaluated from the solids read then.
+     */
     @OptIn(ExperimentalAtomicApi::class)
     @Test
     fun aFileIsParsedOnceToOpenItAndReadItsSolids() {
         val before = StepFile.parsed.load()
-        val read = StepDocuments.read(text, "stand.step").document
-        assertEquals(2, Evaluator().also { evaluator -> read.parts.forEach { evaluator.evaluate(read, it.id) } }.filesRead)
+        val opened = StepDocuments.read(text, "stand.step")
+        val read = opened.document
+        assertEquals(2, checkNotNull(opened.solids).filesRead)
+        val evaluator = Evaluator().also { opened.solids?.lendFiles(it, read) }
+        read.parts.forEach { evaluator.evaluate(read, it.id) }
+        assertEquals(0, evaluator.filesRead, "none read again")
         assertEquals(1, StepFile.parsed.load() - before, "the whole file, once")
     }
 

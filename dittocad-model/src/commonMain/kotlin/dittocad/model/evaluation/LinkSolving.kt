@@ -432,19 +432,30 @@ internal class RunSoFar(
  * to that place writes. A link the model does not solve yet, and one whose place is not among the bodies, is left to the
  * window, which follows it once the evaluation is shown.
  */
-internal fun Feature.meeting(links: List<SnapLink>, reached: RunSoFar, writes: Notation): Met = parametersSetBy(
-    this,
-    links.sortedBy { it.solvingRank }.fold(Met(this, emptyList())) { met, link ->
-        (
-            met.feature.sizeSolved(link, reached, writes) ?: met.feature.faceMoveSolved(link, reached, writes)
-                ?: met.feature.rotationSolved(link, reached, writes)
-                ?: met.feature.locationSolved(link, reached, writes)
-                ?: met.feature.faceLocationSolved(link, reached, writes)
-            )?.let { Met(it, met.links + link) } ?: met
-    },
-    reached,
-    writes,
-)
+internal fun Feature.meeting(links: List<SnapLink>, reached: RunSoFar, writes: Notation): Met {
+    val met = links.sortedBy { it.solvingRank }.fold(Met(this, emptyList())) { met, link -> met.solving(link, reached, writes) }
+    // An aim turns it about its own Z after its location was solved, its angles written as the notation keeps them: its
+    // location is solved once more where it then stands, so solving it again finds it where it is (a plane tangent to an
+    // upright cylinder, its x along the axis, was left to the window).
+    val aimed = met.links.any { it.handle.names == listOf(HandleNames.AIMING) } && met.feature.rotation != rotation
+    val settled = if (!aimed) {
+        met
+    } else {
+        links.filter { it.holdsBeyondRotation }.fold(Met(met.feature, met.links)) { again, link ->
+            (again.feature.locationSolved(link, reached, writes) ?: again.feature.faceLocationSolved(link, reached, writes))
+                ?.let { Met(it, again.links) } ?: again
+        }
+    }
+    return parametersSetBy(this, settled, reached, writes)
+}
+
+/** This meeting with [link] solved too, where the model solves it. */
+private fun Met.solving(link: SnapLink, reached: RunSoFar, writes: Notation): Met = (
+    feature.sizeSolved(link, reached, writes) ?: feature.faceMoveSolved(link, reached, writes)
+        ?: feature.rotationSolved(link, reached, writes)
+        ?: feature.locationSolved(link, reached, writes)
+        ?: feature.faceLocationSolved(link, reached, writes)
+    )?.let { Met(it, links + link) } ?: this
 
 /**
  * This extrusion with the size [link] holds brought to the link's place, standing the link's offset off it, as long as

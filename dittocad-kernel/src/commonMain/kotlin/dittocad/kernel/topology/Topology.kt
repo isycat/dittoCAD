@@ -658,6 +658,9 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     /** The boxes holding each whole face, in a tree, to find the faces near a point or a ray without testing them all. */
     internal val faceTree: BoxTree by cached { BoxTree(faces.map { it.extent }) }
 
+    /** Whether every face is bounded, so each has a box ([faceTree]): a face nothing bounds is a fault of the kernel's own. */
+    internal val bounded: Boolean by cached { faces.none { it.loops.isEmpty() } }
+
     /** The faces that share an edge with [face], found through the edges each face lies on, gathered once for the solid. */
     fun facesBeside(face: Face): Set<Face> = face.edges.flatMapTo(HashSet()) { facesOf[it].orEmpty() }.apply { remove(face) }
 
@@ -738,6 +741,14 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
                 if (edge.endVertex !== edge.startVertex) at.getOrPut(edge.endVertex) { ArrayList() } += edge
             }
         }
+    }
+
+    /**
+     * Each vertex with the edges at it, an edge that closes on itself listed once for each of its ends, in the body's
+     * order of edges: gathered once for the solid, as each step of a drag moves a face of the same body.
+     */
+    internal val edgesAtEnds: Map<Vertex, List<Edge>> by cached {
+        edges.flatMap { edge -> listOf(edge.startVertex to edge, edge.endVertex to edge) }.groupBy({ it.first }, { it.second })
     }
 
     companion object {

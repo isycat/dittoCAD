@@ -218,6 +218,28 @@ class InterferenceTest {
     }
 
     /**
+     * A worker asking pair after pair holds the placed bodies of the pair it asks alone: held until no pair left was of
+     * them, each worker came to hold a copy of most of an assembly, as many copies as workers (the RC buggy, 2026-11-26).
+     */
+    @Test
+    fun aWorkerHoldsThePairItAsksAlone() {
+        val cube = ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")
+        val row = (2..6).fold(Document().updatingPart(p1) { it.adding("cube", cube).first }) { built, _ ->
+            built.addingPart("Cube").let { (next, id) -> next.updatingPart(id) { it.adding("cube", cube).first } }
+        }
+        val ids = row.parts.map { it.id }
+        // Each cube a little into the next, every one in two pairs or more.
+        val placements = ids.mapIndexed { index, id -> id to Transform.translation(Vec3(9.0 * index, 0.0, 0.0)) }.toMap()
+        val made = ids.associateWith { Evaluator().evaluate(row.part(it)).bodies.values.toList() }
+        val found = Interference.candidates(row, { made.getValue(it) }, placements)
+        assertTrue(found.pairs.size >= ids.size - 1, "${found.pairs}")
+        found.pairs.forEach { pair ->
+            found.asked(pair)
+            assertTrue(found.bodiesHeld <= 2, "${found.bodiesHeld} bodies held after $pair")
+        }
+    }
+
+    /**
      * An overlap shallower than the threshold is no warning but is counted: a cube 0.1 mm into another, under a 1 mm
      * threshold, is found as an overlap no thicker than the threshold, though its meshes meet by less than it.
      */

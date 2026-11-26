@@ -8,6 +8,7 @@ import dittocad.model.document.AssemblyLink
 import dittocad.model.document.Document
 import dittocad.model.document.Part
 import dittocad.model.document.PartLink
+import dittocad.model.document.placedSince
 
 /**
  * The document with a linked instance of [assembly], named [name], beside it in what holds it, everything in it standing
@@ -41,13 +42,29 @@ fun Document.followingInstances(followed: Document?): Document =
 
 /** Whether this and [other] hold the same assemblies and places, and the same parts in them, linked alike. */
 private fun Document.sameInstancing(other: Document): Boolean =
-    assemblies == other.assemblies && places == other.places && parts.size == other.parts.size &&
-        parts.indices.all { at ->
-            // Read one by one: a pair of them was made for each part.
-            val one = parts[at]
-            val two = other.parts[at]
-            one === two || (one.id == two.id && one.assembly == two.assembly && one.link == two.link && one.name == two.name)
-        }
+    assemblies == other.assemblies && instancedPlacesAsIn(other) && parts.size == other.parts.size &&
+        // The same parts, as a drag's steps leave them: none of them read again.
+        (
+            parts === other.parts || parts.indices.all { at ->
+                // Read one by one: a pair of them was made for each part.
+                val one = parts[at]
+                val two = other.parts[at]
+                one === two || (one.id == two.id && one.assembly == two.assembly && one.link == two.link && one.name == two.name)
+            }
+            )
+
+/**
+ * Whether the places an instance follows are as in [other]: where only some parts were placed elsewhere since, as at a
+ * drag's step, those alone are looked at, and none of them stands in an instance or its source; the rest compared.
+ */
+private fun Document.instancedPlacesAsIn(other: Document): Boolean {
+    val moved = placedSince(other) ?: return places == other.places
+    // Each moved part's assemblies, out from the one it is in: the instances and sources found only where it is in one.
+    val instancing by lazy { assemblies.mapNotNull { it.link?.source }.toSet() }
+    return moved.none { part ->
+        part in partsById && assembliesHolding(part).any { at -> assembliesById[at]?.link != null || at in instancing }
+    }
+}
 
 /** One pass of [followingInstances]: each linked assembly's own level made to match its source's; itself where all do. */
 internal fun Document.followedOnce(): Document = assemblies.filter { it.link != null }.also { InstancesFollowed.count() }

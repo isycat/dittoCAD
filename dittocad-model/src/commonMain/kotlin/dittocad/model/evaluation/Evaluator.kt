@@ -230,6 +230,17 @@ class Evaluator(
 
     private fun evaluatorOf(part: PartId): PartEvaluator = parts.getOrPut(part) { PartEvaluator(tolerance, scripts, tasks) }
 
+    /** The solids of the STEP file [step] that [part] holds, where they are read already ([readAhead]); null where not. Reads nothing. */
+    internal fun keptSolidsOf(part: Part, step: String): List<ImportedSolid>? = parts[part.id]?.stepFiles?.kept?.get(step)
+
+    /**
+     * Gives [to] the solids of every file [document]'s parts hold that this has read and [to] has not: a document read
+     * from a file, its solids read once as it was read, is evaluated by [to] with none of them read again.
+     */
+    fun lendFiles(to: Evaluator, document: Document) = document.parts.forEach { part ->
+        parts[part.id]?.stepFiles?.lend(to.evaluatorOf(part.id).stepFiles, part)
+    }
+
     /**
      * Reads every STEP file [document]'s parts import that their caches do not hold yet, all side by side through
      * [tasks], each file once however many parts hold it: one file's solids share nothing with another's. A document of
@@ -1615,7 +1626,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             }
             // A blend of a file's solid it holds is the file's own at the file's size; at another it is taken off and made anew.
             // Only the volumes it names an edge of, or holds a blend of, are read: an edit of any other leaves it as it was.
-            val heldIn = HeldBlends(definition, tolerance)
+            val heldIn = HeldBlends(definition, tolerance, run.part.blendRows { length(it, word) })
             val touched = bodies.having("edges or held blends of $definition") { id, body ->
                 blendedEdges(definition, id, body).isNotEmpty() || heldIn.of(body).isNotEmpty()
             }

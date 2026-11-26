@@ -6,6 +6,7 @@ import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.Anchor
 import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
@@ -16,7 +17,10 @@ import dittocad.model.document.HandleNames
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.Tie
 import dittocad.model.evaluation.edgePointAt
+import dittocad.model.evaluation.facePointAt
 import dittocad.model.evaluation.linkTo
+import dittocad.viewport.FaceKey
+import kotlin.math.PI
 
 /**
  * The construction ways that take a face or an edge for what it is beyond a plane or a line (report 615): a plane on a
@@ -54,16 +58,44 @@ internal object SurfaceWays {
     }
 
     /** The plane touching the one cylinder picked along the line of it nearest the one point picked with it. */
-    fun planeTangent(session: Session): Datum? {
-        val faces = session.view.selection.rows.flatMap { it.picks.faces }
-        val cylinder = faces.singleOrNull()?.face?.surface as? Cylinder
+    fun planeTangent(session: Session): Datum? = session.touching()?.let { (key, touches, out) ->
+        val axis = (key.face.surface as Cylinder).frame.z.normalized()
+        Datum.Fixed(FixedPlane(numbers(touches), numbers(axis), numbers(out)))
+    }
+
+    /**
+     * Its link parts: located where it touches the cylinder, a place on the round face that moves and turns with it,
+     * facing out from the cylinder's axis through that place, and its x aimed along the axis.
+     */
+    fun planeTangentTies(session: Session): List<Tie>? {
+        val (key, touches) = session.touching() ?: return null
+        val at = facePointAt(session.active, BodyId(key.body), key.face, touches, session.evaluation.bodies) ?: return null
+        val part = session.active
+        // Its x along the axis, as it was made: aimed at the place on the face a step along the axis from where it touches.
+        val way = (key.face.surface as Cylinder).frame.z.normalized()
+        val aim = facePointAt(session.active, BodyId(key.body), key.face, touches + way, session.evaluation.bodies) ?: return null
+        return listOf(
+            // Out from the axis: the way across the cylinder from the place opposite to where it touches.
+            Tie(listOf(HandleNames.FACING), Anchor.Between(part, listOf(at.copy(at = listOf(at.at[0] + PI, at.at[1])), at))),
+            Tie(listOf(HandleNames.AIMING), aim),
+            Tie(HandleNames.LOCATION, at),
+        )
+    }
+
+    /**
+     * The one cylinder picked, where it touches the plane tangent to it nearest the one point picked with it, and the
+     * way out from its axis there; null where anything else is picked, or the point is on the axis.
+     */
+    private fun Session.touching(): Triple<FaceKey, Vec3, Vec3>? {
+        val key = view.selection.rows.flatMap { it.picks.faces }.singleOrNull() ?: return null
+        val cylinder = key.face.surface as? Cylinder ?: return null
         // The cylinder is the one pick construction takes for no plane, line or point.
-        val point = session.constructionInputs().takeIf { it.others == 1 && it.lines.isEmpty() && it.planes.isEmpty() }
-            ?.points?.singleOrNull()?.takeIf { cylinder != null } ?: return null
-        val axis = checkNotNull(cylinder).frame.z.normalized()
+        val point = constructionInputs().takeIf { it.others == 1 && it.lines.isEmpty() && it.planes.isEmpty() }
+            ?.points?.singleOrNull() ?: return null
+        val axis = cylinder.frame.z.normalized()
         val foot = cylinder.frame.origin + axis * ((point - cylinder.frame.origin) dot axis)
         val out = (point - foot).takeIf { it.length > NEAR }?.normalized() ?: return null
-        return Datum.Fixed(FixedPlane(numbers(foot + out * cylinder.radius), numbers(axis), numbers(out)))
+        return Triple(key, foot + out * cylinder.radius, out)
     }
 
     /** The line through the one point picked, square to the one plane or flat face picked with it. */

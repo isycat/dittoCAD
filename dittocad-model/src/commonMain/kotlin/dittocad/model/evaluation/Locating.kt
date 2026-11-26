@@ -12,9 +12,9 @@ import dittocad.model.document.Part
 import kotlin.concurrent.Volatile
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.round
+import kotlin.math.sqrt
 
 /**
  * Where a [Located] thing stands, as a move: its own origin taken to its location, turned by its rotation, A about X,
@@ -66,7 +66,9 @@ object Locating {
     /** The rotation, in radians, A, B and C, that turns as [turn] does, its carry left out; each within half a turn either way. */
     fun rotationOf(turn: Transform): Vec3 {
         val (r0, r1, r2) = Triple(turn.row0, turn.row1, turn.row2)
-        val b = asin((-r2.x).coerceIn(-1.0, 1.0))
+        // From both of what is left of the row, not the arcsine of one: near a quarter turn about Y the arcsine loses half
+        // the digits, so an angle written and read back came out another each time it was solved.
+        val b = atan2(-r2.x, sqrt(r2.y * r2.y + r2.z * r2.z))
         // Turned a quarter about Y, A and C turn about the same line: all of it is put in A.
         return if (abs(abs(r2.x) - 1.0) < GIMBAL) {
             Vec3(atan2(-r1.z, r1.y), b, 0.0)
@@ -74,6 +76,33 @@ object Locating {
             Vec3(atan2(r2.y, r2.z), b, atan2(r1.x, r0.x))
         }
     }
+
+    /**
+     * The rotation that turns as [turn] does nearest [near], each angle a whole turn or none from it: of the two ways to
+     * write every turn, B on either side of a quarter turn about Y, the one nearer; and turned a quarter about Y, where A
+     * and C turn about one line, C kept as [near] has it and the rest put in A. Solved again where it already stands, a
+     * rotation so comes out as written, never as the other way to write it.
+     */
+    fun rotationNear(turn: Transform, near: Vec3): Vec3 {
+        val (r0, r1, r2) = Triple(turn.row0, turn.row1, turn.row2)
+        if (abs(abs(r2.x) - 1.0) < GIMBAL) {
+            // A quarter turn about Y: the turn about Z by C less, A about X is the rest.
+            val c = near.z
+            val unturned = Transform.rotation(Vec3.Z, -c) after Transform(r0, r1, r2, Vec3.ZERO)
+            return closeTo(Vec3(atan2(-unturned.row1.z, unturned.row1.y), atan2(-r2.x, sqrt(r2.y * r2.y + r2.z * r2.z)), c), near)
+        }
+        val one = rotationOf(turn)
+        val other = Vec3(one.x + PI, PI - one.y, one.z + PI)
+        return listOf(closeTo(one, near), closeTo(other, near)).minBy { apart(it, near) }
+    }
+
+    /** [angles], each a whole turn or none from where it is, nearest [near]'s. */
+    private fun closeTo(angles: Vec3, near: Vec3): Vec3 =
+        Vec3(closeTo(angles.x, near.x), closeTo(angles.y, near.y), closeTo(angles.z, near.z))
+
+    private fun closeTo(angle: Double, near: Double): Double = angle - TURN * round((angle - near) / TURN)
+
+    private fun apart(one: Vec3, other: Vec3): Double = abs(one.x - other.x) + abs(one.y - other.y) + abs(one.z - other.z)
 
     /** Three lengths in millimetres, written as a location is. */
     fun lengthsWritten(at: Vec3): List<String> = listOf(at.x, at.y, at.z).map { "${plainNumber(it)} mm" }
@@ -110,7 +139,11 @@ fun plainNumber(value: Double): String {
 
 private val AXIS_LETTERS = listOf("x", "y", "z")
 private const val DEGREES = 180.0
-private const val GIMBAL = 1e-12
+
+// How near one the cosine between two ways is for them to be one: a quarter turn about Y, a way along an axis.
+internal const val GIMBAL = 1e-12
+
+private const val TURN = 2 * PI
 private const val PLACES = 1_000_000_000L
 private const val NINE = 9
 

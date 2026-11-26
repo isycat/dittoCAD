@@ -23,23 +23,28 @@ import kotlin.random.Random
  * keeps its index and is marked gone, so an index names one triangle for good.
  */
 internal class Triangulation(initial: List<Vec2>) {
-    val points = ArrayList<Vec2>()
+    // Room from the start for the points given and for the triangles they make, fewer than twice as many as the points
+    // (Euler), with room grown by doubling for those gone in between: grown from nothing, every face's arrays
+    // were copied over and over as its points went in.
+    private val slots = maxOf(INITIAL_SLOTS, (initial.size + SUPER_POINTS) * 2 * VERTICES)
+    private val pointSlots = maxOf(INITIAL_SLOTS, (initial.size + SUPER_POINTS) * 2)
+    val points = ArrayList<Vec2>(initial.size + SUPER_POINTS)
     private val indexOf = HashMap<Vec2, Int>()
-    private var corners = IntArray(INITIAL_SLOTS)
-    private var beyond = IntArray(INITIAL_SLOTS)
-    private var held = BooleanArray(INITIAL_SLOTS)
+    private var corners = IntArray(slots)
+    private var beyond = IntArray(slots)
+    private var held = BooleanArray(slots)
     private var count = 0
 
     /** A live triangle at each point, while the triangulation covers the whole super-triangle. */
-    private var at = IntArray(INITIAL_SLOTS)
+    private var at = IntArray(pointSlots)
 
     /** The round a triangle was last put in a cavity in, so a cavity is told apart without a set. */
-    private var marked = IntArray(INITIAL_SLOTS)
+    private var marked = IntArray(slots)
     private var round = 0
 
     /** For each point on a cavity's rim, the new triangle whose rim edge starts there, and the one whose rim edge ends there. */
-    private var starting = IntArray(INITIAL_SLOTS)
-    private var ending = IntArray(INITIAL_SLOTS)
+    private var starting = IntArray(pointSlots)
+    private var ending = IntArray(pointSlots)
 
     /** The triangles of the cavity being filled and the fields of its rim's edges, kept from one insertion to the next. */
     private var cavity = IntArray(INITIAL_SLOTS)

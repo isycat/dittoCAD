@@ -13,11 +13,16 @@ private const val WARM_HEIGHT = 900
 private const val FRAMES_EACH = 4
 private const val FRAME_NANOS = 16_000_000L
 
+/** How many times the warm-up shows another tab. */
+private const val TAB_TURNS = 12
+
 /**
  * Composes the window's content for the sample model, never shown, with a face of each of its features picked in turn,
  * the feature that made the first, and nothing: the first face a user clicks then builds no inspector, sizes or action bar cold. The stall watch on the
  * owner's PC found a first click spending 204 ms on the window's thread, a third of it loading the inspector's classes
- * and the rest composing and laying out its text for the first time (2026-11-18).
+ * and the rest composing and laying out its text for the first time (2026-11-18). Then it shows a second tab of the
+ * model and the first in turn, [TAB_TURNS] times, each composing the whole part screen as a tab first shown does: a
+ * second file's tab first shown held the window's thread 402 to 605 ms on the local machine running that code cold (2026-11-26).
  *
  * It runs on the window's thread, a frame of it at a time with [between] waiting between them, so the window's own
  * frames go on: Compose hands a scene's layout callbacks to the window's thread whatever thread draws the scene, and a
@@ -31,12 +36,15 @@ class InterfaceWarmUp(evaluations: Evaluations = EvaluateNow) {
     /** The sample model, being evaluated by the warm-up's evaluations from the moment the warm-up is made. */
     internal val session = Session(SampleModel.document(), SampleModel.TITLE, evaluations = evaluations)
 
+    /** A second tab of it, which the warm-up opens and leaves in turn, as a user opening another file does. */
+    internal val other = Session(SampleModel.document(), SampleModel.TITLE, evaluations = evaluations)
+
     /** Waits for the model a frame at a time, then composes the warm-up's frames, [between] between each two. */
     suspend fun run(stop: () -> Boolean = { false }, between: suspend () -> Unit) {
         runCatching {
-            while (session.evaluating && !stop()) between()
+            while ((session.evaluating || other.evaluating) && !stop()) between()
             if (stop()) return@runCatching
-            WarmUp(session).use { warm ->
+            WarmUp(session, other).use { warm ->
                 while (!stop() && warm.next()) between()
             }
         }.onFailure { failed ->
@@ -60,9 +68,10 @@ internal fun warmInterfaceNow() {
 }
 
 /** The warm-up's scene and the picks it frames in turn, a frame each [next]. */
-private class WarmUp(private val session: Session) : AutoCloseable {
+private class WarmUp(private val session: Session, private val other: Session) : AutoCloseable {
+    private val workspace = Workspace(session)
     private val scene = ImageComposeScene(WARM_WIDTH, WARM_HEIGHT, Density(1f), coroutineContext = Dispatchers.Unconfined) {
-        App(Workspace(session))
+        App(workspace)
     }
 
     // A face of each feature: a face its maker sizes, and one no size of its maker moves, which a pick shows the handle
@@ -75,8 +84,13 @@ private class WarmUp(private val session: Session) : AutoCloseable {
 
     /** Draws the next frame, picking the next pick at the first of its frames; false once all are drawn. */
     fun next(): Boolean {
-        val pick = picks.getOrNull(frame / FRAMES_EACH) ?: return false
-        if (frame % FRAMES_EACH == 0) session.view.select(pick)
+        val step = frame / FRAMES_EACH
+        if (step >= picks.size + TAB_TURNS) return false
+        if (frame % FRAMES_EACH == 0) {
+            val pick = picks.getOrNull(step)
+            // Then each tab in turn, whose whole part screen a tab first shown composes.
+            if (pick != null) session.view.select(pick) else workspace.open(Tab.Part(if (step % 2 == 0) session else other))
+        }
         time += FRAME_NANOS
         scene.render(time)
         frame++

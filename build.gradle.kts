@@ -137,18 +137,32 @@ val detektSources = listOf("commonMain", "commonTest", "jvmMain", "jvmTest", "wa
 // loading. It is put once in build/native/wgpu, under the name wgpu4k looks for, and the test JVMs and the exe's runtime
 // find it there. It is built from wgpu-native's source at the release wgpu4k's bindings were made for, with
 // tools/wgpu-native's patches: wgpu-native's C API before v29 cannot ask wgpu for small GPU memory blocks, and its
-// default blocks of 128 to 512 MB each held most of a small model's memory. Cargo (Rust) builds it once per machine.
+// default blocks of 128 to 512 MB each held most of a small model's memory. Cargo (Rust) builds it once per machine,
+// with the bindings to wgpu.h made ahead (tools/wgpu-native/README.md), so no machine needs libclang.
 val wgpuNativeRelease = libs.versions.wgpu.native.get()
 val wgpuNativeDir = layout.buildDirectory.dir("wgpu-native")
 val wgpuNativePatches = fileTree("tools/wgpu-native") { include("*.patch") }
+// Cargo where rustup puts it, so no build depends on the PATH it was started with: -Pcargo, CARGO_HOME's bin, then
+// ~/.cargo/bin; else the PATH's.
+val cargoFound: String = run {
+    val exe = if ("windows" in System.getProperty("os.name").lowercase()) "cargo.exe" else "cargo"
+    val home = providers.environmentVariable("CARGO_HOME").orNull?.let(::File)
+    listOfNotNull(providers.gradleProperty("cargo").orNull?.let(::File), home?.resolve("bin/$exe"))
+        .plus(File(System.getProperty("user.home"), ".cargo/bin/$exe"))
+        .firstOrNull(File::isFile)?.path ?: "cargo"
+}
+val cargoMissing: Boolean = cargoFound == "cargo" && providers.environmentVariable("PATH").orElse("").get()
+    .split(File.pathSeparator).none { File(it, "cargo").isFile || File(it, "cargo.exe").isFile }
 val wgpuNativeSource by tasks.registering {
     description = "Fetches wgpu-native's source at the pinned release and applies tools/wgpu-native's patches"
     val release = wgpuNativeRelease
     val patches = wgpuNativePatches
+    val bindings = layout.projectDirectory.dir("tools/wgpu-native/bindings")
     val source = wgpuNativeDir.map { it.dir("source") }
     val run = objects.newInstance<Runs>().exec
     inputs.property("release", release)
     inputs.files(patches)
+    inputs.dir(bindings)
     outputs.dir(source)
     doLast {
         val dir = source.get().asFile
@@ -160,6 +174,7 @@ val wgpuNativeSource by tasks.registering {
             )
         }
         patches.files.sorted().forEach { patch -> run.exec { workingDir(dir); commandLine("git", "apply", patch.path) } }
+        bindings.asFile.copyRecursively(dir.resolve("ffi/bindings"))
     }
 }
 val wgpuNativeBuild by tasks.registering(Exec::class) {
@@ -170,7 +185,16 @@ val wgpuNativeBuild by tasks.registering(Exec::class) {
     dependsOn(wgpuNativeSource)
     workingDir(source)
     environment("CARGO_TARGET_DIR", wgpuNativeDir.get().dir("target").asFile.path)
-    commandLine("cargo", "build", "--release", "--quiet", "--lib")
+    executable = cargoFound
+    args("build", "--release", "--quiet", "--lib")
+    val missing = cargoMissing
+    doFirst {
+        if (!missing) return@doFirst
+        throw GradleException(
+            "No cargo found to build wgpu's native library: install Rust (https://rustup.rs), or name cargo with " +
+                "-Pcargo=<path> or CARGO_HOME",
+        )
+    }
 }
 // This machine's library as cargo names it, and as wgpu4k looks for it: in its own jar's folder for the platform (where
 // it extracts it from on Linux, every start) and on java.library.path (where it loads it from on Windows and macOS).

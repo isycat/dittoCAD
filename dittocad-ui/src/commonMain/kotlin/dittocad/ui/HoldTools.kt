@@ -181,6 +181,7 @@ object HoldTools {
                 }
                 .taking(Takes(planes = 1)),
             Way(PLANE_TANGENT, "Plane &tangent to cylinder at point", PLANE_BASE, "Pick a cylinder and a point", SurfaceWays::planeTangent)
+                .also { it.ties = SurfaceWays::planeTangentTies }
                 .taking(Takes(round = 1, points = 1)),
             Way(
                 PLANE_SQUARE_TO_CURVE,

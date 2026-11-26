@@ -197,8 +197,20 @@ object ChamferMoves {
         if (picked.surface !is Plane && picked.surface !is Cone) return null
         val fine = tolerance.over(body)
         val neighbours = facesOfEdges(body)
-        val pieces = body.faces.filter { it === picked || sameSurface(picked, it, fine) }
-        work?.let { it.faces += body.faces.size }
+        // Only the faces the picked one's plane passes through may lie on it: they are found by their boxes, not each read.
+        val candidates = (picked.surface as? Plane)?.frame?.takeIf { body.bounded }?.let { frame ->
+            val normal = frame.z.normalized()
+            val offset = normal dot frame.origin
+            body.faceTree.where { box ->
+                val span = box.max - box.min
+                val reach = (abs(normal.x) * span.x + abs(normal.y) * span.y + abs(normal.z) * span.z) / 2.0
+                abs((box.center dot normal) - offset) <= reach + fine.linear
+            }.map { body.faces[it] }
+        } ?: body.faces
+        val pieces = candidates.filter { it === picked || sameSurface(picked, it, fine) }.let { found ->
+            if (picked in found) found else listOf(picked) + found
+        }
+        work?.let { it.faces += candidates.size }
         val around = pieces.flatMap { piece ->
             acrossOf(piece, neighbours).filter { it.second !in pieces }.map { (coedge, other) -> Beside(piece, coedge, other) }
         }

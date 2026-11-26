@@ -46,6 +46,7 @@ import dittocad.kernel.geometry.closings
 import dittocad.kernel.geometry.contactLength
 import dittocad.kernel.geometry.curvatureBound
 import dittocad.kernel.geometry.ends
+import dittocad.kernel.geometry.isFlat
 import dittocad.kernel.geometry.isSearched
 import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.geometry.wrapped
@@ -234,13 +235,13 @@ class Tessellator(
      * The face meshes of [previous] by surface, each kept for a face of the same surface and edge points; where the mesh
      * asked for is [passing], a face that differs from one of them in a few loops takes that one's, patched.
      */
-    private inner class Kept(previous: BodyMesh, private val passing: Boolean) {
+    private inner class Kept(private val previous: BodyMesh, private val passing: Boolean) {
         private val points = previous.edges.associate { it.edge to it.points }
         private val bySurface = previous.faces.filter { passing || !it.passing }.groupBy { it.face.surface }
 
         /** [face]'s mesh as [previous] had it, or that patched, or null where no face there was the same or near it. */
         fun of(face: Face, rims: Rims): FaceMesh? {
-            val alike = bySurface[face.surface]?.filter { it.face.forward == face.forward } ?: return null
+            val alike = bySurface[face.surface]?.filter { it.face.forward == face.forward } ?: return carried(face, rims)
             // The very face, its edges divided as they were, is its mesh before: its points need no comparing.
             alike.firstOrNull { old -> old.face === face && face.edges.all { points[it] === rims.points(it) } }?.let { return it }
             sameEdges(face, rims, alike)?.let { return it.keptFor(face) }
@@ -268,6 +269,19 @@ class Tessellator(
             val was = old.edges
             val now = face.edges
             return was.size == now.size && now.indices.all { was[it] === now[it] && points[now[it]] === rims.points(now[it]) }
+        }
+
+        // The meshes before by their faces' names, where a face moved along one way finds its mesh to carry ([carried]).
+        private val byName by lazy { previous.faces.groupBy { it.face.name } }
+
+        /** Where the mesh asked for is [passing], [face]'s as the mesh before of a face of its name, moved as it moved. */
+        private fun carried(face: Face, rims: Rims): FaceMesh? {
+            // A flat face is meshed with no refining, its mesh from nothing as cheap to make as one carried, and made exactly.
+            if (!passing || bounded) return null
+            if (face.tiled || face.surface.isFlat(Tolerance.DEFAULT)) return null
+            val olds = byName[face.name] ?: return null
+            val loops = loopPoints(face, rims::points)
+            return olds.firstNotNullOfOrNull { old -> carried(old, loopPoints(old.face, points::getValue), face, loops) }
         }
 
         private fun patched(face: Face, loops: List<List<Vec3>>, alike: List<FaceMesh>): FaceMesh? =

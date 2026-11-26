@@ -189,7 +189,8 @@ internal class Resurfacing(
         if (turns.isEmpty()) given else { face, edge -> if (face in turns) null else given(face, edge) }
     }
 
-    private val body: Body = Collapse(whole, shut, railsOf).result()
+    // Where no face closes there is nothing to collapse: the body is the one given, its edges never gathered again.
+    private val body: Body = if (shut.isEmpty()) whole else Collapse(whole, shut, railsOf).result()
 
     /**
      * The edges the faces closed up leave between the faces round them, and the corners at their ends: met anew where
@@ -236,9 +237,7 @@ internal class Resurfacing(
     private val facesOf: Map<Edge, List<Face>> = facesOfEdges(body).also { MoveWork.begun += 1 }
 
     /** The edges that end at each corner. */
-    private val edgesAt: Map<Vertex, List<Edge>> by lazy {
-        body.edges.flatMap { edge -> listOf(edge.startVertex to edge, edge.endVertex to edge) }.groupBy({ it.first }, { it.second })
-    }
+    private val edgesAt: Map<Vertex, List<Edge>> get() = body.edgesAtEnds
 
     private val pieces by lazy { Pieces(surfaces, tolerance, facesAt, edgesAt) }
 
@@ -523,10 +522,11 @@ internal class Resurfacing(
         MoveWork.built += 1
         val laid = Body(
             body.faces.map { face ->
-                val named = rename(face.name) to face.origins.map(rename).toSet()
-                if (stays(face) && face.edges.all { edges.getValue(it) === it } && named == face.name to face.origins) {
+                // A face that stays as it was, its names too, is kept: its names are looked at, never made anew.
+                if (stays(face) && face.edges.all { edges.getValue(it) === it } && keepsNames(face)) {
                     face
                 } else {
+                    val named = rename(face.name) to face.origins.map(rename).toSet()
                     val loops = face.loops.map { loop ->
                         Loop(loop.coedges.map { Coedge(edges.getValue(it.edge), it.forward != (it.edge in backwards)) })
                     }
@@ -576,6 +576,10 @@ internal class Resurfacing(
         val gone = body.faces.map { face -> abs(move.distanceOf(face)).takeUnless { stays(face) } }
         return if (move.onItsWay) moved else notPassedThrough(moved, gone, tolerance, CLOSES)
     }
+
+    /** Whether [rename] leaves [face]'s name and the names it answers to as they are. */
+    private fun keepsNames(face: Face): Boolean =
+        rename(face.name) == face.name && (face.origins.all { rename(it) == it } || face.origins.map(rename).toSet() == face.origins)
 
     /** The refusal of a move that has carried an edge across another ([met]): which would cross which, and the three faces to show. */
     private fun refuseCrossed(met: Crossed): Nothing {

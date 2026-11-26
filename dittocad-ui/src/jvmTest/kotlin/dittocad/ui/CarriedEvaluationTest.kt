@@ -56,7 +56,7 @@ class CarriedEvaluationTest {
         evaluated.parts.mapValues { (_, result) -> result.evaluation.bodies.values.map { it.bounds.toString() } },
         evaluated.placedAhead.mapValues { (_, placed) -> placed.at to placed.bodies.map { it.body.bounds.toString() } },
         clashes().map { Triple(it.a, it.b, it.volume.rounded()) },
-        evaluated.framing?.second.toString(),
+        evaluated.framing?.second?.value.toString(),
         evaluated.parts.mapValues { (_, result) -> result.evaluation.datums.toString() },
     )
 

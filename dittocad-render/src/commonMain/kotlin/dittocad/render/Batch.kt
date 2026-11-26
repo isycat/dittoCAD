@@ -144,7 +144,9 @@ internal class Batch(run: BatchRun, val base: Int, culling: LineCulling?) : Node
 
     private val first = MeshInstanceList(BatchInstance, 1).apply { addInstance { set(BatchInstance.base, base.toFloat()) } }
 
-    val faces = Mesh(run.faces, first, name = "batch faces").also { mesh ->
+    // The run is the batch's own, joined for it and never changed after: once the GPU holds it, nothing reads it again
+    // (a batch made again is joined anew from the packs), so it is let go rather than held twice.
+    val faces = Mesh(run.faces.apply { letsGoOnUpload = true }, first, name = "batch faces").also { mesh ->
         mesh.isFrustumChecked = false
         addNode(mesh)
     }
@@ -223,6 +225,12 @@ internal class Batch(run: BatchRun, val base: Int, culling: LineCulling?) : Node
  */
 private class LinePart(lines: MeshInstanceList<LineCorner>, val culler: LineCuller?, base: Int) {
     val count = lines.numInstances
+
+    init {
+        // Drawn as instances, the lines are let go once the GPU holds them, as the batch's faces are; culled, they are
+        // given to the GPU as the culler's storage and not held here at all.
+        lines.letsGoOnUpload = true
+    }
 
     val edges = draw(lines, base)
 

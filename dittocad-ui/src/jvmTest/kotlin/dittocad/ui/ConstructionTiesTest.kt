@@ -1,9 +1,11 @@
 package dittocad.ui
 
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Axis
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.HandleOwner
 import dittocad.model.document.SketchPlane
@@ -156,6 +158,30 @@ class ConstructionTiesTest {
         // A solved location is written as a typed length is, to a tenth of a micrometre.
         val third = (geometry(centroid) as DatumGeometry.Point).at
         assertTrue((Vec3(80.0 / 3, 80.0 / 3, 40.0) - third).length <= WRITTEN, "the centroid: $third")
+    }
+
+    /** The plane tangent to the through hole's cylinder at the point picked follows the hole as it moves. */
+    @Test
+    fun aPlaneTangentToACylinderFollowsTheCylinder() {
+        val side = session.scene.faces.first { it.face.surface is Cylinder }
+        session.view.select(picked(faces = listOf(side), datums = listOf(pointA)))
+        workspace.runCommand(HoldTools.PLANE_TANGENT)
+        val plane = session.part.features.last().id
+        assertTrue((session.part.feature(plane).definition as ConstructionFeature).datum is Datum.Plane, "a plain plane")
+        assertEquals(3, tiedTo(plane).size, "tied at its place on the cylinder, facing out from its axis, aimed along it")
+        val before = (geometry(plane) as DatumGeometry.Plane).frame
+        val hole = session.part.features.first { it.name == "through hole" }.id
+        session.change(
+            session.part.updating(hole) {
+                it.copy(definition = (it.definition as ExtrudeFeature).copy(origin = listOf("70 mm", "25 mm", "30 mm")))
+            },
+        )
+        assertEquals(emptyList(), session.evaluation.problems)
+        val frame = (geometry(plane) as DatumGeometry.Plane).frame
+        // A solved location is written as a typed length is, to a tenth of a micrometre.
+        val moved = before.origin + Vec3(0.0, 5.0, 0.0)
+        assertTrue((moved - frame.origin).length <= WRITTEN, "moved with the hole: expected $moved, got ${frame.origin}")
+        assertNear(before.z.normalized(), frame.z.normalized(), "facing as it did")
     }
 
     private companion object {

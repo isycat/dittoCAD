@@ -177,7 +177,7 @@ internal fun bugReport(
     // as F12 takes it and once Escape has closed the dialog as before.
     val window = SwingUtilities.getWindowAncestor(target)
     Thread.sleep(SETTLE_MILLIS)
-    val before = pictureOf(window).getOrNull()?.let(::middleLight)
+    val before = steadyLight(window)
     press(target, onWindow, KeyEvent.VK_F12, KeyEvent.CHAR_UNDEFINED)
     waitUntil("the bug report's dialog open") { reporting.draft != null }
     val taken = reporting.draft?.screenshot?.let(::middleLight)
@@ -197,6 +197,23 @@ internal fun bugReport(
     println("Window check: $BUG_REPORT: Escape closed it; the window's middle as light before, as taken and after: $before, $taken, $after")
 }
 
+/**
+ * How light [window]'s middle is once two pictures of it a moment apart agree: the new document's box drawn as it stays.
+ * One picture half a second after the box was made was at times of the window still lighter (236 or 39, where it stays
+ * at 22), and the box drawn as it stays then read as the window darkened (on the PC, 2 of 5 runs, before and after
+ * either thread's changes, 2026-11-26). Null where the window gives no picture.
+ */
+private fun steadyLight(window: java.awt.Window?): Double? {
+    var last = pictureOf(window).getOrNull()?.let(::middleLight) ?: return null
+    repeat(STEADY_TRIES) {
+        Thread.sleep(STEADY_MILLIS)
+        val now = pictureOf(window).getOrNull()?.let(::middleLight) ?: return last
+        if (kotlin.math.abs(now - last) <= STEADY_LIGHT) return now
+        last = now
+    }
+    return last
+}
+
 /** How light the middle half of [image] is, on average, from 0 (black) to 255 (white). */
 private fun middleLight(image: ImageBitmap): Double {
     val (width, height) = image.width / MIDDLE_HALF to image.height / MIDDLE_HALF
@@ -209,6 +226,9 @@ private fun middleLight(image: ImageBitmap): Double {
 }
 
 private const val SETTLE_MILLIS = 500L
+private const val STEADY_TRIES = 20
+private const val STEADY_MILLIS = 150L
+private const val STEADY_LIGHT = 1.0
 private const val CHANNEL = 0xff
 private const val RED_SHIFT = 16
 private const val GREEN_SHIFT = 8

@@ -86,6 +86,8 @@ class Session(
     place: String? = null,
     internal val evaluations: Evaluations = EvaluateNow,
     opening: OpenStart? = null,
+    /** An evaluator that read the document's files as the document was read: their solids are this one's, none read again. */
+    read: Evaluator? = null,
 ) {
     /** A document of [part] alone. */
     constructor(part: Part, title: String, place: String? = null, evaluations: Evaluations = EvaluateNow) :
@@ -106,7 +108,9 @@ class Session(
 
     /** Whether the selected feature converts, last asked: kept while what it reads stands. */
     internal val conversions = ConversionAnswers()
-    internal val evaluator = Evaluator(scripts = engineScripts, tasks = SideBySide, traces = featureTraces)
+    internal val evaluator = Evaluator(scripts = engineScripts, tasks = SideBySide, traces = featureTraces).also { made ->
+        read?.lendFiles(made, document)
+    }
 
     // What makes each part's result, its volumes meshed, and the drawings, for an evaluation.
     private val engine = PartsMaking(this)

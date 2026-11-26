@@ -145,6 +145,16 @@ object Interference {
                     body to if (at == Transform.IDENTITY && !copies) body else body.transformedAlike(at, shape.get())
                 }.also { placedSoFar.addAndFetch(it.size) }
             }
+
+            /**
+             * Lets go of every part's bodies but [pair]'s, before the pair is asked: a worker holds two parts' at most,
+             * however many it has asked. Held until no pair left was of them, each worker came to hold a copy of most of
+             * the assembly, as many copies as workers: on the RC buggy, 2.0 GB live at four workers, 1.5 GB so (2026-11-26),
+             * the search no slower, for what a copy finds on its surfaces is little used again by the next pair.
+             */
+            fun holdingOnly(pair: Pair<PartId, PartId>) {
+                placed.keys.retainAll(setOf(pair.first, pair.second))
+            }
         }
 
         /**
@@ -233,6 +243,9 @@ object Interference {
         @OptIn(ExperimentalAtomicApi::class)
         private val placedSoFar = AtomicInt(0)
 
+        /** How many bodies the workers hold placed, each its own copies: those of the pair each asked last, at most. */
+        val bodiesHeld: Int get() = workers.sumOf { worker -> worker.placed.values.sumOf { it.size } }
+
         /** How many bodies were moved to where their parts stand so far: none until a pair is asked (work counted). */
         @OptIn(ExperimentalAtomicApi::class)
         val bodiesPlaced: Int get() = placedSoFar.load()
@@ -304,6 +317,7 @@ object Interference {
             settling: Boolean = false,
             going: () -> Boolean = { true },
         ): ClashAnswer = workers[worker].let { by ->
+            by.holdingOnly(pair)
             if (settling && surelyOverlapping(pair, by)) ClashAnswer.Overlapping else compared(pair, by, split, going)
         }
 

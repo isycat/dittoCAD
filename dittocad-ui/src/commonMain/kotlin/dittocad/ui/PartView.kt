@@ -324,10 +324,8 @@ class PartView(internal val session: Session) {
         // Listed straight into lists of their size: a list of every part made on the way to each was made again.
         val seenAs = session.seenAs
         val parts = session.document.parts
-        val theirs = theirsNow(parts.size) { into ->
-            parts.forEach { if (it.id != seenAs) into(theirBodiesOf(it.id, fromView, placements)) }
-        }
-        val after = othersDrawnOf(theirs)
+        val others = othersNow(OthersKept.Source(parts, seenAs, fromView, session.evaluated, placements))
+        val after = others.bodies
         // With the document looked at whole, a tool stands where its part does, and where parts clash is drawn see-through
         // in red over them.
         val shownTools = if (inPart) {
@@ -343,8 +341,32 @@ class PartView(internal val session: Session) {
         } else {
             Scene(joined.bodies.filter { BodyId(it.id) !in hidden } + shownTools)
         }
-        return Drawing(scene, joined.bodies, othersOf(theirs), own, session.seenAs, shownTools)
+        return Drawing(scene, joined.bodies, others.sorted, own, session.seenAs, shownTools)
     }
+
+    // The other parts as last drawn, carried on to a drawing where only some changed since.
+    private var othersKept: OthersKept? = null
+
+    /**
+     * The other parts drawn from [source]: where only some were made anew or placed elsewhere since the last drawing,
+     * those alone drawn again ([OthersKept.again]); else each looked at.
+     */
+    private fun othersNow(source: OthersKept.Source): OthersKept {
+        val others = othersKept?.again(source) { theirBodiesOf(it, source.from, source.placements) }?.also { othersCarried++ } ?: run {
+            val theirs = theirsNow(source.parts.size) { into ->
+                source.parts.forEach { if (it.id != source.seenAs) into(theirBodiesOf(it.id, source.from, source.placements)) }
+            }
+            OthersKept.of(source, theirs, othersDrawnOf(theirs), othersOf(theirs))
+        }
+        othersKept = others
+        othersDrawn = others.theirs to others.bodies
+        othersSorted = others.theirs to others.sorted
+        return others
+    }
+
+    /** How many drawings drew the other parts again only where they changed: work, counted. */
+    internal var othersCarried = 0
+        private set
 
     // The other parts' bodies as last drawn, and them drawn in order after the part's own.
     private var othersDrawn: Pair<List<TheirBodies>, SceneBodies>? = null
@@ -1324,7 +1346,7 @@ internal fun PartView.framedOnce() {
  */
 internal fun Session.everyPartsBounds(): Aabb? = seenNow().let { seen ->
     // As the engine found them with the parts' placing, where the view stands as it placed them; else found here.
-    evaluated.framing?.takeIf { it.first == seen }?.let { return it.second }
+    evaluated.framing?.takeIf { it.first == seen }?.let { return it.second.value }
     boundsSeen(document.parts.associate { it.id to resultOf(it.id) }, joined().placements, seen)
 }
 

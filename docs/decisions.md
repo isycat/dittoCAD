@@ -86,3 +86,14 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
   rows were made in or stand in. Rows stay apart, each made in turn with a crease where they meet, only where the
   model already separates them: rows in different elements, or one row built on another's faces. No new row kind,
   stored field or control. Where the kernel cannot make them together, each is made in turn.
+
+## 2026-11-26
+
+### Decided under the owner's rule: no performance shortcuts, done properly the first time
+
+- **A traced step is proven, not measured.** Where a B-spline bore holds a pin nearly flush (PERF-66), each step's
+  bound takes the two surfaces' bends along the curve with their signs, and how far that difference can change within
+  the step is bounded from each B-spline's derivatives over each knot span, proven from its control points
+  (PERF-59), pinched and degenerate spans handled rather than given up at. The B-spline bend bound (`SurfaceBends`),
+  sampled today with a margin, is made proven by the same work. Sampling the difference at a step's ends and middle
+  with a margin was faster to build and was not taken.

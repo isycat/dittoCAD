@@ -180,27 +180,38 @@ internal object RoundReading {
                 val way = edge.curve.derivative((edge.start + edge.end) / 2.0).normalized()
                 (edge to beside).takeIf { fitted(face, beside, edge) && abs(way dot surface.bending(onFace(edge.midpoint)).along) >= ALONG }
             }?.takeIf { it.size == RAILS && it[0].second !== it[1].second }
-            if (bend == null || rails == null) return null
+            val radius = bend?.let { 1.0 / abs(it.sharpest) }
+            val ends = rails?.let { edges - it.map { rail -> rail.first }.toSet() }.orEmpty()
+            if (rails == null || radius == null || ends.any { bendsLess(surface, onFace(it.midpoint), radius) }) return null
             val (a, b) = rails.map { it.second.surface }
             val within = maxOf(tolerance.linear, rails.maxOf { looseness(it.first) })
-            val points = edges.flatMap { edge ->
-                (0..ROLL_SAMPLES).map { onFace(edge.curve.point(edge.start + (edge.end - edge.start) * it / ROLL_SAMPLES)) }
-            } + middle
-            val radius = 1.0 / abs(bend.sharpest)
+            // Its middle is asked first, and each other point found on it only once those before it roll: most faces
+            // asked are no round, and one point tells.
+            val points = listOf(lazyOf(middle)) + edges.flatMap { edge ->
+                (0..ROLL_SAMPLES).map { lazy { onFace(edge.curve.point(edge.start + (edge.end - edge.start) * it / ROLL_SAMPLES)) } }
+            }
             // A round on an outside edge has its middle line inside, against its normal.
             val convex = abs(abs(a.signedDistance(middle - face.normalAt(middle) * radius)) - radius) <
                 abs(abs(a.signedDistance(middle + face.normalAt(middle) * radius)) - radius)
             // Each point's normal is found once, whatever radius it is asked to roll at; each radius is asked once.
-            val normals = points.map { p -> lazy { face.normalAt(p) } }
+            val normals = points.map { p -> lazy { face.normalAt(p.value) } }
             val rolls = RollsAt { r ->
                 points.indices.all { i ->
-                    val centre = points[i] - normals[i].value * (if (convex) r else -r)
+                    val centre = points[i].value - normals[i].value * (if (convex) r else -r)
                     abs(abs(a.signedDistance(centre)) - r) <= within && abs(abs(b.signedDistance(centre)) - r) <= within
                 }
             }
             val sweep = acos((face.normalAt(rails[0].first.midpoint) dot face.normalAt(rails[1].first.midpoint)).coerceIn(-1.0, 1.0))
-            return Swept(radius, (edges - rails.map { it.first }.toSet()).toSet(), sweep, convex, rolls).takeIf { rolls(radius) }
+            return Swept(radius, ends.toSet(), sweep, convex, rolls).takeIf { rolls(radius) }
         }
+
+        /**
+         * Whether [surface] bends less sharply at [p] than a round of [radius] anywhere does, as a file reads radii
+         * ([GREAT]): a ball's round bends across at its radius everywhere. Told on the face's own surface, before the faces
+         * beside it are searched.
+         */
+        private fun bendsLess(surface: Surface, p: Vec3, radius: Double): Boolean =
+            abs(surface.bending(p).sharpest) * radius * (1.0 + GREAT) < 1.0
 
         /**
          * How far off its circle a spline [edge] may lie and still be read as its arc: as far as the file left it off the

@@ -125,7 +125,13 @@ class PassingMeshTest {
             assertFlatFacesFresh(fresh, passing, "step $step")
             passing
         }
-        assertFalse(last.passing, "no face of the plate passes")
+        // The dragged hole's wall is the one before it carried along ([dittocad.kernel.mesh.carried]), and passes.
+        val passingFaces = last.faces.filter { it.passing }.map { it.face }
+        assertTrue(passingFaces.isNotEmpty(), "the dragged hole's wall carried along")
+        assertTrue(
+            passingFaces.all { it.surface is Cylinder && it.name.value.startsWith("dragged") },
+            "no face of the plate passes but the dragged hole's wall: $passingFaces",
+        )
     }
 
     @Test

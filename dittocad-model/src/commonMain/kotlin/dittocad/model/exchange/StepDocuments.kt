@@ -39,8 +39,11 @@ import dittocad.model.evaluation.withBlendsAsFeatures
  */
 class WrittenStep(val text: String, val losses: List<String>)
 
-/** A document opened from a STEP file, and what the user should know about how it was read, if anything. */
-class OpenedStep(val document: Document, val notice: String? = null, val embedded: Boolean = false)
+/**
+ * A document opened from a STEP file, and what the user should know about how it was read, if anything; [solids], where
+ * its files' solids were read as it was read, holds them, to lend the evaluator that evaluates it ([Evaluator.lendFiles]).
+ */
+class OpenedStep(val document: Document, val notice: String? = null, val embedded: Boolean = false, val solids: Evaluator? = null)
 
 /**
  * Documents as STEP files and back. A plain `.step` holds every volume as a solid with its faces' names, for any CAD
@@ -163,8 +166,11 @@ object StepDocuments {
         val document = assemblyOf(uses, file) ?: Document.of(partOf(uses, file, name))
         StepSplit.readBy(readersOf(document, uses))
         // Its fillets and chamfers are rows as it is read, once: the document changes after only as its user changes it.
-        val found = document.withBlendsAsFeatures(tasks)
-        return OpenedStep(found.document, (listOfNotNull(notice) + blendNote(found.told)).joinToString("; ").ifEmpty { null })
+        // The solids are read once for that, kept for evaluating the document ([OpenedStep.solids]).
+        val solids = Evaluator(tasks = tasks)
+        val found = document.withBlendsAsFeatures(solids, tasks)
+        val said = (listOfNotNull(notice) + blendNote(found.told)).joinToString("; ").ifEmpty { null }
+        return OpenedStep(found.document, said, solids = solids)
     }
 
     /**

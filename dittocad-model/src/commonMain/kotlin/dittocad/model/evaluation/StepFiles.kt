@@ -23,6 +23,9 @@ import dittocad.model.document.Part
  */
 internal class StepFiles(private val tolerance: Tolerance, private val tasks: Tasks) {
     private val solids = HashMap<String, List<ImportedSolid>>()
+
+    /** The solids of each file read here, by the file's text: asked of, read nothing. */
+    val kept: Map<String, List<ImportedSolid>> get() = solids
     private var heldLastRun = emptySet<String>()
     private val named = HashMap<ImportedSolid, KeptAmong<Body>>()
 

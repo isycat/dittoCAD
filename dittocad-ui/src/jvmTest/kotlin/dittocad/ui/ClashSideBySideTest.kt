@@ -89,15 +89,17 @@ class ClashSideBySideTest {
     }
 
     /**
-     * Each worker places its own copy of each part it asks about, and lets it go once no pair left is of that part: the
-     * search places no more bodies than its workers need, at most every part's once for each of them.
+     * Each worker places its own copy of the two parts of the pair it asks, and lets go of every other: it holds two
+     * parts' bodies at most, whatever the assembly. Held until no pair left was of them, each worker came to hold a copy
+     * of most of the RC buggy's parts. A part is placed again for each pair of it a worker asks, no more work than the
+     * pair's own intersection, which reads all of both bodies.
      */
     @Test
-    fun eachWorkerPlacesAPartOnceAtMost() {
-        val sideBySide = searched(WIDTH, onOwnThreads = true)
-        val alone = searched(1, onOwnThreads = false)
-        assertEquals(PARTS, alone.bodiesPlaced, "one at a time, each part's body is placed once")
-        assertTrue(sideBySide.bodiesPlaced <= PARTS * WIDTH, "side by side, once for each worker at most: ${sideBySide.bodiesPlaced}")
+    fun eachWorkerHoldsThePairItAsksAlone() {
+        listOf(searched(1, onOwnThreads = false), searched(WIDTH, onOwnThreads = true)).forEach { search ->
+            assertTrue(search.bodiesHeld <= 2 * WIDTH, "at most two parts' bodies a worker: ${search.bodiesHeld}")
+            assertTrue(search.bodiesPlaced <= 2 * search.asked, "placed for the pairs asked: ${search.bodiesPlaced} for ${search.asked}")
+        }
     }
 
     private companion object {

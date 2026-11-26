@@ -63,7 +63,8 @@ private fun Located.locationMeeting(link: SnapLink, reached: RunSoFar, holder: T
     val from = link.handle.from
     val held = if (from.isEmpty()) place else place - whole.direction(Vec3(from[0], from[1], from[2]))
     val at = whole.point(Locating.vectorOf(origin, Dimension.LENGTH, values))
-    val moved = holder.inverse().point(reaching(at, axes.map { whole.direction(UNIT[it]).normalized() }, held, off, writes) ?: return null)
+    val directions = axes.map { whole.direction(UNIT[it]).normalized() }
+    val moved = holder.inverse().point(reaching(at, directions, held, off, writes, holder) ?: return null)
     val fresh = Locating.lengthsWritten(moved)
     return listOf(moved.x, moved.y, moved.z).mapIndexed { axis, value ->
         if (abs(value - written[axis]) <= SAME) location[axis] else fresh[axis]
@@ -83,13 +84,28 @@ private val Located.handleAtMiddle: Boolean get() = standsAsMade && (this as? Fe
 
 /**
  * The point at [at] carried along each of [directions] in turn, as the window's drag of that arrow carries it, until it
- * stands [off] beyond [held] along it, each length written as a drag writes it.
+ * stands [off] beyond [held] along it. Along one of the axes of [writtenIn], where its numbers are written, the number it
+ * comes to there is written as a drag writes a length; along any other way it reaches the place itself: rounded along a
+ * turned axis, it would stand off the place by up to half the last digit along each of its axes, which no number
+ * written shows, and what is solved from where it stands (an aim, a turn) would chase that each time it is solved.
  */
-internal fun reaching(at: Vec3, directions: List<Vec3>, held: Vec3, off: Double, writes: Notation): Vec3? =
-    directions.fold(at as Vec3?) { point, direction ->
-        val wanted = numberOf(writes.length((held dot direction) + off))
-        if (point == null || wanted == null) null else point + direction * (wanted - (point dot direction))
-    }
+internal fun reaching(
+    at: Vec3,
+    directions: List<Vec3>,
+    held: Vec3,
+    off: Double,
+    writes: Notation,
+    writtenIn: Transform = Transform.IDENTITY,
+): Vec3? = directions.fold(at as Vec3?) { point, direction ->
+    if (point == null) return@fold null
+    val exact = point + direction * ((held dot direction) + off - (point dot direction))
+    val axis = UNIT.indices.firstOrNull { abs(abs(writtenIn.direction(UNIT[it]).normalized() dot direction) - 1.0) < GIMBAL }
+        ?: return@fold exact
+    val own = writtenIn.inverse().point(exact)
+    val coordinates = doubleArrayOf(own.x, own.y, own.z)
+    coordinates[axis] = numberOf(writes.length(coordinates[axis])) ?: return@fold null
+    writtenIn.point(Vec3(coordinates[0], coordinates[1], coordinates[2]))
+}
 
 /**
  * This extension or cut with the location it holds of its own face as [link] holds that face's place: the face's middle,

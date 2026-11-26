@@ -15,10 +15,13 @@ import dittocad.viewport.SceneBody
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
-/** What the views hold in memory for the GPU is told by what holds it: a drawn model's batch, at least its corners' bytes. */
+/**
+ * What the views hold in memory for the GPU is told by what holds it, and a drawn model's batch holds its corners only
+ * on the GPU: once given, they are let go from memory, and the batch draws again without them.
+ */
 class HeldGeometryTest {
     @Test
-    fun aDrawnModelsBatchIsToldWithItsBytes() {
+    fun aDrawnModelsBatchLetsItsCornersGoOnceTheGpuHoldsThem() {
         val bodies = (0 until 6).map { index ->
             val solid = Solids.cylinder(12.0, 40.0, "part $index", Frame(Vec3(index * 70.0, 0.0, 0.0), Vec3.X, Vec3.Y)).orThrow()
             SceneBody("body $index", solid, Tessellator(0.01).mesh(solid).orThrow(), Rgb(205, 209, 238))
@@ -26,16 +29,15 @@ class HeldGeometryTest {
         val camera = Camera.framing(bodies.map { it.body.bounds }.reduce { a, b -> a.union(b) })
         val look = Look(List(bodies.sumOf { it.mesh.faces.size } + 1) { null }, Rgb(14, 15, 18), 1.0)
         val view = OffscreenView()
-        view.drawOnly(ModelFrame(Scene(bodies), emptyList(), look, Framing(camera, 320, 200), Backdrop(BACKGROUND, null), emptyList()))
+        val frame = ModelFrame(Scene(bodies), emptyList(), look, Framing(camera, 320, 200), Backdrop(BACKGROUND, null), emptyList())
+        view.drawOnly(frame)
         val corners = bodies.sumOf { body -> body.mesh.faces.sumOf { it.positions.size.toLong() } }
         val held = HeldGeometry.held()
         println("held: $held")
+        assertTrue(held.isNotEmpty(), "what the view holds is told: $held")
         val batch = held["off-screen batch faces"] ?: 0L
-        assertTrue(batch >= corners * FACE_CORNER_BYTES, "the batch's faces are told, $batch bytes for $corners corners")
-    }
-
-    private companion object {
-        /** A corner's place, normal, face and slot, as floats. */
-        const val FACE_CORNER_BYTES = 32L
+        // Under a byte a corner, against the 32 bytes a corner (and its indices) took while held.
+        assertTrue(batch < corners, "the batch holds $batch bytes in memory for its $corners corners")
+        view.drawOnly(frame)
     }
 }

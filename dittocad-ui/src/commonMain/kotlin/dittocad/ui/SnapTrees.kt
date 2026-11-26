@@ -33,12 +33,22 @@ class SnapTrees(val scene: Scene, previous: SnapTrees? = null) {
     /** The bodies whose places and pieces were found, each counted once: an edit counts those it changed. */
     val found = Work()
 
-    private val bodies: List<BodySnaps> = scene.bodies.map { body ->
-        previous?.byMesh?.get(body.mesh)?.takeIf { it.body.body === body.body && it.body.id == body.id } ?: BodySnaps(body, found)
+    // The latest snap trees before whose bodies were asked for, till this scene's are: let go then. Each holds at most
+    // one so, whose own is let go, so no chain of them is kept however many scenes ask for none.
+    private var before: SnapTrees? = previous?.let { if (it.bodiesMade.isInitialized()) it else it.before }
+
+    // Each body's, made when first asked for, as an aim made for every camera is made with none asked.
+    private val bodiesMade = lazy {
+        val kept = before?.byMesh
+        before = null
+        scene.bodies.map { body ->
+            kept?.get(body.mesh)?.takeIf { it.body.body === body.body && it.body.id == body.id } ?: BodySnaps(body, found)
+        }
     }
+    private val bodies: List<BodySnaps> by bodiesMade
 
     // Each body's by the mesh it is drawn by, for the next scene's to keep.
-    private val byMesh: Map<BodyMesh, BodySnaps> = bodies.associateBy { it.body.mesh }
+    private val byMesh: Map<BodyMesh, BodySnaps> by lazy { bodies.associateBy { it.body.mesh } }
 
     // The bodies with any place or piece, in the scene's order, and their boxes in a tree.
     private val withAny: IntArray by lazy { bodies.indices.filter { bodies[it].box != null }.toIntArray() }

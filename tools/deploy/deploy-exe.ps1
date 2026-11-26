@@ -18,6 +18,8 @@ $ErrorActionPreference = 'Continue'
 $cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
 if ((Test-Path $cargoBin) -and ($env:PATH -notlike "*$cargoBin*")) { $env:PATH = "$cargoBin;$env:PATH" }
 $cfg = Import-PowerShellDataFile $Config
+# bindgen, in wgpu-native's build, needs libclang: the settings may name the folder holding libclang.dll.
+if ($cfg.LibclangPath -and (Test-Path $cfg.LibclangPath)) { $env:LIBCLANG_PATH = $cfg.LibclangPath }
 $wt = $cfg.Worktree
 $dst = $cfg.PortableDir
 $jdk = $cfg.RuntimeJdk

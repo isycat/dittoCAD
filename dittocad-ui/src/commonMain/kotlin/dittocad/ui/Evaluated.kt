@@ -19,8 +19,11 @@ internal class Evaluated(
     val placing: JointPlacing? = null,
     /** The other parts' volumes placed as the window draws them, by the engine with the evaluation. */
     val placedAhead: Map<PartId, PlacedAhead> = emptyMap(),
-    /** What every part takes up, placed as the view it was placed for draws them ([everyPartsBounds]), and that view. */
-    val framing: Pair<SeenFrom, Aabb?>? = null,
+    /**
+     * What every part takes up, placed as the view it was placed for draws them ([everyPartsBounds]), and that view: found
+     * with the evaluation a document opens with, which frames it, and for any other only where asked for.
+     */
+    val framing: Pair<SeenFrom, Lazy<Aabb?>>? = null,
     /**
      * What the next evaluation carries on from ([Session.evaluate]): the document evaluated, null where [parts] are not
      * its evaluation as made, and of its parts those made as their features make them and the mirror images.
@@ -83,7 +86,11 @@ internal class Evaluated(
             placedSince(before?.placing?.joined?.placements.orEmpty(), placements)?.let { placed -> made + placed }
         }
         val placed = placedAhead(parts.keys, parts, placements, seen, before?.placedAhead, changed)
-        val framing = seen to boundsSeen(parts, placements, seen, placed)
+        // Asked for only as a document opens, to frame it: every part looked at once, there and then, behind the window; a
+        // drag's every step looked at every part for a box nothing read (PERF-60).
+        val bounds = lazy { boundsSeen(parts, placements, seen, placed) }
+        if (before == null) bounds.value
+        val framing = seen to bounds
         return Evaluated(parts, time, drawings, making, placing, placed, framing, document, made, mirrored, atRest, this)
     }
 }

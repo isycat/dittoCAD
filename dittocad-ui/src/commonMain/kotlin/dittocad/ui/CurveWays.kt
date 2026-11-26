@@ -7,7 +7,7 @@ import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.document.HandleNames
 import dittocad.model.evaluation.Tie
-import dittocad.model.evaluation.edgePointAt
+import dittocad.model.evaluation.edgePointOn
 import dittocad.viewport.EdgeKey
 
 /**
@@ -54,8 +54,5 @@ internal object CurveWays {
 
     /** The place on [edge] nearest [point], as a link names it. */
     private fun alongNearest(session: Session, edge: EdgeKey, point: Vec3) =
-        edgePointAt(session.active, BodyId(edge.body), edge.edge.curve.point(edge.edge.parameterOf(point)), NEAR, session.evaluation.bodies)
-
-    // How near, in millimetres, the curve's nearest point is to the edge it is found on.
-    private const val NEAR = 1e-6
+        edgePointOn(session.active, BodyId(edge.body), edge.edge, point, session.evaluation.bodies)
 }

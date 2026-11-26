@@ -21,6 +21,7 @@ import dittocad.model.document.PartId
 import dittocad.model.document.ProjectFolder
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchFeature
+import dittocad.model.evaluation.Evaluator
 import dittocad.model.exchange.MeshFile
 import dittocad.model.exchange.MeshFiles
 import dittocad.model.exchange.MeshForm
@@ -620,6 +621,8 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
     private suspend fun show(file: OpenedFile, asked: TimeSource.Monotonic.ValueTimeMark) {
         openingName = file.name
         var notice: String? = null
+        // The solids a STEP file's reading read, for the tab's evaluations to take rather than read again.
+        var solids: Evaluator? = null
         val (document, place) = when (file.form) {
             FileForm.PART -> try {
                 DocumentFormat.decode(file.text) to file.place
@@ -650,6 +653,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
                     if (!asDocument) opened = readStep(file, asDocument = false)
                 }
                 notice = opened.notice
+                solids = opened.solids
                 // Only a document read whole from its file is saved back there; geometry alone is saved where the user says.
                 opened.document to file.place?.takeIf { opened.embedded }
             }
@@ -659,7 +663,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         openingName = null
         val opening = OpenStart(file.name, asked, asked.elapsedNow(), workspace.opened)
         val title = file.place?.takeIf { file.form == FileForm.FOLDER }?.let(::folderNameOf) ?: file.name
-        val session = Session(document, title, place, workspace.evaluations, opening)
+        val session = Session(document, title, place, workspace.evaluations, opening, solids)
         // A document of several parts opens as a whole; one of a single part opens in that part.
         if (session.document.parts.size > 1) session.view.enterPart(null)
         workspace.open(session)

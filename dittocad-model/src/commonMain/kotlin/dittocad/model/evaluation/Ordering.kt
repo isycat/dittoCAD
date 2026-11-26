@@ -473,9 +473,7 @@ private fun featureNeeds(part: Part, active: List<Feature>, reading: Reading, le
         feature.id to (feature.dependencies() + alsoNeeds(feature) + placing(feature)).filter { it in ids && it != feature.id }
             .toSet()
     }
-    val linked = active.filter {
-        it.faceRead != null || it.definition.facesRead.isNotEmpty() || it.definition.bodiesRead.isNotEmpty() || readsShape(it).isNotEmpty()
-    }
+    val linked = active.filter { creatorsRead(it, readsShape).isNotEmpty() || it.definition.facesRead.isNotEmpty() }
     if (linked.isEmpty()) return FeatureNeeds(base, emptyMap(), emptyList())
     val neededBy = base.entries.flatMap { (id, needed) -> needed.map { it to id } }.groupBy({ it.first }, { it.second })
     val made = active.withIndex().associate { (index, feature) -> feature.id to index }
@@ -489,26 +487,34 @@ private fun featureNeeds(part: Part, active: List<Feature>, reading: Reading, le
     // Where which volume a face lies on is not known, every edit may reach every volume, as every cut may.
     val pool = if (volumes.known) free else changing
     val pooled = pool.mapTo(HashSet()) { it.id }
-    val gates = HashMap<FeatureId, Earlier>()
-    val explicit = base + linked.mapNotNull { feature ->
-        val creators = listOfNotNull(feature.faceRead?.body?.creator) + feature.definition.facesRead.flatMap(::featuresIn) +
-            feature.definition.bodiesRead.map { it.creator } +
-            readsShape(feature).flatMap { featuresIn(FaceReference(it.made)) + it.body.creator }
+    val reads = linked.associate { feature ->
+        val creators = creatorsRead(feature, readsShape)
         val bodyScopes = creators.mapNotNull { byId[it]?.element }
         val reaching = (bodyScopes + bodyScopes.flatMap(part::ancestors)).toSet<ElementId?>() + null
-        val buildsOnIt = reachable(listOf(feature.id)) { neededBy[it].orEmpty() }
         // Priority stays the user's say: a blend moved before the shell by priority is not held after it.
         val earlier = Earlier(made.getValue(feature.id), feature.priority.takeIf { feature.faceRead == null }, reaching)
+        feature.id to Reads(creators, earlier, reachable(listOf(feature.id)) { neededBy[it].orEmpty() })
+    }
+
+    // Whether [reader], one that reads volumes as those made before it leave them, waits for [other] for that.
+    fun waits(reader: Feature, other: Feature): Boolean =
+        reads[reader.id]?.waits(reader, other, made.getValue(other.id), takenInFirst) == true
+    // What each feature needs before it, however far back, of what it names and reads by name.
+    val needs = HashMap<FeatureId, Set<FeatureId>>()
+    fun needing(id: FeatureId): Set<FeatureId> = needs.getOrPut(id) { reachable(listOf(id)) { base[it].orEmpty().toList() } }
+    val gates = HashMap<FeatureId, Earlier>()
+    val explicit = base + linked.mapNotNull { feature ->
+        val (creators, earlier, buildsOnIt) = reads.getValue(feature.id)
         val held = if (volumes.known) volumes.among(creators).flatMap { heldTo[it].orEmpty() } else emptyList()
+        // What builds on it and it would otherwise wait for: it may not wait for one that waits for any of those
+        // itself, as a fillet made before it waits for one round a face it moves (report 81).
+        val building = buildsOnIt.filter { id -> id != feature.id && earlier.takes(byId.getValue(id), made.getValue(id)) }
         val qualifies = { other: Feature ->
-            earlier.takes(other, made.getValue(other.id)) && other.id !in buildsOnIt && !takenInFirst(feature, other)
+            waits(feature, other) && building.none { id -> id in needing(other.id) || waits(other, byId.getValue(id)) }
         }
         // At the level being ordered, what it waits for of the many that may reach any volume is kept as a gate, unless
         // one of them builds on it, which it then must not wait for.
-        val gated =
-            feature.element == level &&
-                buildsOnIt.none { id -> id in pooled && earlier.takes(byId.getValue(id), made.getValue(id)) }
-        if (gated) {
+        if (feature.element == level && building.none { it in pooled }) {
             gates[feature.id] = earlier
             feature.id to base.getValue(feature.id) + held.filter(qualifies).map { it.id }
         } else {
@@ -516,6 +522,19 @@ private fun featureNeeds(part: Part, active: List<Feature>, reading: Reading, le
         }
     }
     return FeatureNeeds(explicit, gates, pool.map { it to made.getValue(it.id) })
+}
+
+/** The features that made what [feature] reads as the features made before it leave them, faces and volumes alike. */
+private fun creatorsRead(feature: Feature, readsShape: (Feature) -> List<FaceLink>): List<FeatureId> =
+    listOfNotNull(feature.faceRead?.body?.creator) + feature.definition.facesRead.flatMap(::featuresIn) +
+        feature.definition.bodiesRead.map { it.creator } +
+        readsShape(feature).flatMap { featuresIn(FaceReference(it.made)) + it.body.creator }
+
+/** What a feature reads as the features made before it leave them: the [creators] of what it reads, the [earlier] ones it may wait for, and what [buildsOnIt]. */
+private data class Reads(val creators: List<FeatureId>, val earlier: Earlier, val buildsOnIt: Set<FeatureId>) {
+    /** Whether [reader], reading so, waits for [other], made at [otherMade], unless [takenInFirst] says it cannot follow it. */
+    fun waits(reader: Feature, other: Feature, otherMade: Int, takenInFirst: (Feature, Feature) -> Boolean): Boolean =
+        earlier.takes(other, otherMade) && other.id !in buildsOnIt && !takenInFirst(reader, other)
 }
 
 /**

@@ -11,12 +11,17 @@ import dittocad.viewport.Scene
 import dittocad.viewport.Smoothing
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.awt.Component
+import java.awt.Container
 import java.awt.Frame
 import java.awt.Rectangle
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import javax.swing.JComponent
+import javax.swing.RootPaneContainer
 
 /**
  * The [ModelView] drawn straight onto [surface]'s own native surface: a window's, or a canvas's. The GPU presents each
@@ -45,6 +50,39 @@ class SurfaceView(private val surface: Component) {
         }
     }
     private val window = SwingWindowSubsystem(providedCanvas = surface, makeFocusable = false)
+
+    // Held while a frame is drawn: the surface's native window is not let go while a frame is drawn on it.
+    private val drawing = Mutex()
+
+    // Whether the surface's native window is being let go, or has been: nothing is drawn on it again.
+    @Volatile private var gone = false
+
+    init {
+        // Told before the native window goes, as a window let go tells each of its components first: a frame drawn as
+        // it went, as the warm-up still was when a check closed its window, configured a surface whose window was gone
+        // and wgpu's panic ended the process ("Invalid surface", window-edit-fillet-enter, 2026-11-26).
+        ((surface as? RootPaneContainer)?.layeredPane ?: surface as? Container)?.add(Going())
+    }
+
+    /** A component of no size, never shown, whose being let go says the surface's native window goes next. */
+    private inner class Going : JComponent() {
+        init {
+            isVisible = false
+        }
+
+        override fun removeNotify() {
+            // The frame being drawn, if any, ends first: a frame draws without the window's thread, so it ends.
+            runBlocking { drawing.withLock { gone = true } }
+            super.removeNotify()
+        }
+    }
+
+    /** Draws a frame on the surface; false, drawing nothing, once its native window is going or gone. */
+    private suspend fun render(): Boolean = drawing.withLock {
+        if (gone || !surface.isDisplayable) return@withLock false
+        window.renderFrame()
+        true
+    }
 
     // Set on the frames' thread, read by [ready] on the window's.
     @Volatile private var view: ModelView? = null
@@ -158,7 +196,7 @@ class SurfaceView(private val surface: Component) {
     }
 
     /** Whether the surface shows, with a size, its window not minimized: whether anything can be presented on it. */
-    private fun showing() = surface.isShowing && surface.width > 0 && surface.height > 0 &&
+    private fun showing() = !gone && surface.isShowing && surface.width > 0 && surface.height > 0 &&
         (surface as? Frame)?.let { it.extendedState and Frame.ICONIFIED != 0 } != true
 
     /** Draws the warm-up where it is asked for and the surface shows; else leaves it for the first frame presented. */
@@ -172,8 +210,7 @@ class SurfaceView(private val surface: Component) {
                     model.show(frame)
                     model.place(ModelPlace(0, 0, frame.framing.width, frame.framing.height))
                     // A picture takes a new size or smoothing with the frame after: both are drawn.
-                    window.renderFrame()
-                    window.renderFrame()
+                    if (!render() || !render()) return@runBlocking
                 }
             }
         }
@@ -212,7 +249,7 @@ class SurfaceView(private val surface: Component) {
         val read = model.readPicture()
         repeat(PICTURE_FRAMES) {
             if (!read.isCompleted) {
-                window.renderFrame()
+                render()
                 if (!read.isCompleted) delay(PICTURE_WAIT_MILLIS)
             }
         }
@@ -267,7 +304,7 @@ class SurfaceView(private val surface: Component) {
                 // for a large model takes seconds the last document's would stay up for (report 387).
                 owner = shown.frame.owner
                 model.show(shown.frame.emptied())
-                window.renderFrame()
+                render()
             }
             model.show(joins.pass(shown.frame, model::toJoin))
             placed = within
@@ -277,7 +314,7 @@ class SurfaceView(private val surface: Component) {
             val size = pixels().let { it.width to it.height }
             val settling = model.takeUnsettled()
             if (size != sized || settling) {
-                window.renderFrame()
+                render()
                 // A surface that gave nothing to draw this frame into is not asked again for the one after it, which
                 // may wait on it as long again: both are drawn when the frame is shown again.
                 if (backend?.isLastFramePresented == false) {
@@ -287,7 +324,7 @@ class SurfaceView(private val surface: Component) {
                 }
                 sized = size
             }
-            window.renderFrame()
+            render()
             tellRefusals()
             tellWaits()
             backend?.isLastFramePresented != false

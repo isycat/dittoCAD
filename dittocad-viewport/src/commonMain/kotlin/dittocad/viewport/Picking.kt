@@ -470,7 +470,9 @@ class Picking(scene: Scene, previous: Picking? = null) {
             along = placed.rayFor(ray)
             // The bodies of a leaf of the tree of bodies come together: one whose own box the ray passes by, or enters
             // past what is found, is never bounded for it.
-            val entered = placed.faces.bounds?.let { enters(along, it) } ?: return
+            // Read as a plain number: a number that may be null is boxed, one for each body a ray passes.
+            val box = placed.faces.bounds ?: return
+            val entered = enters(along, box)
             if (entered >= now()) return
             if (warmOnly && placed.faces.madeSoFar == null) {
                 hides(entered)
@@ -552,7 +554,8 @@ class Picking(scene: Scene, previous: Picking? = null) {
             val placed = placedAt(at)
             along = placed.rayFor(ray)
             // As a search for the nearest face: a body whose own box the ray passes by is never bounded for it.
-            if (met || placed.faces.bounds?.let { entry(along, it) < limit } != true) return
+            val box = placed.faces.bounds ?: return
+            if (met || entry(along, box) >= limit) return
             if (warmOnly && placed.faces.madeSoFar == null) {
                 met = true
                 return
@@ -668,11 +671,14 @@ class Picking(scene: Scene, previous: Picking? = null) {
             for (axis in 0 until AXES) {
                 val origin = ray.origin.axis(axis)
                 val direction = ray.direction.axis(axis)
-                val (low, high) = box.min.axis(axis) to box.max.axis(axis)
+                // Read one by one: a pair of them would box both, for each body a ray passes.
+                val low = box.min.axis(axis)
+                val high = box.max.axis(axis)
                 if (abs(direction) < PARALLEL) {
                     if (origin < low || origin > high) return Double.POSITIVE_INFINITY
                 } else {
-                    val (a, b) = (low - origin) / direction to (high - origin) / direction
+                    val a = (low - origin) / direction
+                    val b = (high - origin) / direction
                     near = max(near, min(a, b))
                     far = min(far, max(a, b))
                     if (near > far) return Double.POSITIVE_INFINITY

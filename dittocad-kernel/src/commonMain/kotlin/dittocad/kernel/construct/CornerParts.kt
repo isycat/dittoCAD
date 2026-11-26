@@ -331,15 +331,27 @@ internal class CornerParts(private val body: Body, private val column: Column, p
  */
 internal fun crossingsAlong(edge: Edge, surface: Surface, tolerance: Tolerance): List<Double> {
     val span = edge.end - edge.start
-    val parameter = { s: Double -> edge.start + span * s }
-    val off = { s: Double -> surface.signedDistance(edge.curve.point(parameter(s))) }
-    val samples = (0..CROSSING_SAMPLES).map { it.toDouble() / CROSSING_SAMPLES }
-    return samples.zipWithNext().filter { (low, high) -> off(low) * off(high) <= 0.0 }.map { bracket ->
-        (0 until CROSSING_HALVINGS).fold(bracket) { (low, high), _ ->
-            val middle = (low + high) / 2
-            if (off(low) * off(middle) <= 0.0) low to middle else middle to high
-        }.let { (low, high) -> (low + high) / 2 }
-    }.filter { s -> s > 0.0 && s < 1.0 && abs(off(s)) <= tolerance.linear }.map(parameter).distinct()
+    fun parameter(s: Double) = edge.start + span * s
+    fun off(s: Double) = surface.signedDistance(edge.curve.point(parameter(s)))
+    // Read once at each sample, and narrowed in place: nothing is kept for the samples where it does not cross.
+    val found = ArrayList<Double>(0)
+    var before = off(0.0)
+    for (index in 1..CROSSING_SAMPLES) {
+        val at = index.toDouble() / CROSSING_SAMPLES
+        val here = off(at)
+        if (before * here <= 0.0) {
+            var low = (index - 1).toDouble() / CROSSING_SAMPLES
+            var high = at
+            repeat(CROSSING_HALVINGS) {
+                val middle = (low + high) / 2
+                if (off(low) * off(middle) <= 0.0) high = middle else low = middle
+            }
+            val s = (low + high) / 2
+            if (s > 0.0 && s < 1.0 && abs(off(s)) <= tolerance.linear) found += parameter(s)
+        }
+        before = here
+    }
+    return found.distinct()
 }
 
 private const val CROSSING_SAMPLES = 64

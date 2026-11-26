@@ -1,5 +1,6 @@
 package dittocad.model.evaluation
 
+import dittocad.exchange.step.ImportedSolid
 import dittocad.kernel.Tasks
 import dittocad.kernel.construct.Chamfers
 import dittocad.kernel.construct.Rounds
@@ -12,6 +13,7 @@ import dittocad.model.document.BlendShape
 import dittocad.model.document.Document
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.FaceReference
+import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Part
@@ -34,21 +36,36 @@ class BlendsAsFeatures(val part: Part, val rows: List<FeatureId>, val left: List
  * making it again is done only when the row is edited or deleted. Reading the blends takes one pass over the solid's
  * faces. Null where the feature is no single solid read from a file, or it has no blend.
  */
-fun Part.withBlendsAsFeatures(feature: FeatureId, evaluator: Evaluator = Evaluator()): BlendsAsFeatures? {
+fun Part.withBlendsAsFeatures(feature: FeatureId, evaluator: Evaluator = Evaluator()): BlendsAsFeatures? =
+    blendsRead(feature) { step -> evaluator.solidsOf(this, step, leave = true) }?.let { withRows(it) }
+
+/** What [blendsRead] reads of a solid read from a file: the feature that reads it, how near its file makes it, its blends, and why any could not be. */
+private class ReadBlends(val original: Feature, val near: Double, val blends: List<Blend>, val unread: List<String>)
+
+/**
+ * The blends of [feature], a solid read from a file, as [solidsOf] gives the solids of its file; null where the feature
+ * is no single solid read from a file. Reads this part and the solid only, so solids are read side by side.
+ */
+private fun Part.blendsRead(feature: FeatureId, solidsOf: (String) -> List<ImportedSolid>?): ReadBlends? {
     val original = featureOrNull(feature) ?: return null
     // A solid with faces moved or rotated is made as the file gives it, then moved: its blends stay as the file has them.
     val moved = original.faceLocations.isNotEmpty() || original.faceRotations.isNotEmpty()
     val read = (original.definition as? ImportedFeature)?.takeIf { it.fromFile && it.placing != null && !moved } ?: return null
-    val solid = runCatching { evaluator.solidsOf(this, read.step, leave = true) }.getOrNull()?.singleOrNull() ?: return null
-    val near = maxOf(TOUCHING, solid.body.fit)
+    val solid = runCatching { solidsOf(read.step) }.getOrNull()?.singleOrNull() ?: return null
     val (blends, unread) = blendsOf(solid.body, Tolerance.DEFAULT.over(solid.body))
+    return ReadBlends(original, maxOf(TOUCHING, solid.body.fit), blends, unread)
+}
+
+/** This part with [read]'s blends rows after its feature; null where it has none, and none could not be read. */
+private fun Part.withRows(read: ReadBlends): BlendsAsFeatures? {
+    val original = read.original
     val scope = "${original.id.value}/"
-    val (part, rows) = rowsOf(underFirst(blends), near).fold(this to emptyList<FeatureId>()) { (at, rows), row ->
+    val (part, rows) = rowsOf(underFirst(read.blends), read.near).fold(this to emptyList<FeatureId>()) { (at, rows), row ->
         val name = freeName(row.first().shape.title, at.features.map { it.name })
-        val (next, id) = at.adding(name, featureOf(row, scope, near), original.priority, original.element)
+        val (next, id) = at.adding(name, featureOf(row, scope, read.near), original.priority, original.element)
         next.updating(id) { it.standingAs(original) } to rows + id
     }
-    return if (rows.isEmpty() && unread.isEmpty()) null else BlendsAsFeatures(part, rows, unread)
+    return if (rows.isEmpty() && read.unread.isEmpty()) null else BlendsAsFeatures(part, rows, read.unread)
 }
 
 /** A [document] with its files' fillets and chamfers made rows, and [told], each that could not be read and why. */
@@ -57,23 +74,23 @@ class BlendsFound(val document: Document, val told: List<String>)
 /**
  * This document, read from a file, with the fillets and chamfers of every solid its parts read from a file Fillet and
  * Chamfer rows ([withBlendsAsFeatures]), as part of reading it: once, before it is handed on, so the document changes
- * after only as its user changes it. Each part is read by [tasks] beside the others; the work is one pass over each
- * solid's faces.
+ * after only as its user changes it. The files are read once, side by side, into [evaluator], which keeps them for
+ * evaluating the document ([Evaluator.lendFiles]): reading the rows reads no file again. Each solid's blends are read
+ * by [tasks] beside every other's, of any part; the work is one pass over each solid's faces.
  */
-fun Document.withBlendsAsFeatures(tasks: Tasks = Tasks.ONE_BY_ONE): BlendsFound {
-    val found = tasks.all(
-        parts.map { part ->
-            {
-                val evaluator = Evaluator()
-                part.features.filter {
-                    (it.definition as? ImportedFeature)?.fromFile == true
-                }.fold(part to emptyList<String>()) { (at, told), solid ->
-                    val lifted = at.withBlendsAsFeatures(solid.id, evaluator)
-                    (lifted?.part ?: at) to told + lifted?.left.orEmpty().map { "${solid.name}: $it" }
-                }
-            }
-        },
-    )
+fun Document.withBlendsAsFeatures(evaluator: Evaluator, tasks: Tasks = Tasks.ONE_BY_ONE): BlendsFound {
+    evaluator.readAhead(this)
+    val solids = parts.flatMap { part ->
+        part.features.filter { (it.definition as? ImportedFeature)?.fromFile == true }.map { part to it }
+    }
+    val read = tasks.all(solids.map { (part, solid) -> { part.blendsRead(solid.id) { step -> evaluator.keptSolidsOf(part, step) } } })
+    val byPart = solids.zip(read).groupBy({ it.first.first.id }, { (held, blends) -> held.second to blends })
+    val found = parts.map { part ->
+        byPart[part.id].orEmpty().fold(part to emptyList<String>()) { (at, told), (solid, blends) ->
+            val lifted = blends?.let { at.withRows(it) }
+            (lifted?.part ?: at) to told + lifted?.left.orEmpty().map { "${solid.name}: $it" }
+        }
+    }
     return BlendsFound(copy(parts = found.map { it.first }), found.flatMap { it.second })
 }
 

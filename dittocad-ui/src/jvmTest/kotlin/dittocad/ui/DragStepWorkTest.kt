@@ -19,7 +19,7 @@ import kotlin.test.assertTrue
 /**
  * A step of a part's drag in the window costs what it would if the other parts were not there (PERF-60): the drag's
  * joints solved for the part's piece, its place written alone, no part made again, the joints' placing carried on but
- * for the part's piece, and the parts drawn placed anew but for it. The same drag among 40 parts and among 1,000,
+ * for the part's piece, and of the parts drawn only it drawn again. The same drag among 40 parts and among 1,000,
  * counted on one thread: parts made, and the bytes each step allocates. Counted, never timed.
  */
 @Alone
@@ -85,7 +85,7 @@ class DragStepWorkTest {
         println("a drag step among $FEW parts $few, again $fewAgain, among $MANY $many: $perExtra bytes for each one more")
         assertEquals(0, few.parts, "no part made again by a step")
         assertEquals(few.parts, many.parts, "as many parts made among many as among few")
-        assertTrue(perExtra <= DRAWN, "each part more costs a step $perExtra bytes")
+        assertTrue(perExtra <= NONE, "each part more costs a step $perExtra bytes")
     }
 
     private companion object {
@@ -98,8 +98,8 @@ class DragStepWorkTest {
         const val WARM_UP = 6
         const val STEPS = 12
 
-        // What the view's drawing lists of each part at each step, its bodies gathered into one list for the scene: the
-        // one cost a step still has for each part (PERF-60, open).
-        const val DRAWN = 32.0
+        // Less than a byte for each part more: none of a step's work is any part's but the dragged one's, what is left the
+        // measure's own noise (it was 1 KB a part, then 16 B with the view's drawing listing every part).
+        const val NONE = 1.0
     }
 }

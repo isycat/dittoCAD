@@ -263,6 +263,9 @@ internal class Clashing private constructor(
         /** How many bodies this search placed where their parts stand, a copy for each worker that asked of its part: work, counted. */
         val bodiesPlaced: Int get() = candidates.bodiesPlaced
 
+        /** How many bodies the workers hold placed now, each those of the pair it asked last ([Interference.Candidates.bodiesHeld]). */
+        val bodiesHeld: Int get() = candidates.bodiesHeld
+
         /** How many pairs of parts whose boxes meet there are to ask. */
         val pairs: Int get() = candidates.pairs.size
 

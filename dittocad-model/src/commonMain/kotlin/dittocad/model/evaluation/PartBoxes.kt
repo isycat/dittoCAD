@@ -26,15 +26,9 @@ class PartBoxes private constructor(
     val pairs: List<Pair<PartId, PartId>> by lazy {
         known ?: partners.flatMap { (a, others) ->
             val one = placed.getValue(a)
-            others.mapNotNull { b -> placed.getValue(b).takeIf { it.index > one.index }?.let { key(one, it) } }
-        }.sorted().map { byIndex(it) }
+            others.mapNotNull { b -> placed.getValue(b).takeIf { it.index > one.index }?.let { key(one, it) to (a to b) } }
+        }.sortedBy { it.first }.map { it.second }
     }
-
-    // The parts by their places in the document, read only to list the pairs.
-    private val byPlace: Map<Int, PartId> by lazy { placed.entries.associate { (id, at) -> at.index to id } }
-
-    private fun byIndex(key: Long): Pair<PartId, PartId> =
-        byPlace.getValue((key shr Int.SIZE_BITS).toInt()) to byPlace.getValue((key and LOW).toInt())
 
     /**
      * A part's box [box] where [at] places it, as it was [made] (each evaluation the same object while the part is
@@ -227,8 +221,6 @@ class PartBoxes private constructor(
 
         // A pair's two places in the document, the lower first, as one number that sorts as the pair does.
         private fun key(one: Placed, other: Placed): Long = (one.index.toLong() shl Int.SIZE_BITS) or other.index.toLong()
-
-        private const val LOW = 0xFFFFFFFFL
 
         // The two parts in the order the document lists them.
         private fun ordered(a: PartId, one: Placed, b: PartId, other: Placed) = if (one.index < other.index) a to b else b to a

@@ -222,7 +222,7 @@ private fun cornersOf(links: List<FaceLink>, bodies: Map<BodyId, Body>): List<Ve
 
 // A corner is where two faces meet at least, as a circle's one vertex is; an edge parts two faces.
 private const val MEETING = 2
-private const val PARTED = 2
+internal const val PARTED = 2
 
 // How near a plane a point lies to be on it: the kernel's own resolution.
 private val ON = Tolerance.DEFAULT.linear

@@ -40,6 +40,10 @@ internal val SnapLink.solvingRank: Int get() = when (handle.names) {
     else -> 1
 }
 
+/** Whether this link holds anything of a thing but its rotation: its location, or a size. */
+internal val SnapLink.holdsBeyondRotation: Boolean
+    get() = handle.names != listOf(HandleNames.FACING) && handle.names != listOf(HandleNames.AIMING)
+
 /**
  * The way [this] link holds a thing facing: its place's way, turned about the line of an [Anchor.Turned] by the angle its
  * offset gives, none given turning it none; null where the place is not there or the offset is not an angle.
@@ -63,7 +67,9 @@ private fun Feature.facing(way: Vec3, reached: RunSoFar): Transform {
     val own = whole(reached).direction(Vec3.Z).normalized()
     val wanted = if ((own dot way) < 0.0) -way else way
     val across = own cross wanted
-    return if (across.length <= PARALLEL) Transform.IDENTITY else Transform.rotation(across, atan2(across.length, own dot wanted))
+    // Facing already, as near as its angles written allow, it stays, as an aim does: turned again it would chase their
+    // rounding, and never settle where its angles are near a quarter turn about Y, A and C there one turn.
+    return if (across.length <= AIMED) Transform.IDENTITY else Transform.rotation(across, atan2(across.length, own dot wanted))
 }
 
 /** The turn about this feature's own Z, in the model, that points its own X at [place], seen along its Z. */
@@ -89,7 +95,7 @@ private fun Feature.rotatedBy(turn: Transform, reached: RunSoFar, writes: Notati
     val written = rotation.map { angleOf(it) ?: return null }
     val own = Locating.turnOf(Vec3(written[0], written[1], written[2]))
     val scope = reached.place.let { Transform(it.row0, it.row1, it.row2, Vec3.ZERO) }
-    val angles = Locating.rotationOf(scope.inverse() after turn after scope after own)
+    val angles = Locating.rotationNear(scope.inverse() after turn after scope after own, Vec3(written[0], written[1], written[2]))
     val turned = listOf(angles.x, angles.y, angles.z).mapIndexed { axis, angle ->
         if (abs(angle - written[axis]) <= SAME) rotation[axis] else writes.angle(angle)
     }

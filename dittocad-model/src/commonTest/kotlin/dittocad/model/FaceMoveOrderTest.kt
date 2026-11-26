@@ -8,9 +8,12 @@ import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
+import dittocad.model.document.FaceRotation
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.RotationAxis
 import dittocad.model.document.ShellFeature
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.pressingOrPulling
@@ -88,6 +91,25 @@ class FaceMoveOrderTest {
             val (volume, order) = volume(part)
             assertEquals("extension", order[1], "$order")
             assertNear(40.0 * 30.0 * 25.0 - 40.0 * 2.0 - 25.0 * (1 - PI / 4), volume, "its bottom pulled out, a fillet up its side")
+        }
+    }
+
+    @Test
+    fun aFaceTurnedAboutItsOwnEdgeAfterAFilletRoundItAndAnotherApartIsNoLoop() {
+        // Report 81: the bottom's fillet must follow the bottom's move, the rim's fillet, made after it, waits for that
+        // fillet, so the move, made last and turned about the bottom's own edge, may not wait for the rim's fillet.
+        val rim = BlendFeature(listOf(EdgeReference(FaceReference("F1.side1"), FaceReference("F1.top"))), "1 mm")
+        val filleted = Part().adding("block", block).first.adding("round", BlendFeature(listOf(bottomEdge), "2 mm")).first
+            .adding("rim", rim).first
+        listOf(RotationAxis.OwnAxis(FaceReference("F1.bottom"), 0), RotationAxis.Edge(bottomEdge)).forEach { about ->
+            val turned = FaceMoveFeature(
+                FaceReference("F1.bottom"),
+                "0 mm",
+                rotations = listOf(FaceRotation(FaceReference("F1.bottom"), about, "-5 deg")),
+            )
+            val evaluation = Evaluator().evaluate(filleted.adding("extension", turned).first)
+            assertEquals(emptyList(), evaluation.problems, "turned about $about")
+            assertEquals(listOf("F1", "F4", "F2", "F3"), evaluation.order.map { it.value }, "the move before the fillet round it")
         }
     }
 
