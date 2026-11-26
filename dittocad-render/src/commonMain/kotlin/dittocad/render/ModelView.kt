@@ -10,7 +10,6 @@ import de.fabmax.kool.math.rad
 import de.fabmax.kool.modules.ksl.KslComputeShader
 import de.fabmax.kool.modules.ksl.KslShader
 import de.fabmax.kool.pipeline.AttachmentConfig
-import de.fabmax.kool.pipeline.BufferedImageData2d
 import de.fabmax.kool.pipeline.ClearColorFill
 import de.fabmax.kool.pipeline.ComputePass
 import de.fabmax.kool.pipeline.DrawPipeline
@@ -75,9 +74,6 @@ private const val LAST = Int.MAX_VALUE
 /** The hidden layers, after the model and before the frame is made opaque, in the order given. */
 private const val HIDDEN = LAST - 1
 
-/** The move handle, after the model and every hidden layer. */
-private const val GIZMO = LAST - 1
-
 /** The corners of the square covering the whole image, in clip space, in order round it. */
 internal val WHOLE_IMAGE = listOf(-1f to -1f, 1f to -1f, 1f to 1f, -1f to 1f)
 
@@ -130,12 +126,10 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
         if (synced?.first === scene) emptyList() else packs.outsideRuns(batches.toJoin(meshesDrawnFor(scene)))
 
     private val batches = Batches(model, packs, culling) { batch ->
-        batch.shade(shaders.batchFaces)
+        batch.shade(shaders.batchFaces, shaders.batchPulledLines, shaders.batchLines)
         batch.faces.drawGroupId = OPAQUE_FACES
-        batch.edges.drawGroupId = OPAQUE_EDGES
-        batch.lineShader.bind(states)
-        batch.lineShader.bindTexture2d(SLOTS).set(slots.texture)
-        batch.culler?.mark?.bindTexture2d(SLOTS)?.set(slots.texture)
+        batch.edges.forEach { it.drawGroupId = OPAQUE_EDGES }
+        batch.marks.forEach { it.bindTexture2d(SLOTS).set(slots.texture) }
         shaders.bindSlots(slots.texture)
     }
 
@@ -151,11 +145,13 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
         model.addNode(it, 0)
     }
 
-    // The move handle, in front of the model and before the frame is made opaque.
-    private val gizmo = GizmoNode().also {
-        it.drawGroupId = GIZMO
-        model.addNode(it)
+    // The move handle, drawn in a picture of its own and laid over the model's as it is shown.
+    private val gizmo = GizmoNode()
+    private val gizmoPass = GizmoPass(gizmo).also {
+        it.isEnabled = false
+        kool.addOffscreenPass(it)
     }
+    private val noGizmo = de.fabmax.kool.pipeline.SingleColorTexture(de.fabmax.kool.util.Color(0f, 0f, 0f, 0f))
 
     /** How many times the move handle's mesh has been made: once for each change of its parts. */
     val gizmoBuilds: Int get() = gizmo.builds
@@ -231,12 +227,16 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
      */
     suspend fun linesDrawn(): Int {
         var drawn = 0
-        for (batch in batches.each) drawn += batch.culler?.drawn() ?: batch.lineCount
+        for (batch in batches.each) drawn += batch.linesDrawn()
         return drawn
     }
 
-    /** How many draws the bodies take a frame, besides those seen through: two a batch. */
-    val bodyDraws: Int get() = 2 * batches.faces.size
+    /** How many draws the bodies take a frame, besides those seen through: a batch's faces, and each part of its lines. */
+    val bodyDraws: Int get() {
+        var draws = 0
+        batches.forEach { draws += 1 + it.edges.size }
+        return draws
+    }
 
     /** Whether the GPU times each of the view's passes, for [gpuNanos]. */
     private var profiled = false
@@ -244,12 +244,13 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
     /** Has the GPU time each of the view's passes from now on: a few timestamps a frame. */
     fun profileGpu() {
         profiled = true
-        listOf(picture, seen, kool.mainRenderPass).forEach { it.isProfileGpu = true }
+        listOf(picture, seen, gizmoPass, kool.mainRenderPass).forEach { it.isProfileGpu = true }
     }
 
     /** The GPU's time for the view's passes, as last read back (a frame or two late); 0 unless [profileGpu] was asked. */
     val gpuNanos: Long
         get() = picture.tGpu.inWholeNanoseconds + (if (seen.isEnabled) seen.tGpu.inWholeNanoseconds else 0L) +
+            (if (gizmoPass.isEnabled) gizmoPass.tGpu.inWholeNanoseconds else 0L) +
             kool.mainRenderPass.tGpu.inWholeNanoseconds
 
     /** Whether the picture changed size or kind with the frame shown last: such a frame is drawn at the old size. */
@@ -295,6 +296,10 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
         val shader = if (frame.smoothing.fast) fast else plain
         shown.shader = shader
         shader.bindTexture2d(PICTURE).set(picture.picture)
+        val handle = frame.gizmo != null
+        gizmoPass.isEnabled = handle
+        if (handle) gizmoPass.drawAt(frame.framing.width, frame.framing.height, eyes)
+        shader.bindTexture2d(GIZMO_PICTURE).set(if (handle) gizmoPass.picture else noGizmo)
         val blooming = frame.bloom && states.glowing
         glow.isEnabled = blooming
         bloom.isEnabled = blooming
@@ -335,8 +340,7 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
         if (slots.room(batches.slotsUsed)) {
             shaders.bindSlots(slots.texture)
             batches.forEach { batch ->
-                batch.lineShader.bindTexture2d(SLOTS).set(slots.texture)
-                batch.culler?.mark?.bindTexture2d(SLOTS)?.set(slots.texture)
+                batch.marks.forEach { it.bindTexture2d(SLOTS).set(slots.texture) }
             }
         }
         unused.forEach(slots::hide)
@@ -393,18 +397,14 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
             // Resizing makes the pass a new texture: each layer reads the one drawn this frame.
             hidden.forEach { it.read(seen.ids) }
         }
-        if (rebind) {
-            shaders.rebind()
-            batches.forEach { batch -> batch.lineShader.bind(states) }
-        }
+        if (rebind) shaders.rebind()
         val seeThrough = mutableListOf<Pair<Double, Node>>()
         val throughs = seenThrough(frame)
         aloneOf(frame.scene, throughs, placing).forEach { (_, node) -> seeThrough += node.distanceFrom(eye, forward) to node }
         slots.upload()
         shaders.shade(shading, seeThrough.isNotEmpty())
         batches.forEach { batch ->
-            batch.lineShader.shadeLines(shading)
-            batch.culler?.mark?.shadeCulling(shading)
+            batch.marks.forEach { it.shadeCulling(shading) }
         }
         sheets.second.forEachIndexed { index, sheet ->
             sheet.colour(frame.look.sheets.getOrElse(index) { 0 })
@@ -612,6 +612,8 @@ private class BodyShaders(private val states: FaceStates) {
     }
 
     val batchFaces by lazy { make(faceShader(seeThrough = false, batched = true), Drawing.FACES, batched = true) }
+    val batchLines by lazy { make(lineShader(batched = true), Drawing.LINES, batched = true) }
+    val batchPulledLines by lazy { make(lineShader(batched = true, pulled = true), Drawing.LINES, batched = true) }
     val batchSeen by lazy { make(seenShader(batched = true), Drawing.SEEN, batched = true) }
     val batchGlow by lazy { make(glowShader(batched = true), Drawing.GLOW, batched = true) }
     val through by lazy { make(faceShader(seeThrough = true), Drawing.FACES, batched = false) }
@@ -907,7 +909,7 @@ private class HiddenNode(seen: Texture2d) : Node("hidden") {
         val marks = Uint8Buffer(STATE_ROW * rows)
         given.forEach { marks[it] = BYTE.toUByte() }
         marks[0] = 0.toUByte()
-        members.uploadLazy(BufferedImageData2d(marks, STATE_ROW, rows, TexFormat.R))
+        members.uploadLazy(imageOf(marks, STATE_ROW, rows, TexFormat.R))
     }
 
     /** Writes the triangles of [given], unless they are the meshes written last. */

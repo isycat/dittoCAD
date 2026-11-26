@@ -6,7 +6,6 @@ import dittocad.model.document.FeatureId
 import dittocad.render.Pace
 import dittocad.render.PresentTimes
 import dittocad.render.SurfaceAsked
-import dittocad.ui.PointerFraction
 import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.ui.Tab
@@ -255,7 +254,6 @@ private suspend fun pointerChecks(workspace: Workspace, session: Session, target
  */
 private suspend fun orbitStarts(session: Session, target: Component, how: String) {
     val probe = OrbitStartProbe(session, target, refreshPeriod.takeIf { it > 0 } ?: (NANOS_IN_SECOND / DEFAULT_REFRESH))
-    val readBefore = PointerFraction.readWhileHanding
     val handedBefore = PointerPace.installed?.handed ?: 0L
     repeat(ORBIT_STARTS) { start ->
         val drag = probe.drag()
@@ -265,12 +263,7 @@ private suspend fun orbitStarts(session: Session, target: Component, how: String
                 "dead zone (pixel $first): ${probe.said(drag, first)}; from pixel $MID_PIXEL, mid-drag: ${probe.said(drag, MID_PIXEL)}",
         )
     }
-    // A move the system's cursor is read for is read by the interface as it is handed on, so the part of a point read
-    // for it is what the interface adds to it, never another's.
-    println(
-        "orbit check, orbit starts $how: of ${(PointerPace.installed?.handed ?: 0L) - handedBefore} pointer events handed on, " +
-            "${PointerFraction.readWhileHanding - readBefore} moves read by the interface as they were handed",
-    )
+    println("orbit check, orbit starts $how: ${(PointerPace.installed?.handed ?: 0L) - handedBefore} pointer events handed on")
 }
 
 /** When each move of a drag was posted, a pixel at a time, and the window frames that turned the view, with the last pixel posted by each. */

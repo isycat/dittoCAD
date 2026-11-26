@@ -74,7 +74,9 @@ $img = "$wt\dittocad-desktop\build\app-image\dittoCAD"
 $jarFile = Get-ChildItem "$img\app" -Filter *.jar | Sort-Object Length -Descending | Select-Object -First 1
 $java = "$img\runtime\bin\java.exe"
 # As the app's own options (appJvmOptions in dittocad-desktop/build.gradle.kts), so what is trained is what runs.
-$jvm = @('-Djpackage.app-version=1.0', '--enable-native-access=ALL-UNNAMED', '-XX:+ExplicitGCInvokesConcurrent', '-XX:GCTimeRatio=4', '-XX:MaxHeapFreeRatio=30', '-XX:MinHeapFreeRatio=10', '-XX:G1PeriodicGCInterval=5000')
+$scratchHome = Join-Path $home_ 'home'
+New-Item -ItemType Directory -Force $scratchHome | Out-Null
+$jvm = @('-Djpackage.app-version=1.0', "-Duser.home=$scratchHome", '--enable-native-access=ALL-UNNAMED', '-XX:+ExplicitGCInvokesConcurrent', '-XX:GCTimeRatio=4', '-XX:MaxHeapFreeRatio=30', '-XX:MinHeapFreeRatio=10', '-XX:G1PeriodicGCInterval=5000')
 $model = Join-Path $home_ 'smoke-model.dittocad'
 Copy-Item -Force "$wt\samples\sample-model.dittocad" $model
 $quoted = @($stepFiles | ForEach-Object { "`"$_`"" })
@@ -204,7 +206,7 @@ $trial = Join-Path $home_ 'portable-trial'
 Remove-Item -Recurse -Force $trial -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force "$trial\run", "$trial\cache" | Out-Null
 Copy-Item $exe "$trial\run\"
-$env:DITTOCAD_CACHE = "$trial\cache"; $env:JAVA_TOOL_OPTIONS = '-XX:AOTMode=required'
+$env:DITTOCAD_CACHE = "$trial\cache"; $env:JAVA_TOOL_OPTIONS = "-XX:AOTMode=required -Duser.home=$scratchHome"
 $pp = Start-Process "$trial\run\dittoCAD.exe" -ArgumentList '--window-check', "`"$model`"" -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $home_ 'portable-check.log') -RedirectStandardError (Join-Path $home_ 'portable-check.log.err')
 $env:DITTOCAD_CACHE = $null; $env:JAVA_TOOL_OPTIONS = $null
 $null = $pp.Handle

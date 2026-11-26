@@ -6,6 +6,7 @@ import dittocad.code.readNames
 import dittocad.model.evaluation.Ahead
 import dittocad.model.evaluation.Builds
 import dittocad.model.evaluation.buildsWorkedOut
+import dittocad.model.evaluation.edited
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
@@ -49,8 +50,9 @@ private const val TEN = 10
 /** How many places on the model a construction plane through them is fixed by. */
 const val PLANE_PLACES = 3
 
-// How many parts a document looks for along its parts before it makes a map of them all.
-private const val FEW_LOOKED = 4
+// How many parts a document looks for along its parts before it makes a map of them all: an edit of one part among
+// many asks for it a dozen times or so, and a map of every part cost an edit about 64 bytes a part (PERF-28).
+private const val FEW_LOOKED = 32
 
 /**
  * The first part [id], looked for along the parts while few are asked for and [Document.partsById] is not made: an
@@ -1099,8 +1101,15 @@ data class Document(
      */
     @Transient val upgradeFrom: Int? = null,
 ) {
-    /** The parts by id, found once a document however many are looked up: an assembly of hundreds asks per part; the first of an id. */
-    @Transient private val partsByIdMade = lazy { parts.asReversed().associateBy { it.id } }
+    /**
+     * The parts by id, found once a document however many are looked up: an assembly of hundreds asks per part; the first
+     * of an id. A document made by editing a part of one that had found them carries them on, that part's changed
+     * ([updatingPart]): a map of every part made again cost an edit of one about 64 bytes a part (PERF-28).
+     */
+    @Transient private val partsByIdMade = lazy { partsCarried ?: parts.asReversed().associateBy { it.id } }
+
+    // The parts by id as carried on from the document this one was made from by editing a part, if it was.
+    @Transient private var partsCarried: Map<PartId, Part>? = null
 
     val partsById: Map<PartId, Part> by partsByIdMade
 
@@ -1119,7 +1128,7 @@ data class Document(
     // How many parts were looked for by [partFound] before [partsById] was made.
     @Transient internal var partsLooked = 0
 
-    fun part(id: PartId): Part = partsById[id] ?: throw NoSuchElementException("no part $id")
+    fun part(id: PartId): Part = partFound(id) ?: throw NoSuchElementException("no part $id")
 
     /**
      * Which parts each assembly holds, in it or in an assembly inside it, however deep, in the document's order: found
@@ -1154,11 +1163,23 @@ data class Document(
     }
 
     /** The document with [id] changed by [change], which keeps its id. */
-    fun updatingPart(id: PartId, change: (Part) -> Part): Document = copy(
-        parts = parts.map { part ->
-            if (part.id == id) change(part).also { require(it.id == id) { "part $id cannot become ${it.id}" } } else part
-        },
-    )
+    fun updatingPart(id: PartId, change: (Part) -> Part): Document {
+        var changed: Part? = null
+        var count = 0
+        val updated = copy(
+            parts = parts.map { part ->
+                if (part.id != id) return@map part
+                count++
+                change(part).also {
+                    require(it.id == id) { "part $id cannot become ${it.id}" }
+                    if (changed == null) changed = it
+                }
+            },
+        )
+        val first = changed
+        if (partsMapped && count == 1 && first != null) updated.partsCarried = partsById.edited(mapOf(id to first))
+        return updated
+    }
 
     /** The document without part [id], and without the joints that hold it and where it was placed. */
     fun removingPart(id: PartId): Document = copy(

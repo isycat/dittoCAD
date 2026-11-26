@@ -10,6 +10,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.evaluation.baseOf
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
+import dittocad.viewport.Projector
 import dittocad.viewport.Ray
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBodies
@@ -425,6 +426,47 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
             .map { it.first }
             .distinct()
     }
+
+    /**
+     * The point of an edge drawn nearest [pixel] for [aim], seen or not, however far from it: the bodies opened nearest
+     * first by the tree of their boxes, and in each the pieces of its edges nearest first by theirs, each search ending
+     * once no box left may be drawn nearer than the nearest piece found. What it looks at is a few nodes and pieces round
+     * that point, whatever the model's size; the bodies far from it are never opened. Null with no edge drawn in front of
+     * the eye. Where the view turns about with the pointer over no volume (owner, 2026-11-24): every edge of the model put
+     * on the screen first took the RC buggy half a second a press (owner, 2026-11-26).
+     */
+    fun nearestDrawnTo(pixel: Offset, aim: Aim): Vec3? {
+        val ray = aim.rayAt(pixel)
+        val screen = Projector(aim.camera, aim.size.first, aim.size.second)
+        var nearest: Vec3? = null
+        var pixels = Double.POSITIVE_INFINITY
+        val within = { pixels }
+        for (run in listOfNotNull(head, tail)) {
+            work.add(
+                run.tree.nearest(screen, pixel, within) { entry ->
+                    val body = run.byBody[run.drawn[entry]]
+                    val pieces = body.pieces
+                    for (piecesRun in pieces.runs) {
+                        work.add(
+                            piecesRun.tree.nearest(screen, pixel, within) { piece ->
+                                val drawn = piecesRun.edgeOf(piece)
+                                if (!pieces.drawn(piecesRun, drawn)) return@nearest
+                                work.add(1)
+                                val start = piecesRun.startOf(piece)
+                                val point = closestToRay(drawn.points[start], drawn.points[start + 1], ray.origin, ray.direction)
+                                val off = point?.let { aim.pixelsFrom(it, pixel) }?.toDouble()
+                                if (point != null && off != null && off < pixels) {
+                                    nearest = point
+                                    pixels = off
+                                }
+                            },
+                        )
+                    }
+                },
+            )
+        }
+        return nearest
+    }
 }
 
 /** [head]'s items, then [tail]'s, read through, never copied. */
@@ -433,23 +475,6 @@ private class Joined<T>(private val head: List<T>, private val tail: List<T>) : 
 
     override fun get(index: Int): T = if (index < head.size) head[index] else tail[index - head.size]
 }
-
-/**
- * How wide [pixels] are in the model at a distance along a ray from the eye: wider the further in a perspective view,
- * the same everywhere in a parallel one. Generous, as the distance along a ray is at least the depth.
- */
-private fun Aim.widthAt(pixels: Float): SightTree.Reach {
-    val perPixel = 2.0 * tan(camera.fieldOfView / 2) / size.second
-    return if (camera.orthographic) {
-        val width = pixels * perPixel * camera.distance
-        SightTree.Reach { width }
-    } else {
-        SightTree.Reach { distance -> pixels * perPixel * distance }
-    }
-}
-
-/** The ray from the eye through [pixel]. */
-private fun Aim.rayAt(pixel: Offset) = camera.ray(pixel.x.toDouble(), pixel.y.toDouble(), size.first, size.second)
 
 /** How many pixels [point] is drawn from [pixel], or null where it is not drawn. */
 private fun Aim.pixelsFrom(point: Vec3, pixel: Offset): Float? =
@@ -668,7 +693,7 @@ private const val PARALLEL_SEGMENT = 1e-12
  * The items a tree search finds, gathered in a growing array of plain numbers: a list of them boxed each, and one was
  * made for each body the pointer's ray was asked of, found anything or not, every frame it moved.
  */
-private class Gathered : SightTree.Found {
+internal class Gathered : SightTree.Found {
     private var items = IntArray(INITIAL)
     private var size = 0
     private var stack = IntArray(INITIAL)
@@ -696,6 +721,9 @@ private class Gathered : SightTree.Found {
         for (at in 0 until size) if (kept == 0 || items[kept - 1] != items[at]) items[kept++] = items[at]
         size = kept
     }
+
+    /** The items, in order. */
+    fun sorted(): IntArray = items.copyOf(size).apply { sort() }
 
     /** Hands [each] the items in order. */
     inline fun sortedEach(each: (Int) -> Unit) {

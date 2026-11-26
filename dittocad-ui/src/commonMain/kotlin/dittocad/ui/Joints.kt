@@ -11,6 +11,7 @@ import dittocad.model.document.FaceReference
 import dittocad.model.document.HandleOwner
 import dittocad.model.document.Joint
 import dittocad.model.document.JointKind
+import dittocad.model.document.Part
 import dittocad.model.document.PartFace
 import dittocad.model.document.PartId
 import dittocad.model.evaluation.AxisInference
@@ -155,14 +156,21 @@ internal fun Session.partFaceOf(key: FaceKey) = PartFace(view.drawing.partOf(key
  */
 internal class JointPlacing private constructor(
     private val key: List<Any>,
+    // The parts it placed, of whose ids it read the order.
+    private val parts: List<Part>,
     private val made: List<Evaluation>,
     val placed: PartsPlaced,
     val joined: Joined,
     val solves: Int,
 ) {
     /** Whether this placing read [key] and the parts as made in [now], each the very same evaluation. */
-    private fun reads(key: List<Any>, now: List<Evaluation>): Boolean =
-        this.key == key && made.size == now.size && made.zip(now).all { (was, then) -> was === then }
+    private fun reads(key: List<Any>, parts: List<Part>, now: List<Evaluation>): Boolean =
+        this.key == key && sameIds(parts) && made.size == now.size && made.zip(now).all { (was, then) -> was === then }
+
+    // Whether [parts] have the ids of the parts it placed, in their order: compared one by one, never listed, which made
+    // a list of every part's id for each edit of one (PERF-28).
+    private fun sameIds(parts: List<Part>): Boolean =
+        parts === this.parts || (parts.size == this.parts.size && parts.indices.all { parts[it].id == this.parts[it].id })
 
     companion object {
         /**
@@ -183,15 +191,15 @@ internal class JointPlacing private constructor(
             )
             // Read as the links leave the places, which the window writes into the document: the next run reads them so.
             val start = placed.placedIn(document)
-            val key = listOf(document.joints, links, start.places, document.parts.map { it.id }, named, parameters, writes)
-            if (previous?.reads(key, made) == true) return previous
+            val key = listOf(document.joints, links, start.places, named, parameters, writes)
+            if (previous?.reads(key, document.parts, made) == true) return previous
             val joined = Joining.placed(
                 start,
                 { evaluationOf(it).bodies.values },
                 parameters,
                 { part, element -> evaluationOf(part).offsetOf(element) },
             )
-            return JointPlacing(key, made, placed, joined, (previous?.solves ?: 0) + 1)
+            return JointPlacing(key, document.parts, made, placed, joined, (previous?.solves ?: 0) + 1)
         }
     }
 }

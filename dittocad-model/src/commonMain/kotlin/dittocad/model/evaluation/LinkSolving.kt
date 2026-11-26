@@ -25,6 +25,7 @@ import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SnapLink
 import dittocad.model.document.locationHolderOf
+import dittocad.model.document.partFound
 import dittocad.model.document.standsAsMade
 import dittocad.numbers.Notation
 import kotlin.math.abs
@@ -83,7 +84,7 @@ class Solving(
         /** The links of [document] holding features and elements of part [part] to places on it, written by [writes]. */
         fun of(document: Document, part: PartId, writes: Notation): Solving {
             val within = document.snapLinks.filter { it.handle.part == part && it.to.part == part }
-            val held = document.partsById[part]
+            val held = document.partFound(part)
             return Solving(
                 within.mapNotNull { link ->
                     when (val owner = link.handle.of) {

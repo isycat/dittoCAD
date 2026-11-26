@@ -1,7 +1,7 @@
 package dittocad.desktop
 
-import androidx.compose.ui.geometry.Offset
-import dittocad.ui.PointerFraction
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.channels.Channel
 import java.awt.AWTEvent
 import java.awt.EventQueue
 import java.awt.GraphicsEnvironment
@@ -18,16 +18,19 @@ import java.util.concurrent.TimeUnit
  * where the pointer is, the latest winning; a wheel's turns add up; what is kept is handed on a frame after the last
  * handed on, and at once before any other pointer event, a press or a release, so nothing is reordered or lost. A
  * mouse at 4000 Hz costs the window's thread what one at the screen's own rate does.
+ *
+ * What is kept is handed on as each frame is drawn ([handOnFrames]), so each frame turns the view by all the pointer
+ * went since the frame before, and by nothing it has not: a timer of its own, at the screen's rate but not in step with
+ * the frames drawn, beat against them, so one frame took two moves and the next none, and a steady drag turned the view
+ * in uneven steps (owner, 2026-11-26). The timer is kept only for a window that draws no frames, two frames late.
  */
 internal class PointerPace(private val frameNanos: Long) : EventQueue() {
     private var heldMove: MouseEvent? = null
     private var heldWheel: MouseWheelEvent? = null
-    private val cursor = SystemCursor()
+    private val handing = HandOn(frameNanos)
 
-    // When what is kept may next be handed on: a frame after the last time it was due, so a late hand-on never puts the
-    // next one later; or a frame on from now, after the pointer rested.
-    private var nextDue = Long.MIN_VALUE / 2
-    private var waiting = false
+    // Told when a move or a wheel turn is kept, for the next frame drawn to hand it on.
+    private val kept = Channel<Unit>(Channel.CONFLATED)
     private val timer: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { run ->
         Thread(run, "pointer pace").apply { isDaemon = true }
     }
@@ -68,24 +71,35 @@ internal class PointerPace(private val frameNanos: Long) : EventQueue() {
             heldMove = event
         }
         val now = System.nanoTime()
-        when {
-            // After the pointer rested a frame or more, its first move goes at once.
-            !waiting && now - nextDue >= frameNanos -> handDue(now)
-            // While it moves, on the frames' grid, the same way whatever its rate.
-            !waiting -> {
-                waiting = true
-                val wait = (nextDue - now).coerceAtLeast(0L)
-                timer.schedule({ EventQueue.invokeLater { handDue(System.nanoTime()) } }, wait, TimeUnit.NANOSECONDS)
+        when (handing.kept(now)) {
+            HandOn.At.NOW -> handKept().also { handing.handed(now) }
+            HandOn.At.FRAME -> {
+                kept.trySend(Unit)
+                // For a window that draws no frame: handed on two frames late, as a frame would have.
+                timer.schedule({ EventQueue.invokeLater { handLate(System.nanoTime()) } }, 2 * frameNanos, TimeUnit.NANOSECONDS)
             }
+            HandOn.At.WAITING -> Unit
         }
     }
 
-    /** Hands on what is kept as it falls due at [now]. */
-    private fun handDue(now: Long) {
-        waiting = false
-        if (heldMove == null && heldWheel == null) return
-        nextDue = if (now - nextDue >= frameNanos) now + frameNanos else nextDue + frameNanos
-        handKept()
+    /**
+     * Hands on what is kept as each frame of the window is drawn, from the frame's own clock: called from the window's
+     * composition, it runs as long as the window does.
+     */
+    suspend fun handOnFrames() {
+        while (true) {
+            kept.receive()
+            withFrameNanos { }
+            handFrame(System.nanoTime())
+        }
+    }
+
+    private fun handFrame(now: Long) {
+        if (handing.frame()) handKept().also { handing.handed(now) }
+    }
+
+    private fun handLate(now: Long) {
+        if (handing.late(now)) handKept().also { handing.handed(now) }
     }
 
     /** Hands on what is kept, the move before the wheel, as they came. */
@@ -96,18 +110,7 @@ internal class PointerPace(private val frameNanos: Long) : EventQueue() {
         heldWheel = null
         if (move == null && wheel == null) return
         handed++
-        move?.let {
-            // What the system's cursor says of where the pointer is, to the part of a point the event rounded away: read
-            // here, once for each move handed on, at most once a frame.
-            PointerFraction.now = cursor.fractionOf(it)
-            PointerFraction.handing = true
-            try {
-                super.dispatchEvent(it)
-            } finally {
-                PointerFraction.now = Offset.Zero
-                PointerFraction.handing = false
-            }
-        }
+        move?.let { super.dispatchEvent(it) }
         wheel?.let { super.dispatchEvent(it) }
     }
 
@@ -149,6 +152,36 @@ private fun added(first: MouseWheelEvent, then: MouseWheelEvent) = MouseWheelEve
     first.wheelRotation + then.wheelRotation,
     first.preciseWheelRotation + then.preciseWheelRotation,
 )
+
+/**
+ * When a pointer move kept is handed on: at once after the pointer rested a frame or more, else with the next frame
+ * drawn; a window that draws none hands it on two frames late. The window's thread alone asks it.
+ */
+internal class HandOn(private val frameNanos: Long) {
+    enum class At { NOW, FRAME, WAITING }
+
+    private var last = Long.MIN_VALUE / 2
+    private var waiting = false
+
+    /** A move or a wheel turn kept at [now]: whether it goes at once, waits for the next frame, or waits already. */
+    fun kept(now: Long): At = when {
+        waiting -> At.WAITING
+        now - last >= frameNanos -> At.NOW
+        else -> At.FRAME.also { waiting = true }
+    }
+
+    /** A frame is drawn: whether what is kept goes now. */
+    fun frame(): Boolean = waiting
+
+    /** The timer for a window that draws no frame came at [now]: whether what is kept goes now. */
+    fun late(now: Long): Boolean = waiting && now - last >= 2 * frameNanos
+
+    /** What was kept went at [now]. */
+    fun handed(now: Long) {
+        waiting = false
+        last = now
+    }
+}
 
 private const val NANOS_PER_SECOND = 1_000_000_000L
 private const val DEFAULT_RATE = 60

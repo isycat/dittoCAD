@@ -330,7 +330,10 @@ class Evaluator(
 
     /** Lets go of the evaluations of parts [document] no longer has, keeping the work they did counted. */
     private fun letGoOfGoneParts(document: Document) {
+        val before = partsLetGo
         partsLetGo = document.parts
+        // The same parts, some edited: none gone, and no map of them made to say so.
+        if (before != null && before.size == document.parts.size && before.indices.all { before[it].id == document.parts[it].id }) return
         parts.keys.filterNot { it in document.partsById }.forEach { gone ->
             parts.remove(gone)?.let {
                 computedByGoneParts += it.did.computations

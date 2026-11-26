@@ -18,10 +18,11 @@ import kotlin.test.assertTrue
 
 /**
  * The pointer asks after only what is drawn near it (the Wabeco lag: each move measured every vertex and every piece of
- * every edge). What the screen index answers holds everything within reach, however the camera looks: from afar, from
- * the side, and from so near that edges reach behind the eye.
+ * every edge). What the scene's snap trees answer holds everything within reach, however the camera looks: from afar,
+ * from the side, and from so near that edges reach behind the eye; and they are made once for the scene, whatever the
+ * camera does.
  */
-class ScreenIndexTest {
+class SnapTreesTest {
     private val scene = Scene(
         (0 until GRID * GRID).map { index ->
             val at = Transform.translation(Vec3((index % GRID) * PITCH, (index / GRID) * PITCH, 0.0))
@@ -41,13 +42,33 @@ class ScreenIndexTest {
     )
 
     @Test
-    fun everyVertexAndEdgeWithinReachIsAskedAfter() {
-        val corners = pickables.vertices.keys.map { it.vertex.position }
+    fun everyPlaceAndPieceWithinReachIsAskedAfter() {
+        val snaps = SnapTrees(scene)
         for (camera in cameras) {
-            val index = ScreenIndex(Aim(scene, picking, camera, WIDTH to HEIGHT, REACH), corners, pickables.edges.map { it.points })
+            val aim = Aim(scene, picking, camera, WIDTH to HEIGHT, REACH, snaps)
             val pixels = (0 until WIDTH step STEP).flatMap { x -> (0 until HEIGHT step STEP).map { y -> Offset(x.toFloat(), y.toFloat()) } }
-            pixels.forEach { pixel -> checkAt(pixel, camera, index, corners) }
+            pixels.forEach { pixel -> checkAt(pixel, camera, aim, snaps) }
         }
+    }
+
+    /**
+     * Turning the view makes nothing again: a camera's first look near the pointer walks the trees made for the scene,
+     * a few nodes, never every place and piece of the model put on the screen (the RC buggy's first hover after a turn).
+     */
+    @Test
+    fun aTurnedViewLooksUpWhatIsNearThePointerInTheTreesKept() {
+        val snaps = SnapTrees(scene)
+        val middle = Offset(WIDTH / 2f, HEIGHT / 2f)
+        Aim(scene, picking, framed, WIDTH to HEIGHT, REACH, snaps).snapAt(middle) { true }
+        val before = snaps.work.count
+        repeat(TURNS) { turn ->
+            val turned = framed.copy(yaw = framed.yaw + turn * 0.05)
+            Aim(scene, picking, turned, WIDTH to HEIGHT, REACH, snaps).snapAt(middle) { true }
+        }
+        val looked = (snaps.work.count - before) / TURNS
+        val all = snaps.places.size + snaps.segments.size
+        println("a turned view's first snap looked at $looked nodes, of ${snaps.places.size} places and ${snaps.segments.size} pieces")
+        assertTrue(looked * 10 < all, "$looked nodes a look, of $all places and pieces")
     }
 
     /**
@@ -73,17 +94,16 @@ class ScreenIndexTest {
     }
 
     /** Every vertex and edge within reach of [pixel] as [camera] draws them is among those [index] asks after. */
-    private fun checkAt(pixel: Offset, camera: Camera, index: ScreenIndex, corners: List<Vec3>) {
-        val vertices = index.verticesNear(pixel, REACH).toSet()
-        corners.indices.filter { within(camera, corners[it], pixel) }
-            .forEach { assertTrue(it in vertices, "vertex $it within reach of $pixel, $camera") }
-        val edges = index.edgesNear(pixel, REACH).toSet()
+    private fun checkAt(pixel: Offset, camera: Camera, aim: Aim, snaps: SnapTrees) {
+        val places = snaps.placesNear(aim, pixel, REACH).toSet()
+        snaps.places.indices.filter { within(camera, snaps.places[it].second, pixel) }
+            .forEach { assertTrue(it in places, "place $it within reach of $pixel, $camera") }
+        val pieces = snaps.segmentsNear(aim, pixel, REACH).toSet()
         val ray = camera.ray(pixel.x.toDouble(), pixel.y.toDouble(), WIDTH, HEIGHT)
-        pickables.edges.indices.filter { edge ->
-            pickables.edges[edge].points.zipWithNext().any { (a, b) ->
-                closestToRay(a, b, ray.origin, ray.direction)?.let { within(camera, it, pixel) } == true
-            }
-        }.forEach { assertTrue(it in edges, "edge $it within reach of $pixel, $camera") }
+        snaps.segments.indices.filter { piece ->
+            val (a, b) = snaps.segments[piece].second
+            closestToRay(a, b, ray.origin, ray.direction)?.let { within(camera, it, pixel) } == true
+        }.forEach { assertTrue(it in pieces, "piece $it within reach of $pixel, $camera") }
     }
 
     private fun within(camera: Camera, point: Vec3, pixel: Offset): Boolean = pixelsFrom(camera, point, pixel)?.let { it <= REACH } == true
@@ -99,5 +119,6 @@ class ScreenIndexTest {
         const val HEIGHT = 320
         const val STEP = 9
         const val REACH = 8f
+        const val TURNS = 10
     }
 }

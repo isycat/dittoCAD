@@ -174,7 +174,10 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
             }
         val corner = with(density) { CORNER_SNAP.toPx() }
         val aims =
-            remember(shown, picking, width, height, corner) { ByCamera { seen -> Aim(shown, picking, seen, width to height, corner) } }
+            remember(shown, picking, width, height, corner) {
+                val snaps = SnapTrees(shown)
+                ByCamera { seen -> Aim(shown, picking, seen, width to height, corner, snaps) }
+            }
         val aimNow = remember(aims) { { aims.of(session.view.camera) } }
         val seenNow = remember(aimNow) { { at: Vec3 -> aimNow().visible(at) } }
         // Looked at whole, a click is for a part: an edge or a vertex is picked with the pointer on it, else the face under
@@ -201,7 +204,9 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
             })
         val gestures = remember(session) { ViewportGestures(session, { current }, actions) }
         motion?.let { motion ->
-            FlyEachFrame(session, motion) { orbitPivot(session, current.aim, session.view.orbitAbout, session.view.pointer) }
+            FlyEachFrame(session, motion) {
+                orbitPivot(session, current.aim, current.pickables, session.view.orbitAbout, session.view.pointer)
+            }
         }
         remember { listenForWheelNotches() }
         val input = Modifier.pointerSteps(session, holdMillis = { gestures.holdMillis(this) }) { gestures.on(this, it) }
@@ -835,7 +840,8 @@ private class ViewportGestures(private val session: Session, private val picture
         if (pivot == null && grabbed == null) OrbitStarts.log?.moved(button == PointerButton.Primary, behindOf(session))
         session.view.camera = if (button == PointerButton.Primary) {
             // About one point for the whole drag, found as it starts.
-            val about = pivot ?: orbitPivot(session, picture().aim, session.view.orbitAbout, start).also { pivot = it }
+            val about = pivot ?: picture().let { orbitPivot(session, it.aim, it.pickables, session.view.orbitAbout, start) }
+                .also { pivot = it }
             // Turned as the pointer goes, and shown locked where that comes face-on: the drag goes on from where it turned to.
             val turned = (orbiting ?: session.view.camera).orbitedAbout(about, -by.x * ORBIT_RATE, by.y * ORBIT_RATE)
             orbiting = turned
@@ -1154,7 +1160,7 @@ private class ViewportGestures(private val session: Session, private val picture
         val aim = picture().aim
         val zoomed = session.view.camera.zoomed(factor, at.x.toDouble(), at.y.toDouble(), width, height, under)
         // Zoomed and looking at what is at the middle then, as one change of the camera a frame, not two.
-        session.view.camera = session.middleLookedAt(Aim(aim.scene, aim.picking, zoomed, aim.size, aim.snap))
+        session.view.camera = session.middleLookedAt(Aim(aim.scene, aim.picking, zoomed, aim.size, aim.snap, aim.snaps))
     }
 }
 

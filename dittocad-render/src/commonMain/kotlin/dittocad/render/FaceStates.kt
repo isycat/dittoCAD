@@ -1,6 +1,5 @@
 package dittocad.render
 
-import de.fabmax.kool.pipeline.BufferedImageData2d
 import de.fabmax.kool.pipeline.MipMapping
 import de.fabmax.kool.pipeline.SamplerSettings
 import de.fabmax.kool.pipeline.TexFormat
@@ -149,7 +148,7 @@ internal class FaceStates {
         if (!changed) return
         changed = false
         uploads++
-        texture.uploadLazy(BufferedImageData2d(buffer, STATE_ROW, rows, TexFormat.RGBA))
+        texture.uploadLazy(imageOf(buffer, STATE_ROW, rows, TexFormat.RGBA))
     }
 
     private fun write(id: Int, red: Int, green: Int, blue: Int, alpha: Int) = put(id * TEXELS_PER_FACE, red, green, blue, alpha)
@@ -174,6 +173,6 @@ internal class FaceStates {
             MipMapping.Off,
             SamplerSettings().nearest(),
             "face states $rows",
-        ).apply { uploadLazy(BufferedImageData2d(Uint8Buffer(STATE_ROW * rows * RGBA), STATE_ROW, rows, TexFormat.RGBA)) }
+        ).apply { uploadLazy(imageOf(Uint8Buffer(STATE_ROW * rows * RGBA), STATE_ROW, rows, TexFormat.RGBA)) }
     }
 }

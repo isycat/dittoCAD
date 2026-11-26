@@ -38,6 +38,7 @@ import dittocad.model.document.keepingImportValues
 import dittocad.model.document.lockedChanged
 import dittocad.model.document.lockedPartChanged
 import dittocad.model.document.parametersAbove
+import dittocad.model.document.partFound
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.FeatureOutcome
@@ -834,7 +835,11 @@ class Session(
         }
         if (asked != revision) return shown(next, asked, result, dragging)
         // The numbers the engine solved links to are written as part of the edit shown: what they hold is where it shows.
-        val solved = solvedIn(next, result).also { if (document === next) document = it }
+        val solved = solvedIn(next, result).also {
+            if (document === next) document = it
+            // The evaluation is of the document so written: the next edit carries on from it.
+            if (result.document === next) result.document = it
+        }
         if (!followsLinks(result)) shown(solved, asked, result, dragging)
     }
 
@@ -936,18 +941,22 @@ class Session(
      * engine ([Evaluations.hasBesides]), the search waits for [searchClashes]: an opening never waits for it.
      */
     private fun findClashes(made: Document) {
-        val before = dropClashSearch()
-        if (made.parts.size < 2) {
-            clashing = null
+        val placing = evaluated.placing.takeIf { made.parts.size > 1 }
+        if (placing == null) {
+            dropClashSearch(null)
+            if (made.parts.size < 2) clashing = null
             return
         }
-        val placing = evaluated.placing ?: return
         val parts = evaluated.parts
         // The meshes the view draws: a pair whose meshes only touch is never intersected exactly (report 572).
         val meshOf = { id: PartId, body: Body -> parts[id]?.meshes?.byBody?.get(body)?.first }
-        val search = Clashing.Search(made, { id: PartId ->
-            parts[id]?.evaluation ?: unevaluated.evaluation
-        }, placing, before, meshOf = meshOf, meshTolerance = CHORD_TOLERANCE, width = evaluations.behindWidth, onOwnThreads = true)
+        // From the search under way, if any, which it is dropped for; else the clashes last found.
+        val evaluationOf = { id: PartId -> parts[id]?.evaluation ?: unevaluated.evaluation }
+        val search = Clashing.Search(
+            made, evaluationOf, placing, clashing.takeIf { clashSearch == null }, meshOf = meshOf, meshTolerance = CHORD_TOLERANCE,
+            width = evaluations.behindWidth, onOwnThreads = true, madeFrom = parts, previous = clashSearch,
+        )
+        dropClashSearch(search)
         clashSearch = search
         // Where nothing runs beside the engine, the pairs are found here, and asked once something asks for them.
         if (!evaluations.hasBesides && search.done) {
@@ -975,35 +984,6 @@ class Session(
     }
 
     /**
-     * [body]'s mesh for the view, and why any face of it could not be meshed, said of what made the face: such a face is
-     * left out of the view, the rest drawn, and the window goes on, where one face the mesher refuses once stopped it. A mesh that
-     * is [passing], a step of a drag's, takes a flat face's from [previous] with the triangles round what changed made again.
-     */
-    private fun meshOf(body: Body, previous: BodyMesh? = null, passing: Boolean = false): Pair<BodyMesh, List<Problem>> {
-        // A mesher of its own: bodies are meshed at once on several threads, and a mesher keeps what it works on.
-        val tessellator = Tessellator(CHORD_TOLERANCE, tasks = SideBySide)
-        return when (val whole = tessellator.mesh(body, previous, passing)) {
-            is Outcome.Done -> whole.value to emptyList()
-            is Outcome.Failed -> {
-                val faces = body.faces.map { face -> face to tessellator.mesh(Body(listOf(face))) }
-                val drawn = faces.mapNotNull { (_, mesh) -> (mesh as? Outcome.Done)?.value }
-                val refused = faces.mapNotNull { (face, mesh) ->
-                    (mesh as? Outcome.Failed)?.failure?.let { failure ->
-                        Problem(
-                            Message.of("${face.name} cannot be drawn: ") + failure.said,
-                            // Whose the face is: what made it, a chamfer's face the chamfer's, never the volume's maker.
-                            makerOf(face.name),
-                            at = failure.at,
-                            faces = listOf(face.name),
-                        )
-                    }
-                }
-                BodyMesh(drawn.flatMap { it.faces }, drawn.flatMap { it.edges }.distinctBy { it.edge }) to refused
-            }
-        }
-    }
-
-    /**
      * Evaluates every part of [next], taking from [previous] the result of each part neither it nor the document's
      * parameters changed. A step of a drag, [dragging], evaluates a part in passing ([Evaluator.evaluate]); what that
      * left out of its order is evaluated again once the drag is over.
@@ -1014,17 +994,39 @@ class Session(
         val reading = TimeSource.Monotonic.markNow()
         evaluator.readAhead(next)
         val read = reading.elapsedNow()
-        val mirrored = mirrorImages(next, previous, dragging, shown)
-        val (made, parts, placing) = next.madeAndPlaced(mirrored, unevaluated.evaluation, previous?.placing, shown) { placed, first ->
-            madeAsFeaturesMake(next, previous, dragging, shown, placed, first)
+        val carried = previous?.let { before ->
+            next.evaluationCarriedOn(before, dragging, unevaluated.evaluation, shown) { indexed, across, was, reflected ->
+                if (reflected) {
+                    mirrorImage(next, indexed, was, dragging, shown)
+                } else {
+                    was?.keptFor(next, indexed, dragging, across)
+                        ?: evaluatePart(next, indexed.value, indexed.index, dragging, shown, was, across = across).also { partsEvaluated++ }
+                }
+            }
         }
+        val mirrored = carried?.mirrored ?: mirrorImages(next, previous, dragging, shown)
+        val (made, parts, placing) = carried?.let { Triple(it.made, it.parts, it.placing) }
+            ?: next.madeAndPlaced(mirrored, unevaluated.evaluation, previous?.placing, shown) { placed, first ->
+                madeAsFeaturesMake(next, previous, dragging, shown, placed, first)
+            }
         val drawingsMade = next.drawings.filter { it.id in drawn }.associate { drawing ->
             val drawn = drawings.evaluate(drawing, parts[drawing.part]?.evaluation, Units.onModelOf(shown))
             val partName = next.parts.firstOrNull { it.id == drawing.part }?.name ?: drawing.part.value
             drawing.id to MadeDrawing(drawn, SheetLayout.picture(drawn, partName))
         }
         val making = made.values.fold(read) { sum, part -> sum + part.making }
-        return Evaluated(parts, start.elapsedNow(), drawingsMade, making, placing)
+        return Evaluated(
+            parts,
+            start.elapsedNow(),
+            drawingsMade,
+            making,
+            placing,
+            document = next,
+            made = made,
+            mirrored = mirrored,
+            atRest = !dragging,
+            previous = previous,
+        )
     }
 
     /** The other parts' volumes the last evaluation placed as the window draws them ([placedAhead]). */
@@ -1045,15 +1047,15 @@ class Session(
     ): Map<PartId, PartResult> {
         val shownAsMade = next.parts.filterNot { next.isMirrorImage(it.id) }.mapTo(HashSet()) { next.sourceOf(it.id) }
         return next.madeInLinkOrder(next.parts.withIndex().filter { it.value.link == null && it.value.id in shownAsMade }, placed) {
-                (index, part),
+                indexed,
                 across,
                 made,
             ->
             // Looked up by the id's text: each of a large file's parts was boxed to look up at each step of a drag.
+            val (index, part) = indexed
             val before = made[part.id] ?: first[part.id] ?: previous?.resultOf(part.id)
-            val kept = before?.takeIf { it.standsFor(next, part, dragging, across) }
-                ?.let { if ((it.part === part || it.part == part) && it.colours == index) it else reshown(it, part, index) }
-            kept ?: evaluatePart(next, part, index, dragging, writes, before, across = across).also { partsEvaluated++ }
+            before?.keptFor(next, indexed, dragging, across)
+                ?: evaluatePart(next, part, index, dragging, writes, before, across = across).also { partsEvaluated++ }
         }
     }
 
@@ -1062,14 +1064,15 @@ class Session(
      * changes.
      */
     private fun mirrorImages(next: Document, previous: Evaluated?, dragging: Boolean, writes: Notation): Map<PartId, PartResult> =
-        next.parts.withIndex().filter { next.isMirrorImage(it.value.id) }.associate { (index, image) ->
-            val source = next.part(next.sourceOf(image.id))
-            val before = previous?.parts?.get(image.id)
-            val kept = before?.takeIf {
-                it.reflected && it.shared == next.parametersAbove(source.id) && (dragging || it.atRest) && it.part == source &&
-                    it.colours == index
-            }
-            image.id to (kept ?: evaluatePart(next, source, index, dragging, writes, before, reflected = true).also { partsEvaluated++ })
+        next.parts.withIndex().filter { next.isMirrorImage(it.value.id) }.associate { image ->
+            image.value.id to mirrorImage(next, image, previous?.parts?.get(image.value.id), dragging, writes)
+        }
+
+    /** Mirror image [image] of [next], by its place among the parts: its source's evaluation reflected, as [before] where that stands for it. */
+    private fun mirrorImage(next: Document, image: IndexedValue<Part>, before: PartResult?, dragging: Boolean, writes: Notation) =
+        next.part(next.sourceOf(image.value.id)).let { source ->
+            before?.imageKeptFor(next, source, image.index, dragging)
+                ?: evaluatePart(next, source, image.index, dragging, writes, before, reflected = true).also { partsEvaluated++ }
         }
 
     /**
@@ -1479,11 +1482,56 @@ private fun <T> Session.withResult(result: Evaluated, read: () -> T): T {
 }
 
 /**
+ * [body]'s mesh for the view, and why any face of it could not be meshed, said of what made the face: such a face is
+ * left out of the view, the rest drawn, and the window goes on, where one face the mesher refuses once stopped it. A mesh that
+ * is [passing], a step of a drag's, takes a flat face's from [previous] with the triangles round what changed made again.
+ */
+private fun meshOf(body: Body, previous: BodyMesh? = null, passing: Boolean = false): Pair<BodyMesh, List<Problem>> {
+    // A mesher of its own: bodies are meshed at once on several threads, and a mesher keeps what it works on.
+    val tessellator = Tessellator(Session.CHORD_TOLERANCE, tasks = SideBySide)
+    return when (val whole = tessellator.mesh(body, previous, passing)) {
+        is Outcome.Done -> whole.value to emptyList()
+        is Outcome.Failed -> {
+            val faces = body.faces.map { face -> face to tessellator.mesh(Body(listOf(face))) }
+            val drawn = faces.mapNotNull { (_, mesh) -> (mesh as? Outcome.Done)?.value }
+            val refused = faces.mapNotNull { (face, mesh) ->
+                (mesh as? Outcome.Failed)?.failure?.let { failure ->
+                    Problem(
+                        Message.of("${face.name} cannot be drawn: ") + failure.said,
+                        // Whose the face is: what made it, a chamfer's face the chamfer's, never the volume's maker.
+                        makerOf(face.name),
+                        at = failure.at,
+                        faces = listOf(face.name),
+                    )
+                }
+            }
+            BodyMesh(drawn.flatMap { it.faces }, drawn.flatMap { it.edges }.distinctBy { it.edge }) to refused
+        }
+    }
+}
+
+/**
+ * [this], made before, for [placed], a part of [next] by its place among them, where it stands for it: as it is, or
+ * reshown where only how the part is named and coloured changed; null where the part is made anew.
+ */
+private fun Session.PartResult.keptFor(
+    next: Document,
+    placed: IndexedValue<Part>,
+    dragging: Boolean,
+    across: Map<SnapLink, SnapLink> = emptyMap(),
+): Session.PartResult? {
+    val (index, part) = placed
+    if (!standsFor(next, part, dragging, across)) return null
+    return if ((this.part === part || this.part == part) && colours == index) this else reshown(this, part, index)
+}
+
+/**
  * Whether this result stands for [part] of [next] as made: a part renamed, moved to another assembly or coloured anew as
  * parts before it come and go is made as it was, shown again from what it made, never evaluated or meshed again. Compared
  * as the very part first: each of a large file's parts was copied to compare at each step of a drag. Its links, those to
  * other parts as [across] reads them, are as they were.
  */
+
 private fun Session.PartResult.standsFor(next: Document, part: Part, dragging: Boolean, across: Map<SnapLink, SnapLink>): Boolean =
     !reflected && shared == next.parametersAbove(part.id) && (dragging || atRest) && links == next.linksReadBy(part.id, across) &&
         (this.part === part || this.part.copy(name = part.name, assembly = part.assembly) == part)
@@ -1530,11 +1578,19 @@ private fun solvedIn(next: Document, result: Evaluated): Document = partsSolvedI
  */
 private fun partsSolvedIn(next: Document, result: Evaluated): Document {
     // Most results solve nothing: they are looked over without a part list made for each, as many parts each edit has.
+    result.partsChanged?.let { return partsSolvedIn(next, result, it) }
     if (result.parts.values.all { it.evaluation.links.changedNone }) return next
     val parts = next.parts.map { part ->
         result.parts[part.id]?.evaluation?.takeIf { part.link == null && !next.isMirrorImage(part.id) }?.let(part::solvedAs) ?: part
     }
     return if (parts.indices.all { parts[it] === next.parts[it] }) next else next.copy(parts = parts)
+}
+
+/** [partsSolvedIn], where only the parts [changed] were made again: the others' numbers were written as they were made. */
+private fun partsSolvedIn(next: Document, result: Evaluated, changed: Set<PartId>): Document = changed.fold(next) { document, id ->
+    val part = document.partFound(id)?.takeIf { it.link == null && !document.isMirrorImage(id) }
+    val solved = part?.let { result.resultOf(id)?.evaluation?.takeIf { !it.links.changedNone }?.let(part::solvedAs) }
+    if (solved == null || solved === part) document else document.updatingPart(id) { solved }
 }
 
 /**
@@ -1605,3 +1661,7 @@ private class VolumesCarried(
     /** The volumes made anew here: those replaced, then those after the lead. */
     val bodies: Map<BodyId, Body> = if (replaced.isEmpty()) after else LinkedHashMap(replaced).apply { putAll(after) }
 }
+
+// This mirror image, kept where [source] is made as it was, the values above it the same, and it is coloured [index].
+private fun Session.PartResult.imageKeptFor(next: Document, source: Part, index: Int, dragging: Boolean): Session.PartResult? =
+    takeIf { reflected && shared == next.parametersAbove(source.id) && (dragging || atRest) && part == source && colours == index }

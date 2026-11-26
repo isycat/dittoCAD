@@ -22,6 +22,7 @@ class EngineThread(
     private val engine: Executor = Executors.newSingleThreadExecutor { Thread(it, ENGINE).apply { isDaemon = true } },
     private val besides: Executor = idle(BESIDES),
     private val behind: Executor = idle(BEHIND),
+    private val opening: Executor = idle(OPENING),
 ) : Evaluations {
     private val latest = AtomicLong()
 
@@ -47,6 +48,8 @@ class EngineThread(
 
         override fun <T : Any> runBehind(work: () -> T, done: (T) -> Unit) = this@EngineThread.runBehind(work, done)
 
+        override fun <T : Any> runOpeningBehind(work: () -> T, done: (T) -> Unit) = this@EngineThread.runOpeningBehind(work, done)
+
         override val warming: Evaluations get() = this@EngineThread.warming
 
         override fun ofOneDocument(): Evaluations = this@EngineThread.ofOneDocument()
@@ -68,6 +71,8 @@ class EngineThread(
     }
 
     override fun <T : Any> runBehind(work: () -> T, done: (T) -> Unit) = handed(work, done, behind)
+
+    override fun <T : Any> runOpeningBehind(work: () -> T, done: (T) -> Unit) = handed(work, done, opening)
 
     private fun <T : Any> handed(work: () -> T, done: (T) -> Unit, on: Executor) {
         CompletableFuture.supplyAsync(work, on).whenComplete { value, failure ->
@@ -109,6 +114,9 @@ class EngineThread(
 
         /** The name of the thread that works out what nobody waits on, as where parts clash. */
         const val BEHIND = "dittoCAD clashes"
+
+        /** The name of the thread that finds behind the engine what a file opened holds, as its fillets. */
+        const val OPENING = "dittoCAD opening"
 
         /** The most pieces of work behind everything else run side by side ([behindWidth]). */
         private const val MOST_BEHIND = 4

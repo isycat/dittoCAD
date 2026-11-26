@@ -55,6 +55,7 @@ import java.awt.AWTEvent
 import java.awt.Toolkit
 import java.awt.event.ContainerEvent
 import java.io.File
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.jar.JarFile
 import javax.imageio.ImageIO
@@ -128,7 +129,10 @@ fun main(args: Array<String>) {
     val engine = EngineThread()
     val drawing = if (launch.gpuReadback) gpuDrawing() else surfaceDrawing({ frame }, java.awt.Color(DittoColorScheme.background.toArgb()))
     logOrbitStarts(launch, kept, drawing)
-    val workspace = desktopWorkspace(preferences, DesktopFiles(), engine, drawing, reportsIn(kept, drawing) { frame })
+    // A check's run files no report among the user's: the failures it opens to are its own (a pace probe's runs on the RC
+    // buggy filed 27 among the owner's, 2026-11-26).
+    val reportsKept = if (launch.checking) Files.createTempDirectory("dittocad-check-") else kept
+    val workspace = desktopWorkspace(preferences, DesktopFiles(), engine, drawing, reportsIn(reportsKept, drawing) { frame })
     workspace.opened = OpenTimes(kept.resolve("open-times"))::record
     launch.recover?.let { Recovery.restore(workspace, Path.of(it), engine) }
     val recovery = Recovery(kept.resolve("recovery"))
@@ -159,6 +163,7 @@ fun main(args: Array<String>) {
                         exitApplication()
                     }
                 }
+                LaunchedEffect(Unit) { PointerPace.installed?.handOnFrames() }
                 App(workspace, PictureWindow, icon, quit = ::exitApplication)
             }
             return@application
@@ -174,6 +179,8 @@ fun main(args: Array<String>) {
             val titleBar = rememberTitleBarWindow(state, close, background = DittoColorScheme.background)
             LaunchedEffect(Unit) { WindowsTitleBar.setDarkMode(window, enabled = true) }
             Opened(workspace, drawing, card, warm)
+            // The pointer's moves are handed on as each frame of the window is drawn.
+            LaunchedEffect(Unit) { PointerPace.installed?.handOnFrames() }
             App(workspace, titleBar, icon, quit = ::exitApplication)
         }
     }
@@ -311,9 +318,11 @@ private fun desktopWorkspace(
  * the errors in [kept]: a person's drags, never a check's.
  */
 private fun logOrbitStarts(launch: Launch, kept: Path, drawing: ModelDrawing) {
-    val checking = launch.orbitCheck != null || launch.windowCheck || launch.uiCheck != null || launch.mcpCheck
-    if (!checking) OrbitStarts.log = OrbitLog(kept, times = { (drawing as? ModelSurface)?.presentTimes })
+    if (!launch.checking) OrbitStarts.log = OrbitLog(kept, times = { (drawing as? ModelSurface)?.presentTimes })
 }
+
+/** Whether the app runs one of its checks, not for a person. */
+private val Launch.checking: Boolean get() = orbitCheck != null || windowCheck || uiCheck != null || mcpCheck
 
 /** Bug reports kept in [kept], beside the error log, unless the user chose elsewhere, of what [window] shows. */
 internal fun reportsIn(kept: Path, drawing: ModelDrawing, window: () -> java.awt.Window?) =

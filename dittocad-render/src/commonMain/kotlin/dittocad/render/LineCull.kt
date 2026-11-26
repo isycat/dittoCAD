@@ -205,7 +205,7 @@ private fun KslComputeStage.invocation(stride: KslExprInt1): KslExprInt1 =
  * shows them), and every outline whose two triangles may face different ways from the eye at either end, of a body the
  * batch draws. [KEEP] holds 1 for each, 0 for the rest.
  */
-internal fun lineMarkShader() = KslComputeShader("dittoCAD line marks") {
+internal fun lineMarkShader() = KslComputeShader("dittoCAD line marks", sharedBy = "dittoCAD line marks") {
     val lines = storage<KslFloat4>(LINES)
     val keep = storage<KslInt1>(KEEP)
     val slots = texture2d(SLOTS, isUnfilterable = true)
@@ -247,7 +247,7 @@ internal fun lineMarkShader() = KslComputeShader("dittoCAD line marks") {
 }
 
 /** Counts the lines marked in each block of [BLOCK] lines into [BLOCK_COUNT]. */
-internal fun lineBlockShader() = KslComputeShader("dittoCAD line blocks") {
+internal fun lineBlockShader() = KslComputeShader("dittoCAD line blocks", sharedBy = "dittoCAD line blocks") {
     val keep = storage<KslInt1>(KEEP)
     val blockCount = storage<KslInt1>(BLOCK_COUNT)
     val count = uniformInt1(LINE_COUNT)
@@ -266,7 +266,7 @@ internal fun lineBlockShader() = KslComputeShader("dittoCAD line blocks") {
 }
 
 /** Adds up the counts of each span of [SPAN] blocks into [SPAN_SUM]. */
-internal fun lineSpanShader() = KslComputeShader("dittoCAD line spans") {
+internal fun lineSpanShader() = KslComputeShader("dittoCAD line spans", sharedBy = "dittoCAD line spans") {
     val blockCount = storage<KslInt1>(BLOCK_COUNT)
     val spanSum = storage<KslInt1>(SPAN_SUM)
     val blocks = uniformInt1(BLOCKS)
@@ -287,7 +287,7 @@ internal fun lineSpanShader() = KslComputeShader("dittoCAD line spans") {
  * One invocation: where each span's lines start among those drawn ([SPAN_START]), and the draw's arguments: six indices
  * a line, as many instances as there are lines kept.
  */
-internal fun lineScanShader() = KslComputeShader("dittoCAD line scan") {
+internal fun lineScanShader() = KslComputeShader("dittoCAD line scan", sharedBy = "dittoCAD line scan") {
     val spanSum = storage<KslInt1>(SPAN_SUM)
     val spanStart = storage<KslInt1>(SPAN_START)
     val args = storage<KslInt1>(DRAW_ARGS)
@@ -309,7 +309,7 @@ internal fun lineScanShader() = KslComputeShader("dittoCAD line scan") {
 }
 
 /** Where each block's lines start among those drawn ([BLOCK_START]), from where its span's do. */
-internal fun lineOffsetShader() = KslComputeShader("dittoCAD line offsets") {
+internal fun lineOffsetShader() = KslComputeShader("dittoCAD line offsets", sharedBy = "dittoCAD line offsets") {
     val blockCount = storage<KslInt1>(BLOCK_COUNT)
     val spanStart = storage<KslInt1>(SPAN_START)
     val blockStart = storage<KslInt1>(BLOCK_START)
@@ -330,7 +330,7 @@ internal fun lineOffsetShader() = KslComputeShader("dittoCAD line offsets") {
 }
 
 /** Writes each block's marked lines' indices to [VISIBLE], from where the block's start: all in index order. */
-internal fun lineWriteShader() = KslComputeShader("dittoCAD line writes") {
+internal fun lineWriteShader() = KslComputeShader("dittoCAD line writes", sharedBy = "dittoCAD line writes") {
     val keep = storage<KslInt1>(KEEP)
     val blockStart = storage<KslInt1>(BLOCK_START)
     val visible = storage<KslInt1>(VISIBLE)
@@ -353,20 +353,17 @@ internal fun lineWriteShader() = KslComputeShader("dittoCAD line writes") {
     }
 }
 
-/** The most bytes of lines one batch keeps in storage: WebGPU binds no more than 128 MiB of a storage buffer by default. */
-private const val MOST_LINE_BYTES = 128L shl 20
-
 /**
  * A view's culling of its batches' lines: one compute pass, run before the picture, with the tasks of each batch whose
  * lines it culls ([LineCuller]).
  */
 internal class LineCulling(val pass: ComputePass) {
-    /** A culler for [lines], or null where they are too many to keep in one storage buffer: they are then all drawn. */
-    fun cullerFor(lines: MeshInstanceList<LineCorner>, base: Int): LineCuller? {
-        val count = lines.numInstances
-        if (count.toLong() * LineCorner.structSize > MOST_LINE_BYTES) return null
-        return LineCuller(this, lines, base)
-    }
+    /**
+     * A culler for [lines], or null where they are too many to keep in one storage buffer ([MOST_LINES]), as one body's
+     * alone may be: they are then all drawn.
+     */
+    fun cullerFor(lines: MeshInstanceList<LineCorner>, base: Int): LineCuller? =
+        if (lines.numInstances > MOST_LINES) null else LineCuller(this, lines, base)
 }
 
 /**
@@ -380,7 +377,7 @@ internal class LineCuller(private val culling: LineCulling, lines: MeshInstanceL
     private val spans = (blocks + SPAN - 1) / SPAN
 
     // The lines' own bytes given as they are, a line's four texels in a row: copied by nobody on the frames' thread.
-    private val data = storage(GpuType.Float4, count * LINE_TEXELS).also { buffer ->
+    val data = storage(GpuType.Float4, count * LINE_TEXELS).also { buffer ->
         buffer.uploadData = if (count > 0) lines.instanceData.buffer else Float32Buffer(FLOATS_A_TEXEL)
     }
     private val keep = storage(GpuType.Int1, count)
@@ -388,7 +385,9 @@ internal class LineCuller(private val culling: LineCulling, lines: MeshInstanceL
     private val blockStart = storage(GpuType.Int1, blocks)
     private val spanSum = storage(GpuType.Int1, spans)
     private val spanStart = storage(GpuType.Int1, spans)
-    private val visible = storage(GpuType.Int1, count)
+
+    /** The lines kept, by their index, which a draw pulls ([BatchEdges]). */
+    val visible = storage(GpuType.Int1, count)
     val args = GpuBuffer(GpuType.Int1, BufferUsage.makeUsage(storage = true, indirect = true), DRAW_WORDS)
 
     /** The shader that marks the lines, which takes the frame's eye and the slots. */
@@ -453,12 +452,6 @@ internal class LineCuller(private val culling: LineCulling, lines: MeshInstanceL
             blocks,
         ),
     )
-
-    val lineShader = lineShader(batched = true, pulled = true).also { shader ->
-        shader.bindStorage(LINES, data)
-        shader.bindStorage(VISIBLE, visible)
-        shader.bindUniformFloat1(BATCH_BASE).set(base.toFloat())
-    }
 
     /**
      * Adds [shader] to the pass, run for [invocations]: in rows of no more groups than a dispatch takes, as far apart as

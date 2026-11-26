@@ -1,5 +1,6 @@
 package dittocad.render
 
+import de.fabmax.kool.math.Vec2i
 import de.fabmax.kool.math.Vec3f
 import de.fabmax.kool.math.Vec4f
 import de.fabmax.kool.modules.ksl.KslShader
@@ -62,6 +63,7 @@ import de.fabmax.kool.modules.ksl.lang.r
 import de.fabmax.kool.modules.ksl.lang.rem
 import de.fabmax.kool.modules.ksl.lang.rgb
 import de.fabmax.kool.modules.ksl.lang.round
+import de.fabmax.kool.modules.ksl.lang.sample
 import de.fabmax.kool.modules.ksl.lang.set
 import de.fabmax.kool.modules.ksl.lang.sign
 import de.fabmax.kool.modules.ksl.lang.smoothStep
@@ -83,12 +85,21 @@ import de.fabmax.kool.modules.ksl.lang.xyz
 import de.fabmax.kool.modules.ksl.lang.y
 import de.fabmax.kool.modules.ksl.lang.z
 import de.fabmax.kool.modules.ksl.lang.zw
+import de.fabmax.kool.pipeline.AttachmentConfig
 import de.fabmax.kool.pipeline.BlendMode
+import de.fabmax.kool.pipeline.ClearColorFill
 import de.fabmax.kool.pipeline.CullMethod
+import de.fabmax.kool.pipeline.DepthCompareOp
+import de.fabmax.kool.pipeline.FilterMethod
+import de.fabmax.kool.pipeline.OffscreenPass2d
 import de.fabmax.kool.pipeline.PipelineConfig
+import de.fabmax.kool.pipeline.TexFormat
+import de.fabmax.kool.pipeline.Texture2d
+import de.fabmax.kool.scene.Camera
 import de.fabmax.kool.scene.Mesh
 import de.fabmax.kool.scene.Node
 import de.fabmax.kool.scene.vertexAttrib
+import de.fabmax.kool.util.Color
 import de.fabmax.kool.util.MemoryLayout
 import de.fabmax.kool.util.Struct
 import dittocad.kernel.math.Vec3
@@ -111,8 +122,8 @@ internal const val GIZMO_PLACE = "uGizmoPlace"
 
 /**
  * The move handle drawn as a thing in the model, lit by its turn to the eye: its parts cover each other pixel by pixel by
- * how near the eye each is, and all of it lies in front of the model, its depth pressed into the sliver [GIZMO_DEPTH]
- * nearest the eye (depth runs from one, nearest, as the views draw it). A part's alpha fades it.
+ * how near the eye each is, in a picture of its own ([GizmoPass]) whose depth holds the handle alone. A part's alpha
+ * fades it.
  */
 internal fun gizmoShader() = KslShader(
     "dittoCAD move handle",
@@ -128,9 +139,7 @@ internal fun gizmoShader() = KslShader(
             world.input set at
             normal.input set vertexAttrib(GizmoCorner.normal)
             colour.input set vertexAttrib(GizmoCorner.colour)
-            val clip = float4Var(cameraData().viewProjMat * float4Value(at, 1f.const))
-            val depth = (1f.const - GIZMO_DEPTH.const * (1f.const - clip.z / clip.w)) * clip.w
-            outPosition set float4Value(clip.x, clip.y, depth, clip.w)
+            outPosition set cameraData().viewProjMat * float4Value(at, 1f.const)
         }
     }
     fragmentStage {
@@ -182,6 +191,34 @@ internal class GizmoNode : Node("move handle") {
         }
         solid.corners.indices.forEach { geometry.addIndex(it) }
         shader = this@GizmoNode.shader
+    }
+}
+
+/** The move handle's own picture, as [GizmoPass] draws it, laid over the model's as it is shown ([pictureShader]). */
+internal const val GIZMO_PICTURE = "tGizmoPicture"
+
+/**
+ * The move handle's own picture: drawn apart from the model with [GIZMO_SAMPLES] samples a pixel whatever smoothing the
+ * view has, so its edges are smooth at every setting, into a depth of its own, so its parts cover each other exactly
+ * however far the eye is, on a clear background, its colours multiplied by their alpha. Drawn only while the handle shows.
+ */
+internal class GizmoPass(node: GizmoNode) :
+    OffscreenPass2d(
+        node,
+        AttachmentConfig {
+            addColor(TexFormat.RGBA, ClearColorFill(Color(0f, 0f, 0f, 0f)), FilterMethod.LINEAR)
+            defaultDepth()
+        },
+        Vec2i(1, 1),
+        "move handle",
+        numSamples = GIZMO_SAMPLES,
+    ) {
+    val picture: Texture2d get() = checkNotNull(colorTexture)
+
+    /** Draws a [width] by [height] picture with [camera]. */
+    fun drawAt(width: Int, height: Int, camera: Camera) {
+        if (width != this.width || height != this.height) setSize(width, height)
+        this.camera = camera
     }
 }
 
@@ -262,9 +299,10 @@ private class Solid {
 /** [rgb] at [alpha], as the shader takes it, its colour not yet multiplied by its alpha. */
 private fun colourOf(rgb: Rgb, alpha: Float) = Vec4f(rgb.red / CHANNEL, rgb.green / CHANNEL, rgb.blue / CHANNEL, alpha)
 
-/** The share of the depth range nearest the eye the move handle's depth is pressed into, in front of the model. */
-private const val GIZMO_DEPTH = 1e-4f
 private const val GIZMO_AMBIENT = 0.55f
+
+/** Samples a pixel of the move handle's picture: four, the most every GPU and browser draws with. */
+private const val GIZMO_SAMPLES = 4
 private const val ROUND_STEPS = 12
 private const val QUARTER = 0.25
 private const val EDGE_ALPHA = 0.9f

@@ -23,14 +23,15 @@ class BodyPack internal constructor(internal val faces: IndexedVertexList<FaceCo
 }
 
 /**
- * The packs of a batch's meshes joined into what the batch gives the GPU: all their corners in one list and all their
- * lines in another, each with its body's place among the meshes, which the batch's first slot is added to as it draws
- * ([BatchInstance]). Joined on any thread, so a batch of many new meshes costs the frames' thread nothing but its upload.
+ * The packs of a batch's meshes joined into what the batch gives the GPU: all their corners in one list and their lines
+ * in lists of at most [BodyPacks.mostLines] each, as many as one storage buffer culls ([LineCulling]), each corner and
+ * line with its body's place among the meshes, which the batch's first slot is added to as it draws ([BatchInstance]).
+ * Joined on any thread, so a batch of many new meshes costs the frames' thread nothing but its upload.
  */
 class BatchRun internal constructor(
     internal val meshes: List<BodyMesh>,
     internal val faces: IndexedVertexList<FaceCorner>,
-    internal val lines: MeshInstanceList<LineCorner>,
+    internal val lines: List<MeshInstanceList<LineCorner>>,
 ) {
     internal companion object {
         /** [meshes]' packs, found in [packs], joined in order. */
@@ -41,10 +42,25 @@ class BatchRun internal constructor(
                 checkIndexSize(packed.sumOf { it.faces.numIndices })
                 packed.forEachIndexed { place, pack -> addPacked(pack.faces, place) }
             }
-            val lines = MeshInstanceList(LineCorner, maxOf(1, packed.sumOf { it.lines.numInstances })).apply {
-                packed.forEachIndexed { place, pack -> addPacked(pack.lines, place) }
+            return BatchRun(meshes, faces, linesOf(packed, packs.mostLines))
+        }
+
+        /** [packed]'s lines in order, a list begun anew where the next pack's would take one past [most]. */
+        private fun linesOf(packed: List<BodyPack>, most: Int): List<MeshInstanceList<LineCorner>> {
+            val starts = mutableListOf(0)
+            var count = 0
+            packed.forEachIndexed { place, pack ->
+                val adding = pack.lines.numInstances
+                if (count > 0 && count + adding > most) starts += place.also { count = 0 }
+                count += adding
             }
-            return BatchRun(meshes, faces, lines)
+            return starts.mapIndexed { index, start ->
+                val end = starts.getOrElse(index + 1) { packed.size }
+                val size = (start until end).sumOf { packed[it].lines.numInstances }
+                MeshInstanceList(LineCorner, maxOf(1, size)).apply {
+                    for (place in start until end) addPacked(packed[place].lines, place)
+                }
+            }
         }
     }
 }
@@ -53,6 +69,9 @@ class BatchRun internal constructor(
 interface BodyPacks {
     /** [mesh]'s pack: made on the calling thread where none was made for it beforehand. */
     fun of(mesh: BodyMesh): BodyPack
+
+    /** The most lines a batch's run puts in one list, which one culler culls: as many as one storage buffer binds. */
+    val mostLines: Int get() = MOST_LINES
 
     /** [meshes]' packs joined, in order, on the calling thread. */
     fun runOf(meshes: List<BodyMesh>): BatchRun = BatchRun.of(meshes, this)
@@ -65,7 +84,7 @@ interface BodyPacks {
 }
 
 /** Packs made as they are asked for and not kept: a view on a thread of its own with nothing to make them ahead. */
-class PacksMadeHere : BodyPacks {
+class PacksMadeHere(override val mostLines: Int = MOST_LINES) : BodyPacks {
     private val scratch = OutlineScratch()
 
     override fun of(mesh: BodyMesh): BodyPack = BodyPack.of(mesh, scratch)
@@ -73,3 +92,6 @@ class PacksMadeHere : BodyPacks {
 
 /** The meshes a view uploads for [scene]'s bodies: each body's own, or the one it is a rigid move of. */
 fun meshesDrawnFor(scene: Scene): List<BodyMesh> = scene.bodies.map { it.mesh.placed().source }
+
+/** The most lines one storage buffer binds, as WebGPU binds no more than 128 MiB of one by default. */
+internal val MOST_LINES: Int = ((128L shl 20) / LineCorner.structSize).toInt()

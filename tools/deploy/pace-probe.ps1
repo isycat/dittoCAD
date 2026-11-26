@@ -2,13 +2,13 @@
 # is the orbit check's: off every screen, never focused, driven by events posted inside the app, its own pixels only,
 # and the run is ended after -Limit seconds whatever happens. Prints the pace lines of each phase (the window's frames,
 # and the model's frames as they reached its surface) and the stalls the stall watch caught.
-#   powershell -File tools\deploy\pace-probe.ps1 -Config <settings.psd1> -File <model or STEP file> [-Seconds 5] [-Limit 900] [-Mailbox] [-NoStallWatch]
+#   powershell -File tools\deploy\pace-probe.ps1 -Config <settings.psd1> -File <model or STEP file> [-Seconds 5] [-Limit 900] [-Mailbox] [-NoStallWatch] [-StallMillis 60]
 # The app runs as the installed one does, with the AOT cache the deploy trained for the image where there is one, so a
 # frame that loads or compiles code the cache holds is not counted against the app. The stall watch looks at every
 # thread every 2 ms, which stops them all for a moment: -NoStallWatch measures the pace without it.
 # Off every screen Windows lets a Fifo surface present only every other refresh: half the screen's rate is full pace
 # there. -Mailbox asks the surface for Mailbox, which is not capped off-screen.
-param([Parameter(Mandatory)][string]$Config, [Parameter(Mandatory)][string]$File, [int]$Seconds = 5, [int]$Limit = 900, [switch]$Mailbox, [switch]$NoStallWatch)
+param([Parameter(Mandatory)][string]$Config, [Parameter(Mandatory)][string]$File, [int]$Seconds = 5, [int]$Limit = 900, [switch]$Mailbox, [switch]$NoStallWatch, [int]$StallMillis = 60)
 $ErrorActionPreference = 'Stop'
 $cfg = Import-PowerShellDataFile $Config
 $img = "$($cfg.Worktree)\dittocad-desktop\build\app-image\dittoCAD"
@@ -28,7 +28,14 @@ $out = Join-Path $cfg.StateDir 'pace-probe.log'
 $gc = Join-Path $cfg.StateDir 'pace-probe-gc.log'
 Remove-Item $gc -ErrorAction SilentlyContinue
 $jvm = @('-Djpackage.app-version=1.0', '--enable-native-access=ALL-UNNAMED', '-XX:+ExplicitGCInvokesConcurrent', '-XX:GCTimeRatio=4', '-XX:MaxHeapFreeRatio=30', '-XX:MinHeapFreeRatio=10', '-XX:G1PeriodicGCInterval=5000', "-Xlog:gc,safepoint:file=\`"$gc\`":time")
-if (-not $NoStallWatch) { $jvm += '-Ddittocad.stallWatch=true' }
+# The app runs with a home of its own under the state folder, never the user's: what it keeps there, reports, logs,
+# timings and recovery, is the probe's. The user's preferences are copied in, so it draws as the user's app does.
+$home_ = Join-Path $cfg.StateDir 'pace-probe-home'
+New-Item -ItemType Directory -Force "$home_\.dittocad" | Out-Null
+$prefs = Join-Path $env:USERPROFILE '.dittocad\preferences.properties'
+if (Test-Path $prefs) { Copy-Item $prefs "$home_\.dittocad\preferences.properties" -Force }
+$jvm += "-Duser.home=`"$home_`""
+if (-not $NoStallWatch) { $jvm += '-Ddittocad.stallWatch=true'; $jvm += "-Ddittocad.stallWatch.millis=$StallMillis" }
 $aot = "$img\app\dittoCAD.aot"
 if (Test-Path $aot) { $jvm += "-XX:AOTCache=$aot" }
 if ($Mailbox) { $jvm += '-Ddittocad.presentMode=mailbox' }

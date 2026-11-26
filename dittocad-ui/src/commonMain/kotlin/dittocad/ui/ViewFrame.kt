@@ -4,6 +4,7 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.mesh.movedTo
 import dittocad.kernel.topology.transformed
 import dittocad.model.document.PartId
+import dittocad.model.evaluation.edited
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
 import kotlin.concurrent.Volatile
@@ -59,7 +60,8 @@ internal class PlacedAhead(
  * The parts of [order], each's volumes in [parts] placed as the window draws them from where the view stood
  * ([seenFromActive], [placedAmongOthers]) by [placements], on the engine's thread: those placed so [before] and
  * standing so still kept. The window, taking a large file's result in, placed every part's in one frame. The part [seen]
- * from, looked at whole from where the view was put ([ownPlaced]), is placed too, as the part edited's volumes.
+ * from, looked at whole from where the view was put ([ownPlaced]), is placed too, as the part edited's volumes. Where
+ * [before] placed the parts as they were, seen and standing so, but those [changed], those alone are placed anew.
  */
 internal fun placedAhead(
     order: Collection<PartId>,
@@ -67,7 +69,9 @@ internal fun placedAhead(
     placements: Map<PartId, Transform>,
     seen: SeenFrom,
     before: Map<PartId, PlacedAhead>?,
+    changed: Set<PartId>? = null,
 ): Map<PartId, PlacedAhead> {
+    if (before != null && changed != null) return placedAheadAgain(changed, parts, placements, seen, before)
     val (frame, seenAs, active) = seen
     val from = (frame ?: placements[seenAs] ?: Transform.IDENTITY).inverse()
     // What the window frames the parts by, and picks their volumes by, found here, off its thread: each volume's box
@@ -88,6 +92,38 @@ internal fun placedAhead(
         all[seenAs] = placedAgain(result, at, before?.get(seenAs)) { result.painting.outsideContext(it).movedBy(at) }
     }
     return all
+}
+
+/**
+ * [placedAhead] where [before] placed the parts as [parts] were but those [changed]: only those are placed anew, the
+ * others' carried on, and nothing is found or looked up for them (change isolation).
+ */
+private fun placedAheadAgain(
+    changed: Set<PartId>,
+    parts: Map<PartId, Session.PartResult>,
+    placements: Map<PartId, Transform>,
+    seen: SeenFrom,
+    before: Map<PartId, PlacedAhead>,
+): Map<PartId, PlacedAhead> {
+    val (frame, seenAs, active) = seen
+    val from = (frame ?: placements[seenAs] ?: Transform.IDENTITY).inverse()
+    val fresh = changed.mapNotNull { part -> parts[part]?.takeIf { before[part]?.scene !== it.scene } }
+    inParallel(fresh.flatMap { result -> result.unbounded().map { it.body } }) { it.bounds }
+    fresh.forEach { it.bounds }
+    val changes = HashMap<PartId, PlacedAhead?>()
+    for (part in changed) {
+        if (part == seenAs) continue
+        changes[part] = parts[part]?.let { result ->
+            placedOther(part, result, placements[part], from, before[part]?.takeIf { it.scene === result.scene })
+        }
+    }
+    if (active in changed || seenAs in changed) {
+        changes[seenAs] = parts[active]?.let { result ->
+            val at = ownPlaced(frame, placements[seenAs]) ?: return@let null
+            placedAgain(result, at, before[seenAs]) { result.painting.outsideContext(it).movedBy(at) }
+        }
+    }
+    return before.edited(changes)
 }
 
 /**

@@ -19,6 +19,7 @@ import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.ImageInfo
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /** Odd: 4 bytes a pixel make rows that are no whole number of 256 bytes, as a GPU copy's rows must be. */
@@ -51,5 +52,18 @@ class PictureReadBackTest {
         val middle = 4 * (HEIGHT / 2 * WIDTH + WIDTH / 2)
         val backdrop = 4 * 0
         assertTrue((0..2).any { bytes[middle + it] != bytes[backdrop + it] }, "the box sits in the middle row")
+    }
+
+    /**
+     * A picture read back is given an id of its own, never one hashed of every byte read: the hashing held the RC buggy's
+     * frames' thread 148 ms (2026-11-26). Two readbacks of the same picture are two ids.
+     */
+    @Test
+    fun aPictureReadBackIsNotHashedForItsId() {
+        val view = OffscreenView()
+        val pixels = Bitmap().apply { check(allocPixels(ImageInfo(WIDTH, HEIGHT, ColorType.BGRA_8888, ColorAlphaType.OPAQUE))) }
+        view.draw(frame, checkNotNull(pixels.peekPixels()).addr, pixels.rowBytes)
+        val (first, second) = checkNotNull(view.picture()) to checkNotNull(view.picture())
+        assertNotEquals(first.id, second.id, "the same picture read twice has two ids")
     }
 }

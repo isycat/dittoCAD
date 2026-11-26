@@ -261,7 +261,7 @@ class Tessellator(
         private fun rested(face: Face, loops: List<List<Vec3>>, alike: List<FaceMesh>): FaceMesh? = if (bounded || face.tiled) {
             null
         } else {
-            alike.firstNotNullOfOrNull { old -> RestPatch.of(face, loops, old, loopPoints(old.face, points::getValue)) }
+            alike.firstNotNullOfOrNull { old -> RestPatch.of(face, loops, old, loopPoints(old.face, points::getValue), ::settled) }
         }
 
         private fun sameRim(old: Face, face: Face, rims: Rims): Boolean {
@@ -540,13 +540,14 @@ class Tessellator(
         MeshWork.put(triangulation.points.size)
         // A chart drawn with its axes swapped is the parameters seen in a mirror: its triangles wind the other way.
         val live = triangulation.liveCorners(turned = face.forward == chart.swapped)
-        // A mesh of its boundary's points alone is the constrained Delaunay triangulation of them, the same however made:
-        // its triangles in their places' order, so one made again round a few loops ([RestPatch]) is this one exactly.
-        val canonical = refinement == null
+        // A mesh of its boundary's points alone, laid as its loops are, is the constrained Delaunay triangulation of them,
+        // the same however made: its triangles in their places' order, so one made again round a few loops ([RestPatch])
+        // is this one exactly.
+        val canonical = !bounded && triangulation.points.size == boundary && polygons == loops
         val (indices, used) = numbered(if (canonical) placesOrdered(live, triangulation.points::get) else live, triangulation.points.size)
         val positions = positions(placed, used, boundary, rims, unwrapped)
         val normals = normalsAt(face, placed, used, positions)
-        return FaceMesh(face, positions, normals, indices, passing = false, laid(chart, unwrapped, triangulation, used, canonical))
+        return FaceMesh(face, positions, normals, indices, passing = false, laid(unwrapped, placed, used, canonical))
     }
 
     /**
@@ -589,17 +590,20 @@ class Tessellator(
     }
 
     /**
-     * How a mesh of the points [used] of [triangulation] lies in [chart]: which of them each of its face's loops,
+     * How a mesh of the points [used] of what was [placed] lies in its chart: which of them each of its face's loops,
      * [unwrapped], runs through, but one that goes round the surface or has a point that is not among them.
      */
-    private fun laid(chart: Chart, unwrapped: List<Unwrapped>, triangulation: Triangulation, used: List<Int>, canonical: Boolean): Laid {
+    private fun laid(unwrapped: List<Unwrapped>, placed: Placed, used: List<Int>, canonical: Boolean): Laid {
+        val chart = placed.chart
+        val triangulation = placed.triangulation
         val numbers = renumbered(used, triangulation.points.size)
         val runs = unwrapped.map { loop ->
             loop.loop.takeIf { loop.points.size == it.size && !chart.goesRound(it) }
                 ?.let { run -> IntArray(run.size) { at -> triangulation.indices[run[at]]?.let(numbers::get) ?: UNPLACED } }
                 ?.takeIf { run -> run.none { it < 0 } }
         }
-        return Laid(chart, used.map(triangulation.points::get), runs, canonical)
+        val feet = if (canonical && chart.curved) used.map(placed::get) else null
+        return Laid(chart, used.map(triangulation.points::get), runs, canonical, feet)
     }
 
     /** The pieces of [polygons], each closed, one after another. */
@@ -854,6 +858,9 @@ class Tessellator(
         }
         if (stray <= chordTolerance && turning(index, corners, placed)) TURNING else stray
     }
+
+    /** Whether no triangle of what was [placed] strays from the surface: refinement would put no point in. */
+    private fun settled(placed: Placed): Boolean = placed.triangulation.live.all { straying(it, placed) <= chordTolerance }
 
     /** Whether a mesh is bound beyond its chord tolerance, as one written for another program is. */
     private val bounded = longestSide.isFinite() || normalTurn.isFinite()
@@ -1271,12 +1278,19 @@ internal class Unwrapped(val loop: List<Vec2>, val gap: Double, val points: Map<
  * mesh does not run through point for point, as one that goes round the surface, passes a point it closes to, or was a
  * sliver left out.
  */
-internal class Laid(val chart: Chart, val places: List<Vec2>, val loops: List<IntArray?>, val canonical: Boolean = false) {
+internal class Laid(
+    val chart: Chart,
+    val places: List<Vec2>,
+    val loops: List<IntArray?>,
+    val canonical: Boolean = false,
+    /** For a [canonical] mesh of a surface that bends, the surface's point at each of the mesh's, as its straying is measured from. */
+    val feet: List<Vec3>? = null,
+) {
     /** The middle of the mesh's run along the chart's x. */
     val middle: Double by lazy { ((places.minOfOrNull { it.x } ?: 0.0) + (places.maxOfOrNull { it.x } ?: 0.0)) / 2 }
 
     /** This, of the same mesh given to [face], one on the same surface facing the same way. */
-    fun on(face: Face) = Laid(chart.on(face), places, loops, canonical)
+    fun on(face: Face) = Laid(chart.on(face), places, loops, canonical, feet)
 }
 
 /** The point a mesh takes for a boundary point of its face: the surface's, [foot], or the [edge]'s own where that lies off the surface. */

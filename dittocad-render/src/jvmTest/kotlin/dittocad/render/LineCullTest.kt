@@ -1,5 +1,7 @@
 package dittocad.render
 
+import de.fabmax.kool.modules.ksl.KslComputeShader
+import de.fabmax.kool.pipeline.ComputePass
 import dittocad.kernel.construct.Axis2
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
@@ -130,4 +132,73 @@ class LineCullTest {
         assertTrue(most > 0, "no frame drew a line")
         assertTrue(most <= held * MOST_DRAWN, "a frame drew $most of $held lines, over ${(MOST_DRAWN * 100).toInt()}%")
     }
+
+    /**
+     * A batch with more lines than one storage buffer binds is culled in parts, each under the limit: the RC buggy's lines
+     * passed 128 MiB, and every one was drawn each frame. In parts, the picture is the whole batch's, and a frame draws a
+     * fraction of the lines.
+     */
+    @Test
+    fun aBatchPastTheLimitIsCulledInParts() {
+        val whole = OffscreenView()
+        whole.drawOnly(frame(0))
+        val held = whole.linesHeld
+        val parted = OffscreenView(packs = PacksMadeHere(mostLines = held / PARTS))
+        parted.drawOnly(frame(0))
+        assertTrue(parted.bodyDraws > PARTS, "the lines drawn in parts: ${parted.bodyDraws} draws")
+        (0 until TURNS).forEach { turn ->
+            val (a, b) = pixels(whole, frame(turn)) to pixels(parted, frame(turn))
+            val differ = (a.indices step 4).count { a[it] != b[it] || a[it + 1] != b[it + 1] || a[it + 2] != b[it + 2] }
+            assertEquals(0, differ, "turn $turn: $differ pixels differ from the whole batch")
+            assertTrue(parted.linesDrawn <= held * MOST_DRAWN, "turn $turn drew ${parted.linesDrawn} of $held lines")
+        }
+    }
+
+    /**
+     * A batch made after another generates none of the culling's compute programs again: each culler's are the first's
+     * with bindings of its own. Generated anew, they held the frames' thread 5-6 ms a batch, the RC buggy's frames 229 ms
+     * as it made batches (2026-11-26).
+     */
+    @Test
+    fun aSecondBatchGeneratesNoCullingProgram() {
+        val run = BatchRun.of(bodies.take(2).map { it.mesh }, PacksMadeHere())
+        val generated = Offscreen.on {
+            val culling = LineCulling(ComputePass("culling"))
+            LineCuller(culling, run.lines.single(), 0)
+            val before = KslComputeShader.programsGenerated
+            LineCuller(culling, run.lines.single(), 2)
+            KslComputeShader.programsGenerated - before
+        }
+        assertEquals(0, generated, "programs generated for the second batch")
+    }
+
+    /**
+     * Batches made one after another, culled or not, are drawn by the view's line shaders, each draw with its own values:
+     * a batch made after the first builds no pipeline and no shader module. A shader a batch had the RC buggy's frames'
+     * thread build shaders in frames of up to 171 ms as batches were made (2026-11-26).
+     */
+    @Test
+    fun aBatchMadeAfterTheFirstBuildsNoShader() = listOf(true, false).forEach { culled ->
+        val view = OffscreenView(cullLines = culled)
+        view.drawOnly(frame(0))
+        var edited = bodies
+        fun edit(step: Int) {
+            val other = bodies[step + 1]
+            edited = edited.toMutableList().also { it[step] = SceneBody("edited $step", other.body, other.mesh, other.color) }
+            val framing = Framing(camera, WIDTH, HEIGHT)
+            view.drawOnly(ModelFrame(Scene(edited), emptyList(), plain, framing, Backdrop(BACKGROUND, null), emptyList()))
+        }
+        edit(0)
+        val before = view.gpuWork
+        (1..EDITS).forEach(::edit)
+        val after = view.gpuWork
+        assertEquals(before.pipelines, after.pipelines, "pipelines built for $EDITS batches more, lines culled: $culled")
+        assertEquals(before.shaderModules, after.shaderModules, "shader modules built for $EDITS batches more, lines culled: $culled")
+    }
 }
+
+/** How many parts a batch's lines are culled in, past the limit. */
+private const val PARTS = 5
+
+/** Edits made after the first, each a batch of its own. */
+private const val EDITS = 4

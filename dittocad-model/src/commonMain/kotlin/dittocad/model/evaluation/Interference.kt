@@ -10,6 +10,7 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.transformed
+import dittocad.kernel.topology.transformedAlike
 import dittocad.kernel.topology.unsearched
 import dittocad.model.document.Document
 import dittocad.model.document.PartId
@@ -63,7 +64,9 @@ object Interference {
      * [document]'s parts placed as [placements] says, their bodies as [bodiesOf] gives them, and the pairs of them whose
      * boxes meet: the only pairs that may clash, each to be asked on its own ([Candidates.clashOf]), so a search of many
      * parts can be stopped or let other work go first between any two pairs. Where [before] found them, each part made
-     * as [madeOf] says, only the parts made anew or moved since are held against the others ([PartBoxes]).
+     * as [madeOf] says, only the parts made anew or moved since are held against the others ([PartBoxes]); where the
+     * parts' evaluations come from [made], edited from what [before]'s came from, only the parts that edit changed are
+     * looked at.
      */
     fun candidates(
         document: Document,
@@ -74,8 +77,9 @@ object Interference {
         meshTolerance: Double = 0.0,
         madeOf: (PartId) -> Any = bodiesOf,
         before: PartBoxes? = null,
+        made: Map<PartId, *>? = null,
     ): Candidates {
-        val boxes = PartBoxes.of(document, madeOf, bodiesOf, placements, before)
+        val boxes = PartBoxes.of(document, madeOf, bodiesOf, placements, before, made)
         // Only the parts of a pair are ever asked of: a part moved costs no body moved until a pair of it is asked.
         val paired = HashSet<PartId>()
         boxes.pairs.forEach { (a, b) ->
@@ -124,14 +128,37 @@ object Interference {
         private inner class Worker(val copies: Boolean) {
             val placed = HashMap<PartId, List<Pair<Body, Body>>>()
 
-            // Each body as its part has it, and placed where the part stands.
+            // Each body as its part has it, and placed where the part stands, its surfaces reading their shapes as one.
             @OptIn(ExperimentalAtomicApi::class)
             fun placedOf(part: PartId): List<Pair<Body, Body>> = placed.getOrPut(part) {
                 val at = placements[part] ?: Transform.IDENTITY
-                own.getValue(part).map { it to if (at == Transform.IDENTITY && !copies) it else it.transformed(at) }
-                    .also { placedSoFar.addAndFetch(it.size) }
+                own.getValue(part).zip(shapes.getValue(part)) { body, shape ->
+                    body to if (at == Transform.IDENTITY && !copies) body else body.transformedAlike(at, shape.get())
+                }.also { placedSoFar.addAndFetch(it.size) }
             }
         }
+
+        /**
+         * A body placed where its part stands, made once whichever worker asks first and never searched itself: what
+         * each worker's own placed copy reads of its surfaces' shapes, it reads as this one's do ([transformedAlike]).
+         * Where the part stands where it was drawn, the body itself.
+         */
+        @OptIn(ExperimentalAtomicApi::class)
+        private inner class Shape(val part: PartId, val body: Body) {
+            private val kept = AtomicReference<Body?>(null)
+
+            fun get(): Body = kept.load() ?: run {
+                val at = placements[part] ?: Transform.IDENTITY
+                kept.compareAndSet(null, if (at == Transform.IDENTITY) body else body.transformed(at))
+                checkNotNull(kept.load())
+            }
+
+            fun drop() {
+                kept.store(null)
+            }
+        }
+
+        private val shapes: Map<PartId, List<Shape>> = own.mapValues { (part, bodies) -> bodies.map { Shape(part, it) } }
 
         /**
          * A body's mesh placed where its part stands: placed once however many pairs it is in and whichever worker asks,
@@ -170,6 +197,7 @@ object Interference {
         fun keepOnly(worker: Int, needed: Set<PartId>) {
             workers[worker].placed.keys.retainAll(needed)
             meshes.forEach { (part, placed) -> if (part !in needed) placed.values.forEach(PlacedMesh::drop) }
+            shapes.forEach { (part, placed) -> if (part !in needed) placed.forEach(Shape::drop) }
         }
 
         @OptIn(ExperimentalAtomicApi::class)

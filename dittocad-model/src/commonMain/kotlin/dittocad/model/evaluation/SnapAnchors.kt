@@ -87,6 +87,8 @@ private fun Datum.placesWhole(): Datum? = when (this) {
 private inline fun <reified A : Anchor> A.wholeWhereSame(bodies: Map<BodyId, Body>): A {
     val whole = whole() as? A ?: return this
     if (whole == this) return this
+    // A face split in pieces is named by the piece picked: an edit can move one piece alone (report 133).
+    if (whole.faces.any { it.faces(bodies).size > 1 }) return this
     val at = point(bodies) ?: return this
     return whole.takeIf { found -> found.point(bodies)?.let { (it - at).length <= ON } == true } ?: this
 }

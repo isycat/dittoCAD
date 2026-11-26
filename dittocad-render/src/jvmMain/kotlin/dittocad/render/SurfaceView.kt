@@ -521,8 +521,11 @@ private class SlowFrames(private val waiting: () -> Pair<Long, Thread?>) {
         const val SAMPLE_MILLIS = 5L
         const val SAMPLE_AFTER_MILLIS = 20L
 
-        /** A frame slower than this is told, [MOST_TOLD] of them at most, each by its [TOLD_PLACES] places looked at most. */
-        const val TOLD_MILLIS = 60L
+        /**
+         * A frame slower than this is told, [MOST_TOLD] of them at most, each by its [TOLD_PLACES] places looked at most:
+         * 60 ms, or what -Ddittocad.stallWatch.millis says.
+         */
+        val TOLD_MILLIS: Long = java.lang.Long.getLong("dittocad.stallWatch.millis", 60L)
         const val MOST_TOLD = 30
         const val TOLD_PLACES = 6
         const val SAMPLED_FRAMES = 25

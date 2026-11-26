@@ -1334,11 +1334,20 @@ internal fun boundsSeen(
     val from = lazy { (frame ?: placements[seenAs] ?: Transform.IDENTITY).inverse() }
     val own = ownPlacedFrom(frame, placements[seenAs])
     val all = BoxesReach()
-    for ((part, result) in parts) {
+    // Gone through by the ids as the maps hold them, boxed: a part's id taken out of an entry and looked up by was boxed
+    // again for each lookup, for every part of a large file at each edit of one (PERF-28).
+    val placedBy: Map<out Any, PlacedAhead> = placed
+    val placementsBy: Map<out Any, Transform> = placements
+    val partsBy: Map<out Any, Session.PartResult> = parts
+    val opened: Any = active
+    for (entry in partsBy.entries) {
+        val part = entry.key
+        val result = entry.value
         val bounds = result.bounds ?: continue
         val move = when {
-            part == active -> own
-            else -> placed[part]?.takeIf { it.scene === result.scene }?.at ?: (from.value after (placements[part] ?: Transform.IDENTITY))
+            part == opened -> own
+            else -> placedBy[part]?.takeIf { it.scene === result.scene }?.at
+                ?: (from.value after (placementsBy[part] ?: Transform.IDENTITY))
         }
         all.take(bounds, move)
     }

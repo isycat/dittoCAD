@@ -59,6 +59,65 @@ class BlendsOnImportTest {
         override fun <T : Any> runBehind(work: () -> T, done: (T) -> Unit) {
             behind.addLast { done(work()) }
         }
+
+        override fun <T : Any> runOpeningBehind(work: () -> T, done: (T) -> Unit) = runBehind(work, done)
+    }
+
+    /** Evaluations that keep the steps of the search for clashes and those of what an opening finds apart, for the test to run. */
+    private class Lanes : Evaluations by EvaluateNow {
+        val clashes = ArrayDeque<() -> Unit>()
+        val opening = ArrayDeque<() -> Unit>()
+
+        override val hasBesides: Boolean get() = true
+
+        override fun <T : Any> runBehind(work: () -> T, done: (T) -> Unit) {
+            clashes.addLast { done(work()) }
+        }
+
+        override fun <T : Any> runOpeningBehind(work: () -> T, done: (T) -> Unit) {
+            opening.addLast { done(work()) }
+        }
+    }
+
+    /** Three parts, each the block with its fillets as a file has them, at the same place: each two clash. */
+    private fun threeParts(): Document {
+        val imported = read().parts.single()
+        val first = Document().let { it.updatingPart(it.parts.single().id) { part -> imported.copy(id = part.id, name = "block 0") } }
+        return (1..2).fold(first) { more, at ->
+            more.addingPart("block $at").let { (next, id) -> next.updatingPart(id) { imported.copy(id = it.id, name = "block $at") } }
+        }
+    }
+
+    /**
+     * A file of several parts has its fillets found beside the search for clashes, never one step of each in turn: on
+     * the RC buggy, sharing a thread, the search answered one pair for each solid looked at, 38 pairs in four minutes.
+     */
+    @Test
+    fun aFilesFilletsAreFoundBesideTheSearchForClashes() {
+        val lanes = Lanes()
+        val session = Session(threeParts(), "blocks", evaluations = lanes)
+        session.blendsAsFeatures {}
+        assertEquals(1, lanes.clashes.size, "the search for clashes behind the engine")
+        assertEquals(1, lanes.opening.size, "and the first solid's fillets beside it, not behind it")
+    }
+
+    /**
+     * A part's fillets found once the clashes are, as the file opens, ask again only that part's pairs: the others stand
+     * as they were, the same parts as made where they stood.
+     */
+    @Test
+    fun aPartsFilletsFoundAskOnlyItsOwnPairsOfPartsAgain() {
+        val lanes = Lanes()
+        val session = Session(threeParts(), "blocks", evaluations = lanes)
+        session.blendsAsFeatures {}
+        while (lanes.clashes.isNotEmpty()) lanes.clashes.removeFirst()()
+        assertEquals(3, session.clashPairsAsked)
+        assertEquals(3, session.clashes().size)
+        lanes.opening.removeFirst()()
+        assertEquals(1, fillets(session), "the first part's fillets found")
+        while (lanes.clashes.isNotEmpty()) lanes.clashes.removeFirst()()
+        assertEquals(3 + 2, session.clashPairsAsked, "its two pairs, and not the pair of the parts left as they were")
+        assertEquals(3, session.clashes().size)
     }
 
     private fun fillets(session: Session): Int = session.document.parts.sumOf { part ->
@@ -169,6 +228,8 @@ class BlendsOnImportTest {
                 late.change(late.part.copy(name = "renamed"))
                 done(found)
             }
+
+            override fun <T : Any> runOpeningBehind(work: () -> T, done: (T) -> Unit) = runBehind(work, done)
         }
         late = Session(read, "block", evaluations = changing)
         late.blendsAsFeatures {}

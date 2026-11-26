@@ -558,7 +558,8 @@ stopped, so one face that cannot be meshed or moved is that face's problem and n
 
 Geometry a STEP file defines is never invalid input: an edit of it that fails is the kernel's to build. An operation is
 refused only where it can be shown that no valid solid exists for what was asked (a size that leaves nothing of a face,
-say), and its message says why none can exist.
+say), and its message says why none can exist. A refusal of something a valid solid exists for is a kernel bug with a
+fix plan in the backlog, never a limitation: it is never recorded as acceptable or counted as done.
 
 Performance tests count work (surface pairs intersected, traces marched, bodies built, faces meshed) and never time
 it, so they give the same answer on every machine.
@@ -693,7 +694,8 @@ gap in this kernel's coverage and is listed in the plan, not a difference in wha
 
 ## 11. Gaps and refusals
 
-What the kernel does not do yet. Each case is refused with a failure that says so. None is answered with a guess.
+What the kernel does not do yet. Each case is refused with a failure that says so. None is answered with a guess. Each
+is a bug with a fix plan in the backlog, never an accepted limitation (§7).
 
 - **Sheet, wire and non-manifold bodies** are not modelled (§2). STEP files holding only surface models or tessellated
   shapes are not read.

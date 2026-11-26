@@ -544,11 +544,12 @@ private class LastFound {
  * may come: its furthest neighbour either way along u or v, by the square root of two, which is the most [leastBeside]
  * takes off. Each is worked out when first asked.
  */
-private class Beside(private val rows: Int, private val columns: Int, private val pointAt: SpreadPoint) {
-    private var known: DoubleArray? = null
+internal class Beside(private val rows: Int, private val columns: Int, private val pointAt: SpreadPoint) {
+    // Laid out as it is made, so a thread that reads it from another sees every number unworked out as such.
+    private val known = DoubleArray(rows * columns) { Double.NaN }
 
     fun reach(i: Int, j: Int): Double {
-        val reaches = known ?: DoubleArray(rows * columns) { Double.NaN }.also { known = it }
+        val reaches = known
         val at = i * columns + j
         if (!reaches[at].isNaN()) return reaches[at]
         val point = pointAt.at(i, j)
@@ -1202,7 +1203,7 @@ data class BSplineSurface(
     }
 
     /** The surface [at] parameters: its point and its derivatives along u and v there. */
-    private class Value(val at: Vec2, val point: Vec3, val du: Vec3, val dv: Vec3)
+    internal class Value(val at: Vec2, val point: Vec3, val du: Vec3, val dv: Vec3)
 
     /**
      * The point at [u] and [v] and its derivatives along u and v, the rational surface's by the quotient rule, as nine
@@ -1457,46 +1458,41 @@ data class BSplineSurface(
 
     private val crossFloor: Double by lazy { crossFloor() }
 
-    /** The surface at each of a spread of its parameters, `[i * rows + j]`, evaluated the first time it is asked for. */
-    private var spreadKnown: Spread? = null
-
     /**
-     * The spread's parameters each way, as numbers, and the surface at each once worked out. Every search reads the
-     * spread point by point: each point read its parameters through two lists made the first time each is asked for,
-     * a third of every search for a point's parameters (meshing MiniSB's solids, 2026-11-20).
+     * The surface at its spread of parameters and what is laid out round them ([SpreadShape]), read once of its shape
+     * and shared with its copies ([shapeRead]), evaluated on a copy of its own that no search is made on.
      */
-    private class Spread(val alongU: DoubleArray, val alongV: DoubleArray) {
-        val known = arrayOfNulls<Value>(alongU.size * alongV.size)
+    private val spread: SpreadShape by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        shapeRead.spread ?: copy().let { clean ->
+            SpreadShape(basisU, basisV) { uv -> clean.evaluated(uv, beforeU = false, beforeV = false) }
+        }.also { shapeRead.spread = it }
     }
 
     /** The surface at the [i]-th of its spread of parameters along u and the [j]-th along v, kept once worked out. */
-    private fun spreadAt(i: Int, j: Int): Value {
-        val spread = spreadKnown ?: Spread(basisU.samples.toDoubleArray(), basisV.samples.toDoubleArray()).also { spreadKnown = it }
-        val at = i * spread.alongV.size + j
-        return spread.known[at]
-            ?: evaluated(Vec2(spread.alongU[i], spread.alongV[j]), beforeU = false, beforeV = false).also { spread.known[at] = it }
-    }
+    private fun spreadAt(i: Int, j: Int): Value = spread.valueAt(i, j)
 
     /**
      * The parameters a search for [p] starts from: the nearest to it of the spread of the surface's points. Only the
      * pieces whose control points come as near as that are evaluated ([pieceTree]): a file's surface has thousands of
-     * pieces, and a point near its border is asked after far more often than one of its middle.
+     * pieces, and a point near its border is asked after far more often than one of its middle. Its clearance is that of
+     * the pieces whose boxes come as near as the nearest ([clearOf]), whichever order they were weighed in.
      */
     private fun nearestSeed(p: Vec3): Seed {
         val across = basisV.pieces.size
-        var clear = Double.POSITIVE_INFINITY
         var nearest = Double.POSITIVE_INFINITY
+        val weighed = seedsWeighed.get().also { it.clear() }
         val piece = checkNotNull(
-            pieceTree.nearest(p) { at ->
-                // Its seed is needed only where it is the nearest yet or lowers the clearance: any further is as good as none.
-                val cover = coverOf(at / across, at % across)
-                seedLeast(at, p, maxOf(nearest, clear + cover)).also {
-                    clear = minOf(clear, it - cover)
+            pieceTree.nearestByGap(p) { at, gap ->
+                // Its seed is needed only where it is the nearest yet: the clearance is worked out after.
+                seedLeast(at, p, nearest).also {
+                    weighed.add(at, gap, coverOf(at / across, at % across), it, nearest)
                     nearest = minOf(nearest, it)
                 }
             },
         )
-        return Seed(seedIn(piece / across, piece % across, p).first, maxOf(clear, 0.0), piece / across, piece % across)
+        // The clearance, the same whichever order the pieces were weighed in.
+        val clearance = clearOf(nearest, weighed) { at, ceiling -> seedLeast(at, p, ceiling) }
+        return Seed(seedIn(piece / across, piece % across, p).first, maxOf(clearance, 0.0), piece / across, piece % across)
     }
 
     /** Whether a piece of the surface may turn more often between its ends than the spread of a low degree's points sees. */
@@ -1532,15 +1528,12 @@ data class BSplineSurface(
             .filter { it != seed.uv }
     }
 
-    /** How far a point of each piece may lie from the nearest its search starts from ([PieceCovers]). */
-    private val covers by lazy(LazyThreadSafetyMode.PUBLICATION) { PieceCovers(basisU, basisV) { i, j -> spreadAt(i, j).point } }
-
     /**
      * How far a point of the [a]-th piece along u and the [b]-th along v may lie from the nearest of the spread of
      * points, or of the lines, its search starts from ([seedIn]): a gap of that spread along u and one along v, where
      * half of each would reach the nearest. It is measured between neighbours of the spread, as [spread] is.
      */
-    private fun coverOf(a: Int, b: Int): Double = covers.of(a, b)
+    private fun coverOf(a: Int, b: Int): Double = spread.covers.of(a, b)
 
     /**
      * The nearest to [p] of the spread of points in the [a]-th piece along u and the [b]-th along v, with how far it is;
@@ -1556,14 +1549,14 @@ data class BSplineSurface(
             basisV.samplesOf(b).nearestLine(p, { spreadAt(low, it).point }) { spreadAt(high, it).point }
                 .let { j -> onLine(seed(low, j), seed(high, j), p) }
         }
-        else -> spreadRows.nearest(a * basisV.pieces.size + b, p, ceiling)
+        else -> spread.rows.nearest(a * basisV.pieces.size + b, p, ceiling)
     }
 
     /** How far [seedIn] finds the nearest of piece [at], `[a * pieces along v + b]`, lies: most pieces of most surfaces without a pair or point made. */
     private fun seedLeast(at: Int, p: Vec3, ceiling: Double): Double = if (highU &&
         highV
     ) {
-        spreadRows.least(at, p, ceiling)
+        spread.rows.least(at, p, ceiling)
     } else {
         seedIn(at / basisV.pieces.size, at % basisV.pieces.size, p, ceiling).second
     }
@@ -1675,7 +1668,7 @@ data class BSplineSurface(
                     basisV.endsAsRange(b).mapTo(found) { j -> lineDip(j, rows, p, false, coverOf(a, b)) }
                 }
                 // A piece no row of which may be neared by gap is passed over whole, its parts never laid out.
-                spreadRows.besidePieceGap(at, p) >= gap -> Unit
+                spread.rows.besidePieceGap(at, p) >= gap -> Unit
                 else -> dipsIn(at, p, gap, found)
             }
         }
@@ -1685,14 +1678,14 @@ data class BSplineSurface(
 
     /** Into [found], the [dips] from the spread of piece [at], `[a * pieces along v + b]`. */
     private fun dipsIn(at: Int, p: Vec3, gap: Double, found: MutableList<Dip>) {
-        val fans = spreadFans.of(at)
+        val fans = spread.fans.of(at)
         // A row or a column none of whose points may be neared by gap is passed over whole: each of them is no dip.
         val near = fans.columnsNear(p, gap)
         if (near == 0L) return
         val a = at / basisV.pieces.size
         val b = at % basisV.pieces.size
         for (i in basisU.lowEnd(a)..basisU.highEnd(a)) {
-            if (spreadRows.besideGap(at, i, p, fans.reachOfRow(i)) >= gap) continue
+            if (spread.rows.besideGap(at, i, p, fans.reachOfRow(i)) >= gap) continue
             for (j in basisV.lowEnd(b)..basisV.highEnd(b)) if (fans.holds(near, j)) dipAt(i, j, fans, p, gap)?.let(found::add)
         }
     }
@@ -1700,20 +1693,6 @@ data class BSplineSurface(
     /** How many of the spread searches for a nearest have modelled where a step from each heads: the most a far point asks. */
     internal var modelled = 0L
         private set
-
-    private val beside by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        Beside(basisU.samples.size, basisV.samples.size) { i, j -> spreadAt(i, j).point }
-    }
-
-    private val spreadFans by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        SpreadFans(basisU, basisV) { i, j, rows, columns ->
-            spreadAt(i, j).let { layFan(it.point, it.du, it.dv) { take -> beside.eachInTurn(i, j, rows, columns, take) } }
-        }
-    }
-
-    private val spreadRows by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        SpreadRows(basisU, basisV, { i, j -> spreadAt(i, j).point }, beside::reach)
-    }
 
     /**
      * The search to start from the [i]-th of the spread along u and the [j]-th along v, the part of the surface beside
@@ -2128,14 +2107,14 @@ data class BSplineSurface(
      * their weights positive, so what passes none of the boxes passes clear of the surface.
      */
     private val pieceTree: BoxTree by lazy {
-        BoxTree(
+        shapeRead.pieceTree ?: BoxTree(
             basisU.pieces.flatMap { i ->
                 basisV.pieces.map { j ->
                     val points = (i - degreeU..i).flatMap { net[it].subList(j - degreeV, j + 1) }
                     points.drop(1).fold(Aabb(points.first(), points.first()), Aabb::including)
                 }
             },
-        )
+        ).also { shapeRead.pieceTree = it }
     }
 
     /**

@@ -1,7 +1,7 @@
 package dittocad.render
 
+import de.fabmax.kool.modules.ksl.KslComputeShader
 import de.fabmax.kool.modules.ksl.KslShader
-import de.fabmax.kool.pipeline.BufferedImageData2d
 import de.fabmax.kool.pipeline.MipMapping
 import de.fabmax.kool.pipeline.SamplerSettings
 import de.fabmax.kool.pipeline.TexFormat
@@ -104,7 +104,7 @@ internal class Slots {
         if (!changed) return
         changed = false
         uploads++
-        texture.uploadLazy(BufferedImageData2d(values, SLOT_ROW, rows, TexFormat.RGBA_F32))
+        texture.uploadLazy(imageOf(values, SLOT_ROW, rows, TexFormat.RGBA_F32))
     }
 
     fun release() = texture.release()
@@ -115,12 +115,12 @@ internal class Slots {
             MipMapping.Off,
             SamplerSettings().nearest(),
             "body slots $rows",
-        ).apply { uploadLazy(BufferedImageData2d(Float32Buffer(SLOT_ROW * TEXEL_FLOATS * rows), SLOT_ROW, rows, TexFormat.RGBA_F32)) }
+        ).apply { uploadLazy(imageOf(Float32Buffer(SLOT_ROW * TEXEL_FLOATS * rows), SLOT_ROW, rows, TexFormat.RGBA_F32)) }
     }
 }
 
 /**
- * Bodies drawn together: their faces' triangles in one mesh and their lines in one list, each corner and line with its
+ * Bodies drawn together: their faces' triangles in one mesh and their lines in a list or a few ([BatchRun]), each corner and line with its
  * body's place among them, so the whole batch is two draws however many bodies it holds. Its bodies have the slots from
  * [base] on, one each in order, which its draws add the place to. Built once, of a [run] joined anywhere; a body that
  * leaves it is left out by its slot ([Slots.hide]) until the batch is made again.
@@ -135,42 +135,54 @@ internal class Batch(run: BatchRun, val base: Int, culling: LineCulling?) : Node
         mesh.isFrustumChecked = false
         addNode(mesh)
     }
-    private val lines = run.lines
 
-    /**
-     * Where the view culls lines, this batch's: its lines kept in storage, culled each frame, and only those kept drawn;
-     * else null, and every line is drawn each frame, the lines' list an instance each.
-     */
-    val culler: LineCuller? = culling?.cullerFor(lines, base)
+    /** The batch's lines, a part a list of its run's: each culled by its own culler, and drawn by its own draw. */
+    private val parts = run.lines.map { lines -> LinePart(lines, culling?.cullerFor(lines, base), base) }.onEach { addNode(it.edges) }
 
-    /**
-     * What the batch's lines are drawn with, its own, as its first slot is: the culler's, or one drawing every line as an
-     * instance, its slot its place added to the first. Never a line's slot written here: the RC buggy's lines, too many
-     * to cull, had the frames' thread write each line's a frame of 304 ms on its first turn (2026-11-26).
-     */
-    val lineShader: KslShader = culler?.lineShader ?: lineShader(batched = true).also {
-        it.bindUniformFloat1(BATCH_BASE).set(base.toFloat())
-    }
+    /** What marks the lines kept, each culled part's. */
+    val marks: List<KslComputeShader> = parts.mapNotNull { it.culler?.mark }
+
+    /** How many parts of the batch's lines are culled. */
+    val culled: Int = parts.count { it.culler != null }
 
     /** How many lines the batch holds. */
-    val lineCount: Int = lines.numInstances
+    val lineCount: Int = parts.sumOf { it.count }
 
-    val edges = (if (culler != null) Mesh(stripOfFour(), name = "batch edges") else Mesh(stripOfFour(), lines, name = "batch edges"))
-        .also { mesh ->
-            mesh.isFrustumChecked = false
-            mesh.indirectArgs = culler?.args
-            addNode(mesh)
-        }
+    /** How many lines the frame drawn last drew, as each culled part counted them; every line of a part not culled. */
+    suspend fun linesDrawn(): Int {
+        var drawn = 0
+        for (part in parts) drawn += part.culler?.drawn() ?: part.count
+        return drawn
+    }
 
-    /** Draws the batch's faces with [faceShader], and its lines with its own [lineShader]. */
-    fun shade(faceShader: KslShader) {
+    /** The batch's line draws, a part's each, which the view draws with the edges. */
+    val edges: List<Mesh<*>> = parts.map { it.edges }
+
+    /**
+     * Draws the batch's faces with [faceShader], and its lines with [pulled] where they are culled, else with [every]:
+     * the view's shaders for every batch, each part's own values bound to its draw ([BatchEdges]).
+     */
+    fun shade(faceShader: KslShader, pulled: KslShader, every: KslShader) {
         faces.shader = faceShader
-        edges.shader = lineShader
+        parts.forEach { it.edges.shader = if (it.culler != null) pulled else every }
     }
 
     override fun doRelease() {
-        culler?.release()
+        parts.forEach { it.culler?.release() }
         super.doRelease()
+    }
+}
+
+/**
+ * A part of a batch's lines: culled by [culler] each frame and only those kept drawn, or, where null, every line drawn
+ * as an instance. Its draw holds its own values ([BatchEdges]): its batch's first slot, and the culler's storage.
+ */
+private class LinePart(lines: MeshInstanceList<LineCorner>, val culler: LineCuller?, base: Int) {
+    val count = lines.numInstances
+
+    val edges = BatchEdges(stripOfFour(), if (culler == null) lines else null, base, culler?.data, culler?.visible).also { mesh ->
+        mesh.isFrustumChecked = false
+        mesh.indirectArgs = culler?.args
     }
 
     private fun stripOfFour() = IndexedVertexList(LineQuad).apply {

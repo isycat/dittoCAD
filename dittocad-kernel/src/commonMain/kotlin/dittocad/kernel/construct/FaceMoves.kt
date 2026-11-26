@@ -35,15 +35,21 @@ internal object FaceMoves {
      * far a face goes is told it does not go there, and is not stopped.
      */
     fun moved(body: Body, face: FaceName, distance: Double, tolerance: Tolerance, ready: Ready = Ready(), going: () -> Boolean): Body =
-        refusingFaults(face) {
-            val reach = body.runOnReach(distance)
-            val laid = ready.laid(body, reach) { body.withWallsRunOnBeside(face, tolerance, reach) }
-            // A round that fills the whole way between two walls moves with them ([slotRound]).
-            if (slotRound(laid, face, tolerance.over(laid))) {
-                movedAlone(laid, face, distance, tolerance, going, chain = true)
-            } else {
-                movedSo(Move(laid, face, distance, tolerance, going), ready)
+        try {
+            refusingFaults(face) {
+                val reach = body.runOnReach(distance)
+                val laid = ready.laid(body, reach) { body.withWallsRunOnBeside(face, tolerance, reach) }
+                // A round that fills the whole way between two walls moves with them ([slotRound]).
+                if (slotRound(laid, face, tolerance.over(laid))) {
+                    movedAlone(laid, face, distance, tolerance, going, chain = true)
+                } else {
+                    movedSo(Move(laid, face, distance, tolerance, going), ready)
+                }
             }
+        } catch (refused: FailureException) {
+            // A face that meets another in a knife edge is refused as that, whatever gave way first (decision 12).
+            val knife = refused.failure.kind.takeIf { it != FailureKind.INVALID_INPUT }?.let { body.knifeEdgeRefusal(face) }
+            throw knife?.let(::FailureException) ?: refused
         }
 
     /**

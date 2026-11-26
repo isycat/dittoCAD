@@ -38,6 +38,12 @@ fun Document.linksAcross(
         }.toMap()
 }
 
+/** The parts whose links hold what they hold to places on part [part]: those whose evaluations read it. */
+fun Document.partsReading(part: PartId): List<PartId> = snapLinks.filter { it.to.part == part && it.across }.map { it.handle.part }
+
+/** The parts whose links hold what they hold to places on other parts: those whose evaluations read where others stand. */
+val Document.partsReadingOthers: Set<PartId> get() = snapLinks.filter { it.across }.mapTo(LinkedHashSet()) { it.handle.part }
+
 /** Whether any link holds something of one part to a place on another, other than a part's own place. */
 val Document.linksAcrossParts: Boolean get() = snapLinks.any(SnapLink::across)
 

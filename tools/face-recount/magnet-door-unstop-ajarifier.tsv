@@ -24,8 +24,8 @@ Body1.face19	-0.05	NO	300
 Body1.face19	0.05	NO	300
 Body1.face2	-0.05	NO	300
 Body1.face2	0.05	OK	4900
-Body1.face20	-0.05	NO	400
-Body1.face20	0.05	NO	300
+Body1.face20	-0.05	OK	400
+Body1.face20	0.05	OK	300
 Body1.face21	-0.05	NO	4600
 Body1.face21	0.05	NO	900
 Body1.face22	-0.05	NO	200

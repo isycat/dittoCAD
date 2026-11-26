@@ -56,6 +56,15 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
   strings or numbers; a value used in more than one place has one name.
 - State arrives through constructors: no two-phase init, no exposed mutable fields, no blocks of repeated assignments.
 - Generic code stays generic. A special case in shared code is a missing capability in the model: add the capability.
+- **No invented limitations.** A refusal of something a valid solid exists for is a kernel bug with a fix plan in the
+  backlog, never a limitation. It is never recorded as acceptable, never counted as done, and never written up as a
+  decision that keeps it. An operation is refused as final only where it can be shown that no valid solid exists for
+  what was asked.
+- **Complexity first.** Every performance task states, before work starts, how the work grows now (for example
+  O(n²) in the faces of the solid, or a full re-evaluation per edit) and how it must grow when done, with the standard
+  technique that gets it there: a spatial index, incremental propagation through the dependency graph, memoisation,
+  checks local to what changed. Constant-factor tuning inside an algorithm of the wrong complexity is not progress and
+  is never reported as a fix.
 - Production-grade from the first commit: no hacks, no placeholders, no TODO stubs, no dead code, no silenced
   failures. An operation that cannot finish returns a `Failure` that names the reason and the elements involved; it
   never falls back to a guess.

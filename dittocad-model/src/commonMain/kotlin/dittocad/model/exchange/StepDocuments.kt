@@ -159,7 +159,20 @@ object StepDocuments {
         // An assembly opens as parts and assemblies (assemblyOf); a file of one product as one part, each solid where the
         // file puts it, a volume of its own named as the file names it.
         val uses = StepSplit.of(parsed, name, tasks)
-        return OpenedStep(assemblyOf(uses, file) ?: Document.of(partOf(uses, file, name)), notice)
+        val document = assemblyOf(uses, file) ?: Document.of(partOf(uses, file, name))
+        StepSplit.readBy(readersOf(document, uses))
+        return OpenedStep(document, notice)
+    }
+
+    /**
+     * How many parts of [document] hold each solid's own file of [uses]: a part reads a file once however many of its
+     * volumes import it, and a linked copy of a part reads nothing of its own.
+     */
+    private fun readersOf(document: Document, uses: List<SolidUse>): Map<String, Int> {
+        val held = document.parts.flatMap { part ->
+            part.features.mapNotNullTo(HashSet()) { (it.definition as? ImportedFeature)?.takeIf { it.fromFile }?.step }
+        }.groupingBy { it }.eachCount()
+        return uses.associate { it.step to (held[it.step] ?: 0) }
     }
 
     /** The part of [uses] of the solids of [file], named [name]: each a volume of its own, in the elements nesting them. */

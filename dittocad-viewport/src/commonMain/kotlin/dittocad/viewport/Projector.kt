@@ -29,8 +29,11 @@ class Projector(camera: Camera, val width: Int, val height: Int) {
     }
 
     /** Writes the pixel [p] projects to into [into] at [at], x then y, and says whether it did: not behind the eye. */
-    fun projectInto(p: Vec3, into: FloatArray, at: Int): Boolean {
-        val (x, y, z) = Triple(p.x - eye.x, p.y - eye.y, p.z - eye.z)
+    fun projectInto(p: Vec3, into: FloatArray, at: Int): Boolean = projectInto(p.x, p.y, p.z, into, at)
+
+    /** [projectInto] for the point ([px], [py], [pz]), made of no [Vec3]. */
+    fun projectInto(px: Double, py: Double, pz: Double, into: FloatArray, at: Int): Boolean {
+        val (x, y, z) = Triple(px - eye.x, py - eye.y, pz - eye.z)
         val depth = x * forward.x + y * forward.y + z * forward.z
         if (!parallel && depth <= Camera.NEAR) return false
         val scale = focal / (if (parallel) distance else depth)

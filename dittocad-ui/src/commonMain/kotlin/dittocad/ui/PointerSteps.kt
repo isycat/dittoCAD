@@ -24,7 +24,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ui.wheelNotches
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.concurrent.Volatile
 
 /**
  * The one place the interface reads the pointer's events (docs/ux-standards.md, the pointer's rate). Everything else
@@ -63,10 +62,8 @@ class PointerStep internal constructor(
     val consumed: Boolean,
     private val own: Boolean,
     val uptimeMillis: Long = last.changes.first().uptimeMillis,
-    private val fraction: Offset = Offset.Zero,
 ) {
-    /** Where the pointer is, to the part of a pixel the system's cursor says where the window's events round it ([PointerFraction]). */
-    val position: Offset get() = last.changes.first().position + fraction
+    val position: Offset get() = last.changes.first().position
     val moved: Offset get() = travel.moved
     val scrolled: Offset get() = travel.scrolled
     val notches: Float get() = travel.notches
@@ -111,24 +108,6 @@ class PointerSteps internal constructor(private val scope: PointerInputScope) : 
     fun claim() {
         claimed = true
     }
-}
-
-/**
- * The part of a pixel the window's own pointer events round away, for the move being handed to the interface now, in
- * the window's pixels: set by the desktop's pointer pace from the system's cursor as it hands a move on, once a frame
- * at most, and zero again after it; zero wherever nothing sets it. A screen scaled to 150% gives the window whole
- * points, a pixel and a half apiece; with this, a move reaches the view a pixel at a time.
- */
-object PointerFraction {
-    @Volatile
-    var now: Offset = Offset.Zero
-
-    /** Whether a move is being handed on with [now] set for it, and how many moves were read meanwhile: what a check counts. */
-    @Volatile
-    var handing = false
-
-    @Volatile
-    var readWhileHanding = 0L
 }
 
 /** A mouse's or a pen's drag threshold, as a desktop's own: a few pixels. */
@@ -312,17 +291,9 @@ private class Merged {
     private var scrolling: PointerEvent? = null
     private var consumed = false
 
-    // The part of a pixel the last move's event rounded away, and the one before it: zero after anything but a move.
-    private var fraction = Offset.Zero
-    private var fractionBefore = Offset.Zero
-
     fun move(event: PointerEvent) {
         val change = event.changes.first()
-        val exact = PointerFraction.now
-        if (PointerFraction.handing) PointerFraction.readWhileHanding++
-        moved += change.position + exact - (change.previousPosition + fractionBefore)
-        fractionBefore = exact
-        fraction = exact
+        moved += change.position - change.previousPosition
         consumed = change.isConsumed
         moving = event
         last = event
@@ -337,7 +308,7 @@ private class Merged {
 
     fun takeMove(): PointerStep? {
         val event = moving ?: return null
-        return PointerStep(StepKind.MOVE, event, Travel(moved = moved), consumed, own = false, fraction = fraction).also {
+        return PointerStep(StepKind.MOVE, event, Travel(moved = moved), consumed, own = false).also {
             moving = null
             moved = Offset.Zero
         }
@@ -356,8 +327,6 @@ private class Merged {
     fun now(kind: StepKind, event: PointerEvent): PointerStep {
         val change = event.changes.first()
         last = event
-        // A press, a release, coming in or going out is where its own event says, to the whole point.
-        if (kind !in TRAVELLED) fractionBefore = Offset.Zero
         // A drag told apart is a move merged too: how far it went is the merged move's, never counted twice.
         // So is a move that came as the pointer coming in or going out.
         val moved = if (kind in TRAVELLED) Offset.Zero else change.position - change.previousPosition

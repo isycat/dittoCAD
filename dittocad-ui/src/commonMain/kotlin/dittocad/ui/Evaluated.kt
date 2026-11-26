@@ -1,9 +1,12 @@
 package dittocad.ui
 
 import dittocad.kernel.math.Aabb
+import dittocad.model.document.Document
 import dittocad.model.document.DrawingId
 import dittocad.model.document.PartId
+import dittocad.model.evaluation.EditedMap
 import dittocad.model.evaluation.Problem
+import dittocad.model.evaluation.edited
 import kotlin.time.Duration
 
 /** Every part's result, how long the run that made them took, and how much of it went on evaluating them, meshing apart. */
@@ -17,12 +20,46 @@ internal class Evaluated(
     val placedAhead: Map<PartId, PlacedAhead> = emptyMap(),
     /** What every part takes up, placed as the view it was placed for draws them ([everyPartsBounds]), and that view. */
     val framing: Pair<SeenFrom, Aabb?>? = null,
+    /**
+     * What the next evaluation carries on from ([Session.evaluate]): the document evaluated, null where [parts] are not
+     * its evaluation as made, and of its parts those made as their features make them and the mirror images.
+     */
+    document: Document? = null,
+    val made: Map<PartId, Session.PartResult> = emptyMap(),
+    val mirrored: Map<PartId, Session.PartResult> = emptyMap(),
+    /** Whether it was evaluated at rest, never as a step of a drag: every part's result then is ([Session.PartResult.atRest]). */
+    val atRest: Boolean = false,
+    // The evaluation these parts were edited from, if they were ([EditedMap]): what was found of the others carried on.
+    previous: Evaluated? = null,
 ) {
+    /**
+     * The document evaluated: the one asked for, or, where the numbers the evaluation solved links to were written into
+     * it as it was shown, that one, which it is the evaluation of as well.
+     */
+    var document: Document? = document
+        internal set
+
+    /**
+     * The parts made again for this evaluation, those of [previous] standing as they were; null where that is not known.
+     * An evaluation only placed again ([placedFrom]) has those of the evaluation it places.
+     */
+    val partsChanged: Set<PartId>? = previous?.let { if (it.parts === parts) it.partsChanged else partsChangedSince(it) }
+
     // Each part's result by its id's text: a part looked up by its id in [parts] boxes the id, once for every part of a
     // large file each time it is drawn (the RC buggy's 642 at each step of a drag, 2026-11-20). Made with the result,
-    // behind the window.
-    private val byText: Map<String, Session.PartResult> = HashMap<String, Session.PartResult>(parts.size * 2).also { made ->
-        parts.forEach { (id, result) -> made[id.value] = result }
+    // behind the window; carried on from [previous] where only some parts changed.
+    private val byText: Map<String, Session.PartResult> = previous?.let { earlier ->
+        partsChangedSince(earlier)?.let { changed -> earlier.byText.edited(changed.associate { it.value to parts[it] }) }
+    } ?: HashMap<String, Session.PartResult>(parts.size * 2).also { made -> parts.forEach { (id, result) -> made[id.value] = result } }
+
+    /**
+     * The parts whose results are not [earlier]'s: none where these are its parts, those the edit that made these of its
+     * changed ([EditedMap]); null where that is not known, when any may differ.
+     */
+    fun partsChangedSince(earlier: Evaluated?): Set<PartId>? = when {
+        earlier == null -> null
+        earlier.parts === parts -> emptySet()
+        else -> (parts as? EditedMap)?.changedSince(earlier.parts)
     }
 
     /** Part [part]'s result; null where it has none. */
@@ -34,8 +71,13 @@ internal class Evaluated(
     /** [this] with its parts placed as the view [seen] from draws them, those [before] placed so kept ([placedAhead]). */
     fun placedFrom(seen: SeenFrom, before: Evaluated? = null): Evaluated {
         val placements = placing?.joined?.placements.orEmpty()
-        val placed = placedAhead(parts.keys, parts, placements, seen, before?.placedAhead)
-        return Evaluated(parts, time, drawings, making, placing, placed, seen to boundsSeen(parts, placements, seen, placed))
+        // Only the parts changed since [before] are placed anew where they stand as they stood, seen as they were.
+        val changed = partsChangedSince(before)?.takeIf {
+            before?.framing?.first == seen && (before.placing?.joined?.placements ?: emptyMap<PartId, Any>()) === placements
+        }
+        val placed = placedAhead(parts.keys, parts, placements, seen, before?.placedAhead, changed)
+        val framing = seen to boundsSeen(parts, placements, seen, placed)
+        return Evaluated(parts, time, drawings, making, placing, placed, framing, document, made, mirrored, atRest, this)
     }
 }
 

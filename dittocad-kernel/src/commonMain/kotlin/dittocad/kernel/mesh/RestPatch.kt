@@ -1,10 +1,12 @@
 package dittocad.kernel.mesh
 
 import dittocad.kernel.exact.Predicates
+import dittocad.kernel.geometry.isSearched
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Face
 import kotlin.math.abs
+import kotlin.math.round
 import kotlin.math.sqrt
 
 /**
@@ -30,16 +32,37 @@ internal object RestPatch {
     /** The share of its size a circle measured in doubles is widened by, so one that may meet a segment is taken to. */
     private const val SLACK = 1e-6
 
-    /** [face]'s mesh from [old], that of a face on the same plane whose loops ran through [oldRims] where [face]'s run through [rims]. */
-    fun of(face: Face, rims: List<List<Vec3>>, old: FaceMesh, oldRims: List<List<Vec3>>): FaceMesh? {
-        val laid = old.laid?.takeIf { it.canonical && !it.chart.curved && it.loops.size == oldRims.size }?.on(face) ?: return null
+    /**
+     * [face]'s mesh from [old], that of a face on the same surface whose loops ran through [oldRims] where [face]'s run
+     * through [rims]. On a surface that bends, what is made again must keep to it with no point put in, as a mesh made
+     * from nothing of the boundary alone does: [settled] says so of what was placed.
+     */
+    fun of(face: Face, rims: List<List<Vec3>>, old: FaceMesh, oldRims: List<List<Vec3>>, settled: (Placed) -> Boolean): FaceMesh? {
+        val laid = old.laid?.takeIf { it.canonical && it.loops.size == oldRims.size && (!it.chart.curved || it.feet != null) }
+            ?.takeUnless { face.surface.isSearched }?.on(face) ?: return null
         val loops = laid.loops.map { it ?: return null }
         val stood = HashMap<List<Vec3>, Int>().also { stood -> oldRims.forEachIndexed { k, rim -> stood[rim] = k } }
         val now = rims.toHashSet()
         val gone = oldRims.indices.filterNot { oldRims[it] in now }.map { loops[it] }
         val come = rims.filterNot { it in stood }.map(laid.chart::unwrap)
         if ((gone.isEmpty() && come.isEmpty()) || come.any { it.loop.size != it.points.size }) return null
-        return Patch(face, old, laid, gone, come).mesh(rims.map { stood[it] }, loops)
+        val stands = rims.map { stood[it] }
+        if (!unshifted(laid, stands.map { at -> at?.let { loops[it].map(laid.places::get) } }, come)) return null
+        return Patch(face, old, laid, gone, come, settled).mesh(stands, loops)
+    }
+
+    /**
+     * Whether a mesh made from nothing would lay every loop where it lies here: on a surface that goes round, each loop
+     * within half a turn of the outer loop's middle, the one that encloses most ([Chart.polygons]), as [standing], the
+     * places of each loop that stood or null for one that came, and [come] lay them.
+     */
+    private fun unshifted(laid: Laid, standing: List<List<Vec2>?>, come: List<Unwrapped>): Boolean {
+        val period = laid.chart.period ?: return true
+        val came = come.iterator()
+        val loops = standing.map { it ?: came.next().loop }
+        val outer = loops.maxBy { loop -> abs(loop.indices.sumOf { loop[it] cross loop[(it + 1) % loop.size] }) }
+        val middle = { loop: List<Vec2> -> (loop.minOf { it.x } + loop.maxOf { it.x }) / 2 }
+        return loops.all { loop -> round((middle(loop) - middle(outer)) / period) == 0.0 }
     }
 
     /** Segments in a chart, sorted by their left ends, so those within a box are found without looking at the rest. */
@@ -78,6 +101,7 @@ internal object RestPatch {
         private val laid: Laid,
         gone: List<IntArray>,
         private val come: List<Unwrapped>,
+        private val settled: (Placed) -> Boolean,
     ) {
         private val flat = laid.places
         private val known = old.positions.size
@@ -88,6 +112,12 @@ internal object RestPatch {
 
         /** The chart's point at a point of the patched mesh: the old mesh's points first, then those of the loops that came. */
         private val place = { point: Int -> if (point < known) flat[point] else comePlaces[point - known] }
+
+        /** The surface's point at a point of the patched mesh, where it bends: what its straying is measured from. */
+        private val foot = laid.feet?.let { feet ->
+            val came = come.flatMap { loop -> loop.loop.map(loop.points::getValue) }
+            ({ point: Int -> if (point < known) feet[point] else came[point - known] })
+        }
 
         /** Which old triangles are taken out: those at a loop that went, and those that may no longer be the mesh's. */
         private val out = BooleanArray(old.triangles.size / CORNERS) { t ->
@@ -151,6 +181,10 @@ internal object RestPatch {
             runs.forEach { run -> run.indices.forEach { triangulation.constrain(run[it], run[(it + 1) % run.size]) } }
             triangulation.removeOutside()
             MeshWork.put(triangulation.points.size)
+            val kept = foot?.let { at ->
+                settled(Placed(triangulation, laid.chart, numbers.entries.associate { (p, number) -> p to at(number) }))
+            } ?: true
+            if (!kept) return null
             val live = triangulation.liveCorners(turned = face.forward == laid.chart.swapped)
             val corners = IntArray(live.size) { numbers.getValue(triangulation.points[live[it]]) }
             val rimmed = (standing + ringed(come.map { it.loop.size }, known)).mapTo(HashSet(), ::key)
@@ -178,7 +212,7 @@ internal object RestPatch {
                 used.map { if (it < known) old.normals[it] else face.normalAt(positions[it - known]) },
                 indices,
                 passing = false,
-                Laid(laid.chart, used.map(place), runs, canonical = runs.none { it == null }),
+                Laid(laid.chart, used.map(place), runs, canonical = runs.none { it == null }, foot?.let { used.map(it) }),
             )
         }
 

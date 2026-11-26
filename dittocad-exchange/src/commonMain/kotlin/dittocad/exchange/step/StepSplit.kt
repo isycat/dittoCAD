@@ -115,6 +115,12 @@ object StepSplit {
         return text
     }
 
+    /**
+     * Keeps each solid's own file of [readers]'s keys, as [of] wrote it, read for as many reads as its count says (the
+     * holders that will read it, each once), and gives up those counted none: a file nobody reads again is not held.
+     */
+    fun readBy(readers: Map<String, Int>) = SplitFiles.readBy(readers)
+
     /** [from] and every instance they refer to, through any depth, added to [seen]: those already in it are not followed again. */
     private fun reach(file: StepFile, from: IntArray, seen: Ids) {
         val waiting = Waiting(from)
@@ -255,6 +261,14 @@ internal object SplitFiles {
 
     fun keep(file: StepFile, reads: Int) {
         if (reads > 0) update { it + (file.text to Kept(file, reads)) }
+    }
+
+    /** Keeps the files of [readers]'s keys for as many reads as each is counted, and gives up those counted none. */
+    fun readBy(readers: Map<String, Int>) = update { all ->
+        readers.entries.fold(all) { kept, (text, reads) ->
+            val one = kept[text] ?: return@fold kept
+            if (reads > 0) kept + (text to Kept(one.file, reads)) else kept - text
+        }
     }
 
     /** The file [text] was written as, if it is kept, counting one read of it. */

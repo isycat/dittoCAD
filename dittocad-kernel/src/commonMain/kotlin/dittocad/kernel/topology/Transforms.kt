@@ -3,6 +3,7 @@ package dittocad.kernel.topology
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.sharingShapeWith
 import dittocad.kernel.geometry.unshared
 import dittocad.kernel.math.Transform
 import kotlin.math.abs
@@ -12,19 +13,35 @@ import kotlin.math.abs
  * was, so a reflection, which turns the way round each face's boundary runs, runs every loop the other way. Moved
  * rigidly, it remembers what it was moved from ([Body.motion]). Its surfaces and curves are moved as each is first read.
  */
-fun Body.transformed(transform: Transform): Body {
+fun Body.transformed(transform: Transform): Body = transformed(transform, null)
+
+/**
+ * The body moved by [transform] as [transformed] moves it, each of its surfaces reading what it reads once of its shape
+ * ([sharingShapeWith]) as the surface of the same face of [like] does: [like] is this body moved the same way, or this
+ * body itself where [transform] moves nothing. The clash search's workers each search a body of a part on their own
+ * copy, and each copy read the same bends again, a tenth of all the search's garbage on MiniSB.
+ */
+fun Body.transformedAlike(transform: Transform, like: Body): Body {
+    require(like.faces.size == faces.size) { "a body to share shapes with is this one moved alike" }
+    return transformed(transform, like)
+}
+
+private fun Body.transformed(transform: Transform, like: Body?): Body {
     val movedVertices = vertices.associateWith { Vertex(transform.point(it.position)) }
     val movedEdges = edges.associateWith { edge ->
         val (start, end) = movedVertices.getValue(edge.startVertex) to movedVertices.getValue(edge.endVertex)
         Edge(moving { edge.curve.transformed(transform) }, edge.start, edge.end, start, end)
     }
     return Body(
-        faces.map { face ->
+        faces.mapIndexed { index, face ->
             val loops = face.loops.map { loop ->
                 val coedges = loop.coedges.map { Coedge(movedEdges.getValue(it.edge), it.forward) }
                 Loop(if (transform.reflects) coedges.reversed().map { Coedge(it.edge, !it.forward) } else coedges)
             }
-            Face(moving { face.surface.transformed(transform) }, face.forward, loops, face.name, face.origins).also { moved ->
+            val surface = moving {
+                face.surface.transformed(transform).also { moved -> like?.let { moved.sharingShapeWith(it.faces[index].surface) } }
+            }
+            Face(surface, face.forward, loops, face.name, face.origins).also { moved ->
                 if (transform.isRigid) moved.movedFrom(face, transform, movedEdges)
             }
         },

@@ -76,13 +76,15 @@ internal fun Session.searchClashes() {
 }
 
 /**
- * Drops the search for clashes under way, if any, and gives what the next starts from: what it had answered, so the
- * pairs of parts that did not change are not asked again; else the clashes last found.
+ * Drops the search for clashes under way, if any, for [next], which starts from what it answered: its pairs being
+ * asked of parts [next] has as they were go on to their answers, which [next] takes, and the rest stop. What it asked
+ * is counted.
  */
-internal fun Session.dropClashSearch(): Clashing? = clashSearch.let { search ->
+internal fun Session.dropClashSearch(next: Clashing.Search?) {
+    val search = clashSearch ?: return
     clashSearch = null
-    search?.drop()
-    search?.soFar() ?: clashing
+    search.drop(next)
+    clashPairsAsked += search.asked
 }
 
 /** Whether the body [body] of the scene is where parts clash, drawn and never picked. */
@@ -151,8 +153,10 @@ internal class Clashing private constructor(
 
     /**
      * A search for where [document]'s parts clash, its parts made as [evaluationOf] gives them and placed as [placing]
-     * says, [before] what was last found: a pair [before] answered of the same two parts as made, standing where they
-     * stood, is not asked again. The others are asked one at a time ([step]), so other work is done, or the search
+     * says, [before] what was last found, or [previous] the search it was dropped for ([drop]): a pair answered of the
+     * same two parts as made, standing where they stood, is not asked again, nor given its budget again where that did
+     * not suffice, and one [previous] was asking goes on to its answer, taken here. On the RC buggy the search began
+     * again each time a part's fillets were found as it opened, 95 times, the pairs it was asking lost each time. The others are asked one at a time ([step]), so other work is done, or the search
      * dropped ([drop]), between any two pairs and through any one. A pair's intersection may take the kernel a minute
      * where two parts touch along spline faces: each pair is first given [budget] asks of the kernel's work (pairs of
      * faces met and cells of a trace, counted), and those it does not suffice for are asked to their end only once
@@ -160,6 +164,9 @@ internal class Clashing private constructor(
      * own copies of the parts' bodies ([Interference.Candidates.workers]), [onOwnThreads] on a thread each, else one
      * after another; and on their own threads, a pair over its budget has the traces of its intersection shared out
      * among [split] pieces ([alongside]), as many as pairs are asked side by side: every answer is the one asked alone would give.
+     * [evaluationOf] must give the same evaluation of a part each time, on any thread. Where it gives them from
+     * [madeFrom], an edit ([dittocad.model.evaluation.EditedMap]) of the map [before]'s search read, only the parts that edit
+     * changed are boxed again.
      */
     class Search(
         document: Document,
@@ -172,9 +179,14 @@ internal class Clashing private constructor(
         private val width: Int = 1,
         private val onOwnThreads: Boolean = false,
         private val split: Int = width,
+        private val madeFrom: Map<PartId, *>? = null,
+        @Volatile private var previous: Search? = null,
     ) {
         private val placements = placing.joined.placements
-        private val made = document.parts.associate { it.id to evaluationOf(it.id) }
+
+        // Each part's evaluation as [evaluationOf] gives it, asked for only of the parts looked at: never a map of every
+        // part, made for each search (PERF-28).
+        private val made = evaluationOf
 
         // The document's overlap warning threshold as written: a pair answered under another is asked again.
         private val threshold = document.overlapThreshold
@@ -183,26 +195,36 @@ internal class Clashing private constructor(
          * The pairs of parts whose boxes meet, with what [before] answered of them, found by the first [step]: behind
          * the engine, never on the window's thread, where the RC buggy's took a gigabyte as its result came in.
          */
-        private class Asking(val candidates: Interference.Candidates, val answers: MutableMap<Pair<PartId, PartId>, Kept>) {
+        private class Asking(
+            val from: Clashing?,
+            val candidates: Interference.Candidates,
+            val answers: MutableMap<Pair<PartId, PartId>, Kept>,
+        ) {
             val light = ArrayDeque(candidates.pairs.filterNot { it in answers })
-            val heavy = ArrayDeque<Pair<PartId, PartId>>()
+
+            // A pair over its budget before is asked to its end once the others are answered, never given it again.
+            val heavy = ArrayDeque(candidates.pairs.filter { answers[it]?.answer == ClashAnswer.Dropped })
         }
 
         private val pairsFound = lazy {
+            // What the search dropped for this one answered, the pairs it was still asking included: let go of then.
+            val from = previous?.settled() ?: before
+            previous = null
             val candidates = Interference.candidates(
                 document,
-                { made.getValue(it).bodies.values },
+                { made(it).bodies.values },
                 placements,
                 meshOf,
                 overlapThresholdOf(document),
                 meshTolerance,
-                made::getValue,
-                before?.boxes,
+                made,
+                from?.boxes,
+                madeFrom,
             )
             val answers = candidates.pairs.mapNotNull { pair ->
-                before?.kept?.get(pair)?.takeIf { it.reads(madeOf(pair), placedOf(pair), threshold) }?.let { pair to it }
+                from?.kept?.get(pair)?.takeIf { it.reads(madeOf(pair), placedOf(pair), threshold) }?.let { pair to it }
             }.toMap(LinkedHashMap())
-            Asking(candidates, answers).also { published = LinkedHashMap(answers) }
+            Asking(from, candidates, answers).also { published = LinkedHashMap(answers) }
         }
         private val asking: Asking by pairsFound
 
@@ -235,6 +257,10 @@ internal class Clashing private constructor(
         @Volatile
         private var wanted = true
 
+        // The search this one was dropped for: the pairs it reads as they were here are asked on to their answers.
+        @Volatile
+        private var keeping: Search? = null
+
         /** How many pairs this search has asked the kernel about, a pair asked again to its end counted again: work, counted. */
         var asked = 0
             private set
@@ -245,12 +271,38 @@ internal class Clashing private constructor(
         /** Whether the pairs left are only those their first [budget] did not suffice for: what is found so far is worth showing. */
         val settling: Boolean get() = light.isEmpty() && inFlight.values.none { it.second }
 
-        /** Stops the search, the pair being asked included: a later search stands for it. */
-        fun drop() {
+        /**
+         * Stops the search for [next], or for none: a later search stands for it. The pairs being asked go on to their
+         * answers only where [next] reads them as they were here, the same two parts as made, standing where they stood.
+         */
+        fun drop(next: Search? = null) {
+            keeping = next
             wanted = false
         }
 
-        private fun madeOf(pair: Pair<PartId, PartId>) = made.getValue(pair.first) to made.getValue(pair.second)
+        // Whether [pair], being asked, is still wanted: by this search, or the one it was dropped for.
+        private fun going(pair: Pair<PartId, PartId>): Boolean =
+            wanted || keeping?.reads(pair, madeOf(pair), placedOf(pair), threshold) == true
+
+        // Whether this search reads [pair] as [parts] made, [placed], under [over]: a pair asked there answers here.
+        private fun reads(
+            pair: Pair<PartId, PartId>,
+            parts: Pair<Evaluation, Evaluation>,
+            placed: Pair<Transform, Transform>,
+            over: String,
+        ) = made(pair.first) === parts.first && made(pair.second) === parts.second && placedOf(pair) == placed && threshold == over
+
+        /**
+         * What this search answered, dropped, once the pairs it was still asking have their answers: asked by the search
+         * it was dropped for, at its first step, on the thread its steps ran on, so no step of this one runs meanwhile.
+         */
+        private fun settled(): Clashing? {
+            if (!begun) return previous?.settled() ?: before
+            while (inFlight.isNotEmpty()) taken(started.next())
+            return soFar()
+        }
+
+        private fun madeOf(pair: Pair<PartId, PartId>) = made(pair.first) to made(pair.second)
 
         private fun placedOf(pair: Pair<PartId, PartId>) =
             (placements[pair.first] ?: Transform.IDENTITY) to (placements[pair.second] ?: Transform.IDENTITY)
@@ -274,23 +326,30 @@ internal class Clashing private constructor(
                 // A pair over its budget is the one all wait for at the end: its traces are shared out, each piece on
                 // its own copies. One within its budget counts its asks one after another.
                 val pieces = if (bounded || !onOwnThreads) Tasks.ONE_BY_ONE else alongsides.getOrPut(worker) { alongside(worker, split) }
-                started.start(worker) { candidates.asked(pair, worker, pieces) { wanted && (!bounded || ++asks <= budget) } }
+                started.start(worker) { candidates.asked(pair, worker, pieces) { going(pair) && (!bounded || ++asks <= budget) } }
             }
             if (inFlight.isEmpty()) return@also
-            val (worker, answer) = started.next()
-            val pair = checkNotNull(inFlight.remove(worker)).first
-            when {
-                !wanted -> Unit
-                answer is ClashAnswer.Dropped -> heavy += pair
-                else -> {
-                    answers[pair] = Kept(madeOf(pair), placedOf(pair), threshold, answer, drawn(answer))
-                    published = LinkedHashMap(answers)
-                    if ((answer as? ClashAnswer.Compared)?.clash != null) clashesFound++
-                }
-            }
+            val worker = taken(started.next())
+            if (!wanted) return@also
             // Only the worker just done lets go of what it holds: the others are still asking on theirs.
             val needed = (light + heavy + inFlight.values.map { it.first }).flatMapTo(HashSet()) { listOf(it.first, it.second) }
             candidates.keepOnly(worker, needed)
+        }
+
+        /**
+         * Takes [came], a worker's answer, and gives the worker: an answer had is kept, dropped or not; a pair its budget
+         * did not suffice for is asked to its end later, and said so to a search after, which gives it the budget no more.
+         */
+        private fun taken(came: Pair<Int, ClashAnswer>): Int {
+            val (worker, answer) = came
+            val (pair, bounded) = checkNotNull(inFlight.remove(worker))
+            // Stopped, not over its budget: what was asked is let go.
+            if (answer == ClashAnswer.Dropped && (!bounded || !going(pair))) return worker
+            if (answer == ClashAnswer.Dropped && wanted) heavy += pair
+            answers[pair] = Kept(madeOf(pair), placedOf(pair), threshold, answer, drawn(answer))
+            published = LinkedHashMap(answers)
+            if ((answer as? ClashAnswer.Compared)?.clash != null) clashesFound++
+            return worker
         }
 
         // The pairs being asked, by the worker asking each, with whether within its budget; and how their answers come.
@@ -310,7 +369,7 @@ internal class Clashing private constructor(
             }
         }
 
-        /** What is found so far, the pairs still to be asked said to be so; [before] itself where nothing it found has changed. */
+        /** What is found so far, the pairs still to be asked said to be so; what it began from itself where nothing it found has changed. */
         fun found(): Clashing = foundOf(answers)
 
         /**
@@ -341,7 +400,7 @@ internal class Clashing private constructor(
          * answered since the clashes were last shown, and steady edits kept the search from ever finishing. Before its
          * pairs are found, what it began from.
          */
-        fun soFar(): Clashing? = published?.let(::foundOf) ?: before
+        fun soFar(): Clashing? = published?.let(::foundOf) ?: previous?.soFar() ?: before
 
         /** How many times what is found was made from every pair's answer: work, counted. */
         internal var looked = 0
@@ -350,10 +409,10 @@ internal class Clashing private constructor(
         private fun foundOf(answers: Map<Pair<PartId, PartId>, Kept>): Clashing {
             looked++
             val pairs = candidates.pairs.filter { it in answers }.associateWith { answers.getValue(it) }
-            before?.takeIf { pairs.size == candidates.pairs.size && it.holds(pairs) }?.let { return it }
+            asking.from?.takeIf { pairs.size == candidates.pairs.size && it.holds(pairs) }?.let { return it }
             val uncompared = candidates.pairs.mapNotNull { pair ->
                 when (val answer = answers[pair]?.answer) {
-                    null -> Uncompared(pair.first, pair.second, null)
+                    null, ClashAnswer.Dropped -> Uncompared(pair.first, pair.second, null)
                     is ClashAnswer.Refused -> Uncompared(pair.first, pair.second, answer.failure)
                     else -> null
                 }

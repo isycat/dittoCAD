@@ -4,7 +4,7 @@ package dittocad.model.document
  * The parameters [part]'s expressions read beside its own: its document's, each overridden by one of the same name of an
  * assembly the part is in, the assembly nearest the part deciding.
  */
-fun Document.parametersAbove(part: PartId): List<Parameter> = partsById[part]?.assembly.let { assembly ->
+fun Document.parametersAbove(part: PartId): List<Parameter> = partFound(part)?.assembly.let { assembly ->
     parametersByLevel[assembly] ?: parametersIn(assembly)
 }
 

@@ -81,6 +81,11 @@ val aloneTag = "alone"
  * together in one JVM of their own, they still shift one another's: a dip search's count failed among the others.
  * Asked for with `--tests`, the suite's patterns pick among these too, and the run fails only where neither task found
  * a test. Every test source that reads a thread's allocated bytes carries the tag, or the run fails naming it.
+ *
+ * Each method is compiled as the test's thread asks for it, the thread waiting (-Xbatch), not on a compiler thread
+ * beside it: compiled as it ran, a method allocated less from whichever call the compiler happened to finish by, and the
+ * same edit, counted 252,000 bytes, fell to 245,800 at its 36th time in one run and never in another. Compiled in step,
+ * two runs count the same bytes, edit for edit.
  */
 fun Project.apart(suite: Test) {
     // The patterns of --tests, which Gradle keeps apart from those a build script sets.
@@ -99,7 +104,7 @@ fun Project.apart(suite: Test) {
         useJUnitPlatform { includeTags(tag) }
         forkEvery = 1
         systemProperties(suite.systemProperties)
-        jvmArgs(suite.jvmArgs.orEmpty())
+        jvmArgs(suite.jvmArgs.orEmpty() + "-Xbatch")
         maxHeapSize = suite.maxHeapSize
         maxParallelForks = suite.maxParallelForks
         dependsOn(suite.dependsOn)

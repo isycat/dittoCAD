@@ -42,12 +42,14 @@ internal fun Document.linksReadBy(part: PartId, across: Map<SnapLink, SnapLink>)
 
 /**
  * Each of [parts], in link order ([inLinkOrder]), as [make] makes it with the links to other parts its evaluation reads
- * (read where [placed] puts each part, else where it is written) and what is made so far; a part whose links read one not
- * made yet is made again once the others are, once for each such part, so each reads the other where it stands.
+ * (read where [placed] puts each part, else where it is written) and what is made so far, a part not among them as
+ * [beside] has it; a part whose links read one not made yet is made again once the others are, once for each such part,
+ * so each reads the other where it stands.
  */
 internal fun Document.madeInLinkOrder(
     parts: List<IndexedValue<Part>>,
     placed: ((PartId) -> Transform)?,
+    beside: ((PartId) -> Session.PartResult?)? = null,
     make: (IndexedValue<Part>, Map<SnapLink, SnapLink>, Map<PartId, Session.PartResult>) -> Session.PartResult,
 ): Map<PartId, Session.PartResult> {
     val made = LinkedHashMap<PartId, Session.PartResult>()
@@ -55,13 +57,18 @@ internal fun Document.madeInLinkOrder(
         for (part in parts) made[part.value.id] = make(part, emptyMap(), made)
         return made
     }
+    // Where only some parts are made ([beside]), a part they read that is not among them stands as it was made.
+    val among = beside?.let { parts.mapTo(HashSet()) { it.value.id } }
     val readingAhead = ArrayList<IndexedValue<Part>>()
+    // Whether [other], a part linked from [id], is made later among the parts made.
+    val ahead = { id: PartId, other: PartId -> other != id && other !in made && (among == null || other in among) }
     val making = { part: IndexedValue<Part> ->
         made[part.value.id] =
-            make(part, linksAcross(part.value.id, placed) { made[it]?.evaluation }, made)
+            make(part, linksAcross(part.value.id, placed) { made[it]?.evaluation ?: beside?.invoke(it)?.evaluation }, made)
     }
     for (part in inLinkOrder(parts)) {
-        if (partsLinkedFrom(part.value.id).any { it != part.value.id && it !in made }) readingAhead += part
+        val id = part.value.id
+        if (partsLinkedFrom(id).any { ahead(id, it) }) readingAhead += part
         making(part)
     }
     repeat(readingAhead.size) { readingAhead.forEach(making) }

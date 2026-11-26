@@ -7,10 +7,17 @@ import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.Document
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
+import dittocad.model.document.HandleNames
+import dittocad.model.document.HandleOwner
+import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchPlane
+import dittocad.model.document.SnapLink
+import dittocad.model.document.SnappedHandle
+import dittocad.model.evaluation.facePointAt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -115,5 +122,49 @@ class LinkedToMovedFaceTest {
         pushedUp(session, 5.0)
         assertEquals(faces, session.evaluation.bodies.values.sumOf { it.faces.size }, "no face more or less")
         assertEquals(15.0, session.evaluation.bodies.getValue(block).bounds.min.z, 1e-6, "on the split top pulled 5 mm up")
+    }
+
+    /**
+     * Report 133: a plate whose side a through hole splits in two, a block held along X to the piece picked, then that
+     * piece cut back 6.5 mm: the block follows the piece it was linked to, not the side's other piece.
+     */
+    @Test
+    fun aBlockLinkedToAPieceOfASplitSideFollowsThatPieceCutBack() {
+        val part = Part().adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("70 mm", "40 mm"), "20 mm")).first
+            .adding(
+                "block",
+                ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm", origin = listOf("90 mm", "0 mm", "0 mm")),
+            )
+            .first
+            .adding(
+                "through hole",
+                ExtrudeFeature(
+                    ProfileDefinition.Circle("8 mm"),
+                    "-40 mm",
+                    origin = listOf("70 mm", "20 mm", "30 mm"),
+                    operation = Operation.Cut(),
+                ),
+            ).first
+        val session = Session(part, "smoke")
+        val plateBody = session.evaluation.bodies.getValue(plate)
+        val pieces = plateBody.faces.filter { it.name.value.startsWith("F1.side1") }
+        assertEquals(2, pieces.size, "the hole splits the side in two: ${plateBody.faces.map { it.name }}")
+        val piece = pieces.maxBy { it.bounds.max.y }
+        val at = Vec3(70.0, (piece.bounds.min.y + piece.bounds.max.y) / 2, 10.0)
+        val anchor = assertNotNull(facePointAt(session.active, plate, piece, at, session.evaluation.bodies))
+        val link = SnapLink(SnappedHandle(session.active, HandleOwner.Feature(block.creator), listOf(HandleNames.LOCATION[0])), anchor)
+        session.changeDocument(session.document.copy(snapLinks = listOf(link)))
+        val before = session.evaluation.bodies.getValue(block).bounds.min.x
+        val cut = session.part.adding("cut", FaceMoveFeature(FaceReference(piece.name.value), "-6.5 mm")).first
+        session.change(cut)
+        assertEquals(
+            63.5,
+            session.evaluation.bodies.getValue(plate).faces.single {
+                it.name == piece.name
+            }.bounds.min.x,
+            1e-6,
+            "the piece cut back",
+        )
+        assertEquals(before - 6.5, session.evaluation.bodies.getValue(block).bounds.min.x, 1e-6, "the block follows the piece")
     }
 }

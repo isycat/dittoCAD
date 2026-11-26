@@ -1,7 +1,9 @@
 package dittocad.ui
 
+import androidx.compose.ui.geometry.Offset
 import dittocad.kernel.math.Vec3
 import dittocad.viewport.Halving
+import dittocad.viewport.Projector
 import dittocad.viewport.Ray
 import kotlin.math.max
 import kotlin.math.min
@@ -83,6 +85,106 @@ internal class SightTree(private val lows: DoubleArray, private val highs: Doubl
         return visited
     }
 
+    /**
+     * The items in order of how near [pixel] their boxes may be drawn by [screen], the nearest first: a node is opened
+     * only while its box, every corner of it put on the screen, may be drawn nearer than [within] says an item has been
+     * found, so a search ends a few nodes after the nearest item, however many the tree holds and however far from the
+     * pointer that item is drawn. Returns how many nodes it looked at.
+     */
+    fun nearest(screen: Projector, pixel: Offset, within: () -> Double, each: Found): Int {
+        if (count == 0) return 0
+        val open = NodeHeap()
+        val corner = FloatArray(2)
+        var visited = 0
+        open.add(0, offBy(screen, pixel, 0, corner))
+        while (open.size > 0) {
+            val off = open.lowest()
+            val node = open.take()
+            visited++
+            if (off > within()) break
+            val second = seconds[node]
+            if (second < 0) {
+                for (at in firsts[node] until firsts[node] + sizes[node]) each.item(order[at])
+            } else {
+                open.add(node + 1, offBy(screen, pixel, node + 1, corner))
+                open.add(second, offBy(screen, pixel, second, corner))
+            }
+        }
+        return visited
+    }
+
+    /**
+     * How many pixels from [pixel] [node]'s box is drawn at the least: from the rectangle its corners are drawn in, which
+     * holds all of it; none for a box reaching behind the eye, which may be drawn anywhere.
+     */
+    private fun offBy(screen: Projector, pixel: Offset, node: Int, corner: FloatArray): Double {
+        val base = node * AXES
+        var (left, top) = Float.POSITIVE_INFINITY to Float.POSITIVE_INFINITY
+        var (right, bottom) = Float.NEGATIVE_INFINITY to Float.NEGATIVE_INFINITY
+        for (which in 0 until CORNERS) {
+            val x = if (which and 1 == 0) nodeLows[base] else nodeHighs[base]
+            val y = if (which and 2 == 0) nodeLows[base + 1] else nodeHighs[base + 1]
+            val z = if (which and 4 == 0) nodeLows[base + 2] else nodeHighs[base + 2]
+            if (!screen.projectInto(x, y, z, corner, 0)) return 0.0
+            left = min(left, corner[0])
+            right = max(right, corner[0])
+            top = min(top, corner[1])
+            bottom = max(bottom, corner[1])
+        }
+        val across = max(max(left - pixel.x, pixel.x - right), 0f)
+        val down = max(max(top - pixel.y, pixel.y - bottom), 0f)
+        return sqrt((across * across + down * down).toDouble())
+    }
+
+    /** Nodes waiting to be opened, the one that may be drawn nearest on top: grown as a search needs, a few dozen. */
+    private class NodeHeap {
+        private var nodes = IntArray(START)
+        private var offs = DoubleArray(START)
+        var size = 0
+            private set
+
+        fun lowest() = offs[0]
+
+        fun add(node: Int, off: Double) {
+            if (size == nodes.size) {
+                nodes = nodes.copyOf(size * 2)
+                offs = offs.copyOf(size * 2)
+            }
+            var at = size++
+            while (at > 0 && offs[(at - 1) / 2] > off) {
+                nodes[at] = nodes[(at - 1) / 2]
+                offs[at] = offs[(at - 1) / 2]
+                at = (at - 1) / 2
+            }
+            nodes[at] = node
+            offs[at] = off
+        }
+
+        fun take(): Int {
+            val top = nodes[0]
+            size--
+            val node = nodes[size]
+            val off = offs[size]
+            var at = 0
+            while (true) {
+                var child = 2 * at + 1
+                if (child >= size) break
+                if (child + 1 < size && offs[child + 1] < offs[child]) child++
+                if (offs[child] >= off) break
+                nodes[at] = nodes[child]
+                offs[at] = offs[child]
+                at = child
+            }
+            nodes[at] = node
+            offs[at] = off
+            return top
+        }
+
+        private companion object {
+            const val START = 32
+        }
+    }
+
     /** Whether any point of [node]'s box may lie within reach of [ray]: judged by the ball round the box, generously. */
     private fun passes(ray: Ray, reach: Reach, node: Int): Boolean {
         val base = node * AXES
@@ -140,6 +242,7 @@ internal class SightTree(private val lows: DoubleArray, private val highs: Doubl
     companion object {
         private const val AXES = 3
         private const val LEAF = 8
+        private const val CORNERS = 8
 
         // How much wider than the pick's reach a box may pass: the reach is worked out at the box's far side.
         private const val SLACK = 1.5

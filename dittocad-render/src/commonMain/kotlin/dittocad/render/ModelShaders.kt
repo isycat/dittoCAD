@@ -82,6 +82,7 @@ import de.fabmax.kool.modules.ksl.lang.xyz
 import de.fabmax.kool.modules.ksl.lang.y
 import de.fabmax.kool.modules.ksl.lang.z
 import de.fabmax.kool.modules.ksl.lang.zw
+import de.fabmax.kool.pipeline.BindGroupScope.MESH
 import de.fabmax.kool.pipeline.BlendMode
 import de.fabmax.kool.pipeline.CullMethod
 import de.fabmax.kool.pipeline.DepthCompareOp
@@ -458,9 +459,9 @@ internal fun lineShader(batched: Boolean = false, pulled: Boolean = false) = Ksl
     val tangentShows = uniformFloat1(TANGENT_SHOWS)
     val states = texture2d(FACE_STATES)
     val slots = if (batched) texture2d(SLOTS, isUnfilterable = true) else null
-    // A batch's first slot, which its lines' own slots, their bodies' places among its, are counted from.
-    val base = if (batched) uniformFloat1(BATCH_BASE) else null
-    val pulledFrom = if (pulled && base != null) PulledLines(storage(LINES), storage(VISIBLE), base) else null
+    // A batch's first slot and its lines in storage are each draw's own ([BatchEdges]): one shader draws every batch's.
+    val base = if (batched) BatchEdgeBindings(this).base else null
+    val pulledFrom = if (pulled && base != null) PulledLines(storage(LINES, scope = MESH), storage(VISIBLE, scope = MESH), base) else null
     // The faces the line is between.
     val (idA, idB) = interStageInt1() to interStageInt1()
     val shows = interStageFloat1(interpolation = KslInterStageInterpolation.Flat)

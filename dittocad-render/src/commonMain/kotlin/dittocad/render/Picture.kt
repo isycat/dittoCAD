@@ -7,6 +7,7 @@ import de.fabmax.kool.modules.ksl.lang.KslExprFloat2
 import de.fabmax.kool.modules.ksl.lang.KslExprFloat3
 import de.fabmax.kool.modules.ksl.lang.KslExpression
 import de.fabmax.kool.modules.ksl.lang.KslScopeBuilder
+import de.fabmax.kool.modules.ksl.lang.a
 import de.fabmax.kool.modules.ksl.lang.abs
 import de.fabmax.kool.modules.ksl.lang.and
 import de.fabmax.kool.modules.ksl.lang.clamp
@@ -18,6 +19,7 @@ import de.fabmax.kool.modules.ksl.lang.float2Value
 import de.fabmax.kool.modules.ksl.lang.float2Var
 import de.fabmax.kool.modules.ksl.lang.float3Var
 import de.fabmax.kool.modules.ksl.lang.float4Value
+import de.fabmax.kool.modules.ksl.lang.float4Var
 import de.fabmax.kool.modules.ksl.lang.gt
 import de.fabmax.kool.modules.ksl.lang.`if`
 import de.fabmax.kool.modules.ksl.lang.interStageFloat2
@@ -89,8 +91,9 @@ internal const val BLOOM_STRENGTH = "uBloomStrength"
 
 /**
  * Shows the picture: each pixel of the view its colour from [PICTURE], opaque, with the light bloom spreads round what
- * glows added ([BLOOM]). Where [fast] smoothing is asked for, edges are softened as the picture is shown, from the
- * picture alone ([smoothed]); otherwise it is shown as it is, a picture larger than the view scaled down by the sampler.
+ * glows added ([BLOOM]), and the move handle's own picture ([GIZMO_PICTURE]) laid over it as its alpha covers it. Where
+ * [fast] smoothing is asked for, the model's edges are softened as the picture is shown, from the picture alone
+ * ([smoothed]); otherwise it is shown as it is, a picture larger than the view scaled down by the sampler.
  */
 internal fun pictureShader(fast: Boolean) = KslShader(
     if (fast) "dittoCAD picture, smoothed" else "dittoCAD picture",
@@ -105,6 +108,7 @@ internal fun pictureShader(fast: Boolean) = KslShader(
     val texel = uniformFloat2(TEXEL)
     val bloom = texture2d(BLOOM)
     val blooms = uniformFloat1(BLOOM_STRENGTH)
+    val handle = texture2d(GIZMO_PICTURE)
     val uv = interStageFloat2()
     vertexStage {
         main {
@@ -118,7 +122,8 @@ internal fun pictureShader(fast: Boolean) = KslShader(
         main {
             val shown = if (fast) smoothed(picture, uv.output, texel) else picture.sample(uv.output).rgb
             // What glows spreads its light round it, as much as [BLOOM_STRENGTH] says: none where bloom is off.
-            colorOutput(shown + bloom.sample(uv.output).rgb * blooms, 1f.const)
+            val over = float4Var(handle.sample(uv.output))
+            colorOutput((shown + bloom.sample(uv.output).rgb * blooms) * (1f.const - over.a) + over.rgb, 1f.const)
         }
     }
 }

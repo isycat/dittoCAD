@@ -125,14 +125,21 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
      * every box finds, from the few leaves that come near. [distance] is never less than the distance from [point] to
      * that box, so a node farther than the nearest found yet holds none nearer.
      */
-    fun nearest(point: Vec3, distance: IndexValue): Int? {
+    fun nearest(point: Vec3, distance: IndexValue): Int? = nearestByGap(point) { i, _ -> distance.of(i) }
+
+    /**
+     * As [nearest], [distance] told how far [point] lies outside each box it is asked of: every box no farther than the
+     * nearest found is asked, whatever order the tree is gone through in.
+     */
+    fun nearestByGap(point: Vec3, distance: IndexGapValue): Int? {
         var best = -1
         var bestDistance = Double.POSITIVE_INFINITY
         fun offer(leaf: Leaf, k: Int) {
             // A box farther than the nearest found yet is not asked its distance: asking may cost far more than a box.
-            if (gap(leaf.corners, k * CORNER_NUMBERS, point) > bestDistance * (1 + ROUNDING)) return
+            val boxGap = gap(leaf.corners, k * CORNER_NUMBERS, point)
+            if (boxGap > bestDistance * (1 + ROUNDING)) return
             val i = leaf.indices[k]
-            val d = distance.of(i)
+            val d = distance.of(i, boxGap)
             if (d < bestDistance || (d == bestDistance && i < best)) {
                 best = i
                 bestDistance = d
@@ -324,4 +331,9 @@ fun interface IndexValue {
 /** What [BoxTree.largestOf] reads: whether a node's box [holds] any box worth reading, and what each box gives. */
 interface LargestOf : IndexValue {
     fun holds(box: Aabb): Boolean
+}
+
+/** What [BoxTree.nearestByGap] asks of each box: a value for the box [index] names, [gap] how far its point lies outside it. */
+fun interface IndexGapValue {
+    fun of(index: Int, gap: Double): Double
 }

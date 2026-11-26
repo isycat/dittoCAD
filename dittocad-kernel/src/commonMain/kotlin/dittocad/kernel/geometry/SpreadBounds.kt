@@ -346,8 +346,12 @@ internal class SpreadRows(
     private val pointAt: SpreadPoint,
     private val reachAt: SpreadReach,
 ) {
-    // Worked out by whichever thread asks first: two that ask at once work out the same numbers.
-    private val known = arrayOfNulls<DoubleArray>(basisU.pieces.size * basisV.pieces.size)
+    // Worked out by whichever thread asks first: two that ask at once work out the same numbers. Each kept in an object
+    // of its own, so a thread that reads it from another sees every number of it ([Laid]).
+    private val known = arrayOfNulls<Laid>(basisU.pieces.size * basisV.pieces.size)
+
+    /** A piece's boxes, once laid out, held where every thread that finds them sees them whole. */
+    private class Laid(val boxes: DoubleArray)
 
     /**
      * How far off [p] a point of the surface beside a point of piece [at] may come, at the least: the box of all its
@@ -443,7 +447,7 @@ internal class SpreadRows(
     // Where a piece's points start among its numbers, after its rows and columns.
     private fun pointsAt(boxes: DoubleArray): Int = HEADER + (boxes[ROWS].toInt() + boxes[WIDE_AT].toInt()) * ROW
 
-    private fun boxesOf(at: Int): DoubleArray = known[at] ?: run {
+    private fun boxesOf(at: Int): DoubleArray = known[at]?.boxes ?: run {
         val (along, across) = basisU.endsAsRange(at / basisV.pieces.size) to basisV.endsAsRange(at % basisV.pieces.size)
         val (count, wide) = (along.last - along.first + 1) to (across.last - across.first + 1)
         DoubleArray(HEADER + (count + wide) * ROW + count * wide * AXES).also { boxes ->
@@ -484,7 +488,7 @@ internal class SpreadRows(
                 }
                 boxes[PIECE + REACH] = maxOf(boxes[PIECE + REACH], boxes[k + REACH])
             }
-        }.also { known[at] = it }
+        }.also { known[at] = Laid(it) }
     }
 
     private companion object {

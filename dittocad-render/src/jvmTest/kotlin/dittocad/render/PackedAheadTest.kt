@@ -167,8 +167,9 @@ class PackedAheadTest {
     @Test
     fun aBatchOfLinesDrawnAsInstancesWritesNoneOfTheirSlots() {
         val run = BatchRun.of(bodies.map { it.mesh }, PacksMadeHere())
-        val floats = run.lines.numInstances * LineCorner.structSize / Float.SIZE_BYTES
-        fun read() = FloatArray(floats) { run.lines.instanceData.buffer.getFloat32(it * Float.SIZE_BYTES) }
+        val lines = run.lines.single()
+        val floats = lines.numInstances * LineCorner.structSize / Float.SIZE_BYTES
+        fun read() = FloatArray(floats) { lines.instanceData.buffer.getFloat32(it * Float.SIZE_BYTES) }
         val before = read()
         Offscreen.on { Batch(run, base = BODIES, culling = null) }
         assertContentEquals(before, read(), "the lines as joined")
