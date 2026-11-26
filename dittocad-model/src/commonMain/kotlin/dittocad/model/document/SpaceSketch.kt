@@ -13,7 +13,10 @@ data class SpaceSketch(
     val points: List<SpacePoint> = emptyList(),
     val lines: List<SpaceLine> = emptyList(),
     val constraints: List<SpaceConstraint> = emptyList(),
-)
+) {
+    /** The lines by id, found once a sketch; the first of an id. */
+    val linesById: Map<SketchCurveId, SpaceLine> by lazy { lines.asReversed().associateBy { it.id } }
+}
 
 /** A point of a sketch in space, where it was last drawn or solved, in millimetres. */
 @Serializable

@@ -71,6 +71,7 @@ internal class SurfaceBends(sampled: List<Bend>, private val spread: Double) {
      * the point than anything within reach of [p] stand for none of it.
      */
     fun bound(p: Vec3, reach: Double, bendNear: (Vec3) -> Double): Double {
+        TracingWork.bendSearches++
         val near = reach + spread
         val closing = closings.minByOrNull { it.distanceTo(p) }?.takeIf { it.distanceTo(p) <= near }
         val clear = closing?.let { it.distanceTo(p) - reach } ?: 0.0
@@ -92,6 +93,15 @@ internal class SurfaceBends(sampled: List<Bend>, private val spread: Double) {
             return if (stands) unbounded(values[index]) else Double.NaN
         }
     }
+
+    /**
+     * Whether the bound [bound] takes, given [bendNear], [fits], which holding for a bound holds for any smaller: as
+     * [fitsClearOfClosings] answers where no point the net closes to lies near, which reads only the points that could
+     * fail it, and from the bound itself where one does. A walk tries a step at a dozen lengths, most of them too long,
+     * and each is told so by the first point too sharp for it, not by the sharpest of all within reach.
+     */
+    fun fits(p: Vec3, reach: Double, bendNear: (Vec3) -> Double, fits: (Double) -> Boolean): Boolean =
+        if (closings.any { it.distanceTo(p) <= reach + spread }) fits(bound(p, reach, bendNear)) else fitsClearOfClosings(p, reach, fits)
 
     /**
      * Whether the bound [bound] takes where no point the net closes to lies within [reach] of [p], without bound where

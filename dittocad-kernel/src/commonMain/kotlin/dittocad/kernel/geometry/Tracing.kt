@@ -288,6 +288,12 @@ object TracingWork {
     var unfollowed: Long = 0L
         internal set
 
+    /** How many lengths of a step along a curve were tried ([Marcher]), and how many bounds of a B-spline's bend were searched for. */
+    var stepLengths: Long = 0L
+        internal set
+    var bendSearches: Long = 0L
+        internal set
+
     /** How many points of traced curves were found by projecting onto both surfaces ([IntersectionCurve.point]), not kept from before. */
     var curvePoints: Long = 0L
         internal set
@@ -1135,8 +1141,8 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
         // proven ([ends]), and the halvings alone stop short of it by up to half again.
         val halvings = generateSequence(reach * FIRST_STEP) { it / 2 }.take(MAX_HALVINGS).takeWhile { it > shortest }
         return (if (shortest > 0.0) halvings + shortest else halvings).filter { length ->
-            val bends = a.bendAbout(here, length) { outA } to b.bendAbout(here, length) { outB }
-            length * (bends.first + bends.second) <= PIECE_BEND * sine || meeting.mayStepOnLevel(here, length, bends)
+            TracingWork.stepLengths++
+            shortEnough(here, length, sine, outA to outB)
         }.firstNotNullOfOrNull { length ->
             // A projection that lands back where the walk stands, as onto a crease it cannot pass, is no step.
             // Each step goes on from the parameters the last had, along the sheet of each surface the walk is on.
@@ -1152,6 +1158,26 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
         } else {
             meeting.lost(here, Message.of("no step along it from there, however short, was proven"))
         }
+    }
+
+    /**
+     * Whether a step of [length] from [here] bends little enough to be proven, the surfaces past their borders there by
+     * [out]. Where neither is a tube, a B-spline is asked only whether its bend fits beside the other's, which a step
+     * too long is told by the first point of it too sharp ([fitsAbout]): the answer is the same.
+     */
+    private fun shortEnough(here: Vec3, length: Double, sine: Double, out: Pair<Double, Double>): Boolean {
+        val most = PIECE_BEND * sine
+        if (meeting.tubes == null && (a is BSplineSurface || b is BSplineSurface)) {
+            return if (b is BSplineSurface) {
+                val bendA = a.bendAbout(here, length) { out.first }
+                b.fitsAbout(here, length, { out.second }) { length * (bendA + it) <= most }
+            } else {
+                val bendB = b.bendAbout(here, length) { out.second }
+                a.fitsAbout(here, length, { out.first }) { length * (it + bendB) <= most }
+            }
+        }
+        val bends = a.bendAbout(here, length) { out.first } to b.bendAbout(here, length) { out.second }
+        return length * (bends.first + bends.second) <= most || meeting.mayStepOnLevel(here, length, bends)
     }
 
     /**

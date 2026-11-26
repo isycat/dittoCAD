@@ -22,7 +22,7 @@ internal val Session.waitsForPlace: Boolean
         ?: view.tool?.let { it.waitingFor == Waiting.ORIGIN || it.waitingFor == Waiting.PIVOT || it.pointing }
         ?: false
 
-/** The circle and arc edges of [face] among [edges], the edges drawn: a round face's rims, a disc's outline. */
+/** The circle and arc edges of [face] among [edges], the edges drawn of its body: a round face's rims, a disc's outline. */
 internal fun rimsOf(face: FaceKey, edges: List<EdgeKey>): List<EdgeKey> = edges.filter { key ->
     key.body == face.body && key.edge.curve is Circle && key.edge in face.face.edges
 }
@@ -53,11 +53,11 @@ internal fun Session.roundPlaces(face: FaceKey, point: Vec3, rims: List<EdgeKey>
  * The rims of the round face first among [picks] that is picked now (report 630), each to list after it under a held
  * press where the press did not reach it; none where no round face picked is there.
  */
-internal fun Session.rimsPicked(picks: List<Pick>, edges: List<EdgeKey>): Pair<FaceKey, List<EdgeKey>>? {
+internal fun Session.rimsPicked(picks: List<Pick>, edgesOf: (String) -> List<EdgeKey>): Pair<FaceKey, List<EdgeKey>>? {
     val picked = view.selection.picks.faces
     val face = picks.filterIsInstance<Pick.OnFace>().firstOrNull { it.key in picked && isRound(it.key) }?.key ?: return null
     val listed = picks.filterIsInstance<Pick.OnEdge>().map { it.key }.toSet()
-    return rimsOf(face, edges).filterNot { it in listed }.takeIf { it.isNotEmpty() }?.let { face to it }
+    return rimsOf(face, edgesOf(face.body)).filterNot { it in listed }.takeIf { it.isNotEmpty() }?.let { face to it }
 }
 
 /**

@@ -136,7 +136,7 @@ internal fun UiRun.parameterHover(): String {
 internal fun UiRun.combineCommand(): String {
     val (session, _) = boxDocument()
     step("picking the block") { session.view.select(Selection.Feature(session.part.features.first().id)) }
-    val title = step("the command's title") { workspace.commands.first { it.id == Commands.GROUP }.lookIn(workspace).title }
+    val title = step("the command's title") { workspace.commandsById.getValue(Commands.GROUP).lookIn(workspace).title }
     if (title != COMBINE) fail("$name: the command is called \"$title\", not \"$COMBINE\"")
     if (!step(COMBINE) { workspace.runCommand(Commands.GROUP) }) fail("$name: $COMBINE is not offered for a block")
     if (!settles("a composite element made") { session.part.elements.size == 1 }) fail("$name: $COMBINE made no element")

@@ -115,7 +115,7 @@ class DrawingEvaluator(private val chord: Double = DEFAULT_CHORD, private val to
             view.id in path -> problem(DrawingProblem("it is made from itself", view.id, fix = "remove the view"))
             else -> {
                 val from = view.kind.from
-                val source = from?.let { id -> drawing.views.firstOrNull { it.id == id } }
+                val source = from?.let { id -> drawing.viewsById[id] }
                 when {
                     from == null -> ViewMaker(this, view, null).make()
                     source == null -> problem(

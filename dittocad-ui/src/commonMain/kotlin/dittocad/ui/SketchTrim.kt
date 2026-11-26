@@ -27,7 +27,7 @@ import kotlin.math.sqrt
  * curve nothing crosses goes whole. Null where the curve is not there.
  */
 fun trimPiece(sketch: SketchDefinition, solved: SolvedSketch, curve: SketchCurveId, at: Vec2): TrimPiece? {
-    val shape = sketch.curves.firstOrNull { it.id == curve }?.let { Shape.of(it, solved) } ?: return null
+    val shape = sketch.curvesById[curve]?.let { Shape.of(it, solved) } ?: return null
     val cuts = (crossings(sketch, solved, curve, shape) + pointsOn(sketch, solved, curve, shape)).filter { it.place in shape.inside }
     val place = shape.placeOf(at)
     val before = cuts.filter { it.place < place }.maxByOrNull { it.place }
@@ -54,7 +54,7 @@ class Cut(val place: Double, val at: Vec2, val by: SketchCurveId?, val point: Sk
 
 /** The points the piece a trim takes runs through, to show it before it goes. */
 fun trimmedPoints(sketch: SketchDefinition, solved: SolvedSketch, piece: TrimPiece): List<Vec2> {
-    val shape = sketch.curves.firstOrNull { it.id == piece.curve }?.let { Shape.of(it, solved) } ?: return emptyList()
+    val shape = sketch.curvesById[piece.curve]?.let { Shape.of(it, solved) } ?: return emptyList()
     val from = piece.from?.place ?: shape.inside.start
     val to = piece.to?.place ?: shape.inside.endInclusive
     val span = if (to >= from) to - from else to - from + shape.inside.endInclusive
@@ -67,7 +67,7 @@ fun trimmedPoints(sketch: SketchDefinition, solved: SolvedSketch, piece: TrimPie
  * they still mean the same, and points nothing uses any more taken out.
  */
 fun SketchDefinition.trimmed(solved: SolvedSketch, piece: TrimPiece): SketchDefinition {
-    val curve = curves.firstOrNull { it.id == piece.curve } ?: return this
+    val curve = curvesById[piece.curve] ?: return this
     val shape = Shape.of(curve, solved) ?: return this
     if (piece.from == null && piece.to == null) return without(listOf(SketchItem.Curve(curve.id))).withoutUnused()
     val (withFrom, fromPoint) = endAt(piece.from)
@@ -273,7 +273,7 @@ private fun crossings(sketch: SketchDefinition, solved: SolvedSketch, curve: Ske
 
 /** Where the points of [sketch] that lie on [shape], the curve [curve], other than its own ends, are along it. */
 private fun pointsOn(sketch: SketchDefinition, solved: SolvedSketch, curve: SketchCurveId, shape: Shape): List<Cut> {
-    val own = sketch.curves.firstOrNull { it.id == curve }?.points.orEmpty().toSet()
+    val own = sketch.curvesById[curve]?.points.orEmpty().toSet()
     return solved.geometry.points.filter { (id, point) -> id !in own && shape.near(point) }
         .map { (id, point) -> Cut(shape.placeOf(point), point, null, id) }
 }

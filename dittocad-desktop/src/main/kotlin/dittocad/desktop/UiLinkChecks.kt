@@ -107,5 +107,4 @@ private fun faceFacing(session: Session, normal: Vec3): FaceKey? = session.view.
     (key.face.surface as? Plane)?.let { key.face.normalAt(key.face.edges.first().midpoint).distanceTo(normal) < NEAR } == true
 }
 
-private fun faceNamed(session: Session, face: FaceKey): FaceKey? =
-    session.view.drawing.scene.faces.firstOrNull { it.face.name == face.face.name && it.body == face.body }
+private fun faceNamed(session: Session, face: FaceKey): FaceKey? = session.view.drawing.scene.keyNamed(face.body, face.face.name)

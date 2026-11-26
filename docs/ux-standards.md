@@ -179,6 +179,13 @@ Every volume that runs on without end (an extrusion through all, the side a plan
 what it meets reaches, then fades out past that every way it runs on, with no hard cap or edge where its drawing ends;
 its edges stop where it stops acting (ThroughAllFadeTest, FadeTest).
 
+### What is out of context is one faded layer
+
+While something is edited in place, or a sketch on a plane is open, what lies outside it is drawn as one see-through
+layer, slightly darkened: only the layer's nearest surface shows at each pixel, so its parts never show through one
+another, and what is in context shows through the layer wherever it lies behind it (`Look.fadedOpacity`;
+FadedLayerPictureTest, FadedLayerTest).
+
 ### Hidden and selected is seen
 
 What is selected is always seen.

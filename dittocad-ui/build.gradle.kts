@@ -91,9 +91,11 @@ tasks.named<Test>("jvmTest") {
     // kool, which draws the model on the GPU in some tests, extracts its native libraries here rather than the machine's temp folder.
     systemProperty("org.lwjgl.system.SharedLibraryExtractPath", layout.buildDirectory.dir("native").get().asFile.path)
     jvmArgs("--enable-native-access=ALL-UNNAMED")
-    // wgpu's native library, extracted once for every test JVM (the root build's wgpuLibrary).
+    // wgpu's native library as the root build makes it, put once for every test JVM (wgpuLibrary) and ahead of
+    // wgpu4k's own copy on the classpath (wgpuLibraryJar).
     dependsOn(rootProject.tasks.named("wgpuLibrary"))
     systemProperty("java.library.path", rootProject.layout.buildDirectory.dir("native/wgpu").get().asFile.path)
+    classpath = rootProject.files(rootProject.tasks.named("wgpuLibraryJar")) + classpath
     maxParallelForks = 4
     // AssemblyFileCostTest counts what editing a real assembly costs, only when given one: -PassemblyFile=<step, f3d or dittocad>.
     providers.gradleProperty("assemblyFile").orNull?.let { file ->

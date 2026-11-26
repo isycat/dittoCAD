@@ -20,8 +20,8 @@ fun Document.renamingParameter(
     assembly: AssemblyId? = null,
 ): ParameterRenaming {
     val holder = when {
-        part != null -> parts.firstOrNull { it.id == part }?.parameters.orEmpty()
-        assembly != null -> assemblies.firstOrNull { it.id == assembly }?.parameters.orEmpty()
+        part != null -> partsById[part]?.parameters.orEmpty()
+        assembly != null -> assembliesById[assembly]?.parameters.orEmpty()
         else -> parameters
     }
     // The assemblies under the holder that read it: none for a part's; for an assembly's or the document's, each inside
@@ -87,7 +87,7 @@ private fun renameProblem(
 private fun Document.reads(at: AssemblyId?, top: AssemblyId?, name: String): Boolean {
     var current = at
     while (current != top) {
-        val assembly = assemblies.firstOrNull { it.id == current } ?: return false
+        val assembly = assembliesById[current] ?: return false
         if (assembly.parameters.any { it.name == name }) return false
         current = assembly.parent
     }

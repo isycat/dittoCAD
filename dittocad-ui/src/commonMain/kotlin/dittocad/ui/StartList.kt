@@ -40,7 +40,7 @@ fun StartList(workspace: Workspace, session: Session, modifier: Modifier = Modif
                 Text("Start with", style = MaterialTheme.typography.titleSmall, color = colors.primary, modifier = Modifier.weight(1f))
                 PanelButton(Icons.Outlined.Close, "Dismiss") { session.view.startDismissed = true }
             }
-            STARTS.mapNotNull { id -> workspace.commands.firstOrNull { it.id == id } }.forEach { command ->
+            STARTS.mapNotNull { id -> workspace.commandsById[id] }.forEach { command ->
                 CommandMenuItem(workspace, command) {}
             }
         }

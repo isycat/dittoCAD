@@ -1,6 +1,8 @@
 package dittocad.ui
 
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Document
 import dittocad.model.document.ExtrudeFeature
@@ -8,9 +10,11 @@ import dittocad.model.document.JointKind
 import dittocad.model.document.Operation
 import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.evaluation.Joining
 import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Ray
+import kotlin.math.PI
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -177,7 +181,7 @@ class JoinTest {
         val shift = Vec3(20.5, 20.0, 0.0) - (pin.face.surface as Cylinder).frame.origin.let { Vec3(it.x, it.y, 0.0) }
         session.dragPart(drag, Ray(middle + shift + Vec3(0.0, 0.0, 200.0), -facing))
         session.endGesture()
-        session.offerJoint(drag.snapped)
+        session.offerJoint(p2)
         assertEquals(JointKind.CONCENTRIC, assertNotNull(session.view.jointOffer).holds)
         assertTrue(session.document.joints.isEmpty(), "offered, not made")
         session.acceptJointOffer()
@@ -215,7 +219,7 @@ class JoinTest {
         assertEquals("Snaps: ${JointKind.CONCENTRIC.word}", said.text)
         assertTrue((said.at - faceMiddle(round("P1"))).length < 1e-6)
         session.endGesture()
-        session.offerJoint(drag.snapped)
+        session.offerJoint(p2, drag.snapped)
         assertEquals(JointKind.CONCENTRIC, assertNotNull(session.view.jointOffer).holds)
         session.acceptJointOffer()
         assertEquals(JointKind.CONCENTRIC, session.document.joints.single().holds)
@@ -239,14 +243,7 @@ class JoinTest {
     @Test
     fun aPinLetGoFarFromAnythingIsOfferedNoJoint() {
         session.view.select(Selection.Part(p2))
-        val pin = round("P2")
-        val middle = faceMiddle(pin)
-        val facing = Vec3(0.0, 0.0, -1.0)
-        val drag = assertNotNull(session.partDragAt(Pick.OnFace(pin), Ray(middle + Vec3(0.0, 0.0, 200.0), -facing), facing))
-        session.dragPart(drag, Ray(middle + Vec3(300.0, 0.0, 200.0), -facing))
-        session.endGesture()
-        assertNull(drag.snapped, "nothing near to snap to")
-        session.offerJoint(drag.snapped)
+        session.offerJoint(p2)
         assertNull(session.view.jointOffer)
     }
 
@@ -406,5 +403,62 @@ class JoinTest {
         assertTrue(marks.single().at.let { (it - faceMiddle(round("P1"))).length < 1e-6 }, "at the joint's first face")
         session.view.select(Selection.Part(p2))
         assertTrue(session.freedomShown(p2).containsAll(marks), "shown with how the part can move")
+    }
+
+    /**
+     * Owner, 2026-11-26 (PERF-57): the joint offered on letting go, worked out aside, is the one weighing every pair of
+     * faces found, for a pin let go at many places and turns over the plate and beside it.
+     */
+    @Test
+    fun theJointOfferedOnLettingGoIsTheOneWeighingEveryPairFound() {
+        val places = listOf(-6.0, 0.0, 5.0, 20.0, 20.5, 26.0, 40.0, 45.0).flatMap { x ->
+            listOf(0.0, 20.0, 40.0).flatMap { y ->
+                listOf(-30.0, 0.0, 10.0, 11.0).flatMap { z -> listOf(false, true).map { turned -> Vec3(x - 100.0, y - 50.0, z) to turned } }
+            }
+        }
+        val offered = places.count { (where, turned) -> offersAsEveryPair(where, turned) }
+        assertTrue(offered > 4, "enough offered to tell: $offered")
+    }
+
+    /**
+     * Whether part 2, let go at [where], [turned] a quarter about X or not, is offered a joint; failing where the offer
+     * is not the one weighing every pair finds.
+     */
+    private fun offersAsEveryPair(where: Vec3, turned: Boolean): Boolean {
+        val at = Transform.translation(where) after (if (turned) Transform.rotation(Vec3.X, PI / 2) else Transform.IDENTITY)
+        session.changeDocument(Joining.placing(session.document, mapOf(p2 to at)))
+        val faces = session.view.shown.faces.filterNot { it.body.startsWith(CLASH) }
+        val (mine, theirs) = faces.partition { session.view.drawing.partOf(it.body) == p2 }
+        val every = mine.flatMap { one -> theirs.mapNotNull { other -> everyPairFit(other, one)?.let { Triple(other, one, it) } } }
+            .minByOrNull { it.third.second }
+        val best = JointSearch(mine, theirs) { true }.best
+        assertEquals(every?.let { Triple(it.first, it.second, it.third.first) }, best, "at $where, turned $turned")
+        return every != null
+    }
+
+    // The joint search on letting go as it was before it was narrowed, every pair weighed: the answer it must give.
+    private fun everyPairFit(a: FaceKey, b: FaceKey): Pair<JointKind, Double>? {
+        val (one, other) = a.face.surface to b.face.surface
+        val aligned = kotlin.math.cos(3.0 * PI / 180.0)
+        return when {
+            one is Plane && other is Plane -> {
+                val facing = (one.frame.z dot other.frame.z) * (if (a.face.forward == b.face.forward) 1.0 else -1.0)
+                val gap = kotlin.math.abs(one.signedDistance(faceMiddle(b)))
+                val across = (faceMiddle(b) - faceMiddle(a)).let { it - one.frame.z * (it dot one.frame.z) }.length
+                (JointKind.MATE to gap).takeIf { facing <= -aligned && gap <= 2.0 && across <= reachOf(a) + reachOf(b) }
+            }
+            one is Cylinder && other is Cylinder -> {
+                val along = kotlin.math.abs(one.frame.z dot other.frame.z)
+                val off = (other.frame.origin - one.frame.origin).let { it - one.frame.z * (it dot one.frame.z) }.length
+                (JointKind.CONCENTRIC to off).takeIf { along >= aligned && off <= minOf(one.radius, other.radius) }
+            }
+            else -> null
+        }
+    }
+
+    private fun reachOf(key: FaceKey): Double {
+        val middle = faceMiddle(key)
+        return key.face.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }.maxOfOrNull { it.distanceTo(middle) }
+            ?: 0.0
     }
 }

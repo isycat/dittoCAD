@@ -44,6 +44,7 @@ import dittocad.kernel.geometry.ruled
 import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -202,10 +203,18 @@ private fun Face.swollen(rim: Aabb, points: List<Vec3>): Aabb {
     }.fold(rim, Aabb::including)
 }
 
+/** How many edges have been weighed to say where a point lies in a face: work, counted, never timed. */
+internal object EdgesWeighed {
+    var count = 0L
+}
+
 /** Whether [p], near this face's surface, lies inside the face, on its boundary or outside it. */
 fun Face.locate(p: Vec3, tolerance: Tolerance): Containment = when {
     isWhole -> Containment.INSIDE
-    edges.any { it.bounds.contains(p, tolerance.linear) && it.distanceTo(p) <= tolerance.linear } -> Containment.BOUNDARY
+    edgeTree.holding(p, tolerance.linear).any {
+        EdgesWeighed.count++
+        edges[it].distanceTo(p) <= tolerance.linear
+    } -> Containment.BOUNDARY
     holds(p, tolerance) -> Containment.INSIDE
     else -> Containment.OUTSIDE
 }
@@ -234,8 +243,9 @@ internal fun Face.holds(p: Vec3, tolerance: Tolerance): Boolean {
     val apex = (surface as? Cone)?.ends()?.singleOrNull()?.let { scan.height(it.point) }
     // A sphere's scan is a meridian, which ends at both poles: the edges are counted towards the one the face does not hold.
     val up = if (surface is Sphere) heldPole()?.highest != true else apex == null || apex < height
-    val beyond = edges.filterNot { scan.clears(it.bounds, tolerance.linear) }.sumOf { edge ->
-        edge.crossings(scan).count { if (up) it > height else it < height }
+    val beyond = edgeTree.where { !scan.clears(it, tolerance.linear) }.sumOf { at ->
+        EdgesWeighed.count++
+        edges[at].crossings(scan).count { if (up) it > height else it < height }
     }
     return beyond % 2 == 1
 }
@@ -294,6 +304,14 @@ internal class ParameterRim(
     /** The v of the side of the surface that closes to a point and that the face holds, where it holds one ([heldSide]). */
     val held: Double? = null,
 ) {
+    // The pieces drawn along each curve, gathered once: a coedge's own are looked up, never picked out of every piece.
+    private val byCurve: Map<Curve, List<Piece>> by lazy { pieces.groupBy { it.curve } }
+
+    // Each piece's span of u, in a tree: the pieces a line of constant u crosses are gone down to, never all tested.
+    private val spans: BoxTree by lazy {
+        BoxTree(pieces.map { Aabb.of(listOf(Vec3(it.start.x, 0.0, 0.0), Vec3(it.end.x, 0.0, 0.0))) })
+    }
+
     /** A piece of an edge from [start] to [end] in parameters; the last of a loop on a surface that repeats ends [closing] its loop. */
     class Piece(val curve: Curve, val from: Double, val to: Double, val start: Vec2, val end: Vec2, val closing: LoopEnd? = null)
 
@@ -385,7 +403,7 @@ internal class ParameterRim(
     fun drawnU(coedge: Coedge): (t: Double, raw: Double) -> Double {
         val period = surface.periodU ?: return { _, raw -> raw }
         val onward = coedge.endParameter >= coedge.startParameter
-        val own = pieces.filter { it.curve === coedge.edge.curve && (it.to >= it.from) == onward }
+        val own = byCurve[coedge.edge.curve].orEmpty().filter { it.curve === coedge.edge.curve && (it.to >= it.from) == onward }
         return { t, raw ->
             val piece = own.firstOrNull { (t - it.from) * (t - it.to) <= 0.0 } ?: own.minBy { minOf(abs(t - it.from), abs(t - it.to)) }
             val share = if (piece.to == piece.from) 0.0 else (t - piece.from) / (piece.to - piece.from)
@@ -396,7 +414,9 @@ internal class ParameterRim(
 
     /** The v of each point where the boundary crosses the line of constant [u], a piece's lower end counted with it. */
     fun crossings(u: Double): List<Double> {
-        val period = surface.periodU ?: return pieces.filter { (it.start.x <= u) != (it.end.x <= u) }.map { crossing(it, u) }
+        val period = surface.periodU ?: return spans.holding(Vec3(u, 0.0, 0.0), 0.0).map(pieces::get)
+            .filter { (it.start.x <= u) != (it.end.x <= u) }
+            .map { crossing(it, u) }
         return pieces.flatMap { piece ->
             val from = turnsTo(piece.start.x, u, period)
             val to = piece.closing?.let { turnsTo(it.first, u, period) + it.turns } ?: turnsTo(piece.end.x, u, period)

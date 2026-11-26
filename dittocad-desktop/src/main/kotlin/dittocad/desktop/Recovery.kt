@@ -1,6 +1,5 @@
 package dittocad.desktop
 
-import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.DocumentFormat
 import dittocad.ui.Evaluations
@@ -54,7 +53,7 @@ internal class Recovery(private val folder: Path, private val now: () -> Long = 
             kept["$index.$SAVED"] = saved.toString()
             kept["$index.$TITLE"] = session.title
             session.place?.let { kept["$index.$PLACE"] = it }
-            kept["$index.$CAMERA"] = cameraWords(session.view.camera)
+            kept["$index.$CAMERA"] = cameraWords(session.view.worldCamera)
             val state = folder.resolve("$index-state.json").also { it.writeText(session.recoveryState()) }
             kept["$index.$STATE"] = state.toString()
         }
@@ -83,7 +82,7 @@ internal class Recovery(private val folder: Path, private val now: () -> Long = 
                 ).also { session ->
                     if (now != saved) session.changeDocument(now)
                     kept.getProperty("$index.$STATE")?.let { session.restoreRecovery(Path.of(it).readText()) }
-                    kept.getProperty("$index.$CAMERA")?.let(::cameraOf)?.let { session.view.camera = it }
+                    kept.getProperty("$index.$CAMERA")?.let(::cameraOf)?.let { session.view.worldCamera = it }
                 }
             }
             sessions.forEach(workspace::open)
@@ -110,23 +109,18 @@ internal class Recovery(private val folder: Path, private val now: () -> Long = 
             camera.yaw,
             camera.pitch,
             camera.fieldOfView,
-        ).plus(listOf(camera.turn.row0, camera.turn.row1, camera.turn.row2).flatMap { listOf(it.x, it.y, it.z) })
-            .joinToString(",") + ",${camera.projection.name}"
+        ).joinToString(",") + ",${camera.projection.name}"
 
         private fun cameraOf(words: String): Camera? {
             val parts = words.split(",")
-            // The turn into the frame the model is drawn in follows, kept since a part placed turned in its assembly opened
-            // upside down again once recovered (Support Wabeco); a manifest kept before it has none, and is drawn unturned.
-            val numbers = parts.dropLast(1).mapNotNull { it.toDoubleOrNull() }
-                .takeIf { it.size == CAMERA_NUMBERS || it.size == CAMERA_NUMBERS + TURN_NUMBERS }
+            // The world's camera: the frame the model is drawn in turns the camera it is drawn with, never this one.
+            val numbers = parts.dropLast(1).mapNotNull { it.toDoubleOrNull() }.takeIf { it.size == CAMERA_NUMBERS }
             val projection = Projection.entries.firstOrNull { it.name == parts.last() }
             return if (numbers == null || projection == null) {
                 null
             } else {
                 val (x, y, z, distance) = numbers
-                val turn = numbers.drop(CAMERA_NUMBERS).chunked(SPACE).map { (a, b, c) -> Vec3(a, b, c) }.takeIf { it.size == SPACE }
-                    ?.let { (row0, row1, row2) -> Transform(row0, row1, row2, Vec3.ZERO) } ?: Transform.IDENTITY
-                Camera(Vec3(x, y, z), distance, numbers[YAW], numbers[PITCH], numbers[FIELD_OF_VIEW], projection, turn = turn)
+                Camera(Vec3(x, y, z), distance, numbers[YAW], numbers[PITCH], numbers[FIELD_OF_VIEW], projection)
             }
         }
 
@@ -142,8 +136,6 @@ internal class Recovery(private val folder: Path, private val now: () -> Long = 
         private const val CAMERA = "camera"
         private const val STATE = "state"
         private const val CAMERA_NUMBERS = 7
-        private const val TURN_NUMBERS = 9
-        private const val SPACE = 3
         private const val YAW = 4
         private const val PITCH = 5
         private const val FIELD_OF_VIEW = 6

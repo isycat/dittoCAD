@@ -123,7 +123,7 @@ object SketchCommands {
     private fun Workspace.offsetPicked(): List<dittocad.model.document.SketchCurve>? = openSketch()?.let { (part, sketch) ->
         sketchOf(part, sketch)?.let { definition ->
             part.view.sketch.picked.filterIsInstance<SketchItem.Curve>().mapNotNull { item ->
-                definition.curves.firstOrNull { it.id == item.id }
+                definition.curvesById[item.id]
             }.filterNot { it is EquationCurve }.takeIf { it.isNotEmpty() }
         }
     }
@@ -498,7 +498,7 @@ object SketchCommands {
 /** What is picked in a sketch, read as points, lines and circles or arcs. */
 class Picks(items: List<SketchItem>, sketch: SketchDefinition) {
     val points = items.filterIsInstance<SketchItem.Point>().map { it.id }
-    private val curves = items.filterIsInstance<SketchItem.Curve>().mapNotNull { item -> sketch.curves.firstOrNull { it.id == item.id } }
+    private val curves = items.filterIsInstance<SketchItem.Curve>().mapNotNull { item -> sketch.curvesById[item.id] }
     val lines = curves.filterIsInstance<SketchCurve.Line>()
     val rounds = curves.filterIsInstance<SketchCurve.Round>()
 

@@ -141,7 +141,7 @@ internal object PlaneAtAngle {
         val (start, end) = edge.edge.startVertex.position to edge.edge.endVertex.position
         val along = (end - start).normalized()
         val middle = (start + end) / 2.0
-        val face = view.shown.bodies.firstOrNull { it.id == edge.body }?.body?.faces
+        val face = view.shown.body(edge.body)?.body?.faces
             ?.firstOrNull { it.name in edge.faces && it.surface is Plane } ?: return null
         val out = face.normalAt(middle)
         // Into the face from the edge: square to the edge, towards its corners' middle, which lies inside a flat face's rim.
@@ -152,7 +152,7 @@ internal object PlaneAtAngle {
         val direction = if (((along cross from) dot out) < 0) -along else along
         val line = edgeLine(edge, direction)
         val bodies = evaluation.bodies
-        val reference = bodies[BodyId(edge.body)]?.faces?.firstOrNull { it.name == face.name }
+        val reference = bodies[BodyId(edge.body)]?.faceOfName(face.name)
             ?.let { facePointAt(active, BodyId(edge.body), it, middle, bodies) }
         return About(datum(middle, direction, from, "the face ${Names.ofFace(part, face.name.value)}"), line, reference, line?.ends?.last())
     }

@@ -24,7 +24,7 @@ const val CREATE_BAR = "create-bar"
  */
 @Composable
 fun RowScope.CreateActions(workspace: Workspace, session: Session) {
-    CREATES.mapNotNull { id -> workspace.commands.firstOrNull { it.id == id } }.forEach { command ->
+    CREATES.mapNotNull { id -> workspace.commandsById[id] }.forEach { command ->
         val lit = command.id == SketchCommands.NEW_SKETCH && session.view.sketch.placing
         val description = command.title + keysOf(workspace, command.id)
         val tool = HoldTools.of(command.id)

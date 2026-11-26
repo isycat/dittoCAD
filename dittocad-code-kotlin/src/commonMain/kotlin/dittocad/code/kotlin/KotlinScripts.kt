@@ -153,7 +153,7 @@ class KotlinScripts(private val limits: ExecutionLimits = DEFAULT_LIMITS) : Fron
             is Checked.Accepted -> checked.value
         }
         val control =
-            read.controls.firstOrNull { it.id == id }
+            read.controlsById[id]
                 ?: return Checked.Rejected(listOf(Diagnostic("there is no control '$id'", Span(0, 0))))
         return when (val written = written(control, value)) {
             is Checked.Accepted -> Checked.Accepted(

@@ -56,7 +56,7 @@ internal fun QuickListSettings(workspace: Workspace) = SettingsColumn {
 internal fun QuickListsFound(workspace: Workspace) {
     val query = LocalSettingsQuery.current
     workspace.quickLists.lists.forEachIndexed { index, list ->
-        val titles = list.commands.mapNotNull { id -> workspace.commands.firstOrNull { it.id == id }?.title }
+        val titles = list.commands.mapNotNull { id -> workspace.commandsById[id]?.title }
         if (finds(query, listOf(list.name, LocalSettingsGroup.current) + titles)) QuickListEditor(workspace, index + 1, list)
     }
 }
@@ -103,7 +103,7 @@ internal fun EditedCommands(
 ) {
     var typed by remember { mutableStateOf("") }
     commands.forEach { id ->
-        val command = workspace.commands.firstOrNull { it.id == id } ?: return@forEach
+        val command = workspace.commandsById[id] ?: return@forEach
         Row(Modifier.fillMaxWidth().height(LISTED_ROW), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(LISTED_ICON_COLUMN)) {
                 command.icon?.let { Icon(it, null, Modifier.size(LISTED_ICON), tint = MaterialTheme.colorScheme.onSurfaceVariant) }

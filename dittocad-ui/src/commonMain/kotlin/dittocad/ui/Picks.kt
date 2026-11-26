@@ -188,6 +188,13 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
         }
     }
 
+    /** The edges drawn of the body [body], in the order drawn: looked up, never found among every body's. */
+    fun edgesOf(body: String): List<Drawn> = keptOf(body)?.edges.orEmpty()
+
+    private val edgesByFaces: Map<Set<FaceName>, List<EdgeKey>> by lazy {
+        edges.also { work.add(it.size) }.map { it.key }.groupBy { it.faces }
+    }
+
     /** Every edge as drawn, the scene's own bodies' then the rest's, read through, never copied into one list. */
     val edges: List<Drawn> by lazy { tail?.let { Joined(head.edges, it.edges) } ?: head.edges }
 
@@ -301,8 +308,10 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
         if (anew != null) vertices[anew.first] = anew.second else checkNotNull(named[at]).let { vertices[it.key] = it.value }
     }
 
-    // Edges and vertices of a body by the names of their faces: how an edit finds them again, in the body alone.
-    internal fun edgesOf(body: String, faces: Set<FaceName>): List<EdgeKey> = keptOf(body)?.edgesByFaces?.get(faces).orEmpty()
+    // Edges and vertices of a body by the names of their faces: how an edit finds them again, in the body alone. Edges
+    // of any body, where none is named, from a map gathered once a scene.
+    internal fun edgesOf(body: String?, faces: Set<FaceName>): List<EdgeKey> =
+        (if (body == null) edgesByFaces[faces] else keptOf(body)?.edgesByFaces?.get(faces)).orEmpty()
     internal fun verticesOf(body: String, faces: Set<FaceName>): List<VertexKey> = keptOf(body)?.verticesByFaces?.get(faces).orEmpty()
 
     /** [key] as it is drawn, or null where it is not in the scene. */
@@ -343,7 +352,7 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
         builtOnly: Boolean = false,
     ): Pick? = seenVertices(pixel, aim, reach, vertexReach, builtOnly = builtOnly).firstOrNull()?.let(Pick::OnVertex)
         ?: seenEdges(pixel, aim, reach, edgeReach, builtOnly = builtOnly).firstOrNull()?.let(Pick::OnEdge)
-        ?: aim.picking.faceAt(aim.rayAt(pixel))?.takeIf(reach)?.let(Pick::OnFace)
+        ?: aim.picking.faceAt(aim.rayAt(pixel), warmOnly = builtOnly)?.takeIf(reach)?.let(Pick::OnFace)
 
     /**
      * The vertices seen within [vertexReach] pixels of [pixel], on a face [reach] lets the pointer reach, nearest first;
@@ -434,7 +443,7 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
         }
         return seen.sortedBy { it.third }
             .asSequence()
-            .filter { hidden || aim.visible(it.second) }
+            .filter { hidden || aim.visible(it.second, builtOnly) }
             .map { it.first }
             .distinct()
     }

@@ -29,6 +29,7 @@ import dittocad.kernel.geometry.TubeSeam
 import dittocad.kernel.geometry.closedSideSweep
 import dittocad.kernel.geometry.closings
 import dittocad.kernel.geometry.framed
+import dittocad.kernel.geometry.knotsHeld
 import dittocad.kernel.geometry.monotoneRoot
 import dittocad.kernel.geometry.perThread
 import dittocad.kernel.geometry.splineBase
@@ -163,7 +164,7 @@ private fun Face.kept(
 }
 
 /** What coedges summed to roughly on each thread lately, with how far two rules spread on it ([summedLately]). */
-private val roughLately = perThread { Recent<Summed, Pair<Integrals, Integrals>>(SUMS_KEPT) }
+private val roughLately = sumsLately<Pair<Integrals, Integrals>>()
 
 /** A rough sum of a face's area ([boundsClearlyMoreThan]): the area and u's sweep, and how far two rules spread on each. */
 private class Rough {
@@ -470,9 +471,12 @@ private data class Summed(
 )
 
 /** What coedges summed to on each thread lately: the faces a cut makes anew are bounded mostly by the curves they were before. */
-private val summedLately = perThread { Recent<Summed, Integrals>(SUMS_KEPT) }
+private val summedLately = sumsLately<Integrals>()
 
 private const val SUMS_KEPT = 1024
+
+/** Each thread's sums kept lately, the knots of the curves summed along counted. */
+private fun <V : Any> sumsLately() = perThread { Recent<Summed, V>(SUMS_KEPT) { asked, _ -> knotsHeld(asked.curve) } }
 
 /** What [kept] gives from [base]: itself from its own base, shifted where its sweep of u is known; null otherwise. */
 private fun Face.from(kept: EdgeSum, base: Double): Integrals? = if (kept.base == base) {

@@ -239,9 +239,9 @@ fun describe(session: Session, selection: Selection): String? = when (selection)
     is Selection.Body -> "Volume ${bodyName(session, selection.id.value)}"
     is Selection.Bodies -> "Volumes ${namesOf(session, selection)}"
     is Selection.Feature -> session.part.featureOrNull(selection.id)?.let { "Element ${it.name}" }
-    is Selection.Element -> session.part.elements.firstOrNull { it.id == selection.id }?.let { "Element ${it.name}" }
+    is Selection.Element -> session.part.elementsById[selection.id]?.let { "Element ${it.name}" }
     is Selection.Part -> session.document.partsById[selection.id]?.name
-    is Selection.Assembly -> session.document.assemblies.firstOrNull { it.id == selection.id }?.let { "Assembly ${it.name}" }
+    is Selection.Assembly -> session.document.assembliesById[selection.id]?.let { "Assembly ${it.name}" }
     is Selection.Rows -> rowsInWords(selection)
     is Selection.Regions -> regionsInWords(session, selection)
     is Selection.SketchedPoints -> sketchedPointsInWords(session, selection)

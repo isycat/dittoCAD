@@ -8,11 +8,13 @@ import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.closings
 import dittocad.kernel.geometry.isSearched
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -202,8 +204,8 @@ object BodyCheck {
         // the whole check excuses too, and the whole check is made only for a finding left unexcused by everything else.
         val alone = Inherited(operands.flatMap { ownFindings(it, tolerance) }, near)
         val whole = lazy { Inherited(operands.flatMap(check), near) }
-        val loose = operands.flatMap { it.looseness.entries }
-        val held = heldAt(loosened, operands, tolerance)
+        val index = Excusing(result, operands, carried, tolerance)
+        val held = heldAt(loosened, index, tolerance)
         return found.filterNot { finding ->
             val at = finding.at ?: return@filterNot false
             val inherited = { before: Inherited ->
@@ -212,9 +214,9 @@ object BodyCheck {
                     old.at!!.distanceTo(at) <= near && sizes.all { (now, was) -> now <= was + near }
                 }
             }
-            inherited(alone) || looselyKnown(finding, at, result, loose, tolerance) ||
-                heldLoosely(finding, at, result, loosened.keys, held) || alongAnOperand(finding, at, result, operands, tolerance) ||
-                looseAsBefore(finding, at, result, carried, tolerance) || inherited(whole.value)
+            inherited(alone) || looselyKnown(finding, at, index, tolerance) ||
+                heldLoosely(finding, at, index, loosened.keys, held) || alongAnOperand(finding, at, result, index, tolerance) ||
+                looseAsBefore(finding, at, index, tolerance) || inherited(whole.value)
         }
     }
 
@@ -234,12 +236,10 @@ object BodyCheck {
      * on the same surface: the operand's curve lies as far off its surface there, only not gauged at that point, as a
      * file's B-spline edge between the points its face's rim was found through.
      */
-    private fun alongAnOperand(finding: Finding, at: Vec3, result: Body, operands: List<Body>, tolerance: Tolerance): Boolean {
+    private fun alongAnOperand(finding: Finding, at: Vec3, result: Body, index: Excusing, tolerance: Tolerance): Boolean {
         if (!finding.said.texts.first().startsWith(EDGE_OFF_A_FACE)) return false
         val surface = finding.faces.singleOrNull()?.let { name -> result.faceCalled(name) }?.surface ?: return false
-        return operands.any { operand ->
-            operand.faces.any { face -> face.surface == surface && face.edges.any { it.distanceTo(at) <= tolerance.linear } }
-        }
+        return index.operandFacesOn(surface).any { face -> face.edges.any { it.distanceTo(at) <= tolerance.linear } }
     }
 
     /**
@@ -248,17 +248,17 @@ object BodyCheck {
      * is found at the edge's middle; a vertex off its curve where the corner, placed anew on the moved surfaces, misses
      * the carried curves by no more than they missed those surfaces before.
      */
-    private fun looseAsBefore(finding: Finding, at: Vec3, result: Body, carried: Map<Edge, Double>, tolerance: Tolerance): Boolean {
+    private fun looseAsBefore(finding: Finding, at: Vec3, index: Excusing, tolerance: Tolerance): Boolean {
         val text = finding.said.texts.first()
         val within = { gap: Double, by: Double? -> gap <= tolerance.linear || (by != null && gap <= by * FIT_MARGIN + tolerance.linear) }
         return when {
             text.startsWith(EDGE_OFF_A_FACE) -> finding.said.lengths().firstOrNull()?.let { gap ->
-                carried.any { (edge, by) -> edge.midpoint == at && within(gap, by) }
+                index.carriedAt(at).any { (_, by) -> within(gap, by) }
             } == true
-            text.endsWith(VERTEX_OFF_ITS_CURVE) -> result.vertices.firstOrNull { it.position == at }?.let { vertex ->
-                result.edgesEnding(vertex).all { edge ->
+            text.endsWith(VERTEX_OFF_ITS_CURVE) -> index.vertexAt(at)?.let { vertex ->
+                index.result.edgesEnding(vertex).all { edge ->
                     val ends = listOf(edge.start to edge.startVertex, edge.end to edge.endVertex).filter { it.second === vertex }
-                    within(ends.maxOf { (t, end) -> end.position.distanceTo(edge.curve.point(t)) }, carried[edge])
+                    within(ends.maxOf { (t, end) -> end.position.distanceTo(edge.curve.point(t)) }, index.carried[edge])
                 }
             } == true
             else -> false
@@ -270,11 +270,11 @@ object BodyCheck {
      * ([stopped]): a file's loose vertex, held as loosely as the file wrote it. Each end of each edge there lies within
      * what its own vertex is [held] to: the check names an edge by one end alone.
      */
-    private fun heldLoosely(finding: Finding, at: Vec3, result: Body, stopped: Set<Vertex>, held: (Vertex, Vec3) -> Boolean): Boolean {
+    private fun heldLoosely(finding: Finding, at: Vec3, index: Excusing, stopped: Set<Vertex>, held: (Vertex, Vec3) -> Boolean): Boolean {
         if (!finding.said.texts.first().endsWith(VERTEX_OFF_ITS_CURVE)) return false
-        val vertex = result.vertices.firstOrNull { it.position == at } ?: return false
+        val vertex = index.vertexAt(at) ?: return false
         if (vertex !in stopped) return false
-        return result.edgesEnding(vertex).all { edge ->
+        return index.result.edgesEnding(vertex).all { edge ->
             held(edge.startVertex, edge.curve.point(edge.start)) && held(edge.endVertex, edge.curve.point(edge.end))
         }
     }
@@ -285,11 +285,9 @@ object BodyCheck {
      * wrote it (a thread's edge's piece from the crossing a cut stopped at runs to the file's corner, a tenth of a micron
      * off its curve there).
      */
-    private fun heldAt(loosened: Map<Vertex, Double>, operands: List<Body>, tolerance: Tolerance): (Vertex, Vec3) -> Boolean {
+    private fun heldAt(loosened: Map<Vertex, Double>, index: Excusing, tolerance: Tolerance): (Vertex, Vec3) -> Boolean {
         val written = { end: Vertex ->
-            operands.flatMap { it.edges }
-                .flatMap { listOf(it.startVertex to it.curve.point(it.start), it.endVertex to it.curve.point(it.end)) }
-                .filter { (own, _) -> own.position.distanceTo(end.position) <= tolerance.linear }
+            index.operandEndsNear(end.position).filter { (own, _) -> own.position.distanceTo(end.position) <= tolerance.linear }
                 .maxOfOrNull { (own, point) -> own.position.distanceTo(point) } ?: 0.0
         }
         return { end, point -> end.position.distanceTo(point) <= (loosened[end] ?: written(end)) + tolerance.linear }
@@ -300,27 +298,64 @@ object BodyCheck {
      * makes it: where a file's edge that lies off its faces is crossed, the crossing is that far off them, and the curve
      * the cut follows passes the crossing as far off ([Body.looseness]).
      */
-    private fun looselyKnown(
-        finding: Finding,
-        at: Vec3,
-        result: Body,
-        loose: List<Map.Entry<Edge, Double>>,
-        tolerance: Tolerance,
-    ): Boolean {
+    private fun looselyKnown(finding: Finding, at: Vec3, index: Excusing, tolerance: Tolerance): Boolean {
         val text = finding.said.texts.first()
         val gap = when {
-            text.endsWith(VERTEX_OFF_ITS_CURVE) ->
-                result.edges.filter { it.startVertex.position == at || it.endVertex.position == at }.maxOfOrNull { it.endGap }
+            text.endsWith(VERTEX_OFF_ITS_CURVE) -> index.edgesEndingAt(at).maxOfOrNull { it.endGap }
             text.startsWith(EDGE_OFF_A_FACE) -> finding.said.lengths().firstOrNull()
             else -> null
         } ?: return false
-        return loose.any { (edge, by) ->
+        return index.looseNear(at).any { (edge, by) ->
             gap <= by * FIT_MARGIN + tolerance.linear &&
                 edge.distanceTo(at) <= by * FIT_MARGIN + tolerance.linear
         }
     }
 
     private fun Message.lengths(): List<Double> = sizes.mapNotNull { (it as? Message.Size.Length)?.millimetres }
+
+    /**
+     * What weighing a check's findings asks of [result], its [operands] and the edges an operation [carried] whole, found
+     * once a check and looked up for each finding, never walked: a file's loose solid has findings in proportion to its
+     * edges, and walking every vertex, edge and operand edge end for each made the check grow with their product.
+     */
+    private class Excusing(val result: Body, operands: List<Body>, val carried: Map<Edge, Double>, tolerance: Tolerance) {
+        private val vertices: Map<Vec3, List<Vertex>> by lazy { result.vertices.groupBy { it.position } }
+        private val carriedByMiddle: Map<Vec3, List<Pair<Edge, Double>>> by lazy {
+            carried.entries.groupBy({ it.key.midpoint }, { it.key to it.value })
+        }
+        private val loose: List<Map.Entry<Edge, Double>> = operands.flatMap { it.looseness.entries }
+
+        // Each loose edge's box grown by as far off it a finding may be and still be the edge's.
+        private val looseTree: BoxTree by lazy {
+            BoxTree(loose.map { (edge, by) -> edge.bounds.grown(by * FIT_MARGIN + tolerance.linear) })
+        }
+        private val ends: List<Pair<Vertex, Vec3>> by lazy {
+            operands.flatMap { it.edges }.flatMap {
+                listOf(it.startVertex to it.curve.point(it.start), it.endVertex to it.curve.point(it.end))
+            }
+        }
+        private val endsTree: BoxTree by lazy { BoxTree(ends.map { (own, _) -> Aabb(own.position, own.position) }) }
+        private val reach = tolerance.linear
+        private val faces: Map<Surface, List<Face>> by lazy { operands.flatMap { it.faces }.groupBy { it.surface } }
+
+        /** The first vertex of the result at [at]. */
+        fun vertexAt(at: Vec3): Vertex? = vertices[at]?.first()
+
+        /** The result's edges with an end at a vertex at [at]. */
+        fun edgesEndingAt(at: Vec3): List<Edge> = vertices[at].orEmpty().flatMap(result::edgesEnding).distinct()
+
+        /** The edges carried whose middle is [at], with how far off each was. */
+        fun carriedAt(at: Vec3): List<Pair<Edge, Double>> = carriedByMiddle[at].orEmpty()
+
+        /** The operands' loose edges, with how loose, whose grown boxes hold [at]: those a finding there may be of. */
+        fun looseNear(at: Vec3): List<Map.Entry<Edge, Double>> = looseTree.holding(at, 0.0).map(loose::get)
+
+        /** The operands' edge ends whose vertices lie within the tolerance of [at], each with its curve's own end. */
+        fun operandEndsNear(at: Vec3): List<Pair<Vertex, Vec3>> = endsTree.holding(at, reach).map(ends::get)
+
+        /** The operands' faces on [surface]. */
+        fun operandFacesOn(surface: Surface): List<Face> = faces[surface].orEmpty()
+    }
 
     /**
      * What is wrong with [body] as a step on the way of a move made in steps, which is not the move's result and is

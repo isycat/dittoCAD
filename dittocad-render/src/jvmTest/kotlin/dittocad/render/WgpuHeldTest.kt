@@ -18,6 +18,7 @@ import kotlin.test.assertTrue
 
 private const val BODIES = 12
 private const val FRAMES = 40
+private const val TURNS = 6
 
 /** What wgpu holds, as it counts it: told at all, and no more of anything after many frames of one model than after a few. */
 class WgpuHeldTest {
@@ -39,5 +40,23 @@ class WgpuHeldTest {
         repeat(FRAMES) { view.drawOnly(frame) }
         println("wgpu holds after $FRAMES more: ${wgpuHeldSaid()}")
         assertEquals(few, wgpuHeld(), "frames of one model leave wgpu holding no more of anything")
+    }
+
+    @Test
+    fun modelsDrawnInTurnLeaveWgpuHoldingNoMore() {
+        val camera = Camera.framing(bodies.map { it.body.bounds }.reduce { a, b -> a.union(b) })
+        val look = Look(List(bodies.sumOf { it.mesh.faces.size } + 1) { null }, Rgb(14, 15, 18), 1.0)
+        fun frame(drawn: List<SceneBody>) =
+            ModelFrame(Scene(drawn), emptyList(), look, Framing(camera, 320, 200), Backdrop(BACKGROUND, null), emptyList())
+        // Two models, each its own batches: drawing one after the other makes and lets go of the other's every time.
+        val models = listOf(frame(bodies.take(BODIES / 2)), frame(bodies.drop(BODIES / 2)))
+        val view = OffscreenView()
+        fun turn() = models.forEach { model -> repeat(2) { view.drawOnly(model) } }
+        repeat(2) { turn() }
+        val settled = wgpuHeld()
+        println("wgpu holds after two turns of two models: ${wgpuHeldSaid()}")
+        repeat(TURNS) { turn() }
+        println("wgpu holds after $TURNS more: ${wgpuHeldSaid()}")
+        assertEquals(settled, wgpuHeld(), "models drawn in turn leave wgpu holding no more of anything")
     }
 }

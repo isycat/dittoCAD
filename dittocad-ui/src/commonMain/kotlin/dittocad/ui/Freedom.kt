@@ -72,7 +72,7 @@ private fun Session.motionsOf(part: PartId): String {
 /** How [part] can still move, written over the middle of it as drawn, while the document is looked at whole and has joints. */
 internal fun Session.freedomNote(part: PartId): Annotation.Note? {
     if (view.inPart || document.joints.isEmpty()) return null
-    val bodies = view.drawing.scene.bodies.filter { view.drawing.partOf(it.id) == part }.ifEmpty { return null }
+    val bodies = view.drawing.bodiesOf(part).mapNotNull { view.drawing.scene.body(it.value) }.ifEmpty { return null }
     val bounds = bodies.map { it.body.bounds }.reduce { all, next -> all.union(next) }
     return Annotation.Note(bounds.center, freedomOf(part))
 }
@@ -83,8 +83,8 @@ internal fun Session.freedomNote(part: PartId): Annotation.Note? {
  */
 internal fun Session.freedomShown(part: PartId): List<Annotation> {
     val note = freedomNote(part) ?: return emptyList()
-    val bodies = view.drawing.scene.bodies.filter { view.drawing.partOf(it.id) == part }
-    val bounds = bodies.map { it.body.bounds }.reduce { all, next -> all.union(next) }
+    val bodies = view.drawing.bodiesOf(part).mapNotNull { view.drawing.scene.body(it.value) }
+    val bounds = bodies.map { it.body.bounds }.reduceOrNull { all, next -> all.union(next) } ?: return listOf(note)
     val size = (bounds.max - bounds.min).length * HALF
     if (size <= 0.0) return listOf(note)
     val seen = viewFrame().inverse()

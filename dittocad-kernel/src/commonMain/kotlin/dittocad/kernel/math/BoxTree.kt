@@ -116,6 +116,12 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
     fun holding(point: Vec3, margin: Double): List<Int> =
         found({ it.contains(point, margin) }) { corners, k -> holds(corners, k, point, margin) }
 
+    /**
+     * The indices, in increasing order, of the boxes [near] holds for: it must hold for a box holding any box it holds
+     * for, as "meets a plane" or "holds a point" does, so a node it fails holds none.
+     */
+    fun where(near: (Aabb) -> Boolean): List<Int> = found(near)
+
     /** The indices, in increasing order, of the boxes meeting [box] within [margin]. */
     fun overlapping(box: Aabb, margin: Double): List<Int> = found({ it.overlaps(box, margin) })
 
@@ -175,11 +181,10 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
      * is made of them, and a search asked thousands of times over finds its few without one. Where the tree was given
      * the most each box may give, [value] gives no more than that for any, and boxes that cannot give more than one
      * already found are passed over: a wide margin over a surface that bends alike all over reads a few, not all.
+     *
+     * A node whose box [holds] fails for, every box in which [value] gives nothing for, is not read.
      */
-    fun largest(point: Vec3, margin: Double, value: IndexValue): Double? = largest(point, margin, { true }, value)
-
-    /** As [largest], where a node whose box [holds] fails for, every box in which [value] gives nothing for, is not read. */
-    fun largest(point: Vec3, margin: Double, holds: (Aabb) -> Boolean, value: IndexValue): Double? = largestOf(
+    fun largest(point: Vec3, margin: Double, holds: (Aabb) -> Boolean = { true }, value: IndexValue): Double? = largestOf(
         point,
         margin,
         object : LargestOf {
@@ -236,66 +241,52 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
      * indices: the two trees walked together, a pair of nodes gone into only where their boxes overlap, so the work
      * grows with the boxes and the pairs found, however the boxes lie. The number of boxes tested, nodes' and leaves',
      * is returned: work, counted.
+     *
+     * Given [into], this tree's boxes are carried by it into [other]'s frame, each by the least box holding it placed:
+     * two bodies' trees, each kept in its own frame, are walked together wherever the two are placed, and neither is
+     * built again nor read whole when one moves.
      */
-    fun overlapping(other: BoxTree, margin: Double, found: IndexPair): Long {
+    fun overlapping(other: BoxTree, margin: Double, into: Transform? = null, found: IndexPair): Long {
         val (mine, theirs) = (root ?: return 0L) to (other.root ?: return 0L)
-        var tests = 0L
-        fun walk(a: Node, b: Node) {
-            tests++
-            if (!a.box.overlaps(b.box, margin)) return
-            when {
-                a is Leaf && b is Leaf -> for (i in a.indices.indices) {
-                    for (j in b.indices.indices) {
-                        tests++
-                        if (meet(a.corners, i * CORNER_NUMBERS, b.corners, j * CORNER_NUMBERS, margin)) found.of(a.indices[i], b.indices[j])
-                    }
-                }
-                // The larger of the two is parted, so both go down together and neither is gone through whole.
-                b is Leaf || (a is Split && a.box.diagonal() >= b.box.diagonal()) -> (a as Split).let {
-                    walk(it.low, b)
-                    walk(it.high, b)
-                }
-                else -> (b as Split).let {
-                    walk(a, it.low)
-                    walk(a, it.high)
-                }
-            }
-        }
-        walk(mine, theirs)
-        return tests
+        val walk = Walk(margin, into, found)
+        walk.go(mine, into?.placed(mine.box) ?: mine.box, theirs)
+        return walk.tests
     }
 
-    /**
-     * As [overlapping], this tree's boxes carried by [into] into [other]'s frame, each by the least box holding it
-     * placed: two bodies' trees, each kept in its own frame, are walked together wherever the two are placed, and
-     * neither is built again nor read whole when one moves.
-     */
-    fun overlappingPlaced(other: BoxTree, into: Transform, margin: Double, found: IndexPair): Long {
-        val (mine, theirs) = (root ?: return 0L) to (other.root ?: return 0L)
+    /** One walk of two trees together for [overlapping]: what it found handed to [found], the boxes it tested counted. */
+    private inner class Walk(val margin: Double, val into: Transform?, val found: IndexPair) {
         var tests = 0L
-        fun walk(a: Node, placed: Aabb, b: Node) {
+
+        fun go(a: Node, placed: Aabb, b: Node) {
             tests++
             if (!placed.overlaps(b.box, margin)) return
             when {
-                a is Leaf && b is Leaf -> for (i in a.indices.indices) {
-                    val entry = into.placed(boxAt(a.corners, i))
-                    for (j in b.indices.indices) {
-                        tests++
-                        if (entry.overlaps(boxAt(b.corners, j), margin)) found.of(a.indices[i], b.indices[j])
-                    }
-                }
+                a is Leaf && b is Leaf -> leaves(a, b)
+                // The larger of the two is parted, so both go down together and neither is gone through whole.
                 b is Leaf || (a is Split && placed.diagonal() >= b.box.diagonal()) -> (a as Split).let {
-                    walk(it.low, into.placed(it.low.box), b)
-                    walk(it.high, into.placed(it.high.box), b)
+                    go(it.low, place(it.low.box), b)
+                    go(it.high, place(it.high.box), b)
                 }
                 else -> (b as Split).let {
-                    walk(a, placed, it.low)
-                    walk(a, placed, it.high)
+                    go(a, placed, it.low)
+                    go(a, placed, it.high)
                 }
             }
         }
-        walk(mine, into.placed(mine.box), theirs)
-        return tests
+
+        private fun place(box: Aabb): Aabb = into?.placed(box) ?: box
+
+        private fun leaves(a: Leaf, b: Leaf) {
+            for (i in a.indices.indices) {
+                val entry = into?.placed(boxAt(a.corners, i))
+                for (j in b.indices.indices) {
+                    tests++
+                    val meets = entry?.overlaps(boxAt(b.corners, j), margin)
+                        ?: meet(a.corners, i * CORNER_NUMBERS, b.corners, j * CORNER_NUMBERS, margin)
+                    if (meets) found.of(a.indices[i], b.indices[j])
+                }
+            }
+        }
     }
 
     /** Whether the boxes whose corners start at [a] in [first] and [b] in [second] overlap within [margin]: as [Aabb.overlaps], number for number. */

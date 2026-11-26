@@ -279,8 +279,8 @@ class Mcp(private val preferences: Preferences, private val host: McpHost?, priv
                 is SavedPick.Feature -> session.part.featureOrNull(pick.id) != null
                 is SavedPick.Element -> pick.id in session.part.elementsById
                 is SavedPick.Volume -> pick.id in session.evaluation.bodies
-                is SavedPick.Whole -> session.document.parts.any { it.id == pick.id }
-                is SavedPick.WholeAssembly -> session.document.assemblies.any { it.id == pick.id }
+                is SavedPick.Whole -> pick.id in session.document.partsById
+                is SavedPick.WholeAssembly -> pick.id in session.document.assembliesById
                 is SavedPick.Face, is SavedPick.Edge, is SavedPick.Vertex -> selectionOf(listOf(pick), scene, pickables) != Selection.Empty
             }
         }

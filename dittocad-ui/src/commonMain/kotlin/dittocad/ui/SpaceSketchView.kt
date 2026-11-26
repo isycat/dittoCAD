@@ -123,7 +123,7 @@ class SpacePointer(
         if (mode.tool != SketchTool.SELECT) return false
         val moved = when (val item = itemAt(at)) {
             is SketchItem.Point -> listOf(item.id)
-            is SketchItem.Curve -> spaceOf(session, feature)?.lines?.firstOrNull { it.id == item.id }?.let { listOf(it.start, it.end) }
+            is SketchItem.Curve -> spaceOf(session, feature)?.linesById?.get(item.id)?.let { listOf(it.start, it.end) }
             else -> null
         }?.filter { it in solved.free }.orEmpty()
         val starts = moved.mapNotNull { id -> solved.points[id]?.let { id to it } }.toMap()

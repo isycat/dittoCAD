@@ -85,7 +85,7 @@ private fun axisOf(revolve: RevolveFeature, sketches: SketchLookup): Pair<Frame,
 private fun axisIn(axis: RevolveAxis, drawn: SketchDefinition?, solved: SolvedSketch?): Pair<Vec2, Vec2>? = when (axis) {
     is RevolveAxis.OfSketch -> Vec2(0.0, 0.0) to if (axis.direction == SketchDirection.X) Vec2(1.0, 0.0) else Vec2(0.0, 1.0)
     is RevolveAxis.Fixed -> Vec2(axis.point[0], axis.point[1]) to Vec2(axis.direction[0], axis.direction[1])
-    is RevolveAxis.Line -> (drawn?.curves?.firstOrNull { it.id == axis.line } as? SketchCurve.Line)?.let { line ->
+    is RevolveAxis.Line -> (drawn?.curvesById?.get(axis.line) as? SketchCurve.Line)?.let { line ->
         val points = solved?.geometry?.points
         val start = points?.get(line.start)
         val end = points?.get(line.end)

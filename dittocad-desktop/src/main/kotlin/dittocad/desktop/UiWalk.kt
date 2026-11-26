@@ -199,9 +199,9 @@ private fun UiRun.deletesAndUndoes(session: Session): String? {
     pickRow(session, row)
     val part = pickedPart(session) ?: return "nothing picked: ${session.view.selection}, in a part ${session.view.inPart}, row at $row"
     key(KeyEvent.VK_DELETE, what = "Delete")
-    val gone = session.document.parts.none { it.id == part }
+    val gone = part !in session.document.partsById
     holdingCtrl { key(KeyEvent.VK_Z, what = "Ctrl+Z") }
-    val back = session.document.parts.any { it.id == part }
+    val back = part in session.document.partsById
     return when {
         !gone -> "Delete left the part"
         !back -> "Ctrl+Z did not bring it back"

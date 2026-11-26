@@ -34,7 +34,9 @@ object Snapping {
      * Where [pull]'s part, dragged to where [document] places it now, snaps: to the nearest face of another part that one
      * of its faces fits within [reach] millimetres and a few degrees, the part then taken there as its joints and that
      * joint let it, every other part held where it is; null where no face fits near enough or the part cannot be taken
-     * there. The joint is named when it is offered. Only faces of parts whose boxes come within [reach] of the part's are looked at.
+     * there. The joint is named when it is offered. What is looked at is narrowed by [scope], kept for the whole drag:
+     * the parts in scope, the bodies near by their boxes, the faces near of the kinds that can fit ([SnapScope]); and each
+     * fit tried is solved by [dragging], kept for the drag too, for the part's piece alone.
      */
     fun snapped(
         document: Document,
@@ -43,49 +45,83 @@ object Snapping {
         pull: Pull,
         reach: Double,
         originOf: (PartId, ElementId?) -> Vec3 = { _, _ -> Vec3.ZERO },
+        scope: SnapScope = SnapScope(document, bodiesOf, pull.part),
+        dragging: Dragging = Dragging(document, bodiesOf, parameters, pull.part, originOf),
     ): Snap? {
         val moving = pull.part
         val at = { part: PartId -> Joining.placementOf(document, part) }
-        val mine = bodiesOf(moving).toList().ifEmpty { return null }
-        val box = mine.map { Interference.placedBox(it.bounds, at(moving)) }.reduce { all, next -> all.union(next) }
-        // The bodies of other parts near it, then, of those, only the faces near a face of its own, each found in the
-        // tree its body keeps of its faces ([Body.spreadFaces]): never every face of every part near.
-        val near = document.parts.map { it.id }.filter { it != moving }.flatMap { part ->
-            bodiesOf(part).filter { Interference.placedBox(it.bounds, at(part)).overlaps(box, reach) }.map { part to it }
-        }.ifEmpty { return null }
-        val joined = document.joints.flatMap { listOf(it.a, it.b) }.toSet()
         val placedMine = at(moving)
-        // Each face seen once a step, by its part: parts made alike share their bodies, placed apart.
-        val theirs = HashMap<Pair<PartId, Face>, Seen?>()
-        val fits = mine.flatMap { it.faces }.flatMap { face ->
-            val one = faceSeen(moving, face, placedMine) ?: return@flatMap emptyList()
-            val placed = Interference.placedBox(face.bounds, placedMine)
-            near.flatMap { (part, other) ->
-                val there = at(part)
-                // [face]'s box where [other] is made: a fit with one of its faces lies within twice both spreads and the reach.
-                val local = Interference.placedBox(placed, there.inverse())
-                other.spreadFaces.overlapping(local, 2.0 * (face.spread + reach)).mapNotNull { index ->
-                    val candidate = other.faces[index]
-                    theirs.getOrPut(part to candidate) { faceSeen(part, candidate, there) }
-                }
-            }.filter { other ->
-                pairsWeighed++
-                other.middle.distanceTo(one.middle) <= 2.0 * (one.spread + other.spread + reach)
-            }.mapNotNull { other -> fitOf(one, other, reach)?.let { Triple(other, one, it) } }
-        }
-            .filter { (other, one) -> other.end !in joined || one.end !in joined }
-            .sortedBy { it.third.second }
-        val others = document.parts.map { it.id }.filter { it != moving }.toSet()
+        val mine = bodiesOf(moving).toList().ifEmpty { return null }
+        val box = mine.map { Interference.placedBox(it.bounds, placedMine) }.reduce { all, next -> all.union(next) }
+        val near = scope.bodiesNear(document, box, reach, dragging.placedSoFar).ifEmpty { return null }
+        val step = Step(scope, moving, placedMine, dragging.joinedFaces, reach)
+        // The nearest first; where as near, in the order weighing every pair took them in: the part's own faces, then
+        // the other parts', each in the order of the parts, their volumes and their faces.
+        val fits = near.flatMap { other -> mine.withIndex().flatMap { (index, body) -> step.fitsWith(index, body, other) } }
+            .sortedWith(BY_NEAREST)
+            .map { Triple(it.that, it.one, it.fit) }
         return fits.take(TRIED).firstNotNullOfOrNull { (other, one, fit) ->
             val joint = Joint(UNNAMED, other.end, one.end, fit.first)
-            val trying = document.copy(joints = document.joints + joint)
-            val placed = Joining.dragged(trying, bodiesOf, parameters, pull, originOf, holding = others) ?: return@firstNotNullOfOrNull null
+            val placed = dragging.step(document, pull, tried = joint) ?: return@firstNotNullOfOrNull null
             // As far from where it was dragged as the fit was, and as a point that far from the face moves as it turns.
             val lever = at(moving).point(pull.grabbed).distanceTo(one.middle) + one.extent
             val went = placed.getValue(moving).point(pull.grabbed).distanceTo(at(moving).point(pull.grabbed))
             Snap(joint, placed).takeIf { went <= fit.second + reach + lever * ANGLE_REACH }
         }
     }
+
+    /**
+     * One step of a drag of [moving], placed by [placedMine], looking within [reach] in [scope]; [joined] the faces
+     * joints hold already. Each face is seen once a step, by its part: parts made alike share their bodies, placed apart.
+     */
+    private class Step(val scope: SnapScope, val moving: PartId, val placedMine: Transform, val joined: Set<PartFace>, val reach: Double) {
+        private val seen = HashMap<Pair<PartId, Face>, Seen?>()
+
+        private fun look(part: PartId, face: Face, at: Transform) = seen.getOrPut(part to face) { faceSeen(part, face, at) }
+
+        /**
+         * The fits of faces of [body], the [index]-th volume of the part dragged, with faces of [near]'s volume: of its own
+         * faces only those that could come within reach of that volume, by kind; of that volume's only those of the
+         * kinds each can fit, near enough for any fit with it.
+         */
+        fun fitsWith(index: Int, body: Body, near: SnapScope.Near): List<Fit> {
+            val theirs = scope.facesOf(near.body)
+            val local = Interference.placedBox(Interference.placedBox(near.body.bounds, near.at), placedMine.inverse())
+            return scope.facesOf(body).flatMap { (kind, own) ->
+                val widest = kind.fits.maxOf { theirs[it]?.widest ?: 0.0 }
+                own.tree.overlapping(local, 2.0 * (widest + reach)).flatMap { at ->
+                    val one = look(moving, own.faces[at], placedMine) ?: return@flatMap emptyList()
+                    val mine = Place(0, index, own.indices[at])
+                    val inOther = Interference.placedBox(Interference.placedBox(one.face.bounds, placedMine), near.at.inverse())
+                    kind.fits.mapNotNull(theirs::get).flatMap { faces ->
+                        faces.tree.overlapping(inOther, 2.0 * (one.face.spread + reach)).mapNotNull { found ->
+                            val that = look(near.part, faces.faces[found], near.at) ?: return@mapNotNull null
+                            fit(one, that)?.let { Fit(that, one, it, mine, Place(near.partIndex, near.bodyIndex, faces.indices[found])) }
+                        }
+                    }
+                }
+            }
+        }
+
+        /** How [one] fits [that], weighed; null where both are joined already, too far apart, or not fitting. */
+        private fun fit(one: Seen, that: Seen): Pair<JointKind, Double>? {
+            if (that.end in joined && one.end in joined) return null
+            pairsWeighed++
+            if (that.middle.distanceTo(one.middle) > 2.0 * (one.spread + that.spread + reach)) return null
+            return fitOf(one, that, reach)
+        }
+    }
+
+    /** Where a face stood in the order every pair was weighed in: the [face]-th of the [body]-th volume of the [part]-th part. */
+    private data class Place(val part: Int, val body: Int, val face: Int)
+
+    /** A fit of [one], the part's, at [mine], with [that], at [theirs]. */
+    private class Fit(val that: Seen, val one: Seen, val fit: Pair<JointKind, Double>, val mine: Place, val theirs: Place)
+
+    private val IN_ORDER = compareBy<Place>({ it.part }, { it.body }, { it.face })
+
+    // The nearest first; where as near, the first weighed.
+    private val BY_NEAREST = compareBy<Fit> { it.fit.second }.thenBy(IN_ORDER) { it.mine }.thenBy(IN_ORDER) { it.theirs }
 
     /** How many pairs of faces were weighed for a fit, and how many faces were looked at, all told: what snapping cost, for tests. */
     var pairsWeighed: Long = 0

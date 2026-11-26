@@ -57,12 +57,16 @@ private const val DEPTH_MARGIN = 0.5
 
 /**
  * Draw groups: opaque faces first, then the edges over them, then the grid where the model does not hide it, then what
- * is seen through, farthest first.
+ * is seen through, farthest first; then the faded layer over all of it: its depth, its faces where that depth is, and
+ * its edges. A group of what is seen through each, however many, comes before the faded layer's.
  */
 private const val OPAQUE_FACES = 1
 private const val OPAQUE_EDGES = 2
 private const val GRID = 3
 private const val SEEN_THROUGH = 4
+private const val FADED_DEPTH = Int.MAX_VALUE / 2
+private const val FADED_FACES = FADED_DEPTH + 1
+private const val FADED_EDGES = FADED_DEPTH + 2
 
 /** How much of the light bloom spreads round what glows is added to the picture, and how much smaller it is drawn. */
 private const val BLOOM_AMOUNT = 1f
@@ -99,6 +103,9 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
 
     /** Everything of the model: drawn into its picture, never straight onto the surface. */
     private val model = Node("model")
+
+    /** The nodes the view draws from: its scene and the model its passes draw, for what they hold to be counted. */
+    internal val roots: List<Node> get() = listOf(kool, model)
     private val plain = pictureShader(fast = false)
     private val fast by lazy { pictureShader(fast = true) }
     private val shown = Mesh(ScreenCorner, name = "picture").also { quad ->
@@ -126,9 +133,13 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
         if (synced?.first === scene) emptyList() else packs.outsideRuns(batches.toJoin(meshesDrawnFor(scene)))
 
     private val batches = Batches(model, packs, culling) { batch ->
-        batch.shade(shaders.batchFaces, shaders.batchPulledLines, shaders.batchLines)
+        batch.shade(shaders.batch)
         batch.faces.drawGroupId = OPAQUE_FACES
         batch.edges.forEach { it.drawGroupId = OPAQUE_EDGES }
+        batch.fadedDepth.drawGroupId = FADED_DEPTH
+        batch.fadedFaces.drawGroupId = FADED_FACES
+        batch.fadedEdges.forEach { it.drawGroupId = FADED_EDGES }
+        batch.fading = states.fading
         batch.marks.forEach { it.bindTexture2d(SLOTS).set(slots.texture) }
         shaders.bindSlots(slots.texture)
     }
@@ -231,10 +242,13 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
         return drawn
     }
 
-    /** How many draws the bodies take a frame, besides those seen through: a batch's faces, and each part of its lines. */
+    /**
+     * How many draws the bodies take a frame, besides those seen through: a batch's faces, and each part of its lines;
+     * and while a face is in the faded layer, the layer's depth, its faces and each part of its lines again.
+     */
     val bodyDraws: Int get() {
         var draws = 0
-        batches.forEach { draws += 1 + it.edges.size }
+        batches.forEach { draws += 1 + it.edges.size + if (it.fading) 2 + it.fadedEdges.size else 0 }
         return draws
     }
 
@@ -391,6 +405,7 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
             // As wide as the look says, in the picture's pixels: more of them where it is drawn larger than the view.
             EdgeStyle(edgeRgb, (frame.look.lineWidth * frame.smoothing.scale).toFloat(), pictureSize(frame), frame.look.tangentEdges.shows),
             frame.look.blackLevel,
+            frame.look.fadedOpacity.coerceIn(0.0, 1.0).toFloat(),
         )
         if (seen.isEnabled) {
             seen.drawAt(frame.framing.width * frame.smoothing.scale, frame.framing.height * frame.smoothing.scale, eyes)
@@ -404,6 +419,7 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
         slots.upload()
         shaders.shade(shading, seeThrough.isNotEmpty())
         batches.forEach { batch ->
+            batch.fading = states.fading
             batch.marks.forEach { it.shadeCulling(shading) }
         }
         sheets.second.forEachIndexed { index, sheet ->
@@ -546,8 +562,8 @@ private fun pictureSize(frame: ModelFrame) =
 /** The edges' colour, how wide they are drawn, in pixels of the picture, and the picture's size in them. */
 private class EdgeStyle(val rgb: Vec3f, val width: Float, val picture: Vec2f, val tangentShows: Float)
 
-/** What a frame's bodies are drawn with, as their shaders take it. */
-private class Shading(val light: Light, val sight: Sight, val edges: EdgeStyle, val blackLevel: Float)
+/** What a frame's bodies are drawn with, as their shaders take it; [fadedOpacity] the faded layer's ([FADED_OPACITY]). */
+private class Shading(val light: Light, val sight: Sight, val edges: EdgeStyle, val blackLevel: Float, val fadedOpacity: Float)
 
 /** A body's mesh as the GPU holds it: the [source] mesh uploaded, and the rigid [motion] it is drawn under, if any. */
 internal class Placed(val source: BodyMesh, val motion: Transform?)
@@ -592,8 +608,11 @@ private fun KslComputeShader.shadeCulling(shading: Shading) {
 /** What a body shader draws, so a frame's values go to the shaders that take them. */
 private enum class Drawing { FACES, LINES, SEEN, GLOW }
 
-/** A shader made for the view's bodies: what it draws, and whether it draws batches, placing bodies by their slots. */
-private class Made(val shader: KslShader, val drawing: Drawing, val batched: Boolean)
+/**
+ * A shader made for the view's bodies: what it draws, whether it draws batches, placing bodies by their slots, and which
+ * layer of their faces it takes.
+ */
+private class Made(val shader: KslShader, val drawing: Drawing, val batched: Boolean, val layer: LayerPass)
 
 /**
  * The shaders every body is drawn with, each made once for the view, the first time it is needed: a body brings its
@@ -603,17 +622,30 @@ private class BodyShaders(private val states: FaceStates) {
     private val made = ArrayList<Made>()
     private var slots: Texture2d? = null
 
-    private fun make(shader: KslShader, drawing: Drawing, batched: Boolean): KslShader {
-        val kept = Made(shader, drawing, batched)
+    private fun make(shader: KslShader, drawing: Drawing, batched: Boolean, layer: LayerPass = LayerPass.EVERY): KslShader {
+        val kept = Made(shader, drawing, batched, layer)
         made += kept
-        if (drawing != Drawing.SEEN) shader.bind(states)
+        if (drawing != Drawing.SEEN) kept.bind(states)
         if (batched) slots?.let { shader.bindTexture2d(SLOTS).set(it) }
         return shader
     }
 
-    val batchFaces by lazy { make(faceShader(seeThrough = false, batched = true), Drawing.FACES, batched = true) }
-    val batchLines by lazy { make(lineShader(batched = true), Drawing.LINES, batched = true) }
-    val batchPulledLines by lazy { make(lineShader(batched = true, pulled = true), Drawing.LINES, batched = true) }
+    private fun batchFaces(layer: LayerPass) =
+        make(faceShader(seeThrough = false, batched = true, layer = layer), Drawing.FACES, batched = true, layer)
+
+    private fun batchLines(layer: LayerPass, pulled: Boolean) =
+        make(lineShader(batched = true, pulled = pulled, faces = layer), Drawing.LINES, batched = true, layer)
+
+    /** What every batch draws with: made with the first batch, the faded layer's too, so a frame that fades makes none. */
+    val batch by lazy {
+        BatchShaders(
+            batchFaces(LayerPass.MODEL),
+            batchFaces(LayerPass.FADED_DEPTH),
+            batchFaces(LayerPass.FADED),
+            LineShaders(batchLines(LayerPass.MODEL, pulled = false), batchLines(LayerPass.MODEL, pulled = true)),
+            LineShaders(batchLines(LayerPass.FADED, pulled = false), batchLines(LayerPass.FADED, pulled = true)),
+        )
+    }
     val batchSeen by lazy { make(seenShader(batched = true), Drawing.SEEN, batched = true) }
     val batchGlow by lazy { make(glowShader(batched = true), Drawing.GLOW, batched = true) }
     val through by lazy { make(faceShader(seeThrough = true), Drawing.FACES, batched = false) }
@@ -623,7 +655,7 @@ private class BodyShaders(private val states: FaceStates) {
     val count: Int get() = made.size
 
     /** The face states are in another texture: every shader that reads them reads the new one. */
-    fun rebind() = made.forEach { if (it.drawing != Drawing.SEEN) it.shader.bind(states) }
+    fun rebind() = made.forEach { if (it.drawing != Drawing.SEEN) it.bind(states) }
 
     /** The slots are in [texture]: every batch's shader reads it. */
     fun bindSlots(texture: Texture2d) {
@@ -637,6 +669,7 @@ private class BodyShaders(private val states: FaceStates) {
         if (seeThrough) through
         for (kept in made) {
             val shader = kept.shader
+            if (kept.layer == LayerPass.FADED) shader.bindUniformFloat1(FADED_OPACITY).set(shading.fadedOpacity)
             when (kept.drawing) {
                 Drawing.FACES -> {
                     shader.bindUniformFloat3(KEY_LIGHT).set(light.key)
@@ -976,8 +1009,10 @@ private class SeenFaces(
     fun forget(meshes: List<Mesh<*>>) = meshes.forEach { pipelines.remove(it) }
 }
 
-private fun KslShader.bind(states: FaceStates) {
-    bindTexture2d(FACE_STATES).set(states.texture)
+/** Has the shader read [states]: each face's state, and its layer where it takes faces of one layer. */
+private fun Made.bind(states: FaceStates) {
+    shader.bindTexture2d(FACE_STATES).set(states.texture)
+    if (layer != LayerPass.EVERY) shader.bindTexture2d(FACE_LAYERS).set(states.layers)
 }
 
 /**

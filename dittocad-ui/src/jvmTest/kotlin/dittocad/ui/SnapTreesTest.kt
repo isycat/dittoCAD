@@ -66,8 +66,9 @@ class SnapTreesTest {
             Aim(scene, picking, turned, WIDTH to HEIGHT, REACH, snaps).snapAt(middle) { true }
         }
         val looked = (snaps.work.count - before) / TURNS
-        val all = snaps.places.size + snaps.segments.size
-        println("a turned view's first snap looked at $looked nodes, of ${snaps.places.size} places and ${snaps.segments.size} pieces")
+        val places = scene.corners.size + scene.midpoints.size + scene.centres.size
+        val all = places + scene.segments.size
+        println("a turned view's first snap looked at $looked nodes, of $places places and ${scene.segments.size} pieces")
         assertTrue(looked * 10 < all, "$looked nodes a look, of $all places and pieces")
     }
 
@@ -93,17 +94,44 @@ class SnapTreesTest {
         }
     }
 
-    /** Every vertex and edge within reach of [pixel] as [camera] draws them is among those [index] asks after. */
+    // Every place of the scene, as the scene lists them, and what it is.
+    private val everyPlace = listOf(scene.corners to Snapped.VERTEX, scene.midpoints to Snapped.MIDPOINT, scene.centres to Snapped.CENTRE)
+        .flatMap { (places, on) -> places.map { (body, at) -> Triple(body, at, on) } }
+
+    /** Every vertex and edge within reach of [pixel] as [camera] draws them is among those [snaps] asks after. */
     private fun checkAt(pixel: Offset, camera: Camera, aim: Aim, snaps: SnapTrees) {
         val places = snaps.placesNear(aim, pixel, REACH).toSet()
-        snaps.places.indices.filter { within(camera, snaps.places[it].second, pixel) }
+        everyPlace.filter { within(camera, it.second, pixel) }
             .forEach { assertTrue(it in places, "place $it within reach of $pixel, $camera") }
         val pieces = snaps.segmentsNear(aim, pixel, REACH).toSet()
         val ray = camera.ray(pixel.x.toDouble(), pixel.y.toDouble(), WIDTH, HEIGHT)
-        snaps.segments.indices.filter { piece ->
-            val (a, b) = snaps.segments[piece].second
-            closestToRay(a, b, ray.origin, ray.direction)?.let { within(camera, it, pixel) } == true
+        scene.segments.filter { (_, ends) ->
+            closestToRay(ends.first, ends.second, ray.origin, ray.direction)?.let { within(camera, it, pixel) } == true
         }.forEach { assertTrue(it in pieces, "piece $it within reach of $pixel, $camera") }
+    }
+
+    /**
+     * An edit of one body finds the places and pieces of that body alone: every other body's trees are the scene's
+     * before, kept while it is drawn by the same mesh, and what is near the pointer is what the scene's own lists hold.
+     */
+    @Test
+    fun anEditOfOneBodyFindsThatBodysPlacesAlone() {
+        val first = SnapTrees(scene)
+        val aim = { snaps: SnapTrees, shown: Scene -> Aim(shown, Picking(shown), framed, WIDTH to HEIGHT, REACH, snaps) }
+        val middle = Offset(WIDTH / 2f, HEIGHT / 2f)
+        // Every body's asked once, as a look over the whole view asks.
+        (0 until WIDTH step STEP).forEach { x -> first.placesNear(aim(first, scene), Offset(x.toFloat(), HEIGHT / 2f), WIDTH.toFloat()) }
+        assertEquals(scene.bodies.size.toLong(), first.found.count, "each body's places found once")
+        var before = first
+        repeat(EDITS) { step ->
+            val changed = Solids.box(Vec3(20.0, 14.0, 9.0 + step), "b0").orThrow()
+            val body = SceneBody("body0", changed, Tessellator(CHORD).mesh(changed).orThrow(), Rgb(150, 160, 175))
+            val edited = Scene(listOf(body) + scene.bodies.drop(1))
+            val next = SnapTrees(edited, before)
+            next.placesNear(aim(next, edited), middle, WIDTH.toFloat())
+            assertEquals(1L, next.found.count, "the edited body's places alone found at step $step")
+            before = next
+        }
     }
 
     private fun within(camera: Camera, point: Vec3, pixel: Offset): Boolean = pixelsFrom(camera, point, pixel)?.let { it <= REACH } == true
@@ -120,5 +148,6 @@ class SnapTreesTest {
         const val STEP = 9
         const val REACH = 8f
         const val TURNS = 10
+        const val EDITS = 3
     }
 }

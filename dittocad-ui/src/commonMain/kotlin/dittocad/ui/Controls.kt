@@ -39,9 +39,9 @@ fun Session.controls(feature: FeatureId): List<Control> = evaluation.scripts[fea
  * parameter shapes, writing the parameter's value as it is dragged. A position may go to nothing or below; a size not.
  */
 fun Session.scriptHandlesOf(feature: FeatureId): List<Handle> {
-    val controls = evaluation.scripts[feature]?.controls.orEmpty()
+    val controls = evaluation.scripts[feature]?.controlsById.orEmpty()
     return evaluation.scriptHandles[feature].orEmpty().mapNotNull { handle ->
-        val control = controls.firstOrNull { it.id == handle.control } ?: return@mapNotNull null
+        val control = controls[handle.control] ?: return@mapNotNull null
         val number = control.value as? ControlValue.Number ?: return@mapNotNull null
         val unit = number.unit?.takeIf { it.dimension == Dimension.LENGTH } ?: return@mapNotNull null
         val millimetres = number.number.toDouble() * unit.size * (if (number.negative) -1.0 else 1.0)

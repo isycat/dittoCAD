@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.ConstructionFeature
@@ -160,8 +161,59 @@ class CarriedEvaluationTest {
         }
     }
 
+    /** The top face of the block of [part], entered to edit, picked. */
+    private fun Session.topPicked(part: PartId) {
+        view.enterPart(part)
+        val top = scene.faces.filter { face ->
+            face.face.surface is Plane && face.face.normalAt(face.face.edges.first().startVertex.position).z > NORMAL_UP
+        }.maxBy { face -> face.face.edges.first().startVertex.position.z }
+        view.select(Selection.Faces(listOf(top)))
+    }
+
+    /**
+     * A face dragged by its handle carries every part linked to it along at each step, as an edit typed does (owner,
+     * 2026-11-26: a dragged face once left what is linked to it behind): a linked instance, a mirror image, and a point
+     * held to a corner in another part all stand where the document evaluated afresh puts them, step by step and at the end.
+     */
+    @Test
+    fun aFaceDraggedCarriesEveryPartLinkedToItAlongAtEachStep() {
+        listOf(PartId("P1"), PartId("P3"), PartId("P5")).forEach { part ->
+            val session = opened(linked)
+            session.topPicked(part)
+            val handle = checkNotNull(handlesShown(session)).second.single()
+            session.beginGesture()
+            DRAGS.forEach { to ->
+                session.dragTo(handlesShown(session)?.first, checkNotNull(handle.drag(to)))
+                // The clashes found before a drag are kept through it, and found again as it ends.
+                assertShownAsAfresh(session, "$part's top dragged $to mm", clashes = false)
+            }
+            session.endGesture()
+            session.searchClashes()
+            assertShownAsAfresh(session, "$part's top dragged and let go", clashes = true)
+        }
+    }
+
+    // Each part's volumes and points as the document evaluated afresh makes them, and the clashes where [clashes]: where
+    // the window places the parts and frames them depends on the part being edited, which a session opened afresh is not in.
+    private fun assertShownAsAfresh(session: Session, what: String, clashes: Boolean) {
+        val afresh = opened(session.document).shows()
+        val shown = session.shows()
+        (listOf(RESULTS, DATUMS) + listOfNotNull(CLASHES.takeIf { clashes })).forEach {
+            assertEquals(afresh[it], shown[it], "$what, what is shown ${it + 1}: as the document evaluated afresh")
+        }
+    }
+
     private companion object {
         const val PARTS = 5
         const val ROUNDING = 1e6
+
+        // How far up a face's normal points for it to count as a top.
+        const val NORMAL_UP = 0.99
+
+        // Where among what [shows] lists stand each part's volumes, the clashes and each part's points.
+        const val RESULTS = 0
+        const val CLASHES = 2
+        const val DATUMS = 4
+        val DRAGS = listOf(2.0, 5.0, 3.0)
     }
 }

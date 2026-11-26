@@ -5,9 +5,12 @@ import dittocad.kernel.math.Vec3
 import dittocad.model.document.AssemblyId
 import dittocad.model.document.Joint
 import dittocad.model.document.PartId
+import dittocad.model.evaluation.Collider
 import dittocad.model.evaluation.Collisions
+import dittocad.model.evaluation.Dragging
 import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.Pull
+import dittocad.model.evaluation.SnapScope
 import dittocad.model.evaluation.Snapping
 import dittocad.model.evaluation.assembliesHolding
 import dittocad.model.evaluation.assembly
@@ -33,11 +36,20 @@ internal class PartDrag(
 ) {
     var snapped: Joint? = null
 
+    /** What it may snap to, worked out at its first step and kept for the drag ([SnapScope]). */
+    var snapScope: SnapScope? = null
+
+    /** Its joints' solve, made at its first step and kept for the drag: each step solves the part's piece alone ([Dragging]). */
+    var dragging: Dragging? = null
+
     /** Where the pointer last met the drag's plane while the part was turned, as drawn; null while it is not turned. */
     var turnedFrom: Vec3? = null
 
     /** The pairs of parts, this one among them, already in each other's space as the drag began: left to pass. */
     var already: Set<Set<PartId>>? = null
+
+    /** What runs into what, found from the parts as the drag began: made at its first step, let go with it. */
+    var collider: Collider? = null
 
     /** Whether the last step was held back, the part running into another. */
     var blocked = false
@@ -112,8 +124,10 @@ private fun Session.dragAlone(drag: PartDrag, seen: Vec3, target: Vec3, through:
     val origins = { part: PartId, element: dittocad.model.document.ElementId? -> resultOf(part).evaluation.offsetOf(element) }
     val pull = Pull(drag.part, drag.grabbed, target)
     val parameters = evaluation.parameters.ofDocument
-    val moved = Joining.dragged(document, bodies, parameters, pull, origins) ?: return
-    val snap = Snapping.snapped(Joining.placing(document, moved), bodies, parameters, pull, drag.reach, origins)
+    val dragging = drag.dragging ?: Dragging(document, bodies, parameters, drag.part, origins).also { drag.dragging = it }
+    val scope = drag.snapScope ?: SnapScope(document, bodies, drag.part).also { drag.snapScope = it }
+    val moved = dragging.step(document, pull) ?: return
+    val snap = Snapping.snapped(Joining.placing(document, moved), bodies, parameters, pull, drag.reach, origins, scope, dragging)
     val next = snap?.placements ?: moved
     // Unless parts are let pass through each other, a step that runs the part into another is not taken.
     val passing = view.dragThrough || through
@@ -124,7 +138,7 @@ private fun Session.dragAlone(drag: PartDrag, seen: Vec3, target: Vec3, through:
     if (hit == null) {
         drag.snapped = snap?.joint
         view.partDragSnap = snap?.joint
-        changeDocument(Joining.placing(document, next))
+        placeDragged(drag, next)
     }
 }
 
@@ -150,7 +164,7 @@ private fun Session.dragAssembly(drag: PartDrag, seen: Vec3, pass: Boolean, turn
     drag.blocked = hit != null
     view.partDragSays = name to (hit?.let { "Stopped: runs into ${document.part(it.second).name}. $HOLD_TO_PASS" } ?: HOLD_TO_PASS)
     if (hit == null) {
-        changeDocument(Joining.placing(document, next))
+        placeDragged(drag, next)
         // Held where the pointer is, however it turned.
         drag.grabbed = Joining.placementOf(document, drag.part).inverse().point(viewFrame().point(seen))
     }
@@ -193,16 +207,12 @@ private fun Session.runsIntoOutside(
     next: Map<PartId, Transform>,
     bodies: (PartId) -> Collection<dittocad.kernel.topology.Body>,
 ): Pair<PartId, PartId>? {
-    val meshes = collisionMeshes()
+    val collider = colliderOf(drag, bodies)
     val already = drag.already ?: run {
-        var found = inside.flatMap { one -> inside.filter { it != one }.map { setOf(one, it) } }.toSet()
-        while (true) {
-            val (one, other) = Collisions.first(document, bodies, inside, found, meshes) ?: break
-            found = found + setOf(setOf(one, other))
-        }
-        found
+        val together = inside.flatMap { one -> inside.filter { it != one }.map { setOf(one, it) } }.toSet()
+        together + collider.pairs(document, inside)
     }.also { drag.already = it }
-    return Collisions.first(Joining.placing(document, next), bodies, inside, already, meshes)
+    return collider.first(Joining.placing(document, next), inside, already)
 }
 
 /** The joint a part being dragged snaps to, said at the face it came to, as the drag goes on. */
@@ -239,7 +249,7 @@ private fun Session.turnPart(
         (hit?.let { "Stopped: runs into ${document.part(it.second).name}. $HOLD_TO_PASS" } ?: HOLD_TO_PASS)
     if (hit == null) {
         drag.grabbed = turned.inverse().point(seenFrom.point(seen))
-        changeDocument(Joining.placing(document, next))
+        placeDragged(drag, next)
     }
     return true
 }
@@ -273,9 +283,9 @@ private fun Session.runsInto(
 ): Pair<PartId, PartId>? {
     val moving = next.filter { (part, at) -> at != Joining.placementOf(document, part) }.keys
     if (moving.isEmpty()) return null
-    val meshes = collisionMeshes()
-    val already = drag.already ?: Collisions.pairs(document, bodies, setOf(drag.part), meshes).also { drag.already = it }
-    return Collisions.first(Joining.placing(document, next), bodies, moving, already, meshes)
+    val collider = colliderOf(drag, bodies)
+    val already = drag.already ?: collider.pairs(document, setOf(drag.part)).also { drag.already = it }
+    return collider.first(Joining.placing(document, next), moving, already)
 }
 
 /** The parts [drag]'s part, passing through parts, is in at [next] and was not as the drag began, in the document's order. */
@@ -284,14 +294,23 @@ private fun Session.passedThrough(
     next: Map<PartId, Transform>,
     bodies: (PartId) -> Collection<dittocad.kernel.topology.Body>,
 ): List<PartId> {
-    val meshes = collisionMeshes()
-    val already = drag.already ?: Collisions.pairs(document, bodies, setOf(drag.part), meshes).also { drag.already = it }
-    val found = Collisions.pairs(Joining.placing(document, next), bodies, setOf(drag.part), meshes) - already
-    val others = found.flatMap { it - drag.part }.toSet()
-    return document.parts.map { it.id }.filter { it in others }
+    val collider = colliderOf(drag, bodies)
+    val already = drag.already ?: collider.pairs(document, setOf(drag.part)).also { drag.already = it }
+    val found = collider.pairs(Joining.placing(document, next), setOf(drag.part)) - already
+    return collider.inOrder(found.flatMap { it - drag.part })
 }
 
-/** The meshes the view draws each part's bodies with, for [Collisions] to find a sliver crossing between its points. */
+/** [drag]'s [Collider], made from the document as it is at the drag's first step. */
+private fun Session.colliderOf(drag: PartDrag, bodies: (PartId) -> Collection<dittocad.kernel.topology.Body>): Collider =
+    drag.collider ?: Collider(document, bodies, collisionMeshes()).also { drag.collider = it }
+
+/** The parts of [next] placed there, a step of [drag]: its collider told which have moved from where it found them. */
+private fun Session.placeDragged(drag: PartDrag, next: Map<PartId, Transform>) {
+    drag.collider?.placing(next.keys)
+    changeDocument(Joining.placing(document, next))
+}
+
+/** The meshes the view draws each part's bodies with, for [Collisions] to find where they cross. */
 internal fun Session.collisionMeshes() =
     Collisions.Meshes(Session.CHORD_TOLERANCE) { part, body -> resultOf(part).meshes.byBody[body]?.first }
 

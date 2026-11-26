@@ -82,6 +82,9 @@ enum class HoldKind {
  * inferred names what it makes, [makes] ("line"), for its [opener], the command that opens it with its way to choose.
  */
 class HoldTool(val tool: String, val ways: List<Way>, val kind: HoldKind = HoldKind.EVERY_WAY, makes: String = "") {
+    /** The ways by id; the first of an id. */
+    val waysById: Map<String, Way> by lazy { ways.asReversed().associateBy { it.id } }
+
     /** The tool opened with no way chosen yet, as a row of its hold menu and a command: "Create line from ...". */
     val opener: Way? = if (kind == HoldKind.INFERRED) {
         val label = "Create $makes from ..."
@@ -282,7 +285,7 @@ object HoldTools {
 
     /** The hold menu, construction's or a sketch's, that has way [command] as a row, and that way. */
     fun menuOf(command: String): Pair<HoldTool, Way>? = (ALL + SketchWays.ALL).firstNotNullOfOrNull { tool ->
-        tool.ways.firstOrNull { it.id == command }?.let { tool to it }
+        tool.waysById[command]?.let { tool to it }
     }
 
     /**

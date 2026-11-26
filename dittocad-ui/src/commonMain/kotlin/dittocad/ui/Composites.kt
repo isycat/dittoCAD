@@ -74,7 +74,7 @@ fun Session.picksInComposite(selection: Selection): Boolean = anyInComposite(
 internal fun Session.faceMoveLevel(face: FaceName): ElementId? {
     val made = part.featureOrNull(makerOf(face))?.element
     val onComposite = evaluation.joins.values.any { joined ->
-        joined.keys.any { id -> compositeOf(id) != null && evaluation.bodies[id]?.faces?.any { it.name == face } == true }
+        joined.keys.any { id -> compositeOf(id) != null && evaluation.bodies[id]?.faceOfName(face) != null }
     }
     return if (onComposite) part.levelFor(FaceMoveFeature(FaceReference(face.value), "0 mm"), made, evaluation) else made
 }

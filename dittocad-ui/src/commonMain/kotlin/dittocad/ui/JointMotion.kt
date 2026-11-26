@@ -2,7 +2,7 @@ package dittocad.ui
 
 import dittocad.code.Checked
 import dittocad.model.document.PartId
-import dittocad.model.evaluation.Collisions
+import dittocad.model.evaluation.Collider
 import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.evaluateExpression
 import kotlinx.coroutines.delay
@@ -33,8 +33,8 @@ internal suspend fun Session.sweep(index: Int) {
     val bodies = { part: PartId -> resultOf(part).evaluation.bodies.values }
     val parts = document.parts.map { it.id }
     // Parts already in each other's space are left to pass through each other.
-    val meshes = collisionMeshes()
-    val already = Collisions.pairs(start, bodies, meshes = meshes)
+    val collider = Collider(start, bodies, collisionMeshes())
+    val already = collider.pairs(start, parts.toSet())
     view.stopped = null
     try {
         var share = 0.0
@@ -46,7 +46,7 @@ internal suspend fun Session.sweep(index: Int) {
             drive(index, write(from + (to - from) * next))
             // A part run into another stops the sweep there, back to where it was, and it turns back.
             val moved = parts.filter { Joining.placementOf(document, it) != Joining.placementOf(start, it) }.toSet()
-            val hit = if (going && moved.isNotEmpty()) Collisions.first(document, bodies, moved, already, meshes) else null
+            val hit = if (going && moved.isNotEmpty()) collider.first(document, moved, already) else null
             if (hit != null) {
                 drive(index, write(from + (to - from) * share))
                 view.stopped = "Stopped where ${document.part(hit.first).name} runs into ${document.part(hit.second).name}"

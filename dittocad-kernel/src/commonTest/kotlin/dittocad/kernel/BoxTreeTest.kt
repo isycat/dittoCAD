@@ -135,7 +135,7 @@ class BoxTreeTest {
             val read = { at: Int -> { index: Int -> calls[at]++.let { if (counts(points[index])) sizes[index] else Double.NaN } } }
             val found = tree.largest(at, margin, holds, read(0))
             assertEquals(points.indices.filter { counts(points[it]) }.maxOfOrNull { sizes[it] }, found, "the largest near $at")
-            assertEquals(found, tree.largest(at, margin, read(1)), "the largest near $at, every node read")
+            assertEquals(found, tree.largest(at, margin, value = read(1)), "the largest near $at, every node read")
             calls[0] to calls[1]
         }.let { all -> all.sumOf { it.first } to all.sumOf { it.second } }
         assertTrue(

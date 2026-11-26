@@ -45,7 +45,7 @@ fun Document.refreshingImports(file: String, source: Document): Pair<Document, L
  * part of that id, renamed since.
  */
 private fun Document.partFor(link: DocumentLink): Part? {
-    val byId = parts.firstOrNull { it.id == link.part }
+    val byId = partsById[link.part]
     return byId?.takeIf { it.name == link.name } ?: parts.singleOrNull { it.name == link.name } ?: byId
 }
 

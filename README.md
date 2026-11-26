@@ -76,7 +76,8 @@ Wasm in V8, Chrome's JavaScript engine, on its own. The same interface runs on t
 
 ## Building
 
-JDK 25 and checkouts of the `compose-lib`, `kotl` and `kool` submodules (`git submodule update --init`); the Gradle wrapper fetches
+JDK 25, Rust's cargo (wgpu's native library is built from source with a small patch, `tools/wgpu-native`, once per
+machine) and checkouts of the `compose-lib`, `kotl` and `kool` submodules (`git submodule update --init`); the Gradle wrapper fetches
 everything else, V8 and Binaryen into `build/tools`. Nothing in the build uses Node, npm, Yarn or a bundler: the
 browser loads the compiler's own ES modules and Wasm, with Skia and js-joda beside them, all from Maven.
 

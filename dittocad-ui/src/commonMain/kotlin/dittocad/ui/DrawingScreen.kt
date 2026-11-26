@@ -71,7 +71,7 @@ private const val DIMENSIONS_TIP =
 @Composable
 fun DrawingScreen(workspace: Workspace, tab: Tab.Drawing, modifier: Modifier = Modifier) {
     val session = tab.session
-    val drawing = session.document.drawings.firstOrNull { it.id == tab.drawing }
+    val drawing = session.document.drawingsById[tab.drawing]
     // A drawing undone or removed is gone, and its tab with it.
     LaunchedEffect(drawing == null) { if (drawing == null) workspace.close(tab) }
     drawing ?: return
@@ -139,7 +139,7 @@ fun DrawingScreen(workspace: Workspace, tab: Tab.Drawing, modifier: Modifier = M
 @Composable
 private fun ColumnScope.DrawingPanel(panel: Panel, workspace: Workspace, tab: Tab.Drawing, editor: DrawingEditor, drawing: Drawing) {
     val share = Modifier.weight(1f, fill = false)
-    val picked = drawing.views.firstOrNull { it.id == editor.selected }
+    val picked = drawing.viewsById[editor.selected]
     when (panel) {
         Panel.ELEMENTS -> FloatingPanel(panel, workspace.panels, share, title = "Drawing") {
             HintedColumn(Modifier.padding(horizontal = 14.dp).testTag(DRAWING_PANEL), after = PANEL_FOOT) {
@@ -163,7 +163,7 @@ private fun blankSheet(drawing: Drawing): SheetPicture =
 
 /** [problem] said as every failure is: what cannot be drawn or measured, and why. */
 private fun failureOf(problem: DrawingProblem, drawing: Drawing): Failure {
-    val view = problem.view?.let { id -> drawing.views.firstOrNull { it.id == id } }
+    val view = problem.view?.let { id -> drawing.viewsById[id] }
     val what = when {
         problem.dimension != null -> "A dimension cannot be measured"
         view != null -> "${nameOf(view)} cannot be drawn"
@@ -300,7 +300,7 @@ private fun labelCheck(text: String): FieldCheck =
 @Composable
 private fun DimensionsSection(editor: DrawingEditor, drawing: Drawing) {
     // Titled by the panel where no view is picked.
-    if (drawing.views.any { it.id == editor.selected }) Heading("Dimensions")
+    if (editor.selected in drawing.viewsById) Heading("Dimensions")
     HoverTooltip(tooltip = { Tip(DIMENSIONS_TIP) }) {
         Choice("Picking", listOf(false, true), editor.measuring, { if (it) "Dimensions" else "Views" }) { editor.measure(it) }
     }
@@ -311,7 +311,7 @@ private fun DimensionsSection(editor: DrawingEditor, drawing: Drawing) {
 @Composable
 private fun DimensionRow(editor: DrawingEditor, drawing: Drawing, dimension: DrawingDimension, drawn: DrawnDimension?) {
     val change = { next: (DimensionKind) -> DimensionKind -> editor.session.changeDimension(drawing.id, dimension.id, next) }
-    val view = drawing.views.firstOrNull { it.id == dimension.view }
+    val view = drawing.viewsById[dimension.view]
     Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(drawn?.text ?: "Not measured", style = MaterialTheme.typography.bodyMedium)

@@ -10,6 +10,13 @@ import java.util.WeakHashMap
  */
 class KeptPacks : BodyPacks {
     private val kept = WeakHashMap<BodyMesh, BodyPack>()
+
+    init {
+        HeldGeometry.packs(this)
+    }
+
+    /** The packs kept now. */
+    internal fun held(): List<BodyPack> = synchronized(kept) { kept.values.toList() }
     private val scratch = ThreadLocal.withInitial { OutlineScratch() }
 
     /** How many packs were made as they were asked for, by a view drawing a mesh none was prepared for. */

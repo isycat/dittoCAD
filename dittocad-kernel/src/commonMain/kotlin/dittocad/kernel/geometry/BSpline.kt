@@ -2096,7 +2096,7 @@ data class BSplineSurface(
     /** A box holding the whole surface over its knots' span: with positive weights it lies within its control points' hull. */
     internal val box: Aabb by lazy {
         val points = net.flatten()
-        points.drop(1).fold(Aabb(points.first(), points.first()), Aabb::including)
+        Aabb.of(points)
     }
 
     /** A box the whole surface lies in: that of its control points, their weights positive. */
@@ -2111,7 +2111,7 @@ data class BSplineSurface(
             basisU.pieces.flatMap { i ->
                 basisV.pieces.map { j ->
                     val points = (i - degreeU..i).flatMap { net[it].subList(j - degreeV, j + 1) }
-                    points.drop(1).fold(Aabb(points.first(), points.first()), Aabb::including)
+                    Aabb.of(points)
                 }
             },
         ).also { shapeRead.pieceTree = it }

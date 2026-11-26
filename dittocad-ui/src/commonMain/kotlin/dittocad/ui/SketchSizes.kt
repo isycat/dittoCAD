@@ -218,7 +218,7 @@ private fun patternStep(pattern: SketchConstraint.LinearPattern, solved: SolvedS
  * one circle to the other up and to the right of their centre.
  */
 private fun offsetBetween(offset: SketchConstraint.Offset, sketch: SketchDefinition, solved: SolvedSketch): Pair<Vec2, Vec2>? {
-    val (curve, from) = listOf(offset.curve, offset.from).map { id -> sketch.curves.firstOrNull { it.id == id } }
+    val (curve, from) = listOf(offset.curve, offset.from).map { id -> sketch.curvesById[id] }
     return when {
         curve is SketchCurve.Line && from is SketchCurve.Line -> linesBetween(curve, from, solved.geometry.points)
         curve != null && from != null && curve !is SketchCurve.Line && from !is SketchCurve.Line -> roundsBetween(curve, from, solved)
@@ -251,7 +251,7 @@ private fun roundsBetween(curve: SketchCurve, from: SketchCurve, solved: SolvedS
  */
 fun sizeMiddle(constraint: SketchConstraint, sketch: SketchDefinition, solved: SolvedSketch): Vec2? =
     measuredBetween(constraint, sketch, solved)?.let { (a, b) -> (a + b) * MIDDLE }
-        ?: (constraint as? SketchConstraint.Radius)?.let { radius -> sketch.curves.firstOrNull { it.id == radius.curve } }
+        ?: (constraint as? SketchConstraint.Radius)?.let { radius -> sketch.curvesById[radius.curve] }
             ?.centre?.let(solved.geometry.points::get)
         ?: (constraint as? SketchConstraint.Angle)?.let { angleVertex(it, sketch, solved) }
         ?: (constraint as? SketchConstraint.CircularPattern)?.let { solved.geometry.points[it.centre] }

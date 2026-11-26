@@ -1200,17 +1200,54 @@ internal fun smoothAlong(edge: Edge, a: Face, b: Face, tolerance: Tolerance): Bo
  * gradient where the nearest point leaps along a surface's border, would else swamp them in the sums and leave nothing
  * of them past rounding.
  */
-internal fun leastSquares(given: List<Vec3>, said: List<Double>): Vec3 {
-    val scales = given.map { row -> row.length.takeIf { it > 0.0 } ?: 1.0 }
-    val rows = given.zip(scales) { row, scale -> row / scale }
-    val values = said.zip(scales) { value, scale -> value / scale }
-    val normal = rows.fold(Matrix3(Vec3(WHISKER, 0.0, 0.0), Vec3(0.0, WHISKER, 0.0), Vec3(0.0, 0.0, WHISKER))) { sum, row ->
-        sum + Matrix3.outer(row, row)
+internal fun leastSquares(given: List<Vec3>, said: List<Double>): Vec3 =
+    leastSquares(given.size, Array(given.size) { given[it] }, DoubleArray(said.size) { said[it] })
+
+/**
+ * The least-squares step for the first [count] of [given] rows and [said] values, each row and its value scaled to a
+ * unit row first. Indexed, so the Gauss-Newton steps of a drag, thousands a step, make no list and walk none.
+ */
+private fun leastSquares(count: Int, given: Array<Vec3>, said: DoubleArray): Vec3 {
+    // The sums of each unit row's outer product with itself, and of the row times its value, entry by entry as
+    // Matrix3.outer and Vec3's sums make them, in the same order: the same numbers, no matrix or vector made for each.
+    var xx = WHISKER
+    var xy = 0.0
+    var xz = 0.0
+    var yx = 0.0
+    var yy = WHISKER
+    var yz = 0.0
+    var zx = 0.0
+    var zy = 0.0
+    var zz = WHISKER
+    var rx = 0.0
+    var ry = 0.0
+    var rz = 0.0
+    for (i in 0 until count) {
+        val row = given[i]
+        val length = row.length
+        val scale = if (length > 0.0) length else 1.0
+        val x = row.x / scale
+        val y = row.y / scale
+        val z = row.z / scale
+        val value = said[i] / scale
+        xx += x * x
+        xy += y * x
+        xz += z * x
+        yx += x * y
+        yy += y * y
+        yz += z * y
+        zx += x * z
+        zy += y * z
+        zz += z * z
+        rx += x * value
+        ry += y * value
+        rz += z * value
     }
-    val right = rows.zip(values).fold(Vec3.ZERO) { sum, (row, value) -> sum + row * value }
-    val (a, b, c) = Triple(normal.row0, normal.row1, normal.row2)
+    val a = Vec3(xx, xy, xz)
+    val b = Vec3(yx, yy, yz)
+    val c = Vec3(zx, zy, zz)
     val determinant = a dot (b cross c)
-    return ((b cross c) * right.x + (c cross a) * right.y + (a cross b) * right.z) / determinant
+    return ((b cross c) * rx + (c cross a) * ry + (a cross b) * rz) / determinant
 }
 
 private const val WHISKER = 1e-12
@@ -1221,16 +1258,24 @@ private const val WHISKER = 1e-12
  * where they stood, and whoever asked finds the point off the surfaces.
  */
 internal fun meetingSteps(surfaces: List<Surface>, start: Vec3, steps: Int): Vec3 {
-    val splines = surfaces.map { it as? BSplineSurface }
-    return (0 until steps).fold(start to List<Vec2?>(surfaces.size) { null }) { (q, near), _ ->
+    val count = surfaces.size
+    val splines = Array(count) { surfaces[it] as? BSplineSurface }
+    val near = arrayOfNulls<Vec2>(count)
+    val gradients = Array(count) { Vec3.ZERO }
+    val distances = DoubleArray(count)
+    var q = start
+    repeat(steps) {
         if (!q.isFinite) return q
         // Each step lands beside the last: where a B-spline's nearest searched for from the last one's lies on [q] at
         // the model's resolution, it is the same place, and the whole surface is not searched again.
-        splines.forEachIndexed { i, spline -> near[i]?.let { spline?.parametersNear(q, it, Tolerance.DEFAULT.linear) } }
-        val step = leastSquares(surfaces.map { it.gradient(q) }, surfaces.map { it.signedDistance(q) })
-        val next = (q - step).takeIf { it.isFinite } ?: return q
-        next to splines.map { it?.parameters(q) }
-    }.first
+        for (i in 0 until count) near[i]?.let { splines[i]?.parametersNear(q, it, Tolerance.DEFAULT.linear) }
+        for (i in 0 until count) gradients[i] = surfaces[i].gradient(q)
+        for (i in 0 until count) distances[i] = surfaces[i].signedDistance(q)
+        val next = (q - leastSquares(count, gradients, distances)).takeIf { it.isFinite } ?: return q
+        for (i in 0 until count) near[i] = splines[i]?.parameters(q)
+        q = next
+    }
+    return q
 }
 
 /** How far apart two unit normals may be for their faces to meet smoothly. */
@@ -1745,7 +1790,7 @@ private fun pastEnd(kept: Edge, vertex: Vertex, surfaces: List<Surface>, moving:
         // A point that falls off either surface ends the curve there, as one does where they run on into each other
         // and say no way on.
         val next = onBoth(at + way * length)
-        val nextOff = next?.let(moving::signedDistance) ?: off
+        val nextOff = if (next != null) moving.signedDistance(next) else off
         if (next != null && nextOff * side <= 0.0) crossed = at to next
         // A curve that comes round to the corner again is closed, and crosses the moved surface nowhere it has not been.
         val onward = next?.takeUnless { round.closes(it, length) }?.let { wayOn(surfaces, it, way) } ?: break
@@ -1771,8 +1816,12 @@ private fun wayOn(surfaces: List<Surface>, at: Vec3, way: Vec3): Vec3? =
 
 /** A point taken onto all of [surfaces] by steps from it, null where it does not settle on them within [tolerance], or is none. */
 private fun onBoth(surfaces: List<Surface>, tolerance: Tolerance): (Vec3) -> Vec3? = { q ->
-    meetingSteps(surfaces, q, PAST_SETTLE).takeIf { at -> at.isFinite && surfaces.all { abs(it.signedDistance(at)) <= tolerance.linear } }
+    meetingSteps(surfaces, q, PAST_SETTLE).takeIf { at -> at.isFinite && onAll(surfaces, at, tolerance) }
 }
+
+/** Whether [at] lies on each of [surfaces] within [tolerance], asked by index: no list walked for each point. */
+private fun onAll(surfaces: List<Surface>, at: Vec3, tolerance: Tolerance): Boolean =
+    surfaces.indices.all { abs(surfaces[it].signedDistance(at)) <= tolerance.linear }
 
 /** A walk along a curve from [start]: whether it has come round to it again, having been more than two steps away. */
 private class ComingRound(private val start: Vec3) {
@@ -1904,13 +1953,8 @@ private class Pieces(
  * as loose, each within the resolution besides. An edge a hair within it off a face, carried with faces each fitted
  * within the resolution, may end a hair past it.
  */
-internal fun looseCarried(body: Body, edges: Map<Edge, Edge>): Map<Edge, Double> {
-    val strays = body.faces.flatMap { it.strays.entries }.groupBy({ it.key }, { it.value })
-    return body.edges.mapNotNull { edge ->
-        val by = maxOf(edge.endGap, strays[edge]?.maxOrNull() ?: 0.0)
-        edges.getValue(edge).takeIf { it !== edge && by > 0.0 }?.let { it to by }
-    }.toMap()
-}
+internal fun looseCarried(body: Body, edges: Map<Edge, Edge>): Map<Edge, Double> =
+    body.strayBy.entries.mapNotNull { (edge, by) -> edges.getValue(edge).takeIf { it !== edge }?.let { it to by } }.toMap()
 
 /**
  * The box round [at] where a face moved [by] crosses a curve that runs level with it there: the curve leaves the face by

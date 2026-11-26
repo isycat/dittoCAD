@@ -4,6 +4,7 @@ import androidx.compose.runtime.withFrameNanos
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.FeatureId
 import dittocad.render.GpuHeld
+import dittocad.render.HeldGeometry
 import dittocad.render.Pace
 import dittocad.render.PresentTimes
 import dittocad.render.SurfaceAsked
@@ -393,6 +394,7 @@ private suspend fun paced(name: String, each: (Int) -> Unit = {}, more: () -> Bo
             "the heap is ${heap.totalMemory() / BYTES_IN_MB} MB, ${(heap.totalMemory() - heap.freeMemory()) / BYTES_IN_MB} MB of it in use",
     )
     wgpuHeldSaid()?.let { println("orbit check, $name, wgpu holds $it") }
+    HeldGeometry.said()?.let { println("orbit check, $name, the views hold for the GPU: $it") }
     return took.size
 }
 

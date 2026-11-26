@@ -702,6 +702,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         /** For each fillet row, the others it may be made together with where they meet ([meetingRows]). */
         val meeting: Map<FeatureId, List<Feature>> by lazy { meetingRows(part) }
 
+        /** The rows that meet others, by id. */
+        val met: Set<FeatureId> by lazy { meeting.values.flatMapTo(HashSet()) { rows -> rows.map { it.id } } }
+
         /** Sketches solved anew where the edges their curves use lie, kept between evaluations. */
         var usedSolves: MutableMap<String, SketchSolve?> = HashMap()
 
@@ -870,7 +873,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                     ),
                 )
             }
-            val curves = along.curves.map { id -> drawn.curves.firstOrNull { it.id == id } }
+            val curves = along.curves.map { id -> drawn.curvesById[id] }
             val path = curves.takeIf { null !in it }
                 ?.let { SketchPath.of(it.filterNotNull(), geometry.points, geometry.radii, reversed, linear) }
                 ?: throw FeatureFailure(
@@ -1409,8 +1412,11 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         // feature it copies, so what follows finds them as it found them before the copy was made (owner, 2026-11-18).
         private val named = (feature.link?.source ?: feature.id).value
 
-        /** The bodies a link finds its face among: this scope's, then those around it. */
-        private val linkable: Map<BodyId, Body> by lazy { if (outside.isEmpty()) bodies else outside + bodies }
+        /**
+         * The bodies a link finds its face among: this scope's, then those around it; a volume an element's Combine
+         * children took into another found as the one that took it in, its faces there by their names.
+         */
+        private val linkable: Map<BodyId, Body> by lazy { Linkable(if (outside.isEmpty()) bodies else outside + bodies, bodies) }
 
         private val parameters = run.parameters
 
@@ -1609,15 +1615,30 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             }
             // A blend of a file's solid it holds is the file's own at the file's size; at another it is taken off and made anew.
             // Only the volumes it names an edge of, or holds a blend of, are read: an edit of any other leaves it as it was.
+            val heldIn = HeldBlends(definition, tolerance)
             val touched = bodies.having("edges or held blends of $definition") { id, body ->
-                blendedEdges(definition, id, body).isNotEmpty() || heldBlendsOf(definition, body, tolerance).isNotEmpty()
+                blendedEdges(definition, id, body).isNotEmpty() || heldIn.of(body).isNotEmpty()
             }
             val on = sizeAt(null).let { size ->
-                touched.mapValues { (_, body) -> kernel(offWhereResized(definition, body, size.first, size.second, tolerance)) }
+                touched.mapValues { (_, body) -> kernel(heldIn.offWhereResized(body, size.first, size.second)) }
             }
-            val blending = on.blending(definition)
+            // Where a file's solid holds the row's blends, an edge between the same faces that the file left sharp is no
+            // edge of the row's: the file's solid stands as the file has it, and only what a resize takes off is made anew.
+            val filed = touched.mapValues { (id, body) ->
+                if (heldIn.of(body).isEmpty()) {
+                    emptyList()
+                } else {
+                    blendedEdges(definition, id, body).map {
+                        it.midpoint
+                    }
+                }
+            }
+            val blending = on.blending(definition).mapValues { (id, edges) ->
+                val sharp = filed[id].orEmpty()
+                edges.filter { edge -> sharp.none { it.distanceTo(edge.midpoint) <= tolerance.linear } }
+            }.filterValues { it.isNotEmpty() }
             madeWithAnother(blending)?.let { return it }
-            val held = on.filterKeys { it !in blending }.filterValues { body -> heldBlendsOf(definition, body, tolerance).isNotEmpty() }
+            val held = on.filterKeys { it !in blending }.filterValues { body -> heldIn.of(body).isNotEmpty() }
             if (blending.isEmpty() &&
                 held.isNotEmpty()
             ) {
@@ -2102,7 +2123,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             is RevolveAxis.OfSketch, is RevolveAxis.Fixed, is RevolveAxis.About -> fixedAxis(axis)
             is RevolveAxis.Line -> {
                 val drawn = (run.part.featureOrNull(sketch)?.definition as? SketchFeature)?.sketch
-                val line = drawn?.curves?.firstOrNull { it.id == axis.line } as? SketchCurve.Line
+                val line = drawn?.curvesById?.get(axis.line) as? SketchCurve.Line
                 val points = run.uses.solveOf(sketch, linkable)?.geometry?.points
                 val start = line?.let { points?.get(it.start) }
                 val end = line?.let { points?.get(it.end) }
@@ -2861,7 +2882,7 @@ private fun carries(run: PartEvaluator.Run, feature: FeatureId, lent: Boolean): 
     // A sketch, a construction and a fillet row meeting others are read by steps before them in other ways.
     return !lent && edited != null && run.solving.inert && edited.element == null && definition !is SketchFeature &&
         definition !is ConstructionFeature && run.meeting[feature].isNullOrEmpty() &&
-        run.meeting.values.none { rows -> rows.any { it.id == feature } }
+        feature !in run.met
 }
 
 /**
@@ -3155,7 +3176,7 @@ private class Ledger(private val lineage: Lineage, from: Ledger? = null, copying
     fun resultOf(id: FeatureId): String? = results[id]
 
     /** The bodies so far for a feature's computation to read, noting what it reads of them. */
-    fun watching(linear: Double) = Watched(bodies, identities, linear, around)
+    fun watching(linear: Double) = Watched(bodies, identities, linear, around, joins)
 
     /** The box of volumes that are not here and lie about these all the same: those of a part's other chains ([Ahead]). */
     var around: Aabb? = null

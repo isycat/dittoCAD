@@ -7,6 +7,7 @@ import dittocad.model.evaluation.Ahead
 import dittocad.model.evaluation.Builds
 import dittocad.model.evaluation.buildsWorkedOut
 import dittocad.model.evaluation.edited
+import dittocad.model.evaluation.setting
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
@@ -50,17 +51,8 @@ private const val TEN = 10
 /** How many places on the model a construction plane through them is fixed by. */
 const val PLANE_PLACES = 3
 
-// How many parts a document looks for along its parts before it makes a map of them all: an edit of one part among
-// many asks for it a dozen times or so, and a map of every part cost an edit about 64 bytes a part (PERF-28).
-private const val FEW_LOOKED = 32
-
-/**
- * The first part [id], looked for along the parts while few are asked for and [Document.partsById] is not made: an
- * edit's document asked once for the part edited, and made a map of every part to answer it (the RC buggy's 642 at each
- * step of a drag, 2026-11-20). Past a few, the map.
- */
-fun Document.partFound(id: PartId): Part? =
-    if (partsMapped || ++partsLooked > FEW_LOOKED) partsById[id] else parts.firstOrNull { it.id == id }
+/** The first part [id], found by [Document.partsById]; null where there is none. */
+fun Document.partFound(id: PartId): Part? = partsById[id]
 
 /** A part's identity in its document: assigned once, never reused, kept through every edit and every save. */
 @Serializable
@@ -980,7 +972,9 @@ data class Part(
     // Each feature's place in [features] by its id, the first of an id: carried to the part an edit makes that leaves
     // every feature's id in its place ([inPlace]), so an edit of one feature does not find every feature's place again.
     @Transient private var placesCarried: Map<FeatureId, Int>? = null
-    internal val featurePlaces: Map<FeatureId, Int> by lazy {
+
+    /** Each feature's place in [features] by its id, the first of an id. */
+    val featurePlaces: Map<FeatureId, Int> by lazy {
         placesCarried ?: HashMap<FeatureId, Int>(2 * features.size).also { places ->
             for (place in features.indices.reversed()) places[features[place].id] = place
         }
@@ -991,8 +985,17 @@ data class Part(
     /** The feature [id], or null where the part has none. */
     fun featureOrNull(id: FeatureId?): Feature? = id?.let(featurePlaces::get)?.let(features::get)
 
-    // The part with [features] in place of its own, each id where it stood in its own: the places of its features carried.
-    private fun inPlace(features: List<Feature>): Part = copy(features = features).also { it.placesCarried = featurePlaces }
+    // The linked copies of each feature that has any, by its id, in the order of [features]: carried to the part an edit
+    // makes that leaves every feature's link as it was, so an edit of one feature does not look through every feature.
+    @Transient private var copiesCarried: Map<FeatureId, List<FeatureId>>? = null
+    internal val linkedCopies: Map<FeatureId, List<FeatureId>> by lazy {
+        copiesCarried ?: HashMap<FeatureId, MutableList<FeatureId>>().also { copies ->
+            for (feature in features) {
+                val source = feature.link?.source?.takeIf { it != feature.id } ?: continue
+                copies.getOrPut(source) { ArrayList() } += feature.id
+            }
+        }
+    }
 
     /** The elements by id, found once a part as [feature] finds features; the first of an id. */
     val elementsById: Map<ElementId, Element> by lazy { elements.asReversed().associateBy { it.id } }
@@ -1032,13 +1035,26 @@ data class Part(
         return copy(elements = elements.filterNot { it.id in gone }, features = features.filterNot { it.element in gone })
     }
 
-    fun updating(id: FeatureId, change: (Feature) -> Feature): Part {
-        val changed = features.map { if (it.id == id) change(it) else it }
-        // A change that keeps the feature's id keeps every feature's place, and so do its linked copies kept with it.
-        val inPlace = changed.indices.all { changed[it] === features[it] || changed[it].id == features[it].id }
-        val edited = if (inPlace) inPlace(changed) else copy(features = changed)
-        val linked = edited.keepingLinked(id, featureOrNull(id))
-        return if (linked === edited.features) edited else edited.inPlace(linked)
+    fun updating(id: FeatureId, change: (Feature) -> Feature): Part =
+        changing(id, change).keepingLinked(id, featureOrNull(id)) { part, copy, made -> part.changing(copy, made) }
+
+    /**
+     * The part with feature [id] changed by [change], and nothing else: its linked copies as they were. Its place alone
+     * is set; where the feature keeps its id, the places of the features are carried, and where it keeps its link too,
+     * the linked copies.
+     */
+    private fun changing(id: FeatureId, change: (Feature) -> Feature): Part {
+        val place = featurePlaces[id] ?: return this
+        // Where ids repeat, every feature of the id is changed.
+        if (featurePlaces.size != features.size) return copy(features = features.map { if (it.id == id) change(it) else it })
+        val before = features[place]
+        val feature = change(before)
+        val next = copy(features = features.setting(place, feature))
+        if (feature.id == id) {
+            next.placesCarried = featurePlaces
+            if (feature.link == before.link) next.copiesCarried = linkedCopies
+        }
+        return next
     }
 
     /** The part with its own parameter [name] set to [expression], added when it has none of that name. */
@@ -1109,9 +1125,19 @@ data class Document(
     @Transient private val partsByIdMade = lazy { partsCarried ?: parts.asReversed().associateBy { it.id } }
 
     // The parts by id as carried on from the document this one was made from by editing a part, if it was.
-    @Transient private var partsCarried: Map<PartId, Part>? = null
+    @Transient internal var partsCarried: Map<PartId, Part>? = null
 
     val partsById: Map<PartId, Part> by partsByIdMade
+
+    // Carried to the document an edit of a part makes.
+    @Transient internal var placesCarried: Map<PartId, Int>? = null
+
+    /** Each part's place in [parts] by its id, the first of an id. */
+    val partPlaces: Map<PartId, Int> by lazy {
+        placesCarried ?: HashMap<PartId, Int>(2 * parts.size).also { places ->
+            for (place in parts.indices.reversed()) places[parts[place].id] = place
+        }
+    }
 
     /**
      * The parameters each level reads, the document's own by null, found once a document: each part asked for its own,
@@ -1119,14 +1145,16 @@ data class Document(
      * each step of a drag, 2026-11-20).
      */
     val parametersByLevel: Map<AssemblyId?, List<Parameter>> by lazy {
-        (assemblies.map { it.id } + null).associateWith { parametersIn(it) }
+        levelsCarried ?: (assemblies.map { it.id } + null).associateWith { parametersIn(it) }
     }
+
+    // Carried to the document [placing] makes, whose parts and assemblies are these.
+    @Transient internal var levelsCarried: Map<AssemblyId?, List<Parameter>>? = null
+
+    @Transient internal var holdingCarried: AssemblyHolding? = null
 
     /** Whether [partsById] has been made. */
     internal val partsMapped: Boolean get() = partsByIdMade.isInitialized()
-
-    // How many parts were looked for by [partFound] before [partsById] was made.
-    @Transient internal var partsLooked = 0
 
     fun part(id: PartId): Part = partFound(id) ?: throw NoSuchElementException("no part $id")
 
@@ -1134,12 +1162,33 @@ data class Document(
      * Which parts each assembly holds, in it or in an assembly inside it, however deep, in the document's order: found
      * once for every document an edit makes that leaves which parts there are and where they are held as they were.
      */
-    internal val holding: AssemblyHolding by lazy { AssemblyHolding.of(parts, assemblies) }
+    internal val holding: AssemblyHolding by lazy { holdingCarried ?: AssemblyHolding.of(parts, assemblies) }
 
-    /** Each part's place by the part, found once a document as [partsById] finds parts; the first of a part. */
-    val placesByPart: Map<PartId, PartPlace> by lazy { places.asReversed().associateBy { it.part } }
+    /** The assemblies by id, found once a document as [partsById] finds parts; the first of an id. */
+    val assembliesById: Map<AssemblyId, Assembly> by lazy { assemblies.asReversed().associateBy { it.id } }
 
-    fun drawing(id: DrawingId): Drawing = drawings.first { it.id == id }
+    /** The drawings by id, found once a document; the first of an id. */
+    val drawingsById: Map<DrawingId, Drawing> by lazy { drawings.asReversed().associateBy { it.id } }
+
+    /**
+     * Each part's place by the part, found once a document as [partsById] finds parts; the first of a part. A document
+     * made by [placing] parts carries it on, those parts' places changed.
+     */
+    val placesByPart: Map<PartId, PartPlace> by lazy { placesByPartCarried ?: places.asReversed().associateBy { it.part } }
+
+    // Carried to the document [placing] makes.
+    @Transient internal var placesByPartCarried: Map<PartId, PartPlace>? = null
+
+    // Where each part's place stands in [places], the last of a part; carried to the document [placing] makes.
+    @Transient internal var placeIndexCarried: Map<PartId, Int>? = null
+
+    internal val placeIndex: Map<PartId, Int> by lazy {
+        placeIndexCarried ?: HashMap<PartId, Int>(2 * places.size).also { index ->
+            for (at in places.indices) index[places[at].part] = at
+        }
+    }
+
+    fun drawing(id: DrawingId): Drawing = drawingsById[id] ?: throw NoSuchElementException("no drawing $id")
 
     /** Adds an empty drawing of [part] with a new id; returns the document and the id. */
     fun addingDrawing(name: String, part: PartId): Pair<Document, DrawingId> {
@@ -1164,21 +1213,15 @@ data class Document(
 
     /** The document with [id] changed by [change], which keeps its id. */
     fun updatingPart(id: PartId, change: (Part) -> Part): Document {
-        var changed: Part? = null
-        var count = 0
-        val updated = copy(
-            parts = parts.map { part ->
-                if (part.id != id) return@map part
-                count++
-                change(part).also {
-                    require(it.id == id) { "part $id cannot become ${it.id}" }
-                    if (changed == null) changed = it
-                }
-            },
-        )
-        val first = changed
-        if (partsMapped && count == 1 && first != null) updated.partsCarried = partsById.edited(mapOf(id to first))
-        return updated
+        val place = partPlaces[id] ?: return copy()
+        fun changed(part: Part) = change(part).also { require(it.id == id) { "part $id cannot become ${it.id}" } }
+        // Where ids repeat, every part of the id is changed.
+        if (partPlaces.size != parts.size) return copy(parts = parts.map { if (it.id == id) changed(it) else it })
+        val part = changed(parts[place])
+        return copy(parts = parts.setting(place, part)).also { updated ->
+            updated.placesCarried = partPlaces
+            if (partsMapped) updated.partsCarried = partsById.edited(mapOf(id to part))
+        }
     }
 
     /** The document without part [id], and without the joints that hold it and where it was placed. */

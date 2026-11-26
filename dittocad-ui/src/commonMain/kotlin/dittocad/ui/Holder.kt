@@ -17,7 +17,7 @@ internal sealed interface Holder {
 internal fun Session.holdersOf(rows: List<Selection>): List<Holder> = rows.mapNotNull { row ->
     when (row) {
         is Selection.Part -> Holder.OfPart(materialOwner(row.id))
-        is Selection.Assembly -> Holder.OfAssembly(document.assemblies.firstOrNull { it.id == row.id }?.link?.source ?: row.id)
+        is Selection.Assembly -> Holder.OfAssembly(document.assembliesById[row.id]?.link?.source ?: row.id)
         else -> null
     }
 }.distinct()

@@ -1408,7 +1408,6 @@ thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/WholeF
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/WholeFaces.kt	SMALL	1e-9
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/AssemblyHolding.kt	KEPT	4
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	DECIMALS	4
-thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	FEW_LOOKED	32
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	PLANE_PLACES	3
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	VERSION	141
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/DocumentFormat.kt	ADDS	26
@@ -1473,8 +1472,8 @@ thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/Fronts
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/FrozenNumbers.kt	SAME_WAY	1e-9
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/HalfSpace.kt	PAST	1.0
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/Hinging.kt	ALONG	0.99
-thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/Joining.kt	ALONG	1e-9
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/Joining.kt	TOLERANCE	1e-9
+thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/JointHolds.kt	ALONG	1e-9
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/Lineage.kt	FIRST	0
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/Lineage.kt	SPARE	16
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/LinkSolving.kt	SIDE_ON	1e-6
@@ -1488,7 +1487,6 @@ thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/MeshOv
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/MeshOverlap.kt	NUDGE	1.234_567e-7
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/MeshOverlap.kt	NUDGE_Y	0.7_654_321
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/MeshOverlap.kt	PER_CELL	8.0
-thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/PartBoxes.kt	SWEEP_SHARE	8
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/PlainStanding.kt	STRAIGHT	1e-12
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/RemadeFromFile.kt	DEGREES_PER_TURN	360.0
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/RemadeFromFile.kt	EXACT_SHARE	1e-12
@@ -1601,11 +1599,8 @@ time	dittocad-render/src/jvmMain/kotlin/dittocad/render/SurfaceView.kt	SAMPLE_AF
 time	dittocad-render/src/jvmMain/kotlin/dittocad/render/SurfaceView.kt	SAMPLE_MILLIS	5L
 time	dittocad-render/src/jvmMain/kotlin/dittocad/render/SurfaceView.kt	SLOW_ASK_MILLIS	100L
 time	dittocad-render/src/jvmMain/kotlin/dittocad/render/SurfaceView.kt	SLOW_SECONDS	5L
-samples	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/Collisions.kt	SAMPLES	4
-thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/Collisions.kt	GRID	4
-thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/Collisions.kt	KEPT	512
-thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/MeshCrossings.kt	KEPT	4096
 samples	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/check/Rings.kt	SAMPLES	16
 samples	dittocad-render/src/commonMain/kotlin/dittocad/render/Gizmos.kt	GIZMO_SAMPLES	4
 caps	dittocad-ui/src/jvmMain/kotlin/dittocad/ui/HeapRest.jvm.kt	LEAST_ROOM	256L shl 20
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/exchange/StepDocuments.kt	NOTE_SOLIDS	3
+structure	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/Collisions.kt	CORNERS	3

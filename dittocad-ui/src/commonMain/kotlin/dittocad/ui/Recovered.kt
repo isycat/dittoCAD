@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import dittocad.kernel.topology.FaceName
 import dittocad.model.document.AssemblyId
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
@@ -75,10 +76,10 @@ fun Session.restoreRecovery(state: String) {
     history = steps(KEPT_PAST) to steps(KEPT_FUTURE)
     kept[KEPT_HIDING]?.let { view.hiding = hidingFrom(it) }
     val inPart = kept[KEPT_IN_PART]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() ?: true
-    val seen = kept[KEPT_SEEN_AS]?.jsonPrimitive?.contentOrNull?.let(::PartId)?.takeIf { id -> document.parts.any { it.id == id } }
+    val seen = kept[KEPT_SEEN_AS]?.jsonPrimitive?.contentOrNull?.let(::PartId)?.takeIf { id -> id in document.partsById }
     if (!inPart) view.enterPart(null) else seen?.let(view::enterPart)
-    val editing = kept[KEPT_EDITING]?.jsonPrimitive?.contentOrNull?.let(::ElementId)?.takeIf { id -> part.elements.any { it.id == id } }
-    val operation = kept[KEPT_OPERATION]?.jsonPrimitive?.contentOrNull?.let(::FeatureId)?.takeIf { id -> part.features.any { it.id == id } }
+    val editing = kept[KEPT_EDITING]?.jsonPrimitive?.contentOrNull?.let(::ElementId)?.takeIf { id -> id in part.elementsById }
+    val operation = kept[KEPT_OPERATION]?.jsonPrimitive?.contentOrNull?.let(::FeatureId)?.takeIf { id -> id in part.featurePlaces }
     if (editing != null || operation != null) view.enter(editing, operation)
     kept[KEPT_PICKED]?.let { selectionFrom(this, it) }?.let(view::select)
 }
@@ -200,15 +201,13 @@ private fun picksFrom(session: Session, kept: JsonObject): Selection {
     fun named(key: String) = kept[key]?.jsonArray.orEmpty().map { names -> names.jsonArray.mapNotNull { it.jsonPrimitive.contentOrNull } }
     val pickables by lazy { Pickables(session.view.shown) }
     val faces = named(KEPT_FACES).mapNotNull { (body, name) ->
-        session.scene.faces.firstOrNull { it.body == body && it.face.name.value == name }
+        session.scene.keyNamed(body, FaceName(name))
     }
     val edges = named(KEPT_EDGES).mapNotNull { names ->
-        pickables.edges.firstOrNull {
-            it.key.body == names.first() && it.key.faces.map { name -> name.value }.sorted() == names.drop(1)
-        }?.key
+        pickables.edgesOf(names.first(), names.drop(1).mapTo(HashSet(), ::FaceName)).firstOrNull()
     }
     val vertices = named(KEPT_VERTICES).mapNotNull { names ->
-        pickables.vertices.keys.firstOrNull { it.body == names.first() && it.faces.map { name -> name.value }.sorted() == names.drop(1) }
+        pickables.verticesOf(names.first(), names.drop(1).mapTo(HashSet(), ::FaceName)).firstOrNull()
     }
     val datums = kept[KEPT_DATUMS]?.jsonArray.orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull?.let(::FeatureId) }
     return picked(faces, edges, vertices, datums)

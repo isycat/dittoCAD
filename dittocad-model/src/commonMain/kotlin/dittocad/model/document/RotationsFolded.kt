@@ -29,7 +29,7 @@ internal object RotationsFolded {
         val between = if (from in 0..to) part.features.subList(from + 1, to) else return false
         val axisFrom = rotation.about.faces.flatMap(::featuresIn) + listOfNotNull((rotation.about as? RotationAxis.Construction)?.feature)
         return between.none { rotation.face in it.definition.facesRead || rotation.face in it.definition.facesMoved } &&
-            axisFrom.all { source -> source == maker.id || part.features.indexOfFirst { it.id == source } in 0 until from }
+            axisFrom.all { source -> source == maker.id || part.featurePlaces[source] in 0 until from }
     }
 
     /** Its one rotation, where it moves its one face by nothing, on every body, and rotates it once. */

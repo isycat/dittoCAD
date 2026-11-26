@@ -1,153 +1,211 @@
 package dittocad.model.evaluation
 
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Transform
-import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Containment
-import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.locate
 import dittocad.model.document.Document
 import dittocad.model.document.PartId
 
 /**
- * Whether parts moving run into others, found quickly enough to ask at every step of a motion: points along each edge
- * and across each face of one part's bodies found inside another's, either way round; then, where [Meshes] are given,
- * their meshes crossing deeper than twice the meshes' tolerance, which finds a sliver passing between those points. A
- * part touching another, resting on it or fitting round it is no collision.
+ * Whether parts moving run into others, asked at each step of a motion ([Collider]): two parts collide where their
+ * meshes cross deeper than twice the meshes' tolerance, at a point inside both exact bodies ([MeshCrossings]), or where
+ * one lies wholly inside the other. A part touching another, resting on it or fitting round it is no collision.
  */
 object Collisions {
     /** Each body's mesh, [of] the part it is in, made within [tolerance] millimetres of its faces; null where none is made. */
     class Meshes(val tolerance: Double, val of: (PartId, Body) -> BodyMesh?)
 
-    /**
-     * The first pair of [document]'s parts, one of them [moving], placed as the document says and made as [bodiesOf]
-     * gives them, where one's edges run inside the other's bodies; pairs in [already] are left out, as where they were
-     * so when the motion began; [meshes] where their meshes are to be asked too. Null where none do.
-     */
+    /** The first pair of [document]'s parts, one of them [moving], that run into each other; pairs in [already] left out. */
     fun first(
         document: Document,
         bodiesOf: (PartId) -> Collection<Body>,
         moving: Set<PartId>,
-        already: Set<Set<PartId>> = emptySet(),
-        meshes: Meshes? = null,
-    ): Pair<PartId, PartId>? {
-        val ids = document.parts.map { it.id }
-        val placed = ids.associateWith { Joining.placementOf(document, it) }
-        val boxes = ids.associateWith { id -> bodiesOf(id).map { Interference.placedBox(it.bounds, placed.getValue(id)) } }
-        return moving.asSequence().flatMap { one -> ids.asSequence().filter { it != one }.map { one to it } }
-            .filter { (one, other) -> setOf(one, other) !in already }
-            .firstOrNull { (one, other) ->
-                boxes.getValue(one).any { a -> boxes.getValue(other).any { a.overlaps(it) } } &&
-                    (
-                        runsInto(bodiesOf(one), placed.getValue(one), bodiesOf(other), placed.getValue(other)) ||
-                            runsInto(bodiesOf(other), placed.getValue(other), bodiesOf(one), placed.getValue(one)) ||
-                            (meshes != null && meshesCross(meshes, one to placed.getValue(one), other to placed.getValue(other), bodiesOf))
-                        )
-            }
-    }
-
-    /** Whether a mesh of [one]'s bodies crosses one of [other]'s, each part with its placement, as [meshes] gives them. */
-    private fun meshesCross(
         meshes: Meshes,
-        one: Pair<PartId, Transform>,
-        other: Pair<PartId, Transform>,
-        bodiesOf: (PartId) -> Collection<Body>,
-    ): Boolean {
-        val into = other.second.inverse() after one.second
-        val crossings = crossingsFor(meshes.tolerance)
-        val back = into.inverse()
-        return bodiesOf(one.first).any { body ->
-            val box = Interference.placedBox(body.bounds, into)
-            val mesh = meshes.of(one.first, body)
-            mesh != null && bodiesOf(other.first).any { theirs ->
-                val inBoth = { point: Vec3 -> theirs.bounds.contains(point) && inside(theirs, point) && inside(body, back.point(point)) }
-                theirs.bounds.overlaps(box) && meshes.of(other.first, theirs)?.let { crossings.cross(mesh, into, it, inBoth) } == true
+        already: Set<Set<PartId>> = emptySet(),
+    ): Pair<PartId, PartId>? = Collider(document, bodiesOf, meshes).first(document, moving, already)
+
+    /** Every pair of [document]'s parts, one of them [of], that run into each other. */
+    fun pairs(document: Document, bodiesOf: (PartId) -> Collection<Body>, meshes: Meshes, of: Set<PartId>? = null): Set<Set<PartId>> =
+        Collider(document, bodiesOf, meshes).pairs(document, of ?: document.parts.mapTo(HashSet()) { it.id })
+
+    /** How many pairs of triangles have been compared for meshes crossing, and points asked whether they lie in a body: work, counted. */
+    var trianglePairsAsked = 0L
+        internal set
+    var pointsAsked = 0L
+        internal set
+
+    /** How many boxes, parts', bodies' and triangles', have been tested against each other: work, counted. */
+    var boxesTested = 0L
+        internal set
+}
+
+/**
+ * The parts of a motion and what is found of them once for it: the parts' boxes as the motion began in a tree, and each
+ * mesh's triangles' boxes in a tree in its own body's frame. A step asks only about the parts it moves: the parts near
+ * them are found down the tree, their bodies near each other down their meshes' trees, so a step's work grows with what
+ * is near what moves, never with the parts of the document. Made for one motion, from [start], its document as it began,
+ * and let go with it: a part's place may change only by a step that names it among those [first] is asked of.
+ */
+class Collider(start: Document, private val bodiesOf: (PartId) -> Collection<Body>, private val meshes: Collisions.Meshes) {
+    private val ids: List<PartId> = start.parts.map { it.id }
+
+    // Each part's place in the document's order, which what is found is given in.
+    private val order: Map<PartId, Int> = ids.withIndex().associate { (at, id) -> id to at }
+
+    /** [parts] in the document's order, each once. */
+    fun inOrder(parts: Collection<PartId>): List<PartId> = parts.filter { it in order }.distinct().sortedBy(order::getValue)
+
+    /** Tells it [parts] are placed anew, a step of the motion it was not asked about: they are no longer where it found them. */
+    fun placing(parts: Collection<PartId>) {
+        moved += parts
+    }
+
+    // Each part's box in its own frame, and where it was as the motion began.
+    private val own: Map<PartId, Aabb?> = ids.associateWith { id -> bodiesOf(id).map { it.bounds }.reduceOrNull(Aabb::union) }
+    private val began: Map<PartId, Transform> = ids.associateWith { Joining.placementOf(start, it) }
+
+    // The parts as the motion began, by their boxes placed, in a tree.
+    private val placed: List<PartId> = ids.filter { own[it] != null }
+    private val tree = BoxTree(placed.map { checkNotNull(began.getValue(it).placed(checkNotNull(own[it]))) })
+
+    // The parts a step has moved: no longer where the tree has them.
+    private val moved = LinkedHashSet<PartId>()
+
+    private val triangleTrees = HashMap<BodyMesh, MeshTree>()
+    private val crossings = MeshCrossings(2 * meshes.tolerance)
+
+    /** The first pair of [document]'s parts, one of them [moving], that run into each other, in the document's order; pairs in [already] left out. */
+    fun first(document: Document, moving: Set<PartId>, already: Set<Set<PartId>> = emptySet()): Pair<PartId, PartId>? {
+        moved += moving
+        return inOrder(moving).firstNotNullOfOrNull { one ->
+            near(document, one).filter { it != one && setOf(one, it) !in already }.firstOrNull { collide(document, one, it) }?.let {
+                one to
+                    it
             }
         }
     }
 
-    /** How many pairs of triangles have been compared for meshes crossing, the work counted. */
-    val trianglePairsAsked: Int get() = crossings.values.sumOf { it.pairsAsked }
-
-    private fun crossingsFor(tolerance: Double) = crossings.getOrPut(tolerance) { MeshCrossings(2 * tolerance) }
-
-    private val crossings = HashMap<Double, MeshCrossings>()
-
-    /** Every pair of [document]'s parts, one of them [of], placed as it says, where one's edges run inside the other's bodies. */
-    fun pairs(
-        document: Document,
-        bodiesOf: (PartId) -> Collection<Body>,
-        of: Set<PartId> = document.parts.map { it.id }.toSet(),
-        meshes: Meshes? = null,
-    ): Set<Set<PartId>> {
-        val found = mutableSetOf<Set<PartId>>()
-        while (true) {
-            val next = first(document, bodiesOf, of, found, meshes) ?: return found
-            found += setOf(next.first, next.second)
+    /** Every pair of [document]'s parts, one of them [of], that run into each other. */
+    fun pairs(document: Document, of: Set<PartId>): Set<Set<PartId>> {
+        moved += of.filter { Joining.placementOf(document, it) != began[it] }
+        return inOrder(of).flatMapTo(LinkedHashSet()) { one ->
+            near(document, one).filter { it != one }.filter { collide(document, one, it) }.map { setOf(one, it) }
         }
     }
 
-    /**
-     * How many points have been asked whether they lie inside a body (work counted): only points within the body's own
-     * box are asked, of bodies whose boxes, placed, meet.
-     */
-    var pointsAsked = 0
-        private set
+    /** The parts whose boxes, as [document] places them, meet [part]'s, in the document's order. */
+    private fun near(document: Document, part: PartId): List<PartId> {
+        val box = boxOf(document, part) ?: return emptyList()
+        val found = HashSet<PartId>()
+        tree.overlapping(box, 0.0).also {
+            Collisions.boxesTested += it.size
+        }.forEach { at -> placed[at].takeIf { it !in moved }?.let(found::add) }
+        moved.filter { other -> boxOf(document, other)?.overlaps(box) == true }.forEach(found::add)
+        return inOrder(found)
+    }
 
-    /** Whether points along the edges and across the faces of [ones], placed by [at], lie inside any of [others], placed by [theirs]. */
-    private fun runsInto(ones: Collection<Body>, at: Transform, others: Collection<Body>, theirs: Transform): Boolean {
+    private fun boxOf(document: Document, part: PartId): Aabb? = own[part]?.let(Joining.placementOf(document, part)::placed)
+
+    /** Whether [one] and [other], placed as [document] says, run into each other: their meshes cross, or one holds the other. */
+    private fun collide(document: Document, one: PartId, other: PartId): Boolean {
+        val (at, theirs) = Joining.placementOf(document, one) to Joining.placementOf(document, other)
         val into = theirs.inverse() after at
-        return ones.any { body ->
-            val box = Interference.placedBox(body.bounds, into)
-            val near = others.filter { it.bounds.overlaps(box) }
-            near.isNotEmpty() && samplesOf(body).any { sample ->
-                val point = into.point(sample)
-                near.any { other -> other.bounds.contains(point) && inside(other, point) }
+        return bodiesOf(one).any { body ->
+            val box = into.placed(body.bounds)
+            bodiesOf(other).any { them ->
+                Collisions.boxesTested++
+                them.bounds.overlaps(box) &&
+                    (cross(one to body, into, other to them) || holds(them, body, into) || holds(body, them, into.inverse()))
             }
         }
     }
 
     /**
-     * Points of [body]'s boundary to ask: along each edge, and a grid across each face within it, kept for the body (a
-     * body an evaluation gives back unchanged is the same object), the last few hundred bodies asked about.
+     * Whether [one]'s body's mesh, carried by [into] into [other]'s body's frame, crosses that body's mesh, or a triangle
+     * of either near the other lies inside the other body away from its boundary.
      */
-    private fun samplesOf(body: Body): List<Vec3> = samples.getOrPut(body) {
-        if (samples.size >= KEPT) samples.clear()
-        val alongEdges = body.edges.flatMap { edge ->
-            (0..SAMPLES).map { edge.curve.point(edge.start + (edge.end - edge.start) * it / SAMPLES) }
+    private fun cross(one: Pair<PartId, Body>, into: Transform, other: Pair<PartId, Body>): Boolean {
+        val mine = meshes.of(one.first, one.second)?.let(::treeOf) ?: return false
+        val theirs = meshes.of(other.first, other.second)?.let(::treeOf) ?: return false
+        val back = into.inverse()
+        val inBoth = { point: Vec3 -> inside(other.second, point) && inside(one.second, back.point(point)) }
+        val pairs = ArrayList<Long>()
+        Collisions.boxesTested +=
+            mine.tree.overlapping(theirs.tree, 0.0, into) { a, b -> pairs += a.toLong() shl Int.SIZE_BITS or b.toLong() }
+        val (a, b) = { pair: Long -> (pair ushr Int.SIZE_BITS).toInt() } to { pair: Long -> pair.toInt() }
+        if (pairs.any { crossings.cross(mine.triangle(a(it), into), theirs.triangle(b(it), Transform.IDENTITY), inBoth) }) return true
+        // Faces lying flush along each other cross nowhere, and yet the volumes may overlap: a triangle near the other
+        // mesh whose middle lies off every triangle of it near it is inside the other body or not, as its face there is.
+        val mineInTheirs = pairs.groupBy(a, b).entries.any { (mineAt, near) ->
+            val middle = mine.triangle(mineAt, into).middle
+            near.none { crossings.within(middle, theirs.triangle(it, Transform.IDENTITY)) } && inside(other.second, middle)
         }
-        alongEdges + body.faces.flatMap(::acrossFace)
+        return mineInTheirs || pairs.groupBy(b, a).entries.any { (theirsAt, near) ->
+            val middle = theirs.triangle(theirsAt, Transform.IDENTITY).middle
+            near.none { crossings.within(middle, mine.triangle(it, into)) } && inside(one.second, back.point(middle))
+        }
     }
 
-    private val samples = HashMap<Body, List<Vec3>>()
-
-    /** A grid of points across [face], within its edges, spread over the parameters its edges reach. */
-    private fun acrossFace(face: Face): List<Vec3> {
-        val reached = face.edges.flatMap { edge ->
-            (0..SAMPLES).map { face.surface.parameters(edge.curve.point(edge.start + (edge.end - edge.start) * it / SAMPLES)) }
-        }
-        if (reached.isEmpty()) return emptyList()
-        val (u0, u1) = reached.minOf { it.x } to reached.maxOf { it.x }
-        val (v0, v1) = reached.minOf { it.y } to reached.maxOf { it.y }
-        return (1 until GRID).flatMap { i ->
-            (1 until GRID).map { j -> face.surface.point(Vec2(u0 + (u1 - u0) * i / GRID, v0 + (v1 - v0) * j / GRID)) }
-        }.filter { point -> runCatching { face.locate(point, Tolerance.DEFAULT) == Containment.INSIDE }.getOrDefault(false) }
+    /**
+     * Whether [holder] holds [body], carried by [into] into its frame, wholly inside it, their meshes crossing nowhere: a
+     * corner of [body] that lies off [holder]'s boundary is inside it or not, as the whole body is; one with every corner
+     * on that boundary is not held.
+     */
+    private fun holds(holder: Body, body: Body, into: Transform): Boolean {
+        if (!holder.bounds.contains(into.placed(body.bounds).min) || !holder.bounds.contains(into.placed(body.bounds).max)) return false
+        return body.vertices.asSequence().map { where(holder, into.point(it.position)) }.firstOrNull { it != Containment.BOUNDARY } ==
+            Containment.INSIDE
     }
 
-    // A point the kernel cannot place (every ray grazing) is taken as not inside: a motion is never stopped by doubt.
+    private fun treeOf(mesh: BodyMesh): MeshTree = triangleTrees.getOrPut(mesh) { MeshTree(mesh) }
+
+    private fun inside(body: Body, point: Vec3): Boolean = body.bounds.contains(point) && where(body, point) == Containment.INSIDE
+
+    // A point the kernel cannot place (every ray grazing) is on the boundary: it says neither way.
     @Suppress("SwallowedException", "TooGenericExceptionCaught")
-    private fun inside(body: Body, point: Vec3): Boolean = try {
-        pointsAsked++
-        body.locate(point, Tolerance.DEFAULT) == Containment.INSIDE
+    private fun where(body: Body, point: Vec3): Containment = try {
+        Collisions.pointsAsked++
+        body.locate(point, Tolerance.DEFAULT)
     } catch (_: RuntimeException) {
-        false
+        Containment.BOUNDARY
+    }
+}
+
+/** A mesh's triangles, each with the face mesh and corner it starts at, their boxes in a tree in the mesh's own frame. */
+internal class MeshTree(private val mesh: BodyMesh) {
+    private val faceOf: IntArray
+    private val firstOf: IntArray
+    val tree: BoxTree
+
+    init {
+        val count = mesh.faces.sumOf { it.triangles.size / CORNERS }
+        faceOf = IntArray(count)
+        firstOf = IntArray(count)
+        var at = 0
+        mesh.faces.forEachIndexed { face, faceMesh ->
+            for (first in faceMesh.triangles.indices step CORNERS) {
+                faceOf[at] = face
+                firstOf[at] = first
+                at++
+            }
+        }
+        tree = BoxTree(List(count) { Aabb.of(corners(it, Transform.IDENTITY)) })
     }
 
-    // Points asked along each edge, both ends among them; a face's grid this many steps each way; bodies' points kept.
-    private const val SAMPLES = 4
-    private const val GRID = 4
-    private const val KEPT = 512
+    /** Triangle [index]'s corners, placed by [at]. */
+    fun corners(index: Int, at: Transform): List<Vec3> = mesh.faces[faceOf[index]].let { face ->
+        (0 until CORNERS).map { at.point(face.positions[face.triangles[firstOf[index] + it]]) }
+    }
+
+    fun triangle(index: Int, at: Transform): MeshCrossings.Triangle = MeshCrossings.Triangle(corners(index, at))
+
+    private companion object {
+        const val CORNERS = 3
+    }
 }

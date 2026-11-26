@@ -14,11 +14,17 @@ private const val PACK_LINES_AT_FIRST = 1024
  */
 class BodyPack internal constructor(internal val faces: IndexedVertexList<FaceCorner>, internal val lines: MeshInstanceList<LineCorner>) {
     internal companion object {
-        /** [mesh]'s pack, worked out with [scratch]. */
-        fun of(mesh: BodyMesh, scratch: OutlineScratch): BodyPack = BodyPack(
-            IndexedVertexList(FaceCorner).apply { BodyGeometry.addFaces(this, mesh, 0) },
-            MeshInstanceList(LineCorner, PACK_LINES_AT_FIRST).apply { BodyGeometry.addLines(this, mesh, scratch, 0) },
-        )
+        /**
+         * [mesh]'s pack, worked out with [scratch]: its lists as long as what they hold, as a pack is kept as long as its
+         * mesh is. Grown by doubling as they were filled, the RC buggy's held 263 MB of lines.
+         */
+        fun of(mesh: BodyMesh, scratch: OutlineScratch): BodyPack {
+            val faces = IndexedVertexList(FaceCorner).apply { BodyGeometry.addFaces(this, mesh, 0) }
+            val lines = MeshInstanceList(LineCorner, PACK_LINES_AT_FIRST).apply { BodyGeometry.addLines(this, mesh, scratch, 0) }
+            faces.trimToSize()
+            lines.trimToSize()
+            return BodyPack(faces, lines)
+        }
     }
 }
 

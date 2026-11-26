@@ -72,6 +72,22 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
   under the pointer, from indexes kept with the model, or hands the work off the UI thread and shows its result when
   it arrives. A single face, edge or vertex is looked up in the body's maps, never found by walking the body
   (`LookupsRuleTest`).
+- **Nothing iterates over every element.** No path inherently walks every part, body, face, edge, feature or pair of
+  them. Being near is not scope enough: work is narrowed by the class of element that can matter, by the assembly,
+  part or composite it belongs to, by the direction in the hierarchy it can reach, deduped, and bounds-checked through a
+  kept index before anything exact is asked; by the edit context the user is in; and a composite is asked through its
+  cached geometry, never by walking its pieces. This holds for every geometry check and all work, not one feature. A
+  walk of a whole collection is a defect to fix, not a cost to accept.
+- **Scoping is performance only.** It never changes behaviour or the dependency model: the same results, the same
+  snaps, the same clashes. It cuts unrelated work only, and always includes everything the dependency graph says depends
+  on the change: links and dependents in other parts and at other levels (a dragged face moves its linked element).
+  Each scoping change ships a test that the results are identical to the unscoped ones and that a linked element still
+  follows.
+- **Scale is named and counted before a push.** A change that adds or touches a path that runs per edit, per drag
+  step, per frame or per open is not ready to push until (1) its description names what the work scales with (the
+  scope and the class of element it reads) and (2) it ships a counted test showing the work does not grow with the
+  rest of the document (the same count for a document of 10 and of 1,000 of the things it skips). Work is done
+  properly the first time: no performance fix is left to be found later.
 - Production-grade from the first commit: no hacks, no placeholders, no TODO stubs, no dead code, no silenced
   failures. An operation that cannot finish returns a `Failure` that names the reason and the elements involved; it
   never falls back to a guess.

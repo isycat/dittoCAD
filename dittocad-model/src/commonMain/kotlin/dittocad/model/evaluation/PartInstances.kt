@@ -58,8 +58,8 @@ fun Document.instancingPart(part: PartId, name: String, offset: Transform): Pair
 
 /** Why part [part] cannot be unlinked; null where it can. */
 fun Document.whyNotUnlinkable(part: PartId): String? {
-    val link = parts.firstOrNull { it.id == part }?.link ?: return "it is not an instance"
-    if (parts.none { it.id == link.source }) return "the part it is an instance of is not there"
+    val link = partsById[part]?.link ?: return "it is not an instance"
+    if (link.source !in partsById) return "the part it is an instance of is not there"
     return patternHolding(part)?.let { "it is a copy of the pattern ${it.name}: dissolve the pattern first" }
         ?: linkedAssemblyHolding(part)?.let { "it is in ${assembly(it).name}, an instance: unlink ${assembly(it).name} instead" }
 }

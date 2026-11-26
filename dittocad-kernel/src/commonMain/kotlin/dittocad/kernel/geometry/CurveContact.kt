@@ -190,6 +190,7 @@ private fun certifiedRoots(
         return when {
             (s0 > 0.0) == (s1 > 0.0) && min(abs(s0), abs(s1)) > (hessian + curvature) * arc ->
                 if (changes) listOf(Met.Root(monotoneRoot(distance, from, to))) else emptyList()
+            !changes && keepsOff(g0, g1, (hessian + curvature) * arc * arc * EIGHTH) -> emptyList()
             // Slopes so flat that no span longer than a tenth of a touch's reach would prove a root, and a distance that
             // strays from the straight between its ends by no more than their rate allows: the span lies along the surface.
             max(abs(s0), abs(s1)) <= (hessian + curvature) * tolerance.linear * TOUCH_REACH * FLAT_SHARE &&
@@ -211,6 +212,12 @@ private fun certifiedRoots(
         }
     }.fold(emptyList()) { kept, root -> if (kept.isNotEmpty() && root - kept.last() <= 0.0) kept else kept + root }
 }
+
+/**
+ * Whether a distance [from] and [to] at a span's ends, of one sign, keeps off the surface all along: both ends further
+ * off than it can [bend] back by between them. No root, however flat it lies.
+ */
+private fun keepsOff(from: Double, to: Double, bend: Double): Boolean = from != 0.0 && to != 0.0 && min(abs(from), abs(to)) > bend
 
 /** These, with each run of [Met.Near] spans side by side joined into one. */
 private fun List<Met>.joined(): List<Met> {

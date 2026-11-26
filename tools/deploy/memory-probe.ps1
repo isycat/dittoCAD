@@ -6,8 +6,10 @@
 # collection) and the native memory summary go to files beside the log. The run is ended after -Limit seconds.
 # Each line also has the native memory the JVM tracks and the process's private bytes beyond it and the heap: what the GPU
 # driver, wgpu and other native libraries hold. -Jvm adds options to the app's, as a run with -Jvm '-XX:SoftMaxHeapSize=2g'.
-#   powershell -File tools\deploy\memory-probe.ps1 -Config <settings.psd1> -File <model or STEP file> [-Every 5] [-HistogramEvery 6] [-Limit 900] [-Jvm <options>] [-Name <run>]
-param([Parameter(Mandatory)][string]$Config, [Parameter(Mandatory)][string]$File, [int]$Every = 5, [int]$HistogramEvery = 6, [int]$Limit = 900, [string[]]$Jvm = @(), [string]$Name = 'run')
+# -FullJdk runs the image's jar on the settings' RuntimeJdk rather than the image's own runtime, which leaves out modules
+# such as jdk.jfr: for a flight recording (-Jvm '-XX:StartFlightRecording=...'); its AOT cache is then not used.
+#   powershell -File tools\deploy\memory-probe.ps1 -Config <settings.psd1> -File <model or STEP file> [-Every 5] [-HistogramEvery 6] [-Limit 900] [-Jvm <options>] [-FullJdk] [-Name <run>]
+param([Parameter(Mandatory)][string]$Config, [Parameter(Mandatory)][string]$File, [int]$Every = 5, [int]$HistogramEvery = 6, [int]$Limit = 900, [string[]]$Jvm = @(), [switch]$FullJdk, [string]$Name = 'run')
 $ErrorActionPreference = 'Stop'
 $cfg = Import-PowerShellDataFile $Config
 $source = "$($cfg.Worktree)\dittocad-desktop\build\app-image\dittoCAD"
@@ -22,19 +24,20 @@ New-Item -ItemType Directory -Force $img | Out-Null
 robocopy $source $img /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
 Get-ChildItem $out -Filter 'histogram-*.txt' | Remove-Item
 Get-ChildItem $out -Filter 'native-*.txt' | Remove-Item
-$java = "$img\runtime\bin\java.exe"
+$java = if ($FullJdk) { "$($cfg.RuntimeJdk)\bin\java.exe" } else { "$img\runtime\bin\java.exe" }
 $jar = Get-ChildItem "$img\app" -Filter *.jar | Sort-Object Length -Descending | Select-Object -First 1
 $gc = Join-Path $out 'gc.log'
 Remove-Item $gc -ErrorAction SilentlyContinue
-# The installed app's options (appJvmOptions in dittocad-desktop/build.gradle.kts), and native memory tracking.
-$jvm = @('-Djpackage.app-version=1.0', '--enable-native-access=ALL-UNNAMED', '-XX:+ExplicitGCInvokesConcurrent', '-XX:GCTimeRatio=4',
+# The installed app's options (appJvmOptions in dittocad-desktop/build.gradle.kts), and native memory tracking; named apart
+# from -Jvm, as PowerShell names ignore case and one would overwrite the other.
+$opts = @('-Djpackage.app-version=1.0', '--enable-native-access=ALL-UNNAMED', '-XX:+ExplicitGCInvokesConcurrent', '-XX:GCTimeRatio=4',
     '-XX:MaxHeapFreeRatio=30', '-XX:MinHeapFreeRatio=10', '-XX:G1PeriodicGCInterval=5000', '-XX:NativeMemoryTracking=summary',
     "-Xlog:gc*:file=\`"$gc\`":time")
-$jvm += $Jvm
+$opts += $Jvm
 $aot = "$img\app\dittoCAD.aot"
-if (Test-Path $aot) { $jvm += "-XX:AOTCache=$aot" }
+if ((Test-Path $aot) -and -not $FullJdk) { $opts += "-XX:AOTCache=$aot" }
 $log = Join-Path $out 'app.log'
-$args_ = $jvm + @('-cp', "`"$($jar.FullName)`"", 'dittocad.desktop.MainKt', '--orbit-check', '5', "`"$File`"")
+$args_ = $opts + @('-cp', "`"$($jar.FullName)`"", 'dittocad.desktop.MainKt', '--orbit-check', '5', "`"$File`"")
 $p = Start-Process $java -ArgumentList $args_ -PassThru -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError "$log.err"
 $null = $p.Handle
 $started = Get-Date

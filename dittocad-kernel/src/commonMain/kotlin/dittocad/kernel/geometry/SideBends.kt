@@ -16,6 +16,16 @@ internal fun BSplineSurface.carriedBound(p: Vec3, reach: Double, out: () -> Doub
 }
 
 /**
+ * Whether [bendAbout] gives a bend that [fits], which holding for a bend holds for any smaller: a B-spline's own
+ * spread is asked only for a point too sharp for it ([SurfaceBends.fits]), not for the sharpest within reach.
+ */
+internal fun Surface.fitsAbout(p: Vec3, reach: Double, out: () -> Double, fits: (Double) -> Boolean): Boolean {
+    if (this !is BSplineSurface) return fits(bendAbout(p, reach, out))
+    carriedBound(p, reach, out)?.let { return fits(it) }
+    return bends.fits(p, reach, { curvature(parameters(it)) }, fits)
+}
+
+/**
  * How sharply each open side of a B-spline surface bends along itself, as a curve in space: read at a spread of its
  * points, each standing for the side as far about it as its neighbours lie. A nearest that a search for a point past
  * the side finds on it is alone ([BSplineSurface.alone]) only where the side bends gently as well as the surface: a side

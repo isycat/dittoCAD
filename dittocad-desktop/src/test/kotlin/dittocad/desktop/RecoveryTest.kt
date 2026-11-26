@@ -1,6 +1,5 @@
 package dittocad.desktop
 
-import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Part
@@ -17,7 +16,6 @@ import dittocad.ui.picked
 import dittocad.ui.picks
 import dittocad.viewport.Camera
 import java.nio.file.Files
-import kotlin.math.PI
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -55,9 +53,9 @@ class RecoveryTest {
         // An edge and a corner picked with a feature's row: kept by their volume and the faces they bound.
         val pickables = Pickables(session.view.shown)
         session.view.select(picked(edges = listOf(pickables.edges.first().key), vertices = listOf(pickables.vertices.keys.first())))
-        // Turned into the frame of a part placed upside down, as Support Wabeco's first part stands in its assembly.
-        val camera = Camera(Vec3(1.0, 2.0, 3.0), 150.0, 0.5, 0.25, turn = Transform.rotation(Vec3.X, PI))
-        session.view.camera = camera
+        // The view's one camera is the world's; the frame the model is drawn in turns only the camera it is drawn with.
+        val camera = Camera(Vec3(1.0, 2.0, 3.0), 150.0, 0.5, 0.25)
+        session.view.worldCamera = camera
         var started = 0
         val recovery = Recovery(folder) { 1_000L }
         assertTrue(recovery.recover(workspace(session), IllegalStateException("broken")) { started++ }, "started again")
@@ -74,7 +72,8 @@ class RecoveryTest {
         assertEquals(session.view.inPart to session.view.editing, again.view.inPart to again.view.editing, "where the user was")
         // Where it looks from: the rest is the view's own settings, applied to any camera it is given.
         val place = { seen: Camera -> listOf(seen.target, seen.distance, seen.yaw, seen.pitch, seen.turn) }
-        assertEquals(place(camera), place(again.view.camera), "its view as it was")
+        assertEquals(place(camera), place(again.view.worldCamera), "its view as it was")
+        assertEquals(place(session.view.camera), place(again.view.camera), "drawn as it was")
         assertEquals(session.undoSteps, again.undoSteps, "the same steps to undo")
         assertEquals(session.redoSteps, again.redoSteps, "the same steps to redo")
         again.redo()

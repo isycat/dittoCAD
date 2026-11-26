@@ -11,8 +11,8 @@ import dittocad.model.document.PartId
  */
 internal fun Document.apartIn(part: PartId, open: ElementId?): Document {
     if (open == null) return this
-    val edited = parts.firstOrNull { it.id == part } ?: return this
-    val within = generateSequence(open) { id -> edited.elements.firstOrNull { it.id == id }?.parent }.toSet()
+    val edited = partsById[part] ?: return this
+    val within = generateSequence(open) { id -> edited.elementsById[id]?.parent }.toSet()
     if (edited.elements.none { it.id in within && it.joined }) return this
     val apart = edited.copy(elements = edited.elements.map { if (it.id in within) it.copy(joined = false) else it })
     return copy(parts = parts.map { if (it.id == part) apart else it })

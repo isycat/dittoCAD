@@ -21,6 +21,7 @@ import dittocad.model.document.Placement
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.SweepFeature
+import dittocad.model.evaluation.Members
 import dittocad.model.evaluation.lifted
 import dittocad.viewport.Camera
 
@@ -30,11 +31,35 @@ data class SketchCurveKey(val sketch: FeatureId, val curve: SketchCurveId)
 /**
  * A field of [feature]'s waiting for curves picked in the view, any sketch's, open or not: a sweep's path, a pattern's.
  * What it holds now is the [feature]'s own path; a pick sets it, and the same path on every feature [also] waiting with
- * it, as profiles picked together are swept along one path (owner, 2026-11-20).
+ * it, as profiles picked together are swept along one path (owner, 2026-11-20). [madeAt] is how long the history was
+ * once the features waiting were made, where they were made to wait so.
  */
-class CurvePicking(val feature: FeatureId, val also: List<FeatureId> = emptyList()) {
+class CurvePicking(val feature: FeatureId, val also: List<FeatureId> = emptyList(), val madeAt: Int? = null) {
     /** The curve under the pointer, lit. */
     var hovered: SketchCurveKey? by mutableStateOf(null)
+}
+
+/**
+ * Ends the wait for curves picked, by Escape, a click on nothing or the tool cancelled or left. A sweep still with no path
+ * cannot be made, so it is not left behind failing for want of one (BR-11, app report 89): taken back as if never made
+ * where nothing was done since it was, else deleted. A path picked stays.
+ */
+fun Session.stopPickingCurves() {
+    val waiting = view.pickingCurves ?: return
+    view.pickingCurves = null
+    val pathless = (listOf(waiting.feature) + waiting.also).filter { id ->
+        when (val path = (part.featureOrNull(id)?.definition as? SweepFeature)?.path) {
+            is PathReference.Edges -> path.edges.isEmpty()
+            is PathReference.Curves -> path.curves.isEmpty()
+            null -> false
+        }
+    }
+    if (pathless.isEmpty()) return
+    if (waiting.madeAt == historyLength) {
+        undo(forget = true, asTool = true)
+    } else {
+        delete(Deletion(emptyList(), emptyList(), Members(features = pathless.toSet()), emptyList()))
+    }
 }
 
 /** The path [feature] runs along, where it has one a pick in the view sets: a sweep's, or a pattern's along a path. */
@@ -81,7 +106,7 @@ fun Session.pickCurve(feature: FeatureId, curve: SketchCurveKey, adding: Boolean
     } else if (joined) {
         sketchOf(this, curve.sketch)?.let { sketch ->
             connected(sketch, SketchItem.Curve(curve.curve)).filterIsInstance<SketchItem.Curve>().map { it.id }
-                .filter { id -> sketch.curves.any { it.id == id && !it.construction } }
+                .filter { id -> sketch.curvesById[id]?.construction == false }
         }.orEmpty()
     } else {
         listOf(curve.curve)

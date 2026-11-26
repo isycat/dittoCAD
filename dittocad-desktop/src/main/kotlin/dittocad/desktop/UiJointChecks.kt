@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.getOrNull
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.FaceName
 import dittocad.model.document.Document
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.JointKind
@@ -96,7 +97,7 @@ private fun UiRun.pinAxis(session: Session): Vec3 = (round(session, PIN).face.su
 
 /** [part]'s flat face named [face], as drawn. */
 internal fun UiRun.flat(session: Session, part: PartId, face: String): FaceKey = step("${part.value}'s $face") {
-    session.view.drawing.scene.faces.firstOrNull { it.face.name.value == face && session.view.drawing.partOf(it.body) == part }
+    session.view.drawing.bodiesOf(part).firstNotNullOfOrNull { session.view.drawing.scene.keyNamed(it.value, FaceName(face)) }
 } ?: fail("$name: ${part.value} has no face $face")
 
 /**

@@ -69,7 +69,7 @@ fun SketchPicksInspector(session: Session, feature: FeatureId, sketch: SketchDef
         key(item) {
             when (item) {
                 is SketchItem.Point -> PointSection(names, item.id, solved, sketch)
-                is SketchItem.Curve -> pickedCurves.firstOrNull { it.id == item.id }?.let { curve ->
+                is SketchItem.Curve -> sketch.curvesById[item.id]?.let { curve ->
                     if (curve is EquationCurve) {
                         EquationCurveSection(session, feature, curve)
                     } else {

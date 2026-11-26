@@ -128,7 +128,7 @@ internal fun turnAxisName(session: Session, axis: RotationAxis): String = when (
     )
     is RotationAxis.OfFace -> "Axis of ${Names.ofFace(session.part, axis.face.value, session.evaluation)}"
     is RotationAxis.Principal -> axis.axis.name
-    is RotationAxis.Construction -> session.part.features.firstOrNull { it.id == axis.feature }?.name ?: axis.feature.value
+    is RotationAxis.Construction -> session.part.featureOrNull(axis.feature)?.name ?: axis.feature.value
     is RotationAxis.Fixed -> "Fixed line"
     is RotationAxis.OwnAxis -> "Own axis ${if (axis.which == 0) "U" else "V"} of ${Names.ofFace(
         session.part,

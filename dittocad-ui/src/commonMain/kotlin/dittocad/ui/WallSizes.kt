@@ -5,6 +5,7 @@ import dittocad.code.units.Quantity
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.FaceName
 import dittocad.model.document.DraftFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
@@ -29,8 +30,8 @@ internal fun wallSize(feature: Feature, parameters: Map<String, Quantity>, scene
         val inner = made.mesh
         val name = inner.face.name.value.removePrefix(prefix)
         val outer = (
-            scene.facesOf(made.body.id).firstOrNull { it.face.name.value == name }
-                ?: scene.faces.firstOrNull { it.face.name.value == name }
+            scene.keyNamed(made.body.id, FaceName(name))
+                ?: scene.bodies.firstNotNullOfOrNull { scene.keyNamed(it.id, FaceName(name)) }
             )?.face?.surface as? Plane
         val behind = inner.face.surface as? Plane
         if (outer == null || behind == null) return@flatMap emptyList()

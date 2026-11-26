@@ -182,7 +182,7 @@ fun Session.cancelTool() {
             view.pickingFace = null
             view.pickingInput = null
         }
-        OpenTool.PickCurves -> view.pickingCurves = null
+        OpenTool.PickCurves -> stopPickingCurves()
         null -> Unit
     }
 }

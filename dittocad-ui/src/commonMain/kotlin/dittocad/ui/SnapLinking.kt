@@ -221,8 +221,8 @@ private const val AXES = 3
 private fun Session.ownerThere(link: SnapLink): Boolean {
     val part = document.partsById[link.handle.part] ?: return false
     return when (val owner = link.handle.of) {
-        is HandleOwner.Feature -> part.features.any { it.id == owner.feature }
-        is HandleOwner.Element -> part.elements.any { it.id == owner.element }
+        is HandleOwner.Feature -> owner.feature in part.featurePlaces
+        is HandleOwner.Element -> owner.element in part.elementsById
         // A face's link waits while the face is not there, as a link waits for its place.
         is HandleOwner.Face -> true
         HandleOwner.Part -> true

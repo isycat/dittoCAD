@@ -47,7 +47,7 @@ internal fun UiRun.drawingViews(): String {
     key(KeyEvent.VK_Z, what = "Ctrl+Z in the drawing's tab")
     ctrlHeld = false
     if (!settles("the drawing undone") {
-            session.document.drawings.none { it.id == id }
+            id !in session.document.drawingsById
         }
     ) {
         fail("$name: Ctrl+Z left the drawing in the document")
@@ -65,7 +65,7 @@ internal fun UiRun.drawingSection(): String {
     if (!step("New drawing") { workspace.runCommand(DrawingCommands.NEW_DRAWING) }) fail("$name: New drawing is not offered")
     val id = step("the drawing") { session.document.drawings.lastOrNull()?.id } ?: fail("$name: New drawing made no drawing")
     if (!settles("the views made") { session.drawn(id)?.drawn?.views?.size == VIEWS }) fail("$name: the drawing made no views")
-    val first = step("the first view") { session.document.drawings.single { it.id == id }.views.first().id }
+    val first = step("the first view") { session.document.drawingsById.getValue(id).views.first().id }
     fun pickFirst() {
         val row = step("the first view's row") { nodesTagged("$VIEW_ROW:$first").firstOrNull()?.boundsInRoot }
             ?: fail("$name: the drawing's panel lists no row for its first view")
@@ -77,15 +77,15 @@ internal fun UiRun.drawingSection(): String {
     clickAt(section.center, SECTION)
     if (!settles("the section drawn") {
             session.drawn(id)?.drawn?.views?.size == VIEWS + 1 &&
-                session.document.drawings.single { it.id == id }.views.last().kind is ViewKind.Section
+                session.document.drawingsById.getValue(id).views.last().kind is ViewKind.Section
         }
     ) {
-        fail("$name: $SECTION added ${session.document.drawings.single { it.id == id }.views.last().kind}")
+        fail("$name: $SECTION added ${session.document.drawingsById.getValue(id).views.last().kind}")
     }
     val problems = step("the drawing's problems") { session.drawn(id)?.drawn?.problems.orEmpty() }
     if (problems.isNotEmpty()) fail("$name: with its section the drawing says $problems")
     pickFirst()
-    fun hidden() = step("the first view's hidden edges") { session.document.drawings.single { it.id == id }.views.first().hiddenEdges }
+    fun hidden() = step("the first view's hidden edges") { session.document.drawingsById.getValue(id).views.first().hiddenEdges }
     val was = hidden()
     val switch = step("the switch") { nodesTagged("$SWITCH_FIELD:$SHOW_HIDDEN_EDGES").firstOrNull()?.boundsInRoot }
         ?: fail("$name: a view picked has no $SHOW_HIDDEN_EDGES switch")
@@ -108,7 +108,7 @@ internal fun UiRun.drawingDetail(): String {
     val id = step("the drawing") { session.document.drawings.lastOrNull()?.id } ?: fail("$name: New drawing made no drawing")
     if (!settles("the views made") { session.drawn(id)?.drawn?.views?.size == VIEWS }) fail("$name: the drawing made no views")
     val tab = Tab.Drawing(session, id)
-    val first = step("the first view") { session.document.drawings.single { it.id == id }.views.first().id }
+    val first = step("the first view") { session.document.drawingsById.getValue(id).views.first().id }
     val row = step("the first view's row") { nodesTagged("$VIEW_ROW:$first").firstOrNull()?.boundsInRoot }
         ?: fail("$name: the drawing's panel lists no row for its first view")
     clickAt(row.center, "the first view's row")
@@ -123,10 +123,10 @@ internal fun UiRun.drawingDetail(): String {
     clickAt(middle, "the middle of the first view")
     if (!settles("the detail drawn") {
             session.drawn(id)?.drawn?.views?.size == VIEWS + 1 &&
-                session.document.drawings.single { it.id == id }.views.last().kind is ViewKind.Detail
+                session.document.drawingsById.getValue(id).views.last().kind is ViewKind.Detail
         }
     ) {
-        fail("$name: the click on the view added ${session.document.drawings.single { it.id == id }.views.last().kind}")
+        fail("$name: the click on the view added ${session.document.drawingsById.getValue(id).views.last().kind}")
     }
     session.drawn(id)?.drawn?.problems.orEmpty().takeIf { it.isNotEmpty() }?.let { fail("$name: with its detail the drawing says $it") }
     dimensionOfEdge(session, tab, first)
@@ -158,10 +158,10 @@ private fun UiRun.dimensionOfEdge(session: Session, tab: Tab.Drawing, first: Vie
     }
     clickAt(edge, "a straight edge of the first view")
     if (!settles("the dimension drawn") {
-            session.document.drawings.single { it.id == id }.dimensions.size == 1 && session.drawn(id)?.drawn?.dimensions?.size == 1
+            session.document.drawingsById.getValue(id).dimensions.size == 1 && session.drawn(id)?.drawn?.dimensions?.size == 1
         }
     ) {
-        fail("$name: the click on an edge made ${session.document.drawings.single { it.id == id }.dimensions.size} dimensions")
+        fail("$name: the click on an edge made ${session.document.drawingsById.getValue(id).dimensions.size} dimensions")
     }
     session.drawn(id)?.drawn?.problems.orEmpty().takeIf { it.isNotEmpty() }?.let { fail("$name: with its dimension the drawing says $it") }
 }

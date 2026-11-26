@@ -8,7 +8,7 @@ package dittocad.model.document
  * scope that lists its volume lists every piece. Null where [feature] is not a sweep of a sketch's regions or [groups] are fewer than two.
  */
 fun Part.splittingByRegions(feature: FeatureId, order: List<String>, groups: List<List<String>>): Pair<Part, ElementId>? {
-    val original = features.firstOrNull { it.id == feature } ?: return null
+    val original = featureOrNull(feature) ?: return null
     val profile = sketchedProfileOf(original.definition) ?: return null
     if (groups.size < 2) return null
     val (withElement, element) = addingElement(original.name, original.element, joined = false)

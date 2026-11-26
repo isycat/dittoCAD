@@ -187,11 +187,11 @@ internal fun UiRun.sweeps(): String? {
     val typing = settles("its portion taking the keyboard", FOCUS_SECONDS) { workspace.keysOwned }
     key(KeyEvent.VK_ESCAPE, what = "Escape")
     settled(session, "the sweep taken back")
-    val cancelled = session.part.features.none { it.id == first }
+    val cancelled = first !in session.part.featurePlaces
     val second = sweepOnce() ?: return "Sweep did not run a second time"
     key(KeyEvent.VK_ENTER, '\n', "Enter")
     settled(session, "the sweep kept")
-    val kept = session.part.features.any { it.id == second } && session.view.operation == null
+    val kept = second in session.part.featurePlaces && session.view.operation == null
     return listOfNotNull(
         "it failed".takeIf { !done },
         "it did not open as a tool".takeIf { !open },
@@ -248,7 +248,7 @@ internal fun UiRun.compositeBlends(): String? {
         val copies = step("the copies") { session.evaluation.bodies.values.map { it.faces.size } }
         key(KeyEvent.VK_ESCAPE, '\u001b', "Escape")
         settled(session, "$command left")
-        step("undoing $command") { if (session.part.features.any { it.id == made.id }) session.undo() }
+        step("undoing $command") { if (made.id in session.part.featurePlaces) session.undo() }
         settled(session, "$command undone")
         when {
             session.evaluation.outcomes[made.id].let { it != null && it !is FeatureOutcome.Done } -> "$command of the composite failed"

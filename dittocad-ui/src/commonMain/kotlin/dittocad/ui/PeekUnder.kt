@@ -1,6 +1,8 @@
 package dittocad.ui
 
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.FaceName
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.BodyId
 import dittocad.model.document.FeatureId
 import dittocad.viewport.EdgeKey
@@ -23,5 +25,7 @@ internal fun Session.underOperation(feature: FeatureId, drawn: (BodyId, Body) ->
 /** The edges of [pickables] the tool open acts on, while the view looks under it (report 648); none otherwise. */
 fun Session.underToolEdges(pickables: Pickables): List<EdgeKey> {
     val feature = view.operation?.takeIf { view.peeksUnder } ?: return emptyList()
-    return pickables.edges.map { it.key }.filter { key -> edgeReferenceOf(key)?.let { has(feature, Input.Edge(it)) } == true }
+    val named = (definitionOf(feature) as? BlendFeature)?.edgesNamed.orEmpty()
+    return named.filter { it.first != it.second }
+        .flatMap { pickables.edgesOf(null, setOf(FaceName(it.first.value), FaceName(it.second.value))) }.distinct()
 }

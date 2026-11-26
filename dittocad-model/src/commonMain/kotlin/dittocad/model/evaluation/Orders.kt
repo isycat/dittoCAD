@@ -32,7 +32,12 @@ internal class Orders(private val did: Did = Did()) {
         val flips: Map<OrderStep, List<OrderStep>>,
         /** The part the order was last asked for. */
         var part: Part,
-    )
+    ) {
+        /** Each of [active]'s places by its id, the first of an id. */
+        val activePlaces: Map<FeatureId, Int> by lazy {
+            HashMap<FeatureId, Int>(2 * active.size).also { places -> for (at in active.indices.reversed()) places[active[at].id] = at }
+        }
+    }
 
     private val kept = HashMap<ElementId?, Kept>()
 
@@ -112,7 +117,7 @@ private fun Orders.Kept.standsForEdited(
 ): Boolean? {
     if (listOf(this.part, part).any { it.featureOrNull(feature)?.definition is SketchFeature }) return null
     val now = part.featureOrNull(feature)?.takeIf { !it.suppressed && it.takesAPlace }
-    val at = active.indexOfFirst { it.id == feature }
+    val at = activePlaces[feature] ?: -1
     if (at < 0 || now == null) return at < 0 && now == null
     val before = active[at]
     return (before === now || before.standing() == now.standing()) && also[at].let { (needs, shapes) ->

@@ -54,7 +54,7 @@ private fun UiRun.placed(session: Session, holder: dittocad.model.document.Eleme
     if (made.element != holder) fail("$name: $what went into ${made.element ?: "the part"}, not the box's element")
     if (session.view.editing != null) fail("$name: $what opened ${session.view.editing} for editing")
     val order = step("the order applied") { session.evaluation.order }
-    val boxAt = order.indexOfFirst { id -> session.part.features.first { it.id == id }.name == BOX }
+    val boxAt = order.indexOfFirst { id -> session.part.feature(id).name == BOX }
     if (order.indexOf(made.id) < boxAt) fail("$name: $what applies before the box")
 }
 

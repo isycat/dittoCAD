@@ -252,7 +252,7 @@ internal class Turning(
     private fun faceName(face: FaceReference) = Names.ofFace(part, face.value)
 }
 
-private fun Body.named(name: FaceName): Face? = faces.firstOrNull { face -> face.name == name || name in face.origins }
+private fun Body.named(name: FaceName): Face? = faceNamed(name)
 
 private fun unitAlong(axis: Axis): Vec3 = when (axis) {
     Axis.X -> Vec3.X

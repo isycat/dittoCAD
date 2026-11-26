@@ -161,7 +161,7 @@ private fun Part.fixedAxis(axis: RevolveAxis, sketch: FeatureId, evaluation: Eva
     is RevolveAxis.OfSketch, is RevolveAxis.Fixed, is RevolveAxis.About -> axis
     is RevolveAxis.Line -> {
         val drawn = (featureOrNull(sketch)?.definition as? SketchFeature)?.sketch
-        val line = drawn?.curves?.firstOrNull { it.id == axis.line } as? SketchCurve.Line
+        val line = drawn?.curvesById?.get(axis.line) as? SketchCurve.Line
         val points = evaluation.sketches[sketch]?.geometry?.points
         val start = line?.let { points?.get(it.start) }
         val end = line?.let { points?.get(it.end) }

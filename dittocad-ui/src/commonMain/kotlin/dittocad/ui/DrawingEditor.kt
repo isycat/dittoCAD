@@ -84,7 +84,7 @@ class DrawingEditor(val session: Session, val drawing: DrawingId) : SheetHand {
         val picked = selected?.let(::viewOf)
         when {
             placingDetail && picked != null -> {
-                val document = session.document.drawings.firstOrNull { it.id == drawing } ?: return
+                val document = session.document.drawingsById[drawing] ?: return
                 addFrom(picked.view.id, detailOf(document, picked.view.id, (at - picked.at) * (1 / picked.scale)))
             }
             measuring -> dimensionAt(at)

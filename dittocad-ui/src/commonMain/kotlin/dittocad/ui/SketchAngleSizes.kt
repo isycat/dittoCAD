@@ -23,7 +23,7 @@ internal fun armsOf(a: SketchCurve.Line, b: SketchCurve.Line, solved: SolvedSket
 
 /** The lines of [angle] in [sketch]; null where either is gone or is not a line. */
 private fun linesOf(angle: SketchConstraint.Angle, sketch: SketchDefinition): Pair<SketchCurve.Line, SketchCurve.Line>? {
-    fun line(id: dittocad.model.document.SketchCurveId) = sketch.curves.firstOrNull { it.id == id } as? SketchCurve.Line
+    fun line(id: dittocad.model.document.SketchCurveId) = sketch.curvesById[id] as? SketchCurve.Line
     return line(angle.a)?.let { a -> line(angle.b)?.let { b -> a to b } }
 }
 

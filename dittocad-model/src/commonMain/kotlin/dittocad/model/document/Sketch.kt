@@ -394,6 +394,15 @@ data class SketchDefinition(
     /** Set for a sketch drawn in space: its points, lines and constraints there, its plane and all else unused. */
     val space: SpaceSketch? = null,
 ) {
+    /** The points by id, found once a sketch; the first of an id. */
+    val pointsById: Map<SketchPointId, SketchPoint> by lazy { points.asReversed().associateBy { it.id } }
+
+    /** The curves by id, found once a sketch; the first of an id. */
+    val curvesById: Map<SketchCurveId, SketchCurve> by lazy { curves.asReversed().associateBy { it.id } }
+
+    /** The texts by id, found once a sketch; the first of an id. */
+    val textsById: Map<String, SketchText> by lazy { texts.asReversed().associateBy { it.id } }
+
     /** Text [text] written from point [anchor], made with a new id; returns the sketch and the id. */
     fun addingText(anchor: SketchPointId, text: String, height: String): Pair<SketchDefinition, String> {
         val id = "T$nextId"

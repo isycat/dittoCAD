@@ -1,38 +1,17 @@
 package dittocad.model.evaluation
 
-import dittocad.kernel.math.Aabb
-import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
-import dittocad.kernel.mesh.BodyMesh
-import dittocad.kernel.mesh.FaceMesh
 
 /**
- * Whether two bodies' meshes cross each other, each triangle reaching more than [depth] millimetres past the other's
- * plane on both sides, and a point that far into both, beside where they cross, lies inside both bodies' exact faces: a
- * thin sliver passing between the points [Collisions] asks is found so, while faces that touch, rest flat on each other
- * or fit round each other (a pin in its hole), whose meshes differ from them within [depth], never are.
+ * Whether two triangles of two bodies' meshes cross each other, each reaching more than [depth] millimetres past the
+ * other's plane on both sides, and a point that far into both, beside where they cross, lies inside both bodies' exact
+ * faces: faces that touch, rest flat on each other or fit round each other (a pin in its hole), whose meshes differ from
+ * them within [depth], never do. Which triangles are near each other is found by their trees ([MeshTree]).
  */
 internal class MeshCrossings(private val depth: Double) {
-    /** How many pairs of triangles have been compared, the work counted: only those whose boxes meet are. */
-    var pairsAsked = 0
-        private set
-
-    /** Whether [one], placed in [other]'s coordinates by [into], crosses [other], [inBoth] saying of a point there whether it is inside both. */
-    fun cross(one: BodyMesh, into: Transform, other: BodyMesh, inBoth: (Vec3) -> Boolean): Boolean {
-        val theirBox = other.box ?: return false
-        val mine = one.faces.filter { it.positions.isNotEmpty() }.flatMap { face ->
-            if (!placedBox(face, into).overlaps(theirBox, depth)) emptyList() else triangles(face, into)
-        }
-        if (mine.isEmpty()) return false
-        val myBox = mine.map { it.box }.reduce(Aabb::union)
-        val theirs = other.faces.filter {
-            it.positions.isNotEmpty() && faceBox(it).overlaps(myBox, depth)
-        }.flatMap { triangles(it, Transform.IDENTITY) }
-        return mine.any { a -> theirs.any { b -> a.box.overlaps(b.box) && crossing(a, b, inBoth) } }
-    }
-
-    private fun crossing(a: Triangle, b: Triangle, inBoth: (Vec3) -> Boolean): Boolean {
-        pairsAsked++
+    /** Whether triangles [a] and [b] cross deeper than [depth], [inBoth] saying of a point beside where they do whether it is inside both bodies. */
+    fun cross(a: Triangle, b: Triangle, inBoth: (Vec3) -> Boolean): Boolean {
+        Collisions.trianglePairsAsked++
         val onB = a.corners.map { b.normal dot (it - b.corners[0]) }
         val onA = b.corners.map { a.normal dot (it - a.corners[0]) }
         val middle = if (throughBy(onB) && throughBy(onA)) sharedMiddle(a, onB, b, onA) else null
@@ -71,37 +50,41 @@ internal class MeshCrossings(private val depth: Double) {
         }
     }
 
-    private class Triangle(val corners: List<Vec3>) {
+    /** Whether [point] lies within [depth] of [triangle]: on it, as far as the meshes tell. */
+    fun within(point: Vec3, triangle: Triangle): Boolean = nearestOn(triangle, point).distanceTo(point) <= depth
+
+    /**
+     * The point of [triangle] nearest [p]: its foot on the triangle's plane where that falls within all three sides,
+     * else the nearest of the points nearest it on the sides.
+     */
+    private fun nearestOn(triangle: Triangle, p: Vec3): Vec3 {
+        val corners = triangle.corners
+        val foot = p - triangle.normal * (triangle.normal dot (p - corners[0]))
+        val sides = (0 until CORNERS).map { corners[it] to corners[(it + 1) % CORNERS] }
+        val inside = triangle.normal != Vec3.ZERO &&
+            sides.all { (from, to) -> ((to - from) cross (foot - from)) dot triangle.normal >= 0.0 }
+        return if (inside) foot else sides.map { (from, to) -> nearestOnSide(from, to, p) }.minBy { it.distanceTo(p) }
+    }
+
+    /** The point of the side from [from] to [to] nearest [p]. */
+    private fun nearestOnSide(from: Vec3, to: Vec3, p: Vec3): Vec3 {
+        val along = to - from
+        val squared = along dot along
+        return if (squared == 0.0) from else from + along * ((along dot (p - from)) / squared).coerceIn(0.0, 1.0)
+    }
+
+    /** A triangle, its corners placed: its unit normal, nought for one without area, and its middle. */
+    class Triangle(val corners: List<Vec3>) {
         val normal: Vec3 = ((corners[1] - corners[0]) cross (corners[2] - corners[0])).let { n ->
             n.length.let { if (it == 0.0) n else n / it }
         }
-        val box = Aabb.of(corners)
+        val middle: Vec3 get() = (corners[0] + corners[1] + corners[2]) / CORNERS.toDouble()
     }
-
-    // The triangles of [face], placed by [at], none of them without area.
-    private fun triangles(face: FaceMesh, at: Transform): List<Triangle> {
-        val points = face.positions.map(at::point)
-        return (face.triangles.indices step CORNERS).map { first ->
-            Triangle((0 until CORNERS).map { points[face.triangles[first + it]] })
-        }.filter { it.normal.length > 0.0 }
-    }
-
-    private fun faceBox(face: FaceMesh) = boxes.getOrPut(face) {
-        if (boxes.size >= KEPT) boxes.clear()
-        Aabb.of(face.positions)
-    }
-
-    private fun placedBox(face: FaceMesh, at: Transform) = Interference.placedBox(faceBox(face), at)
-
-    private val boxes = HashMap<FaceMesh, Aabb>()
 
     private companion object {
         const val CORNERS = 3
 
         // Each way off both triangles' planes a point beside their crossing is asked, the side inside each not known.
         val SIDES = listOf(1.0 to 1.0, 1.0 to -1.0, -1.0 to 1.0, -1.0 to -1.0)
-
-        // Face meshes whose boxes are kept, the last few thousand asked about.
-        const val KEPT = 4096
     }
 }

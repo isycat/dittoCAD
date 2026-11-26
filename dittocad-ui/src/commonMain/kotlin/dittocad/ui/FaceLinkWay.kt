@@ -82,7 +82,7 @@ private fun Session.linkPlane(to: FaceKey, moved: FaceKey, way: FaceLinkWay) {
 private fun Session.linkArrow(to: FaceKey, moved: FaceKey, point: Vec3, off: Boolean) {
     val face = FaceName(moved.face.name.value)
     if (part.faceMoving(face) == null) {
-        change(part.pressingOrPulling(face, UNMOVED, part.features.firstOrNull { it.id == makerOf(moved) }?.element).first)
+        change(part.pressingOrPulling(face, UNMOVED, part.featureOrNull(makerOf(moved))?.element).first)
     }
     val owner = part.faceMoving(face) ?: return
     val arrow = handlesOf(this, active, HandleOwner.Feature(owner)).firstOrNull { it.name == HandleName.DISTANCE } ?: return

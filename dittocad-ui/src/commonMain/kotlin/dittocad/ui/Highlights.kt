@@ -5,6 +5,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Mark
+import dittocad.viewport.MarkLayer
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBodies
@@ -14,9 +15,9 @@ import dittocad.viewport.SceneBody
 internal class Highlights(val picked: List<FaceKey>, val pointed: List<FaceKey>, val failed: Set<FaceName>, val whole: Boolean)
 
 /**
- * The marks over each face id: the faces out of [reach] while an element is edited in place faded into the background,
- * the faces a failure names in the error colour, the picked faces in [HIGHLIGHT], those pointed at more lightly, every
- * other face unmarked; the faces of a body [seeThrough] says is, a tool volume, painted see-through; and the last good
+ * The marks over each face id: the faces out of [reach] while an element is edited in place in the faded layer, a
+ * little darkened and seen through as one sheet, the faces a failure names in the error colour, the picked faces in
+ * [HIGHLIGHT], those pointed at more lightly, every other face unmarked; the faces of a body [seeThrough] says is, a tool volume, painted see-through; and the last good
  * result drawn beside a failure faded and see-through. The marks of the bodies drawn after the scene's own are those
  * [kept] made last while those bodies are the same and each is marked as it was then, none of its faces lit.
  */
@@ -95,9 +96,9 @@ internal class Marking(
     private val reach: PicksReach,
     private val seeThrough: (String) -> Boolean,
 ) {
-    private val faded = Mark(colors.background.toRgb(), FADED)
+    private val faded = Mark(colors.background.toRgb(), DARKENED, layer = MarkLayer.FADED)
     private val failure = Mark(colors.error.toRgb(), FAILED)
-    private val gone = Mark(colors.background.toRgb(), FADED, opacity = LAST_GOOD)
+    private val gone = Mark(colors.background.toRgb(), GONE, opacity = LAST_GOOD)
     private val lit = litMarks(highlights.whole)
     private val clear = Mark(colors.primary.toRgb(), 0.0)
 
@@ -320,7 +321,12 @@ private const val HOVERED_EDGES = 0.5
 // A volume, element or part picked whole: lightly, so it reads shaded as it is.
 private const val WHOLE = 0.3
 private const val WHOLE_AND_HOVERED = 0.45
-private const val FADED = 0.68
+
+// How far the faded layer's faces are darkened towards the background, besides being seen through as one.
+private const val DARKENED = 0.2
+
+// How far the last good result drawn beside a failure is faded towards the background.
+private const val GONE = 0.68
 
 // How much of what is behind a tool volume it hides: shaded as the model is, plainly there, the model seen through it.
 private const val SEE_THROUGH = 0.42

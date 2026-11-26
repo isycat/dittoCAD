@@ -6,6 +6,7 @@ import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.ElementId
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceLink
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Evaluator
@@ -44,6 +45,18 @@ class CombineChildrenTest {
         val floor = evaluation.bodies.getValue(BodyId("F1"))
         assertEquals(1, floor.shells.size, "one closed solid, no seam between floor and wall")
         assertNear(40.0 * 20.0 * 2.0 + 40.0 * 2.0 * 10.0, MassProperties.of(floor).volume, "both volumes, once")
+    }
+
+    @Test
+    fun anExtrusionLinkedToAVolumeTakenIntoAnotherFindsItsFaceThere() {
+        // Linked while the wall was a volume of its own (report 73): joined, its top is a face of the floor's solid.
+        val wallTop = ProfileDefinition.Face(FaceLink(BodyId("F2"), "F2.top"))
+        val part = tray().adding("raised", ExtrudeFeature(wallTop, "3 mm")).first
+        val evaluation = Evaluator().evaluate(part)
+        assertTrue(evaluation.problems.isEmpty(), "${evaluation.problems}")
+        val raised = evaluation.bodies.getValue(BodyId("F4"))
+        assertNear(40.0 * 2.0 * 3.0, MassProperties.of(raised).volume, "the wall's top, raised 3 mm")
+        assertNear(12.0, raised.bounds.min.z, "standing on the wall's top")
     }
 
     @Test

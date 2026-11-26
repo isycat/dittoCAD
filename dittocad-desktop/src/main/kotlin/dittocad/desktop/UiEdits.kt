@@ -263,7 +263,7 @@ private fun UiRun.ballCut(session: Session): String {
         "${"%.4f".format(end)} mm³, whole and meshed each step"
 }
 
-private fun partName(session: Session, part: PartId) = session.document.parts.firstOrNull { it.id == part }?.name ?: part.value
+private fun partName(session: Session, part: PartId) = session.document.partsById[part]?.name ?: part.value
 
 /**
  * A pocket along a principal direction: the direction it goes [into] the ball, the principal plane whose extrusion makes

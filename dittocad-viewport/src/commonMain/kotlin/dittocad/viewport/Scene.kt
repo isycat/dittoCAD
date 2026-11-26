@@ -379,6 +379,11 @@ class Scene(
     /** The first body of id [id], or null where none is. */
     fun body(id: String): SceneBody? = placeOf(id)?.let(bodies::get)
 
+    /** The face whose own name is [name] of the first body of id [body], as the scene draws it; null where it draws none. */
+    fun keyNamed(body: String, name: FaceName): FaceKey? = body(body)?.let { drawn ->
+        drawn.body.faceOfName(name)?.takeIf { it in drawn.mesh.faceIndex }?.let { FaceKey(body, it) }
+    }
+
     /** The display mesh of [key], or null where the scene draws no such face. */
     fun meshOf(key: FaceKey): FaceMesh? = body(key.body)?.mesh?.let { mesh -> mesh.faceIndex[key.face]?.let(mesh.faces::get) }
 

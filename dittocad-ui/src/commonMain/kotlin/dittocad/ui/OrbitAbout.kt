@@ -75,9 +75,6 @@ internal fun Session.lookingAtMiddle(aim: Aim) {
     viewCentre(aim)?.let { view.camera = view.camera.lookingAt(it) }
 }
 
-/** [aim]'s camera looking at what is at the middle of its view ([lookingAtMiddle]); as it is over nothing at all. */
-internal fun Session.middleLookedAt(aim: Aim): Camera = viewCentre(aim)?.let { aim.camera.lookingAt(it) } ?: aim.camera
-
 /**
  * What the middle of the view looks at, which it turns about: a volume there; else the point along its line of sight
  * nearest the middle of the volumes shown; else, with none shown, the ground. Geometry always comes before the grid
@@ -85,16 +82,19 @@ internal fun Session.middleLookedAt(aim: Aim): Camera = viewCentre(aim)?.let { a
  */
 internal fun Session.viewCentre(aim: Aim): Vec3? {
     val middle = Offset(aim.size.first / 2f, aim.size.second / 2f)
-    return pointedAt(aim, middle) ?: nearestShownAlong(aim, middle) ?: lookedAt(this, aim, middle)
+    // One ray: past the volumes it missed, only the ground is left to meet, which asks the picking nothing.
+    return pointedAt(aim, middle) ?: nearestShownAlong(aim, middle)
+        ?: groundAlong(viewFrame(), aim.camera.ray(middle.x.toDouble(), middle.y.toDouble(), aim.size.first, aim.size.second))
 }
 
 /**
  * Where a pan grabs and a wheel zooms towards with the pointer at [at]: the volume under it; else its ray at the depth of
- * the view's centre ([viewCentre]), never the far ground under it while the model is drawn; null with nothing at all.
+ * the view's centre ([viewCentre], or [centre] where it is known already), never the far ground under it while the model
+ * is drawn; null with nothing at all.
  */
-internal fun Session.viewPointAt(aim: Aim, at: Offset): Vec3? {
+internal fun Session.viewPointAt(aim: Aim, at: Offset, centre: () -> Vec3? = { viewCentre(aim) }): Vec3? {
     pointedAt(aim, at)?.let { return it }
-    val depth = viewCentre(aim)?.let(aim.camera::depthOf) ?: return null
+    val depth = centre()?.let(aim.camera::depthOf) ?: return null
     val ray = aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second)
     val from = aim.camera.depthOf(ray.origin)
     val along = aim.camera.depthOf(ray.origin + ray.direction) - from

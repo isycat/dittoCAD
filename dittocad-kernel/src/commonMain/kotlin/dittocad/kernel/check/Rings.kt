@@ -33,14 +33,16 @@ internal class Rings(private val tolerance: Tolerance) {
     /** The first ring along which two faces of one shell of [body] cross inside both; null where none does. */
     fun of(body: Body, fresh: Set<Face>? = null, before: List<Body> = emptyList()): Ring? {
         val shellOf = HashMap<Face, Int>().also { of -> body.shells.forEachIndexed { index, shell -> shell.forEach { of[it] = index } } }
-        val turned = body.faces.filter { axisOf(it.surface) != null }
+        // Each face's axis found once, never again for each pair it is asked in.
+        val axes = HashMap<Face, Axis>().also { of -> body.faces.forEach { face -> axisOf(face.surface)?.let { of[face] = it } } }
+        val turned = body.faces.filter { it in axes }
         val asked = fresh?.let { turned.filter { it in fresh } } ?: turned
         val index = turned.withIndex().associate { (at, face) -> face to at }
         return overlapping(asked, turned, tolerance.linear, Face::bounds, Face::bounds).asSequence()
             .map { (a, b) -> if (index.getValue(a) < index.getValue(b)) a to b else b to a }
             .filter { (a, b) -> a !== b && shellOf[a] == shellOf[b] && a.edges.none { it in b.edges } }
             .distinct()
-            .filter { (a, b) -> coaxial(a.surface, b.surface) }
+            .filter { (a, b) -> coaxial(axes.getValue(a), axes.getValue(b)) }
             .firstNotNullOfOrNull { pair ->
                 ringOf(pair)?.let { Ring(it, pair) }?.takeUnless { ring -> before.any { crossedIn(it, ring) } }
             }
@@ -62,22 +64,21 @@ internal class Rings(private val tolerance: Tolerance) {
             }
     }
 
-    /** Whether [a] and [b] are turned about one axis: a plane square to it, a ball's centre on it; two balls always are. */
-    private fun coaxial(a: Surface, b: Surface): Boolean {
-        val on = { line: Axis.Line, p: Vec3 -> ((p - line.through) cross line.way).length <= tolerance.linear }
-        val parallel = { x: Vec3, y: Vec3 -> (x cross y).length <= tolerance.angular }
-        val one = { x: Axis, y: Axis ->
-            when {
-                x is Axis.Line && y is Axis.Line -> parallel(x.way, y.way) && on(x, y.through)
-                x is Axis.Line && y is Axis.Centre -> on(x, y.at)
-                x is Axis.Line && y is Axis.Square -> parallel(x.way, y.way)
-                x is Axis.Centre -> y !is Axis.Line
-                else -> false
-            }
-        }
-        val (first, second) = (axisOf(a) ?: return false) to (axisOf(b) ?: return false)
-        return one(first, second) || one(second, first)
+    /** Whether [first] and [second] are turned about one axis: a plane square to it, a ball's centre on it; two balls always are. */
+    private fun coaxial(first: Axis, second: Axis): Boolean = one(first, second) || one(second, first)
+
+    /** Whether [y] is turned about [x]: on it, along it or square to it as its kind asks. */
+    private fun one(x: Axis, y: Axis): Boolean = when {
+        x is Axis.Line && y is Axis.Line -> parallel(x.way, y.way) && on(x, y.through)
+        x is Axis.Line && y is Axis.Centre -> on(x, y.at)
+        x is Axis.Line && y is Axis.Square -> parallel(x.way, y.way)
+        x is Axis.Centre -> y !is Axis.Line
+        else -> false
     }
+
+    private fun on(line: Axis.Line, p: Vec3): Boolean = ((p - line.through) cross line.way).length <= tolerance.linear
+
+    private fun parallel(x: Vec3, y: Vec3): Boolean = (x cross y).length <= tolerance.angular
 
     /** What a surface is turned about: a line, a ball's centre (any line through it), or any line square to a plane. */
     private sealed interface Axis {

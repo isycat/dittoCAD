@@ -14,7 +14,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
-import dittocad.kernel.topology.over
+import dittocad.kernel.topology.meeting
 import dittocad.kernel.topology.transformed
 import kotlin.math.PI
 import kotlin.math.abs
@@ -36,9 +36,10 @@ class LooseBrowCrossedBesideTest {
         val corner = Vec3(LONG / 2, -OUT, HIGH)
         val tool = box(SIDE, SIDE, 2.0, corner - Vec3(0.0, 0.0, 1.0), "post").transformed(Transform.rotation(Vec3.Z, PI / 4, corner))
         val front = block.faces.single { it.name == FaceName("block.side0") }
-        val ends = Arrangement(block, tool, Tolerance.DEFAULT.over(block, tool)).split(front).flatMap { it.edges }
+        val worked = Tolerance.DEFAULT.meeting(block, tool)
+        val ends = Arrangement(block, tool, worked).split(front).flatMap { it.edges }
             .flatMap { listOf(it.startVertex.position, it.endVertex.position) }
-        assertTrue(ends.any { it.distanceTo(corner) <= 1e-9 }, "the edge is split where the post's corner stands beside it")
+        assertTrue(ends.any { it.distanceTo(corner) <= worked.linear }, "the edge is split where the post's corner stands beside it")
         listOf(block to tool, tool to block).forEach { (target, other) ->
             when (val met = Booleans.intersect(target, other)) {
                 is Outcome.Done -> assertNear(SIDE * SIDE, MassProperties.of(met.value).volume, 1e-6, "what the two share")
@@ -49,7 +50,8 @@ class LooseBrowCrossedBesideTest {
 
     /**
      * [block] with its top front edge written [STRAY] behind its front face, level with its top, and its bottom back
-     * edge [FAR] out, as a file's edges may be: the block is worked on at the model's own tolerance.
+     * edge [FAR] out, as a file's edges may be: the block meets another at the accuracy its brow holds to, the heel held
+     * as loosely as it lies.
      */
     private fun loosened(block: Body): Body {
         val brow = block.edges.single { edge -> edge.midpoint.let { abs(it.y) < 1e-9 && abs(it.z - HIGH) < 1e-9 } }

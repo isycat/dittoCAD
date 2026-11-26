@@ -147,7 +147,8 @@ internal class Meeting(val first: Surface, val second: Surface) {
         // Past a side the piece is asked about from its start, whose nearest points are known: what lies within a chord
         // of its middle lies within half as much again of its start.
         val about = chord * (1.0 + HALF)
-        val curvature = bounded(first.curvatureBound(middle, chord) + second.curvatureBound(middle, chord), ::crossingSine)
+        val curvature = (if (first is Cylinder || second is Cylinder) along(p, q, chord) else null)
+            ?: bounded(first.curvatureBound(middle, chord) + second.curvatureBound(middle, chord), ::crossingSine)
             ?: tubes?.let { pair ->
                 // The curve is where either tube meets the level of their squared distances' difference ([TubePair]).
                 pair.at(middle, chord)?.bendOfLevel?.let { level ->
@@ -158,6 +159,32 @@ internal class Meeting(val first: Surface, val second: Surface) {
             }
             ?: bounded(first.bendAbout(p, about) + second.bendAbout(p, about), ::crossingSine)
         return curvature
+    }
+
+    /**
+     * The bound of [bendBetween] from how each surface bends along the curve, not across it: the curve's curvature
+     * vector has, along each surface's normal, that surface's normal curvature in the curve's direction, so it is at
+     * most the sum of the two over the sine of their crossing angle. While the piece turns by no more than
+     * [PIECE_BEND], its direction lies within that of its tangent at either end, which bounds each surface's normal
+     * curvature and how fast its normal turns along it ([bendAlong]); a bound that keeps the turn within [PIECE_BEND]
+     * then proves it. A curve running nearly along a cylinder's lines, as where two cylinders about nearly parallel
+     * axes meet, bends as little as it does, never as much as the cylinders do around.
+     */
+    private fun along(p: Vec3, q: Vec3, chord: Double): Double? {
+        val ends = listOf(p, q).map { (first.gradient(it) cross second.gradient(it)).let { across -> across / across.length } }
+        if (ends.any { !it.x.isFinite() || !it.y.isFinite() || !it.z.isFinite() }) return null
+        val bends = listOf(first, second).map { it.bendAlong(ends, (p + q) * HALF, chord) }
+        val arc = chord * ARC_PER_CHORD
+        val sine = minOf(crossingSine(p), crossingSine(q))
+        // The piece turns by at most m where m ≥ arc · (Σ normal curvature) / (sine − arc · Σ normal turning), both
+        // taken for directions within m of an end's: a quadratic in m, α m² + β m + γ ≤ 0, whose least root is the turn.
+        val alpha = 2.0 * arc * bends.sumOf { it.perRadius }
+        val beta = arc * bends.sumOf { it.fixed + 3.0 * it.perRadius * it.off } - sine
+        val gamma = arc * bends.sumOf { it.fixed + it.perRadius * it.off * it.off }
+        val discriminant = beta * beta - 4.0 * alpha * gamma
+        if (beta >= 0.0 || discriminant < 0.0) return null
+        val turn = 2.0 * gamma / (-beta + sqrt(discriminant))
+        return (turn / arc).takeIf { turn <= PIECE_BEND }
     }
 
     /** Where both surfaces are tubes, the level of their squared distances' difference they meet on. */

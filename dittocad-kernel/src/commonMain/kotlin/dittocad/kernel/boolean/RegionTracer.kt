@@ -26,6 +26,7 @@ import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.outlineWithin
 import dittocad.kernel.topology.parameterPolyline
 import dittocad.kernel.topology.windings
+import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.floor
 
@@ -131,7 +132,43 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
             tolerance.linear * MIN_REACH_IN_TOLERANCES,
             loose * LOOSE_REACH,
         )
-        return leaving.sortedBy { use -> wrapped(chordAngle(use, reach), 0.0, TWO_PI) }
+        return toldApart(leaving.sortedBy { use -> wrapped(chordAngle(use, reach), 0.0, TWO_PI) }, reach, loose)
+    }
+
+    /**
+     * Uses [sorted] counterclockwise as seen [reach] along them, those that leave the vertex together told apart where
+     * they part. Two curves that leave a vertex tangent to each other, as the curves a flank meets two cones on that
+     * touch along a line, lie within the tolerance of each other a long way, their points so near at the reach that
+     * the angle between them is rounding: each run of such neighbours is ordered again twice as far along, as far as the
+     * shortest of them reaches, the fan read round from a pair that is told apart. They never cross, each edge split
+     * where another meets it, so wherever they lie apart they lie in the order they leave in.
+     */
+    private fun toldApart(sorted: List<Coedge>, reach: Double, loose: Double): List<Coedge> {
+        if (sorted.size < 2) return sorted
+        val apart = maxOf(2 * tolerance.linear, loose)
+        val ends = sorted.map { chordEnd(it, reach) }
+        val gap = sorted.indices.firstOrNull { ends[it].distanceTo(ends[(it + 1) % sorted.size]) > apart } ?: return sorted
+        val turned = sorted.indices.map { sorted[(gap + 1 + it) % sorted.size] }
+        return runs(turned, reach, apart).flatMap { run -> if (run.size == 1) run else further(run, reach, apart) }
+    }
+
+    /** [uses] in order, in runs of neighbours whose points [reach] along lie within [apart] of each other. */
+    private fun runs(uses: List<Coedge>, reach: Double, apart: Double): List<List<Coedge>> {
+        val ends = uses.map { chordEnd(it, reach) }
+        val made = mutableListOf(mutableListOf(uses.first()))
+        for (i in 1 until uses.size) {
+            if (ends[i].distanceTo(ends[i - 1]) <= apart) made.last() += uses[i] else made += mutableListOf(uses[i])
+        }
+        return made
+    }
+
+    /** [uses], leaving together at [reach], ordered as they lie twice as far along and further, while each of them reaches. */
+    private fun further(uses: List<Coedge>, reach: Double, apart: Double): List<Coedge> {
+        val farther = reach * 2
+        if (uses.any { it.edge.bounds.size.length * HALF < farther }) return uses
+        val first = chordAngle(uses.first(), farther)
+        val sorted = uses.sortedBy { wrapped(chordAngle(it, farther) - first, -PI, TWO_PI) }
+        return runs(sorted, farther, apart).flatMap { run -> if (run.size == 1) run else further(run, farther, apart) }
     }
 
     /**
@@ -167,10 +204,15 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
 
     private fun chordAngle(use: Coedge, reach: Double): Double {
         val edge = use.edge
+        return planeAngle(use.startVertex, edge.curve.point(if (use.forward) edge.start else edge.end), chordEnd(use, reach))
+    }
+
+    /** The point [reach] along [use]'s curve from where it leaves its vertex, or halfway along a shorter one. */
+    private fun chordEnd(use: Coedge, reach: Double): Vec3 {
+        val edge = use.edge
         val from = if (use.forward) edge.start else edge.end
         val step = minOf(reach / edge.curve.derivative(from).length, (edge.end - edge.start) * HALF)
-        val near = edge.curve.point(if (use.forward) edge.start + step else edge.end - step)
-        return planeAngle(use.startVertex, edge.curve.point(from), near)
+        return edge.curve.point(if (use.forward) edge.start + step else edge.end - step)
     }
 
     /**

@@ -1,6 +1,9 @@
 [versions]
-# wgpu's native library as wgpu4k (kool's WebGPU backend) ships it; the file is named for the wgpu release it holds.
+# wgpu4k (kool's WebGPU backend) and its bindings to wgpu's native library; the library itself is built from
+# wgpu-native's source at the release the bindings were made for (the root build's wgpuLibrary), and its file is named as
+# wgpu4k looks for it.
 wgpu4k-native = "v25.0.2"
+wgpu-native = "v25.0.2.1"
 wgpu-library = "v25.0.0.1"
 # The JDK every dittoCAD module compiles for and the app runs on; the submodules keep their own.
 jdk = "25"

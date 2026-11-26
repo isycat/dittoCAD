@@ -1,6 +1,7 @@
 package dittocad.ui
 
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Transform
 import dittocad.model.document.Document
 import dittocad.model.document.DrawingId
 import dittocad.model.document.PartId
@@ -62,6 +63,12 @@ internal class Evaluated(
         else -> (parts as? EditedMap)?.changedSince(earlier.parts)
     }
 
+    // The parts [now] places otherwise than [earlier], where it is [earlier] with only theirs changed; null where not known.
+    private fun placedSince(earlier: Map<PartId, Transform>, now: Map<PartId, Transform>): Set<PartId>? = when {
+        earlier === now -> emptySet()
+        else -> (now as? EditedMap)?.changedSince(earlier)
+    }
+
     /** Part [part]'s result; null where it has none. */
     fun resultOf(part: PartId): Session.PartResult? = byText[part.value]
 
@@ -71,9 +78,9 @@ internal class Evaluated(
     /** [this] with its parts placed as the view [seen] from draws them, those [before] placed so kept ([placedAhead]). */
     fun placedFrom(seen: SeenFrom, before: Evaluated? = null): Evaluated {
         val placements = placing?.joined?.placements.orEmpty()
-        // Only the parts changed since [before] are placed anew where they stand as they stood, seen as they were.
-        val changed = partsChangedSince(before)?.takeIf {
-            before?.framing?.first == seen && (before.placing?.joined?.placements ?: emptyMap<PartId, Any>()) === placements
+        // Only the parts changed or placed elsewhere since [before] are placed anew, seen as they were.
+        val changed = partsChangedSince(before)?.takeIf { before?.framing?.first == seen }?.let { made ->
+            placedSince(before?.placing?.joined?.placements.orEmpty(), placements)?.let { placed -> made + placed }
         }
         val placed = placedAhead(parts.keys, parts, placements, seen, before?.placedAhead, changed)
         val framing = seen to boundsSeen(parts, placements, seen, placed)

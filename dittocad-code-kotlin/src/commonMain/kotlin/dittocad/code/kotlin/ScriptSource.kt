@@ -154,6 +154,9 @@ internal class ScriptSource private constructor(val text: String, private val to
         .plus(choices.map { Control(ControlId(it.name), it.name, ControlValue.Entry(it.entry), it.span, ControlOrigin.VALUE, it.type) })
         .sortedBy { it.span.start }
 
+    /** The controls by id, found once a script read; the first of an id. */
+    val controlsById: Map<ControlId, Control> by lazy { controls.asReversed().associateBy { it.id } }
+
     private val controlsByNumber: Map<Int, Control> = literals.associate { literal ->
         literal.numberStart to controls.first { it.span == literal.span }
     }

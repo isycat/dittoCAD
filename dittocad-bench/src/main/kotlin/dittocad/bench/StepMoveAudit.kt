@@ -140,7 +140,7 @@ private const val OWN_REACH = 1.0
  * blind hole from the far side that the face moved past, leaves them none to come back by: it is said as [TOOK_IN].
  */
 private fun backAgain(body: Body, moved: Body, face: Face, by: Double, failed: (Failure) -> Unit): String? {
-    if (moved.faces.none { it.name == face.name }) return CLOSED
+    if (moved.faceOfName(face.name) == null) return CLOSED
     (body.faces.map { it.name.value }.toSet() - moved.faces.map { it.name.value }.toSet()).takeIf { it.isNotEmpty() }
         ?.let { return "$TOOK_IN: $it" }
     val again = when (val back = guarded { Shells.moveFace(moved, face.name, -by) }) {

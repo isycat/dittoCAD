@@ -186,7 +186,8 @@ val fatJar by tasks.registering(MergeJars::class) {
     val windowsOnly = configurations.runtimeClasspath.map { jars ->
         jars.filter { "skiko-awt-runtime-" !in it.name || "windows" in it.name }
     }
-    jars.from(ffiAligned, tasks.jar, windowsOnly)
+    // wgpu's native library as the root build makes it goes ahead of the copy in wgpu4k's jar.
+    jars.from(rootProject.tasks.named("wgpuLibraryJar"), ffiAligned, tasks.jar, windowsOnly)
     mainClass.set(appMain)
     commit.set(providers.exec { commandLine("git", "rev-parse", "HEAD") }.standardOutput.asText.map { it.trim() })
     // Named for what went into it, so each build's jar is a file of its own: an app already running keeps reading the

@@ -17,7 +17,7 @@ import java.util.concurrent.Executors
  */
 private fun refusal(body: Body, face: Face, by: Double): String? =
     (Shells.moveFace(body, face.name, by) as? Outcome.Failed)?.failure?.let { failure ->
-        val kinds = failure.faces.mapNotNull { name -> body.faces.firstOrNull { it.name == name }?.surface?.let { it::class.simpleName } }
+        val kinds = failure.faces.mapNotNull { name -> body.faceOfName(name)?.surface?.let { it::class.simpleName } }
         failure.message + if (kinds.isEmpty()) "" else ", said of ${kinds.sorted().joinToString(", ")}"
     }
 

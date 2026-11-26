@@ -30,7 +30,7 @@ sealed interface FeatureConversion {
  * form, so what reads it reads the same thing. Refused, saying why, where no exact equivalent exists.
  */
 fun Part.converting(feature: FeatureId, scripts: Frontend, values: Map<String, Quantity>): FeatureConversion {
-    val original = features.firstOrNull { it.id == feature } ?: return FeatureConversion.Refused("no feature ${feature.value}")
+    val original = featureOrNull(feature) ?: return FeatureConversion.Refused("no feature ${feature.value}")
     val converted = when (val conversion = otherFormOf(original, scripts, values)) {
         is Conversion.NotConvertible -> return FeatureConversion.Refused(conversion.reason)
         is Conversion.Converted -> conversion

@@ -89,7 +89,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
-import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlin.math.sign
 
@@ -175,7 +174,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         val corner = with(density) { CORNER_SNAP.toPx() }
         val aims =
             remember(shown, picking, width, height, corner) {
-                val snaps = SnapTrees(shown)
+                val snaps = lastPicks.snapsOf(shown)
                 ByCamera { seen -> Aim(shown, picking, seen, width to height, corner, snaps) }
             }
         val aimNow = remember(aims) { { aims.of(session.view.camera) } }
@@ -464,14 +463,14 @@ private class Picture(
             datum == null -> model
             point -> Pick.OnDatum(datum.feature)
             model is Pick.OnVertex || model is Pick.OnEdge -> model
-            !datum.sheet || model == null || datum.depth < faceDepthAt(at) -> Pick.OnDatum(datum.feature)
+            !datum.sheet || model == null || datum.depth < faceDepthAt(at, hovering) -> Pick.OnDatum(datum.feature)
             else -> model
         }
     }
 
     /** How far along the pointer's ray at [at] the face it meets first is; without end where it meets none. */
-    private fun faceDepthAt(at: Offset): Double =
-        aim.picking.hitAt(aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second))?.second
+    private fun faceDepthAt(at: Offset, warmOnly: Boolean): Double =
+        aim.picking.hitAt(aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second), warmOnly)?.second
             ?: Double.POSITIVE_INFINITY
 
     fun placeAt(at: Offset): SketchPlace? = placeAt(aim, at, Datums(datums.first, datums.second), reach)
@@ -521,7 +520,34 @@ private class Picture(
     fun placesAt(session: Session, at: Offset): List<SnapPlace> {
         val ray = aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second)
         val (face, depth) = aim.picking.hitAt(ray)?.takeIf { reach(it.first) } ?: return emptyList()
-        return session.roundPlaces(face, ray.origin + ray.direction * depth, rimsOf(face, pickables.edges.map { it.key }))
+        return session.roundPlaces(face, ray.origin + ray.direction * depth, rimsOf(face, pickables.edgesOf(face.body).map { it.key }))
+    }
+
+    /**
+     * Everything under a press held still at [at], as [everythingAt] lists it, as places to snap to: a vertex itself,
+     * the point of an edge nearest the press, the point of a face the press is over; construction geometry is not a place.
+     */
+    fun placesThrough(session: Session, at: Offset): List<SnapPlace> {
+        val ray = aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second)
+        val depths = aim.picking.hitsAlong(ray).toMap()
+        val over = ray.origin + ray.direction * (depths.values.minOrNull() ?: (aim.camera.target - ray.origin).dot(ray.direction))
+        val found = everythingAt(at).mapNotNull { pick ->
+            when (pick) {
+                is Pick.OnVertex -> Triple(pick, pick.key.vertex.position, Snapped.VERTEX) to pick.key.body
+                is Pick.OnEdge -> {
+                    val edge = pick.key.edge
+                    val point = nearestOnEdge(edge, ray) ?: edge.curve.point(edge.parameterOf(over))
+                    Triple(pick, point, Snapped.EDGE) to pick.key.body
+                }
+                is Pick.OnFace -> depths[pick.key]?.let { Triple(pick, ray.origin + ray.direction * it, Snapped.FACE) to pick.key.body }
+                is Pick.OnDatum -> null
+            }
+        }
+        val names = distinct(found.map { (place, _) -> describe(session, selectionOf(place.first)).orEmpty() })
+        return found.zip(names).map { (found, name) ->
+            val (place, body) = found
+            SnapPlace(name, place.second, place.third, BodyId(body), selectionOf(place.first))
+        }
     }
 
     /** Every face under [at] that may be picked, nearest first, those behind others too. */
@@ -548,13 +574,14 @@ private class ViewportActions(
  */
 private fun Session.listThrough(picture: Picture, at: Offset) {
     if (waitsForPlace) {
-        picture.placesAt(this, at).takeIf { it.isNotEmpty() }?.let { places ->
-            view.through = Through(at, emptyList(), places = places)
-            return
-        }
+        // Waiting for a place, the list offers places to snap to, never things to pick (owner, 2026-11-26): on a round
+        // face its rims and centres, elsewhere everything under the press.
+        val places = picture.placesAt(this, at).ifEmpty { picture.placesThrough(this, at) }
+        view.through = places.takeIf { it.isNotEmpty() }?.let { Through(at, emptyList(), places = it) }
+        return
     }
     val found = picture.everythingAt(at)
-    val picks = rimsPicked(found, picture.pickables.edges.map { it.key })?.let { (face, rims) ->
+    val picks = rimsPicked(found) { body -> picture.pickables.edgesOf(body).map { it.key } }?.let { (face, rims) ->
         found.flatMap { pick -> if (pick == Pick.OnFace(face)) listOf(pick) + rims.map(Pick::OnEdge) else listOf(pick) }
     } ?: found
     view.through = picks.takeIf { it.isNotEmpty() }?.let { Through(at, it, wholesOf(it)) }
@@ -617,6 +644,7 @@ private class ViewportGestures(private val session: Session, private val picture
 
     // How far apart in time and place two clicks make a double click, as the pointer's own configuration says.
     private var configuration: ViewConfiguration? = null
+    private val wheelZoom = WheelZoom(session)
 
     /**
      * A step of the pointer: hover, press, drag, release and the wheel, its moves and turns once a frame (pointerSteps),
@@ -822,7 +850,7 @@ private class ViewportGestures(private val session: Session, private val picture
             session.view.partDragSays = null
             session.view.partDragSnap = null
             if (it.begun) session.endGesture()
-            if (dragging) session.offerJoint(it.snapped)
+            if (dragging) session.offerJoint(it.part, it.snapped)
         }
         // A view turned or moved looks at what is at its middle, whatever point the drag left the camera turning about.
         if (movedView) session.lookingAtMiddle(picture().aim)
@@ -977,7 +1005,7 @@ private class ViewportGestures(private val session: Session, private val picture
         when {
             curve != null -> session.pickCurve(curve, adding, double)
             edge != null -> session.pickEdge(feature, edge, adding)
-            else -> session.view.pickingCurves = null
+            else -> session.stopPickingCurves()
         }
     }
 
@@ -1125,8 +1153,8 @@ private class ViewportGestures(private val session: Session, private val picture
      */
     private fun selectChain(key: EdgeKey, at: Offset, adding: Boolean) {
         val picture = picture()
-        val drawn = picture.pickables.edges
-        val start = drawn.firstOrNull { it.key == key } ?: return
+        val drawn = picture.pickables.edgesOf(key.body)
+        val start = picture.pickables.drawn(key) ?: return
         val before = selectedBefore.picks
         val chain = edgeChain(start, drawn, before.faces.singleOrNull(), picture.aim.camera.facing, picture.faceAt(at))
         val edges = if (adding) (before.edges + chain).distinct() else chain
@@ -1166,13 +1194,11 @@ private class ViewportGestures(private val session: Session, private val picture
     private fun zoom(wheel: Float, at: Offset, width: Int, height: Int) {
         // 3DxWare turns a cap tilted in an app it has no profile for into wheel notches too: the cap moves the view already.
         if (actions.flying()) return
-        // Towards what is under the pointer, as far as it truly is: the same view zooms the same however it came there.
-        val under = session.viewPointAt(picture().aim, at)
-        val factor = exp(wheel.toDouble() * ZOOM_RATE)
         val aim = picture().aim
-        val zoomed = session.view.camera.zoomed(factor, at.x.toDouble(), at.y.toDouble(), width, height, under)
-        // Zoomed and looking at what is at the middle then, as one change of the camera a frame, not two.
-        session.view.camera = session.middleLookedAt(Aim(aim.scene, aim.picking, zoomed, aim.size, aim.snap, aim.snaps))
+        val camera = session.view.camera
+        val size = width to height
+        val now = if (aim.camera == camera && aim.size == size) aim else Aim(aim.scene, aim.picking, camera, size, aim.snap, aim.snaps)
+        session.view.camera = wheelZoom.step(now, wheel, at)
     }
 }
 
@@ -1308,26 +1334,25 @@ internal fun faceMoveHandles(session: Session, face: FaceKey): Pair<FeatureId?, 
     } ?: (null to emptyList())
 
 /** The handles of [feature]'s sizes, of its sides and of its script's roles, from every side. */
-private fun sizeHandlesOf(session: Session, feature: FeatureId): List<Handle> =
-    session.part.features.firstOrNull { it.id == feature }?.let {
-        val scope = session.evaluation.frameOf(it.element)
-        val values = session.evaluation.parameters.inScope
-        // What its numbers place, as it is made, stands where its own location and rotation take what it makes.
-        val motion = session.ownMotionOf(feature)?.takeIf { motion -> motion != OwnMotion.NONE }
-        (
-            handlesOf(
-                it,
-                values,
-                session.evaluation.sketches,
-                session.sweptBy(feature),
-                scope,
-                session.lockedParameters(),
-            ) { sketch ->
-                sketchOf(session, sketch)
-            } + ballHandlesOf(it, values, null, scope)
-            ).map { handle -> motion?.let(handle::carried) ?: handle } +
-            madeHandlesOf(it, values, session.view.shown, session.evaluation.turnOf(feature), session.evaluation.pathLengthOf(feature))
-    }.orEmpty() + session.offsetHandlesOf(feature) + session.ownScriptHandlesOf(feature) + session.codeFaceHandlesOf(feature)
+private fun sizeHandlesOf(session: Session, feature: FeatureId): List<Handle> = session.part.featureOrNull(feature)?.let {
+    val scope = session.evaluation.frameOf(it.element)
+    val values = session.evaluation.parameters.inScope
+    // What its numbers place, as it is made, stands where its own location and rotation take what it makes.
+    val motion = session.ownMotionOf(feature)?.takeIf { motion -> motion != OwnMotion.NONE }
+    (
+        handlesOf(
+            it,
+            values,
+            session.evaluation.sketches,
+            session.sweptBy(feature),
+            scope,
+            session.lockedParameters(),
+        ) { sketch ->
+            sketchOf(session, sketch)
+        } + ballHandlesOf(it, values, null, scope)
+        ).map { handle -> motion?.let(handle::carried) ?: handle } +
+        madeHandlesOf(it, values, session.view.shown, session.evaluation.turnOf(feature), session.evaluation.pathLengthOf(feature))
+}.orEmpty() + session.offsetHandlesOf(feature) + session.ownScriptHandlesOf(feature) + session.codeFaceHandlesOf(feature)
 
 /** The handles of [feature]'s script's roles, where its own location and rotation take what it makes. */
 private fun Session.ownScriptHandlesOf(feature: FeatureId): List<Handle> {
@@ -1485,7 +1510,7 @@ private fun copyHandles(
     val mesh = session.view.shown.meshOf(face) ?: return null
     val middle = middleOf(face.face, mesh) ?: return null
     val normal = face.face.normalAt(middle)
-    val source = session.view.shown.faces.firstOrNull { !ofAnotherPart(it.body) && it.face.name == original }
+    val source = session.view.drawing.own.firstNotNullOfOrNull { session.view.shown.keyNamed(it.id, original) }
     val maker = makerOf(original)
     val sized = source?.let { key ->
         val sourceMesh = session.view.shown.meshOf(key)
@@ -1621,7 +1646,6 @@ private const val PARALLEL = 1e-9
 private const val HALF = 0.5
 
 private const val ORBIT_RATE = 0.008
-private const val ZOOM_RATE = 0.12
 private const val FULL_TURN = 2 * PI
 private const val TURN_MILLIS = 260
 
@@ -1653,6 +1677,7 @@ private const val OUTSIDE = 10_000f
 internal class LastPicks {
     private var picking: Pair<Scene, Picking>? = null
     private var pickables: Pair<Scene, Pickables>? = null
+    private var snaps: SnapTrees? = null
 
     /** How many times picking structures have been made for a scene. */
     var made = 0
@@ -1663,6 +1688,10 @@ internal class LastPicks {
             picking = scene to it
             made++
         }
+
+    /** The scene's snap trees, each body's kept from the last scene's while it is drawn as it was. */
+    fun snapsOf(scene: Scene): SnapTrees = snaps?.takeIf { it.scene === scene }
+        ?: SnapTrees(scene, snaps).also { snaps = it }
 
     fun pickablesOf(scene: Scene): Pickables = pickables?.takeIf { it.first === scene }?.second
         ?: Pickables(scene, pickables?.second).also {

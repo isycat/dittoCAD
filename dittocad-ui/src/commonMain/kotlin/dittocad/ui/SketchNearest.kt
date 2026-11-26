@@ -9,7 +9,7 @@ import dittocad.model.document.SketchDefinition
 import dittocad.model.evaluation.SolvedSketch
 
 /** The curve of [this] sketch with [id], or null. */
-internal fun SketchDefinition.curveOf(id: SketchCurveId): SketchCurve? = curves.firstOrNull { it.id == id }
+internal fun SketchDefinition.curveOf(id: SketchCurveId): SketchCurve? = curvesById[id]
 
 /**
  * Where sketch curves come nearest, as solved, read as the gap and touching constraints read them: a line along its

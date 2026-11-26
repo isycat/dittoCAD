@@ -31,7 +31,7 @@ object TangentEdges {
         val earlier = if (own >= 0) {
             evaluation.order.subList(0, own)
         } else {
-            evaluation.order.filter { step -> part.features.indexOfFirst { it.id == step } in 0 until listed }
+            evaluation.order.filter { step -> part.featurePlaces[step] in 0 until listed }
         }
         val seen = LinkedHashMap<BodyId, Body>()
         earlier.forEach { step -> evaluation.featureBodies[step].orEmpty().forEach { (id, body) -> seen[id] = body } }

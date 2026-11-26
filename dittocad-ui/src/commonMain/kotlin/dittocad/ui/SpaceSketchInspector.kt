@@ -55,7 +55,7 @@ fun spaceOffers(space: SpaceSketch, solved: SolvedSpaceSketch, picked: List<Sket
 
 /** Where line [id] of [space] runs as [solved] has it, from its start to its end. */
 private fun spanOf(space: SpaceSketch, solved: SolvedSpaceSketch, id: SketchCurveId): dittocad.kernel.math.Vec3? {
-    val line = space.lines.firstOrNull { it.id == id } ?: return null
+    val line = space.linesById[id] ?: return null
     val start = solved.points[line.start] ?: return null
     return solved.points[line.end]?.minus(start)
 }

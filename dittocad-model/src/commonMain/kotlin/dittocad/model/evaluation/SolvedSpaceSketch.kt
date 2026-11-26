@@ -341,7 +341,7 @@ private fun chainedFrom(
     points: Map<SketchPointId, Vec3>,
     linear: Double,
 ): SweepPath? {
-    val lines = along.curves.mapNotNull { id -> space.lines.firstOrNull { it.id == id } }
+    val lines = along.curves.mapNotNull { id -> space.linesById[id] }
     val ends = lines.flatMap { listOf(it.start, it.end) }.groupingBy { it }.eachCount().filterValues { it == 1 }.keys
     val onPlane = { id: SketchPointId -> points[id]?.let { abs((it - profile.origin) dot profile.z) <= linear } == true }
     // A line it names that the sketch lacks leaves the path broken.

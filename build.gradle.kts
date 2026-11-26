@@ -6,6 +6,7 @@ import org.jetbrains.kotlin.gradle.targets.wasm.binaryen.BinaryenEnvSpec
 import org.jetbrains.kotlin.gradle.targets.wasm.binaryen.BinaryenPlugin
 import org.jetbrains.kotlin.gradle.targets.wasm.d8.D8EnvSpec
 import org.jetbrains.kotlin.gradle.targets.wasm.d8.D8Plugin
+import org.gradle.process.ExecOperations
 import org.jlleitschuh.gradle.ktlint.KtlintExtension
 
 plugins {
@@ -133,31 +134,81 @@ val detektSources = listOf("commonMain", "commonTest", "jvmMain", "jvmTest", "wa
 
 // wgpu's native library, as kool's WebGPU backend loads it: wgpu4k extracts it into the first folder on
 // java.library.path (the JDK's own bin) as it loads, so test JVMs running side by side would write the file another is
-// loading. It is extracted once here, under the name wgpu4k looks for, and the test JVMs and the exe's runtime find it.
-val wgpuNative: Configuration by configurations.creating
-dependencies { wgpuNative("io.ygdrasil:wgpu4k-native-jvm:${libs.versions.wgpu4k.native.get()}") }
-// Gradle's own archive reader, which a task may keep where the configuration is cached; the script's zipTree may not.
-interface Archives {
-    @get:javax.inject.Inject
-    val reader: ArchiveOperations
-}
-val archiveReader = objects.newInstance<Archives>().reader
-val wgpuLibrary by tasks.registering(Sync::class) {
-    description = "Extracts wgpu's native library for this machine, as wgpu4k names it"
-    val archives = archiveReader
-    val name = "WGPU-${libs.versions.wgpu.library.get()}"
-    val os = System.getProperty("os.name").lowercase()
-    val (folder, file) = when {
-        "windows" in os -> "win32-x86-64" to "$name.dll"
-        "mac" in os -> "darwin-${if (System.getProperty("os.arch") == "aarch64") "aarch64" else "x86-64"}" to "lib$name.dylib"
-        else -> "linux-${if (System.getProperty("os.arch") == "aarch64") "aarch64" else "x86-64"}" to "lib$name.so"
+// loading. It is put once in build/native/wgpu, under the name wgpu4k looks for, and the test JVMs and the exe's runtime
+// find it there. It is built from wgpu-native's source at the release wgpu4k's bindings were made for, with
+// tools/wgpu-native's patches: wgpu-native's C API before v29 cannot ask wgpu for small GPU memory blocks, and its
+// default blocks of 128 to 512 MB each held most of a small model's memory. Cargo (Rust) builds it once per machine.
+val wgpuNativeRelease = libs.versions.wgpu.native.get()
+val wgpuNativeDir = layout.buildDirectory.dir("wgpu-native")
+val wgpuNativePatches = fileTree("tools/wgpu-native") { include("*.patch") }
+val wgpuNativeSource by tasks.registering {
+    description = "Fetches wgpu-native's source at the pinned release and applies tools/wgpu-native's patches"
+    val release = wgpuNativeRelease
+    val patches = wgpuNativePatches
+    val source = wgpuNativeDir.map { it.dir("source") }
+    val run = objects.newInstance<Runs>().exec
+    inputs.property("release", release)
+    inputs.files(patches)
+    outputs.dir(source)
+    doLast {
+        val dir = source.get().asFile
+        dir.deleteRecursively()
+        run.exec {
+            commandLine(
+                "git", "-c", "advice.detachedHead=false", "clone", "--quiet", "--depth", "1", "--branch", release,
+                "--recurse-submodules", "--shallow-submodules", "https://github.com/gfx-rs/wgpu-native", dir.path,
+            )
+        }
+        patches.files.sorted().forEach { patch -> run.exec { workingDir(dir); commandLine("git", "apply", patch.path) } }
     }
-    from(wgpuNative.elements.map { jars -> jars.map { archives.zipTree(it) } }) {
-        include("$folder/*")
-        eachFile { path = file }
-        includeEmptyDirs = false
+}
+val wgpuNativeBuild by tasks.registering(Exec::class) {
+    description = "Builds wgpu's native library for this machine from the patched source"
+    val source = wgpuNativeDir.map { it.dir("source") }
+    inputs.dir(source)
+    outputs.dir(wgpuNativeDir.map { it.dir("target/release") })
+    dependsOn(wgpuNativeSource)
+    workingDir(source)
+    environment("CARGO_TARGET_DIR", wgpuNativeDir.get().dir("target").asFile.path)
+    commandLine("cargo", "build", "--release", "--quiet", "--lib")
+}
+// This machine's library as cargo names it, and as wgpu4k looks for it: in its own jar's folder for the platform (where
+// it extracts it from on Linux, every start) and on java.library.path (where it loads it from on Windows and macOS).
+val wgpuPlatform = run {
+    val os = System.getProperty("os.name").lowercase()
+    val arch = if (System.getProperty("os.arch") == "aarch64") "aarch64" else "x86-64"
+    val name = "WGPU-${libs.versions.wgpu.library.get()}"
+    when {
+        "windows" in os -> listOf("wgpu_native.dll", "win32-x86-64/WGPU.dll", "$name.dll")
+        "mac" in os -> listOf("libwgpu_native.dylib", "darwin-$arch/libWGPU.dylib", "lib$name.dylib")
+        else -> listOf("libwgpu_native.so", "linux-$arch/libWGPU.so", "lib$name.so")
+    }
+}
+val wgpuLibrary by tasks.registering(Sync::class) {
+    description = "Puts wgpu's native library for this machine where the test JVMs and the exe find it, as wgpu4k names it"
+    val (built, _, file) = wgpuPlatform
+    from(wgpuNativeBuild.map { it.outputs.files }) {
+        include(built)
+        rename { file }
     }
     into(layout.buildDirectory.dir("native/wgpu"))
+}
+/** The library in a jar laid out as wgpu4k's own: put ahead of wgpu4k's jar on a classpath, its copy is the one found. */
+val wgpuLibraryJar by tasks.registering(Jar::class) {
+    description = "Puts wgpu's native library for this machine in a jar laid out as wgpu4k's"
+    val (built, resource, _) = wgpuPlatform
+    from(wgpuNativeBuild.map { it.outputs.files }) {
+        include(built)
+        rename { resource.substringAfter('/') }
+        into(resource.substringBefore('/'))
+    }
+    archiveFileName.set("wgpu-native.jar")
+    destinationDirectory.set(layout.buildDirectory.dir("native"))
+}
+// Gradle's way to run a command from a task's action, which a task may keep where the configuration is cached.
+interface Runs {
+    @get:javax.inject.Inject
+    val exec: ExecOperations
 }
 
 subprojects {

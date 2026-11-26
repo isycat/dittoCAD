@@ -87,7 +87,7 @@ internal fun partMaterialCommand(category: String) = Command(
     available = { workspace ->
         workspace.front?.let { session ->
             val picked = session.view.selection as? Selection.Part
-            picked != null && session.view.sketch.feature == null && session.document.parts.any { it.id == picked.id && it.from == null }
+            picked != null && session.view.sketch.feature == null && session.document.partsById[picked.id]?.let { it.from == null } == true
         } == true
     },
 ) { workspace ->

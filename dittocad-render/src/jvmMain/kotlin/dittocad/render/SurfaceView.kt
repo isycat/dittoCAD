@@ -363,6 +363,7 @@ class SurfaceView(private val surface: Component) {
         }
         contextMadeAt = System.nanoTime()
         return ModelView(packs = packs).also {
+            HeldGeometry.view(it, "surface")
             context.scenes += it.kool
             view = it
         }

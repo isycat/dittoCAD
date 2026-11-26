@@ -29,8 +29,8 @@ private data class Held(val at: AssemblyId?, val place: Int, val kind: Int, val 
 
 /** The level [member] is in: its assembly, or null for the document's own level; null too where it is not there. */
 fun Document.levelOf(member: Member): AssemblyId? = when (member) {
-    is Member.OfPart -> parts.firstOrNull { it.id == member.id }?.assembly
-    is Member.OfAssembly -> assemblies.firstOrNull { it.id == member.id }?.parent
+    is Member.OfPart -> partsById[member.id]?.assembly
+    is Member.OfAssembly -> assembliesById[member.id]?.parent
 }
 
 /**

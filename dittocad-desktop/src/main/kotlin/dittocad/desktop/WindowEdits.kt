@@ -1,5 +1,6 @@
 package dittocad.desktop
 
+import androidx.compose.ui.graphics.ImageBitmap
 import dittocad.kernel.geometry.Line
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.ProfileDefinition
@@ -15,6 +16,7 @@ import java.awt.event.FocusEvent
 import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
 import java.awt.event.MouseEvent
+import javax.swing.SwingUtilities
 
 internal const val FILLET_ENTER = "fillet-enter"
 internal const val MENU_ESCAPE = "menu-escape"
@@ -171,8 +173,14 @@ internal fun bugReport(
     val box = checkNotNull(session)
     waitUntil("the box evaluated") { !box.evaluating && box.evaluation.bodies.isNotEmpty() }
     onWindow { target.dispatchEvent(FocusEvent(target, FocusEvent.FOCUS_GAINED)) }
+    // Report 1. The window's middle is as light
+    // as F12 takes it and once Escape has closed the dialog as before.
+    val window = SwingUtilities.getWindowAncestor(target)
+    Thread.sleep(SETTLE_MILLIS)
+    val before = pictureOf(window).getOrNull()?.let(::middleLight)
     press(target, onWindow, KeyEvent.VK_F12, KeyEvent.CHAR_UNDEFINED)
     waitUntil("the bug report's dialog open") { reporting.draft != null }
+    val taken = reporting.draft?.screenshot?.let(::middleLight)
     waitUntil("its description taking the keys") { workspace.keysOwned }
     println("Window check: $BUG_REPORT: F12 opened the dialog with the description taking the keys")
     press(target, onWindow, KeyEvent.VK_ESCAPE, KeyEvent.CHAR_UNDEFINED)
@@ -180,8 +188,36 @@ internal fun bugReport(
     repeat(CLOSE_TRIES) { if (!closed) onWindow { closed = reporting.draft == null }.also { Thread.sleep(TRY_MILLIS) } }
     if (!closed) stop("Escape left the bug report's dialog open")
     if (reporting.busy) stop("Escape left a report being written")
-    println("Window check: $BUG_REPORT: Escape closed it")
+    Thread.sleep(SETTLE_MILLIS)
+    val after = pictureOf(window).getOrNull()?.let(::middleLight)
+    if (before != null) {
+        taken?.let { if (it < before * LIGHT_KEPT) stop("$BUG_REPORT: the window darkened as F12 took it ($before to $it)") }
+        after?.let { if (it < before * LIGHT_KEPT) stop("$BUG_REPORT: the window stayed darker after the dialog closed ($before to $it)") }
+    }
+    println("Window check: $BUG_REPORT: Escape closed it; the window's middle as light before, as taken and after: $before, $taken, $after")
 }
+
+/** How light the middle half of [image] is, on average, from 0 (black) to 255 (white). */
+private fun middleLight(image: ImageBitmap): Double {
+    val (width, height) = image.width / MIDDLE_HALF to image.height / MIDDLE_HALF
+    val pixels = IntArray(width * height)
+    image.readPixels(pixels, image.width / MIDDLE_FROM, image.height / MIDDLE_FROM, width, height)
+    val light = pixels.sumOf { pixel ->
+        ((pixel shr RED_SHIFT and CHANNEL) + (pixel shr GREEN_SHIFT and CHANNEL) + (pixel and CHANNEL)).toLong()
+    }
+    return light.toDouble() / CHANNELS / pixels.size.coerceAtLeast(1)
+}
+
+private const val SETTLE_MILLIS = 500L
+private const val CHANNEL = 0xff
+private const val RED_SHIFT = 16
+private const val GREEN_SHIFT = 8
+private const val CHANNELS = 3
+private const val MIDDLE_HALF = 2
+private const val MIDDLE_FROM = 4
+
+// The share of its lightness the window's middle keeps through F12 and Cancel, frame to frame noise aside.
+private const val LIGHT_KEPT = 0.97
 
 /** [code] pressed, typed where it types [char], and let go, with [modifiers], as the system hands a key to [target]. */
 private fun press(target: Component, onWindow: (() -> Unit) -> Unit, code: Int, char: Char, modifiers: Int = 0) {

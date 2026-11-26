@@ -7,17 +7,116 @@ import dittocad.model.document.Joint
 import dittocad.model.document.JointKind
 import dittocad.model.document.PartId
 import dittocad.viewport.FaceKey
+import kotlin.math.abs
 
 /**
- * After a part is let go, the joint its drag took it onto, [snapped], offered, not made; none where the drag snapped to
- * nothing. The drag looks for that joint at each step, among the faces of the parts near it alone ([Snapping]), and
- * places the part so it holds: letting go searches nothing again (owner, 2026-11-26: a second search on letting go,
- * every face of the part against every face drawn, froze the window 6 to 11.8 s on the RC buggy, and could offer a
- * joint the drag had found would not hold).
+ * After part [part] is let go, the joint its faces suggest with another part's, as drawn: [snapped], the joint the drag
+ * took it onto, where it was; else a flat face lying against another, facing it, where they overlap, or a round face on
+ * another's axis. The nearest is offered, not made. The search runs aside, off the window's thread ([JointSearch]),
+ * and its offer is shown unless another part was let go or something was picked since (owner, 2026-11-26: it froze the
+ * window up to 11.8 s on the RC buggy).
  */
-internal fun Session.offerJoint(snapped: Joint?) {
-    if (view.inPart || snapped == null) return
-    view.jointOffer = inferredOnAxis(snapped.copy(name = freeName(JOINT, document.joints.map { it.name })))
+internal fun Session.offerJoint(part: PartId, snapped: Joint? = null) {
+    if (view.inPart) return
+    val asked = ++view.jointAsked
+    snapped?.let {
+        view.jointOffer = inferredOnAxis(it.copy(name = freeName(JOINT, document.joints.map { joint -> joint.name })))
+        return
+    }
+    val faces = view.shown.faces.filterNot { it.body.startsWith(CLASH) }
+    val drawing = view.drawing
+    val picked = view.selection
+    val (mine, theirs) = faces.partition { drawing.partOf(it.body) == part }
+    val joined = document.joints.flatMap { listOf(it.a, it.b) }.toSet()
+    evaluations.runAside({ JointSearch(mine, theirs) { partFaceOf(it, drawing) !in joined } }) { search ->
+        if (view.jointAsked != asked || view.selection !== picked || view.inPart) return@runAside
+        val (other, one, kind) = search.best ?: return@runAside
+        view.jointOffer = inferredOnAxis(Joint(freeName(JOINT, document.joints.map { it.name }), partFaceOf(other), partFaceOf(one), kind))
+    }
+}
+
+/**
+ * The nearest fit of a face of [mine] with a face of [theirs], one of the two [free] (not yet held by a joint), as
+ * (theirs, mine, kind): the first of the nearest, in the order of [mine] then of [theirs], as weighing every pair finds
+ * it. Each face's middle and reach are found once, not once a pair; flat faces are paired only where their middles are
+ * near enough to lie against each other (found by where they stand along x), round faces only with round faces.
+ */
+internal class JointSearch(mine: List<FaceKey>, theirs: List<FaceKey>, free: (FaceKey) -> Boolean) {
+    /** A face with its middle and how far it reaches from it, and its place in its list. */
+    private class Measured(val key: FaceKey, val at: Int) {
+        val middle = faceMiddle(key)
+        val reach =
+            key.face.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }.maxOfOrNull { it.distanceTo(middle) } ?: 0.0
+    }
+
+    /** How many pairs were weighed: what the search cost, for tests. */
+    var pairsWeighed = 0
+        private set
+
+    val best: Triple<FaceKey, FaceKey, JointKind>?
+
+    init {
+        val flat = { faces: List<FaceKey> ->
+            faces.withIndex().filter { it.value.face.surface is Plane }.map { Measured(it.value, it.index) }
+        }
+        val round = { faces: List<FaceKey> ->
+            faces.withIndex().filter { it.value.face.surface is Cylinder }.map { Measured(it.value, it.index) }
+        }
+        var found: Triple<Measured, Measured, Pair<JointKind, Double>>? = null
+        val offer = { other: Measured, one: Measured ->
+            pairsWeighed++
+            val fit = fitOf(other, one)
+            if (fit != null && (free(other.key) || free(one.key))) {
+                val was = found
+                if (was == null || before(fit.second, one.at, other.at, was)) found = Triple(other, one, fit)
+            }
+        }
+        val theirFlat = flat(theirs).sortedBy { it.middle.x }
+        val widest = theirFlat.maxOfOrNull { it.reach } ?: 0.0
+        for (one in flat(mine)) {
+            // Flat faces lie against each other only where their middles are within reach of both and NEAR across.
+            val half = NEAR + one.reach + widest
+            val from = theirFlat.binarySearchBy(one.middle.x - half) { it.middle.x }.let { if (it < 0) -it - 1 else it }
+            var at = from
+            while (at > 0 && theirFlat[at - 1].middle.x >= one.middle.x - half) at--
+            while (at < theirFlat.size && theirFlat[at].middle.x <= one.middle.x + half) {
+                val other = theirFlat[at++]
+                if (other.middle.distanceTo(one.middle) <= NEAR + one.reach + other.reach) offer(other, one)
+            }
+        }
+        val theirRound = round(theirs)
+        for (one in round(mine)) for (other in theirRound) offer(other, one)
+        best = found?.let { (other, one, fit) -> Triple(other.key, one.key, fit.first) }
+    }
+
+    /**
+     * Whether a fit [far] off, of my face [mine] and their face [their], comes before [was]: the nearer; where as near,
+     * the first in the order every pair was once weighed in, mine then theirs.
+     */
+    private fun before(far: Double, mine: Int, their: Int, was: Triple<Measured, Measured, Pair<JointKind, Double>>): Boolean = when {
+        far != was.third.second -> far < was.third.second
+        mine != was.second.at -> mine < was.second.at
+        else -> their < was.first.at
+    }
+
+    /** How [a] and [b] could be joined where they are, and how far they are from it; null where they are not near. */
+    private fun fitOf(a: Measured, b: Measured): Pair<JointKind, Double>? {
+        val (one, other) = a.key.face.surface to b.key.face.surface
+        return when {
+            one is Plane && other is Plane -> {
+                val facing = (one.frame.z dot other.frame.z) * (if (a.key.face.forward == b.key.face.forward) 1.0 else -1.0)
+                val gap = abs(one.signedDistance(b.middle))
+                val across = (b.middle - a.middle).let { it - one.frame.z * (it dot one.frame.z) }.length
+                (JointKind.MATE to gap).takeIf { facing <= -ALIGNED && gap <= NEAR && across <= a.reach + b.reach }
+            }
+            one is Cylinder && other is Cylinder -> {
+                val along = abs(one.frame.z dot other.frame.z)
+                val off = (other.frame.origin - one.frame.origin).let { it - one.frame.z * (it dot one.frame.z) }.length
+                (JointKind.CONCENTRIC to off).takeIf { along >= ALIGNED && off <= minOf(one.radius, other.radius) }
+            }
+            else -> null
+        }
+    }
 }
 
 /**
@@ -46,6 +145,10 @@ internal fun Session.partsToJoin(): Pair<PartId, PartId>? {
 }
 
 private const val JOINT = "Joint"
+
+// Faces within 3 degrees of facing one way, and this near, are near enough to be offered a joint.
+private val ALIGNED = kotlin.math.cos(3.0 * kotlin.math.PI / 180.0)
+private const val NEAR = 2.0
 
 /** How two [faces] are held as their shapes suggest: flat mated, round on one axis, balls at one centre, else parallel. */
 internal fun kindOf(faces: List<FaceKey>): JointKind = when {

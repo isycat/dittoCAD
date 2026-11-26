@@ -7,7 +7,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import dittocad.model.document.Document
+import dittocad.model.document.PartId
 import dittocad.model.evaluation.Problem
+import dittocad.model.evaluation.assembliesHolding
+import dittocad.model.evaluation.assembly
 import kotlinx.coroutines.channels.Channel
 
 /** A part of a screenshot, in its pixels, from [left] and [top] up to but not including [right] and [bottom]. */
@@ -181,10 +184,14 @@ class BugReporting(private val place: BugReportPlace, private val preferences: P
      * Keeps a report of the edit from [before] to [after] in [session], which made [problems] newly fail, with no dialog:
      * the window as it is, both documents and the history, so the failure can be replayed without asking anyone for it.
      */
-    fun fileFailure(session: Session, before: Document, after: Document, problems: List<Problem>) {
-        val said = problems.joinToString("\n") { problem ->
-            val feature = problem.feature?.let { session.part.featureOrNull(it)?.name ?: it.value }
-            "- ${feature?.let { "$it: " }.orEmpty()}${problem.message}${problem.fault?.let { " (fault: $it)" }.orEmpty()}"
+    fun fileFailure(session: Session, before: Document, after: Document, problems: List<Pair<PartId, Problem>>) {
+        val said = problems.joinToString("\n") { (part, problem) ->
+            // Named in the part that failed, by its path through its assemblies, never in the part on screen (reports 95, 106).
+            val failed = after.partsById[part]
+            val path = after.assembliesHolding(part).reversed().map { after.assembly(it).name } + (failed?.name ?: part.value)
+            val feature = problem.feature?.let { failed?.featureOrNull(it)?.name ?: it.value }
+            val where = (path + listOfNotNull(feature)).joinToString(" / ")
+            "- $where: ${problem.message}${problem.fault?.let { " (fault: $it)" }.orEmpty()}"
         }
         val description = "The app filed this itself: the edit from $BEFORE_NAME to the document made these newly fail.\n\n$said"
         asks.trySend(Ask.Failure(description, ReportContext.ofFailure(session, before, after)))

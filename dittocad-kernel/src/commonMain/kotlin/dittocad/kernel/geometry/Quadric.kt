@@ -21,6 +21,19 @@ internal fun Cylinder.quadric(origin: Vec3): Quadric {
     return Quadric(across, -across(centre), (centre dot across(centre)) - radius * radius)
 }
 
+/**
+ * The cone as a quadric about [origin]: the squared distance from its axis less its squared radius at that height, on
+ * both nappes.
+ */
+internal fun Cone.quadric(origin: Vec3): Quadric {
+    val axis = frame.z
+    val steep = 1.0 + slope * slope
+    val m = { v: Vec3 -> v - axis * ((v dot axis) * steep) }
+    val centre = frame.origin - origin
+    val mc = m(centre)
+    return Quadric(m, -mc - axis * (radius * slope), (centre dot mc) + 2 * radius * slope * (centre dot axis) - radius * radius)
+}
+
 /** The sphere as a quadric about [origin]. */
 internal fun Sphere.quadric(origin: Vec3): Quadric {
     val centre = frame.origin - origin

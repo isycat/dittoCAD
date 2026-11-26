@@ -26,7 +26,7 @@ internal fun UiRun.spaceSketch(): String {
         val body = bodyOf(session, box)
         val maker = box.creator.value
         val facing = session.view.camera.facing
-        val top = body.faces.single { it.name == FaceName("$maker.top") }
+        val top = checkNotNull(body.faceOfName(FaceName("$maker.top")))
         val side = body.faces.filter { it.name.value.startsWith("$maker.side") }
             .minBy { it.normalAt(middleOf(it)) dot facing }
         middleOf(top) to middleOf(side)

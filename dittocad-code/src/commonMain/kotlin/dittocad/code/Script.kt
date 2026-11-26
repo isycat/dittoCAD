@@ -70,7 +70,10 @@ data class Declarations(
 )
 
 /** A script's run: what it declares, and every literal of its source as a control. */
-data class Script(val declarations: Declarations, val controls: List<Control>)
+data class Script(val declarations: Declarations, val controls: List<Control>) {
+    /** The controls by id, found once a script; the first of an id. */
+    val controlsById: Map<ControlId, Control> by lazy { controls.asReversed().associateBy { it.id } }
+}
 
 /** A control's identity within one source text. */
 @JvmInline

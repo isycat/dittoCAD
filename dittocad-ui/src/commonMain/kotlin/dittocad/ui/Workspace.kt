@@ -196,6 +196,15 @@ class Workspace(
             return withMaterials?.takeIf { it.first === own }?.second ?: (Commands.STANDARD + own).also { withMaterials = own to it }
         }
 
+    /** The commands by id, found again only when they change; the first of an id. */
+    val commandsById: Map<String, Command>
+        get() {
+            val all = commands
+            return byId?.takeIf { it.first === all }?.second ?: all.asReversed().associateBy { it.id }.also { byId = all to it }
+        }
+
+    private var byId: Pair<List<Command>, Map<String, Command>>? = null
+
     // The commands with the saved materials' own, made again only when the library changes.
     private var withMaterials: Pair<List<Command>, List<Command>>? = null
 
@@ -233,7 +242,7 @@ class Workspace(
 
     /** Runs command [id] if it is available; returns whether it ran. */
     fun runCommand(id: String): Boolean {
-        val command = commands.firstOrNull { it.id == id }?.takeIf { it.actsOnPicks(this) && it.available(this) } ?: return false
+        val command = commandsById[id]?.takeIf { it.actsOnPicks(this) && it.available(this) } ?: return false
         // The tool open, chosen again by its button or its key, closes, as leaving it does (owner, 2026-11-20).
         if (front?.closesTool(id) == true) return true
         // Another tool started ends the one open first, as going anywhere else does (report 590), what is picked kept for

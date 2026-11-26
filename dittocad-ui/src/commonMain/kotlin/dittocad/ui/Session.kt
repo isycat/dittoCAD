@@ -39,6 +39,7 @@ import dittocad.model.document.lockedChanged
 import dittocad.model.document.lockedPartChanged
 import dittocad.model.document.parametersAbove
 import dittocad.model.document.partFound
+import dittocad.model.evaluation.EditedList
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.FeatureOutcome
@@ -48,6 +49,7 @@ import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.TargetChange
 import dittocad.model.evaluation.TargetsBefore
 import dittocad.model.evaluation.buildsOn
+import dittocad.model.evaluation.edited
 import dittocad.model.evaluation.elementMaking
 import dittocad.model.evaluation.followingInstances
 import dittocad.model.evaluation.isMirrorImage
@@ -743,7 +745,7 @@ class Session(
         val kept = if (refreshing || keptValues.all { (next, part) -> part === next }) {
             proposed
         } else {
-            proposed.copy(parts = proposed.parts.map { next -> keptValues.firstOrNull { it.first === next }?.second ?: next })
+            keptValues.fold(proposed) { kept, (next, part) -> if (part === next) kept else kept.updatingPart(next.id) { part } }
         }
         // Every linked assembly holds what its source holds, so an edit of the source shows in each instance.
         val next = instancesFollowing(kept)
@@ -781,9 +783,9 @@ class Session(
             held = true
             return
         }
-        if (next.parts.none { it.id == active }) active = next.parts.first().id
+        if (next.partFound(active) == null) active = next.parts.first().id
         // An instance opened that is no longer one, as unlinked, is edited as itself.
-        if (next.parts.none { it.id == seenAs }) seenAs = active else editedPart = next.sourceOf(seenAs)
+        if (next.partFound(seenAs) == null) seenAs = active else editedPart = next.sourceOf(seenAs)
         val asked = ++revision
         val before = evaluated
         val dragging = gestureStart != null
@@ -885,14 +887,15 @@ class Session(
     private var solidShown = 0
 
     /**
-     * Each part of [next] as a step of a drag in its open sketch [sketch] shows it at once: the sketch solved anew, on
-     * this thread, and its volumes as [before] showed them, until the engine's evaluation of the step comes.
+     * The part of [next] being edited as a step of a drag in its open sketch [sketch] shows it at once: the sketch solved
+     * anew, on this thread, and its volumes as [before] showed them, until the engine's evaluation of the step comes. No
+     * other part is looked at: the sketch is that part's.
      */
     private fun sketchedStep(next: Document, before: Evaluated, sketch: FeatureId): Evaluated? {
-        val parts = before.parts.mapValues { (id, shown) ->
-            next.parts.firstOrNull { it.id == id }?.let { part -> engine.sketchedAlone(next, part, sketch, shown) } ?: shown
-        }
-        return before.withParts(parts).takeIf { parts != before.parts }
+        val shown = before.parts[active] ?: return null
+        val part = next.partFound(active) ?: return null
+        val sketched = engine.sketchedAlone(next, part, sketch, shown) ?: return null
+        return before.withParts(before.parts.edited(mapOf(active to sketched)))
     }
 
     private fun stopped(fault: Throwable) {
@@ -1190,20 +1193,26 @@ private fun targetsAfter(held: Map<PartId, TargetsBefore>, shown: Evaluated, nex
 }
 
 /**
- * Each part of [proposed] that is not the part of [before] it replaces, with that part: found where it stood first, as
- * an edit keeps the parts' order, and by its id only where it moved, never by a map of every part made for each
- * document (the RC buggy's 642 at each step of a drag, 2026-11-20). A part new to [proposed] is not among them.
+ * Each part of [proposed] that is not the part of [before] it replaces, with that part. Where [proposed] is [before]
+ * with one part changed ([Document.updatingPart]), that part alone is looked at; else each is found where it stood
+ * first, as an edit keeps the parts' order, and by its id only where it moved. A part new to [proposed] is not among them.
  */
-private fun changedParts(before: Document, proposed: Document): List<Pair<Part, Part>> = proposed.parts.indices.mapNotNull { at ->
-    val next = proposed.parts[at]
-    val was = before.parts.getOrNull(at)?.takeIf { it === next || it.id == next.id } ?: before.partsById[next.id]
-    was?.takeIf { it !== next }?.let { it to next }
+private fun changedParts(before: Document, proposed: Document): List<Pair<Part, Part>> {
+    if (proposed.parts === before.parts) return emptyList()
+    (proposed.parts as? EditedList<*>)?.changedSince(before.parts)?.let { places ->
+        return places.mapNotNull { at -> before.parts[at].takeIf { it !== proposed.parts[at] }?.let { it to proposed.parts[at] } }
+    }
+    return proposed.parts.indices.mapNotNull { at ->
+        val next = proposed.parts[at]
+        val was = before.parts.getOrNull(at)?.takeIf { it === next || it.id == next.id } ?: before.partsById[next.id]
+        was?.takeIf { it !== next }?.let { it to next }
+    }
 }
 
 /** Measures, on the engine's thread, the faces of [parts] that stand for those [picked], by body and name. */
 private fun measurePicked(parts: Collection<Session.PartResult>, picked: List<Pair<String, FaceName>>) {
     for ((body, name) in picked) {
-        for (part in parts) part.scene.body(body)?.mesh?.faces?.firstOrNull { it.face.name == name }?.face?.areaMoments()
+        for (part in parts) part.scene.keyNamed(body, name)?.face?.areaMoments()
     }
 }
 

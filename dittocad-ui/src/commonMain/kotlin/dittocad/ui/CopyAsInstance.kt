@@ -24,7 +24,7 @@ fun Session.instancePart(part: PartId) {
 
 /** Places a linked instance of [assembly], all it holds, beside it, along X, and selects it with its name open to type. */
 fun Session.instanceAssembly(assembly: AssemblyId) {
-    val source = document.assemblies.first { it.id == assembly }
+    val source = document.assembliesById.getValue(assembly)
     val name = freeName("${source.name} instance", document.assemblies.map { it.name })
     val (next, id) = document.instancingAssembly(assembly, name, besides(boundsOf(document.partsWithin(assembly).map { it.id })))
     changeDocument(next)
@@ -62,7 +62,7 @@ internal fun copyAsInstanceCommand(category: String) = Command(
 /** Whether [picked], an element of the part being edited, a part or an assembly, can be placed again as an instance, outside a sketch. */
 internal fun Session.canInstance(picked: Selection): Boolean = view.sketch.feature == null && when (picked) {
     is Selection.Element -> picked.id in part.elementsById && canInstance(picked.id)
-    is Selection.Part -> document.parts.any { it.id == picked.id }
+    is Selection.Part -> picked.id in document.partsById
     is Selection.Assembly -> document.partsWithin(picked.id).isNotEmpty()
     // Several things picked, each placed again as it is alone (docs/ux-standards.md, "Every action takes the whole selection").
     is Selection.Rows -> picked.items.size > 1 && picked.items.all(::canInstance)

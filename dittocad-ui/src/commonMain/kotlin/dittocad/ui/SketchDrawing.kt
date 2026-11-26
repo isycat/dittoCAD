@@ -80,7 +80,7 @@ private fun SketchDefinition.centreAt(placed: Placed): Pair<SketchDefinition, Sk
 /** Round [round], its centre placed [at] a point of the sketch: concentric with the round centred there, else on the point. */
 private fun SketchDefinition.heldAt(at: Placed, round: SketchCurveId): SketchDefinition {
     if (at !is Placed.OnPoint) return this
-    val centre = curves.first { it.id == round }.centre ?: return this
+    val centre = curvesById.getValue(round).centre ?: return this
     val around = curves.firstOrNull { it.id != round && it.centre == at.id }
     return constrained(around?.let { SketchConstraint.Concentric(round, it.id) } ?: SketchConstraint.Coincident(centre, at.id))
 }

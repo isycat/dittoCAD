@@ -13,6 +13,7 @@ import kotlin.math.asin
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -97,8 +98,10 @@ class BlendPastEdgeTest {
     }
 
     /**
-     * A step whose riser is 4 high over a tread 6 deep. In the inside corner a blend past the riser's top ends on the
-     * top face, level with it, and past the tread's front on the front; no horn stands above the step.
+     * A step whose riser is 4 high over a tread 6 deep. In the inside corner a fillet larger than the riser rolls on the
+     * tread and over the riser's top edge (report 162), and one that reaches past the tread's front too rolls over both
+     * edges; no horn stands above the step. A chamfer past the riser's top ends on the top face, level with it, and past
+     * the tread's front on the front.
      */
     @Test
     fun aBlendInAnInsideCornerEndsOnTheFacesItGrowsPast() {
@@ -106,7 +109,7 @@ class BlendPastEdgeTest {
         val edge = edgeAt(step, Vec3(10.0, 4.0, 6.0))
         listOf(3.0, 4.0, 5.0, 6.0, 7.0).forEach { size ->
             val past = max(0.0, size - 6.0)
-            assertNear(STEP + 20.0 * round(size, 4.0, past), filleted(step, edge, size), what = "a fillet of $size:")
+            assertNear(STEP + 20.0 * rolled(size, 4.0, 6.0), filleted(step, edge, size), what = "a fillet of $size:")
             assertNear(STEP + 20.0 * flat(size, 4.0, past), chamfered(step, edge, size), what = "a chamfer of $size:")
         }
     }
@@ -121,6 +124,21 @@ class BlendPastEdgeTest {
             assertNear(STEP - 20.0 * round(size, 4.0, past), filleted(step, edge, size), what = "a fillet of $size:")
             assertNear(STEP - 20.0 * flat(size, 4.0, past), chamfered(step, edge, size), what = "a chamfer of $size:")
         }
+    }
+
+    /**
+     * What a fillet of [r] fills in a square inside corner between a riser [h] high and a tread [depth] deep: the ball
+     * rolls on both faces, or on the tread and over the riser's top edge, or over both edges, whichever keeps it out of
+     * the step.
+     */
+    private fun rolled(r: Double, h: Double, depth: Double): Double {
+        if (r <= h) return r * r * (1 - PI / 4)
+        val reach = sqrt(2 * r * h - h * h)
+        if (reach <= depth) return reach * r - (reach * sqrt(r * r - reach * reach) + r * r * asin(reach / r)) / 2
+        // Over both edges: the triangle the corner and the two edges make, less the circle's segment across them.
+        val chord = sqrt(h * h + depth * depth)
+        val angle = 2 * asin(chord / 2 / r)
+        return h * depth / 2 - r * r / 2 * (angle - sin(angle))
     }
 
     /** What a fillet's section turns into round a rim's axis, its wall [wall] from the axis, its flat face [out] of the wall (1) or in (-1). */

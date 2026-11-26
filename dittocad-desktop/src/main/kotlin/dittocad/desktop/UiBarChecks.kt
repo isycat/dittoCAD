@@ -133,4 +133,4 @@ private fun UiRun.rowMade(session: Session, before: Set<String>, direction: Vec3
     return pattern to row
 }
 
-private fun partName(session: Session, part: PartId) = session.document.parts.firstOrNull { it.id == part }?.name ?: part.value
+private fun partName(session: Session, part: PartId) = session.document.partsById[part]?.name ?: part.value

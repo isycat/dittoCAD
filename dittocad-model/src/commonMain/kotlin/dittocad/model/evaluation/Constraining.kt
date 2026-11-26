@@ -248,8 +248,7 @@ internal class Constraining(private val part: Part, private val tolerance: Toler
     private fun name(face: FaceReference) = Names.ofFace(part, face.value)
 }
 
-private fun Body.named(reference: FaceReference): Face? =
-    FaceName(reference.value).let { name -> faces.firstOrNull { face -> face.name == name || name in face.origins } }
+private fun Body.named(reference: FaceReference): Face? = faceNamed(FaceName(reference.value))
 
 /** [v] without its part along [axis]: how far across the axis it goes. */
 private fun across(v: Vec3, axis: Vec3): Vec3 = v - axis * (v dot axis)

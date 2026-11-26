@@ -97,6 +97,13 @@ internal class FacesMade(
     /** The tree of [entry]'s face's triangles, where it has been made. */
     fun treeMade(entry: Int): BoxTree? = layerOf(entry).let { layers[it].triangleTrees[entry - shifts[it]] }
 
+    /** Whether [entry]'s face has triangles enough for a tree of them and it is not made yet. */
+    fun treeWanted(entry: Int): Boolean {
+        val layer = layers[layerOf(entry)]
+        val at = entry - shifts[layerOf(entry)]
+        return layer.triangleTrees[at] == null && layer.meshes[at].triangles.size / CORNERS > FEW
+    }
+
     /** The tree of [entry]'s face's triangles, or null where it has too few for one to help. */
     fun trianglesOf(entry: Int, work: Work): BoxTree? {
         val layer = layers[layerOf(entry)]

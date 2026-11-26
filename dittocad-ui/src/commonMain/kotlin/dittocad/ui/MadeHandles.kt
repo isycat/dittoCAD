@@ -5,6 +5,7 @@ import dittocad.code.units.Quantity
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.FaceMesh
+import dittocad.kernel.topology.FaceName
 import dittocad.model.document.Axis
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
@@ -97,17 +98,14 @@ private fun handlesMadeBy(
 /** What [feature] made in [scene], its faces found by their names, which start with the feature's id. */
 private class Making(private val feature: Feature, private val scene: Scene) {
     /** The face named [name] of the body [body], as drawn. */
-    private fun face(body: String, name: String) = scene.bodies.firstOrNull { it.id == body }?.mesh?.faces?.firstOrNull {
-        it.face.name.value ==
-            name
-    }
+    private fun face(body: String, name: String) = scene.keyNamed(body, FaceName(name))?.let(scene::meshOf)
 
     /**
      * The face a blend's face lies beside, named [name] as it was when the blend was made: that face, or where a later
      * feature cut or split it, its piece nearest [at].
      */
     private fun side(body: String, name: String, at: Vec3) = face(body, name)
-        ?: scene.bodies.firstOrNull { it.id == body }?.mesh?.faces?.filter { baseOf(it.face.name).value == name }
+        ?: scene.body(body)?.mesh?.faces?.filter { baseOf(it.face.name).value == name }
             ?.minByOrNull { piece -> piece.face.surface.let { it.point(it.parameters(at)) }.distanceTo(at) }
 
     private fun meshes(prefix: String, suffix: String = ""): List<FaceMesh> = scene.bodies.flatMap { body ->

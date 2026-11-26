@@ -123,7 +123,7 @@ internal fun Session.valuesOnly(feature: FeatureId, next: Document): Boolean {
         val typed = next.snapLinks.firstOrNull { it.handle == link.handle && it.to == link.to } ?: return false
         return document.withOffset(link, typed.offset) == next
     }
-    val changed = next.parts.firstOrNull { it.id == active }?.features?.firstOrNull { it.id == feature } ?: return false
+    val changed = next.partsById[active]?.featureOrNull(feature) ?: return false
     val value = leadingValue(changed.definition) ?: return false
     return document.updatingPart(active) { part ->
         part.updating(feature) { it.copy(definition = withLeadingValue(it.definition, value)) }

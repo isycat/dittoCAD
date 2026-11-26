@@ -41,7 +41,7 @@ fun SketchDefinition.withText(placed: Placed, height: String): Pair<SketchDefini
 }
 
 /** The text of [this] sketch with [id], or null. */
-fun SketchDefinition.textOf(id: String): SketchText? = texts.firstOrNull { it.id == id }
+fun SketchDefinition.textOf(id: String): SketchText? = textsById[id]
 
 /**
  * A picked text in the inspector: what it says, its capitals' height and its turn, and whether it is a thickness

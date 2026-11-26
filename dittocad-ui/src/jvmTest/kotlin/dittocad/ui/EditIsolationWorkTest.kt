@@ -99,11 +99,34 @@ class EditIsolationWorkTest {
 
     private fun height(k: Int) = "${10 + k % HEIGHTS} mm"
 
-    private fun assertIsolated(what: String, few: Work, many: Work, extra: Int, ceiling: Long) {
-        val perExtra = (many.bytes - few.bytes) / extra
-        println("$what: an edit among few $few, among many $many, $perExtra bytes for each one more")
-        assertEquals(few.copy(bytes = 0), many.copy(bytes = 0), "$what: the same work counted among few and many")
-        assertTrue(perExtra < ceiling, "$what: each one more costs an edit $perExtra bytes, over $ceiling")
+    /**
+     * The same work counted among [few], [many] and [more], and not a byte more for each of the [extra] more there are
+     * among [more] than among [many]: what the rest of the document costs an edit stays the same however much of it there
+     * is, and so is nothing. The code is compiled further from one session to the next, and an edit allocates less
+     * each time as it is: [many] is counted before [more] and after it, and [more] held against the two together.
+     */
+    private fun assertIsolated(what: String, few: Work, many: Pair<Work, Work>, more: Work, extra: Int) {
+        val perExtra = (more.bytes - (many.first.bytes + many.second.bytes) / 2.0) / extra
+        println("$what: an edit among few $few, among many $many, among more $more, $perExtra bytes for each one more")
+        for (counted in listOf(many.first, many.second, more)) {
+            assertEquals(few.copy(bytes = 0), counted.copy(bytes = 0), "$what: the same work counted among few and many")
+        }
+        assertTrue(perExtra < 1.0, "$what: each one more costs an edit $perExtra bytes")
+    }
+
+    // An edit's work among [many] counted before and after it is among [more], then among [few]; [more] edited once
+    // before any is counted, so the code they run is compiled as far as it will be.
+    private fun counted(
+        few: Document,
+        many: Document,
+        more: Document,
+        edit: (Document, Int) -> Document,
+    ): Triple<Work, Pair<Work, Work>, Work> {
+        perEdit(more, edit)
+        val before = perEdit(many, edit)
+        val among = perEdit(more, edit)
+        val after = perEdit(many, edit)
+        return Triple(perEdit(few, edit), before to after, among)
     }
 
     @Test
@@ -115,12 +138,11 @@ class EditIsolationWorkTest {
         // allocate less each time they are asked, a twelfth less a session at first, as more of them is compiled: asked
         // in sessions enough before, they cost the same among many parts as among few to the byte.
         repeat(WARM_SESSIONS) { perEdit(partsDocument(FEW), edit) }
-        val many = perEdit(partsDocument(MANY_PARTS), edit)
-        val few = perEdit(partsDocument(FEW), edit)
+        val (few, many, more) = counted(partsDocument(FEW), partsDocument(MANY_PARTS), partsDocument(MORE_PARTS), edit)
         assertEquals(1, few.parts, "the edited part alone evaluated")
         // Each clashes: told so from the meshes, then measured.
         assertEquals(4 * 2, few.asked, "the edited part's four neighbours asked again, no other pair")
-        assertIsolated("parts", few, many, MANY_PARTS - FEW, BYTES_PER_PART)
+        assertIsolated("parts", few, many, more, MORE_PARTS - MANY_PARTS)
     }
 
     @Test
@@ -131,10 +153,9 @@ class EditIsolationWorkTest {
             }
         }
         perEdit(elementsDocument(FEW), edit)
-        val many = perEdit(elementsDocument(MANY), edit)
-        val few = perEdit(elementsDocument(FEW), edit)
+        val (few, many, more) = counted(elementsDocument(FEW), elementsDocument(MANY), elementsDocument(MORE), edit)
         assertEquals(1, few.meshed, "the edited block alone meshed")
-        assertIsolated("volumes", few, many, MANY - FEW, BYTES_PER_VOLUME)
+        assertIsolated("volumes", few, many, more, MORE - MANY)
     }
 
     @Test
@@ -147,15 +168,19 @@ class EditIsolationWorkTest {
             }
         }
         perEdit(elementsDocument(FEW), edit)
-        val many = perEdit(elementsDocument(MANY), edit)
-        val few = perEdit(elementsDocument(FEW), edit)
+        val (few, many, more) = counted(elementsDocument(FEW), elementsDocument(MANY), elementsDocument(MORE), edit)
         assertEquals(1, few.meshed, "the edited block alone meshed")
-        assertIsolated("the last volume", few, many, MANY - FEW, BYTES_PER_LAST_VOLUME)
+        assertIsolated("the last volume", few, many, more, MORE - MANY)
     }
 
     private companion object {
         const val FEW = 40
         const val MANY = 400
+
+        // So many more that what an edit allocates, which varies by a few thousand bytes as more of what it runs is
+        // compiled, is under a byte for each.
+        const val MORE = 1_600
+        const val MORE_PARTS = 3_000
 
         // Parts enough that what each costs stands out of what the four pairs' intersections allocate, which varies.
         const val MANY_PARTS = 1_000
@@ -164,27 +189,8 @@ class EditIsolationWorkTest {
         const val EDITS = 12
         const val HEIGHTS = 3
 
-        // What one part more may cost an edit of another part (PERF-28). Every part's box was found again and held against
-        // every other's, every part's id gathered for each part evaluated, and every part's volumes listed to be bounded:
-        // about 10,000 bytes a part. About 1,400 while each edit made maps of every part's result, place and evaluation,
-        // and about 4 once those were carried on from the edit before with only the parts it reached changed.
-        const val BYTES_PER_PART = 64L
-
         // Sessions of edits among few parts made before the parts are counted, so the clashing pairs' intersections are
         // compiled as far as they will be.
         const val WARM_SESSIONS = 10
-
-        // What one volume more in the part may cost an edit of another (PERF-29). About 8,300 bytes a volume before each
-        // feature's reads were found once a feature and a chain's steps were found among its own, about 3,200 once the
-        // steps before the edited one were carried on, about 520 once the steps after it that read nothing it wrote were
-        // taken as they stood, about 180 once the window drew the volume made anew in its place among those as found, about
-        // 60 once the part's box was found again without a box made for each volume, about 40 once the order was checked
-        // for the edited feature alone and the part's own volumes were drawn without being listed again.
-        const val BYTES_PER_VOLUME = 64L
-
-        // What one volume more before the edited one may cost: the part's evaluation carries the steps before it on,
-        // never going through them again (PERF-29), and the window carries on what it found of the volumes they made, their
-        // scene, meshes and box (window intake), about 50 bytes a volume. About 5,000 bytes a volume before both.
-        const val BYTES_PER_LAST_VOLUME = 64L
     }
 }

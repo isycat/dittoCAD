@@ -127,7 +127,7 @@ private fun HoldMenu(workspace: Workspace, tool: HoldTool) {
                 modifier = Modifier.testTag(way.title).height(MENU_ITEM_HEIGHT).padding(horizontal = HOLD_ROW_INSET)
                     .clip(MaterialTheme.shapes.small)
                     .then(if (lit) Modifier.background(MaterialTheme.colorScheme.secondaryContainer) else Modifier).pointerTarget(),
-                leadingIcon = workspace.commands.firstOrNull { it.id == way.id }?.icon?.let { icon ->
+                leadingIcon = workspace.commandsById[way.id]?.icon?.let { icon ->
                     { Icon(icon, null, Modifier.size(MENU_ICON)) }
                 },
                 enabled = usable,

@@ -212,7 +212,7 @@ private class Loops(private val part: Part, private val evaluation: Evaluation) 
     private fun numberOf(id: String): Int? = id.removePrefix("F").toIntOrNull()
 }
 
-private fun Body.named(name: FaceName): Face? = faces.firstOrNull { face -> face.name == name || name in face.origins }
+private fun Body.named(name: FaceName): Face? = faceNamed(name)
 
 private fun List<Double>.vector() = Vec3(this[0], this[1], this[2])
 

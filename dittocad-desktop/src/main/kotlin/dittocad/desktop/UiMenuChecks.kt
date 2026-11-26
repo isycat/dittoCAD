@@ -128,7 +128,7 @@ private fun UiRun.rowTagged(tag: String, text: String): Rect = step("finding $te
 } ?: fail("$name: no row $text")
 
 private fun UiRun.titleOf(id: String): String = step("$id's title") {
-    workspace.commands.first { it.id == id }.lookIn(workspace).title
+    workspace.commandsById.getValue(id).lookIn(workspace).title
 }
 
 private fun under(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::under)

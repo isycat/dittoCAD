@@ -15,14 +15,14 @@ fun Document.parametersAbove(part: PartId): List<Parameter> = partFound(part)?.a
 fun Document.parametersIn(assembly: AssemblyId?): List<Parameter> {
     LevelsRead.count++
     return holding(assembly).reversed().fold(parameters) { outer, id ->
-        val inner = assemblies.firstOrNull { it.id == id }?.parameters.orEmpty()
+        val inner = assembliesById[id]?.parameters.orEmpty()
         outer.filter { o -> inner.none { it.name == o.name } } + inner
     }
 }
 
 /** [assembly] and the assemblies it is in, the nearest first. */
 private fun Document.holding(assembly: AssemblyId?): List<AssemblyId> =
-    generateSequence(assembly) { at -> assemblies.firstOrNull { it.id == at }?.parent }.take(assemblies.size + 1).toList()
+    generateSequence(assembly) { at -> assembliesById[at]?.parent }.take(assemblies.size + 1).toList()
 
 /** The document with assembly [assembly]'s parameter [name] set to [expression], added where it has none. */
 fun Document.withAssemblyParameter(assembly: AssemblyId, name: String, expression: String): Document =
@@ -55,7 +55,7 @@ internal fun List<Parameter>.driving(name: String, drivable: Boolean): List<Para
  */
 fun Document.lockedIn(part: Part): Set<String> {
     val own = part.parameters.map { it.name }.toSet()
-    val above = if (parts.any { it.id == part.id }) parametersAbove(part.id) else parameters
+    val above = if (part.id in partsById) parametersAbove(part.id) else parameters
     return (part.parameters + above.filter { it.name !in own }).filterNot { it.drivable }.map { it.name }.toSet()
 }
 

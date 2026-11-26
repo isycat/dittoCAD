@@ -20,6 +20,9 @@ class Picking(scene: Scene, previous: Picking? = null) {
     /** The mesh corners bounded, and the boxes and triangles rays were tested against. */
     val work = Work()
 
+    /** The rays searched: what a step of the view asks of the picking, counted however far each goes. */
+    val rays = Work()
+
     /**
      * The faces of meshes no longer drawn listed by their triangles, for the meshes replacing them to find theirs among:
      * each list made once and kept with the faces it lists, so an edit step lists the faces it changed, not every face of
@@ -291,26 +294,32 @@ class Picking(scene: Scene, previous: Picking? = null) {
         return true
     }
 
-    /** The face [ray] meets first, or null where it meets none. */
-    fun faceAt(ray: Ray): FaceKey? = searching { searches ->
-        val search = searches.faces.from(ray)
+    /** The face [ray] meets first, or null where it meets none; [warmOnly] as [hitAt] says. */
+    fun faceAt(ray: Ray, warmOnly: Boolean = false): FaceKey? = searching { searches ->
+        val search = searches.faces.from(ray, warmOnly)
         work.add(searches.bodies.run(ray, search))
         search.found()
     }
 
-    /** The face [ray] meets first and how far along the ray it meets it, or null where it meets none. */
-    fun hitAt(ray: Ray): Pair<FaceKey, Double>? = searching { searches ->
-        val search = searches.faces.from(ray)
+    /**
+     * The face [ray] meets first and how far along the ray it meets it, or null where it meets none. [warmOnly], as a
+     * hover asks, bounds nothing and trees no triangles on the caller's thread: a body whose faces are not bounded yet,
+     * or a face whose triangles are not in their tree yet, hides what lies past where the ray enters its box, and is
+     * found as nothing, till [warm] has made them.
+     */
+    fun hitAt(ray: Ray, warmOnly: Boolean = false): Pair<FaceKey, Double>? = searching { searches ->
+        val search = searches.faces.from(ray, warmOnly)
         work.add(searches.bodies.run(ray, search))
         search.found()?.let { it to search.nearest }
     }
 
     /**
      * Whether [ray] meets any face before [limit] along it: whether something hides what lies there. Stops at the first
-     * it finds, and never looks past [limit].
+     * it finds, and never looks past [limit]. With [warmOnly], a body or face not made yet that the ray enters the box of
+     * before [limit] is met, made by [warm], not now.
      */
-    fun meetsBefore(ray: Ray, limit: Double): Boolean = searching { searches ->
-        val search = searches.meets.from(ray, limit)
+    fun meetsBefore(ray: Ray, limit: Double, warmOnly: Boolean = false): Boolean = searching { searches ->
+        val search = searches.meets.from(ray, limit, warmOnly)
         work.add(searches.bodies.run(ray, search))
         search.met
     }
@@ -330,6 +339,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
 
     @OptIn(ExperimentalAtomicApi::class)
     private inline fun <T> searching(ray: (Searches) -> T): T {
+        rays.add()
         if (!inUse.compareAndSet(0, 1)) return ray(searches())
         try {
             return ray(kept ?: searches().also { kept = it })
@@ -436,9 +446,13 @@ class Picking(scene: Scene, previous: Picking? = null) {
         /** The face found, made only once the search is done, not for each found nearer on the way. */
         fun found(): FaceKey? = foundIn?.keyOf(foundEntry, checkNotNull(foundOf))
 
-        /** This search started again for [ray], nothing found. */
-        fun from(ray: Ray): FaceSearch {
+        // Whether bodies and faces not made yet are passed, as hiding what lies past their boxes, not made now.
+        private var warmOnly = false
+
+        /** This search started again for [ray], nothing found; [warmOnly] as [hitAt] says. */
+        fun from(ray: Ray, warmOnly: Boolean = false): FaceSearch {
             this.ray = ray
+            this.warmOnly = warmOnly
             along = ray
             nearest = Double.POSITIVE_INFINITY
             foundIn = null
@@ -453,8 +467,16 @@ class Picking(scene: Scene, previous: Picking? = null) {
 
         override fun visit(at: Int) {
             placed = placedAt(at)
-            body = placed.faces.made(work, listed, treed)
             along = placed.rayFor(ray)
+            // The bodies of a leaf of the tree of bodies come together: one whose own box the ray passes by, or enters
+            // past what is found, is never bounded for it.
+            val entered = placed.faces.bounds?.let { enters(along, it) } ?: return
+            if (entered >= now()) return
+            if (warmOnly && placed.faces.madeSoFar == null) {
+                hides(entered)
+                return
+            }
+            body = placed.faces.made(work, listed, treed)
             start = startOf(at)
             if (stack.size < body.stackDepth) stack = IntArray(body.stackDepth)
             for (tree in body.trees.indices) {
@@ -463,9 +485,25 @@ class Picking(scene: Scene, previous: Picking? = null) {
             }
         }
 
+        private fun enters(ray: Ray, box: Aabb) = entry(ray, box)
+
+        // Nothing found nearer than [distance], where a body or face not made yet may be met: what lies past it is
+        // hidden, and what was found past it is let go.
+        private fun hides(distance: Double) {
+            if (distance >= nearest) return
+            nearest = distance
+            foundIn = null
+            foundOf = null
+            foundAt = Int.MAX_VALUE
+        }
+
         override fun item(index: Int) {
             val entry = index + shift
             val mesh = body.meshOf(entry) ?: return
+            if (warmOnly && body.treeWanted(entry)) {
+                hides(enters(along, body.boundsOf(entry)))
+                return
+            }
             val distance = triangles.nearest(along, mesh, body.trianglesOf(entry, work))
             val order = start + body.orderOf(entry)
             val tieBefore = distance == nearest && order < foundAt
@@ -493,10 +531,14 @@ class Picking(scene: Scene, previous: Picking? = null) {
         private var shift = 0
         var met = false
 
-        /** This search started again for [ray], as far as [limit], nothing met. */
-        fun from(ray: Ray, limit: Double): MeetSearch {
+        // Whether a body or face not made yet is met where its box is, as [meetsBefore] says.
+        private var warmOnly = false
+
+        /** This search started again for [ray], as far as [limit], nothing met; [warmOnly] as [meetsBefore] says. */
+        fun from(ray: Ray, limit: Double, warmOnly: Boolean = false): MeetSearch {
             this.ray = ray
             this.limit = limit
+            this.warmOnly = warmOnly
             along = ray
             met = false
             return this
@@ -508,8 +550,14 @@ class Picking(scene: Scene, previous: Picking? = null) {
 
         override fun visit(at: Int) {
             val placed = placedAt(at)
-            body = placed.faces.made(work, listed, treed)
             along = placed.rayFor(ray)
+            // As a search for the nearest face: a body whose own box the ray passes by is never bounded for it.
+            if (met || placed.faces.bounds?.let { entry(along, it) < limit } != true) return
+            if (warmOnly && placed.faces.madeSoFar == null) {
+                met = true
+                return
+            }
+            body = placed.faces.made(work, listed, treed)
             if (stack.size < body.stackDepth) stack = IntArray(body.stackDepth)
             for (tree in body.trees.indices) {
                 shift = body.shifts[tree]
@@ -520,6 +568,10 @@ class Picking(scene: Scene, previous: Picking? = null) {
         override fun item(index: Int) {
             val entry = index + shift
             val mesh = body.meshOf(entry) ?: return
+            if (warmOnly && body.treeWanted(entry)) {
+                if (Picking.entry(along, body.boundsOf(entry)) < limit) met = true
+                return
+            }
             if (!met && triangles.nearest(along, mesh, body.trianglesOf(entry, work), limit) < limit) met = true
         }
     }

@@ -11,6 +11,7 @@ import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.locate
+import dittocad.kernel.topology.provenInside
 import kotlin.math.PI
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -89,6 +90,16 @@ class PrimitivesTest {
             body.locate(Vec3(10.0, 0.0, 5.0), dittocad.kernel.geometry.Tolerance.DEFAULT),
         )
         assertEquals(Containment.OUTSIDE, body.locate(Vec3(9.0, 9.0, 5.0), dittocad.kernel.geometry.Tolerance.DEFAULT))
+    }
+
+    @Test
+    fun onlyAPointInsideIsProvenInside() {
+        val body = cylinder(10.0, 20.0)
+        val tolerance = dittocad.kernel.geometry.Tolerance.DEFAULT
+        assertEquals(
+            listOf(true, false, false),
+            listOf(Vec3(1.0, 2.0, 3.0), Vec3(10.0, 0.0, 5.0), Vec3(9.0, 9.0, 5.0)).map { body.provenInside(it, tolerance) },
+        )
     }
 
     @Test

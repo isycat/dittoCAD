@@ -147,8 +147,8 @@ every edge on both its faces to that resolution.
 A solid read from a file may not: its writer fitted each edge to its own tolerance. Two things happen on reading.
 An edge written as a fitted B-spline between two surfaces of closed form is laid again on the curve where those surfaces
 meet (`withEdgesOnTheirFaces`), so it lies on both exactly. What still strays is measured, and operations on that solid
-run at the coarser resolution its own edges keep (`Tolerance.over`), up to one micron (`LOOSEST_FIT`). Beyond a micron
-a solid is treated as wrong, not as loose, and the check of the result says where.
+run at the coarser resolution its own edges keep (`Tolerance.over`), up to one micron (`LOOSEST_FIT`). An edge further
+off is held as loosely as it lies, and the rest of the solid is worked at the accuracy it keeps (below).
 
 ### Loose solids
 
@@ -156,8 +156,14 @@ A loose solid is worked at the resolution its own edges keep, and its looseness 
 model. Three rules apply this in a Boolean or a face edit:
 
 - **The working resolution.** `Tolerance.over(bodies)` takes the largest distance by which any operand's edges stray
-  from their faces. If that is within `LOOSEST_FIT` (10⁻³ mm), the operation runs at twice that distance. Otherwise it
-  runs at the model resolution (`topology/BodyQueries.kt`).
+  from their faces. If that is within `LOOSEST_FIT` (10⁻³ mm), a face edit runs at twice that distance. Otherwise it
+  runs at the model resolution, the edges further off held each as loosely as it lies (below). Where solids meet in a
+  Boolean, `Tolerance.meeting(bodies)` takes instead the largest stray within `LOOSEST_FIT` (`Body.heldFit`), its
+  angular resolution coarsened in proportion: faces of different solids share no edge to be held loosely, and a file
+  seats its parts one in another (a screw in its hole, its surfaces a tenth of a micron off the hole's) no closer than
+  it made each part, so at the model's resolution they would cross in slivers or be traced cell by cell
+  (`LooseFilePartsSeatedTest`). A face edit is not worked that coarsely: a fillet's ball would be taken to reach the
+  edges it passes within that accuracy (`topology/BodyQueries.kt`).
 - **Tolerant vertices only where needed.** `Body.looseness` records how far each edge of a solid strays, with no cap.
   In the imprint (`Arrangement`), a new curve may stop at a vertex of such an edge if it passes within the larger of
   `LOOSEST_FIT` and four times that stray (`TANGENT_REACH`). The factor is needed where a wall meets its round at a
@@ -183,7 +189,7 @@ That reach is read from the solid the edit began on, not from the solids its cha
 whole with its faces stays as loose as it was: off its faces, and off the corners placed anew on the moved surfaces,
 by no more than it lay off its faces before (`looseAsBefore`).
 
-`InheritedDefectTest`, `LooseSeamCutTest`, `LooseSolidBooleanTest` and `TooLooseSolidEditTest` test these rules. §8 and §9 give their effect on
+`InheritedDefectTest`, `LooseSeamCutTest`, `LooseSolidBooleanTest`, `LooseFilePartsSeatedTest` and `TooLooseSolidEditTest` test these rules. §8 and §9 give their effect on
 real files.
 
 Decisions are made exactly where they are built so far:
@@ -206,7 +212,11 @@ decisions and what has not.
 surfaces touch along without crossing. It answers in closed form where one exists: a plane with a plane, a cylinder
 or a sphere, and with a torus or a cone it cuts square to the axis or through it; parallel cylinders; spheres; a torus
 or a cone with a surface about its own axis. For crossed cylinders of any radii and a cylinder against a sphere it
-solves a quadratic along each line of the cylinder, with branches starting at the lines that touch the other surface.
+solves a quadratic along each line of the cylinder, with branches starting at the lines that touch the other surface. A
+cone touching a cone or a cylinder along a line, as meshed bevel gears' back cones do, meets it there and in a conic:
+along each line of the cone from its apex the other's value is `2tβ(θ) + t²a(θ)`, both with a double zero at the line
+they touch on, taken as the nearest harmonics that have it so that a file's near-tangent pair answers alike, and the
+rest of the curve is where a plane meets the cone (`alongATouchingLine`, `MeshedBevelGearsTest`).
 
 Every other pair is traced (`geometry/Tracing.kt`). The region is divided into cells. A cell farther from either
 surface than its own half-diagonal holds no point of the curve and is dropped. A cell small enough that both surfaces

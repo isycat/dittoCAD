@@ -3,6 +3,7 @@ package dittocad.model.evaluation
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.topology.Body
 import dittocad.model.document.BodyId
+import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
 
 /**
@@ -97,8 +98,17 @@ internal class Watched(
     private val linear: Double,
     /** The box of volumes that are not among these and lie about them all the same: those of a part's other chains ([Ahead]). */
     private val around: Aabb? = null,
+    /** By composite element, the volumes its Combine children joined, each with those it took in ([Evaluation.joins]). */
+    private val joins: Map<ElementId, Map<BodyId, Set<BodyId>>> = emptyMap(),
 ) : Map<BodyId, Body> {
     val seen = LinkedHashSet<Seen>()
+
+    /**
+     * The volume that took body [id] in, where an element's Combine children joined it into another, noted as read: a
+     * link to a face of [id] finds that face there. Looked for only where [id] is not there, among the joins alone.
+     */
+    fun takingIn(id: BodyId): Body? =
+        joins.values.firstNotNullOfOrNull { joined -> joined.entries.firstOrNull { id in it.value }?.key }?.let(::get)
 
     override val size: Int get() = keys.size
 
@@ -151,13 +161,24 @@ internal class Watched(
         measure(listOfNotNull(boxOf(bodies.values), around).reduceOrNull(Aabb::union)).also { seen += Seen.Measured(what, it, measure) }
 }
 
+/**
+ * [all], with a volume an element's Combine children took into another found in [watched] as the one that took it in:
+ * the bodies a link finds its face among, a face linked before the join found where the join left it.
+ */
+internal class Linkable(val all: Map<BodyId, Body>, private val watched: Watched) : Map<BodyId, Body> by all {
+    override fun get(key: BodyId): Body? = all[key] ?: watched.takingIn(key)
+}
+
+// These bodies as watched, where they are, read through the links among them too.
+private val Map<BodyId, Body>.watched: Watched? get() = this as? Watched ?: (this as? Linkable)?.all as? Watched
+
 /** The bodies of these that have what [has] looks for; noted as [Watched.having] notes it where they are watched. */
 internal fun Map<BodyId, Body>.having(what: String, has: (BodyId, Body) -> Boolean): Map<BodyId, Body> =
-    (this as? Watched)?.having(what, has) ?: filter { (id, body) -> has(id, body) }
+    watched?.having(what, has) ?: filter { (id, body) -> has(id, body) }
 
 /** What [measure] makes of the box these bodies lie in together; noted as [Watched.measured] notes it where they are watched. */
 internal fun <T : Any> Map<BodyId, Body>.measured(what: String, measure: (Aabb?) -> T): T =
-    (this as? Watched)?.measured(what, measure) ?: measure(boxOf(values))
+    watched?.measured(what, measure) ?: measure(boxOf(values))
 
 /**
  * What a feature's computation made, with all it saw of the bodies it was given and the names it had for what it reads,

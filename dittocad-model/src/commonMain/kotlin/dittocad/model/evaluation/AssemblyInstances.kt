@@ -52,7 +52,7 @@ private fun Document.sameInstancing(other: Document): Boolean =
 /** One pass of [followingInstances]: each linked assembly's own level made to match its source's; itself where all do. */
 internal fun Document.followedOnce(): Document = assemblies.filter { it.link != null }.also { InstancesFollowed.count() }
     .fold(this) { document, instance ->
-        document.assemblies.firstOrNull { it.id == instance.id }?.let { document.following(it) } ?: document
+        document.assembliesById[instance.id]?.let { document.following(it) } ?: document
     }
 
 /** How many passes over the instances have been made to have them follow their sources: work, counted and never timed. */
@@ -69,14 +69,16 @@ object InstancesFollowed {
 private fun Document.following(instance: Assembly): Document {
     val link = checkNotNull(instance.link)
     // A source gone or holding the instance itself, as a link to an assembly around it would: it holds nothing.
-    val source = assemblies.firstOrNull { it.id == link.source }?.takeUnless { instance.id in assembliesWithin(it.id) }
+    val source = assembliesById[link.source]?.takeUnless { instance.id in assembliesWithin(it.id) }
     val moved = linkPlacement(link)
     val wantedParts = parts.filter { source != null && it.assembly == source.id }
     val wantedAssemblies = assemblies.filter { source != null && it.parent == source.id }
     val heldParts = parts.filter { it.assembly == instance.id }
     val heldAssemblies = assemblies.filter { it.parent == instance.id }
-    val goneParts = heldParts.filter { held -> wantedParts.none { it.id == held.link?.source } }.map { it.id }.toSet()
-    val goneAssemblies = heldAssemblies.filter { held -> wantedAssemblies.none { it.id == held.link?.source } }
+    val wantedPartIds = wantedParts.mapTo(HashSet()) { it.id }
+    val wantedAssemblyIds = wantedAssemblies.mapTo(HashSet()) { it.id }
+    val goneParts = heldParts.filter { held -> held.link?.source !in wantedPartIds }.map { it.id }.toSet()
+    val goneAssemblies = heldAssemblies.filter { held -> held.link?.source !in wantedAssemblyIds }
         .flatMap { assembliesWithin(it.id) }.toSet()
     // Nothing gone, nothing taken out: the document itself, not a copy of it, so an instance that already holds what its
     // source does leaves the document as it was, and every edit's pass over the instances makes nothing anew (the RC
@@ -121,9 +123,9 @@ private fun Document.holdingInstanceOf(instance: AssemblyId, wanted: Part, stand
 
 /** Why assembly [assembly] cannot be unlinked; null where it can. */
 fun Document.whyNotUnlinkableAssembly(assembly: AssemblyId): String? {
-    val held = assemblies.firstOrNull { it.id == assembly } ?: return "it is not there"
+    val held = assembliesById[assembly] ?: return "it is not there"
     held.link ?: return "it is not an instance"
-    val inInstance = generateSequence(held.parent) { at -> assemblies.firstOrNull { it.id == at }?.parent }
+    val inInstance = generateSequence(held.parent) { at -> assembliesById[at]?.parent }
         .firstOrNull { assembly(it).link != null }
     return patternHoldingAssembly(assembly)?.let { "it is a copy of the pattern ${it.name}: dissolve the pattern first" }
         ?: inInstance?.let { "it is in ${assembly(it).name}, an instance: unlink ${assembly(it).name} instead" }
@@ -144,7 +146,7 @@ private fun Document.unlinkedWithin(assembly: AssemblyId): Document {
     val moved = linkPlacement(link)
     val loose = copy(assemblies = assemblies.map { if (it.id == assembly) it.copy(link = null) else it })
     val withParts = loose.parts.filter { it.assembly == assembly }.fold(loose) { document, held ->
-        val stoodFor = document.parts.firstOrNull { it.id == held.link?.source }
+        val stoodFor = document.partsById[held.link?.source]
         val image = held.link?.mirrored == true
         val further = stoodFor?.link
         when {
@@ -155,7 +157,7 @@ private fun Document.unlinkedWithin(assembly: AssemblyId): Document {
         }
     }
     return withParts.assemblies.filter { it.parent == assembly }.fold(withParts) { document, held ->
-        val stoodFor = document.assemblies.firstOrNull { it.id == held.link?.source }
+        val stoodFor = document.assembliesById[held.link?.source]
         val further = stoodFor?.link
         if (further != null) {
             val nested = linkOf(further.source, moved after linkPlacement(further))

@@ -90,7 +90,7 @@ private fun UiRun.lockSays(): String = step("reading $PARAMETER's lock") {
 private fun UiRun.thicknessBox(): Pair<Session, BodyId> {
     val (session, box) = boxDocument()
     step("the box's depth given by $PARAMETER") {
-        val made = checkNotNull(session.part.features.firstOrNull { it.id == box.creator })
+        val made = checkNotNull(session.part.featureOrNull(box.creator))
         session.change(
             session.part.withParameter(PARAMETER, DEPTH).updating(made.id) { feature ->
                 feature.copy(definition = (feature.definition as ExtrudeFeature).copy(distance = PARAMETER))
@@ -129,7 +129,7 @@ private const val SHARED = "wall"
 internal fun UiRun.assemblyParameters(): String {
     val (session, box) = boxDocument()
     val group = step("the box put in an assembly that gives $OWN, the document giving $SHARED") {
-        val made = checkNotNull(session.part.features.firstOrNull { it.id == box.creator })
+        val made = checkNotNull(session.part.featureOrNull(box.creator))
         val (grouped, group) = session.document.updatingPart(session.active) { part ->
             part.updating(made.id) { it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = OWN)) }
         }.withParameter(SHARED, DEPTH).addingAssembly("Group")

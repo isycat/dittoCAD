@@ -189,7 +189,7 @@ private fun axisLine(round: FaceKey): Datum? = round.takeIf { isRound(it.face) &
 
 // The faces [edge] bounds, as picked faces of its body.
 private fun Session.roundFacesBy(edge: EdgeKey): List<FaceKey> = edge.faces.mapNotNull { name ->
-    view.shown.faces.firstOrNull { it.body == edge.body && it.face.name == name }
+    view.shown.keyNamed(edge.body, name)
 }
 
 private fun isRound(face: Face): Boolean = face.surface is Cylinder || face.surface is Cone

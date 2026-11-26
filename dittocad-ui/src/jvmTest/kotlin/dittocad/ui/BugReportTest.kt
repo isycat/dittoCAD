@@ -11,9 +11,12 @@ import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextInput
@@ -157,6 +160,38 @@ class BugReportTest {
         waitForIdle()
         assertNull(workspace.reporting?.draft)
         assertFalse(folder.exists(), "nothing written")
+    }
+
+    /**
+     * Report 1 (2026-11-17). The window as F12
+     * and Cancel leave it is the window as it was, pixel for pixel, and nothing darkens it as the screenshot is taken.
+     */
+    @Test
+    fun f12ThenCancelLeavesTheWindowAsItWas() = uiTest {
+        var shownAsTaken: ImageBitmap? = null
+        val workspace = workspace {
+            shownAsTaken = onRoot().captureToImage()
+            Result.success(screenshot)
+        }
+        setContent { App(workspace) }
+        waitForIdle()
+        val before = onRoot().captureToImage()
+        assertTrue(workspace.runCommand(ReportCommands.REPORT_BUG))
+        waitForIdle()
+        assertTrue(workspace.reporting?.draft != null)
+        assertTrue(samePixels(before, assertNotNull(shownAsTaken)), "nothing darkens the window as its pixels are taken")
+        onNode(hasText("Cancel") and hasClickAction()).performClick()
+        waitForIdle()
+        assertNull(workspace.reporting?.draft)
+        assertTrue(samePixels(before, onRoot().captureToImage()), "Cancel leaves the window as it was")
+    }
+
+    private fun samePixels(a: ImageBitmap, b: ImageBitmap): Boolean {
+        if (a.width != b.width || a.height != b.height) return false
+        val (one, other) = IntArray(a.width * a.height) to IntArray(b.width * b.height)
+        a.readPixels(one)
+        b.readPixels(other)
+        return one.contentEquals(other)
     }
 
     @Test

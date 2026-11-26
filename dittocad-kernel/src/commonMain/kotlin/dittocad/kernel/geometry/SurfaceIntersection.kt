@@ -153,7 +153,7 @@ internal class Cell(val centre: Vec3, val radius: Double, val surface: Surface, 
 }
 
 /** The intersections each thread worked out lately: an edit's every step meets again the surfaces it left alone. */
-private val meetings = perThread { Recent<Meet, SurfaceIntersection>(MEETINGS_KEPT) }
+private val meetings = perThread { Recent<Meet, SurfaceIntersection>(MEETINGS_KEPT) { _, meeting -> knotsHeld(meeting) } }
 
 private const val MEETINGS_KEPT = 512
 
@@ -167,7 +167,7 @@ private fun worked(asked: Meet, going: () -> Boolean, wanted: Wanted?): SurfaceI
         a is Cylinder && b is Sphere -> cylinderSphere(a, b, tolerance)
         a is Pipe && b is Pipe && apart(a, b, tolerance) -> NO_CURVES
         else -> pipeTouching(a, b, tolerance, region) ?: aboutOneAxis(a, b, tolerance)
-            ?: traced(a, b, tolerance, region, going, past, wanted)
+            ?: alongATouchingLine(a, b, tolerance, region, going) ?: traced(a, b, tolerance, region, going, past, wanted)
     }
 }
 
@@ -826,6 +826,152 @@ private fun fromOneApex(a: Surface, b: Surface, tolerance: Tolerance): SurfaceIn
         listOf(1.0, -1.0).map { Line(apex, (inPlane + normal * (it * sqrt(left))).normalized()) }
     }
     return SurfaceIntersection.Curves(touching + crossing, touching = touching)
+}
+
+/**
+ * Where a cone meets a cylinder or another cone that it touches along one of its lines, as a bevel gear's back cone
+ * touches its mate's: that line, and a conic. The line runs through the cone's apex, so the apex lies on the other
+ * quadric, and along the cone's line at angle θ from the apex, at `t` times its direction d(θ), the other's value is
+ * `2 t β(θ) + t² a(θ)`: β a harmonic of degree one, a of degree two. The line they touch along is where both have
+ * double zeros, there being no other way the surfaces can lie on each other along a line without crossing, and with
+ * them taken out, `β = c (1 - cos φ)` and `a = (1 - cos φ) h(φ)` from the line's angle, the rest of the curve is
+ * `t = -2 c / h(φ)`. Its points X have `n·(X - apex) = -2 c` for the n with `n·d(θ) = h(φ)`: they are where that plane
+ * meets the cone, worked as any plane's meeting with a cone is. The two touch along the line within the resolution,
+ * not exactly, as a file's do: β and a are taken as the nearest harmonics with double zeros there. Null for any other
+ * pair, where neither cone touches the other along a line through its apex within [region], and where no region is
+ * given to tell it within.
+ *
+ * Constant work, where the curve was traced cell by cell along the line they touch on until refused.
+ */
+private fun alongATouchingLine(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb?, going: () -> Boolean): SurfaceIntersection? {
+    if (region == null) return null
+    val other = { cone: Surface, with: Surface -> (cone as? Cone)?.takeIf { with is Cone || with is Cylinder } }
+    return other(a, b)?.let { touchingLineOf(it, b, tolerance, region, going) }
+        ?: other(b, a)?.let { touchingLineOf(it, a, tolerance, region, going) }
+}
+
+private fun touchingLineOf(cone: Cone, other: Surface, tolerance: Tolerance, region: Aabb, going: () -> Boolean): SurfaceIntersection? {
+    val touched = lineTouched(cone, other, tolerance, region) ?: return null
+    val (apex, d, line) = Triple(touched.apex, touched.direction, touched.angle)
+    val (c, h) = doubledAt(touched.beta.from(line), touched.along.from(line)) ?: return null
+    // h from the line's angle, as θ measures it.
+    val (x, y, z) = Triple(cone.frame.x, cone.frame.y, cone.frame.z)
+    val (hc, hs) = cos(line) to sin(line)
+    val normal = z * h.c0 + x * ((h.c1 * hc - h.s1 * hs) / cone.slope) + y * ((h.c1 * hs + h.s1 * hc) / cone.slope)
+    val plane = Plane(Frame.fromZ(apex - normal * (2 * c / (normal dot normal)), normal.normalized()))
+    val rest = withPlane(plane, cone, tolerance, region, going) as? SurfaceIntersection.Curves ?: return null
+    // The conic lies on the cone's nappe, and on the other quadric, but where that is a cone, maybe on its other nappe:
+    // a stretch of the conic is on one nappe of it all along, or it would run through its apex, which is on the line.
+    val onOther = { curve: Curve -> abs(other.signedDistance(somePointOf(curve))) <= tolerance.linear }
+    val touching = Line(apex, d.normalized())
+    val crossing = (-2 * c / h(0.0)).takeIf { it.isFinite() }?.let { apex + d * it }
+    return SurfaceIntersection.Curves(
+        listOf(touching) + rest.curves.filter(onOther),
+        rest.crossings + listOfNotNull(crossing),
+        listOf(touching) + rest.touching.filter(onOther),
+    )
+}
+
+/**
+ * The line of a cone from its [apex] at [angle], along [direction], that another surface touches all along, with the
+ * other's harmonics along the cone's lines: [beta] and [along], as β and a.
+ */
+private class LineTouched(val apex: Vec3, val angle: Double, val direction: Vec3, val beta: Harmonic, val along: Harmonic)
+
+/** The line of [cone] that [other] touches all along within [region], if any. */
+private fun lineTouched(cone: Cone, other: Surface, tolerance: Tolerance, region: Aabb): LineTouched? {
+    val slope = cone.slope
+    val (x, y, z) = Triple(cone.frame.x, cone.frame.y, cone.frame.z)
+    val apex = cone.frame.origin - z * (cone.radius / slope)
+    val quadric = when (other) {
+        is Cone -> other.quadric(apex)
+        is Cylinder -> other.quadric(apex)
+        else -> null
+    }
+    if (quadric == null || abs(slope) <= tolerance.angular || abs(other.signedDistance(apex)) > tolerance.linear) return null
+    val beta = Harmonic(quadric.b dot z, slope * (quadric.b dot x), slope * (quadric.b dot y))
+    val (mx, my, mz) = Triple(quadric.m(x), quadric.m(y), quadric.m(z))
+    val square = slope * slope
+    val along = Harmonic(
+        (z dot mz) + square * ((x dot mx) + (y dot my)) / 2,
+        2 * slope * (z dot mx),
+        2 * slope * (z dot my),
+        square * ((x dot mx) - (y dot my)) / 2,
+        square * (x dot my),
+    )
+    // The line they touch along is where β comes nearest zero: at its least or its greatest.
+    val swing = hypot(beta.c1, beta.s1)
+    val turn = atan2(beta.s1, beta.c1)
+    val line = if (abs(beta.c0 + swing) <= abs(beta.c0 - swing)) turn else turn + PI
+    val d = z + (x * cos(line) + y * sin(line)) * slope
+    val far = { low: Double, high: Double, at: Double -> maxOf(abs(low - at), abs(high - at)) }
+    val farthest =
+        Vec3(far(region.min.x, region.max.x, apex.x), far(region.min.y, region.max.y, apex.y), far(region.min.z, region.max.z, apex.z))
+    val reach = farthest.length / d.length
+    // The stretch of the line on both surfaces as they are, each cone one nappe: past its apex the line runs on the
+    // other, which is no part of it.
+    val touches = stretchOn(other, apex, d, if (slope > 0.0) 0.0..reach else -reach..0.0)?.let { (from, to) ->
+        val vertex = (-beta(line) / along(line)).takeIf { it.isFinite() && it > from && it < to }
+        val lies = (listOf(from, to) + listOfNotNull(vertex)).all { abs(other.signedDistance(apex + d * it)) <= tolerance.linear }
+        // Each cone's normal is the same all along each of its lines, a cylinder's too: the two touch all along it or nowhere.
+        val middle = apex + d * ((from + to) / 2)
+        lies && (cone.gradient(middle).normalized() cross other.gradient(middle).normalized()).length <= tolerance.angular
+    }
+    return LineTouched(apex, line, d, beta, along).takeIf { touches == true }
+}
+
+/**
+ * The parameters from [start] along [direction], within [span], where the line lies on [surface] as it is: a cone's
+ * own nappe, where it is as wide as its radius grows to, or the whole of a cylinder's. Null where none is.
+ */
+private fun stretchOn(surface: Surface, start: Vec3, direction: Vec3, span: ClosedFloatingPointRange<Double>): Pair<Double, Double>? {
+    val (from, to) = when (surface) {
+        is Cone -> {
+            // The cone's radius along the line, `r + s h`, is linear in the parameter: it is positive on one side of a zero.
+            val width = surface.radius + surface.slope * ((start - surface.frame.origin) dot surface.frame.z)
+            val growth = surface.slope * (direction dot surface.frame.z)
+            val zero = -width / growth
+            when {
+                growth > 0.0 -> maxOf(span.start, zero) to span.endInclusive
+                growth < 0.0 -> span.start to minOf(span.endInclusive, zero)
+                width > 0.0 -> span.start to span.endInclusive
+                else -> return null
+            }
+        }
+        else -> span.start to span.endInclusive
+    }
+    return if (from < to) from to to else null
+}
+
+/** A point of [curve] away from its ends. */
+private fun somePointOf(curve: Curve): Vec3 = when (curve) {
+    is IntersectionCurve -> curve.point(curve.knots.last() / 2)
+    else -> curve.point(0.0)
+}
+
+/**
+ * The nearest of degree-one [beta] and degree-two [along], over a turn, with a double zero at angle zero: `c (1 - cos φ)`
+ * and `(1 - cos φ) h(φ)`, as c and h. Null where nothing is left of either, as where the surfaces are one.
+ */
+private fun doubledAt(beta: Harmonic, along: Harmonic): Pair<Double, Harmonic>? {
+    // Each step takes off the least, by the mean square over a turn, that meets one condition: no value at zero, and for
+    // the degree-two harmonic no slope there either. A constant's square over a turn is twice a cosine's, so it takes
+    // half as large a share of each correction.
+    val share = 1.0 / 2
+    val c = beta.c0 - (beta.c0 + beta.c1) * share / (share + 1)
+    val level = along.c0 + along.c1 + along.c2
+    val slope = along.s1 + 2 * along.s2
+    val (a0, a2) = along.c0 - level * share / (share + 2) to along.c2 - level / (share + 2)
+    val b2 = along.s2 - 2 * slope / (1 + 2 * 2)
+    val h = Harmonic(a0 - a2, -2 * a2, -2 * b2)
+    return if (c == 0.0 || h == Harmonic(0.0)) null else c to h
+}
+
+/** The harmonic as a function of the angle from [start]. */
+private fun Harmonic.from(start: Double): Harmonic {
+    val (c, s) = cos(start) to sin(start)
+    val (c2x, s2x) = cos(2 * start) to sin(2 * start)
+    return Harmonic(c0, c1 * c + s1 * s, -c1 * s + s1 * c, c2 * c2x + s2 * s2x, -c2 * s2x + s2 * c2x)
 }
 
 /** Whether two surfaces of revolution turn about one axis, either way along it. */

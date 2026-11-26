@@ -69,7 +69,7 @@ fun Workspace.copyPicked(): Copied? {
     val definition = sketchOf(session, mode.feature)
     val solved = mode.feature?.let { session.evaluation.sketches[it] }
     val curves = mode.picked.filterIsInstance<SketchItem.Curve>().mapNotNull { item ->
-        definition?.curves?.firstOrNull { it.id == item.id }
+        definition?.curvesById?.get(item.id)
     }
     if (definition == null || solved == null || curves.isEmpty()) return null
     val used = curves.flatMap(SketchCurve::points).toSet()

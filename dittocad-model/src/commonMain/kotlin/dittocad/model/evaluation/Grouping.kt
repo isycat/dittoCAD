@@ -89,11 +89,11 @@ private fun Part.sketchesUsedOnlyBy(members: Set<FeatureId>): Set<FeatureId> {
 
 /** [members] without those inside a member element, which go with it; ids the part does not have are left out. */
 fun Part.topOf(members: Members): Members {
-    val known = members.elements.filter { id -> elements.any { it.id == id } }.toSet()
+    val known = members.elements.filter { id -> id in elementsById }.toSet()
     val inside = { element: ElementId? -> element != null && (listOf(element) + ancestors(element)).any { it in known } }
     return Members(
         elements = known.filterNot { inside(element(it).parent) }.toSet(),
-        features = members.features.filter { id -> features.any { it.id == id } && !inside(feature(id).element) }.toSet(),
+        features = members.features.filter { id -> id in featurePlaces && !inside(feature(id).element) }.toSet(),
     )
 }
 
@@ -128,7 +128,7 @@ private fun Part.withSketchesIn(sketches: Set<FeatureId>): Set<FeatureId> {
     }
     return generateSequence(sketches) { found ->
         found + inside.filter { (feature, parent) ->
-            parent in found && feature.id !in found && feature.element == features.first { it.id == parent }.element
+            parent in found && feature.id !in found && feature.element == feature(parent).element
         }.map { it.first.id }
     }.zipWithNext().first { (before, after) -> before == after }.first - sketches
 }

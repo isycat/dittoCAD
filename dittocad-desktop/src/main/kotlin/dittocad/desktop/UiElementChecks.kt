@@ -58,7 +58,7 @@ internal fun UiRun.moveElementWithRotatedFace(): String {
 
 /** The normal and the middle of the box's top as it stands now, found as the face [top] was; null where it is not tilted. */
 private fun UiRun.tiltOf(session: Session, top: FaceKey): Pair<Vec3, Vec3>? = step("the box's top") {
-    val face = session.view.drawing.scene.faces.firstOrNull { it.body == top.body && it.face.name == top.face.name }?.face
+    val face = session.view.drawing.scene.keyNamed(top.body, top.face.name)?.face
     val normal = (face?.surface as? Plane)?.frame?.z?.normalized()?.takeIf { abs(it.z) < 1 - ALONG }
     val corners = face?.edges?.flatMap { listOf(it.startVertex.position, it.endVertex.position) }?.distinct().orEmpty()
     normal?.takeIf { corners.isNotEmpty() }?.let { it to corners.fold(Vec3.ZERO) { sum, corner -> sum + corner } * (1.0 / corners.size) }

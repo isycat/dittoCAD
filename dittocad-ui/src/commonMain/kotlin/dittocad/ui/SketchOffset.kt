@@ -160,7 +160,7 @@ private class Offsetting(
     fun joints(sketch: SketchDefinition): SketchDefinition = joined.entries.fold(sketch) { next, (corner, pair) ->
         val (a, b) = pair.toList().map { copiedEnds[it.id to corner] ?: return@fold next }
         val centre = points.getValue(corner)
-        val turn = { p: SketchPointId -> next.points.first { it.id == p }.let { atan2(it.y - centre.y, it.x - centre.x) } }
+        val turn = { p: SketchPointId -> next.pointsById.getValue(p).let { atan2(it.y - centre.y, it.x - centre.x) } }
         // The short way round, anticlockwise from one to the other.
         val (from, to) = if (((turn(b) - turn(a)) % (2 * PI) + 2 * PI) % (2 * PI) <= PI) a to b else b to a
         next.addingCurve { SketchCurve.Arc(it, corner, from, to, distance, construction = pair.first.construction) }.first
@@ -289,7 +289,7 @@ private class Offsetting(
             // Offset takes lines, circles, arcs and splines only, as the command picks them.
             is EquationCurve -> return sketch
         }
-        withCopy.curves.firstOrNull { it.id == id }?.let { made ->
+        withCopy.curvesById[id]?.let { made ->
             copiedEnds = copiedEnds + curve.ends.zip(made.ends).associate { (end, copied) -> (curve.id to end) to copied }
         }
         return withCopy.constrained(SketchConstraint.Offset(id, curve.id, written))

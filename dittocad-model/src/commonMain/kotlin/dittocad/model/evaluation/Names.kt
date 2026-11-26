@@ -33,7 +33,7 @@ object Names {
      */
     fun ofBody(part: Part, id: BodyId, derived: Map<BodyId, Derivation> = emptyMap(), evaluation: Evaluation? = null): String {
         evaluation?.joins?.entries?.firstOrNull { id in it.value.keys }?.key
-            ?.let { element -> part.elements.firstOrNull { it.id == element }?.name }?.let { return it }
+            ?.let { element -> part.elementsById[element]?.name }?.let { return it }
         val declared = id.value.substringAfter(BODY, "")
         val piece = declared.substringAfterLast(PIECE, "")
         if (piece.isNotEmpty()) {
@@ -152,10 +152,10 @@ object Names {
      * or an origin, `origin of "Base"`, `origin of the part`.
      */
     fun ofEnd(part: Part, end: PartFace): String {
-        fun element(id: ElementId) = part.elements.firstOrNull { it.id == id }?.let { "\"${it.name}\"" } ?: id.value
+        fun element(id: ElementId) = part.elementsById[id]?.let { "\"${it.name}\"" } ?: id.value
         if (end.isOrigin) return end.originOf?.let { "origin of ${element(it)}" } ?: "origin of the part"
         val maker = makerOf(FaceName(end.face.value))
-        val within = part.features.firstOrNull { it.id == maker }?.element?.let { " in ${element(it)}" }.orEmpty()
+        val within = part.featureOrNull(maker)?.element?.let { " in ${element(it)}" }.orEmpty()
         return ofFace(part, end.face.value) + within
     }
 

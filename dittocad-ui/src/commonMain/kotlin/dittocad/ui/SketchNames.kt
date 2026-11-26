@@ -17,7 +17,7 @@ import dittocad.numbers.coordinates
 class SketchNames(private val sketch: SketchDefinition, private val solved: SolvedSketch?) {
     /** A curve, as "Line 37.821 mm", "Circle R 5 mm" or "Arc R 4 mm". */
     fun curve(id: SketchCurveId): String {
-        val curve = sketch.curves.firstOrNull { it.id == id } ?: return "A curve no longer there"
+        val curve = sketch.curvesById[id] ?: return "A curve no longer there"
         val points = solved?.geometry?.points.orEmpty()
         val named = when (curve) {
             is SketchCurve.Line ->

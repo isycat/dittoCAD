@@ -32,7 +32,7 @@ fun changeBetween(before: Document, after: Document): String = partsChange(befor
 private fun settingsChange(before: Document, after: Document): String? {
     if (before.overlapThreshold != after.overlapThreshold) return "Set overlap warning threshold to ${after.overlapThreshold}"
     val flipped = after.assemblies.filter { now ->
-        before.assemblies.firstOrNull { it.id == now.id }?.let {
+        before.assembliesById[now.id]?.let {
             it.ignoreOverlaps !=
                 now.ignoreOverlaps
         } ==
@@ -144,7 +144,7 @@ private fun elementsChange(before: List<Element>, after: List<Element>): String 
         added.size == 1 && removed.isEmpty() -> "Add ${added.single().name}"
         removed.size == 1 && added.isEmpty() -> "Delete ${removed.single().name}"
         renamed.size == 1 -> renamed.single().let { (old, new) -> "Rename ${old.name} to ${new.name}" }
-        moved.size == 1 -> moved.single().let { (old, new) -> move(new.name, old.parent, new.parent, after) }
+        moved.size == 1 -> moved.single().let { (old, new) -> move(new.name, old.parent, new.parent, after.associateBy { it.id }) }
         placed.size == 1 -> "Move ${placed.single().name}"
         turned.size == 1 -> "Turn ${turned.single().name}"
         else -> switchChange(olds, after)
@@ -175,7 +175,7 @@ private fun featuresChange(before: Part, after: Part): String? {
         madeElement.size == 1 && changed.size == 1 -> "Make an element of ${changed.single().second.name}"
         changed.size == 1 -> changed.single().let { (old, new) ->
             when {
-                old.element != new.element -> move(new.name, old.element, new.element, after.elements)
+                old.element != new.element -> move(new.name, old.element, new.element, after.elementsById)
                 old.definition != new.definition -> faceMoveChange(after, new) ?: featureChange(old, new)
                 else -> featureChange(old, new)
             }
@@ -296,9 +296,9 @@ private fun orderChange(before: Part, after: Part): String? {
     val features = after.features.mapNotNull { new -> before.featureOrNull(new.id)?.let { it to new } }
     val elements = after.elements.mapNotNull { new -> before.elementsById[new.id]?.let { it to new } }
     val moves = features.filter { (old, new) -> old.element != new.element }.map { (old, new) ->
-        move(new.name, old.element, new.element, after.elements)
+        move(new.name, old.element, new.element, after.elementsById)
     } + elements.filter { (old, new) -> old.parent != new.parent }.map { (old, new) ->
-        move(new.name, old.parent, new.parent, after.elements)
+        move(new.name, old.parent, new.parent, after.elementsById)
     }
     if (moves.isNotEmpty()) return moves.singleOrNull() ?: "Move ${moves.size} elements and volumes"
     val old = ranked(before)
@@ -339,8 +339,8 @@ private fun ranked(part: Part): List<String> {
 }
 
 /** A move of [name] from the element [from] to [to], either the part's own level where null, named by [elements]. */
-private fun move(name: String, from: ElementId?, to: ElementId?, elements: List<Element>): String {
-    fun named(id: ElementId) = elements.firstOrNull { it.id == id }?.name
+private fun move(name: String, from: ElementId?, to: ElementId?, elements: Map<ElementId, Element>): String {
+    fun named(id: ElementId) = elements[id]?.name
     return to?.let(::named)?.let { "Move $name into $it" } ?: from?.let(::named)?.let { "Move $name out of $it" } ?: "Move $name"
 }
 

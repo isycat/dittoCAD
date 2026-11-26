@@ -65,7 +65,8 @@ fun Part.cloningForEach(id: FeatureId, evaluation: Evaluation, nameOf: (Part) ->
         // Each copy comes straight after the feature and the copies before it, so it acts when the feature acted:
         // what came after it finds what it made as it found it.
         val others = added.features.filter { it.id != clone }
-        val after = others.indexOfFirst { it.id == ids.last() } + 1
+        val last = added.featurePlaces.getValue(ids.last())
+        val after = last + 1 - (if ((added.featurePlaces[clone] ?: last) < last) 1 else 0)
         added.copy(features = others.take(after) + linked + others.drop(after)) to ids + clone
     }
 }

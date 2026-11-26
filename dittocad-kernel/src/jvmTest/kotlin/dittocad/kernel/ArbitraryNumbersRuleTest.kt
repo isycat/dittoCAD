@@ -48,8 +48,14 @@ class ArbitraryNumbersRuleTest {
 
         // Modules whose numbers change what is made, measured, read or written.
         val RESULTS = listOf(
-            "dittocad-kernel", "dittocad-model", "dittocad-exchange", "dittocad-constraints", "dittocad-drawing",
-            "dittocad-numbers", "dittocad-code", "dittocad-code-kotlin",
+            "dittocad-kernel",
+            "dittocad-model",
+            "dittocad-exchange",
+            "dittocad-constraints",
+            "dittocad-drawing",
+            "dittocad-numbers",
+            "dittocad-code",
+            "dittocad-code-kotlin",
         )
 
         // The interface's own sizes, colours and timings are its design; its caps, steps, samples and waits are listed.

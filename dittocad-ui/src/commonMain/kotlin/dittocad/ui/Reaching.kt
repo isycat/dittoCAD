@@ -74,10 +74,10 @@ class Aim(
 ) {
     /** The points within [snap] pixels of [pixel] that are seen, each with what it is, the nearest first. */
     private fun pointsNear(pixel: Offset, keep: (String) -> Boolean = { true }) = snaps.placesNear(this, pixel, snap)
-        .map { snaps.places[it] }.filter { keep(it.first) }.mapNotNull { (_, at, on) -> near(at, pixel)?.let { Triple(at, on, it.second) } }
+        .filter { keep(it.first) }.mapNotNull { (_, at, on) -> near(at, pixel)?.let { Triple(at, on, it.second) } }
         .filter { visible(it.first) }.sortedBy { it.third }
 
-    private fun segmentsNear(pixel: Offset) = snaps.segmentsNear(this, pixel, snap).map { snaps.segments[it] }
+    private fun segmentsNear(pixel: Offset) = snaps.segmentsNear(this, pixel, snap)
 
     /** How the camera puts points on its image: made once for this aim, asked by every lookup near the pointer. */
     internal val screen: Projector by lazy { Projector(camera, size.first, size.second) }
@@ -148,11 +148,14 @@ class Aim(
     /** The face drawn where [point] is on the screen, in front of it or behind it; null where only the background is. */
     fun drawnAt(point: Vec3): FaceKey? = picking.faceAt(camera.sightTo(point))
 
-    /** Whether [point] is seen: nothing lies between it and the viewer, but within a hair of the point itself. */
-    fun visible(point: Vec3): Boolean {
+    /**
+     * Whether [point] is seen: nothing lies between it and the viewer, but within a hair of the point itself. With
+     * [warmOnly], as a hover asks, a body or face whose boxes are not made yet hides it rather than being bounded now.
+     */
+    fun visible(point: Vec3, warmOnly: Boolean = false): Boolean {
         val sight = camera.sightTo(point)
         val away = camera.awayOf(point)
-        return !picking.meetsBefore(sight, away - maxOf(away * SEEN, Session.CHORD_TOLERANCE))
+        return !picking.meetsBefore(sight, away - maxOf(away * SEEN, Session.CHORD_TOLERANCE), warmOnly)
     }
 
     private fun onScreen(point: Vec3) = camera.project(point, size.first, size.second)?.pixel?.let {

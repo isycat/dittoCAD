@@ -5,25 +5,31 @@ import dittocad.model.document.Document
 import dittocad.model.document.Part
 import dittocad.model.document.PartId
 import dittocad.model.document.SnapLink
+import dittocad.model.document.placedSince
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.edited
 import dittocad.model.evaluation.isMirrorImage
 import dittocad.model.evaluation.jointPlacedRead
+import dittocad.model.evaluation.linksAcrossParts
+import dittocad.model.evaluation.partsLinkedFrom
 import dittocad.model.evaluation.partsReading
 import dittocad.model.evaluation.partsReadingOthers
 import dittocad.model.evaluation.sourceOf
 import dittocad.numbers.Notation
 
 /**
- * Where this document is [before] with only some of its parts edited, each in its place and keeping its id: the parts
- * the edit reaches ([reachedFrom]) from those edited and the sources they were and are linked to, whose results may
- * differ; none where it is [before]. Null where anything but the parts differs, when any part may read what changed.
+ * Where this document is [before] with only some of its parts edited, each in its place and keeping its id, and some
+ * parts placed elsewhere: the parts the edit reaches ([reachedFrom]) from those edited and the sources they were and are
+ * linked to, and from the parts whose links across parts read a part placed elsewhere, whose results may differ; none
+ * where it is [before]. Null where anything else differs, when any part may read what changed.
  */
 internal fun Document.partsReachedSince(before: Document?): Set<PartId>? {
     if (before === this) return emptySet()
-    // Everything but the parts as it was: compared field by field, each list the very same one where it is unchanged.
-    if (before == null || parts.size != before.parts.size || copy(parts = before.parts) != before) return null
-    val edited = LinkedHashSet<PartId>()
+    if (before == null || parts.size != before.parts.size) return null
+    val placed = placedSince(before) ?: return null
+    // Everything but the parts and places as it was: compared field by field, each list the very same one where it is unchanged.
+    if (copy(parts = before.parts, places = before.places) != before) return null
+    val edited = readingPlaced(placed)
     for (index in parts.indices) {
         val part = parts[index]
         val was = before.parts[index]
@@ -36,6 +42,17 @@ internal fun Document.partsReachedSince(before: Document?): Set<PartId>? {
         listOfNotNull(was.link?.source, part.link?.source).forEach { edited += it }
     }
     return if (edited.isEmpty()) emptySet() else reachedFrom(edited)
+}
+
+/** The parts whose links across parts read where one of [placed] stands: each linked from another, and those reading each. */
+private fun Document.readingPlaced(placed: Set<PartId>): LinkedHashSet<PartId> {
+    val reading = LinkedHashSet<PartId>()
+    if (placed.isEmpty() || !linksAcrossParts) return reading
+    for (part in placed) {
+        if (partsLinkedFrom(part).isNotEmpty()) reading += part
+        reading += partsReading(part)
+    }
+    return reading
 }
 
 /**
@@ -112,13 +129,10 @@ private class Remaking(private val document: Document, private val previous: Eva
      * else where it is written; [first], those of them made so by a first pass, kept where they stand for themselves.
      */
     fun made(reached: Set<PartId>, placed: ((PartId) -> Transform)?, first: Map<PartId, Session.PartResult?>): Remaking = also {
-        // Looked for by the ids' text, every part gone through: each id boxed to look it up cost every other part.
-        val texts = reached.mapTo(HashSet()) { it.value }
         val images = ArrayList<IndexedValue<Part>>()
         val reachedParts = ArrayList<IndexedValue<Part>>()
-        for (index in document.parts.indices) {
+        for (index in placesOf(reached)) {
             val part = document.parts[index]
-            if (part.id.value !in texts) continue
             if (document.isMirrorImage(part.id)) images += IndexedValue(index, part) else reachedParts += IndexedValue(index, part)
         }
         // A source is made as its features make it where a part not a mirror image is made from it: it, or an instance.
@@ -134,6 +148,15 @@ private class Remaking(private val document: Document, private val previous: Eva
         }
         for (image in images) mirrored[image.value.id] = make(image, emptyMap(), previous.resultOf(image.value.id), true)
         for (id in reached) parts[id] = mirrored[id] ?: madeOf(document.sourceOf(id))
+    }
+
+    // The places among the document's parts of the parts [reached], in order: found by id where no two parts share one.
+    private fun placesOf(reached: Set<PartId>): List<Int> {
+        if (reached.isEmpty()) return emptyList()
+        val byId = document.partPlaces
+        if (byId.size == document.parts.size) return reached.mapNotNull(byId::get).sorted()
+        val texts = reached.mapTo(HashSet()) { it.value }
+        return document.parts.indices.filter { document.parts[it].id.value in texts }
     }
 
     // What [source] is made as now: made again here, or as it was made.

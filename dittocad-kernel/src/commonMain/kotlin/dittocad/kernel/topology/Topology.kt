@@ -398,6 +398,9 @@ class Face internal constructor(
         else -> 0.0
     }
 
+    /** Its edges' boxes in a tree, found once: the edges near a point or crossing a scan are gone down to, never all tested. */
+    internal val edgeTree: BoxTree by cached { BoxTree(edges.map(Edge::bounds)) }
+
     /** Tight bounds: its edges' and, on a surface that swells beyond them, where it does ([boxFrom]); a whole face's, its tiles'. */
     val bounds: Aabb by cached {
         if (tiled) tiles.map(Face::bounds).reduce(Aabb::union) else boxFrom(edges.map(Edge::bounds).reduce(Aabb::union))
@@ -615,14 +618,30 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     }
 
     /**
+     * How far those of the solid's edges stray from its faces, and its vertices from its edges, that keep within
+     * [LOOSEST_FIT]: the accuracy the solid holds to all over but at the edges beyond it, which are held each as loosely
+     * as it lies ([looseness]).
+     */
+    val heldFit: Double by cached {
+        val strays = faces.asSequence().flatMap { it.strays.values } + edges.asSequence().map { it.endGap }
+        strays.filter { it <= LOOSEST_FIT }.maxOrNull() ?: 0.0
+    }
+
+    /**
      * The edges that lie loose as a file's do, each with how far: further from a face than the model's resolution, or
      * their vertices off them. A point where one is crossed is known only as nearly, as a file's tolerant vertex is:
      * however far the writer left it, though a solid with an edge beyond [LOOSEST_FIT] is still
      * worked on at the model's resolution elsewhere.
      */
-    internal val looseness: Map<Edge, Double> by cached {
+    internal val looseness: Map<Edge, Double> by cached { strayBy.filterValues { it > Tolerance.DEFAULT.linear } }
+
+    /**
+     * The edges that lie off their faces or whose vertices lie off them at all, however little, each with how far, in the
+     * solid's order of edges: found once for the solid, so each step of a move that carries them asks the few there are.
+     */
+    internal val strayBy: Map<Edge, Double> by cached {
         val strays = faces.flatMap { it.strays.entries }.groupBy({ it.key }, { it.value })
-        edges.associateWith { edge -> maxOf(edge.endGap, strays[edge]?.maxOrNull() ?: 0.0) }.filterValues { it > Tolerance.DEFAULT.linear }
+        edges.associateWith { edge -> maxOf(edge.endGap, strays[edge]?.maxOrNull() ?: 0.0) }.filterValues { it > 0.0 }
     }
 
     /** Its fillets as read at a tolerance, along curved edges too or not, kept for each of the last few asked ([Rounds]). */
@@ -632,13 +651,6 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     val properties: MassProperties by cached { MassProperties.of(this) }
 
     val bounds: Aabb by cached { faces.map(Face::bounds).reduce(Aabb::union) }
-
-    /**
-     * Its faces' boxes in a tree, each grown by twice its spread ([Face.spread]): the faces that may lie within some
-     * distance of a place, measured by their points, axes and centres, are found by going down it, never by looking at
-     * every face; as a part dragged looks for the faces of another it could snap to. Made once, when first asked.
-     */
-    val spreadFaces: BoxTree by cached { BoxTree(faces.map { it.bounds.grown(2.0 * it.spread) }) }
 
     /** A box holding every face whole ([extent]): [bounds], grown where a file's face reaches past its edges. */
     internal val extent: Aabb by cached { faces.map { it.extent }.reduce(Aabb::union) }
@@ -695,6 +707,9 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     /** The first face, in the body's order, that answers to [name] ([Face.origins]): looked up, never searched for. */
     fun faceNamed(name: FaceName): Face? = answering[name]?.first()
 
+    /** The first face, in the body's order, whose own name is [name]: looked up, never searched for. */
+    fun faceOfName(name: FaceName): Face? = ownNamed[name]
+
     /** The faces that answer to [name] ([Face.origins]), in the body's order. */
     fun facesAnswering(name: FaceName): List<Face> = answering[name].orEmpty()
 
@@ -707,8 +722,12 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     // The faces by their own names and by every name they answer to, each in the body's order: made once for a body,
     // so finding a face by name costs the same in a body of ten faces and of ten thousand.
     private val called: Map<FaceName, List<Face>> by cached { faces.groupBy { it.name } }
+    private val ownNamed: Map<FaceName, Face> by cached { faces.asReversed().associateBy { it.name } }
+
     private val answering: Map<FaceName, List<Face>> by cached {
-        HashMap<FaceName, MutableList<Face>>().also { by -> faces.forEach { face -> face.origins.forEach { by.getOrPut(it) { ArrayList() } += face } } }
+        HashMap<FaceName, MutableList<Face>>().also { by ->
+            faces.forEach { face -> face.origins.forEach { by.getOrPut(it) { ArrayList() } += face } }
+        }
     }
 
     /** Each vertex with the edges at it, in the body's order of edges, gathered once for the solid. */

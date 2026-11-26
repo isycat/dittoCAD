@@ -8,8 +8,10 @@ import dittocad.model.document.AssemblyId
 import dittocad.model.document.Document
 import dittocad.model.document.PartId
 import dittocad.model.document.PartPattern
+import dittocad.model.document.PartPlace
 import dittocad.model.document.PatternCopy
 import dittocad.model.document.PatternWay
+import dittocad.model.document.placing
 
 /** The pattern assembly [assembly] is a copy in, where it is one. */
 fun Document.patternHoldingAssembly(assembly: AssemblyId): PartPattern? =
@@ -76,7 +78,7 @@ private fun Document.followingAssemblies(name: String): Document {
     val trimmed = pattern.assemblyCopies.filter { it.step !in steps }.fold(this) { at, copy -> at.removingAssembly(copy.assembly) }
     val kept = trimmed.patterns.first {
         it.name == name
-    }.assemblyCopies.filter { copy -> trimmed.assemblies.any { it.id == copy.assembly } }
+    }.assemblyCopies.filter { copy -> copy.assembly in trimmed.assembliesById }
     val (made, copies) = steps.flatMap { step -> pattern.assemblies.map { step to it } }
         .filter { (step, source) -> kept.none { it.step == step && it.source == source } }
         .fold(trimmed to kept) { (at, copies), (step, source) ->
@@ -96,25 +98,28 @@ private fun Document.withPattern(name: String, change: (PartPattern) -> PartPatt
 /** The document without the patterns whose sources are gone, and without the copies that are gone from the rest. */
 fun Document.withoutGonePatterns(): Document = copy(
     patterns = patterns.filter { pattern ->
-        pattern.sources.all { source -> parts.any { it.id == source } } &&
-            pattern.assemblies.all { source -> assemblies.any { it.id == source } }
+        pattern.sources.all { source -> source in partsById } &&
+            pattern.assemblies.all { source -> source in assembliesById }
     }.map { pattern ->
         pattern.copy(
-            copies = pattern.copies.filter { copy -> parts.any { it.id == copy.part } },
-            assemblyCopies = pattern.assemblyCopies.filter { copy -> assemblies.any { it.id == copy.assembly } },
+            copies = pattern.copies.filter { copy -> copy.part in partsById },
+            assemblyCopies = pattern.assemblyCopies.filter { copy -> copy.assembly in assembliesById },
         )
     },
 )
 
 /** The document with every pattern's copies placed from their sources' places, as their steps say. */
-fun Document.placingPatterns(): Document {
-    if (patterns.isEmpty()) return this
+fun Document.placingPatterns(): Document = placing(patternPlaces { Joining.placementOf(this, it) })
+
+/** Every pattern copy's place, as its step says, from its source standing where [sourceAt] puts it. */
+internal fun Document.patternPlaces(sourceAt: (PartId) -> Transform): List<PartPlace> {
+    if (patterns.isEmpty()) return emptyList()
     val moved = patterns.flatMap { pattern ->
-        pattern.copies.filter { copy -> parts.any { it.id == copy.part } && parts.any { it.id == copy.source } }.map { copy ->
-            copy.part to placedFrom(pattern.way, copy.step, Joining.placementOf(this, copy.source))
+        pattern.copies.filter { copy -> copy.part in partsById && copy.source in partsById }.map { copy ->
+            copy.part to placedFrom(pattern.way, copy.step, sourceAt(copy.source))
         }
     }.toMap()
-    return copy(places = places.filterNot { it.part in moved } + moved.map { (part, at) -> Joining.placeOf(part, at) })
+    return moved.map { (part, at) -> Joining.placeOf(part, at) }
 }
 
 /**

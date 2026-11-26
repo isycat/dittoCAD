@@ -8,6 +8,7 @@ import de.fabmax.kool.util.Uint8Buffer
 import dittocad.viewport.Finish
 import dittocad.viewport.Look
 import dittocad.viewport.Mark
+import dittocad.viewport.MarkLayer
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
@@ -26,14 +27,27 @@ private const val FACES_PER_ROW = STATE_ROW / TEXELS_PER_FACE
 
 /**
  * Every face's state on the GPU, by face id: its own colour and opacity, its mark's colour and weight, and its finish:
- * the colour it glows in, how metallic and how rough. Hovering, selecting, fading or refinishing a face changes this
- * texture, never a mesh.
+ * the colour it glows in, how metallic and how rough; and, in a texture of a byte a face of its own ([layers]), whether it
+ * is in the faded layer. Hovering, selecting, fading or refinishing a face changes these textures, never a mesh.
  */
 internal class FaceStates {
     var texture: Texture2d = textureOf(1)
         private set
     private var buffer: Uint8Buffer = Uint8Buffer(STATE_ROW * RGBA)
     private var rows = 1
+
+    /** Each face's layer by id ([FACE_LAYERS]): [IN_FADED] where it is in the faded layer, else 0. */
+    var layers: Texture2d = layersOf(1)
+        private set
+    private var layerBuffer: Uint8Buffer = Uint8Buffer(STATE_ROW)
+    private var layerRows = 1
+    private var layersChanged = true
+
+    // The faces in the faded layer, by id.
+    private val fadedFaces = HashSet<Int>()
+
+    /** Whether any face of the scene shown is in the faded layer: where none is, the layer is not drawn at all. */
+    val fading: Boolean get() = fadedFaces.isNotEmpty()
     private var shown: Pair<Scene, Look>? = null
 
     /** Whether a texel written since the last upload differs from what the GPU holds. */
@@ -68,7 +82,8 @@ internal class FaceStates {
     fun show(scene: Scene, look: Look): Boolean {
         if (shown?.let { it.first === scene && it.second === look } == true) return false
         shown = scene to look
-        val grown = grownTo((scene.faceCount + 1 + FACES_PER_ROW - 1) / FACES_PER_ROW)
+        val grown = grownTo((scene.faceCount + 1 + FACES_PER_ROW - 1) / FACES_PER_ROW) or
+            layersGrownTo((scene.faceCount + 1 + STATE_ROW - 1) / STATE_ROW)
         write(0, 0, 0, 0, LEVELS)
         writeMark(0, 0, 0, 0, 0)
         writeFinish(0, Finish.PLAIN, 0, 1.0)
@@ -88,6 +103,7 @@ internal class FaceStates {
         }
         // Faces past the scene's last are no longer shown.
         glowingFaces.removeAll { it >= id }
+        fadedFaces.removeAll { it >= id }
         bodies = scene.bodies
         firsts = heldFirsts
         marks = look.marks
@@ -112,6 +128,15 @@ internal class FaceStates {
             mark?.let { (it.weight.coerceIn(0.0, 1.0) * LEVELS).roundToInt() } ?: 0,
         )
         writeFinish(id, finish, mark?.let { (it.edgeWeight.coerceIn(0.0, 1.0) * LEVELS).roundToInt() } ?: 0, faded)
+        writeLayer(id, mark?.layer ?: MarkLayer.MODEL)
+    }
+
+    /** Writes which layer face [id] is drawn in. */
+    private fun writeLayer(id: Int, layer: MarkLayer) {
+        val byte = (if (layer == MarkLayer.FADED) IN_FADED else 0).toUByte()
+        if (layer == MarkLayer.FADED) fadedFaces.add(id) else fadedFaces.remove(id)
+        layersChanged = layersChanged || layerBuffer[id] != byte
+        layerBuffer[id] = byte
     }
 
     /**
@@ -143,12 +168,25 @@ internal class FaceStates {
         return true
     }
 
+    /** Makes room for [needed] rows of the faces' layers; true where that took a new, larger texture. */
+    private fun layersGrownTo(needed: Int): Boolean {
+        if (needed <= layerRows) return false
+        layerRows = needed
+        layerBuffer = Uint8Buffer(STATE_ROW * layerRows)
+        layers.release()
+        layers = layersOf(layerRows)
+        layersChanged = true
+        return true
+    }
+
     /** Gives the states to the GPU, where a texel differs from what it holds. */
     private fun upload() {
-        if (!changed) return
-        changed = false
+        if (!changed && !layersChanged) return
         uploads++
-        texture.uploadLazy(imageOf(buffer, STATE_ROW, rows, TexFormat.RGBA))
+        if (layersChanged) layers.uploadLazy(imageOf(layerBuffer, STATE_ROW, layerRows, TexFormat.R))
+        if (changed) texture.uploadLazy(imageOf(buffer, STATE_ROW, rows, TexFormat.RGBA))
+        changed = false
+        layersChanged = false
     }
 
     private fun write(id: Int, red: Int, green: Int, blue: Int, alpha: Int) = put(id * TEXELS_PER_FACE, red, green, blue, alpha)
@@ -165,9 +203,15 @@ internal class FaceStates {
         buffer[at + ALPHA] = alpha.toUByte()
     }
 
-    fun release() = texture.release()
+    fun release() {
+        texture.release()
+        layers.release()
+    }
 
     private companion object {
+        fun layersOf(rows: Int) = Texture2d(TexFormat.R, MipMapping.Off, SamplerSettings().nearest(), "face layers $rows")
+            .apply { uploadLazy(imageOf(Uint8Buffer(STATE_ROW * rows), STATE_ROW, rows, TexFormat.R)) }
+
         fun textureOf(rows: Int) = Texture2d(
             TexFormat.RGBA,
             MipMapping.Off,

@@ -5,6 +5,7 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
 import dittocad.model.document.AT_ORIGIN
 import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
@@ -173,8 +174,8 @@ private fun flatFaceOf(move: FaceMoveFeature, reached: RunSoFar): Face? = flatFa
 
 /** The one face [face] names, on [body] where it names one, as the run has [reached] it, where it is flat. */
 internal fun flatFaceOf(face: FaceReference, body: BodyId?, reached: RunSoFar): Face? =
-    reached.bodies.filterKeys { body == null || it == body }.values
-        .flatMap { it.faces.filter { made -> made.name.value == face.value } }.singleOrNull()?.takeIf { it.surface is Plane }
+    (if (body == null) reached.bodies.values else listOfNotNull(reached.bodies[body]))
+        .mapNotNull { it.faceOfName(FaceName(face.value)) }.singleOrNull()?.takeIf { it.surface is Plane }
 
 private const val AXES = 3
 private val UNIT = listOf(Vec3.X, Vec3.Y, Vec3.Z)

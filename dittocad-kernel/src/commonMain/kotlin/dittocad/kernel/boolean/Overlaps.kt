@@ -6,19 +6,16 @@ import dittocad.kernel.math.BoxTree
 /**
  * The pairs of [first] and [second] whose boxes overlap within [margin], in the order testing every pair would give:
  * by [first], then by [second]. Each list's boxes are put in a tree and the two trees walked together ([BoxTree.overlapping]),
- * so the work grows with the boxes and the pairs found, never with every pair, whichever way the boxes lie.
+ * so the work grows with the boxes and the pairs found, never with every pair, whichever way the boxes lie. Given [work],
+ * the boxes tested against each other are counted in it.
  */
-internal fun <A, B> overlapping(first: List<A>, second: List<B>, margin: Double, boxOfFirst: (A) -> Aabb, boxOfSecond: (B) -> Aabb) =
-    overlapping(first, second, margin, null, boxOfFirst, boxOfSecond)
-
-/** As [overlapping], the boxes tested against each other counted in [work]. */
 internal fun <A, B> overlapping(
     first: List<A>,
     second: List<B>,
     margin: Double,
-    work: BoxTests?,
     boxOfFirst: (A) -> Aabb,
     boxOfSecond: (B) -> Aabb,
+    work: BoxTests? = null,
 ): List<Pair<A, B>> {
     if (first.isEmpty() || second.isEmpty()) return emptyList()
     val pairs = ArrayList<Long>()

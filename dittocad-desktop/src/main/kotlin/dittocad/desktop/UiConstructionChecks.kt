@@ -31,7 +31,7 @@ internal fun UiRun.constructionFollows(): String {
     val (session, box) = boxDocument()
     val maker = box.creator.value
     val plane = made(session, Commands.PLANE_ON_FACE, "Plane on face") {
-        val top = bodyOf(session, box).faces.single { it.name == FaceName("$maker.$TOP") }
+        val top = checkNotNull(bodyOf(session, box).faceOfName(FaceName("$maker.$TOP")))
         Selection.Faces(listOf(FaceKey(box.value, top)))
     }
     if (!tied(session, plane)) fail("$name: Plane on face made ${datumOf(session, plane)}, not a plane linked to the top")

@@ -11,7 +11,7 @@ import dittocad.model.evaluation.partsWithin
  * those of several rows; null where what is picked is not parts or assemblies, as nothing picked.
  */
 internal fun Session.pickedParts(picked: Selection = view.selection): Set<PartId>? = when (picked) {
-    is Selection.Part -> setOf(picked.id).takeIf { document.parts.any { it.id == picked.id } }
+    is Selection.Part -> setOf(picked.id).takeIf { picked.id in document.partsById }
     is Selection.Assembly -> document.partsWithin(picked.id).mapTo(LinkedHashSet()) { it.id }.takeIf { it.isNotEmpty() }
     is Selection.Rows -> picked.items.map {
         pickedParts(it) ?: return null

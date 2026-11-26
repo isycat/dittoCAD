@@ -16,7 +16,7 @@ import dittocad.model.evaluation.transformedBy
 internal fun Session.assemblyDatums(): Map<FeatureId, DatumGeometry> = document.parts.flatMap { part ->
     val made = document.part(document.sourceOf(part.id))
     val placed = Joining.placementOf(document, part.id)
-    resultOf(part.id).evaluation.datums.filterKeys { id -> made.features.any { it.id == id && !it.suppressed } }
+    resultOf(part.id).evaluation.datums.filterKeys { id -> made.featureOrNull(id)?.suppressed == false }
         .map { (id, geometry) -> assemblyDatumKey(part.id, id) to geometry.transformedBy(placed) }
 }.toMap()
 

@@ -34,8 +34,17 @@ import dittocad.kernel.topology.locate
 import kotlin.math.PI
 import kotlin.math.atan
 
-/** A solid to exchange: a body under the name it is known by, in its [colour] and its faces in theirs, where it has them. */
-class StepSolid(val name: String, val body: Body, val colour: Colour? = null, val faceColours: Map<FaceName, Colour> = emptyMap())
+/**
+ * A solid to exchange: a body under the name it is known by, in its [colour] and its faces in theirs, where it has them,
+ * and the [accuracy] it was read to where it came from a file: written again, it is stated as no finer.
+ */
+class StepSolid(
+    val name: String,
+    val body: Body,
+    val colour: Colour? = null,
+    val faceColours: Map<FaceName, Colour> = emptyMap(),
+    val accuracy: Double = 0.0,
+)
 
 /**
  * A part to exchange in an assembly: its [solids] under its [name], in its own placement, used once at each of
@@ -172,6 +181,9 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
     /** How far the edges written stray from their faces, and the vertices from their edges: a file's own, carried on. */
     private var fit = 0.0
 
+    /** The accuracy the solids written were read to, a file's own: written again, a solid holds to no more than it did. */
+    private var held = 0.0
+
     fun point(p: Vec3) = w.add("CARTESIAN_POINT", "''", list(listOf(real(p.x), real(p.y), real(p.z))))
 
     fun direction(v: Vec3) = w.add("DIRECTION", "''", list(listOf(real(v.x), real(v.y), real(v.z))))
@@ -190,7 +202,7 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
         val uncertainty = w.add(
             "UNCERTAINTY_MEASURE_WITH_UNIT",
             "LENGTH_MEASURE(${real(
-                maxOf(if (approximated) maxOf(tolerance.linear, StepExport.APPROXIMATION) else tolerance.linear, fit),
+                maxOf(if (approximated) maxOf(tolerance.linear, StepExport.APPROXIMATION) else tolerance.linear, fit, held),
             )})",
             length,
             "'distance_accuracy_value'",
@@ -261,6 +273,7 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
      */
     fun solids(solid: StepSolid): List<String> {
         fit = maxOf(fit, solid.body.fit)
+        held = maxOf(held, solid.accuracy)
         // Each shell's faces in the body's own order, so a reader builds the same body, face for face.
         val order = solid.body.faces.withIndex().associate { (index, face) -> face to index }
         val shells = solid.body.shells.map { shell -> shell.sortedBy(order::getValue) }

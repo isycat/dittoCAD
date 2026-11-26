@@ -45,7 +45,7 @@ fun circularPatternOf(sketch: SketchDefinition, picked: List<SketchItem>): Patte
 }
 
 private fun pickedCurves(sketch: SketchDefinition, picked: List<SketchItem>): List<SketchCurve> =
-    picked.filterIsInstance<SketchItem.Curve>().mapNotNull { item -> sketch.curves.firstOrNull { it.id == item.id } }.filter {
+    picked.filterIsInstance<SketchItem.Curve>().mapNotNull { item -> sketch.curvesById[item.id] }.filter {
         it is SketchCurve.Line || it is SketchCurve.Circle || it is SketchCurve.Arc
     }
 
@@ -141,7 +141,7 @@ private fun SketchDefinition.stepOf(pattern: SketchConstraint, solved: SolvedSke
     val first = firstCopyOf(pattern, at)
     return when (pattern) {
         is SketchConstraint.LinearPattern -> {
-            val way = wayOf(pattern.along?.let { id -> curves.firstOrNull { it.id == id } as? SketchCurve.Line }, at)
+            val way = wayOf(pattern.along?.let { id -> curvesById[id] as? SketchCurve.Line }, at)
             (amount ?: first?.let { ((it.to - it.from) dot way) / it.number })?.let { spacing ->
                 { point: Vec2, n: Int -> point + way * (spacing * n) }
             }

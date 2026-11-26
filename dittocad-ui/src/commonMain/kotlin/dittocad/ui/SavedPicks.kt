@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import dittocad.kernel.topology.FaceName
 import dittocad.model.document.SavedPick
 import dittocad.viewport.Scene
 
@@ -29,7 +30,7 @@ fun Selection.savedPicks(): List<SavedPick> = when (this) {
  */
 fun selectionOf(picks: List<SavedPick>, scene: Scene, pickables: () -> Pickables): Selection {
     val faces = picks.filterIsInstance<SavedPick.Face>().mapNotNull { pick ->
-        scene.faces.firstOrNull { it.body == pick.body && it.face.name.value == pick.face }
+        scene.keyNamed(pick.body, FaceName(pick.face))
     }
     val edges = picks.filterIsInstance<SavedPick.Edge>().mapNotNull { pick ->
         pickables().edges.map { it.key }.firstOrNull { it.body == pick.body && it.faces.map { face -> face.value }.sorted() == pick.faces }

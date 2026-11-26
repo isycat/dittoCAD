@@ -850,7 +850,7 @@ internal fun LetteredMenu(workspace: Workspace, groups: List<List<Command>>, clo
 internal fun menuGroups(workspace: Workspace): List<List<Command>> {
     val view = workspace.front?.view
     val onItem = view != null && (view.selection != Selection.Empty || view.sketch.feature != null)
-    val void = listOf(VOID_VIEW, VOID_CREATE).map { group -> group.mapNotNull { id -> workspace.commands.firstOrNull { it.id == id } } }
+    val void = listOf(VOID_VIEW, VOID_CREATE).map { group -> group.mapNotNull { id -> workspace.commandsById[id] } }
     val groups = if (onItem) listOf(workspace.selectionActions()) else void
     return groups.map { group -> group.filter { it.available(workspace) } }.filter { it.isNotEmpty() }
 }
@@ -948,7 +948,7 @@ const val CONFIRMATION = "confirmation"
 @Composable
 private fun Palette(workspace: Workspace) {
     val list = workspace.paletteList?.let(workspace.quickLists::at)
-    val listed = list?.commands?.mapNotNull { id -> workspace.commands.firstOrNull { it.id == id && it.available(workspace) } }
+    val listed = list?.commands?.mapNotNull { id -> workspace.commandsById[id]?.takeIf { it.available(workspace) } }
         ?: paletteCommands(workspace)
     val item = { command: Command ->
         val look = command.lookIn(workspace)
@@ -967,7 +967,7 @@ private fun Palette(workspace: Workspace) {
     val items = listed.map(item)
     // The quick actions stand first while nothing is typed, numbered; one that cannot run here stands greyed, keeping its number.
     val quick = if (list == null) {
-        workspace.quickActions.commands.mapNotNull { id -> workspace.commands.firstOrNull { it.id == id } }.map(item)
+        workspace.quickActions.commands.mapNotNull { id -> workspace.commandsById[id] }.map(item)
     } else {
         emptyList()
     }

@@ -166,7 +166,7 @@ private fun freeWays(sketch: SketchDefinition, solved: SolvedSketch, mode: Sketc
     val pointsOf = { item: SketchItem? ->
         when (item) {
             is SketchItem.Point -> listOf(item.id)
-            is SketchItem.Curve -> sketch.curves.firstOrNull { it.id == item.id }?.points.orEmpty()
+            is SketchItem.Curve -> sketch.curvesById[item.id]?.points.orEmpty()
             else -> emptyList()
         }
     }
@@ -418,7 +418,7 @@ private fun annotationOf(constraint: SketchConstraint, sketch: SketchDefinition,
     fun lift(point: Vec2) = lifted(frame, point)
     val (a, b) = measuredBetween(constraint, sketch, solved) ?: return when (constraint) {
         is SketchConstraint.Radius ->
-            sketch.curves.firstOrNull { it.id == constraint.curve }?.let { radiusOf(it, solved, text, constraint.shownAt) }
+            sketch.curvesById[constraint.curve]?.let { radiusOf(it, solved, text, constraint.shownAt) }
         is SketchConstraint.Angle -> angleOf(constraint, sketch, solved, text)
         is SketchConstraint.CircularPattern -> patternAngleOf(constraint, solved, text)
         else -> null
@@ -995,7 +995,7 @@ class SketchPointer(
 
     /** A drag of the radius of the circle or arc [item], from [from], where that can still change. */
     private fun radiusAt(item: SketchItem?, from: Vec2, sketch: SketchDefinition, solved: SolvedSketch): SketchDrag? {
-        val round = (item as? SketchItem.Curve)?.let { picked -> sketch.curves.firstOrNull { it.id == picked.id } }
+        val round = (item as? SketchItem.Curve)?.let { picked -> sketch.curvesById[picked.id] }
             ?.takeIf { it is SketchCurve.Round && it.id in solved.freedom.curves }
         return round?.centre?.let(solved.geometry.points::get)?.let {
             SketchDrag(from, emptyMap(), SketchCurveRadius(round.id, it))
@@ -1006,7 +1006,7 @@ class SketchPointer(
     private fun pointsAt(item: SketchItem?, from: Vec2, sketch: SketchDefinition, solved: SolvedSketch): SketchDrag? {
         val moved = when (item) {
             is SketchItem.Point -> listOf(item.id)
-            is SketchItem.Curve -> sketch.curves.firstOrNull { it.id == item.id }?.points.orEmpty()
+            is SketchItem.Curve -> sketch.curvesById[item.id]?.points.orEmpty()
             is SketchItem.Text -> listOfNotNull(sketch.textOf(item.id)?.anchor)
             else -> emptyList()
         }.filter { it != SketchPointId.ORIGIN }
@@ -1137,7 +1137,7 @@ fun pickedPlaces(session: Session): List<dittocad.kernel.math.Vec3> {
     if (sketch == null || solved == null) return emptyList()
     fun places(item: SketchItem): List<Vec2> = when (item) {
         is SketchItem.Point -> listOfNotNull(solved.geometry.points[item.id])
-        is SketchItem.Curve -> sketch.curves.firstOrNull { it.id == item.id }?.let { curvePoints(it, solved) }.orEmpty()
+        is SketchItem.Curve -> sketch.curvesById[item.id]?.let { curvePoints(it, solved) }.orEmpty()
         is SketchItem.Constraint -> sketch.constraints.getOrNull(item.index)?.let(::itemsOf).orEmpty().flatMap(::places)
         is SketchItem.Region -> regionsOf(solved).firstOrNull { it.name == item.name }?.let { loopPoints(it.profile.outer) }.orEmpty()
         is SketchItem.Text -> sketch.textOf(item.id)?.let { textOutlines(it, solved) }.orEmpty().flatten()

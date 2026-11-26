@@ -57,7 +57,7 @@ class CopiedPieces(private val from: Part, private val top: Selection, private v
     }
 
     private fun Part.levelOf(item: Selection): ElementId? = when (item) {
-        is Selection.Element -> elements.firstOrNull { it.id == item.id }?.parent
+        is Selection.Element -> elementsById[item.id]?.parent
         is Selection.Feature -> featureOrNull(item.id)?.element
         else -> null
     }

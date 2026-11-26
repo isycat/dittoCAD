@@ -1,43 +1,143 @@
 package dittocad.ui
 
 import androidx.compose.ui.geometry.Offset
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.mesh.BodyMesh
 import dittocad.viewport.Scene
+import dittocad.viewport.SceneBody
 import dittocad.viewport.Work
+import kotlin.math.max
+import kotlin.math.min
+
+/** A place a size is brought to or snaps to: the id of its body in the scene, where it is, and what it is. */
+internal typealias SnapSpot = Triple<String, Vec3, Snapped>
+
+/** A piece of an edge as drawn: the id of its body in the scene, and its ends. */
+internal typealias SnapEdgePiece = Pair<String, Pair<Vec3, Vec3>>
 
 /**
  * The places of [scene] a size is brought to or snaps to, the corners, the middles of straight edges and the centres of
- * round edges and flat faces, and the pieces of its edges as drawn, each in a tree of their boxes ([SightTree]) that
- * holds for every view: made once for the scene, when first asked, and kept however often the camera moves, so a look
- * near the pointer is a walk down a tree, not every edge of the model put on the screen again after each turn (the RC
- * buggy's first hover and pivot after a turn, 2026-11-26).
+ * round edges and flat faces, and the pieces of its edges as drawn, in trees of their boxes ([SightTree]) that hold for
+ * every view: each body's own, made when first asked and kept by the next scene's while the body is drawn by the same
+ * mesh, under a tree of the bodies' boxes made once for the scene. So turning the view makes nothing again, a look near
+ * the pointer is a walk down the trees, and an edit makes the edited bodies' trees alone, the rest kept from [previous]
+ * (the scene's trees, made again after each edit of the RC buggy's, 2026-11-26).
  */
-class SnapTrees(val scene: Scene) {
+class SnapTrees(val scene: Scene, previous: SnapTrees? = null) {
     /** The nodes the trees looked at. */
     val work = Work()
 
-    /** Each place, with the id of its body in the scene and what it is. */
-    internal val places: List<Triple<String, Vec3, Snapped>> by lazy {
-        listOf(scene.corners to Snapped.VERTEX, scene.midpoints to Snapped.MIDPOINT, scene.centres to Snapped.CENTRE)
-            .flatMap { (places, on) -> places.map { (body, at) -> Triple(body, at, on) } }
+    /** The bodies whose places and pieces were found, each counted once: an edit counts those it changed. */
+    val found = Work()
+
+    private val bodies: List<BodySnaps> = scene.bodies.map { body ->
+        previous?.byMesh?.get(body.mesh)?.takeIf { it.body.body === body.body && it.body.id == body.id } ?: BodySnaps(body, found)
     }
 
-    /** Each piece of an edge as drawn, with the id of its body in the scene. */
-    internal val segments: List<Pair<String, Pair<Vec3, Vec3>>> get() = scene.segments
+    // Each body's by the mesh it is drawn by, for the next scene's to keep.
+    private val byMesh: Map<BodyMesh, BodySnaps> = bodies.associateBy { it.body.mesh }
 
-    private val placeTree by lazy { SightTree.ofPoints(places.map { it.second }) }
-    private val segmentTree by lazy { SightTree.ofPieces(segments.map { (_, ends) -> listOf(ends.first, ends.second) }) }
+    // The bodies with any place or piece, in the scene's order, and their boxes in a tree.
+    private val withAny: IntArray by lazy { bodies.indices.filter { bodies[it].box != null }.toIntArray() }
+    private val bodyTree: SightTree by lazy {
+        val lows = DoubleArray(withAny.size * AXES)
+        val highs = DoubleArray(withAny.size * AXES)
+        withAny.forEachIndexed { at, body ->
+            val box = checkNotNull(bodies[body].box)
+            box.copyInto(lows, at * AXES, 0, AXES)
+            box.copyInto(highs, at * AXES, AXES, 2 * AXES)
+        }
+        SightTree(lows, highs)
+    }
 
-    /** The indices of the places [aim] draws within [reach] pixels of [pixel], and perhaps some further, in order. */
-    internal fun placesNear(aim: Aim, pixel: Offset, reach: Float): IntArray = near(placeTree, aim, pixel, reach)
+    /** The places [aim] draws within [reach] pixels of [pixel], and perhaps some further: corners first, then middles, then centres. */
+    internal fun placesNear(aim: Aim, pixel: Offset, reach: Float): List<SnapSpot> {
+        val hits = ArrayList<Long>()
+        val ranks = ArrayList<SnapSpot>()
+        nearBodies(aim, pixel, reach) { order, body ->
+            near(body.placeTree, aim, pixel, reach) { at ->
+                val (point, on) = body.places[at]
+                hits += (on.ordinal.toLong() shl KIND_SHIFT) or (order.toLong() shl ORDER_SHIFT) or ranks.size.toLong()
+                ranks += SnapSpot(body.body.id, point, on)
+            }
+        }
+        // In the order the scene's places always came in, of a kind together, so of two drawn as near the first wins.
+        return hits.sorted().map { ranks[(it and INDEX_MASK).toInt()] }
+    }
 
-    /** The indices of the pieces [aim] draws within [reach] pixels of [pixel], and perhaps some further, in order. */
-    internal fun segmentsNear(aim: Aim, pixel: Offset, reach: Float): IntArray = near(segmentTree, aim, pixel, reach)
+    /** The pieces [aim] draws within [reach] pixels of [pixel], and perhaps some further, in the scene's order. */
+    internal fun segmentsNear(aim: Aim, pixel: Offset, reach: Float): List<SnapEdgePiece> {
+        val pieces = ArrayList<SnapEdgePiece>()
+        nearBodies(aim, pixel, reach) { _, body ->
+            near(body.segmentTree, aim, pixel, reach) { at -> pieces += SnapEdgePiece(body.body.id, body.segments[at]) }
+        }
+        return pieces
+    }
+
+    // Each body whose box [aim] draws within [reach] of [pixel], in the scene's order, with its place in it.
+    private inline fun nearBodies(aim: Aim, pixel: Offset, reach: Float, each: (Int, BodySnaps) -> Unit) {
+        if (bodies.isEmpty()) return
+        for (at in near(bodyTree, aim, pixel, reach)) {
+            val order = withAny[at]
+            each(order, bodies[order])
+        }
+    }
+
+    private inline fun near(tree: SightTree, aim: Aim, pixel: Offset, reach: Float, each: (Int) -> Unit) {
+        for (at in near(tree, aim, pixel, reach)) each(at)
+    }
 
     private fun near(tree: SightTree, aim: Aim, pixel: Offset, reach: Float): IntArray {
         val found = Gathered()
         work.add(tree.near(aim.screen, pixel, reach, found, found.stackFor(tree)))
         return found.sorted()
+    }
+
+    /** One body's places and pieces, and their trees, found when first asked; counted in [found]. */
+    private class BodySnaps(val body: SceneBody, private val found: Work) {
+        /** Its corners, then the middles of its straight edges, then the centres of its round edges and flat faces, each once. */
+        val places: List<Pair<Vec3, Snapped>> by lazy {
+            found.add()
+            val corners = body.body.vertices.map { it.position }.distinct()
+            val straight = body.body.edges.filter { it.curve is Line }
+            val middles = straight.map { (it.startVertex.position + it.endVertex.position) / 2.0 }.distinct()
+            val round = body.body.edges.mapNotNull { (it.curve as? Circle)?.frame?.origin }
+            val flat = body.mesh.faces.filter { it.face.surface is Plane }.mapNotNull { it.centroid }
+            val centres = (round + flat).distinct()
+            corners.map { it to Snapped.VERTEX } + middles.map { it to Snapped.MIDPOINT } + centres.map { it to Snapped.CENTRE }
+        }
+
+        /** The pieces of its edges as drawn. */
+        val segments: List<Pair<Vec3, Vec3>> by lazy { body.mesh.edges.flatMap { it.points.zipWithNext() } }
+
+        val placeTree by lazy { SightTree.ofPoints(places.map { it.first }) }
+        val segmentTree by lazy { SightTree.ofPieces(segments.map { (a, b) -> listOf(a, b) }) }
+
+        /** A box holding its places and pieces, lowest x, y, z then highest; null with none. */
+        val box: DoubleArray? by lazy {
+            val points = places.map { it.first } + segments.flatMap { (a, b) -> listOf(a, b) }
+            if (points.isEmpty()) return@lazy null
+            val box = DoubleArray(2 * AXES) { if (it < AXES) Double.POSITIVE_INFINITY else Double.NEGATIVE_INFINITY }
+            for (point in points) {
+                box[0] = min(box[0], point.x)
+                box[1] = min(box[1], point.y)
+                box[2] = min(box[2], point.z)
+                box[3] = max(box[3], point.x)
+                box[4] = max(box[4], point.y)
+                box[5] = max(box[5], point.z)
+            }
+            box
+        }
+    }
+
+    private companion object {
+        const val AXES = 3
+        const val KIND_SHIFT = 56
+        const val ORDER_SHIFT = 28
+        const val INDEX_MASK = (1L shl ORDER_SHIFT) - 1
     }
 }
 

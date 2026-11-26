@@ -54,7 +54,7 @@ internal fun Session.sketchedPointsStillThere(picked: Selection.SketchedPoints):
     val kept = picked.points.filter { now != null && it in now }
     return when {
         kept.isNotEmpty() -> picked.copy(points = kept)
-        part.features.any { it.id == picked.sketch } -> Selection.Feature(picked.sketch)
+        picked.sketch in part.featurePlaces -> Selection.Feature(picked.sketch)
         else -> Selection.Empty
     }
 }

@@ -460,7 +460,7 @@ internal class Arrangement(
     private fun splitsAtVertices(edges: Body, points: Body): List<Split> {
         val own = edges.vertices.mapTo(HashSet(), canonical::getValue)
         val others = points.vertices.map(canonical::getValue).distinct().filter { it !in own }
-        return overlapping(edges.edges, others, tolerance.linear, Edge::bounds) { Aabb(it.position, it.position) }
+        return overlapping(edges.edges, others, tolerance.linear, Edge::bounds, ::pointBox)
             .mapNotNull { (edge, vertex) -> splitAt(edge, vertex) }
     }
 

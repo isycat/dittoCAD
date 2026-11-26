@@ -293,7 +293,10 @@ data class Drawing(
     /** The sheet's width and height in millimetres, as it is turned. */
     val sheet: Pair<Int, Int> get() = if (landscape) size.height to size.width else size.width to size.height
 
-    fun view(id: ViewId): DrawingView = views.first { it.id == id }
+    /** The views by id, found once a drawing; the first of an id. */
+    val viewsById: Map<ViewId, DrawingView> by lazy { views.asReversed().associateBy { it.id } }
+
+    fun view(id: ViewId): DrawingView = viewsById[id] ?: throw NoSuchElementException("no view $id")
 
     /** Adds view [kind] at [at] with a new id; returns the drawing and the id. */
     fun addingView(kind: ViewKind, at: SheetPoint, scale: String? = null): Pair<Drawing, ViewId> {

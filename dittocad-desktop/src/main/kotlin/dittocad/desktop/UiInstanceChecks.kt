@@ -153,7 +153,7 @@ internal fun UiRun.assemblyInstance(): String {
     if (!step("Make independent") { workspace.runCommand(Commands.MAKE_INDEPENDENT) }) fail("$name: Make independent is not offered for it")
     settled(session, "the instance made independent")
     val links = step("its links") {
-        session.document.assemblies.single { it.id == copy }.link to
+        session.document.assembliesById.getValue(copy).link to
             session.document.parts.filter { it.assembly == copy }.map { it.link }
     }
     if (links != (null to listOf(null))) fail("$name: made independent, it and its part are linked to $links")

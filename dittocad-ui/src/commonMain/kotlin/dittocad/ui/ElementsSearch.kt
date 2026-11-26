@@ -83,7 +83,7 @@ private fun Session.nameOf(row: ListRow): String = when (row) {
 
 private fun nameIn(part: Part, row: ListRow): String = when (row) {
     is ListRow.OfElement -> row.element.name
-    is ListRow.OfVolume -> part.features.firstOrNull { it.id == row.id }?.name.orEmpty()
+    is ListRow.OfVolume -> part.featureOrNull(row.id)?.name.orEmpty()
     is ListRow.OfPart -> row.name
     is ListRow.OfAssembly -> row.name
     is ListRow.OfDrawing -> row.drawing.name

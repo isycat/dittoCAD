@@ -636,7 +636,7 @@ internal fun Curve.boxOver(range: ClosedFloatingPointRange<Double>): Aabb? = whe
     is Line, is Circle, is Ellipse -> {
         val axes = listOf(Vec3(1.0, 0.0, 0.0), Vec3(0.0, 1.0, 0.0), Vec3(0.0, 0.0, 1.0))
         val at = listOf(range.start, range.endInclusive) + axes.flatMap { extremes(it, range.start, range.endInclusive) }
-        at.map(::point).let { points -> points.drop(1).fold(Aabb(points[0], points[0])) { box, q -> box.including(q) } }
+        Aabb.of(at.map(::point))
     }
     is NormalFoot -> edge.boxOver(range)?.grown(distance)
     is ChordSide -> contact.boxOver(range)?.grown(lift)

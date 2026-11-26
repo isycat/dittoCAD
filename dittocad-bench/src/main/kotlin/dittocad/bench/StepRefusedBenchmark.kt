@@ -48,7 +48,7 @@ private fun counted(kinds: List<String>): String = kinds.groupingBy {
 /** What a pull of [face] by [by] says where it does not go, with the faces it names, each described; none where it goes. */
 private fun said(body: Body, face: Face, by: Double, way: Vec3): String? =
     (Shells.moveFace(body, face.name, by) as? Outcome.Failed)?.failure?.let { failure ->
-        val named = failure.faces.mapNotNull { name -> body.faces.firstOrNull { it.name == name } }
+        val named = failure.faces.mapNotNull { name -> body.faceOfName(name) }
         val where = failure.trace?.lineSequence()?.filter {
             "dittocad." in it
         }?.take(FRAMES)?.joinToString(" < ", " in ") { it.trim() }.orEmpty()

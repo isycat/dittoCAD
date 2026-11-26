@@ -120,14 +120,27 @@ internal class Slots {
 }
 
 /**
+ * A body a batch holds in its [slot], drawn as [mesh] was while anything else holds that mesh: a mesh only the batch
+ * held would never be shown again, as no scene could give it, and held so it kept its pack and the kernel's mesh, the
+ * buggy's every old mesh after an edit, as long as the batch stood. Its [triangles] count still, shown or not.
+ */
+internal class HeldBody(mesh: BodyMesh, val slot: Int) {
+    private val weak = Weak(mesh)
+
+    val mesh: BodyMesh? get() = weak.get()
+
+    val triangles: Long = trianglesOf(mesh).toLong()
+}
+
+/**
  * Bodies drawn together: their faces' triangles in one mesh and their lines in a list or a few ([BatchRun]), each corner and line with its
  * body's place among them, so the whole batch is two draws however many bodies it holds. Its bodies have the slots from
  * [base] on, one each in order, which its draws add the place to. Built once, of a [run] joined anywhere; a body that
  * leaves it is left out by its slot ([Slots.hide]) until the batch is made again.
  */
 internal class Batch(run: BatchRun, val base: Int, culling: LineCulling?) : Node("batch") {
-    /** The slot of each body the batch holds, and the mesh it holds for it. */
-    val held: List<Pair<BodyMesh, Int>> = run.meshes.mapIndexed { place, mesh -> mesh to base + place }
+    /** The slot of each body the batch holds, and the mesh it was given for it. */
+    val held: List<HeldBody> = run.meshes.mapIndexed { place, mesh -> HeldBody(mesh, base + place) }
 
     private val first = MeshInstanceList(BatchInstance, 1).apply { addInstance { set(BatchInstance.base, base.toFloat()) } }
 
@@ -135,6 +148,13 @@ internal class Batch(run: BatchRun, val base: Int, culling: LineCulling?) : Node
         mesh.isFrustumChecked = false
         addNode(mesh)
     }
+
+    /**
+     * The faded layer's draws of the same faces, from the same buffers: its depth, then its faces blended where that
+     * depth is. Shown only while a face is in the layer ([fading]).
+     */
+    val fadedDepth = layerDraw(Mesh(run.faces, first, name = "batch faded depth"))
+    val fadedFaces = layerDraw(Mesh(run.faces, first, name = "batch faded faces"))
 
     /** The batch's lines, a part a list of its run's: each culled by its own culler, and drawn by its own draw. */
     private val parts = run.lines.map { lines -> LinePart(lines, culling?.cullerFor(lines, base), base) }.onEach { addNode(it.edges) }
@@ -158,13 +178,37 @@ internal class Batch(run: BatchRun, val base: Int, culling: LineCulling?) : Node
     /** The batch's line draws, a part's each, which the view draws with the edges. */
     val edges: List<Mesh<*>> = parts.map { it.edges }
 
+    /** The faded layer's draws of the same lines, a part's each, from the same buffers. */
+    val fadedEdges: List<Mesh<*>> = parts.map { layerDraw(it.faded) }
+
+    private fun <M : Mesh<*>> layerDraw(mesh: M): M = mesh.also {
+        it.isFrustumChecked = false
+        it.isVisible = false
+        addNode(it)
+    }
+
+    /** Whether the faded layer's draws are drawn: only while a face is in it, so a frame without one draws no more. */
+    var fading: Boolean = false
+        set(value) {
+            if (value == field) return
+            field = value
+            fadedDepth.isVisible = value
+            fadedFaces.isVisible = value
+            fadedEdges.forEach { it.isVisible = value }
+        }
+
     /**
-     * Draws the batch's faces with [faceShader], and its lines with [pulled] where they are culled, else with [every]:
-     * the view's shaders for every batch, each part's own values bound to its draw ([BatchEdges]).
+     * Draws the batch's faces and lines with [shaders]: the view's for every batch, each part's lines with those for
+     * lines culled where they are, its own values bound to its draw ([BatchEdges]).
      */
-    fun shade(faceShader: KslShader, pulled: KslShader, every: KslShader) {
-        faces.shader = faceShader
-        parts.forEach { it.edges.shader = if (it.culler != null) pulled else every }
+    fun shade(shaders: BatchShaders) {
+        faces.shader = shaders.faces
+        fadedDepth.shader = shaders.fadedDepth
+        fadedFaces.shader = shaders.fadedFaces
+        parts.forEach {
+            it.edges.shader = shaders.lines.of(it.culler != null)
+            it.faded.shader = shaders.fadedLines.of(it.culler != null)
+        }
     }
 
     override fun doRelease() {
@@ -180,10 +224,16 @@ internal class Batch(run: BatchRun, val base: Int, culling: LineCulling?) : Node
 private class LinePart(lines: MeshInstanceList<LineCorner>, val culler: LineCuller?, base: Int) {
     val count = lines.numInstances
 
-    val edges = BatchEdges(stripOfFour(), if (culler == null) lines else null, base, culler?.data, culler?.visible).also { mesh ->
-        mesh.isFrustumChecked = false
-        mesh.indirectArgs = culler?.args
-    }
+    val edges = draw(lines, base)
+
+    /** The same lines, of the faded layer: the same strip, lines and culling, drawn again. */
+    val faded = draw(lines, base)
+
+    private fun draw(lines: MeshInstanceList<LineCorner>, base: Int) =
+        BatchEdges(stripOfFour(), if (culler == null) lines else null, base, culler?.data, culler?.visible).also { mesh ->
+            mesh.isFrustumChecked = false
+            mesh.indirectArgs = culler?.args
+        }
 
     private fun stripOfFour() = IndexedVertexList(LineQuad).apply {
         for (corner in 0 until STRIP_CORNERS) addVertex { set(LineQuad.side, STRIP_SIDES[corner]) }
@@ -236,11 +286,11 @@ internal class Batches(
         }
         val taken = slots.toHashSet()
         // A batch none of whose bodies shows any more goes, and its slots are free again.
-        all.filter { batch -> batch.held.none { it.second in taken } }.forEach(::remove)
+        all.filter { batch -> batch.held.none { it.slot in taken } }.forEach(::remove)
         return slots to unusedBy(taken)
     }
 
-    private fun unusedBy(taken: Set<Int>) = all.flatMap { batch -> batch.held.map { it.second }.filter { it !in taken } }
+    private fun unusedBy(taken: Set<Int>) = all.flatMap { batch -> batch.held.map { it.slot }.filter { it !in taken } }
 
     /**
      * The meshes holding [meshes] would join into new batches: those no batch holds, or all of them where the batches
@@ -256,7 +306,7 @@ internal class Batches(
 
     private fun planFor(meshes: List<BodyMesh>): Plan {
         val spare = HashMap<BodyMesh, ArrayDeque<Int>>()
-        all.forEach { batch -> batch.held.forEach { (mesh, slot) -> spare.getOrPut(mesh) { ArrayDeque() }.addLast(slot) } }
+        all.forEach { batch -> batch.held.forEach { body -> body.mesh?.let { spare.getOrPut(it) { ArrayDeque() }.addLast(body.slot) } } }
         val slots = IntArray(meshes.size) { -1 }
         val fresh = ArrayList<Int>()
         meshes.forEachIndexed { index, mesh ->
@@ -264,7 +314,7 @@ internal class Batches(
             if (slot != null) slots[index] = slot else fresh += index
         }
         val taken = slots.toHashSet()
-        val kept = all.filter { batch -> batch.held.any { it.second in taken } }
+        val kept = all.filter { batch -> batch.held.any { it.slot in taken } }
         val count = kept.size + if (fresh.isEmpty()) 0 else 1
         // The new batch's bodies all show.
         val shown = shownTriangles(kept, taken) + fresh.sumOf { trianglesOf(meshes[it]).toLong() }
@@ -305,10 +355,10 @@ internal class Batches(
     }
 
     private fun shownTriangles(batches: List<Batch>, taken: Set<Int>): Long =
-        batches.sumOf { batch -> batch.held.sumOf { (mesh, slot) -> if (slot in taken) trianglesOf(mesh).toLong() else 0L } }
+        batches.sumOf { batch -> batch.held.sumOf { if (it.slot in taken) it.triangles else 0L } }
 
     private fun unshownTriangles(batches: List<Batch>, taken: Set<Int>): Long =
-        batches.sumOf { batch -> batch.held.sumOf { (mesh, slot) -> if (slot !in taken) trianglesOf(mesh).toLong() else 0L } }
+        batches.sumOf { batch -> batch.held.sumOf { if (it.slot !in taken) it.triangles else 0L } }
 
     /** The first of [count] slots in a row for a new batch: where a batch left as many or more, else after every slot taken. */
     private fun take(count: Int): Int {
@@ -341,6 +391,20 @@ internal class Batches(
     val each: List<Batch> get() = all
 
     fun release() = all.toList().forEach(::remove)
+}
+
+/** The shaders a batch's draws take, the same for every batch: the model's faces and lines, and the faded layer's. */
+internal class BatchShaders(
+    val faces: KslShader,
+    val fadedDepth: KslShader,
+    val fadedFaces: KslShader,
+    val lines: LineShaders,
+    val fadedLines: LineShaders,
+)
+
+/** The shaders a part of a batch's lines takes: [pulled] where its lines are culled, else [every]. */
+internal class LineShaders(val every: KslShader, val pulled: KslShader) {
+    fun of(culled: Boolean): KslShader = if (culled) pulled else every
 }
 
 /** Adds [pack]'s corners and triangles, copied in whole, with [slot]: their body's slot drawn alone, its place in a batch. */

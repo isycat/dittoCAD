@@ -141,7 +141,7 @@ private fun SettingsFound(workspace: Workspace, query: String) = SettingsColumn 
     SettingsGroup(SettingsSection.QUICK_LISTS.title) { QuickListsFound(workspace) }
     // The quick actions are found by the page's name, or by a command among them.
     val actions = workspace.quickActions.commands.mapNotNull { id ->
-        workspace.commands.firstOrNull { it.id == id }?.lookIn(workspace)?.title
+        workspace.commandsById[id]?.lookIn(workspace)?.title
     }
     if (finds(query, listOf(SettingsSection.QUICK_ACTIONS.title) + actions)) {
         SettingsGroup(SettingsSection.QUICK_ACTIONS.title) {
@@ -360,7 +360,7 @@ private fun CodeThemeRow(workspace: Workspace) {
             themes.choices.map { DropdownOption(it.id, if (it.detail.isEmpty()) it.label else "${it.label} · ${it.detail}") },
             themes.chosen,
             { id ->
-                themes.choices.firstOrNull { it.id == id }?.let { choice ->
+                themes.choiceOf(id)?.let { choice ->
                     scope.launch {
                         val failed = runCatching { themes.choose(choice) }.exceptionOrNull()
                         failure = failed?.let { "${choice.label} could not be read: ${it.message}" }
@@ -601,8 +601,8 @@ private fun Recorder(onPressed: (String) -> Unit, onCancel: () -> Unit, held: Bo
 
 @Composable
 private fun ConflictRow(workspace: Workspace, conflict: Conflict, onUse: () -> Unit, onCancel: () -> Unit) {
-    val holder = workspace.commands.firstOrNull { it.id == conflict.holder }?.title ?: conflict.holder
-    val command = workspace.commands.firstOrNull { it.id == conflict.command }?.title ?: conflict.command
+    val holder = workspace.commandsById[conflict.holder]?.title ?: conflict.holder
+    val command = workspace.commandsById[conflict.command]?.title ?: conflict.command
     Row(
         Modifier.fillMaxWidth().padding(start = ICON_COLUMN).bringIntoViewClearOfHints(conflict),
         verticalAlignment = Alignment.CenterVertically,

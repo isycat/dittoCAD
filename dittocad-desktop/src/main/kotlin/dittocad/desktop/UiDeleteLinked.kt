@@ -55,7 +55,7 @@ private fun linkedCases(document: Document): List<Pair<String, Selection>> {
     return listOfNotNull(
         linked?.let { "the linked part ${it.name}" to Selection.Part(it.id) },
         source?.let { "the part ${it.name} others link to" to Selection.Part(it.id) },
-        held?.let { id -> "the part ${parts.first { it.id == id }.name} a joint holds" to Selection.Part(id) },
+        held?.let { id -> "the part ${document.part(id).name} a joint holds" to Selection.Part(id) },
         holdingLinked?.let { "the assembly ${it.name}, holding linked parts" to Selection.Assembly(it.id) },
         holdingSource?.let { "the assembly ${it.name}, holding a part linked to from elsewhere" to Selection.Assembly(it.id) },
         // Every assembly picked together, nested ones with those holding them, as rows picked in the tree.

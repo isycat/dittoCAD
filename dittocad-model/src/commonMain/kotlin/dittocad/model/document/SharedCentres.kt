@@ -11,7 +11,7 @@ fun SketchDefinition.withCentresApart(): SketchDefinition {
         .filter { it.size > 1 }
     return sharing.fold(this) { sketch, rounds ->
         val first = rounds.first()
-        val at = sketch.points.first { it.id == first.centre }
+        val at = sketch.pointsById.getValue(first.centre)
         rounds.drop(1).fold(sketch) { next, round ->
             val (placed, centre) = next.addingPoint(at.x, at.y)
             placed.copy(

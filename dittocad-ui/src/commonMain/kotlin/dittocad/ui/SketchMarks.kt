@@ -36,7 +36,7 @@ class ConstraintMark(val index: Int, val kind: ConstraintKind, val at: Vec2)
  */
 fun constraintMarks(sketch: SketchDefinition, solved: SolvedSketch): List<ConstraintMark> {
     val points = solved.geometry.points
-    val curveAt = { id: SketchCurveId -> sketch.curves.firstOrNull { it.id == id }?.let { markOn(it, solved) } }
+    val curveAt = { id: SketchCurveId -> sketch.curvesById[id]?.let { markOn(it, solved) } }
     val touchOf = { a: SketchCurveId, b: SketchCurveId ->
         sketch.curveOf(a)?.let { first -> sketch.curveOf(b)?.let { Nearest.between(first, it, solved) } }?.let { (p, q) -> (p + q) * HALF }
     }

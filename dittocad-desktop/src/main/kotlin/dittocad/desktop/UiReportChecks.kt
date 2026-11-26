@@ -182,4 +182,4 @@ internal fun UiRun.deleteSeveral(): String {
     return "two volumes picked on the model, Delete: both gone as one step, one undo brings both back"
 }
 
-private fun partName(session: Session, part: PartId) = session.document.parts.firstOrNull { it.id == part }?.name ?: part.value
+private fun partName(session: Session, part: PartId) = session.document.partsById[part]?.name ?: part.value

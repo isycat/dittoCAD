@@ -45,7 +45,6 @@ import dittocad.viewport.SceneBodies
 import dittocad.viewport.SceneBody
 import dittocad.viewport.Smoothing
 import dittocad.viewport.TangentEdges
-import dittocad.viewport.drawnFrom
 import dittocad.viewport.fromWorld
 import kotlin.math.abs
 import kotlin.math.max
@@ -83,7 +82,7 @@ class PartView(internal val session: Session) {
      * to it. Null at the document's own level.
      */
     var assembly: AssemblyId?
-        get() = assemblyOpen?.takeIf { id -> session.document.assemblies.any { it.id == id } }
+        get() = assemblyOpen?.takeIf { id -> id in session.document.assembliesById }
         internal set(next) {
             assemblyOpen = next
         }
@@ -111,56 +110,29 @@ class PartView(internal val session: Session) {
     /** The feature whose edit context is open, with what of it the pointer is on, for a click to add or take away. */
     val inContext: ContextPicking? by derivedStateOf { operation?.takeIf { inPart }?.let(::ContextPicking) }
 
+    /** The view's one camera, kept in the world's frame, and carried into the frame the model is drawn in. */
+    internal val cameras = ViewCamera(framing(session.scene)) { session.viewFrame() }
+
     /**
-     * The view's one camera, in the world's frame, its yaw and pitch about the world's vertical: what the view cube shows
-     * and the grid lies by. No frame the model is drawn in is kept in it, so none can turn it.
+     * The view's camera in the world's frame, whatever part the model is drawn from: what the cube and the grid show. Set,
+     * as a view kept is restored, it is the world's as it is given, any turn dropped.
      */
-    private val worldNow = mutableStateOf(framing(session.scene))
-
-    /** The view's camera in the world's frame ([worldNow]), whatever part the model is drawn from. */
-    val worldCamera: Camera get() = worldNow.value
-
-    // The camera as the model is drawn from the frame it is drawn in, kept for the world's camera and that frame.
-    private var drawn: Triple<Camera, Transform, Camera>? = null
-
-    // The frame the model is drawn in, read so only its change, not every edit of the document, reaches a reader.
-    private val drawnIn by derivedStateOf { session.viewFrame() }
+    var worldCamera: Camera
+        get() = cameras.world
+        set(value) = cameras.changed { value.copy(turn = Transform.IDENTITY) }
 
     /**
      * The camera in the frame the model is drawn in ([viewFrame]): [worldCamera] carried there, never kept apart from it.
      * Set, it is carried back into the world's frame, its yaw and pitch the world's as they always are.
      */
     var camera: Camera
-        get() {
-            val world = worldNow.value
-            val frame = drawnIn
-            drawn?.let { (from, at, camera) -> if (from === world && at == frame) return camera }
-            return world.drawnFrom(frame).also { drawn = Triple(world, frame, it) }
+        get() = cameras.drawn
+        set(value) {
+            cameras.drawn = value
         }
-        set(value) = drawnAs(value, drawnIn)
-
-    /** The camera set to [value], as the model is drawn in [frame]: carried back into the world's frame. */
-    internal fun drawnAs(value: Camera, frame: Transform) {
-        // The target read and set unchanged is the world's it came from, never carried there and back.
-        val kept = drawn?.takeIf { (_, at, camera) -> at == frame && camera.target == value.target }?.first?.target
-        worldCameraIs(value.copy(target = kept ?: frame.point(value.target), turn = Transform.IDENTITY))
-    }
-
-    /**
-     * The world's camera changed by [change]: how the view projects and comes face-on, which no frame changes. A view made
-     * while a window composes sets its camera so, never reading [drawnIn] made in that same composition: a derived state
-     * read there as it is made has the window compose again each frame, a new view each time (LinkMarkTest, 2026-11-26).
-     */
-    internal fun worldCameraChanged(change: (Camera) -> Camera) = worldCameraIs(change(worldNow.value))
-
-    private fun worldCameraIs(world: Camera) {
-        if (world != worldNow.value) cameraChanges++
-        worldNow.value = world
-    }
 
     /** How many times the camera has changed: once a frame at most while the pointer drags, however fast it reports. */
-    internal var cameraChanges = 0L
-        private set
+    internal val cameraChanges: Long get() = cameras.changes
 
     /** How many times the model view has been drawn: once a frame at most, however fast the pointer reports. */
     internal var modelDraws = 0L
@@ -763,6 +735,9 @@ class PartView(internal val session: Session) {
     /** The joint a part let go near another part's matching face offers, until it is answered or the next pick. */
     var jointOffer: Joint? by mutableStateOf(null)
 
+    /** How many joint offers were asked for: one worked out aside is shown only if none was asked since. */
+    internal var jointAsked = 0
+
     /** What a part being dragged says in the heads-up place, and the note under it; null while none is dragged. */
     var partDragSays: Pair<String, String>? by mutableStateOf(null)
 
@@ -896,7 +871,7 @@ class PartView(internal val session: Session) {
 
         private fun go(visit: Visit) {
             reframing {
-                if (session.document.parts.any { it.id == visit.part }) session.active = visit.part
+                if (visit.part in session.document.partsById) session.active = visit.part
                 inPart = visit.inPart
             }
             editing = visit.editing
@@ -1041,7 +1016,7 @@ class PartView(internal val session: Session) {
     fun enterPart(part: PartId?) = steps.taking {
         session.leaveTool()
         reframing {
-            part?.takeIf { id -> session.document.parts.any { it.id == id } }?.let { session.active = it }
+            part?.takeIf { id -> id in session.document.partsById }?.let { session.active = it }
             inPart = part != null
         }
         // A part opened from outside the assembly open leaves it; one in it keeps it, to come back to.
@@ -1122,9 +1097,9 @@ class PartView(internal val session: Session) {
 
     /** Lets go of what an edit took away: hidden bodies and picked faces, bodies and features that are gone. */
     internal fun follow() {
-        if (editing?.let { open -> session.part.elements.none { it.id == open } } == true) editing = null
-        if (operation?.let { open -> session.part.features.none { it.id == open } } == true) operation = null
-        if (sketch.feature?.let { open -> session.part.features.none { it.id == open } } == true) sketch.open(null)
+        if (editing?.let { open -> open !in session.part.elementsById } == true) editing = null
+        if (operation?.let { open -> open !in session.part.featurePlaces } == true) operation = null
+        if (sketch.feature?.let { open -> open !in session.part.featurePlaces } == true) sketch.open(null)
         val scene = shown
         // Every body drawn, listed only where something hidden or picked by body asks: every part's, for nothing, at
         // each step of a drag (the RC buggy's 642, 2026-11-20).
@@ -1153,12 +1128,12 @@ class PartView(internal val session: Session) {
                 else -> Selection.Bodies(kept)
             }
         }
-        is Selection.Feature -> if (session.part.features.any { it.id == picked.id }) picked else Selection.Empty
+        is Selection.Feature -> if (picked.id in session.part.featurePlaces) picked else Selection.Empty
         is Selection.Regions -> session.regionsStillThere(picked)
         is Selection.SketchedPoints -> session.sketchedPointsStillThere(picked)
-        is Selection.Element -> if (session.part.elements.any { it.id == picked.id }) picked else Selection.Empty
-        is Selection.Part -> if (session.document.parts.any { it.id == picked.id }) picked else Selection.Empty
-        is Selection.Assembly -> if (session.document.assemblies.any { it.id == picked.id }) picked else Selection.Empty
+        is Selection.Element -> if (picked.id in session.part.elementsById) picked else Selection.Empty
+        is Selection.Part -> if (picked.id in session.document.partsById) picked else Selection.Empty
+        is Selection.Assembly -> if (picked.id in session.document.assembliesById) picked else Selection.Empty
         // A volume's row with faces, edges or vertices picked beside it keeps those found again.
         is Selection.Rows -> if (session.volumeHeld(picked) != null || session.profileRows(picked).isNotEmpty()) {
             rowsOf(picked.rows.map { stillThere(it, scene, bodies) }.filter { it != Selection.Empty })
@@ -1197,11 +1172,11 @@ private data class Visit(
 
 /** Whether this item is still in [sketch], as [solved] finds its regions. */
 private fun SketchItem.isIn(sketch: SketchDefinition, solved: SolvedSketch?): Boolean = when (this) {
-    is SketchItem.Point -> sketch.points.any { it.id == id }
-    is SketchItem.Curve -> sketch.curves.any { it.id == id }
+    is SketchItem.Point -> id in sketch.pointsById
+    is SketchItem.Curve -> id in sketch.curvesById
     is SketchItem.Constraint -> index < sketch.constraints.size
     is SketchItem.Region -> solved?.let { regionsOf(it).any { region -> region.name == name } } == true
-    is SketchItem.Text -> sketch.texts.any { it.id == id }
+    is SketchItem.Text -> id in sketch.textsById
 }
 
 /** How many places back the user can step: enough to undo a run of mistaken picks, few enough to hold no stale model. */
@@ -1222,7 +1197,9 @@ class Drawing internal constructor(
     val tools: List<SceneBody> = emptyList(),
 ) {
     /** Whether the body [body] of the scene is painted see-through: a tool volume. */
-    fun seeThrough(body: String): Boolean = tools.any { it.id == body }
+    fun seeThrough(body: String): Boolean = body in toolIds
+
+    private val toolIds: Set<String> by lazy { tools.mapTo(HashSet()) { it.id } }
 
     /** The part the body [body] of the scene is of. */
     fun partOf(body: String): PartId = others.ofBody[body] ?: active
@@ -1332,8 +1309,13 @@ internal fun PartView.framedOnce() {
         it.target == openedOn.target && it.distance == openedOn.distance && it.yaw == openedOn.yaw && it.pitch == openedOn.pitch
     }
     if (!untouched) return
-    // In the frame the model is drawn in as read now, never through [drawnIn]: a view opens here as it is made.
-    drawnAs(Camera.framing(session.everyPartsBounds() ?: return).keepingSettingsOf(worldCamera), session.viewFrame())
+    // In the frame the model is drawn in as read now, never through the view's own derived frame: a view opens here as
+    // it is made.
+    val bounds = session.everyPartsBounds() ?: return
+    val frame = session.viewFrame()
+    cameras.changed { world ->
+        Camera.framing(bounds).keepingSettingsOf(world).let { it.copy(target = frame.point(it.target), turn = Transform.IDENTITY) }
+    }
 }
 
 /**

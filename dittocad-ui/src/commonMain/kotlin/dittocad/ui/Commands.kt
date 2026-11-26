@@ -151,11 +151,10 @@ data class Look(val title: String, val icon: ImageVector?)
 fun Command.lookIn(workspace: Workspace): Look = looks(workspace) ?: Look(title, icon)
 
 /** Whether what is picked now is enough for command [id] to act at once. */
-fun Workspace.runsOnPicks(id: String): Boolean = commands.firstOrNull { it.id == id }?.onPicks?.invoke(this) ?: false
+fun Workspace.runsOnPicks(id: String): Boolean = commandsById[id]?.onPicks?.invoke(this) ?: false
 
 /** Whether the command [id] can be chosen now, to act at once or to wait for its picks. */
-fun Workspace.available(id: String): Boolean =
-    commands.firstOrNull { it.id == id }?.let { it.actsOnPicks(this) && it.available(this) } ?: false
+fun Workspace.available(id: String): Boolean = commandsById[id]?.let { it.actsOnPicks(this) && it.available(this) } ?: false
 
 /** The commands every view offers; the palette lists those that can run now. */
 object Commands {
@@ -909,7 +908,7 @@ private fun back(session: Session) {
         view.reaching != null -> view.reaching = null
         view.pickingFace != null -> view.pickingFace = null
         view.pickingForParts != null -> view.pickingForParts = null
-        view.pickingCurves != null -> view.pickingCurves = null
+        view.pickingCurves != null -> session.stopPickingCurves()
         sketch.placing -> sketch.place(false)
         sketch.offsetting != null -> session.cancelOffset()
         sketch.patterning != null -> sketch.patterning = null

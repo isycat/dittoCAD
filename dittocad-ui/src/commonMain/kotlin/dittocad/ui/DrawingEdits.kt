@@ -40,7 +40,7 @@ fun Session.addDrawing(): DrawingId {
 
 /** Changes drawing [id] by [change], as one edit. */
 fun Session.changeDrawing(id: DrawingId, change: (Drawing) -> Drawing) {
-    if (document.drawings.any { it.id == id }) changeDocument(document.updatingDrawing(id, change))
+    if (id in document.drawingsById) changeDocument(document.updatingDrawing(id, change))
 }
 
 fun Session.removeDrawing(id: DrawingId) = changeDocument(document.removingDrawing(id))

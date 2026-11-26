@@ -86,7 +86,7 @@ fun RowScope.SketchActions(workspace: Workspace, session: Session) {
         SketchCommands.OFFSET to Icons.Outlined.FilterNone,
         SketchCommands.MIRROR to Icons.Outlined.Flip,
     ).forEach { (id, icon) ->
-        val command = workspace.commands.firstOrNull { it.id == id }
+        val command = workspace.commandsById[id]
         ToolButton(
             icon,
             command?.title.orEmpty() + keysOf(workspace, id),
@@ -99,7 +99,7 @@ fun RowScope.SketchActions(workspace: Workspace, session: Session) {
     }
     // What the points picked draw, offered only while they are what it takes (report 532).
     PointDrawing.entries.map { SketchCommands.pointDrawingCommand(it) to it }.forEach { (id, drawing) ->
-        if (workspace.commands.firstOrNull { it.id == id }?.available?.invoke(workspace) == true) {
+        if (workspace.commandsById[id]?.available?.invoke(workspace) == true) {
             ToolButton(SketchCommands.toolIcon(drawing.tool), drawing.title + keysOf(workspace, id), lit = false) {
                 workspace.runCommand(id)
             }

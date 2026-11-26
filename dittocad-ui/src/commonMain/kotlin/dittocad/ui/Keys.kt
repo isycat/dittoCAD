@@ -59,7 +59,7 @@ fun Workspace.runKeys(keys: String): Boolean {
     if (keymap.commandFor(keys, scopes)?.let(::runCommand) == true) return true
     // The command the keys would run with something it acts on picked.
     val meant = keymap.commandFor(keys, scopes + KeyScope.entries.filter { it.ofPicks })
-        ?.let { id -> commands.firstOrNull { it.id == id } }?.takeIf { it.forSelection }
+        ?.let { id -> commandsById[id] }?.takeIf { it.forSelection }
     val session = front?.takeIf { it.view.sketch.feature == null }
     if (meant == null || session == null) return false
     // Where it can open and wait for its picks it does (report 641); else it says why it cannot.

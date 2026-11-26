@@ -174,7 +174,7 @@ fun solveSketch(
     val points = (listOf(SketchPointId.ORIGIN) + sketch.points.map { it.id }).zip(solution.points).toMap()
     val radii = setup.circular.keys.associateWith { solution.radii[setup.circular.getValue(it)] }
     val ownerOf = { relation: Int -> setup.owners[relation] }
-    val anchors = setup.traces.mapValues { (id, _) -> points.getValue((sketch.curves.first { it.id == id } as EquationCurve).anchor) }
+    val anchors = setup.traces.mapValues { (id, _) -> points.getValue((sketch.curvesById.getValue(id) as EquationCurve).anchor) }
     val equationTraces = setup.traces.mapValues { (id, trace) -> trace.points.map { anchors.getValue(id) + it } }
     val drawnSplines = setup.traces.mapValues { (id, trace) ->
         val anchor = anchors.getValue(id).let { Vec3(it.x, it.y, 0.0) }

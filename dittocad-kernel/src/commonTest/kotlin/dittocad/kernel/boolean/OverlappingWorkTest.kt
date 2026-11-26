@@ -18,7 +18,7 @@ class OverlappingWorkTest {
             val first = stack(COUNT, axis, 0.0)
             val second = stack(COUNT, axis, HALF_STEP)
             val work = BoxTests()
-            val found = overlapping(first, second, MARGIN, work, { it }, { it })
+            val found = overlapping(first, second, MARGIN, { it }, { it }, work)
             assertEquals(everyPair(first, second), found.map { (a, b) -> first.indexOf(a) to second.indexOf(b) }, "$axis: the pairs")
             val bound = BOUND_FACTOR * (2 * COUNT * ln(2.0 * COUNT) + found.size)
             assertTrue(work.count <= bound, "$axis: ${work.count} box tests, over $bound")

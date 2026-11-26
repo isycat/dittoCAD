@@ -8,6 +8,7 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.Element
@@ -130,6 +131,7 @@ internal class LinkSolver(
 
     /** The elements links put otherwise than this run placed them, found so far: placed anew together. */
     private val placingAnew = ArrayList<Element>()
+    private val placingAnewIds = HashSet<ElementId>()
 
     /** The features within elements links put otherwise than they are written, found so far: made anew together. */
     private val makingAnew = ArrayList<Feature>()
@@ -159,6 +161,7 @@ internal class LinkSolver(
         val (now, used) = placeMeeting(element, links, reachedAmong(seen, scope), solving.writes)
         if (now != element && used.isNotEmpty()) {
             placingAnew += now
+            placingAnewIds += now.id
             unfinished += scope
         }
         if (scope !in unfinished && used.isNotEmpty()) placedMet[element.id] = now to used
@@ -173,7 +176,7 @@ internal class LinkSolver(
      */
     fun <T : Any> includedAmong(element: Element, part: Part, placing: Pair<() -> Unit, () -> Map<BodyId, Body>>, make: () -> T): T? {
         val leftOut = placedAmong(element, placing.first, placing.second)
-        val looks = placingAnew.none { it.id == element.id } &&
+        val looks = element.id !in placingAnewIds &&
             part.within(element.id).let { inside -> part.features.any { it.element in inside && it.id in solving.links } }
         if (leftOut && !looks) return null
         val made = try {
@@ -575,8 +578,8 @@ private fun Feature.faceMoveSolved(link: SnapLink, reached: RunSoFar, writes: No
     } ?: return null
     val distance = reached.heldValue(move.distance) ?: return null
     val (point, off) = link.reached(reached.bodies, reached.parameters, reached.datums, reached.sketched) ?: return null
-    val face = reached.bodies.filterKeys { move.body == null || it == move.body }.values
-        .flatMap { it.faces.filter { face -> face.name.value == move.face.value } }.singleOrNull() ?: return null
+    val face = (move.body?.let { listOfNotNull(reached.bodies[it]) } ?: reached.bodies.values)
+        .mapNotNull { it.faceOfName(FaceName(move.face.value)) }.singleOrNull() ?: return null
     val plane = (face.surface as? Plane)?.frame ?: return null
     // Before the move applies its face stands where it started; once it has, its distance out from there.
     val from = if (reached.applied) distance else 0.0

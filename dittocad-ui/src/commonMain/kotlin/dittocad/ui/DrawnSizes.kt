@@ -22,7 +22,7 @@ import kotlin.math.sin
 /** Points on what [constraint] sizes: the points it spaces, and points along each curve it sizes; none for any other. */
 internal fun measuredOn(constraint: SketchConstraint, sketch: SketchDefinition, solved: SolvedSketch): List<Vec2> {
     val points = solved.geometry.points
-    fun along(id: SketchCurveId) = sketch.curves.firstOrNull { it.id == id }?.let { pointsOn(it, solved) }.orEmpty()
+    fun along(id: SketchCurveId) = sketch.curvesById[id]?.let { pointsOn(it, solved) }.orEmpty()
     return when (constraint) {
         is SketchConstraint.Distance -> listOfNotNull(points[constraint.a], points[constraint.b])
         is SketchConstraint.HorizontalDistance -> listOfNotNull(points[constraint.a], points[constraint.b])

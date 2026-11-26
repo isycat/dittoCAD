@@ -57,8 +57,11 @@ private const val LINE_BYTES = 90L
 private const val GPU_FRAME_BYTES = 14_000L
 private const val GPU_ROUNDS = 10
 
-/** The shaders a view makes for its bodies, however many it draws: a batch's faces, lines and seen faces, and a body seen through's. */
-private const val BODY_SHADERS = 4
+/**
+ * The shaders a view makes for its bodies, however many it draws: a batch's faces, lines and seen faces, a body seen
+ * through's, and the faded layer's depth, faces and lines, culled and not.
+ */
+private const val BODY_SHADERS = 8
 
 /**
  * What a frame costs the garbage collector: the bytes every thread allocates while the view is turned, a frame a

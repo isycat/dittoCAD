@@ -5,7 +5,9 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Part
+import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.evaluation.addingAssembly
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.coroutines.EmptyCoroutineContext
@@ -65,6 +67,30 @@ class FailureReportTest {
         depth("tall")
         waitForIdle()
         assertEquals(1, folder.listDirectoryEntries().size)
+    }
+
+    /**
+     * Owner, 2026-11-26 (reports 95 and 106 named the part on screen, not the part that failed): a failure in another
+     * part is named by that part's path through its assemblies and its own element.
+     */
+    @Test
+    fun aFailureInAnotherPartNamesThatPartAndItsElement() = uiTest {
+        val (withAssembly, gearbox) = session.document.addingAssembly("Gearbox")
+        val (withCap, cap) = withAssembly.addingPart("Bracket", gearbox)
+        session.changeDocument(
+            withCap.updatingPart(cap) { it.adding("cap", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "5 mm")).first },
+        )
+        setContent { App(workspace) }
+        waitForIdle()
+        assertEquals(PartId("P1"), session.document.parts.first().id)
+        val failing = session.document.updatingPart(cap) { part ->
+            part.updating(part.features.single().id) { it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = "tall")) }
+        }
+        session.changeDocument(failing)
+        waitForIdle()
+        val text = folder.resolve("report-001").resolve(ReportFolders.REPORT).readText()
+        assertTrue("- Gearbox / Bracket / cap: " in text, text)
+        assertFalse("- block: " in text, "not the part on screen's element of the same id: $text")
     }
 
     @Test

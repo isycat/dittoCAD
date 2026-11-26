@@ -39,7 +39,7 @@ class PartBoxesTest {
             changed.forEachIndexed { k, id -> if (k % 2 == 0) placements[id] = at(random) else made[id] = Any() }
             val again = PartBoxes.of(document, made::getValue, bodies, placements, before)
             val fresh = PartBoxes.of(document, made::getValue, bodies, placements)
-            assertEquals(fresh.pairs.toSet(), again.pairs.toSet(), "the pairs after edit $edit")
+            assertEquals(fresh.pairs, again.pairs, "the pairs after edit $edit, in the same order")
             assertEquals(changed.size, again.partsHeld, "only what edit $edit changed held against the others")
             before = again
         }
@@ -47,15 +47,44 @@ class PartBoxesTest {
         assertEquals(0, unchanged.partsHeld, "nothing changed, nothing held")
         val fewer = document.copy(parts = document.parts.drop(1))
         assertEquals(
-            PartBoxes.of(fewer, made::getValue, bodies, placements).pairs.toSet(),
-            PartBoxes.of(fewer, made::getValue, bodies, placements, before).pairs.toSet(),
+            PartBoxes.of(fewer, made::getValue, bodies, placements).pairs,
+            PartBoxes.of(fewer, made::getValue, bodies, placements, before).pairs,
             "a part taken away takes its pairs",
         )
+    }
+
+    /** The boxes an edit meets moving one part about its corner of a grid of [side] by [side] parts, each beside the next. */
+    private fun metMoving(side: Int): List<Int> {
+        val document = documentOf(side * side)
+        val made = document.parts.associate { it.id to Any() }
+        val placements = document.parts.withIndex().associate { (k, part) ->
+            part.id to Transform.translation(Vec3(SPACING * (k % side), SPACING * (k / side), 0.0))
+        }.toMutableMap()
+        val bodies = { _: PartId -> listOf(cube) }
+        var boxes = PartBoxes.of(document, made::getValue, bodies, placements)
+        val moved = document.parts.first().id
+        return (1..EDITS).map { step ->
+            placements[moved] = Transform.translation(Vec3(step % 3 * NUDGE, step % 2 * NUDGE, 0.0))
+            val again = PartBoxes.of(document, made::getValue, bodies, placements, boxes)
+            assertEquals(PartBoxes.of(document, made::getValue, bodies, placements).pairs, again.pairs, "the pairs after step $step")
+            boxes = again
+            again.boxesMet
+        }
+    }
+
+    @Test
+    fun movingAPartMeetsAsManyKeptBoxesAmongFortyPartsAsAmongFourThousand() {
+        val (few, many) = metMoving(FEW_SIDE) to metMoving(MANY_SIDE)
+        assertEquals(few, many, "boxes met moving one part among ${FEW_SIDE * FEW_SIDE} and ${MANY_SIDE * MANY_SIDE} parts")
     }
 
     private companion object {
         const val PARTS = 60
         const val EDITS = 30
         const val SEED = 7
+        const val SPACING = 9.0
+        const val NUDGE = 0.5
+        const val FEW_SIDE = 6
+        const val MANY_SIDE = 64
     }
 }

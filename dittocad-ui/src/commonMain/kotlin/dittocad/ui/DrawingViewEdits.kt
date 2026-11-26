@@ -27,7 +27,7 @@ fun Session.changeView(id: DrawingId, view: ViewId, change: (DrawingView) -> Dra
 
 /** Adds a base view looking along [direction] to drawing [id], below the views it has, and returns its id. */
 fun Session.addBaseView(id: DrawingId, direction: ViewDirection): ViewId? {
-    val drawing = document.drawings.firstOrNull { it.id == id } ?: return null
+    val drawing = document.drawingsById[id] ?: return null
     val (width, height) = drawing.sheet
     val (next, view) = drawing.addingView(ViewKind.Base(direction), SheetPoint(width / 2.0, height / 2.0))
     changeDrawing(id) { next }
@@ -39,7 +39,7 @@ fun Session.addBaseView(id: DrawingId, direction: ViewDirection): ViewId? {
  * puts it, or, a detail, on its right; returns its id.
  */
 fun Session.addViewFrom(id: DrawingId, from: DrawnView, kind: ViewKind): ViewId? {
-    val drawing = document.drawings.firstOrNull { it.id == id } ?: return null
+    val drawing = document.drawingsById[id] ?: return null
     val box = boundsOf(drawing.part) ?: return null
     val (side, size) = when (kind) {
         is ViewKind.Projected -> kind.side to StandardSheet.sizeOf(box, from.frame.projected(kind.side), from.scale)

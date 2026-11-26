@@ -34,7 +34,7 @@ fun InheritedMark(
 /** The name of what [selection] picks, as its row in the elements panel says it; empty for what has no one name. */
 internal fun nameOf(session: Session, selection: Selection): String = when (selection) {
     is Selection.Part -> session.document.partsById[selection.id]?.name
-    is Selection.Assembly -> session.document.assemblies.firstOrNull { it.id == selection.id }?.name
+    is Selection.Assembly -> session.document.assembliesById[selection.id]?.name
     is Selection.Element -> session.part.elementsById[selection.id]?.name
     is Selection.Feature -> session.part.featureOrNull(selection.id)?.name
     else -> null

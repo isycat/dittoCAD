@@ -131,7 +131,7 @@ fun Session.sweepSketch(sketch: FeatureId, sweep: Sweep) {
     change(split?.first ?: next)
     if (path is PathReference.Edges) {
         view.select(Selection.Feature(id))
-        view.pickingCurves = CurvePicking(id)
+        view.pickingCurves = CurvePicking(id, madeAt = historyLength)
         return
     }
     made(id)
@@ -186,13 +186,14 @@ private fun SketchDefinition.withoutDrawn(items: List<SketchItem>): SketchDefini
     val used = keptCurves.flatMap(SketchCurve::points).toSet() + keptTexts.map { it.anchor }
     val keptPoints = points.filter { it.id in used }
     val known = keptPoints.map { it.id }.toSet() + SketchPointId.ORIGIN
+    val keptCurveIds = keptCurves.mapTo(HashSet()) { it.id }
     return copy(
         points = keptPoints,
         curves = keptCurves,
         texts = keptTexts,
-        measuredAt = measuredAt.filter { at -> keptCurves.any { it.id == at.curve } },
+        measuredAt = measuredAt.filter { at -> at.curve in keptCurveIds },
         constraints = constraints.map { keptOfPattern(it, known) }
-            .filter { constraint -> refersOnlyTo(constraint, known, keptCurves.map { it.id }.toSet()) },
+            .filter { constraint -> refersOnlyTo(constraint, known, keptCurveIds) },
     )
 }
 
@@ -231,7 +232,7 @@ fun connected(sketch: SketchDefinition, start: SketchItem): List<SketchItem> {
     fun same(id: SketchPointId): Set<SketchPointId> = joins.filter { it.a == id || it.b == id }.flatMap { listOf(it.a, it.b) }.toSet() + id
     val seeds = when (start) {
         is SketchItem.Point -> same(start.id)
-        is SketchItem.Curve -> sketch.curves.firstOrNull { it.id == start.id }?.points.orEmpty().flatMap(::same).toSet()
+        is SketchItem.Curve -> sketch.curvesById[start.id]?.points.orEmpty().flatMap(::same).toSet()
         is SketchItem.Constraint, is SketchItem.Region, is SketchItem.Text -> return listOf(start)
     }
     val points = generateSequence(seeds) { reached ->

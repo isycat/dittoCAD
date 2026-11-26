@@ -151,7 +151,7 @@ const val SETTINGS_TITLE = "Settings"
 private fun AppMenu(expanded: Boolean, workspace: Workspace, close: () -> Unit) {
     if (!expanded) return
     // Its rows take letters as the right button's menu's do (docs/ux-standards.md §4).
-    LetteredMenu(workspace, Commands.MENU.map { group -> group.map { id -> workspace.commands.first { it.id == id } } }, close)
+    LetteredMenu(workspace, Commands.MENU.map { group -> group.map { id -> workspace.commandsById.getValue(id) } }, close)
 }
 
 /** A command's menu row: its icon and title, and the keys that do the same at the end; a click runs it. */
@@ -247,5 +247,4 @@ private val MENU_ROW_LEAST = 112.dp
 internal val MENU_ICON = 20.dp
 
 /** What a drawing's tab is called: the drawing's name, while the document has it. */
-private fun drawingTitle(tab: Tab.Drawing): String =
-    tab.session.document.drawings.firstOrNull { it.id == tab.drawing }?.name ?: DRAWING_NAME
+private fun drawingTitle(tab: Tab.Drawing): String = tab.session.document.drawingsById[tab.drawing]?.name ?: DRAWING_NAME

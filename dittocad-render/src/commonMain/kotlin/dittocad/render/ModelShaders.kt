@@ -16,7 +16,10 @@ import de.fabmax.kool.modules.ksl.lang.KslExpression
 import de.fabmax.kool.modules.ksl.lang.KslFloat4
 import de.fabmax.kool.modules.ksl.lang.KslInt1
 import de.fabmax.kool.modules.ksl.lang.KslInterStageInterpolation
+import de.fabmax.kool.modules.ksl.lang.KslProgram
 import de.fabmax.kool.modules.ksl.lang.KslScopeBuilder
+import de.fabmax.kool.modules.ksl.lang.KslValueFloat1
+import de.fabmax.kool.modules.ksl.lang.KslVertexStage
 import de.fabmax.kool.modules.ksl.lang.a
 import de.fabmax.kool.modules.ksl.lang.abs
 import de.fabmax.kool.modules.ksl.lang.clamp
@@ -69,6 +72,7 @@ import de.fabmax.kool.modules.ksl.lang.storage
 import de.fabmax.kool.modules.ksl.lang.texture2d
 import de.fabmax.kool.modules.ksl.lang.texture2dInt
 import de.fabmax.kool.modules.ksl.lang.times
+import de.fabmax.kool.modules.ksl.lang.toFloat1
 import de.fabmax.kool.modules.ksl.lang.toInt1
 import de.fabmax.kool.modules.ksl.lang.uniformFloat1
 import de.fabmax.kool.modules.ksl.lang.uniformFloat2
@@ -92,6 +96,20 @@ import de.fabmax.kool.util.MemoryLayout
 import de.fabmax.kool.util.Struct
 
 internal const val FACE_STATES = "tFaces"
+
+/** Each face's layer, by id: a byte a face, [IN_FADED] where it is in the faded layer ([FaceStates.layers]). */
+internal const val FACE_LAYERS = "tFaceLayers"
+internal const val IN_FADED = 255
+
+/** How much of what is behind it the faded layer hides ([dittocad.viewport.Look.fadedOpacity]), as the frame sets it. */
+internal const val FADED_OPACITY = "uFadedOpacity"
+
+/**
+ * Which of a batch's faces or lines a draw takes, by the layer each face is in ([FACE_LAYERS]): every one, as a body
+ * drawn alone does; those of the model, opaque; or those of the faded layer, first as depth alone, its nearest surface,
+ * then blended over the model where that surface is.
+ */
+internal enum class LayerPass { EVERY, MODEL, FADED_DEPTH, FADED }
 
 /**
  * Where each body of a batch is and what it says of itself, by slot ([Slots]): [SLOT_TEXELS] float texels a slot, the
@@ -324,14 +342,39 @@ internal fun KslScopeBuilder.slotPlacement(slots: KslExpression<KslColorSampler2
 private fun KslScopeBuilder.glowing(glow: KslExprFloat4, strength: KslExprFloat4): KslExprFloat3 =
     glow.rgb * (strength.z * (LEVELS / GLOW_STEPS).const)
 
-/** How faces are drawn: back faces left out; opaque ones writing depth, [seeThrough] ones blended over what is behind. */
-private fun facePipeline(seeThrough: Boolean) = PipelineConfig(
-    blendMode = if (seeThrough) BlendMode.BLEND_PREMULTIPLIED_ALPHA else BlendMode.DISABLED,
+/**
+ * How faces are drawn: back faces left out; opaque ones writing depth, [seeThrough] ones blended over what is behind.
+ * The faded layer's depth writes depth and leaves the colour as it is; its faces are then blended where they are that
+ * depth, nearer than nothing drawn, so only its nearest surface shows.
+ */
+private fun facePipeline(seeThrough: Boolean, layer: LayerPass) = PipelineConfig(
+    blendMode = if (seeThrough || layer.blended) BlendMode.BLEND_PREMULTIPLIED_ALPHA else BlendMode.DISABLED,
     cullMethod = CullMethod.CULL_BACK_FACES,
-    isWriteDepth = !seeThrough,
+    isWriteDepth = !seeThrough && layer != LayerPass.FADED,
     depthBias = FACE_OFFSET,
     depthBiasSlope = FACE_OFFSET_SLOPE,
 )
+
+private val LayerPass.blended: Boolean get() = this == LayerPass.FADED_DEPTH || this == LayerPass.FADED
+
+/**
+ * What a shader drawing [layer] reads of the layers: each face's ([layers]), where it takes the faces of one, and how much
+ * of what is behind it what it draws hides: the faded layer's opacity where it draws that layer, else all.
+ */
+private class LayerReads(val layer: LayerPass, val layers: KslExpression<KslColorSampler2d>?, val opacity: KslExprFloat1)
+
+private fun KslProgram.layerReads(layer: LayerPass) = LayerReads(
+    layer,
+    if (layer == LayerPass.EVERY) null else texture2d(FACE_LAYERS),
+    if (layer == LayerPass.FADED) uniformFloat1(FADED_OPACITY) else KslValueFloat1(1f),
+)
+
+/** 1 where a draw of [reads]' layer takes face [id], else 0: as a byte of the face's says, 1 in the faded layer. */
+private fun KslScopeBuilder.takenBy(reads: LayerReads, id: KslExprInt1): KslExprFloat1 {
+    val layers = reads.layers ?: return 1f.const
+    val faded = float1Var(layers.load(int2Value(id % STATE_ROW.const, id / STATE_ROW.const), 0.const).r)
+    return if (reads.layer == LayerPass.MODEL) 1f.const - faded else faded
+}
 
 /** The placement of a batch's body from its slot ([slot]) where [slots] is given, else of a body drawn [alone]. */
 private fun KslScopeBuilder.placement(
@@ -346,7 +389,10 @@ private fun KslScopeBuilder.placement(
  * mirrors a studio in its colour where a plain face scatters the lights, and a glow is added whatever the light.
  * Opaque faces write depth; [seeThrough] faces are blended over what is behind, by their opacity.
  */
-internal fun faceShader(seeThrough: Boolean, batched: Boolean = false) = KslShader("dittoCAD faces", facePipeline(seeThrough)) {
+internal fun faceShader(seeThrough: Boolean, batched: Boolean = false, layer: LayerPass = LayerPass.EVERY) = KslShader(
+    "dittoCAD faces",
+    facePipeline(seeThrough, layer),
+) {
     val key = uniformFloat3(KEY_LIGHT)
     val toEye = uniformFloat3(TO_EYE)
     val halfway = uniformFloat3(HALFWAY)
@@ -354,6 +400,7 @@ internal fun faceShader(seeThrough: Boolean, batched: Boolean = false) = KslShad
     val blackLevel = uniformFloat1(BLACK_LIFT)
     val states = texture2d(FACE_STATES)
     val slots = if (batched) texture2d(SLOTS, isUnfilterable = true) else null
+    val reads = layerReads(layer)
     val diffuse = interStageFloat1()
     val turned = interStageFloat3()
     val place = interStageFloat3()
@@ -367,43 +414,95 @@ internal fun faceShader(seeThrough: Boolean, batched: Boolean = false) = KslShad
             val model by placement.model
             val world by model * float4Value(vertexAttrib(FaceCorner.position), 1f.const)
             val normal by (model * float4Value(vertexAttrib(FaceCorner.normal), 0f.const)).xyz
-            id.input set placement.first + vertexAttrib(FaceCorner.face).toInt1()
+            val face by placement.first + vertexAttrib(FaceCorner.face).toInt1()
+            id.input set face
             diffuse.input set AMBIENT.const + KEY_SHARE.const * max(dot(normal, key), 0f.const) +
                 HEAD_SHARE.const * max(dot(normal, toEye), 0f.const)
             turned.input set normal
             place.input set world.xyz
-            // A body the batch leaves out covers nothing there: it is drawn alone.
-            outPosition set mix(OUTSIDE.const, cameraData().viewProjMat * world, placement.shown)
+            // A body the batch leaves out covers nothing there: it is drawn alone. A face of another layer is in another draw.
+            outPosition set mix(OUTSIDE.const, cameraData().viewProjMat * world, placement.shown * takenBy(reads, face))
         }
     }
     fragmentStage {
         main {
-            val at by id.output * TEXELS_PER_FACE.const
-            val (x, y) = int1Var(at % STATE_ROW.const) to int1Var(at / STATE_ROW.const)
-            val own = float4Var(states.load(int2Value(x, y), 0.const))
-            val mark = float4Var(states.load(int2Value(x + 1.const, y), 0.const))
-            val glow = float4Var(states.load(int2Value(x + 2.const, y), 0.const))
-            val rough = float4Var(states.load(int2Value(x + 3.const, y), 0.const))
-            val shine = shine(sight, normalize(turned.output), place.output, round(rough.r * LEVELS.const) / ROUGH_LEVELS.toFloat().const)
-            // A metal scatters no light: it shows what it mirrors, and its highlight, in its own colour.
-            val metal by glow.a
-            // A dark material scatters as a dark grey does, however near black it is, so its faces still read as lit
-            // by their turn to the lights; one as light as [DARK_UNTIL] or lighter scatters as its colour says alone.
-            val shade by dot(own.rgb, float3Value(LUMA_RED, LUMA_GREEN, LUMA_BLUE))
-            val dark by 1f.const - min(shade / DARK_UNTIL.const, 1f.const)
-            val lifted by own.rgb + float3Value(blackLevel, blackLevel, blackLevel) * (dark * dark)
-            // And mirrors the studio a little, as a dark plastic's gloss does, more as it is seen edge on.
-            val glancing by 1f.const - max(dot(normalize(turned.output), sight.toEye), 0f.const)
-            val gloss by (dark * dark) * (DARK_GLOSS.const + (1f.const - DARK_GLOSS.const) * pow(glancing, 5f.const)) *
-                DARK_MIRRORS.const * shine.studio
-            val scattered by lifted * (diffuse.output * (1f.const - metal) + shine.studio * metal) +
-                float3Value(1f, 1f, 1f) * (gloss * (1f.const - metal))
-            val highlit by mix(float3Value(1f, 1f, 1f), own.rgb, metal) * shine.highlight
-            val lit by min(floor((scattered + highlit + glowing(glow, rough)) * LEVELS.const), float3Value(LEVELS, LEVELS, LEVELS))
-            val marked by floor(lit + (mark.rgb * LEVELS.const - lit) * mark.a) / LEVELS.const
-            colorOutput(marked * own.a, own.a)
+            if (layer == LayerPass.FADED_DEPTH) {
+                colorOutput(float3Value(0f, 0f, 0f), 0f.const)
+                return@main
+            }
+            val (marked, own) = litFace(
+                states,
+                id.output,
+                sight,
+                Surface(normalize(turned.output), place.output, diffuse.output),
+                blackLevel,
+            )
+            val shows by own * reads.opacity
+            colorOutput(marked * shows, shows)
         }
     }
+}
+
+/**
+ * A dark [colour] lit as a dark grey is, however near black it is, so its faces still read as lit by their turn to the
+ * lights: lifted towards the [blackLevel]'s grey, the most for black, none from [DARK_UNTIL] up; and the gloss it shows
+ * of the [studio], as a dark plastic does, more as it is seen edge on ([glancing], 1 edge on, 0 square on).
+ */
+private fun KslScopeBuilder.darkLift(
+    colour: KslExprFloat3,
+    blackLevel: KslExprFloat1,
+    glancing: KslExprFloat1,
+    studio: KslExprFloat1,
+): Pair<KslExprFloat3, KslExprFloat1> {
+    val shade = float1Var(dot(colour, float3Value(LUMA_RED, LUMA_GREEN, LUMA_BLUE)))
+    val dark = float1Var(1f.const - min(shade / DARK_UNTIL.const, 1f.const))
+    val lifted = float3Var(colour + float3Value(blackLevel, blackLevel, blackLevel) * (dark * dark))
+    val edgeOn = float1Var(glancing)
+    val gloss =
+        float1Var((dark * dark) * (DARK_GLOSS.const + (1f.const - DARK_GLOSS.const) * pow(edgeOn, 5f.const)) * DARK_MIRRORS.const * studio)
+    return lifted to gloss
+}
+
+/** Where a face is drawn at a fragment: its normal, its place, and the diffuse light it takes, as its corners pass them. */
+private class Surface(val normal: KslExprFloat3, val place: KslExprFloat3, val diffuse: KslExprFloat1)
+
+/**
+ * Face [id] lit at [surface] as the painter lights it, in its own colour and finish from [states], blended towards its
+ * mark; and its own opacity.
+ */
+private fun KslScopeBuilder.litFace(
+    states: KslExpression<KslColorSampler2d>,
+    id: KslExprInt1,
+    sight: Seen,
+    surface: Surface,
+    blackLevel: KslExprFloat1,
+): Pair<KslExprFloat3, KslExprFloat1> {
+    val at by id * TEXELS_PER_FACE.const
+    val (x, y) = int1Var(at % STATE_ROW.const) to int1Var(at / STATE_ROW.const)
+    val own = float4Var(states.load(int2Value(x, y), 0.const))
+    val mark = float4Var(states.load(int2Value(x + 1.const, y), 0.const))
+    val glow = float4Var(states.load(int2Value(x + 2.const, y), 0.const))
+    val rough = float4Var(states.load(int2Value(x + 3.const, y), 0.const))
+    val shine = shine(
+        sight,
+        surface.normal,
+        surface.place,
+        round(rough.r * LEVELS.const) / ROUGH_LEVELS.toFloat().const,
+    )
+    // A metal scatters no light: it shows what it mirrors, and its highlight, in its own colour.
+    val metal by glow.a
+    val (lifted, gloss) = darkLift(
+        own.rgb,
+        blackLevel,
+        1f.const - max(dot(surface.normal, sight.toEye), 0f.const),
+        shine.studio,
+    )
+    val scattered by lifted * (surface.diffuse * (1f.const - metal) + shine.studio * metal) +
+        float3Value(1f, 1f, 1f) * (gloss * (1f.const - metal))
+    val highlit by mix(float3Value(1f, 1f, 1f), own.rgb, metal) * shine.highlight
+    val lit by min(floor((scattered + highlit + glowing(glow, rough)) * LEVELS.const), float3Value(LEVELS, LEVELS, LEVELS))
+    val marked by floor(lit + (mark.rgb * LEVELS.const - lit) * mark.a) / LEVELS.const
+    return float3Var(marked) to float1Var(own.a)
 }
 
 /** How a face is seen: from where, [parallel] or not, which way is [up] in the view, and the highlight's [halfway] way. */
@@ -446,7 +545,7 @@ private val OUTSIDE = Vec4f(2f, 2f, 2f, 1f)
  * [pulled]: a batch whose lines are culled on the GPU draws only those kept, each instance reading its line from the
  * batch's storage by the index the culling wrote.
  */
-internal fun lineShader(batched: Boolean = false, pulled: Boolean = false) = KslShader(
+internal fun lineShader(batched: Boolean = false, pulled: Boolean = false, faces: LayerPass = LayerPass.EVERY) = KslShader(
     "dittoCAD edges",
     PipelineConfig(blendMode = BlendMode.BLEND_MULTIPLY_ALPHA, cullMethod = CullMethod.NO_CULLING, isWriteDepth = false),
 ) {
@@ -457,6 +556,7 @@ internal fun lineShader(batched: Boolean = false, pulled: Boolean = false) = Ksl
     val width = uniformFloat1(EDGE_WIDTH)
     val pixels = uniformFloat2(PICTURE_PIXELS)
     val tangentShows = uniformFloat1(TANGENT_SHOWS)
+    val reads = layerReads(faces)
     val states = texture2d(FACE_STATES)
     val slots = if (batched) texture2d(SLOTS, isUnfilterable = true) else null
     // A batch's first slot and its lines in storage are each draw's own ([BatchEdges]): one shader draws every batch's.
@@ -472,9 +572,7 @@ internal fun lineShader(batched: Boolean = false, pulled: Boolean = false) = Ksl
             val line = lineOf(this@vertexStage, pulledFrom)
             // A batch's line is placed by its body's slot, and draws every edge (layer 0).
             // A line pulled from storage has its slot whole already ([lineAt]); one drawn as an instance has its place.
-            val placement = placement(slots, { if (base != null && pulledFrom == null) line.slot + base else line.slot }) {
-                Placement(modelMatrix().matrix, vertexAttrib(LineQuad.first).toInt1(), 1f.const)
-            }
+            val placement = linePlacement(this@vertexStage, slots, base?.takeIf { pulledFrom == null }, line, reads)
             val model by placement.model
             // This corner's end of its line, and the line's other end.
             val side by vertexAttrib(LineQuad.side)
@@ -510,9 +608,44 @@ internal fun lineShader(batched: Boolean = false, pulled: Boolean = false) = Ksl
     fragmentStage {
         main {
             val (a, b) = idA.output to idB.output
-            colorOutput(edgeColour(states, a, b, edges), cover(width, across.output) * shows.output * linesShown(states, a, b))
+            colorOutput(edgeColour(states, a, b, edges), cover(width, across.output) * shows.output * linesShown(states, a, b, reads))
         }
     }
+}
+
+/**
+ * Where [line] is drawn and what its body says of itself: by its body's slot in [slots] where it is of a batch, its slot
+ * counted from [base] where that is given (a line pulled from storage has its slot whole), else by the model matrix; and
+ * drawn only where a draw of [reads]' layer takes it ([lineTakenBy]).
+ */
+private fun KslScopeBuilder.linePlacement(
+    stage: KslVertexStage,
+    slots: KslExpression<KslColorSampler2d>?,
+    base: KslExprFloat1?,
+    line: LineData,
+    reads: LayerReads,
+): Placement {
+    val placed = placement(slots, { if (base != null) line.slot + base else line.slot }) {
+        Placement(with(stage.program) { modelMatrix().matrix }, stage.vertexAttrib(LineQuad.first).toInt1(), 1f.const)
+    }
+    return lineTakenBy(reads, placed, line)
+}
+
+/**
+ * [placement] of [line], drawn only where a draw of [reads]' layer takes it: a line is in the faded layer where each face
+ * it bounds is, and one of no face is the model's.
+ */
+private fun KslScopeBuilder.lineTakenBy(reads: LayerReads, placement: Placement, line: LineData): Placement {
+    val layers = reads.layers ?: return placement
+    val (a, b) = int1Var(faceId(placement.first, line.faceA)) to int1Var(faceId(placement.first, line.faceB))
+    val fadedA = float1Var(layers.load(int2Value(a % STATE_ROW.const, a / STATE_ROW.const), 0.const).r)
+    val fadedB = float1Var(layers.load(int2Value(b % STATE_ROW.const, b / STATE_ROW.const), 0.const).r)
+    // A side of no face, id 0, takes the other's layer.
+    val hasA = float1Var(min(a.toFloat1(), 1f.const))
+    val hasB = float1Var(min(b.toFloat1(), 1f.const))
+    val faded = float1Var(min(mix(fadedB, fadedA, hasA), mix(fadedA, fadedB, hasB)))
+    val taken = float1Var(if (reads.layer == LayerPass.MODEL) 1f.const - faded else faded)
+    return Placement(placement.model, placement.first, float1Var(placement.shown * taken))
 }
 
 /** Where the eye is, the way to it in a parallel view, whether the view is parallel, and how far [putBack] puts back. */
@@ -570,15 +703,20 @@ private fun KslScopeBuilder.edgeColour(
 
 /**
  * How much the lines of faces [idA] and [idB] show, by [states]: the less of the two, a face fading out showing its lines
- * as little as itself. None, id 0, shows them whole.
+ * as little as itself, and as much as what [reads]' draw hides. None, id 0, shows them whole.
  */
-private fun KslScopeBuilder.linesShown(states: KslExpression<KslColorSampler2d>, idA: KslExprInt1, idB: KslExprInt1): KslExprFloat1 {
+private fun KslScopeBuilder.linesShown(
+    states: KslExpression<KslColorSampler2d>,
+    idA: KslExprInt1,
+    idB: KslExprInt1,
+    reads: LayerReads,
+): KslExprFloat1 {
     fun shownOf(id: KslExprInt1): KslExprFloat1 {
         val at = int1Var(id * TEXELS_PER_FACE.const)
         val (x, y) = int1Var(at % STATE_ROW.const) to int1Var(at / STATE_ROW.const)
         return float4Var(states.load(int2Value(x + 3.const, y), 0.const)).a
     }
-    return float1Var(min(shownOf(idA), shownOf(idB)))
+    return float1Var(min(shownOf(idA), shownOf(idB)) * reads.opacity)
 }
 
 /** An end of a grid line: its place and the line's colour. */

@@ -102,7 +102,7 @@ object Offscreen {
  * mesh uploaded once, and the pixels copied once, from the GPU's readback buffer into the caller's.
  */
 class OffscreenView(private val cullLines: Boolean = true, private val packs: BodyPacks = PacksMadeHere()) {
-    private val view: ModelView by lazy { Offscreen.on { ModelView(cullLines, packs) } }
+    private val view: ModelView by lazy { Offscreen.on { ModelView(cullLines, packs) }.also { HeldGeometry.view(it, "off-screen") } }
     private var target = 0L
     private var targetStride = 0
     private val copy: (HeadlessFrame) -> Unit = { frame ->

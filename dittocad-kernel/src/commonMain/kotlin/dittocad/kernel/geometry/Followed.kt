@@ -195,8 +195,13 @@ private class Following(
     private fun halve(patch: Patch): List<Patch>? {
         val (low, high) = patch.low to patch.high
         val middle = (low + high) * HALF
-        val acrossU = pointOf(patch.surface, Vec2(low.x, middle.y)).distanceTo(pointOf(patch.surface, Vec2(high.x, middle.y)))
-        val acrossV = pointOf(patch.surface, Vec2(middle.x, low.y)).distanceTo(pointOf(patch.surface, Vec2(middle.x, high.y)))
+        // How far across each way, through the middle: a side's two ends are one point where the surface closes round,
+        // as a wire's tube round its whole circle, and a patch measured end to end there would never be halved across it.
+        val across = { from: Vec2, to: Vec2 ->
+            pointOf(patch.surface, from).distanceTo(patch.centre) + patch.centre.distanceTo(pointOf(patch.surface, to))
+        }
+        val acrossU = across(Vec2(low.x, middle.y), Vec2(high.x, middle.y))
+        val acrossV = across(Vec2(middle.x, low.y), Vec2(middle.x, high.y))
         val (halves, line) = if (acrossU >= acrossV) {
             listOf(low to Vec2(middle.x, high.y), Vec2(middle.x, low.y) to high) to (Vec2(middle.x, low.y) to Vec2(middle.x, high.y))
         } else {
@@ -260,16 +265,27 @@ private class Following(
             val outside = along.any { it.nearTouch(centre, radius) } ||
                 outside(patch.side.extent, centre) > radius || outside(patch.against.extent, centre) > radius
             val meets = if (outside) null else Meets(patch.against.surface, centre, radius)
+            return when {
+                // A piece outside either face's box, or whose middle is further from the other surface than it reaches, holds none.
+                meets == null || meets.far -> Holds.NONE
+                // Where the other's distance is not smooth about the piece, nothing bounds it: the piece is halved, or is fine.
+                !meets.smooth -> if (radius > fine) Holds.SPLIT else Holds.AT_MOST_FINE
+                else -> holdingSmooth(meets)
+            }
+        }
+
+        /** What the piece holds where the other's distance is smooth about it, [meets]: only then is the surface's bend asked. */
+        private fun holdingSmooth(meets: Meets): Holds {
             // How sharply the line itself turns within the piece, from how far its middle stands off its chord, with the surface's bend.
             val turn =
                 2 * SAGITTA * ((start + end) * HALF).distanceTo(centre) / maxOf((end - start).length.let { it * it }, Double.MIN_VALUE) +
                     patch.surface.curvatureBound(centre, radius)
-            val slope = if (meets == null || !meets.smooth) 0.0 else abs(meets.gradient dot (end - start).normalized())
-            val bend = (meets?.bend ?: 0.0) + turn
+            val slope = abs(meets.gradient dot (end - start).normalized())
+            val bend = meets.bend + turn
             return when {
-                meets == null || meets.clearOf(slope, bend) -> Holds.NONE
+                meets.clearOf(slope, bend) -> Holds.NONE
                 // The distance rises one way along all the piece: it crosses nothing where both ends lie on one side.
-                meets.smooth && slope > bend * radius && end != start ->
+                slope > bend * radius && end != start ->
                     if (patch.against.surface.signedDistance(start) * patch.against.surface.signedDistance(end) <=
                         0.0
                     ) {

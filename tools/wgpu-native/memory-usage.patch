@@ -1,0 +1,16 @@
+diff --git a/src/conv.rs b/src/conv.rs
+index 830d4ca..7bd5c24 100644
+--- a/src/conv.rs
++++ b/src/conv.rs
+@@ -373,8 +373,9 @@ pub(crate) unsafe fn map_device_descriptor<'a>(
+                 },
+                 None => base_limits,
+             },
+-            // TODO(wgpu.h)
+-            memory_hints: Default::default(),
++            // wgpu.h offers no memory hints before v29: allocate GPU memory in small blocks rather than wgpu's
++            // default 128 to 512 MB ones, which an app drawing a few meshes never fills.
++            memory_hints: wgt::MemoryHints::MemoryUsage,
+             trace: Default::default(),
+         },
+         match des.uncapturedErrorCallbackInfo.callback {

@@ -34,19 +34,19 @@ internal object MeshOverlap {
     }
 
     /**
-     * Whether [one] and [other] surely take up the same space: a point of either's mesh lies inside the other's
-     * further than [depth] from every one of its triangles. Each mesh lies within [tolerance] of its solid, so the point
-     * is within that of a point of its solid's surface, and where [depth] is more than both tolerances that point is
-     * inside the other solid, and the solid it is on fills space about it there too: they overlap, however little.
-     * Where no point lies that deep, the meshes say nothing either way.
+     * Whether [proven] holds at a point the meshes show likely inside both solids: a point of [one]'s mesh inside
+     * [other]'s further than both meshes' [tolerance] from every one of its triangles, stepped [tolerance] into [one]
+     * against its triangle's outward normal, each such point asked in turn until one is proven. Each mesh lies about its
+     * tolerance off its solid, so such points likely lie within both; but only [proven], the kernel's answer, proves an
+     * overlap, so how far each mesh truly lies off its solid changes no result. False where none is proven, and the meshes
+     * say nothing either way.
      */
-    fun surelyOverlap(one: Placed, other: Placed, tolerance: Double): Boolean {
+    fun provenDeep(one: Placed, other: Placed, tolerance: Double, proven: (Vec3) -> Boolean): Boolean {
         val met = meeting(one.box, other.box) ?: return false
-        val depth = DEEP * tolerance
+        val depth = 2 * tolerance
         val size = met.max - met.min
         val spacing = max(min(size.x, min(size.y, size.z)) / SAMPLES_ACROSS, tolerance)
-        return one.anyPointOn(met, spacing) { x, y, z -> other.deepInside(x, y, z, depth) } ||
-            other.anyPointOn(met, spacing) { x, y, z -> one.deepInside(x, y, z, depth) }
+        return one.anyPointInward(met, spacing, tolerance) { x, y, z -> other.deepInside(x, y, z, depth) && proven(Vec3(x, y, z)) }
     }
 
     /** [box] grown by [by] on every side. */
@@ -162,14 +162,21 @@ internal object MeshOverlap {
         }
 
         /**
-         * Whether [test] holds at any point within [met] of the triangles that reach into it: their corners and points
-         * across them no further apart than [spacing], each tested as it is reached, at most so many in all.
+         * Whether [test] holds at any point within [met] of the triangles that reach into it, of their corners and points
+         * across them no further apart than [spacing], each stepped [by] against its triangle's outward normal, at most
+         * so many in all. Triangles of no area have no normal and are passed over.
          */
-        fun anyPointOn(met: Aabb, spacing: Double, test: PointTest): Boolean {
+        fun anyPointInward(met: Aabb, spacing: Double, by: Double, test: PointTest): Boolean {
+            val step = DoubleArray(AXES)
+            val stepped = PointTest { x, y, z -> test.at(x - step[0], y - step[1], z - step[2]) }
             var taken = 0
             for (t in 0 until count) {
                 if (!reaches(t, met)) continue
-                val tested = pointsOn(t, met, spacing, test, MOST_POINTS - taken)
+                val normal = normalOf(t * CORNERS * AXES) ?: continue
+                step[0] = normal.x * by
+                step[1] = normal.y * by
+                step[2] = normal.z * by
+                val tested = pointsOn(t, met, spacing, stepped, MOST_POINTS - taken)
                 if (tested == FOUND) return true
                 taken += tested
                 if (taken >= MOST_POINTS) return false
@@ -212,6 +219,14 @@ internal object MeshOverlap {
         private fun reaches(t: Int, met: Aabb): Boolean =
             lowest(t, 0) <= met.max.x && highest(t, 0) >= met.min.x && lowest(t, 1) <= met.max.y &&
                 highest(t, 1) >= met.min.y && lowest(t, 2) <= met.max.z && highest(t, 2) >= met.min.z
+
+        // The unit normal of the triangle whose nine numbers start at [base], wound counterclockwise about it; null where it has no area.
+        private fun normalOf(base: Int): Vec3? {
+            val a = Vec3(corners[base], corners[base + 1], corners[base + 2])
+            val across = (Vec3(corners[base + AXES], corners[base + AXES + 1], corners[base + AXES + 2]) - a) cross
+                (Vec3(corners[base + 2 * AXES], corners[base + 2 * AXES + 1], corners[base + 2 * AXES + 2]) - a)
+            return across.length.takeIf { it > 0.0 }?.let { across / it }
+        }
 
         /** Whether the point at [x], [y], [z] is inside the mesh and further than [depth] from every one of its triangles. */
         fun deepInside(x: Double, y: Double, z: Double, depth: Double): Boolean {
@@ -367,11 +382,6 @@ internal object MeshOverlap {
 
     private const val AXES = 3
 
-    // How deep a point must lie in the other mesh, in tolerances. Each mesh lies within its tolerance c of its solid, so a
-    // point of one's mesh is within c of its solid's surface, and the other solid holds all within d - c of a point d deep
-    // in its mesh: deeper than 2c is a point of both solids, proven. The mesher holds c at the points it samples, not
-    // proven between them, so twice that: until the mesher's tolerance is a proven bound, from each span's bend.
-    private const val DEEP = 4.0
     private const val CORNERS = 3
 
     // About how many triangles a cell of the grid holds, and the most cells along a side.

@@ -5,9 +5,11 @@ import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BodyId
+import dittocad.model.document.Document
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
+import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
@@ -152,7 +154,34 @@ class LargeSketchDragTest {
         runEngine()
     }
 
+    @Test
+    fun aDragStepAmongManyPartsSolvesTheOneSketchAndLeavesTheOtherPartsAsTheyWere() {
+        val (sketch, _) = squares()
+        val (withSketch, id) = Part().adding("squares", SketchFeature(sketch))
+        val part = withSketch.adding("blocks", ExtrudeFeature(ProfileDefinition.Sketched(id), "5 mm")).first
+        // Every part has a sketch of the same id, and is a block of its own: none of them the part being edited.
+        val document = Document(parts = (1..OTHERS + 1).map { part.copy(id = PartId("P$it"), name = "Part $it") }, nextPart = OTHERS + 2)
+        val session = Session(document, "many", evaluations = engine)
+        runEngine()
+        session.view.enterPart(PartId("P1"))
+        runEngine()
+        session.view.sketch.open(id)
+        val others = { (2..OTHERS + 1).map { session.resultOf(PartId("P$it")) } }
+        val before = others()
+        val pointer = SketchPointer(session, id, camera, size, reach = 8f)
+        assertTrue(pointer.grab(pixel(70.0, 10.0)), "the corner is picked up")
+        val steps = session.sketchSteps
+        repeat(STEPS) { step ->
+            pointer.dragTo(pixel(70.0 + step + 1, 10.0))
+            assertEquals(step + 1, session.sketchSteps - steps, "sketches solved on the UI thread at step $step, among $OTHERS more parts")
+            assertTrue(others().zip(before).all { (now, was) -> now === was }, "the other parts as they were at step $step")
+        }
+        pointer.drop()
+        runEngine()
+    }
+
     private companion object {
         const val STEPS = 10
+        const val OTHERS = 30
     }
 }

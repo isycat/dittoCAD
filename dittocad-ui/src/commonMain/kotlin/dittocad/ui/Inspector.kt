@@ -157,7 +157,7 @@ import kotlinx.coroutines.launch
 fun inspectorTitle(session: Session, selection: Selection): String = when (selection) {
     Selection.Empty -> if (session.view.inPart) session.part.name else DOCUMENT
     is Selection.Part -> session.document.partsById[selection.id]?.name ?: PART
-    is Selection.Assembly -> session.document.assemblies.firstOrNull { it.id == selection.id }?.name ?: ASSEMBLY
+    is Selection.Assembly -> session.document.assembliesById[selection.id]?.name ?: ASSEMBLY
     is Selection.Feature -> session.part.featureOrNull(selection.id)?.name ?: PART
     is Selection.Body -> bodyName(session, selection.id.value)
     is Selection.Bodies -> namesOf(session, selection)
@@ -165,7 +165,7 @@ fun inspectorTitle(session: Session, selection: Selection): String = when (selec
     is Selection.Regions -> regionsInWords(session, selection)
     is Selection.SketchedPoints -> sketchedPointsInWords(session, selection)
     is Selection.Faces, is Selection.Edges, is Selection.Vertices, is Selection.Mixed -> describe(session, selection) ?: PART
-    is Selection.Element -> session.part.elements.firstOrNull { it.id == selection.id }?.name ?: PART
+    is Selection.Element -> session.part.elementsById[selection.id]?.name ?: PART
 }
 
 /** What the inspector is titled where what it shows is gone. */
@@ -298,7 +298,7 @@ private fun Selected(session: Session, selection: Selection) {
         is Selection.Edges -> EdgesInspector(session, selection)
         is Selection.Vertices -> VerticesInspector(session, selection)
         is Selection.Mixed -> MixedInspector(selection)
-        is Selection.Element -> session.part.elements.firstOrNull { it.id == selection.id }?.let { ElementInspector(session, it) }
+        is Selection.Element -> session.part.elementsById[selection.id]?.let { ElementInspector(session, it) }
         // Regions of a sketch picked on the model: what they measure, and what can be made of them (report 633).
         is Selection.Regions -> session.evaluation.sketches[selection.sketch]?.let { solved ->
             RegionsSection(session, selection.sketch, solved, selection.regions)
@@ -395,8 +395,8 @@ private fun PartInspector(session: Session, part: PartId) {
 /** An assembly: its name, what it holds, and what it is an instance of where it is one. */
 @Composable
 private fun AssemblyInspector(session: Session, assembly: AssemblyId) {
-    val shown = session.document.assemblies.firstOrNull { it.id == assembly } ?: return
-    val source = shown.link?.source?.let { linked -> session.document.assemblies.firstOrNull { it.id == linked } }
+    val shown = session.document.assembliesById[assembly] ?: return
+    val source = shown.link?.source?.let { linked -> session.document.assembliesById[linked] }
     NameField(
         shown.name,
         source?.let {

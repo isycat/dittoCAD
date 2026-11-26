@@ -135,7 +135,19 @@ data class Aabb(val min: Vec3, val max: Vec3) {
         Vec3(max(max.x, p.x), max(max.y, p.y), max(max.z, p.z)),
     )
 
-    fun union(other: Aabb): Aabb = including(other.min).including(other.max)
+    /** This box grown to hold [other]'s corners, as including each would, with no box made between. */
+    fun union(other: Aabb): Aabb = Aabb(
+        Vec3(
+            min(min(min.x, other.min.x), other.max.x),
+            min(min(min.y, other.min.y), other.max.y),
+            min(min(min.z, other.min.z), other.max.z),
+        ),
+        Vec3(
+            max(max(max.x, other.min.x), other.max.x),
+            max(max(max.y, other.min.y), other.max.y),
+            max(max(max.z, other.min.z), other.max.z),
+        ),
+    )
 
     /** The box grown by [margin] on every side. */
     fun grown(margin: Double): Aabb = Vec3(margin, margin, margin).let { Aabb(min - it, max + it) }
@@ -179,9 +191,20 @@ data class Aabb(val min: Vec3, val max: Vec3) {
     val center: Vec3 get() = (min + max) * 0.5
 
     companion object {
+        /** The box round [points], found in one pass with no box made for each point (a face's rim has thousands). */
         fun of(points: Iterable<Vec3>): Aabb {
             val first = points.first()
-            return points.fold(Aabb(first, first), Aabb::including)
+            var (lowX, lowY, lowZ) = first
+            var (highX, highY, highZ) = first
+            for (p in points) {
+                lowX = min(lowX, p.x)
+                lowY = min(lowY, p.y)
+                lowZ = min(lowZ, p.z)
+                highX = max(highX, p.x)
+                highY = max(highY, p.y)
+                highZ = max(highZ, p.z)
+            }
+            return Aabb(Vec3(lowX, lowY, lowZ), Vec3(highX, highY, highZ))
         }
     }
 }

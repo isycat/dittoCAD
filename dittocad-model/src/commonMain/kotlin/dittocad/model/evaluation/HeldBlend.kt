@@ -24,50 +24,62 @@ import kotlin.math.abs
 
 /**
  * A blend of a file's solid a row holds ([heldBlendsOf]): its [faces] on the body, and the size the file made it,
- * [size], and a chamfer's [second] distance.
+ * [size], a chamfer's [second] distance, and the faces either side of it, [sides].
  */
-internal class HeldBlend(val faces: Set<FaceName>, val size: Double, val second: Double)
+internal class HeldBlend(val faces: Set<FaceName>, val size: Double, val second: Double, val sides: Pair<Set<FaceName>, Set<FaceName>>) {
+    /** Whether it lies between [a] and [b], one on each side: a corner's round beside both, between two others, does not. */
+    fun lies(a: FaceName, b: FaceName): Boolean = (a in sides.first && b in sides.second) || (b in sides.first && a in sides.second)
+}
 
 /**
- * The blends of [body] that [definition] holds: where two faces an edge of it names meet in no edge but across faces
- * that lie between them, beside both, a fillet's round or a chamfer's cut of the row's kind, as a file's solid has its
- * blends ([withBlendsAsFeatures]). Read from those faces and their neighbours alone, never the whole solid.
+ * The blends of [body] that [definition] holds: where two faces an edge of it names meet across faces that lie between
+ * them, beside both, a fillet's round or a chamfer's cut of the row's kind, as a file's solid has its blends
+ * ([withBlendsAsFeatures]), whether or not the two also meet in an edge past where the blend ends. Read from those faces
+ * and their neighbours alone, never the whole solid.
  */
 internal fun heldBlendsOf(definition: BlendFeature, body: Body, tolerance: Tolerance): List<HeldBlend> {
-    val named = body.faces.groupBy { it.name }
     val beside = { face: Face -> body.facesBeside(face) }
     return definition.edgesNamed.flatMap { edge ->
         val (a, b) = FaceName(edge.first.value) to FaceName(edge.second.value)
-        val (first, second) = named[a].orEmpty() to named[b].orEmpty()
-        val meet = first.any { one -> second.any { other -> one.edges.any { it in other.edges } } }
-        if (meet || first.isEmpty() || second.isEmpty()) return@flatMap emptyList()
+        val (first, second) = body.facesCalled(a) to body.facesCalled(b)
+        // The two faces may meet as well elsewhere, past where the file's blend ends: that edge the file left sharp.
+        if (first.isEmpty() || second.isEmpty()) return@flatMap emptyList()
         val between = first.flatMapTo(HashSet(), beside).intersect(second.flatMapTo(HashSet(), beside))
-        between.mapNotNull { face -> heldAt(definition.shape, body, face, tolerance) }
+        between.mapNotNull { face -> heldAt(definition.shape, body, face, tolerance)?.takeIf { it.lies(a, b) } }
     }.distinctBy { it.faces }
 }
 
 /** The blend of the row's [shape] whose face is [face], with the size the file made it; null where it is no such blend. */
 private fun heldAt(shape: BlendShape, body: Body, face: Face, tolerance: Tolerance): HeldBlend? = when (shape) {
     BlendShape.FILLET -> Rounds.roundOf(body, face.name, tolerance)?.let { round ->
-        HeldBlend(round.chain + round.face, round.radius, round.radius)
+        HeldBlend(round.chain + round.face, round.radius, round.radius, round.sides)
     }
     BlendShape.CHAMFER -> ChamferMoves.chamferOf(body, face.name, tolerance)?.let { cut ->
-        HeldBlend(cut.faces, cut.distances.first, cut.distances.second)
+        HeldBlend(cut.faces, cut.distances.first, cut.distances.second, cut.first to cut.second)
     }
 }
 
 /**
- * [body] with the blends [definition] holds that it makes at another size than the file did taken off, sharp again
- * there, so the row makes them anew at its own size as it makes one on a sharp edge; [body] itself where none differs.
- * A size within the solid's fit of the file's is the file's.
+ * The blends a row, [definition], holds on each volume it is asked of ([heldBlendsOf]), read once for the row however
+ * often its evaluation asks: each read from the faces the row names, never the whole volume.
  */
-internal fun offWhereResized(definition: BlendFeature, body: Body, size: Double, second: Double, tolerance: Tolerance): Outcome<Body> {
-    val near = maxOf(TOUCHING, body.fit)
-    val resized = heldBlendsOf(definition, body, tolerance).filter { held ->
-        abs(held.size - size) > near || abs(held.second - second) > near
+internal class HeldBlends(private val definition: BlendFeature, private val tolerance: Tolerance) {
+    private val read = HashMap<Body, List<HeldBlend>>()
+
+    /** The blends the row holds on [body]. */
+    fun of(body: Body): List<HeldBlend> = read.getOrPut(body) { heldBlendsOf(definition, body, tolerance) }
+
+    /**
+     * [body] with the blends the row holds that it makes at another [size] and [second] than the file did taken off,
+     * sharp again there, so the row makes them anew at its own size as it makes one on a sharp edge; [body] itself where
+     * none differs. A size within the solid's fit of the file's is the file's.
+     */
+    fun offWhereResized(body: Body, size: Double, second: Double): Outcome<Body> {
+        val near = maxOf(TOUCHING, body.fit)
+        val resized = of(body).filter { abs(it.size - size) > near || abs(it.second - second) > near }
+        if (resized.isEmpty()) return Outcome.Done(body)
+        return takenOff(definition.shape, body, resized.flatMapTo(HashSet()) { it.faces }, tolerance)
     }
-    if (resized.isEmpty()) return Outcome.Done(body)
-    return takenOff(definition.shape, body, resized.flatMapTo(HashSet()) { it.faces }, tolerance)
 }
 
 /** [body] with the blends of [shape] on [faces] taken off, sharp where they were. */
@@ -118,7 +130,8 @@ private fun Part.withOff(row: BlendFeature, evaluator: Evaluator): Outcome<Part>
                 is Outcome.Failed -> Outcome.Failed(off.failure.scoped(scope))
                 is Outcome.Done -> {
                     val kept = off.value.faces.mapTo(HashSet()) { it.name }
-                    val solids = listOf(StepSolid(file.name, off.value, file.colour, file.faceColours.filterKeys { it in kept }))
+                    val solids =
+                        listOf(StepSolid(file.name, off.value, file.colour, file.faceColours.filterKeys { it in kept }, file.accuracy))
                     Outcome.Done(
                         part.updating(solid.id) {
                             it.copy(definition = read.copy(step = StepExport.write(file.name, solids, "")))

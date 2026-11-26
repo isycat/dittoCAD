@@ -104,7 +104,7 @@ private fun wrongWith(body: Body, face: Face, made: Body, volumeWas: Double): St
     val volume = MassProperties.of(made).volume
     return listOfNotNull(
         findings.takeIf { it.isNotEmpty() }?.joinToString("; ", "invalid: "),
-        "${face.name.value} is still there".takeIf { made.faces.any { it.name == face.name } },
+        "${face.name.value} is still there".takeIf { made.faceOfName(face.name) != null },
         made.faces.filter { it.origins.none(was::contains) }.takeIf { it.isNotEmpty() }
             ?.joinToString(prefix = "faces the solid did not have: ") { it.name.value },
         "volume $volume, from $volumeWas".takeIf { !volume.isFinite() || volume <= 0.0 },

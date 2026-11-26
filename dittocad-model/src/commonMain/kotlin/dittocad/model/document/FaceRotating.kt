@@ -60,7 +60,7 @@ private fun Part.makerHolding(face: FaceReference, about: RotationAxis?, body: B
     if (maker.definition is FaceMoveFeature) return null
     val at = features.indexOf(maker)
     val axisFrom = about?.faces.orEmpty().flatMap(::featuresIn) + listOfNotNull((about as? RotationAxis.Construction)?.feature)
-    return maker.takeIf { axisFrom.all { source -> source == maker.id || features.indexOfFirst { it.id == source } in 0 until at } }
+    return maker.takeIf { axisFrom.all { source -> source == maker.id || featurePlaces[source] in 0 until at } }
 }
 
 private fun Feature.rotatesAlone(face: FaceReference, body: BodyId?): Boolean = !suppressed && link == null &&

@@ -113,7 +113,7 @@ internal class PartsMaking(private val session: Session) {
             }
         val drawingsMade = next.drawings.filter { it.id in drawn }.associate { drawing ->
             val drawn = drawings.evaluate(drawing, parts[drawing.part]?.evaluation, Units.onModelOf(shown))
-            val partName = next.parts.firstOrNull { it.id == drawing.part }?.name ?: drawing.part.value
+            val partName = next.partsById[drawing.part]?.name ?: drawing.part.value
             drawing.id to MadeDrawing(drawn, SheetLayout.picture(drawn, partName))
         }
         val making = made.values.fold(read) { sum, part -> sum + part.making }
@@ -318,7 +318,7 @@ internal class PartsMaking(private val session: Session) {
         val first = reads.takeIf { it >= 0 } ?: (part.feature(sketch).buildsOn().maxOfOrNull(order::indexOf)?.plus(1) ?: 0)
         val held = order.drop(first).toSet()
         val drawn = part.copy(features = part.features.filter { it.id !in held })
-        val sketched = sketching.evaluate(document.copy(parts = document.parts.map { if (it.id == part.id) drawn else it }), part.id, true)
+        val sketched = sketching.evaluate(document.updatingPart(part.id) { drawn }, part.id, true)
         session.sketchSteps++
         return previous.withSketchesOf(sketched)
     }

@@ -40,12 +40,20 @@ class CodeThemeChoice(private val preferences: Preferences) {
 
     /** Makes the theme chosen; where it cannot be made any more (an IDE's theme since removed or changed), isycat. */
     suspend fun load() {
-        val choice = choices.firstOrNull { it.id == chosen } ?: run {
+        val choice = choiceOf(chosen) ?: run {
             look()
-            choices.firstOrNull { it.id == chosen }
+            choiceOf(chosen)
         }
-        theme = runCatching { checkNotNull(choice).load() }.getOrElse { CodeThemes.builtIn.single { it.id == DEFAULT }.load() }
+        theme = runCatching { checkNotNull(choice).load() }.getOrElse { CodeThemes.builtIn.associateBy { it.id }.getValue(DEFAULT).load() }
     }
+
+    /** The choice of id [id] among [choices], found by a map of them made again only when they change. */
+    internal fun choiceOf(id: String): CodeThemes.Choice? {
+        val all = choices
+        return (byId?.takeIf { it.first === all }?.second ?: all.asReversed().associateBy { it.id }.also { byId = all to it })[id]
+    }
+
+    private var byId: Pair<List<CodeThemes.Choice>, Map<String, CodeThemes.Choice>>? = null
 
     /** Edits scripts in [choice] from now on. */
     suspend fun choose(choice: CodeThemes.Choice) {

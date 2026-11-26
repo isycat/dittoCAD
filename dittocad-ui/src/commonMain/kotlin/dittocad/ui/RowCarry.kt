@@ -273,7 +273,7 @@ fun Part.movingInto(item: Selection, into: ElementId?): Part? = when (item) {
     is Selection.Feature -> featureOrNull(item.id)?.takeIf { it.element != into }?.let {
         updating(item.id) { feature -> feature.copy(element = into) }
     }
-    is Selection.Element -> elements.firstOrNull { it.id == item.id }
+    is Selection.Element -> elementsById[item.id]
         ?.takeIf { it.parent != into && (into == null || into !in within(item.id)) }
         ?.let { copy(elements = elements.map { element -> if (element.id == item.id) element.copy(parent = into) else element }) }
     else -> null

@@ -21,7 +21,7 @@ class SplitPlace(val curve: SketchCurveId, val place: Double, val at: Vec2)
 
 /** Where a split of [curve] nearest [at] parts it, as [solved] has the sketch; null where it is not there, or at its end. */
 fun splitPlace(sketch: SketchDefinition, solved: SolvedSketch, curve: SketchCurveId, at: Vec2): SplitPlace? {
-    val shape = sketch.curves.firstOrNull { it.id == curve }?.let { Shape.of(it, solved) } ?: return null
+    val shape = sketch.curvesById[curve]?.let { Shape.of(it, solved) } ?: return null
     val place = shape.placeOf(at).takeIf { it in shape.inside } ?: return null
     return SplitPlace(curve, place, shape.pointAt(place))
 }
@@ -32,7 +32,7 @@ fun splitPlace(sketch: SketchDefinition, solved: SolvedSketch, curve: SketchCurv
  * spline two of its stretches; its constraints kept on the pieces as a trim keeps them.
  */
 fun SketchDefinition.split(solved: SolvedSketch, split: SplitPlace): SketchDefinition {
-    val curve = curves.firstOrNull { it.id == split.curve } ?: return this
+    val curve = curvesById[split.curve] ?: return this
     val shape = Shape.of(curve, solved) ?: return this
     val (withPoint, point) = addingPoint(split.at.x, split.at.y)
     val (left, pieces) = when (curve) {
@@ -91,7 +91,7 @@ sealed interface Extension {
  * of a shape nothing crosses, to the shape's end. Null where the curve is not there.
  */
 fun extension(sketch: SketchDefinition, solved: SolvedSketch, curve: SketchCurveId, at: Vec2): Extension? {
-    val drawn = sketch.curves.firstOrNull { it.id == curve } ?: return null
+    val drawn = sketch.curvesById[curve] ?: return null
     val ends = endsOf(drawn) ?: return Extension.Refused(
         "$NOT_EXTENDED: ${if (drawn is SketchCurve.Circle) "a circle has no end" else "a formula draws it"}",
         if (drawn is SketchCurve.Circle) "Split it first, then extend a piece" else "Change its formula instead",
@@ -159,7 +159,7 @@ private fun along(sketch: SketchDefinition, solved: SolvedSketch, curve: SketchC
 
 /** The point of [sketch], not [curve]'s, standing where [reached] is, as a corner the extend of [ending] lands on; null where none does. */
 private fun pointAt(sketch: SketchDefinition, solved: SolvedSketch, curve: SketchCurveId, reached: Vec2, ending: Ending): SketchPointId? {
-    val own = sketch.curves.firstOrNull { it.id == curve }?.points.orEmpty().toSet()
+    val own = sketch.curvesById[curve]?.points.orEmpty().toSet()
     val near = ending.start.distanceTo(ending.end) * SAME_POINT
     return solved.geometry.points.filter { (id, at) -> id !in own && id != SketchPointId.ORIGIN && at.distanceTo(reached) <= near }
         .minByOrNull { (_, at) -> at.distanceTo(reached) }?.key
@@ -170,7 +170,7 @@ private fun pointAt(sketch: SketchDefinition, solved: SolvedSketch, curve: Sketc
  * a dimension from it, and a line's length held equal to another's.
  */
 fun SketchDefinition.heldAgainst(extension: Extension.To): List<SketchConstraint> {
-    val line = curves.firstOrNull { it.id == extension.curve } is SketchCurve.Line
+    val line = curvesById[extension.curve] is SketchCurve.Line
     return constraints.filter { constraint ->
         when (constraint) {
             is SketchConstraint.Fixed -> constraint.point == extension.end

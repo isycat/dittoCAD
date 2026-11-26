@@ -14,6 +14,9 @@
 # ~10 minutes between deploys, except after a failure; a moved dev is built within 40 minutes of the last deploy.
 param([Parameter(Mandatory)][string]$Config, [switch]$Force)
 $ErrorActionPreference = 'Continue'
+# wgpu's native library is built with cargo (:wgpuNativeBuild); a process started from here has no cargo on its PATH.
+$cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
+if ((Test-Path $cargoBin) -and ($env:PATH -notlike "*$cargoBin*")) { $env:PATH = "$cargoBin;$env:PATH" }
 $cfg = Import-PowerShellDataFile $Config
 $wt = $cfg.Worktree
 $dst = $cfg.PortableDir

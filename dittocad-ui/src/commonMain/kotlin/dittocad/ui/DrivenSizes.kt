@@ -7,6 +7,7 @@ import dittocad.kernel.geometry.Line
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.CodeFeature
 import dittocad.model.document.ConstructionFeature
@@ -327,9 +328,9 @@ private fun movedDistance(
 ): ByView<DrivenSize?> {
     val distance = lengthOf(definition.distance, parameters)?.takeIf { abs(it) > 0.0 } ?: return unturned(null)
     val candidates = bodies.flatMap { body ->
-        body.faces.filter { it.name.value == definition.face.value }.flatMap { moved ->
+        listOfNotNull(body.faceOfName(FaceName(definition.face.value))).flatMap { moved ->
             moved.edges.filter { it.curve is Line }.mapNotNull { edge ->
-                val round = body.faces.firstOrNull { it !== moved && edge in it.edges } ?: return@mapNotNull null
+                val round = body.facesOn(edge).firstOrNull { it !== moved } ?: return@mapNotNull null
                 val normal = moved.normalAt(edge.midpoint)
                 Candidate(edge.midpoint - normal * distance, normal * distance, round.normalAt(edge.midpoint), normal)
             }

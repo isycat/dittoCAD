@@ -13,11 +13,29 @@ import dittocad.model.document.PartId
  */
 class PartBoxes private constructor(
     private val placed: Map<PartId, Placed>,
-    val pairs: List<Pair<PartId, PartId>>,
+    // The parts' boxes kept across edits, and each part's partners: the parts whose boxes meet its.
+    private val space: PartSpace,
+    private val partners: Map<PartId, Set<PartId>>,
+    // The pairs in the document's order where already known, as a sweep of every part finds them.
+    private val known: List<Pair<PartId, PartId>>?,
     // What the parts were made as and placed by: a later edit of the one says which parts it changed ([EditedMap]).
     private val madeFrom: Map<PartId, *>?,
     private val placedBy: Map<PartId, Transform>,
 ) {
+    /** The pairs of parts whose boxes meet, in the document's order: by their first parts' places, then their second's. */
+    val pairs: List<Pair<PartId, PartId>> by lazy {
+        known ?: partners.flatMap { (a, others) ->
+            val one = placed.getValue(a)
+            others.mapNotNull { b -> placed.getValue(b).takeIf { it.index > one.index }?.let { key(one, it) } }
+        }.sorted().map { byIndex(it) }
+    }
+
+    // The parts by their places in the document, read only to list the pairs.
+    private val byPlace: Map<Int, PartId> by lazy { placed.entries.associate { (id, at) -> at.index to id } }
+
+    private fun byIndex(key: Long): Pair<PartId, PartId> =
+        byPlace.getValue((key shr Int.SIZE_BITS).toInt()) to byPlace.getValue((key and LOW).toInt())
+
     /**
      * A part's box [box] where [at] places it, as it was [made] (each evaluation the same object while the part is
      * unchanged), and its [index] among the document's parts, which orders each pair it is in.
@@ -29,6 +47,10 @@ class PartBoxes private constructor(
 
     /** How many parts were held against the others' boxes to find these pairs: work, counted. */
     var partsHeld: Int = 0
+        private set
+
+    /** How many kept boxes the parts held met, before each pair's own boxes were compared: work, counted. */
+    var boxesMet: Int = 0
         private set
 
     companion object {
@@ -68,13 +90,18 @@ class PartBoxes private constructor(
                     changed += part.id
                 }
             }
-            val gone = before?.placed?.keys.orEmpty().filterNotTo(HashSet()) { it in placed }
-            // Where most parts changed, sweeping them all does less than holding each changed one against every other.
-            val swept = before == null || changed.size * SWEEP_SHARE > placed.size
-            val pairs = if (swept) allPairs(placed) else pairsAgain(placed, checkNotNull(before), changed, gone)
-            return PartBoxes(placed, pairs, made, placements).also {
-                it.partsHeld = if (swept) placed.size else changed.count { id -> id in placed }
+            if (before == null) {
+                val pairs = allPairs(placed)
+                val partners = HashMap<PartId, MutableSet<PartId>>()
+                pairs.forEach { (a, b) ->
+                    partners.getOrPut(a, ::LinkedHashSet) += b
+                    partners.getOrPut(b, ::LinkedHashSet) += a
+                }
+                val space = PartSpace.of(placed.map { (id, at) -> PartSpace.Entry(id, at, at.box) })
+                return PartBoxes(placed, space, partners, pairs, made, placements).also { it.partsHeld = placed.size }
             }
+            val gone = before.placed.keys.filterNotTo(HashSet()) { it in placed }
+            return again(placed, before, changed, gone).boxes(placed, made, placements)
         }
 
         /**
@@ -94,7 +121,7 @@ class PartBoxes private constructor(
             val changes = HashMap<PartId, Placed?>()
             val anew = ArrayList<PartId>()
             for (id in changed) {
-                val index = document.parts.indexOfFirst { it.id == id }
+                val index = document.partPlaces[id] ?: -1
                 val was = before.placed[id]
                 val now = madeOf(id)
                 val at = placements[id] ?: Transform.IDENTITY
@@ -117,8 +144,7 @@ class PartBoxes private constructor(
             }
             val placed = before.placed.edited(changes)
             val gone = changes.keys.filterTo(HashSet()) { it !in placed && it in before.placed }
-            val pairs = pairsAgain(placed, before, anew, gone)
-            return PartBoxes(placed, pairs, made, placements).also { it.partsHeld = anew.count { id -> id in placed } }
+            return again(placed, before, anew, gone).boxes(placed, made, placements)
         }
 
         // Every pair whose boxes meet, in the document's order, the boxes swept along x in order of their lowest x: each
@@ -136,43 +162,75 @@ class PartBoxes private constructor(
             return inOrder(pairs, placed)
         }
 
+        /**
+         * [before]'s boxes and pairs with the parts [changed] made anew or moved, and those [gone], put in and taken out:
+         * each changed part's old pairs are taken from its partners alone, its box put in the kept space, and the parts it
+         * meets found down that space, so an edit's work grows with the parts it changed and the parts they meet, never
+         * with the document's.
+         */
+        private fun again(placed: Map<PartId, Placed>, before: PartBoxes, changed: List<PartId>, gone: Set<PartId>): Kept {
+            if (changed.isEmpty() && gone.isEmpty()) return Kept(before.space, before.partners, before.known, 0, 0)
+            val edits = Partnering(before.partners)
+            (changed + gone).forEach(edits::takeOut)
+            val live = { id: PartId, version: Any -> placed[id] === version }
+            val entries = changed.mapNotNull { id -> placed[id]?.let { PartSpace.Entry(id, it, it.box) } }
+            val space = before.space.with(entries, placed.size, live)
+            val met = entries.sumOf { entry ->
+                space.overlapping(entry.box, live) { other ->
+                    if (other != entry.part && entry.box.overlaps(placed.getValue(other).box)) edits.pair(entry.part, other)
+                }
+            }
+            return Kept(space, edits.partners(), null, entries.size, met)
+        }
+
+        /** What [again] keeps: the parts' boxes, their partners and their pairs where known, and the work it took. */
+        private class Kept(
+            val space: PartSpace,
+            val partners: Map<PartId, Set<PartId>>,
+            val known: List<Pair<PartId, PartId>>?,
+            val held: Int,
+            val met: Int,
+        ) {
+            fun boxes(placed: Map<PartId, Placed>, made: Map<PartId, *>?, placements: Map<PartId, Transform>) =
+                PartBoxes(placed, space, partners, known, made, placements).also {
+                    it.partsHeld = held
+                    it.boxesMet = met
+                }
+        }
+
+        /** Parts' partners as [before] had them, edited: only the parts an edit names are copied. */
+        private class Partnering(private val before: Map<PartId, Set<PartId>>) {
+            private val edits = HashMap<PartId, MutableSet<PartId>?>()
+
+            // The partners of [id] to change: [before]'s, copied when first changed.
+            private fun of(id: PartId): MutableSet<PartId> =
+                edits[id] ?: LinkedHashSet(if (id in edits) emptySet() else before[id].orEmpty()).also { edits[id] = it }
+
+            /** Takes [id]'s pairs out, from its partners' sides too. */
+            fun takeOut(id: PartId) {
+                (if (id in edits) edits[id].orEmpty().toList() else before[id].orEmpty()).forEach { other -> of(other).remove(id) }
+                edits[id] = null
+            }
+
+            /** Puts the pair of [one] and [other] in. */
+            fun pair(one: PartId, other: PartId) {
+                of(one) += other
+                of(other) += one
+            }
+
+            fun partners(): Map<PartId, Set<PartId>> = before.edited(edits.mapValues { (_, it) -> it?.takeIf(Set<PartId>::isNotEmpty) })
+        }
+
         // [pairs] in the document's order: by their first parts' places among its parts, then their second's.
         private fun inOrder(pairs: List<Pair<PartId, PartId>>, placed: Map<PartId, Placed>) =
             pairs.sortedWith(compareBy({ placed.getValue(it.first).index }, { placed.getValue(it.second).index }))
 
-        // [before]'s pairs of parts unchanged and still there, and each changed part's pairs with every part there, in the
-        // document's order, as every pair found anew would be.
-        private fun pairsAgain(
-            placed: Map<PartId, Placed>,
-            before: PartBoxes,
-            changed: List<PartId>,
-            gone: Set<PartId>,
-        ): List<Pair<PartId, PartId>> {
-            if (changed.isEmpty() && gone.isEmpty()) return before.pairs
-            val turn = changed.withIndex().associate { (k, id) -> id to k }
-            val pairs = before.pairs.filterTo(ArrayList()) { (a, b) -> a !in turn && b !in turn && a !in gone && b !in gone }
-            // Gone through by the ids as the maps hold them, boxed: an id taken out of an entry and looked up by was boxed
-            // again for each lookup, for every part held against each changed one (PERF-28).
-            val turnBy: Map<out Any, Int> = turn
-            val placedBy: Map<out Any, Placed> = placed
-            changed.forEachIndexed { k, a ->
-                val one = placed[a] ?: return@forEachIndexed
-                val asked: Any = a
-                for (entry in placedBy.entries) {
-                    val b = entry.key
-                    val other = entry.value
-                    // A pair of two changed parts is found from the first of them alone.
-                    val counted = b != asked && (turnBy[b] ?: k) >= k
-                    if (counted && one.box.overlaps(other.box)) pairs += ordered(a, one, b as PartId, other)
-                }
-            }
-            return inOrder(pairs, placed)
-        }
+        // A pair's two places in the document, the lower first, as one number that sorts as the pair does.
+        private fun key(one: Placed, other: Placed): Long = (one.index.toLong() shl Int.SIZE_BITS) or other.index.toLong()
+
+        private const val LOW = 0xFFFFFFFFL
 
         // The two parts in the order the document lists them.
         private fun ordered(a: PartId, one: Placed, b: PartId, other: Placed) = if (one.index < other.index) a to b else b to a
-
-        // One part changed in this many or more, and each changed one is held against every other.
-        private const val SWEEP_SHARE = 8
     }
 }

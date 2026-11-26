@@ -3,6 +3,7 @@ package dittocad.ui
 import dittocad.model.document.AssemblyId
 import dittocad.model.document.PartId
 import dittocad.model.evaluation.Members
+import dittocad.model.evaluation.assembliesHolding
 import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.partsWithin
 import dittocad.model.evaluation.removingAssembly
@@ -26,12 +27,12 @@ internal fun Session.deletion(): Deletion {
     // out, so it is not offered (docs/ux-standards.md §14).
     if (items.any { it !in DELETABLE }) return Deletion(emptyList(), emptyList(), Members(), emptyList())
     val assemblies = items.filterIsInstance<Selection.Assembly>().map { it.id }
-        .filter { assembly -> document.assemblies.any { it.id == assembly } }.distinct()
+        .filter { assembly -> assembly in document.assembliesById }.distinct()
     val held = assemblies.flatMap { assembly -> document.partsWithin(assembly).map { it.id } }.toSet()
     // Parts go while one is left: what assemblies picked hold is counted with them.
     val picked = items.filterIsInstance<Selection.Part>().map { it.id }.filter { it !in held }.distinct()
     val room = (document.parts.size - held.size - 1).coerceAtLeast(0)
-    val parts = picked.filter { part -> document.parts.any { it.id == part } }.take(room)
+    val parts = picked.filter { part -> part in document.partsById }.take(room)
     val keptAssemblies = assemblies.takeIf { held.size < document.parts.size }.orEmpty()
     val members = membersOf(view.selection)
     val faces = items.flatMap { it.picks.faces }.filter { makerOf(it) !in members.features }.distinct()
@@ -56,7 +57,7 @@ private val DELETABLE = listOf(
  */
 internal fun Session.delete(deletion: Deletion) = oneStep.of {
     if (deletion.parts.isNotEmpty() || deletion.assemblies.isNotEmpty()) {
-        if (active in deletion.parts || deletion.assemblies.any { assembly -> document.partsWithin(assembly).any { it.id == active } }) {
+        if (active in deletion.parts || document.assembliesHolding(active).any { it in deletion.assemblies }) {
             view.enterPart(null)
         }
         val next = deletion.assemblies.fold(document) { doc, assembly -> doc.removingAssembly(assembly) }

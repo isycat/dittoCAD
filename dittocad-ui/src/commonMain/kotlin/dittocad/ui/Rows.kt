@@ -135,8 +135,8 @@ val Selection.picksOnModel: Boolean get() = this is Selection.Rows && rows.any {
 internal fun Session.stillThere(rows: Selection.Rows): Selection = rowsOf(
     rows.rows.filter { row ->
         when (row) {
-            is Selection.Feature -> part.features.any { it.id == row.id }
-            is Selection.Element -> part.elements.any { it.id == row.id }
+            is Selection.Feature -> row.id in part.featurePlaces
+            is Selection.Element -> row.id in part.elementsById
             else -> false
         }
     },

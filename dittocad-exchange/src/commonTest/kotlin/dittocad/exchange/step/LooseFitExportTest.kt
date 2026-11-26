@@ -67,6 +67,27 @@ class LooseFitExportTest {
         assertTrue(stated >= loose.fit, "the file states an accuracy of $stated mm for edges that stray ${loose.fit} mm")
     }
 
+    /**
+     * A solid a file stated an accuracy for, a fillet of it taken off and written again: the file it is written to
+     * states that accuracy still, and read back, the solid's edges pass the check they passed when first read (an RC
+     * buggy's bearing housing: read at the file's 0.01 mm, written at its edges' own 0.00268 mm, and one edge read back
+     * a rounding further off failed).
+     */
+    @Test
+    fun aSolidReadFromAFileIsWrittenToTheAccuracyTheFileStated() {
+        val text = StepExport.write("pipe", listOf(StepSolid("pipe", loose, accuracy = FILE_ACCURACY)), "2026-11-26T00:00:00")
+        val read = StepImport.read(text).single()
+        assertTrue(read.accuracy >= FILE_ACCURACY, "read back to ${read.accuracy} mm, as the file stated $FILE_ACCURACY")
+        assertTrue(read.findings.isEmpty(), "read back, the solid passes its check: ${read.findings}")
+    }
+
+    /** Written to the accuracy its own edges hold, the solid read back passes the check, however near its edges come to it. */
+    @Test
+    fun aLooseSolidReadBackPassesItsCheck() {
+        val read = StepImport.read(StepExport.write("pipe", listOf(StepSolid("pipe", loose)), "2026-11-26T00:00:00")).single()
+        assertTrue(read.findings.isEmpty(), "read back, the solid passes its check: ${read.findings}")
+    }
+
     @Test
     fun aSolidOfTheModelIsWrittenToTheModelsResolution() {
         val text = StepExport.write("pipe", listOf(StepSolid("pipe", exact)), "2026-11-19T00:00:00")
@@ -78,4 +99,7 @@ class LooseFitExportTest {
 private const val MAIN_RADIUS = 10.0
 private const val BRANCH_RADIUS = 4.0
 private const val TALL = 40.0
+
+/** An accuracy a file states, coarser than the solid's edges stray. */
+private const val FILE_ACCURACY = 0.01
 private const val PIECES = 64

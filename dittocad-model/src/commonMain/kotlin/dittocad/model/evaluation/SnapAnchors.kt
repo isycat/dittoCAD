@@ -103,7 +103,7 @@ private fun List<FaceLink>.wholeOrNull(): List<FaceLink>? = map { it.whole() }.d
  * 315): what it reaches comes first, and a link that would read what reads it is a cycle.
  */
 fun Document.linkReads(part: PartId): Map<FeatureId, Set<FeatureId>> {
-    val within = parts.firstOrNull { it.id == part } ?: return emptyMap()
+    val within = partsById[part] ?: return emptyMap()
     return snapLinks.filter { it.handle.part == part && it.to.part == part }.flatMap { link ->
         val reads = link.to.reads()
         when (val owner = link.handle.of) {

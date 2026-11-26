@@ -127,7 +127,7 @@ internal fun Session.sweepProfiles(picked: PickedProfiles, sweep: Sweep) {
     change(next)
     view.select(rowsOf(ids.map(Selection::Feature)))
     if (sweep == Sweep.SWEEP && picked.edges.isEmpty()) {
-        view.pickingCurves = CurvePicking(ids.first(), ids.drop(1))
+        view.pickingCurves = CurvePicking(ids.first(), ids.drop(1), madeAt = historyLength)
         return
     }
     madeWhole(ids, from)

@@ -39,8 +39,8 @@ internal fun Session.faceToSweep(): Pair<FaceKey, List<EdgeReference>>? {
 
 /**
  * Sweeps [face] along the part's [edges] as a new volume, in the innermost element holding the face, linked to it by
- * how it was made so it follows the face through edits; selects it. With no edges given, it waits, failing for want of
- * a path, for the edges or a sketch's curves clicked next.
+ * how it was made so it follows the face through edits; selects it. With no edges given, it waits for the edges or a
+ * sketch's curves clicked next, and is taken back if the wait ends with none ([stopPickingCurves]).
  */
 fun Session.sweepFrom(face: FaceKey, edges: List<EdgeReference>) {
     val link = linkTo(BodyId(face.body), face.face.name)
@@ -52,7 +52,7 @@ fun Session.sweepFrom(face: FaceKey, edges: List<EdgeReference>) {
     if (edges.isNotEmpty()) return made(id)
     // With nothing to run along yet it cannot be made, and stays, selected, to be given its path: not refused as made.
     view.select(Selection.Feature(id))
-    view.pickingCurves = CurvePicking(id)
+    view.pickingCurves = CurvePicking(id, madeAt = historyLength)
 }
 
 /** Whether [face] has a straight edge to revolve about: the one edge picked with it, else one of its own. */
@@ -66,7 +66,7 @@ internal fun revolvable(face: FaceKey, picked: List<EdgeReference>) =
 internal fun Session.revolveAxisOf(face: FaceKey, picked: List<EdgeReference>): EdgeReference? {
     if (picked.isNotEmpty()) return picked.singleOrNull()
     val edge = face.face.edges.firstOrNull { it.curve is Line } ?: return null
-    val beside = scene.bodies.firstOrNull { it.id == face.body }?.body?.faces
+    val beside = scene.body(face.body)?.body?.faces
         ?.firstOrNull { it.name != face.face.name && edge in it.edges } ?: return null
     return edgeReferenceOf(EdgeKey(face.body, edge, setOf(face.face.name, beside.name)))
 }

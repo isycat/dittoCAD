@@ -31,7 +31,7 @@ private data object IgnoreShared : Shared {
 
     private fun Session.read(holder: Holder) = when (holder) {
         is Holder.OfPart -> document.partsById[holder.id]?.ignoreOverlaps == true
-        is Holder.OfAssembly -> document.assemblies.firstOrNull { it.id == holder.id }?.ignoreOverlaps == true
+        is Holder.OfAssembly -> document.assembliesById[holder.id]?.ignoreOverlaps == true
     }
 
     private fun write(document: Document, holder: Holder, on: Boolean) = when (holder) {

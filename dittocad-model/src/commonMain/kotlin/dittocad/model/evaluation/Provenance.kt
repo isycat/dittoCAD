@@ -126,11 +126,10 @@ private inline fun firstOutside(name: String, wanted: (Char) -> Boolean): Int {
  * its normal pointing out of the body. Null where no such face is there, or the face is not flat.
  */
 fun planeOf(reference: FaceReference, bodies: Collection<Body>): Frame? {
-    val faces = bodies.flatMap { it.faces }
     // The piece of a split face it names, else the face, whole or any piece of it.
     val whole = baseOf(FaceName(reference.value))
-    val face = faces.firstOrNull { it.name.value == reference.value }
-        ?: faces.firstOrNull { baseOf(it.name) == whole }
+    val face = bodies.firstNotNullOfOrNull { it.faceOfName(FaceName(reference.value)) }
+        ?: bodies.flatMap { it.faces }.firstOrNull { baseOf(it.name) == whole }
         ?: return null
     val frame = (face.surface as? Plane)?.frame ?: return null
     return if (face.forward) frame else Frame(frame.origin, frame.x, -frame.y)

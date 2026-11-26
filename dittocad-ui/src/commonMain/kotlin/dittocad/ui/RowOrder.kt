@@ -101,7 +101,7 @@ internal fun Part.rowsAt(scope: ElementId?, given: List<Selection>, freeFirst: B
 
 // Where in [ordered] the last row made before [feature] stands, by the order features were made; -1 where none was.
 private fun Part.madeBefore(feature: Feature, rowOf: (FeatureId) -> Selection?, ordered: List<Selection>): Int {
-    val made = features.indexOfFirst { it.id == feature.id }
+    val made = featurePlaces[feature.id] ?: -1
     return features.subList(0, maxOf(made, 0)).asReversed().firstNotNullOfOrNull { earlier ->
         rowOf(earlier.id)?.let(ordered::indexOf)?.takeIf { it >= 0 }
     } ?: -1

@@ -6,7 +6,9 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.FaceName
 import dittocad.model.document.Document
+import dittocad.model.document.ElementId
 import dittocad.model.document.FaceReference
 import dittocad.model.document.HandleOwner
 import dittocad.model.document.Joint
@@ -14,6 +16,7 @@ import dittocad.model.document.JointKind
 import dittocad.model.document.Part
 import dittocad.model.document.PartFace
 import dittocad.model.document.PartId
+import dittocad.model.document.placedSince
 import dittocad.model.evaluation.AxisInference
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Joined
@@ -141,11 +144,14 @@ internal fun Session.jointFailures(): List<Failure> {
 
 /** The middles of [joint]'s two faces as the document looked at whole draws them; an end not drawn is left out. */
 internal fun Session.jointFacesAt(joint: Joint): List<Vec3> = listOf(joint.a, joint.b).mapNotNull { end ->
-    view.shown.faces.firstOrNull { it.face.name.value == end.face.value && view.drawing.partOf(it.body) == end.part }?.let(::faceMiddle)
+    view.drawing.bodiesOf(end.part).firstNotNullOfOrNull { view.shown.keyNamed(it.value, FaceName(end.face.value)) }?.let(::faceMiddle)
 }
 
 /** [key], a face of a part drawn while the document is looked at whole, as the part and the face's name in it. */
-internal fun Session.partFaceOf(key: FaceKey) = PartFace(view.drawing.partOf(key.body), FaceReference(key.face.name.value))
+internal fun Session.partFaceOf(key: FaceKey) = partFaceOf(key, view.drawing)
+
+/** [key]'s face as the face of the part [drawing] says its body is of. */
+internal fun partFaceOf(key: FaceKey, drawing: Drawing) = PartFace(drawing.partOf(key.body), FaceReference(key.face.name.value))
 
 /**
  * The parts placed so the links holding their places and then the joints hold, found as an evaluation ends, off the
@@ -156,8 +162,9 @@ internal fun Session.partFaceOf(key: FaceKey) = PartFace(view.drawing.partOf(key
  */
 internal class JointPlacing private constructor(
     private val key: List<Any>,
-    // The parts it placed, of whose ids it read the order.
-    private val parts: List<Part>,
+    // The document as the links left its places, which the joints were placed from.
+    // Its parts, of whose ids it read the order, are those it placed: placing them changes their places alone.
+    private val start: Document,
     private val made: List<Evaluation>,
     val placed: PartsPlaced,
     val joined: Joined,
@@ -170,12 +177,13 @@ internal class JointPlacing private constructor(
     // Whether [parts] have the ids of the parts it placed, in their order: compared one by one, never listed, which made
     // a list of every part's id for each edit of one (PERF-28).
     private fun sameIds(parts: List<Part>): Boolean =
-        parts === this.parts || (parts.size == this.parts.size && parts.indices.all { parts[it].id == this.parts[it].id })
+        parts === start.parts || (parts.size == start.parts.size && parts.indices.all { parts[it].id == start.parts[it].id })
 
     companion object {
         /**
          * [document]'s parts placed, each as [evaluationOf] gives it, a place a link holds written by [writes]; [previous]
-         * kept where nothing it read changed.
+         * kept where nothing it read changed, and carried on where only some parts were placed elsewhere since, their
+         * joints' pieces alone placed again ([Joining.placedAgain]).
          */
         fun of(document: Document, evaluationOf: (PartId) -> Evaluation, previous: JointPlacing?, writes: Notation): JointPlacing {
             val links = document.snapLinks.filter { it.handle.of == HandleOwner.Part }
@@ -191,15 +199,15 @@ internal class JointPlacing private constructor(
             )
             // Read as the links leave the places, which the window writes into the document: the next run reads them so.
             val start = placed.placedIn(document)
-            val key = listOf(document.joints, links, start.places, named, parameters, writes)
-            if (previous?.reads(key, document.parts, made) == true) return previous
-            val joined = Joining.placed(
-                start,
-                { evaluationOf(it).bodies.values },
-                parameters,
-                { part, element -> evaluationOf(part).offsetOf(element) },
-            )
-            return JointPlacing(key, document.parts, made, placed, joined, (previous?.solves ?: 0) + 1)
+            val key = listOf(document.joints, links, named, parameters, writes)
+            val same = previous?.takeIf { it.reads(key, document.parts, made) }
+            val moved = same?.let { start.placedSince(it.start) }
+            if (same != null && (if (moved == null) start.places == same.start.places else moved.isEmpty())) return same
+            val bodies = { part: PartId -> evaluationOf(part).bodies.values }
+            val origins = { part: PartId, element: ElementId? -> evaluationOf(part).offsetOf(element) }
+            val joined = moved?.let { Joining.placedAgain(start, bodies, parameters, same.joined, it, origins) }
+                ?: Joining.placed(start, bodies, parameters, origins)
+            return JointPlacing(key, start, made, placed, joined, (previous?.solves ?: 0) + 1)
         }
     }
 }

@@ -10,50 +10,91 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 
-/** A rendered image with, per pixel, the face it shows (0 for none) and that face's depth. */
-class RenderedFrame(val width: Int, val height: Int, val colors: IntArray, val ids: IntArray, val depth: DoubleArray) {
+/**
+ * A rendered image with, per pixel, the face it shows (0 for none) and that face's depth: the model's, under the faded
+ * layer ([faded]) where any face is in it.
+ */
+class RenderedFrame(
+    val width: Int,
+    val height: Int,
+    val colors: IntArray,
+    val ids: IntArray,
+    val depth: DoubleArray,
+    val faded: FadedPixels? = null,
+) {
     fun idAt(x: Int, y: Int): Int = if (x in 0 until width && y in 0 until height) ids[y * width + x] else 0
 }
 
 /**
+ * The faded layer's nearest surface where it lies in front of the model, per pixel: its colour, clear where the layer
+ * shows nothing, and the id of its face there (0 for an edge off any face of it).
+ */
+class FadedPixels(val colors: IntArray, val ids: IntArray) {
+    /** Whether the layer shows at pixel [index]. */
+    fun showsAt(index: Int): Boolean = colors[index] ushr ALPHA_SHIFT != 0
+}
+
+/**
  * The viewport's reference renderer, on the CPU: shaded faces, visible edges and an identity buffer for picking. It
- * runs everywhere the model does, headless included, and is what a GPU renderer's output is compared with.
+ * runs everywhere the model does, headless included, and is what a GPU renderer's output is compared with. Faces whose
+ * [marks] put them in the faded layer ([MarkLayer.FADED]) are drawn apart from the model, its nearest surface alone,
+ * with the edges of the bodies all of whose faces are in it.
  */
 class Rasterizer(private val background: Rgb = BACKGROUND, private val edgeColor: Rgb = EDGES) {
-    fun render(scene: Scene, camera: Camera, width: Int, height: Int): RenderedFrame {
-        val pixels = width * height
-        val frame =
-            RenderedFrame(
-                width,
-                height,
-                IntArray(pixels) {
-                    background.argb()
-                },
-                IntArray(pixels),
-                DoubleArray(pixels) { Double.MAX_VALUE },
-            )
-        val pass = Pass(frame, camera)
+    fun render(scene: Scene, camera: Camera, width: Int, height: Int, marks: List<Mark?> = emptyList()): RenderedFrame {
+        val model = Target(width, height, background.argb())
+        // Made only for a scene with a face in the faded layer.
+        val layer by lazy { Target(width, height, CLEAR) }
+        val inLayer by lazy { Pass(layer, camera) }
+        val fadedBodies = ArrayList<SceneBody>()
+        val inModel = Pass(model, camera)
+        var anyFaded = false
         for (body in scene.bodies) {
+            var anyModel = false
             for (face in body.mesh.faces) {
-                pass.face(face, body.colorOf(face.face), scene.idOf(FaceKey(body.id, face.face)))
+                val id = scene.idOf(FaceKey(body.id, face.face))
+                val faded = marks.getOrNull(id)?.layer == MarkLayer.FADED
+                anyModel = anyModel || !faded
+                anyFaded = anyFaded || faded
+                (if (faded) inLayer else inModel).face(face, body.colorOf(face.face), id)
             }
-            body.mesh.edges.forEach(pass::edge)
+            if (anyModel) body.mesh.edges.forEach { inModel.edge(it, model) } else fadedBodies += body
         }
-        return frame
+        if (!anyFaded) return RenderedFrame(width, height, model.colors, model.ids, model.depth)
+        // The layer shows where its nearest surface is in front of the model's; its edges where both leave them seen.
+        for (index in layer.colors.indices) {
+            if (layer.depth[index] >= model.depth[index]) {
+                layer.colors[index] = CLEAR
+                layer.ids[index] = 0
+            }
+        }
+        fadedBodies.forEach { body -> body.mesh.edges.forEach { inLayer.edge(it, layer, model) } }
+        return RenderedFrame(width, height, model.colors, model.ids, model.depth, FadedPixels(layer.colors, layer.ids))
+    }
+
+    /** What a pass draws into: per pixel, a colour, a face id, a depth, and how fast that depth changes across and down. */
+    private class Target(val width: Int, val height: Int, fill: Int) {
+        val colors = IntArray(width * height) { fill }
+        val ids = IntArray(width * height)
+        val depth = DoubleArray(width * height) { Double.MAX_VALUE }
+
+        // How fast each pixel's depth changes across and down the image there, by the triangle that set it.
+        val slopeX = DoubleArray(width * height)
+        val slopeY = DoubleArray(width * height)
+
+        /** The depth the face drawn at pixel ([x], [y]) has at ([px], [py]) within it, from its slopes there. */
+        fun depthNear(index: Int, x: Int, y: Int, px: Double, py: Double): Double =
+            depth[index] + slopeX[index] * abs(px - x - HALF) + slopeY[index] * abs(py - y - HALF)
     }
 
     /** A projected triangle being filled, with its signed screen area, colour and face id. */
     private class Triangle(val corners: List<Projected>, val area: Double, val argb: Int, val id: Int)
 
     /** One frame being drawn from one camera. */
-    private inner class Pass(private val frame: RenderedFrame, private val camera: Camera) {
+    private inner class Pass(private val frame: Target, private val camera: Camera) {
         private val light = (camera.eye - camera.target).normalized()
 
         private val orthographic = camera.orthographic
-
-        // How fast each pixel's depth changes across and down the image there, by the triangle that set it.
-        private val slopeX = DoubleArray(frame.width * frame.height)
-        private val slopeY = DoubleArray(frame.width * frame.height)
 
         private fun project(p: Vec3) = camera.project(p, frame.width, frame.height)
 
@@ -78,8 +119,9 @@ class Rasterizer(private val background: Rgb = BACKGROUND, private val edgeColor
             }
         }
 
-        fun edge(edge: EdgePolyline) {
-            edge.points.map(::project).zipWithNext().forEach { (a, b) -> if (a != null && b != null) line(a, b) }
+        /** Draws [edge] where it is in front of what every one of [hiding] holds there. */
+        fun edge(edge: EdgePolyline, vararg hiding: Target) {
+            edge.points.map(::project).zipWithNext().forEach { (a, b) -> if (a != null && b != null) line(a, b, hiding) }
         }
 
         private fun fill(points: List<Projected>, argb: Int, id: Int) {
@@ -110,8 +152,8 @@ class Rasterizer(private val background: Rgb = BACKGROUND, private val edgeColor
                 frame.depth[index] = depth
                 frame.colors[index] = triangle.argb
                 frame.ids[index] = triangle.id
-                slopeX[index] = abs(depthRate(triangle, depth, b.pixel.y - c.pixel.y, c.pixel.y - a.pixel.y))
-                slopeY[index] = abs(depthRate(triangle, depth, c.pixel.x - b.pixel.x, a.pixel.x - c.pixel.x))
+                frame.slopeX[index] = abs(depthRate(triangle, depth, b.pixel.y - c.pixel.y, c.pixel.y - a.pixel.y))
+                frame.slopeY[index] = abs(depthRate(triangle, depth, c.pixel.x - b.pixel.x, a.pixel.x - c.pixel.x))
             }
         }
 
@@ -123,7 +165,7 @@ class Rasterizer(private val background: Rgb = BACKGROUND, private val edgeColor
          * from the slope of the triangle that set the pixel (report 361: a one-pixel silhouette had gaps wherever the centre fell on the
          * nearer face beside it).
          */
-        private fun line(a: Projected, b: Projected) {
+        private fun line(a: Projected, b: Projected, hiding: Array<out Target>) {
             val steps = max(1, ceil(LINE_STEPS * max(abs(b.pixel.x - a.pixel.x), abs(b.pixel.y - a.pixel.y))).toInt())
             for (step in 0..steps) {
                 val t = step.toDouble() / steps
@@ -132,11 +174,12 @@ class Rasterizer(private val background: Rgb = BACKGROUND, private val edgeColor
                 val (x, y) = floor(px).toInt() to floor(py).toInt()
                 if (x !in 0 until frame.width || y !in 0 until frame.height) continue
                 val index = y * frame.width + x
-                val shown = frame.depth[index]
-                val there = shown + slopeX[index] * abs(px - x - HALF) + slopeY[index] * abs(py - y - HALF)
-                if (between(listOf(a.depth, b.depth), listOf(1 - t, t)) <= there + abs(there) * EDGE_BIAS) {
-                    frame.colors[index] = edgeColor.argb()
+                val depth = between(listOf(a.depth, b.depth), listOf(1 - t, t))
+                val seen = hiding.all { target ->
+                    val there = target.depthNear(index, x, y, px, py)
+                    depth <= there + abs(there) * EDGE_BIAS
                 }
+                if (seen) frame.colors[index] = edgeColor.argb()
             }
         }
 
@@ -160,7 +203,6 @@ class Rasterizer(private val background: Rgb = BACKGROUND, private val edgeColor
 
     private companion object {
         const val TRIANGLE = 3
-        const val HALF = 0.5
         const val AMBIENT = 0.35
         const val DIFFUSE = 0.65
         const val EDGE_BIAS = 2e-3
@@ -171,3 +213,9 @@ class Rasterizer(private val background: Rgb = BACKGROUND, private val edgeColor
         val EDGES = Rgb(12, 12, 14)
     }
 }
+
+private const val HALF = 0.5
+private const val ALPHA_SHIFT = 24
+
+/** A pixel of the faded layer where it shows nothing. */
+private const val CLEAR = 0

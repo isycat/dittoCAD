@@ -53,7 +53,7 @@ internal fun Session.regionsStillThere(picked: Selection.Regions): Selection {
     val kept = picked.regions.filter { now != null && it in now }
     return when {
         kept.isNotEmpty() -> picked.copy(regions = kept)
-        part.features.any { it.id == picked.sketch } -> Selection.Feature(picked.sketch)
+        picked.sketch in part.featurePlaces -> Selection.Feature(picked.sketch)
         else -> Selection.Empty
     }
 }

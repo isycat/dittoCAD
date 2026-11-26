@@ -38,7 +38,7 @@ private fun Session.deleteMakersOf(faces: List<FaceKey>, whole: List<FaceName>) 
     val picked = view.selection
     val byMaker = faces.groupBy { makerOf(it) }.entries
     val (next, healing) = byMaker.fold(part to emptyList<FeatureId>()) { (next, healing), (maker, of) ->
-        val feature = next.features.firstOrNull { it.id == maker }
+        val feature = next.featureOrNull(maker)
         when {
             feature == null -> next to healing
             // A solid read from a file reads nothing to take a face from: the faces go from the solid, the gap healed.

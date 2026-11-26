@@ -5,10 +5,13 @@ import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.provenInside
 import dittocad.kernel.topology.transformed
 import dittocad.kernel.topology.transformedAlike
 import dittocad.kernel.topology.unsearched
@@ -243,28 +246,37 @@ object Interference {
         }
 
         /**
-         * Whether the two parts of [pair] surely take up the same space, as their meshes show, where any overlap is a
-         * clash (a threshold of nothing): a corner of one's mesh deep inside the other's ([MeshOverlap.surelyOverlap]),
-         * and no screw's cylinder of either on one axis with a threaded hole's of the other, whose engagement is no
-         * clash and only the overlap itself tells ([Threads.mayEngage]). The RC buggy's search spent nine tenths of
-         * its time making the overlap of parts its meshes already showed clashed.
+         * Whether the two parts of [pair] surely take up the same space, where any overlap is a clash (a threshold of
+         * nothing): a point their meshes show likely within both that the kernel proves inside both solids
+         * ([MeshOverlap.provenDeep], [provenInside]), and no screw's cylinder of either on one axis with a threaded hole's
+         * of the other, whose engagement is no clash and only the overlap itself tells ([Threads.mayEngage]). The RC buggy's search
+         * spent nine tenths of its time making the overlap of parts its meshes already showed clashed.
          */
         private fun surelyOverlapping(pair: Pair<PartId, PartId>, by: Worker): Boolean {
             if (meshTolerance <= 0.0 || threshold.compare(Real.ZERO) != Order.Equal) return false
             val (a, b) = pair
-            return by.placedOf(a).any { (ownOne, one) ->
-                by.placedOf(b).any { (ownOther, other) ->
-                    other.bounds.overlaps(one.bounds) && surely(a, ownOne, b, ownOther) && !Threads.mayEngage(one, other)
+            return by.placedOf(a).any { one ->
+                by.placedOf(b).any { other ->
+                    other.second.bounds.overlaps(one.second.bounds) && surely(a to one, b to other) &&
+                        !Threads.mayEngage(one.second, other.second)
                 }
             }
         }
 
+        // Whether two bodies, each of a part as the part has it and placed, are proven to share a point of both their insides.
         @OptIn(ExperimentalAtomicApi::class)
-        private fun surely(a: PartId, one: Body, b: PartId, other: Body): Boolean {
-            val first = meshes.getValue(a).getValue(one).get() ?: return false
-            val second = meshes.getValue(b).getValue(other).get() ?: return false
-            return MeshOverlap.surelyOverlap(first, second, meshTolerance).also { if (it) surelySoFar.incrementAndFetch() }
+        private fun surely(one: Pair<PartId, Pair<Body, Body>>, other: Pair<PartId, Pair<Body, Body>>): Boolean {
+            val first = meshes.getValue(one.first).getValue(one.second.first).get() ?: return false
+            val second = meshes.getValue(other.first).getValue(other.second.first).get() ?: return false
+            val inBoth = { point: Vec3 -> insideBoth(point, one.second.second, other.second.second) }
+            return (
+                MeshOverlap.provenDeep(first, second, meshTolerance, inBoth) ||
+                    MeshOverlap.provenDeep(second, first, meshTolerance, inBoth)
+                ).also { if (it) surelySoFar.incrementAndFetch() }
         }
+
+        private fun insideBoth(point: Vec3, one: Body, other: Body): Boolean =
+            one.provenInside(point, Tolerance.DEFAULT) && other.provenInside(point, Tolerance.DEFAULT)
 
         @OptIn(ExperimentalAtomicApi::class)
         private val surelySoFar = AtomicInt(0)

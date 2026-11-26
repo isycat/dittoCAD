@@ -86,9 +86,9 @@ class RoundPicksTest {
     @Test
     fun aRoundFacePickedListsItsRimsAfterItAndNoneUnpicked() {
         val side = Pick.OnFace(bossSide())
-        assertNull(sample.rimsPicked(listOf(side), rims()), "not picked, nothing more is listed")
+        assertNull(sample.rimsPicked(listOf(side)) { rims() }, "not picked, nothing more is listed")
         sample.view.select(side)
-        val (face, listed) = assertNotNull(sample.rimsPicked(listOf(side), rims()))
+        val (face, listed) = assertNotNull(sample.rimsPicked(listOf(side)) { rims() })
         assertEquals(bossSide(), face)
         assertEquals(2, listed.size)
         assertTrue(listed.all { it.edge.curve is Circle })
@@ -115,6 +115,33 @@ class RoundPicksTest {
         assertEquals(35.0, distanceOf(post), 1e-9, "the post's top follows the centre as the boss grows")
         val saved = Session(DocumentFormat.decode(DocumentFormat.encode(sample.document)), "saved")
         assertEquals(sample.document.snapLinks, saved.document.snapLinks, "the link is saved and read back")
+    }
+
+    /**
+     * Owner, 2026-11-26: a press held on a flat face, waiting for a place, lists everything under it to snap to:
+     * letting go snaps nothing, and a row clicked brings the handle there, never picking it instead.
+     */
+    @Test
+    fun aHeldPressWaitingForAPlaceOnAFlatFaceSnapsToTheRowChosen() = uiTest {
+        setContent { App(Workspace(sample)) }
+        waitForIdle()
+        sample.view.select(Selection.Feature(post))
+        val (feature, handles) = assertNotNull(handlesShown(sample))
+        val distance = handles.first { it.name == HandleName.DISTANCE }
+        sample.view.reaching = Reaching(feature, distance)
+        // On the plate's top, 20 mm up, well away from the boss and every edge.
+        holdClick(Vec3(55.0, 8.0, 20.0))
+        assertEquals(10.0, distanceOf(post), "letting go of the held press snapped nothing")
+        assertNotNull(sample.view.reaching, "still waiting for the place chosen")
+        val through = assertNotNull(sample.view.through, "what is under the press is listed")
+        val top = through.places.indexOfFirst { it.on == Snapped.FACE }
+        assertTrue(top >= 0, "the plate's top is offered as a place: ${through.places.map { it.name }}")
+        val picked = sample.view.selection
+        onNodeWithTag("$THROUGH:$top").performClick()
+        waitForIdle()
+        assertEquals(20.0, distanceOf(post), 1e-9, "up to the plate's top")
+        assertEquals(picked, sample.view.selection, "the row snaps; it picks nothing")
+        assertNull(sample.view.through, "the list closes")
     }
 
     private fun ComposeUiTest.holdClick(point: Vec3) {
