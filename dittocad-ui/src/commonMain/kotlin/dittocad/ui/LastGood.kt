@@ -5,6 +5,7 @@ import dittocad.model.document.BodyId
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
+import dittocad.viewport.withOwn
 
 /**
  * What of the last good result of the part being edited, the last in which nothing failed, a failure changed or took
@@ -28,7 +29,7 @@ internal fun lastGood(body: String): Boolean = body.startsWith(LAST_GOOD)
  * paints the other parts' faces as it did (558 parts, every body marked anew at each failed step, 2026-11-24).
  */
 internal fun Session.withLastGood(scene: Scene): Scene =
-    lastGoodBodies().takeIf { it.isNotEmpty() }?.let { Scene(scene.own + it, scene.after) } ?: scene
+    lastGoodBodies().takeIf { it.isNotEmpty() }?.let { scene.withOwn(scene.own + it) } ?: scene
 
 // The faces of [held] that [now] does not draw as it did, under an id of their own; null where none changed.
 private fun changedOf(held: SceneBody, now: SceneBody?): SceneBody? {

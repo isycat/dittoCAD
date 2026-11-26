@@ -1352,7 +1352,12 @@ private fun OtherPartRow(session: Session, row: ListRow.InPart) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RowLead(row.depth, row.fold, toggle)
-        Icon(icon, feature?.let(::wordOf), Modifier.padding(horizontal = 6.dp).size(ROW_ICON).testTag(ROW_KIND_ICON), tint = tint)
+        Icon(
+            iconPainter(icon),
+            feature?.let(::wordOf),
+            Modifier.padding(horizontal = 6.dp).size(ROW_ICON).testTag(ROW_KIND_ICON),
+            tint = tint,
+        )
         RowText(name, Modifier.weight(1f), dim = feature?.suppressed == true)
         feature?.let { Caption(kindOf(it)) }
         RowEnd {}
@@ -1674,7 +1679,7 @@ private fun TreeRow(
     ) {
         RowLead(row.depth, row.fold, toggle)
         val kindIcon = @Composable {
-            Icon(icon, iconWord, Modifier.padding(horizontal = 6.dp).size(ROW_ICON).testTag(ROW_KIND_ICON), tint = tint)
+            Icon(iconPainter(icon), iconWord, Modifier.padding(horizontal = 6.dp).size(ROW_ICON).testTag(ROW_KIND_ICON), tint = tint)
         }
         if (failed == null) kindIcon() else HoverTooltip(tooltip = { Tip(failed) }, content = kindIcon)
         content()
@@ -1683,7 +1688,7 @@ private fun TreeRow(
 
 @Composable
 private fun RowIcon(icon: ImageVector, tint: Color, description: String? = null) =
-    Icon(icon, description, Modifier.padding(horizontal = 6.dp).size(ROW_ICON), tint = tint)
+    Icon(iconPainter(icon), description, Modifier.padding(horizontal = 6.dp).size(ROW_ICON), tint = tint)
 
 /**
  * A row's [name], or, while [stands] is being renamed, a field holding it, all selected to type over: Enter or leaving

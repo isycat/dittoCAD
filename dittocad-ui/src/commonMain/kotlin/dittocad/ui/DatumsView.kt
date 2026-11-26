@@ -28,6 +28,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.viewport.Camera
 import dittocad.viewport.Scene
+import dittocad.viewport.drawnAt
 
 /** The icon of construction geometry [datum], wherever it stands for it: a plane sheets, a line, a ray an arrow, a point. */
 fun iconOf(datum: Datum): ImageVector = when (datum) {
@@ -132,10 +133,11 @@ fun sheetColour(lit: Boolean, colors: ColorScheme, cuts: Boolean = false, ghost:
 /** Where [plane] meets the faces of [scene]: a piece of line across each triangle it passes through. */
 internal fun sectionOf(plane: DatumGeometry.Plane, scene: Scene): List<Pair<Vec3, Vec3>> {
     val (origin, normal) = plane.frame.origin to plane.frame.z
-    return scene.bodies.flatMap { body ->
+    return scene.bodies.withIndex().flatMap { (at, body) ->
         body.mesh.faces.flatMap { face ->
             (face.triangles.indices step CORNERS).mapNotNull { t ->
-                val corners = (0 until CORNERS).map { face.positions[face.triangles[t + it]] }
+                // Each where it is drawn: the other parts', standing where the assembly places them, carried there.
+                val corners = (0 until CORNERS).map { scene.drawnAt(at, face.positions[face.triangles[t + it]]) }
                 val off = corners.map { (it - origin) dot normal }
                 val crossings = (0 until CORNERS).mapNotNull { a ->
                     val b = (a + 1) % CORNERS

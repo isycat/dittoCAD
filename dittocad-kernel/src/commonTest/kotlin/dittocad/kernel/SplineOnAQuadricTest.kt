@@ -130,6 +130,44 @@ class SplineOnAQuadricTest {
         assertTrue(crossing is SurfaceIntersection.Curves && crossing.curves.isNotEmpty(), "and meets it in a line: $crossing")
     }
 
+    /**
+     * Faces on a B-spline may reach past its border, where it runs on along its slope: a wall on a cylinder, and a flat
+     * sheet on a plane, carried on a hundredth past their borders, still lie on them (a crankshaft's web against its
+     * case, its face reaching that far past the sheet it is written on).
+     */
+    @Test
+    fun aSplineOnAQuadricLiesOnItPastItsBorder() {
+        val reach = 1e-2
+        val region = Aabb(Vec3(-RADIUS, -RADIUS, 0.0), Vec3(RADIUS, RADIUS, HEIGHT)).grown(1.0)
+        val met = intersect(wall(RADIUS + OFF), Cylinder(Frame.WORLD, RADIUS), FILE, region, FILE.linear + reach)
+        assertEquals(SurfaceIntersection.Coincident, met, "the wall carried on lies on the cylinder")
+        val sheet = BSplineSurface(
+            3,
+            1,
+            listOf(0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0),
+            listOf(0.0, 0.0, 1.0, 1.0),
+            listOf(0.0, 1.0, 2.0, 5.0).map { x -> listOf(Vec3(x, 0.0, OFF), Vec3(x, 5.0, -OFF)) },
+        )
+        assertTrue(sheet.liesOn(Plane(Frame.WORLD), FILE, reach), "the sheet carried on lies on the plane")
+    }
+
+    /** A sheet that ends just above a plane, sloping down to it, keeps above it, but carried on past its border it crosses it. */
+    @Test
+    fun aSheetSlopingDownToAPlaneCrossesItPastItsBorder() {
+        val rise = 2e-3
+        val sheet = BSplineSurface(
+            1,
+            1,
+            listOf(0.0, 0.0, 1.0, 1.0),
+            listOf(0.0, 0.0, 1.0, 1.0),
+            listOf(listOf(Vec3(0.0, 0.0, rise), Vec3(0.0, 5.0, rise)), listOf(Vec3(5.0, 0.0, rise + 5.0), Vec3(5.0, 5.0, rise + 5.0))),
+        )
+        val floor = Plane(Frame.WORLD)
+        assertTrue(sheet.keepsToOneSideOf(floor, FILE), "within its border the sheet keeps above the floor")
+        assertFalse(sheet.keepsToOneSideOf(floor, FILE, 1e-2), "carried a hundredth on it reaches through the floor")
+        assertTrue(sheet.keepsToOneSideOf(floor, FILE, 1e-3), "carried a thousandth on it stays above")
+    }
+
     /** A wall as a file writes one: the circle of [radius] in eight cubic arcs, carried straight up [HEIGHT]. */
     private fun wall(radius: Double): BSplineSurface {
         val (knots, points) = circle(radius)

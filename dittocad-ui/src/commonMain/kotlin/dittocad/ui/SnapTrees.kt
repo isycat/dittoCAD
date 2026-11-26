@@ -6,9 +6,11 @@ import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
+import dittocad.viewport.Projector
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
 import dittocad.viewport.Work
+import dittocad.viewport.seenAfter
 import kotlin.math.max
 import kotlin.math.min
 
@@ -35,33 +37,60 @@ class SnapTrees(val scene: Scene, previous: SnapTrees? = null) {
 
     // The latest snap trees before whose bodies were asked for, till this scene's are: let go then. Each holds at most
     // one so, whose own is let go, so no chain of them is kept however many scenes ask for none.
-    private var before: SnapTrees? = previous?.let { if (it.bodiesMade.isInitialized()) it else it.before }
+    private var before: SnapTrees? = previous?.let { if (it.ownMade.isInitialized()) it else it.before }
 
-    // Each body's, made when first asked for, as an aim made for every camera is made with none asked.
-    private val bodiesMade = lazy {
-        val kept = before?.byMesh
-        before = null
-        scene.bodies.map { body ->
-            kept?.get(body.mesh)?.takeIf { it.body.body === body.body && it.body.id == body.id } ?: BodySnaps(body, found)
+    /**
+     * Bodies of the scene in a run, each one's places and pieces, and their boxes in a tree, made when first asked for:
+     * each body's kept from [kept] while it is drawn by the same mesh.
+     */
+    private inner class Run(drawn: List<SceneBody>, kept: SnapTrees?) {
+        val bodies: List<BodySnaps> = drawn.map { body ->
+            kept?.snapsOf(body.mesh)?.takeIf { it.body.body === body.body && it.body.id == body.id } ?: BodySnaps(body, found)
         }
-    }
-    private val bodies: List<BodySnaps> by bodiesMade
 
-    // Each body's by the mesh it is drawn by, for the next scene's to keep.
-    private val byMesh: Map<BodyMesh, BodySnaps> by lazy { bodies.associateBy { it.body.mesh } }
-
-    // The bodies with any place or piece, in the scene's order, and their boxes in a tree.
-    private val withAny: IntArray by lazy { bodies.indices.filter { bodies[it].box != null }.toIntArray() }
-    private val bodyTree: SightTree by lazy {
-        val lows = DoubleArray(withAny.size * AXES)
-        val highs = DoubleArray(withAny.size * AXES)
-        withAny.forEachIndexed { at, body ->
-            val box = checkNotNull(bodies[body].box)
-            box.copyInto(lows, at * AXES, 0, AXES)
-            box.copyInto(highs, at * AXES, AXES, 2 * AXES)
+        // The bodies with any place or piece, in the run's order, and their boxes in a tree.
+        val withAny: IntArray by lazy { bodies.indices.filter { bodies[it].box != null }.toIntArray() }
+        val tree: SightTree by lazy {
+            val lows = DoubleArray(withAny.size * AXES)
+            val highs = DoubleArray(withAny.size * AXES)
+            withAny.forEachIndexed { at, body ->
+                val box = checkNotNull(bodies[body].box)
+                box.copyInto(lows, at * AXES, 0, AXES)
+                box.copyInto(highs, at * AXES, AXES, 2 * AXES)
+            }
+            SightTree(lows, highs)
         }
-        SightTree(lows, highs)
+
+        // Each body's by the mesh it is drawn by, for the next scene's to keep.
+        val byMesh: Map<BodyMesh, BodySnaps> by lazy { bodies.associateBy { it.body.mesh } }
     }
+
+    // The scene's own bodies, made when first asked for, as an aim made for every camera is made with none asked.
+    private val ownMade: Lazy<Run> = lazy { Run(scene.own, before).also { letGo() } }
+
+    // The bodies drawn after the scene's own, where they stand ([Scene.afterSeen]): those of the trees before while they
+    // draw the same, however the view's frame moves, so a part opened or left makes none of the others' trees again.
+    private val afterMade: Lazy<Run> = lazy {
+        val kept = before?.takeIf { it.scene.after === scene.after && it.afterMade.isInitialized() }?.afterMade?.value
+        (kept ?: Run(scene.after.bodies, before)).also { letGo() }
+    }
+
+    // The trees before let go once both runs are made from them.
+    private fun letGo() {
+        if (ownMade.isInitialized() && afterMade.isInitialized()) before = null
+    }
+
+    private val runs: List<Run> by lazy { listOf(ownMade.value, afterMade.value) }
+
+    // A body's snaps kept here for [mesh], in either run.
+    private fun snapsOf(mesh: BodyMesh): BodySnaps? =
+        ownMade.takeIf { it.isInitialized() }?.value?.byMesh?.get(mesh) ?: afterMade.takeIf { it.isInitialized() }?.value?.byMesh?.get(mesh)
+
+    // Whether [run] holds the bodies drawn after the scene's own.
+    private fun isAfter(run: Run) = run !== ownMade.value
+
+    // How [aim] puts [run]'s bodies on its image, where they stand.
+    private fun screenOf(run: Run, aim: Aim): Projector = if (isAfter(run)) aim.afterScreen else aim.screen
 
     /**
      * Makes each body's places, pieces and their trees ahead of the pointer, off the window's thread, body by body while
@@ -70,24 +99,26 @@ class SnapTrees(val scene: Scene, previous: SnapTrees? = null) {
      * made then, and costs nothing. A look made while a body is being made waits for it, and makes nothing twice.
      */
     fun warm(going: () -> Boolean) {
-        for (body in bodies) {
-            if (!going()) return
-            body.box
-            body.placeTree
-            body.segmentTree
+        for (run in runs) {
+            for (body in run.bodies) {
+                if (!going()) return
+                body.box
+                body.placeTree
+                body.segmentTree
+            }
+            if (going() && run.bodies.isNotEmpty()) run.tree
         }
-        if (going() && bodies.isNotEmpty()) bodyTree
     }
 
     /** The places [aim] draws within [reach] pixels of [pixel], and perhaps some further: corners first, then middles, then centres. */
     internal fun placesNear(aim: Aim, pixel: Offset, reach: Float): List<SnapSpot> {
         val hits = ArrayList<Long>()
         val ranks = ArrayList<SnapSpot>()
-        nearBodies(aim, pixel, reach) { order, body ->
-            near(body.placeTree, aim, pixel, reach) { at ->
+        nearBodies(aim, pixel, reach) { order, run, body ->
+            near(body.placeTree, screenOf(run, aim), pixel, reach) { at ->
                 val (point, on) = body.places[at]
                 hits += (on.ordinal.toLong() shl KIND_SHIFT) or (order.toLong() shl ORDER_SHIFT) or ranks.size.toLong()
-                ranks += SnapSpot(body.body.id, point, on)
+                ranks += SnapSpot(body.body.id, drawnAt(run, point), on)
             }
         }
         // In the order the scene's places always came in, of a kind together, so of two drawn as near the first wins.
@@ -97,28 +128,39 @@ class SnapTrees(val scene: Scene, previous: SnapTrees? = null) {
     /** The pieces [aim] draws within [reach] pixels of [pixel], and perhaps some further, in the scene's order. */
     internal fun segmentsNear(aim: Aim, pixel: Offset, reach: Float): List<SnapEdgePiece> {
         val pieces = ArrayList<SnapEdgePiece>()
-        nearBodies(aim, pixel, reach) { _, body ->
-            near(body.segmentTree, aim, pixel, reach) { at -> pieces += SnapEdgePiece(body.body.id, body.segments[at]) }
+        nearBodies(aim, pixel, reach) { _, run, body ->
+            near(body.segmentTree, screenOf(run, aim), pixel, reach) { at ->
+                val (from, to) = body.segments[at]
+                pieces += SnapEdgePiece(body.body.id, drawnAt(run, from) to drawnAt(run, to))
+            }
         }
         return pieces
     }
 
-    // Each body whose box [aim] draws within [reach] of [pixel], in the scene's order, with its place in it.
-    private inline fun nearBodies(aim: Aim, pixel: Offset, reach: Float, each: (Int, BodySnaps) -> Unit) {
-        if (bodies.isEmpty()) return
-        for (at in near(bodyTree, aim, pixel, reach)) {
-            val order = withAny[at]
-            each(order, bodies[order])
+    // [point] of a body of [run], where it is drawn.
+    private fun drawnAt(run: Run, point: Vec3): Vec3 = if (isAfter(run)) scene.seenAfter(point) else point
+
+    // Each body whose box [aim] draws within [reach] of [pixel], in the scene's order, with its place in it and its run.
+    private inline fun nearBodies(aim: Aim, pixel: Offset, reach: Float, each: (Int, Run, BodySnaps) -> Unit) {
+        var first = 0
+        for (run in runs) {
+            if (run.bodies.isNotEmpty()) {
+                for (at in near(run.tree, screenOf(run, aim), pixel, reach)) {
+                    val order = run.withAny[at]
+                    each(first + order, run, run.bodies[order])
+                }
+            }
+            first += run.bodies.size
         }
     }
 
-    private inline fun near(tree: SightTree, aim: Aim, pixel: Offset, reach: Float, each: (Int) -> Unit) {
-        for (at in near(tree, aim, pixel, reach)) each(at)
+    private inline fun near(tree: SightTree, screen: Projector, pixel: Offset, reach: Float, each: (Int) -> Unit) {
+        for (at in near(tree, screen, pixel, reach)) each(at)
     }
 
-    private fun near(tree: SightTree, aim: Aim, pixel: Offset, reach: Float): IntArray {
+    private fun near(tree: SightTree, screen: Projector, pixel: Offset, reach: Float): IntArray {
         val found = Gathered()
-        work.add(tree.near(aim.screen, pixel, reach, found, found.stackFor(tree)))
+        work.add(tree.near(screen, pixel, reach, found, found.stackFor(tree)))
         return found.sorted()
     }
 

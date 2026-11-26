@@ -37,6 +37,8 @@ import dittocad.viewport.Camera
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
+import dittocad.viewport.drawnAlong
+import dittocad.viewport.drawnAt
 import de.fabmax.kool.scene.Scene as KoolScene
 
 /** Bits of a face id that one 8-bit channel carries. */
@@ -132,10 +134,12 @@ class GpuScene(val scene: Scene) {
         clearColor = ClearColorFill(idColor(0))
         addColorMesh("faces") {
             generate {
-                scene.bodies.forEach { body ->
+                scene.bodies.forEachIndexed { at, body ->
                     body.mesh.faces.forEach { face ->
                         color = idColor(scene.idOf(FaceKey(body.id, face.face)))
-                        val first = face.positions.indices.map { vertex(face.positions[it].toVec3f(), face.normals[it].toVec3f()) }
+                        val first = face.positions.indices.map {
+                            vertex(scene.drawnAt(at, face.positions[it]).toVec3f(), scene.drawnAlong(at, face.normals[it]).toVec3f())
+                        }
                         face.triangles.toList().chunked(3).forEach { (a, b, c) -> addTriIndices(first[a], first[b], first[c]) }
                     }
                 }
@@ -160,12 +164,12 @@ class GpuScene(val scene: Scene) {
         clearColor = ClearColorFill(BACKGROUND.toColor())
         addColorMesh("faces") {
             generate {
-                scene.bodies.forEach { body ->
+                scene.bodies.forEachIndexed { at, body ->
                     body.mesh.faces.forEach { face ->
                         color = body.colorOf(face.face).toColor()
                         face.triangles.toList().chunked(3).forEach { corners ->
-                            val normal = corners.map { face.normals[it] }.reduce(Vec3::plus).normalized().toVec3f()
-                            val (a, b, c) = corners.map { vertex(face.positions[it].toVec3f(), normal) }
+                            val normal = scene.drawnAlong(at, corners.map { face.normals[it] }.reduce(Vec3::plus).normalized()).toVec3f()
+                            val (a, b, c) = corners.map { vertex(scene.drawnAt(at, face.positions[it]).toVec3f(), normal) }
                             addTriIndices(a, b, c)
                         }
                     }
@@ -174,10 +178,10 @@ class GpuScene(val scene: Scene) {
             shader = shading
         }
         addMesh(EdgeEnd, name = "edges", primitiveType = PrimitiveType.LINES) {
-            scene.bodies.forEach { body ->
-                body.mesh.edges.forEach { edge ->
+            scene.bodies.forEachIndexed { body, drawn ->
+                drawn.mesh.edges.forEach { edge ->
                     edge.points.zipWithNext().forEach { (from, to) ->
-                        fun end(at: Vec3) = geometry.addVertex { set(EdgeEnd.at, at.toVec3f()) }
+                        fun end(at: Vec3) = geometry.addVertex { set(EdgeEnd.at, scene.drawnAt(body, at).toVec3f()) }
                         geometry.addIndices(end(from), end(to))
                     }
                 }

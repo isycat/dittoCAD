@@ -22,7 +22,7 @@ import kotlin.test.assertTrue
  * opening, entering and leaving parts, and the frame changing as a file loads, never change what the cube or the grid
  * show for a given camera. Drawn from the tilted first part's frame, the cube showed that part's axes against the
  * grid's on the RC buggy and Support Wabeco right as they opened. A view the cube or a view command turns to is the
- * world's.
+ * world's. Looked at whole, the model is drawn in the world's frame; in a part, in that part's.
  */
 class ViewCubeOnWorldTest {
     private val spring = StepProduct("spring", listOf(StepSolid("spring", Solids.box(Vec3(10.0, 10.0, 30.0), "spring").orThrow())))
@@ -66,8 +66,10 @@ class ViewCubeOnWorldTest {
     @Test
     fun theCubeShowsTheWorldsAxesAsTheAssemblyOpens() {
         val session = session()
-        assertTrue(session.viewFrame().direction(Vec3.Z).z < 0.9, "the view is drawn from the tilted spring")
         cubeAgrees(session, "opened")
+        session.view.enterPart(session.document.parts.first().id)
+        assertTrue(session.viewFrame().direction(Vec3.Z).z < 0.9, "in the spring, the view is drawn from the tilted spring")
+        cubeAgrees(session, "in the spring")
         listOf(StandardView.TOP, StandardView.FRONT, StandardView.ISOMETRIC).forEach { turnsToWorlds(session, it) }
         cubeAgrees(session, "turned")
     }

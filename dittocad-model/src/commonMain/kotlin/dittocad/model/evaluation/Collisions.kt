@@ -46,35 +46,38 @@ object Collisions {
 }
 
 /**
- * The parts of a motion and what is found of them once for it: the parts' boxes as the motion began in a tree, and each
- * mesh's triangles' boxes in a tree in its own body's frame. A step asks only about the parts it moves: the parts near
- * them are found down the tree, their bodies near each other down their meshes' trees, so a step's work grows with what
- * is near what moves, never with the parts of the document. Made for one motion, from [start], its document as it began,
+ * The parts of a motion and what is found of them once for it: the parts' boxes as the motion began, kept from motion to
+ * motion ([PlacedPartBoxes]), and each mesh's triangles' boxes in a tree in its own body's frame. A step asks only about
+ * the parts it moves: the parts near them are found down the kept boxes, their bodies near each other down their
+ * meshes' trees, so a step's work grows with what is near what moves, never with the parts of the document. Made for one motion, from [start], its document as it began,
  * and let go with it: a part's place may change only by a step that names it among those [first] is asked of.
  */
-class Collider(start: Document, private val bodiesOf: (PartId) -> Collection<Body>, private val meshes: Collisions.Meshes) {
-    private val ids: List<PartId> = start.parts.map { it.id }
-
-    // Each part's place in the document's order, which what is found is given in.
-    private val order: Map<PartId, Int> = ids.withIndex().associate { (at, id) -> id to at }
-
+class Collider(
+    private val start: Document,
+    private val bodiesOf: (PartId) -> Collection<Body>,
+    private val meshes: Collisions.Meshes,
+    // The parts' boxes as [start] places them, kept from motion to motion ([PlacedPartBoxes]).
+    private val boxes: PlacedPartBoxes = PlacedPartBoxes.of(start, bodiesOf),
+) {
     /** [parts] in the document's order, each once. */
-    fun inOrder(parts: Collection<PartId>): List<PartId> = parts.filter { it in order }.distinct().sortedBy(order::getValue)
+    fun inOrder(parts: Collection<PartId>): List<PartId> =
+        parts.filter { it in start.partPlaces }.distinct().sortedBy(start.partPlaces::getValue)
 
     /** Tells it [parts] are placed anew, a step of the motion it was not asked about: they are no longer where it found them. */
     fun placing(parts: Collection<PartId>) {
         moved += parts
     }
 
-    // Each part's box in its own frame, and where it was as the motion began.
-    private val own: Map<PartId, Aabb?> = ids.associateWith { id -> bodiesOf(id).map { it.bounds }.reduceOrNull(Aabb::union) }
-    private val began: Map<PartId, Transform> = ids.associateWith { Joining.placementOf(start, it) }
+    // Each part's box in its own frame, found the first time the part is asked of.
+    private val own = HashMap<PartId, Aabb?>()
 
-    // The parts as the motion began, by their boxes placed, in a tree.
-    private val placed: List<PartId> = ids.filter { own[it] != null }
-    private val tree = BoxTree(placed.map { checkNotNull(began.getValue(it).placed(checkNotNull(own[it]))) })
+    private fun ownOf(part: PartId): Aabb? =
+        own.getOrPut(part) { bodiesOf(part).takeIf { part in start.partPlaces }?.map { it.bounds }?.reduceOrNull(Aabb::union) }
 
-    // The parts a step has moved: no longer where the tree has them.
+    // Where a part was as the motion began.
+    private fun began(part: PartId): Transform? = Joining.placementOf(start, part).takeIf { part in start.partPlaces }
+
+    // The parts a step has moved: no longer where the kept boxes have them.
     private val moved = LinkedHashSet<PartId>()
 
     private val triangleTrees = HashMap<BodyMesh, MeshTree>()
@@ -93,7 +96,7 @@ class Collider(start: Document, private val bodiesOf: (PartId) -> Collection<Bod
 
     /** Every pair of [document]'s parts, one of them [of], that run into each other. */
     fun pairs(document: Document, of: Set<PartId>): Set<Set<PartId>> {
-        moved += of.filter { Joining.placementOf(document, it) != began[it] }
+        moved += of.filter { Joining.placementOf(document, it) != began(it) }
         return inOrder(of).flatMapTo(LinkedHashSet()) { one ->
             near(document, one).filter { it != one }.filter { collide(document, one, it) }.map { setOf(one, it) }
         }
@@ -103,14 +106,12 @@ class Collider(start: Document, private val bodiesOf: (PartId) -> Collection<Bod
     private fun near(document: Document, part: PartId): List<PartId> {
         val box = boxOf(document, part) ?: return emptyList()
         val found = HashSet<PartId>()
-        tree.overlapping(box, 0.0).also {
-            Collisions.boxesTested += it.size
-        }.forEach { at -> placed[at].takeIf { it !in moved }?.let(found::add) }
+        Collisions.boxesTested += boxes.overlapping(box, 0.0) { part, _ -> if (part !in moved) found += part }
         moved.filter { other -> boxOf(document, other)?.overlaps(box) == true }.forEach(found::add)
         return inOrder(found)
     }
 
-    private fun boxOf(document: Document, part: PartId): Aabb? = own[part]?.let(Joining.placementOf(document, part)::placed)
+    private fun boxOf(document: Document, part: PartId): Aabb? = ownOf(part)?.let(Joining.placementOf(document, part)::placed)
 
     /** Whether [one] and [other], placed as [document] says, run into each other: their meshes cross, or one holds the other. */
     private fun collide(document: Document, one: PartId, other: PartId): Boolean {

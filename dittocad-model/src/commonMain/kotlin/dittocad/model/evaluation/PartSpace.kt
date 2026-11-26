@@ -24,13 +24,13 @@ internal class PartSpace private constructor(private val trees: List<Tree>, priv
     class Entry(val part: PartId, val version: Any, val box: Aabb)
 
     /**
-     * Each part whose box meets [box], as [live] says it stands now, handed to [found]: the trees' boxes that meet it
-     * are read, stale ones passed over. Returns how many boxes met it, stale ones counted: work, counted.
+     * Each part whose box comes within [margin] of [box], as [live] says it stands now, handed to [found]: the trees'
+     * boxes that meet it are read, stale ones passed over. Returns how many boxes met it, stale ones counted: work, counted.
      */
-    fun overlapping(box: Aabb, live: (PartId, Any) -> Boolean, found: (PartId) -> Unit): Int {
+    fun overlapping(box: Aabb, live: (PartId, Any) -> Boolean, margin: Double = 0.0, found: (PartId) -> Unit): Int {
         var met = 0
         for (tree in trees) {
-            for (at in tree.index.overlapping(box, 0.0)) {
+            for (at in tree.index.overlapping(box, margin)) {
                 met++
                 if (live(tree.parts[at], tree.versions[at])) found(tree.parts[at])
             }

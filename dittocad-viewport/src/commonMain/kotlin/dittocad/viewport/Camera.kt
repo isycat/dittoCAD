@@ -282,5 +282,15 @@ fun Camera.drawnFrom(frame: Transform): Camera = if (frame == Transform.IDENTITY
     frame.inverse().let { back -> copy(target = back.point(target), turn = back.copy(translation = Vec3.ZERO)) }
 }
 
+/**
+ * This camera as it sees what stands where [seen] carries it from to be drawn: what it shows of a point drawn at
+ * `seen.point(p)`, the camera returned shows of `p` itself, on the same pixel at the same depth.
+ */
+fun Camera.seeing(seen: Transform): Camera = if (seen == Transform.IDENTITY) {
+    this
+} else {
+    seen.inverse().let { back -> copy(target = back.point(target), turn = back.copy(translation = Vec3.ZERO) after turn) }
+}
+
 /** [direction], one of the world's, in the frame the model is drawn in, as [Camera.turnedTo] takes it. */
 fun Camera.fromWorld(direction: Vec3): Vec3 = turned(turn, direction)

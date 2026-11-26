@@ -61,7 +61,9 @@ class GridOnWorldGroundTest {
     fun anAssemblysGridLiesOnTheWorldsGroundNotItsFirstParts() {
         val session = session()
         assertTrue(!session.view.inPart, "the assembly opens looked at whole")
-        assertTrue(session.viewFrame().translation.z > 100.0, "the view is drawn from the spring, high up")
+        onWorldGround(session)
+        session.view.enterPart(session.document.parts.first().id)
+        assertTrue(session.viewFrame().translation.z > 100.0, "in the spring, the view is drawn from the spring, high up")
         onWorldGround(session)
     }
 

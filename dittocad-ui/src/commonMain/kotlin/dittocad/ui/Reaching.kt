@@ -14,6 +14,7 @@ import dittocad.viewport.Projector
 import dittocad.viewport.Ray
 import dittocad.viewport.Scene
 import dittocad.viewport.awayOf
+import dittocad.viewport.seeing
 import dittocad.viewport.sightTo
 import kotlin.math.abs
 
@@ -81,6 +82,14 @@ class Aim(
 
     /** How the camera puts points on its image: made once for this aim, asked by every lookup near the pointer. */
     internal val screen: Projector by lazy { Projector(camera, size.first, size.second) }
+
+    /**
+     * How the camera puts on its image the bodies drawn after the scene's own, as they stand ([Scene.afterSeen]): what
+     * is found of them is found where they stand, and a frame the view moves to moves none of it.
+     */
+    internal val afterScreen: Projector by lazy {
+        scene.afterSeen?.let { Projector(camera.seeing(it), size.first, size.second) } ?: screen
+    }
 
     /** How far out from the origin the planes through it reach, as they are drawn. */
     val planesHalf: Double by lazy { originPlanesHalf(scene) }

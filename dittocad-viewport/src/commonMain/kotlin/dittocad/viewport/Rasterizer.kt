@@ -1,5 +1,6 @@
 package dittocad.viewport
 
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.EdgePolyline
@@ -46,19 +47,29 @@ class Rasterizer(private val background: Rgb = BACKGROUND, private val edgeColor
         // Made only for a scene with a face in the faded layer.
         val layer by lazy { Target(width, height, CLEAR) }
         val inLayer by lazy { Pass(layer, camera) }
-        val fadedBodies = ArrayList<SceneBody>()
+        // The bodies after the scene's own, where they stand, drawn where the scene carries them ([Scene.afterSeen]).
+        val afterInLayer by lazy { Pass(layer, camera, scene.afterSeen) }
+        val fadedBodies = ArrayList<Pair<SceneBody, Boolean>>()
         val inModel = Pass(model, camera)
+        val afterInModel = Pass(model, camera, scene.afterSeen)
         var anyFaded = false
-        for (body in scene.bodies) {
+        scene.bodies.forEachIndexed { at, body ->
+            val after = scene.isAfter(at)
+            val modelPass = if (after) afterInModel else inModel
             var anyModel = false
             for (face in body.mesh.faces) {
                 val id = scene.idOf(FaceKey(body.id, face.face))
                 val faded = marks.getOrNull(id)?.layer == MarkLayer.FADED
                 anyModel = anyModel || !faded
                 anyFaded = anyFaded || faded
-                (if (faded) inLayer else inModel).face(face, body.colorOf(face.face), id)
+                val pass = when {
+                    !faded -> modelPass
+                    after -> afterInLayer
+                    else -> inLayer
+                }
+                pass.face(face, body.colorOf(face.face), id)
             }
-            if (anyModel) body.mesh.edges.forEach { inModel.edge(it, model) } else fadedBodies += body
+            if (anyModel) body.mesh.edges.forEach { modelPass.edge(it, model) } else fadedBodies += body to after
         }
         if (!anyFaded) return RenderedFrame(width, height, model.colors, model.ids, model.depth)
         // The layer shows where its nearest surface is in front of the model's; its edges where both leave them seen.
@@ -68,7 +79,10 @@ class Rasterizer(private val background: Rgb = BACKGROUND, private val edgeColor
                 layer.ids[index] = 0
             }
         }
-        fadedBodies.forEach { body -> body.mesh.edges.forEach { inLayer.edge(it, layer, model) } }
+        fadedBodies.forEach { (body, after) ->
+            val pass = if (after) afterInLayer else inLayer
+            body.mesh.edges.forEach { pass.edge(it, layer, model) }
+        }
         return RenderedFrame(width, height, model.colors, model.ids, model.depth, FadedPixels(layer.colors, layer.ids))
     }
 
@@ -91,12 +105,12 @@ class Rasterizer(private val background: Rgb = BACKGROUND, private val edgeColor
     private class Triangle(val corners: List<Projected>, val area: Double, val argb: Int, val id: Int)
 
     /** One frame being drawn from one camera. */
-    private inner class Pass(private val frame: Target, private val camera: Camera) {
+    private inner class Pass(private val frame: Target, private val camera: Camera, private val seen: Transform? = null) {
         private val light = (camera.eye - camera.target).normalized()
 
         private val orthographic = camera.orthographic
 
-        private fun project(p: Vec3) = camera.project(p, frame.width, frame.height)
+        private fun project(p: Vec3) = camera.project(seen?.point(p) ?: p, frame.width, frame.height)
 
         /**
          * The depth [weights] of the way between [depths] on the screen: in perspective depth's reciprocal runs evenly
@@ -114,7 +128,7 @@ class Rasterizer(private val background: Rgb = BACKGROUND, private val edgeColor
                 val corners = (0 until TRIANGLE).map { face.triangles[t + it] }
                 val points = corners.mapNotNull { projected[it] }
                 if (points.size < TRIANGLE) continue
-                val normal = corners.map { face.normals[it] }.reduce(Vec3::plus).normalized()
+                val normal = corners.map { face.normals[it] }.reduce(Vec3::plus).normalized().let { seen?.direction(it) ?: it }
                 fill(points, color.argb(AMBIENT + DIFFUSE * abs(normal dot light)), id)
             }
         }

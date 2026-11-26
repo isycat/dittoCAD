@@ -107,7 +107,7 @@ class FaceMesh internal constructor(
     }
 }
 
-private const val TRIANGLE_CORNERS = 3
+internal const val TRIANGLE_CORNERS = 3
 
 /** The points along one edge, shared by the meshes of both faces it bounds. */
 class EdgePolyline(val edge: Edge, val points: List<Vec3>)
@@ -281,7 +281,10 @@ class Tessellator(
             if (face.tiled || face.surface.isFlat(Tolerance.DEFAULT)) return null
             val olds = byName[face.name] ?: return null
             val loops = loopPoints(face, rims::points)
-            return olds.firstNotNullOfOrNull { old -> carried(old, loopPoints(old.face, points::getValue), face, loops) }
+            return olds.firstNotNullOfOrNull { old ->
+                val was = loopPoints(old.face, points::getValue)
+                carried(old, was, face, loops) ?: reshaped(old, was, face, loops, chordTolerance)
+            }
         }
 
         private fun patched(face: Face, loops: List<List<Vec3>>, alike: List<FaceMesh>): FaceMesh? =

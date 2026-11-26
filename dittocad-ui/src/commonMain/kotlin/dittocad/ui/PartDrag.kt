@@ -9,6 +9,7 @@ import dittocad.model.evaluation.Collider
 import dittocad.model.evaluation.Collisions
 import dittocad.model.evaluation.Dragging
 import dittocad.model.evaluation.Joining
+import dittocad.model.evaluation.PlacedPartBoxes
 import dittocad.model.evaluation.Pull
 import dittocad.model.evaluation.SnapScope
 import dittocad.model.evaluation.Snapping
@@ -125,7 +126,7 @@ private fun Session.dragAlone(drag: PartDrag, seen: Vec3, target: Vec3, through:
     val pull = Pull(drag.part, drag.grabbed, target)
     val parameters = evaluation.parameters.ofDocument
     val dragging = drag.dragging ?: Dragging(document, bodies, parameters, drag.part, origins).also { drag.dragging = it }
-    val scope = drag.snapScope ?: SnapScope(document, bodies, drag.part).also { drag.snapScope = it }
+    val scope = drag.snapScope ?: SnapScope(document, bodies, drag.part, placedBoxes()).also { drag.snapScope = it }
     val moved = dragging.step(document, pull) ?: return
     val snap = Snapping.snapped(Joining.placing(document, moved), bodies, parameters, pull, drag.reach, origins, scope, dragging)
     val next = snap?.placements ?: moved
@@ -302,13 +303,22 @@ private fun Session.passedThrough(
 
 /** [drag]'s [Collider], made from the document as it is at the drag's first step. */
 private fun Session.colliderOf(drag: PartDrag, bodies: (PartId) -> Collection<dittocad.kernel.topology.Body>): Collider =
-    drag.collider ?: Collider(document, bodies, collisionMeshes()).also { drag.collider = it }
+    drag.collider ?: Collider(document, bodies, collisionMeshes(), placedBoxes()).also { drag.collider = it }
 
 /** The parts of [next] placed there, a step of [drag]: its collider told which have moved from where it found them. */
 private fun Session.placeDragged(drag: PartDrag, next: Map<PartId, Transform>) {
     drag.collider?.placing(next.keys)
     changeDocument(Joining.placing(document, next))
 }
+
+/**
+ * The parts' boxes where the document places them, round their volumes as last evaluated: found again only for the
+ * parts placed otherwise or made anew since they were last asked for ([PlacedPartBoxes]), so a drag begins for the
+ * cost of what changed since the last.
+ */
+internal fun Session.placedBoxes(): PlacedPartBoxes =
+    PlacedPartBoxes.of(document, { resultOf(it).evaluation.bodies.values }, { resultOf(it).evaluation }, evaluated.parts, keptBoxes)
+        .also { keptBoxes = it }
 
 /** The meshes the view draws each part's bodies with, for [Collisions] to find where they cross. */
 internal fun Session.collisionMeshes() =

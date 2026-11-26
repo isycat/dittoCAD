@@ -18,7 +18,7 @@ fun Document.patternHoldingAssembly(assembly: AssemblyId): PartPattern? =
     patterns.firstOrNull { pattern -> pattern.assemblyCopies.any { it.assembly == assembly } }
 
 /** The pattern [part] is a copy in, where it is one. */
-fun Document.patternHolding(part: PartId): PartPattern? = patterns.firstOrNull { pattern -> pattern.copies.any { it.part == part } }
+fun Document.patternHolding(part: PartId): PartPattern? = patternOfCopy[part]
 
 /**
  * The document with [sources] and [assemblies] repeated as [way] says, a pattern named [name]: a linked instance of each

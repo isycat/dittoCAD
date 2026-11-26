@@ -49,8 +49,7 @@ class PartMoveFollowsHandleTest {
         for (step in 1..5) {
             session.dragTo(key, checkNotNull(arrow.drag(arrow.length + 10.0 * step)))
             val now = Joining.placementOf(session.document, part)
-            val moved = session.view.frame?.let { it.inverse().direction(now.translation - placed.translation) }
-                ?: (now.translation - placed.translation)
+            val moved = session.viewFrame().inverse().direction(now.translation - placed.translation)
             val expected = arrow.direction.normalized() * (10.0 * step)
             assertTrue(moved.distanceTo(expected) <= NEAR, "step $step moves it ${10 * step} mm along its arrow, not $moved")
             assertTrue(

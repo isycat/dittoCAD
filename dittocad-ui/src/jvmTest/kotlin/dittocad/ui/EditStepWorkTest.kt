@@ -1,5 +1,7 @@
 package dittocad.ui
 
+import dittocad.model.document.Assembly
+import dittocad.model.document.AssemblyId
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.ExtrudeFeature
@@ -119,6 +121,34 @@ class EditStepWorkTest {
         session.delete(feature)
         val rows = session.listRows(emptyMap(), emptyMap(), emptyMap())
         assertTrue(rows.none { (it as? ListRow.OfVolume)?.id == feature }, "the volume gone")
+    }
+
+    /**
+     * A part or an assembly picked among many: the bodies it stands for are looked up as its own, and the action bar's
+     * questions of the pick ask no body of the drawing whose part it is (the RC buggy, a part clicked on the model).
+     */
+    @Test
+    fun aPartPickedAmongManyAsksNoOtherBodyWhoseItIs() {
+        val parts = (1..PARTS * 10).map { i ->
+            val assembly = AssemblyId(if (i <= 3) "A1" else "A2")
+            Part().adding("block", box(20 * i)).first.copy(id = PartId("P$i"), name = "Part $i", assembly = assembly)
+        }
+        val assemblies = listOf(Assembly(AssemblyId("A1"), "One", null, place = 1), Assembly(AssemblyId("A2"), "Two", null, place = 2))
+        val session = Session(Document(parts = parts, nextPart = parts.size + 1, assemblies = assemblies, nextAssembly = 3), "doc")
+        session.view.enterPart(null)
+        val drawing = session.view.drawing
+        fun whose(part: PartId) = drawing.every.filter { drawing.partOf(it.id) == part }.map { BodyId(it.id) }.toSet()
+        val second = whose(PartId("P2"))
+        val first = (1..3).flatMap { whose(PartId("P$it")) }.toSet()
+        val asked = Drawing.bodiesAsked
+        session.view.select(Selection.Part(PartId("P2")))
+        val ofPart = session.view.bodiesOf(session.view.selection)
+        session.movableBodies()
+        session.canCut()
+        val ofAssembly = session.view.bodiesOf(Selection.Assembly(AssemblyId("A1")))
+        assertEquals(asked, Drawing.bodiesAsked, "bodies asked whose part they are for a part picked")
+        assertEquals(second, ofPart, "the part's own bodies")
+        assertEquals(first, ofAssembly, "the assembly's parts' bodies")
     }
 
     private companion object {

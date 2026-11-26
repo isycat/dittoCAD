@@ -1179,6 +1179,45 @@ data class Document(
     // Carried to the document [placing] makes.
     @Transient internal var placesByPartCarried: Map<PartId, PartPlace>? = null
 
+    /**
+     * Each part's joints, by their places among [joints], the first of a part first: found once for a list of joints,
+     * and carried on to the documents made from this one that keep the list ([carryPartsTo], [updatingPart]).
+     */
+    val jointsByPart: Map<PartId, List<Int>> get() = jointsByPartMade.value
+
+    @Transient private val jointsByPartMade = lazy {
+        jointsCarried?.takeIf { it.first === joints }?.second ?: HashMap<PartId, MutableList<Int>>().also { of ->
+            joints.forEachIndexed { index, joint ->
+                listOf(joint.a.part, joint.b.part).distinct().forEach {
+                    of.getOrPut(it, ::ArrayList) +=
+                        index
+                }
+            }
+        }
+    }
+
+    // The joints by part as found for a list of joints, carried from the document this one was made from.
+    @Transient internal var jointsCarried: Pair<List<Joint>, Map<PartId, List<Int>>>? = null
+
+    /**
+     * The pattern each copy a pattern places is a copy of, the first pattern of a copy: found once for a list of
+     * patterns and carried on as [jointsByPart] is.
+     */
+    val patternOfCopy: Map<PartId, PartPattern> get() = patternOfCopyMade.value
+
+    @Transient private val patternOfCopyMade = lazy {
+        patternsCarried?.takeIf { it.first === patterns }?.second ?: HashMap<PartId, PartPattern>().also { of ->
+            patterns.forEach { pattern -> pattern.copies.forEach { of.getOrPut(it.part) { pattern } } }
+        }
+    }
+
+    // The copies' patterns as found for a list of patterns, carried from the document this one was made from.
+    @Transient internal var patternsCarried: Pair<List<PartPattern>, Map<PartId, PartPattern>>? = null
+
+    // Whether the joints by part and the copies' patterns were found for this document: carried on only where they were.
+    internal val jointsFound: Boolean get() = jointsByPartMade.isInitialized()
+    internal val copiesFound: Boolean get() = patternOfCopyMade.isInitialized()
+
     // Where each part's place stands in [places], the last of a part; carried to the document [placing] makes.
     @Transient internal var placeIndexCarried: Map<PartId, Int>? = null
 
@@ -1220,6 +1259,9 @@ data class Document(
         val part = changed(parts[place])
         return copy(parts = parts.setting(place, part)).also { updated ->
             updated.placesCarried = partPlaces
+            updated.placesByPartCarried = placesByPart
+            updated.placeIndexCarried = placeIndex
+            carryIndexesTo(updated)
             if (partsMapped) updated.partsCarried = partsById.edited(mapOf(id to part))
         }
     }

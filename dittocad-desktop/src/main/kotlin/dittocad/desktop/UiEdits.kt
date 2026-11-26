@@ -311,7 +311,7 @@ internal fun UiRun.bodyOf(session: Session, body: BodyId): Body =
 
 /** Frames until the latest edit is evaluated; what the part's problems say then. */
 internal fun UiRun.settled(session: Session, what: String): Set<String> {
-    val done = settles(what, EDIT_SECONDS) { !session.evaluating && !session.view.placing }
+    val done = settles(what, EDIT_SECONDS) { !session.evaluating }
     if (!done) fail("$name: $what was not evaluated within ${EDIT_SECONDS}s")
     return step("reading the part's problems") { session.evaluation.problems.map { it.said.toString() }.toSet() }
 }

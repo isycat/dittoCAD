@@ -488,13 +488,13 @@ fun PanelButton(
             // Standing on the model with no surface behind it, a soft blur of the background round it keeps it readable.
             if (halo) {
                 Icon(
-                    icon,
+                    iconPainter(icon),
                     null,
                     Modifier.size(iconSize).blur(ICON_HALO, BlurredEdgeTreatment.Unbounded),
                     tint = MaterialTheme.colorScheme.background,
                 )
             }
-            Icon(icon, null, Modifier.size(iconSize), tint = tint)
+            Icon(iconPainter(icon), null, Modifier.size(iconSize), tint = tint)
         }
     }
 }

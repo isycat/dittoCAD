@@ -18,7 +18,7 @@ private const val TAB_TURNS = 12
 
 /**
  * Composes the window's content for the sample model, never shown, with a face of each of its features picked in turn,
- * the feature that made the first, and nothing: the first face a user clicks then builds no inspector, sizes or action bar cold. The stall watch on the
+ * the feature that made the first, nothing, and from the document as a whole the part and nothing: the first face a user clicks then builds no inspector, sizes or action bar cold. The stall watch on the
  * owner's PC found a first click spending 204 ms on the window's thread, a third of it loading the inspector's classes
  * and the rest composing and laying out its text for the first time (2026-11-18). Then it shows the start page and
  * the model's tab in turn, [TAB_TURNS] times, the tab composing the whole part screen as a tab first shown does: a
@@ -74,8 +74,19 @@ private class WarmUp(private val session: Session) : AutoCloseable {
     // A face of each feature: a face its maker sizes, and one no size of its maker moves, which a pick shows the handle
     // of a face move for (the code block's), so a first pick of either kind composes nothing cold.
     private val faces = session.scene.faces.distinctBy { makerOf(it.face.name) }
-    private val picks = faces.map { Selection.Faces(listOf(it)) } +
-        listOf(Selection.Feature(makerOf(faces.first().face.name)), Selection.Empty)
+    private val part = session.document.parts.first().id
+
+    // Then, from the document as a whole, the part picked, as a click on it there picks it, and nothing: a first part
+    // clicked on an assembly's model held the window's thread 58 ms on the local machine after the warm-up, composing the part's
+    // inspector and its action bar cold (2026-11-26). Then back into the part, for the tabs shown after.
+    private val picks: List<() -> Unit> = faces.map { face -> { session.view.select(Selection.Faces(listOf(face))) } } +
+        listOf(Selection.Feature(makerOf(faces.first().face.name)), Selection.Empty).map { { session.view.select(it) } } +
+        listOf(
+            { session.view.enterPart(null) },
+            { session.view.select(Selection.Part(part)) },
+            { session.view.select(Selection.Empty) },
+            { session.view.enterPart(part) },
+        )
     private var frame = 0
     private var time = 0L
 
@@ -87,7 +98,7 @@ private class WarmUp(private val session: Session) : AutoCloseable {
             val pick = picks.getOrNull(step)
             // Then the start page and the part's tab in turn: the part's tab shown again composes its whole part screen
             // anew, as a tab first shown does, with no second model for the engine to evaluate ahead of a file opened.
-            if (pick != null) session.view.select(pick) else workspace.open(if (step % 2 == 0) Tab.Start else Tab.Part(session))
+            if (pick != null) pick() else workspace.open(if (step % 2 == 0) Tab.Start else Tab.Part(session))
         }
         time += FRAME_NANOS
         scene.render(time)

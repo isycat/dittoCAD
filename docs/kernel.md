@@ -126,8 +126,11 @@ are needed of a B-spline besides evaluating it, and each is built for the shapes
   accuracy. Whether a B-spline lies within the tolerance of a plane, a cylinder or a sphere, or keeps to one side of it
   crossing it nowhere, is proven, not sampled (`SplineOnQuadric.kt`): the quadric's implicit value along each Bézier
   piece of the surface is a polynomial bounded by its Bernstein coefficients, and a piece they do not settle is halved
-  until they do or one of its points does not keep the bound. It is asked at the tolerance less as far as the faces
-  reach past their surfaces' borders, so it holds of the faces out there too. A surface that lies on the quadric meets it as one
+  until they do or one of its points does not keep the bound. Past its border, as far as faces on it reach, a
+  B-spline runs on along its slope, so a point out there is a border point moved across the plane it touches. Either
+  the surface keeps within the tolerance less that reach, whatever the tilt, or it keeps within half the tolerance and
+  each border keeps within the rest: the plane it touches tilts from the quadric's by less than the rest allows over the
+  reach (a polynomial along the border, bounded the same way), or the border lies far enough off on the kept side. A surface that lies on the quadric meets it as one
   surface (`Coincident`); one that keeps to one side touches it at most and is met in no curve, with no search along
   where it rests on it (`SplineOnAQuadricTest`).
 
@@ -316,6 +319,18 @@ A closed edge whose face on one side is a ring narrower than the fillet, its far
 cone ring round a boss's foot on a plate: where the ball touching the boss and the plate passes over the whole ring,
 that ball rolls, the fillet lies between two faces that share no edge, and the ring and its far rim lie under it and go
 (`OverStrip`, `FilletOverANarrowRingTest`).
+
+A concave fillet whose contact on a wall would lie past the wall's top edge, as along a pocket's wall lower than the
+fillet's contact on it (report 162), rolls over that edge: its ball touches the floor and passes through the top edge,
+its centre a radius from each, and the wall under it goes (`OverRim`). Its surface runs from its contact on the floor
+to the top edge itself and meets the face beyond there at an angle, as others makes it. Along a rounded
+corner whose wall meets the floor at a changing angle, the contact comes to the top edge partway along: the edge, and
+the top edge, are split there, and the ball rolls on both faces before and over the top edge past it, both pieces
+ending on the ball's arc through the split. The tube round the top edge that the ball's centre is a radius from is
+framed by the wall, which holds the edge: a tube's frame must be square to its spine. Where two walls under the ball
+meet, the edge between them goes and both pieces end on the ball through the top of it. Not built yet: a ball that
+rolls over a top edge and hands over from the floor onto a round beside it, or whose end the top face cuts (the tray
+at 8 mm).
 
 Open: the same along an open edge, as a rib's wall standing on a strip of cone narrower than its foot fillet. The ball
 along each of the rib's sides runs on past the side's end into the mitre with the wall's fillet and crosses the valley

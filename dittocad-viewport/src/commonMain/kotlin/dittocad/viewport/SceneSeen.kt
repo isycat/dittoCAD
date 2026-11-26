@@ -1,0 +1,35 @@
+package dittocad.viewport
+
+import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec3
+
+/** Whether the body at [at] among [Scene.bodies] is one of those drawn [Scene.after] its own. */
+fun Scene.isAfter(at: Int): Boolean = at >= own.size
+
+/** A point of a body [Scene.after] its own, as it stands, where it is drawn: carried by [Scene.afterSeen]. */
+fun Scene.seenAfter(point: Vec3): Vec3 = afterSeen?.point(point) ?: point
+
+/** A box about some of the bodies [Scene.after] its own, as they stand, where they are drawn: carried by [Scene.afterSeen]. */
+fun Scene.seenAfter(box: Aabb): Aabb = afterSeen?.let(box::movedBy) ?: box
+
+/** The motion a mesh of a body of [Scene.after] is drawn under: its own, [motion], then [Scene.afterSeen]'s. */
+fun Scene.seenAfter(motion: Transform?): Transform? = afterSeen?.let { seen -> motion?.let(seen::after) ?: seen } ?: motion
+
+/** This scene with [own] for its own bodies, those drawn after them as they are. */
+fun Scene.withOwn(own: List<SceneBody>): Scene = Scene(own, after, afterSeen)
+
+/** This scene with only the bodies [keep] takes, those after its own kept apart, as they are where [keep] takes all of them. */
+fun Scene.keeping(keep: (SceneBody) -> Boolean): Scene {
+    val kept = after.bodies.filter(keep)
+    return Scene(own.filter(keep), if (kept.size == after.bodies.size) after else SceneBodies(kept), afterSeen)
+}
+
+/** A point of the body at [at] among [Scene.bodies], as it stands, where it is drawn. */
+fun Scene.drawnAt(at: Int, point: Vec3): Vec3 = if (isAfter(at)) seenAfter(point) else point
+
+/** A direction in the body at [at] among [Scene.bodies], as it stands, as it is drawn. */
+fun Scene.drawnAlong(at: Int, direction: Vec3): Vec3 = afterSeen?.takeIf { isAfter(at) }?.direction(direction) ?: direction
+
+/** The box of the mesh of the body at [at] among [Scene.bodies], where it is drawn; null where it has no point. */
+fun Scene.drawnBox(at: Int): Aabb? = bodies[at].mesh.box?.let { if (isAfter(at)) seenAfter(it) else it }

@@ -96,8 +96,8 @@ internal typealias PartMaker = (
  * images, standing as it was, nothing made or looked up for it (change isolation). Where the joints then place a part
  * that links across parts read elsewhere than it is written, the parts reading such links and what they reach are made
  * again so, as a whole evaluation makes every part again ([madeAndPlaced]). The placing reads a part with no result as
- * [none]. Null where anything but the parts changed, or where [previous] was a drag's step and this is not, when every
- * part made in passing is made again: then every part is gone through.
+ * [none]. Where [previous] was a drag's step and this is not, the parts it left not at rest ([Evaluated.unsettled])
+ * are made again with those the edit reaches. Null where anything but the parts changed: then every part is gone through.
  */
 internal fun Document.evaluationCarriedOn(
     previous: Evaluated,
@@ -106,8 +106,9 @@ internal fun Document.evaluationCarriedOn(
     writes: Notation,
     make: PartMaker,
 ): PartsMade? {
-    if (!dragging && !previous.atRest) return null
-    val reached = partsReachedSince(previous.document) ?: return null
+    // At rest after a step of a drag, the parts the drag made, which may be out of their order, are made again too.
+    val reached =
+        partsReachedSince(previous.document)?.let { if (dragging || previous.atRest) it else it + previous.unsettled } ?: return null
     val once = Remaking(this, previous, make).made(reached, null, emptyMap())
     val placing = JointPlacing.of(this, { once.resultOf(it)?.evaluation ?: none }, previous.placing, writes, reached)
     val placed = jointPlacedRead(placing.joined.placements) ?: return once.carried(placing)

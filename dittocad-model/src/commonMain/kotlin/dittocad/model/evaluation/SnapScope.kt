@@ -14,9 +14,10 @@ import dittocad.model.document.PartId
 /**
  * What a part dragged, [moving], may snap to, worked out as the drag begins and kept for it, so each step of the drag
  * costs only what is near ([Snapping]) and finds what weighing every face of every part found, no more and no less:
- * - by bounds: the other parts, as placed when the drag began, in a tree of their boxes, so the parts near the part are
- *   found by going down it, not by looking at every part; a part placed anew since (one held to it by a joint) looked
- *   at where it is now; then of those, their volumes near by their own boxes;
+ * - by bounds: the other parts, as placed when the drag began, by their boxes kept from drag to drag
+ *   ([PlacedPartBoxes]), so the parts near the part are found by going down them, not by looking at every part, and
+ *   the drag begins without boxing any; a part placed anew since (one held to it by a joint) looked at where it is
+ *   now; then of those, their volumes near by their own boxes;
  * - by class: of each body near, its faces that a joint can be inferred on, flat, round and ball, each kind in a tree
  *   of its own, grown by twice each face's [Face.spread]; a face of the part looks only in the trees of the kinds a fit
  *   is ever found between (flat: flat and round; round: round and flat; ball: ball), and only at faces whose boxes come
@@ -24,38 +25,34 @@ import dittocad.model.document.PartId
  * - deduped: a body's trees are made once, the first time the part comes near it, however many parts share the body
  *   (instances and copies of one part), and let go with the drag.
  */
-class SnapScope(document: Document, private val bodiesOf: (PartId) -> Collection<Body>, val moving: PartId) {
-    /** Another part as placed as the drag began: its place among the parts, placement, volumes, and the box round them. */
-    private class Placed(val index: Int, val part: PartId, val at: Transform, val bodies: List<Body>) {
-        val box: Aabb = bodies.map { Interference.placedBox(it.bounds, at) }.reduce(Aabb::union)
-    }
-
-    private val placed: List<Placed> = document.parts.withIndex().filter { it.value.id != moving }.mapNotNull { (index, part) ->
-        bodiesOf(part.id).toList().takeIf { it.isNotEmpty() }?.let { Placed(index, part.id, Joining.placementOf(document, part.id), it) }
-    }
-
-    private val parts: BoxTree by lazy { BoxTree(placed.map { it.box }) }
-
+class SnapScope(
+    private val start: Document,
+    bodiesOf: (PartId) -> Collection<Body>,
+    val moving: PartId,
+    // The parts' boxes as [start] places them, kept from drag to drag ([PlacedPartBoxes]).
+    private val boxes: PlacedPartBoxes = PlacedPartBoxes.of(start, bodiesOf),
+) {
     /** A body of another part near: its part, its place among the parts, the body, its place among the part's, and its placement. */
     internal class Near(val part: PartId, val partIndex: Int, val body: Body, val bodyIndex: Int, val at: Transform)
 
-    private val placedByPart: Map<PartId, Placed> by lazy { placed.associateBy { it.part } }
-
     /**
      * The volumes of other parts whose boxes come within [reach] of [box], as [document] now places them, in the order of
-     * the parts and their volumes: the parts near found by the tree of their boxes as the drag began, and any of
-     * [placedSince], the parts that may have been placed anew since, looked at where they are now.
+     * the parts and their volumes: the parts near found down the kept boxes as the drag began, and any of [placedSince],
+     * the parts that may have been placed anew since, looked at where they are now.
      */
     internal fun bodiesNear(document: Document, box: Aabb, reach: Double, placedSince: Collection<PartId>): List<Near> {
-        if (placed.isEmpty()) return emptyList()
-        val moved = placedSince.mapNotNull(placedByPart::get).filter { Joining.placementOf(document, it.part) != it.at }
-        val elsewhere = moved.mapTo(HashSet()) { it.part }
-        val unmoved = parts.overlapping(box, reach).map { placed[it] }.filter { it.part !in elsewhere }
-        return (unmoved + moved).sortedBy { it.index }.flatMap { near ->
-            val at = Joining.placementOf(document, near.part)
-            near.bodies.withIndex().filter { Interference.placedBox(it.value.bounds, at).overlaps(box, reach) }
-                .map { Near(near.part, near.index, it.value, it.index, at) }
+        val moved = placedSince.filter { it != moving }.mapNotNull { part ->
+            boxes[part]?.takeIf { Joining.placementOf(document, part) != it.at }?.let { part to it }
         }
+        val elsewhere = moved.mapTo(HashSet()) { it.first }
+        val unmoved = ArrayList<Pair<PartId, PlacedPartBoxes.Entry>>()
+        boxes.overlapping(box, reach) { part, entry -> if (part != moving && part !in elsewhere) unmoved += part to entry }
+        return (unmoved + moved).map { (part, entry) -> Triple(part, start.partPlaces.getValue(part), entry) }.sortedBy { it.second }
+            .flatMap { (part, index, entry) ->
+                val at = Joining.placementOf(document, part)
+                entry.bodies.withIndex().filter { Interference.placedBox(it.value.bounds, at).overlaps(box, reach) }
+                    .map { Near(part, index, it.value, it.index, at) }
+            }
     }
 
     /** The kinds of face a joint is inferred on, and those a face of each kind can fit. */

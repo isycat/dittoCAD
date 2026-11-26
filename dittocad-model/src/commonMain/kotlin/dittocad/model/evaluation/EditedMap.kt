@@ -30,6 +30,25 @@ class EditedMap<K, V : Any> private constructor(
     fun changedSince(earlier: Map<K, *>?): Set<K>? =
         changed.takeIf { from != null && ((earlier as? EditedMap<*, *>)?.token ?: earlier) === from }
 
+    /**
+     * The keys whose values are not the very ones [earlier] holds, added or taken away included, where [earlier] is one
+     * of the maps edited from the same base as this one, or that base: found from the changes both gathered, never from
+     * the base, so the work is what was edited since the base, however many edits apart the two are; null where that is
+     * not known, when any key may differ.
+     */
+    fun changedFrom(earlier: Map<K, *>): Set<K>? {
+        if (earlier === this) return emptySet()
+        changedSince(earlier)?.let { return it }
+        val others = when {
+            earlier === base -> emptyMap<K, Any?>()
+            earlier is EditedMap<K, *> && earlier.base === base -> earlier.changes
+            else -> return null
+        }
+        return (changes.keys + others.keys).filterTo(HashSet()) { key ->
+            this[key] !== earlier[key] || containsKey(key) != earlier.containsKey(key)
+        }
+    }
+
     // What stands for this map in those edited from it: a map not edited yet stands for itself, the base it holds.
     private val token: Any = if (from == null && changes.isEmpty()) base else Any()
 
@@ -148,3 +167,10 @@ class EditedMap<K, V : Any> private constructor(
 
 /** [this] with [changes] made to it ([EditedMap.edited]): held, never copied, where it is not an edited map already. */
 fun <K, V : Any> Map<K, V>.edited(changes: Map<K, V?>): EditedMap<K, V> = EditedMap.of(this).edited(changes)
+
+/** The keys whose values in [this] are not the very ones [earlier] holds ([EditedMap.changedFrom]); null where that is not known. */
+fun <K> Map<K, *>.changedFrom(earlier: Map<K, *>): Set<K>? = when {
+    this === earlier -> emptySet()
+    this is EditedMap<K, *> -> changedFrom(earlier)
+    else -> null
+}

@@ -30,6 +30,7 @@ import de.fabmax.kool.scene.geometry.IndexedVertexList
 import de.fabmax.kool.scene.geometry.PrimitiveType
 import de.fabmax.kool.util.Uint8Buffer
 import de.fabmax.kool.util.Viewport
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
@@ -46,6 +47,9 @@ import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
 import dittocad.viewport.Sheet
 import dittocad.viewport.Smoothing
+import dittocad.viewport.drawnBox
+import dittocad.viewport.isAfter
+import dittocad.viewport.seenAfter
 import kotlinx.coroutines.CompletableDeferred
 import de.fabmax.kool.scene.Scene as KoolScene
 
@@ -349,7 +353,8 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
     private fun sync(scene: Scene): Placing {
         // The scene of the last frame again, as every frame of a view being turned is: nothing to look over, and nothing made.
         synced?.let { (last, placing) -> if (last === scene) return placing }
-        val placed = scene.bodies.map { it.mesh.placed() }
+        // The bodies after the scene's own drawn where it carries them from where they stand ([Scene.afterSeen]).
+        val placed = scene.bodies.mapIndexed { at, body -> body.mesh.placed().let { if (scene.isAfter(at)) it.seenBy(scene) else it } }
         val (held, unused) = batches.hold(placed.map { it.source })
         if (slots.room(batches.slotsUsed)) {
             shaders.bindSlots(slots.texture)
@@ -474,7 +479,7 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
                     aloneUploads++
                     model.addNode(it)
                 }
-                node.place(body, motion)
+                node.place(scene.drawnBox(index), motion)
                 node.show(first)
                 nodes += index to node
             }
@@ -525,7 +530,8 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
     /** The scene and sheets last measured, and the sphere round them: the same for every frame of a view being turned. */
     private var bounded: Triple<Scene, List<Sheet>, Pair<Vec3, Double>?>? = null
 
-    private fun measured(frame: ModelFrame): Pair<Vec3, Double>? = sphereRound(frame.scene.bodies, frame.sheets)
+    private fun measured(frame: ModelFrame): Pair<Vec3, Double>? =
+        sphereRound(frame.scene.bodies.indices.mapNotNull(frame.scene::drawnBox), frame.sheets)
 
     fun release() {
         alone.values.flatten().forEach { it.release() }
@@ -570,6 +576,9 @@ internal class Placed(val source: BodyMesh, val motion: Transform?)
 
 /** A scene's bodies' slots in their batches and their placements, a body's each in the scene's order. */
 private class Placing(val slots: IntArray, val placed: List<Placed>)
+
+/** This placing drawn further where [scene] carries the bodies after its own ([Scene.afterSeen]). */
+private fun Placed.seenBy(scene: Scene): Placed = scene.afterSeen?.let { Placed(source, scene.seenAfter(motion)) } ?: this
 
 /**
  * The mesh this one is a rigid move of, and the whole motion from it; itself where it is no move. A motion that
@@ -762,11 +771,11 @@ private class BodyNode(val mesh: BodyMesh, private val shaders: BodyShaders, pac
         addNode(edges)
     }
 
-    /** Draws [body], whose mesh is this node's under [moved] (null: as it is). */
-    fun place(body: SceneBody, moved: Transform?) {
+    /** Draws a body whose mesh, drawn, lies in [box], and is this node's under [moved] (null: as it is). */
+    fun place(box: Aabb?, moved: Transform?) {
         // The mesh's box, as drawn: the body's own bounds are its exact surfaces', which a body new to the scene, as a
         // part placed anew is, measured on this thread as it was first drawn.
-        centre = body.mesh.box?.let { (it.min + it.max) * HALF } ?: centre
+        centre = box?.let { (it.min + it.max) * HALF } ?: centre
         if (moved == motion) return
         motion = moved
         if (moved == null) {
@@ -1021,8 +1030,7 @@ private fun Made.bind(states: FaceStates) {
  * frames' thread for every body new to a scene: half a second for a frame of a hover or a click on a large assembly
  * (RC buggy, 2026-11-24), the window's frames quick meanwhile.
  */
-internal fun sphereRound(bodies: List<SceneBody>, sheets: List<Sheet>): Pair<Vec3, Double>? {
-    val boxes = bodies.mapNotNull { it.mesh.box }
+internal fun sphereRound(boxes: List<Aabb>, sheets: List<Sheet>): Pair<Vec3, Double>? {
     val corners = sheets.flatMap { it.corners }
     if (boxes.isEmpty() && corners.isEmpty()) return null
     val points = boxes.flatMap { listOf(it.min, it.max) } + corners

@@ -116,7 +116,11 @@ fun App(workspace: Workspace, window: TitleBarWindow? = null, icon: Painter? = n
     // Every hold, a key's, a button's or a press on the model's, reads the long-press time chosen (owner report 626).
     val platform = LocalViewConfiguration.current
     val heldFor = remember(platform, workspace.holdTime.chosen) { HeldFor(platform, workspace.holdTime.chosen.millis) }
-    CompositionLocalProvider(LocalViewConfiguration provides heldFor) { WindowContent(workspace, window, icon, quit) }
+    // One painter for each icon, however many places in the window draw it.
+    val painters = LocalIconPainters.current ?: remember { IconPainters() }
+    CompositionLocalProvider(LocalViewConfiguration provides heldFor, LocalIconPainters provides painters) {
+        WindowContent(workspace, window, icon, quit)
+    }
 }
 
 @Composable

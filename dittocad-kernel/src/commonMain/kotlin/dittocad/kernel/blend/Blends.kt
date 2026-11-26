@@ -166,8 +166,10 @@ object Blends {
 
     /**
      * The blend swept along its edges, their ends moved to make room for it; where that cannot be made, as a blend that
-     * takes the whole of an edge beside it, the blend cut away from the body instead, and where neither can, blends of
-     * both kinds made in turn ([InTurn]). What the sweep said stands where
+     * takes the whole of an edge beside it, a fillet whose ball comes to a wall's rim swept rolling over the rim
+     * ([OverRims]), else the blend cut away from the body, and where none can, blends of both kinds made in turn
+     * ([InTurn]). Where a ball comes to a rim and nothing builds the blend, what stopped the roll over the rim is said.
+     * Otherwise what the sweep said stands where
      * the cut does not apply either, unless an edge turns round a corner tighter than the blend: then that is why, and
      * it is said of that edge ([tightCorner]). So it does where the cut applies and cannot be made, unless the blend's
      * size is what was refused: the size the sweep fits is no limit of the cut's, which carries a blend past the edges
@@ -182,7 +184,8 @@ object Blends {
             is Outcome.Done -> swept.value
             is Outcome.Failed -> body.rolledOff(edges, section, swept.failure.at, name, tolerance)
         }
-        if (built != null) return built
+        val overRims = if (built == null) body.overRimmed(edges, section, name, tolerance) else null
+        (built ?: (overRims as? Outcome.Done)?.value)?.let { return it }
         val tight = tightCorner(body, edges, section, tolerance)
         val refused = tight ?: (swept as Outcome.Failed).failure
         val made = SectionCut.of(body, edges, section, name, tolerance)?.let { outcomeOf(it::result) }
@@ -195,14 +198,18 @@ object Blends {
             )
         }
         val again = { on: Body, chosen: List<Edge> -> blended(on, chosen, section, name, tolerance) }
-        return InTurn(body, edges, tolerance, again).result()
-            ?: throw FailureException(
-                if (made is Outcome.Failed && refused.kind == FailureKind.INVALID_INPUT) {
-                    made.failure.let { it.copy(fix = it.fix ?: refused.fix) }
-                } else {
-                    refused
-                },
-            )
+        return InTurn(body, edges, tolerance, again).result() ?: throw FailureException(refusal(overRims, made, refused))
+    }
+
+    /**
+     * Why nothing built the blend: what stopped a ball rolling over a rim, else what the cut ran into where the sweep
+     * refused the size, keeping the size the sweep fits where the cut names none, else what the sweep or the tight
+     * corner said.
+     */
+    private fun refusal(overRims: Outcome<Body>?, made: Outcome<Body>?, refused: Failure): Failure = when {
+        overRims is Outcome.Failed -> overRims.failure
+        made is Outcome.Failed && refused.kind == FailureKind.INVALID_INPUT -> made.failure.let { it.copy(fix = it.fix ?: refused.fix) }
+        else -> refused
     }
 
     /**
@@ -292,6 +299,21 @@ object Blends {
         }.orNull()
     }
 
+    /**
+     * A fillet of [edges] whose ball, rolled between an edge's faces, would touch one past its rim: the edges split where
+     * the ball comes to the rim and swept, the ball rolling over the rim past there ([OverRims]); null where no ball
+     * comes to a rim.
+     */
+    private fun Body.overRimmed(edges: List<Edge>, section: Section, name: String, tolerance: Tolerance): Outcome<Body>? {
+        val round = (section as? Section.Round)?.takeUnless { it.varies } ?: return null
+        return when (val overs = outcomeOf { OverRims.of(this, edges, round.radius, name, tolerance) }) {
+            is Outcome.Done -> overs.value?.let { over ->
+                outcomeOf { BlendBuild(over.body, over.edges, { section }, name, tolerance, overs = over).result() }
+            }
+            is Outcome.Failed -> overs
+        }
+    }
+
     private fun radiusOf(edge: Edge): Double? = (edge.curve as? Circle)?.radius?.takeIf { !edge.isClosed }
 
     /** Those of [edges] that are arcs tighter than [section] is wide, turning round the body ([tightCorner]). */
@@ -328,7 +350,10 @@ private class BlendBuild(
     private val tolerance: Tolerance,
     /** The steps the blend covers where its ball rolls off a face ([OverStep]). */
     private val steps: List<OverStep> = emptyList(),
+    /** Where the ball rolls over a wall's rim, the wall under it gone ([OverRims]). */
+    private val overs: OverRims? = null,
 ) {
+    private val overRolls: Map<Edge, OverRoll> = overs?.rolls.orEmpty()
     private val uses = body.usesOf
     private val chosen = edges.distinct().ifEmpty {
         fail(FailureKind.INVALID_INPUT, "no edge to blend", remedy = "select at least one edge")
@@ -346,9 +371,11 @@ private class BlendBuild(
     private val varying: Map<Edge, VaryingSweep> = chosen.filter {
         (sections.getValue(it) as? Section.Round)?.varies == true && it !in varyingRims
     }.associateWith(::varyingSweep)
-    private val pinned = chosen.filter { it !in varying && Pinned.of(it, usersOf(it), sections.getValue(it), tolerance) != null }.toSet()
+    private val pinned = chosen.filter {
+        it !in varying && it !in overRolls && Pinned.of(it, usersOf(it), sections.getValue(it), tolerance) != null
+    }.toSet()
     private val curved = chosen.filter {
-        it !in varying && it !in pinned && !Rim.fits(it, usersOf(it), tolerance) && !straightBetweenPlanes(it)
+        it !in varying && it !in pinned && it !in overRolls && !Rim.fits(it, usersOf(it), tolerance) && !straightBetweenPlanes(it)
     }
     private val bands: Map<Edge, ChamferBand> = curved.filter { sections.getValue(it) is Section.Flat }
         .associateWith { ChamferBand(it, usersOf(it), sections.getValue(it).size, name) }
@@ -368,10 +395,11 @@ private class BlendBuild(
     }.associateWith { RollingBall(it, overStrips[it]?.uses ?: usersOf(it), sections.getValue(it), name, tolerance) }
     private val openBalls = balls.filterKeys { !it.isClosed }
     private val rims: Map<Edge, Rim> = chosen.filter {
-        (it.curve is Circle || it in pinned) && it !in curved && it !in varying && it !in varyingRims
+        (it.curve is Circle || it in pinned) && it !in curved && it !in varying && it !in varyingRims && it !in overRolls
     }.associateWith(::rim)
     private val arcs = rims.filterKeys { !it.isClosed }
-    private val sweeps: Map<Edge, Sweep> = chosen.filterNot { it in rims || it in curved || it in varying || it in varyingRims }
+    private val sweeps: Map<Edge, Sweep> = chosen
+        .filterNot { it in rims || it in curved || it in varying || it in varyingRims || it in overRolls }
         .associateWith(::sweep)
     private val turns = HashMap<Vertex, List<Turn>>()
 
@@ -388,12 +416,14 @@ private class BlendBuild(
             }
         }.also { BlendWork.turned(it.size) }
     }
-    private val ended = sweeps.keys + arcs.keys + openBalls.keys + varying.keys + openBands.keys + varyingRims.keys
+    private val ended = sweeps.keys + arcs.keys + openBalls.keys + varying.keys + openBands.keys + varyingRims.keys + overRolls.keys
     private val joints: Map<Vertex, Joint> = ended.flatMap { listOf(it.startVertex, it.endVertex) }.distinct().let { vertices ->
         val alone = openBalls.mapValues { it.value.ending } + varying.mapValues { it.value.ending } +
             openBands.mapValues { it.value.ending } + varyingRims.mapValues { it.value.ending }
         val corners = Corners(sweeps, arcs, alone, name, tolerance, tolerance.over(body), ::turnsAt)
-        vertices.associateWith { vertex -> steps.firstNotNullOfOrNull { it.jointAt(vertex) } ?: corners.joint(vertex, turnsAt(vertex)) }
+        vertices.associateWith { vertex ->
+            steps.firstNotNullOfOrNull { it.jointAt(vertex) } ?: overs?.jointAt(vertex) ?: corners.joint(vertex, turnsAt(vertex))
+        }
     }
     private val contacts: Map<Pair<Edge, Face>, Stretch> = sweeps.values.flatMap { sweep ->
         listOf(sweep.forward, sweep.backward).map { face -> (sweep.edge to face) to contactStretch(sweep, face) }
@@ -411,6 +441,13 @@ private class BlendBuild(
                 val to = joints.getValue(ending.edge.endVertex).contacts.getValue(ending.edge to face)
                 (ending.edge to face) to Stretch(along(ending.contactOn(face), from, to, ending.edge.midpoint, ending.centre))
             }
+        }.toMap() + overRolls.values.flatMap { roll ->
+            val from = joints.getValue(roll.edge.startVertex).contacts.getValue(roll.edge to roll.floor)
+            val to = joints.getValue(roll.edge.endVertex).contacts.getValue(roll.edge to roll.floor)
+            listOf(
+                (roll.edge to roll.floor) to Stretch(along(roll.floorContact, from, to, roll.edge.midpoint, roll.nearCentre)),
+                (roll.edge to roll.wall) to Stretch(roll.rim),
+            )
         }.toMap() + varying.values.flatMap { cone ->
             listOf(cone.forward, cone.backward).map { face ->
                 val from = joints.getValue(cone.edge.startVertex).contacts.getValue(cone.edge to face)
@@ -439,7 +476,8 @@ private class BlendBuild(
     fun result(): Body {
         requireRoom()
         // An edge the ball rolls on across, or one blended itself, is no edge for a ball to run into: what is made is checked.
-        val rolledAcross = past.values.flatMap { it.ends.keys }.toSet() + chosen + pastStrips.keys + steps.flatMap { it.gone + it.passed }
+        val rolledAcross = past.values.flatMap { it.ends.keys }.toSet() + chosen + pastStrips.keys + steps.flatMap { it.gone + it.passed } +
+            overs?.rims.orEmpty()
         // A ball ending where it rolls off a face is handed on there to the blend past the step ([OverStep]).
         val handed = joints.filterValues { joint -> joint.contacts.keys.map { it.first }.distinct().size > 1 }.keys +
             steps.flatMap { it.ends }
@@ -456,6 +494,7 @@ private class BlendBuild(
                 face.loops.any { loop -> loop.coedges.any { !touchesAtApex(it.edge, face) } }
         }
             .map(::rebuilt)
+            .filter { it.loops.isNotEmpty() }
         val flat = body.faces.filter { it.surface is Plane && touched(it) }.mapTo(HashSet()) { it.name }
         val closed =
             rims.values.filter { it.edge.isClosed }.map(Rim::face) + balls.values.filter { it.edge.isClosed }.map(RollingBall::band) +
@@ -466,7 +505,8 @@ private class BlendBuild(
         val conical = varying.values.map { sweptFace(it.edge, it.forward, it.backward, it.surface, it.surfaceForward) }
         val chamfered = openBands.values.map { sweptFace(it.edge, it.first, it.second, it.surface, it.forward) }
         val canals = varyingRims.values.map { sweptFace(it.edge, it.plane, it.wall, it.surface, it.surfaceForward) }
-        val swept = named(straight + round + rolled + conical + chamfered + canals + closed)
+        val overRims = overRolls.values.map { sweptFace(it.edge, it.first, it.second, it.surface, false) }
+        val swept = named(straight + round + rolled + conical + chamfered + canals + overRims + closed)
         // Blends that meet across a face leave it no room: what each made where they meet is made one.
         val blended = MetAcross(
             Body(faces + swept + joints.values.flatMap(Joint::corners)),
@@ -591,7 +631,8 @@ private class BlendBuild(
     /** Whether the blend changes [face]'s boundary. */
     private fun touched(face: Face): Boolean = face.loops.any { loop ->
         loop.coedges.any {
-            it.endVertex in joints || it.endVertex in past || it.edge in rims || it.edge in curved || it.edge in pastStrips
+            it.endVertex in joints || it.endVertex in past || it.edge in rims || it.edge in curved || it.edge in pastStrips ||
+                it.edge in overRolls
         }
     }
 
@@ -638,7 +679,10 @@ private class BlendBuild(
      */
     private fun requireRoom() {
         val spans =
-            contacts.filterKeys { it.first !in openBalls && it.first !in varying && it.first !in openBands && it.first !in varyingRims }
+            contacts.filterKeys {
+                it.first !in openBalls && it.first !in varying && it.first !in openBands && it.first !in varyingRims &&
+                    it.first !in overRolls
+            }
                 .map { (key, stretch) -> key.first to stretch } +
                 reEndings.toList()
         // An edge the blends either side take the whole of, meeting across it, has no length left and is gone ([MetAcross]).
@@ -669,13 +713,15 @@ private class BlendBuild(
         // on from the apex, as where a blend eases down to it ([EasedCorner]).
         // An edge two blends meet over leaves none, but the links at its end still follow on, whichever way the loop runs
         // along it: a face either side of it may reach its far end first.
-        val kept = { use: Coedge -> use.edge !in gone && !touchesAtApex(use.edge, face) }
+        // A wall's edges a ball rolls over, and the rim it rolls on, are the blend's, not the wall's.
+        val taken = overs?.taken?.get(face).orEmpty()
+        val kept = { use: Coedge -> use.edge !in gone && use.edge !in taken && !touchesAtApex(use.edge, face) }
         val loops = face.loops.map { loop -> loop.coedges }
             .filter { coedges -> coedges.any(kept) }
             .map { coedges ->
                 val start = coedges.indexOfFirst(kept)
                 Loop(
-                    (coedges.drop(start) + coedges.take(start)).fold(emptyList()) { made, use ->
+                    (coedges.drop(start) + coedges.take(start)).filter { it.edge !in taken }.fold(emptyList()) { made, use ->
                         val links = (joints[use.endVertex]?.links?.get(face) ?: past[use.endVertex]?.links?.get(face)).orEmpty()
                         // An edge a blend rolls on across leaves nothing to follow; one two blends meet over ([PartedCorner]) leaves
                         // the cut at its far end.

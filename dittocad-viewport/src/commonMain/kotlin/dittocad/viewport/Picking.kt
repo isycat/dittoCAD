@@ -54,7 +54,8 @@ class Picking(scene: Scene, previous: Picking? = null) {
 
     init {
         val after = scene.after
-        val apart = scene.own.none { it.id in after }
+        // Bodies after the scene's own standing elsewhere than its own are drawn are a section of their own, whatever their ids.
+        val apart = scene.afterSeen != null || scene.own.none { it.id in after }
         val before = listOfNotNull(previous?.head, previous?.tail)
         val kept = previous?.tail?.takeIf { apart && it.from === after }
         when {
@@ -83,6 +84,15 @@ class Picking(scene: Scene, previous: Picking? = null) {
 
     // How many bodies the head has: a body's place in the picking is in the head below it, in the tail past it.
     private val headCount = head.bodies.size
+
+    // Where the bodies after the scene's own stand, from where its own are drawn: a ray goes back there for them.
+    private val afterBack: Transform? = scene.afterSeen?.inverse()
+
+    // [ray], drawn as the scene's own bodies are, as it passes the bodies after them where they stand.
+    private fun tailRay(ray: Ray): Ray = afterBack?.let { Ray(it.point(ray.origin), it.direction(ray.direction), ray.from) } ?: ray
+
+    // [ray] for the body at [at]: [tailRay], gone back where the bodies after the scene's own stand, for one of them.
+    private fun rayAt(at: Int, ray: Ray, tailRay: Ray): Ray = if (at < headCount) ray else tailRay
 
     /** How many bodies' boxes this picking has put in trees of its own, the first ray made them for. */
     val bodiesTreed: Int get() = head.bodiesTreed + if (tailMade) checkNotNull(tail).bodiesTreed else 0
@@ -250,7 +260,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
         val bounds: Aabb?
             get() {
                 if (!boundsFound) {
-                    boundsMade = faces.bounds?.let { box -> moved?.let { movedBox(box, it) } ?: box }
+                    boundsMade = faces.bounds?.let { box -> moved?.let(box::movedBy) ?: box }
                     boundsFound = true
                 }
                 return boundsMade
@@ -349,17 +359,22 @@ class Picking(scene: Scene, previous: Picking? = null) {
     }
 
     /** Every face [ray] meets, each once where it first meets it and how far along the ray that is, nearest first. */
-    fun hitsAlong(ray: Ray): List<Pair<FaceKey, Double>> = listOfNotNull(head, tail).flatMap { it.bodies }.flatMap { body ->
+    fun hitsAlong(ray: Ray): List<Pair<FaceKey, Double>> = tailRay(ray).let { afterRay ->
+        listOfNotNull(head, tail).flatMap { it.bodies }.withIndex().flatMap { (at, body) -> hitsOf(body, rayAt(at, ray, afterRay)) }
+    }.sortedBy { it.second }
+
+    // Every face of [body] [ray] meets, each where it first meets it, in the mesh's order of faces.
+    private fun hitsOf(body: Placed, ray: Ray): List<Pair<FaceKey, Double>> {
         val along = body.rayFor(ray)
         val made = body.faces.made(work, listed, treed)
         work.add(made.size)
         // In the mesh's order of faces where two are met as far, as they always were.
-        (0 until made.size).mapNotNull { index ->
+        return (0 until made.size).mapNotNull { index ->
             val mesh = made.meshOf(index) ?: return@mapNotNull null
             val met = if (entry(along, made.boundsOf(index)).isInfinite()) Double.POSITIVE_INFINITY else nearestHit(along, mesh)
             met.takeIf { it.isFinite() }?.let { Triple(body.keyOf(index, made), it, made.orderOf(index)) }
         }.sortedBy { it.third }.map { it.first to it.second }
-    }.sortedBy { it.second }
+    }
 
     // A ray's search is one object, its limit and what it finds kept in fields, each tree's stack kept with it: as
     // lambdas, every body and every face a ray reached made closures and boxes of their own, a frame's garbage.
@@ -389,7 +404,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
             this.visits = visits
             val tail = tail
             var work = runIn(head, 0, ray)
-            if (tail != null) work += runIn(tail, headCount, ray)
+            if (tail != null) work += runIn(tail, headCount, tailRay(ray))
             return work
         }
 
@@ -426,6 +441,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
         BoxTree.Found,
         BodyVisits {
         private var ray = NO_RAY
+        private var afterRay = NO_RAY
         private var stack = IntArray(STACK)
         private val triangles = TriangleSearch()
         private lateinit var placed: Placed
@@ -452,6 +468,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
         /** This search started again for [ray], nothing found; [warmOnly] as [hitAt] says. */
         fun from(ray: Ray, warmOnly: Boolean = false): FaceSearch {
             this.ray = ray
+            afterRay = tailRay(ray)
             this.warmOnly = warmOnly
             along = ray
             nearest = Double.POSITIVE_INFINITY
@@ -467,7 +484,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
 
         override fun visit(at: Int) {
             placed = placedAt(at)
-            along = placed.rayFor(ray)
+            along = placed.rayFor(rayAt(at, ray, afterRay))
             // The bodies of a leaf of the tree of bodies come together: one whose own box the ray passes by, or enters
             // past what is found, is never bounded for it.
             // Read as a plain number: a number that may be null is boxed, one for each body a ray passes.
@@ -525,6 +542,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
         BoxTree.Found,
         BodyVisits {
         private var ray = NO_RAY
+        private var afterRay = NO_RAY
         private var limit = 0.0
         private var stack = IntArray(STACK)
         private val triangles = TriangleSearch()
@@ -539,6 +557,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
         /** This search started again for [ray], as far as [limit], nothing met; [warmOnly] as [meetsBefore] says. */
         fun from(ray: Ray, limit: Double, warmOnly: Boolean = false): MeetSearch {
             this.ray = ray
+            afterRay = tailRay(ray)
             this.limit = limit
             this.warmOnly = warmOnly
             along = ray
@@ -552,7 +571,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
 
         override fun visit(at: Int) {
             val placed = placedAt(at)
-            along = placed.rayFor(ray)
+            along = placed.rayFor(rayAt(at, ray, afterRay))
             // As a search for the nearest face: a body whose own box the ray passes by is never bounded for it.
             val box = placed.faces.bounds ?: return
             if (met || entry(along, box) >= limit) return
@@ -653,17 +672,6 @@ class Picking(scene: Scene, previous: Picking? = null) {
         // Rays parallel to a triangle's plane, to within this, miss it.
         const val PARALLEL = 1e-12
 
-        /** [box] with its eight corners moved by [move], bounded again: what the box's contents moved lie within. */
-        fun movedBox(box: Aabb, move: Transform): Aabb {
-            // About the moved centre, each axis as far as the box's half-widths reach along the moved row: the box about
-            // the moved corners, with no corner made (each face of each placed part bounded so, as a large file opens).
-            val centre = move.point((box.min + box.max) * HALF)
-            val half = (box.max - box.min) * HALF
-            val reach = { row: Vec3 -> abs(row.x) * half.x + abs(row.y) * half.y + abs(row.z) * half.z }
-            val out = Vec3(reach(move.row0), reach(move.row1), reach(move.row2))
-            return Aabb(centre - out, centre + out)
-        }
-
         /** How far along [ray] it enters [box], or infinity where it misses. */
         fun entry(ray: Ray, box: Aabb): Double {
             var near = ray.from
@@ -731,6 +739,3 @@ class Picking(scene: Scene, previous: Picking? = null) {
 /** Corners of a triangle, and axes of space. */
 private const val CORNERS = 3
 private const val AXES = 3
-
-// Half of a box's width, from its centre.
-private const val HALF = 0.5

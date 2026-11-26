@@ -14,9 +14,13 @@ import dittocad.kernel.topology.locate
 /** The nearest face a ray meets on exact geometry, independent of how the face is meshed. */
 fun pickExact(scene: Scene, ray: Ray, tolerance: Tolerance = Tolerance.DEFAULT): FaceKey? {
     val line = Line(ray.origin, ray.direction)
-    return scene.bodies.flatMap { body ->
-        val reach = ray.origin.distanceTo(body.body.bounds.center) + body.body.bounds.size.length
-        body.body.faces.mapNotNull { face -> nearestHit(face, line, reach, tolerance)?.let { it to FaceKey(body.id, face) } }
+    // The bodies after the scene's own are met where they stand, the ray gone back there ([Scene.afterSeen]).
+    val back = scene.afterSeen?.inverse()
+    val afterLine = back?.let { Line(it.point(ray.origin), it.direction(ray.direction)) } ?: line
+    return scene.bodies.withIndex().flatMap { (at, body) ->
+        val along = if (scene.isAfter(at)) afterLine else line
+        val reach = along.origin.distanceTo(body.body.bounds.center) + body.body.bounds.size.length
+        body.body.faces.mapNotNull { face -> nearestHit(face, along, reach, tolerance)?.let { it to FaceKey(body.id, face) } }
     }.minByOrNull { it.first }?.second
 }
 

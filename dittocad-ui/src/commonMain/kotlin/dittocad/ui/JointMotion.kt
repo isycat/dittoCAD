@@ -33,7 +33,7 @@ internal suspend fun Session.sweep(index: Int) {
     val bodies = { part: PartId -> resultOf(part).evaluation.bodies.values }
     val parts = document.parts.map { it.id }
     // Parts already in each other's space are left to pass through each other.
-    val collider = Collider(start, bodies, collisionMeshes())
+    val collider = Collider(start, bodies, collisionMeshes(), placedBoxes())
     val already = collider.pairs(start, parts.toSet())
     view.stopped = null
     try {

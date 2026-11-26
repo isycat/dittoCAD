@@ -46,6 +46,8 @@ import dittocad.viewport.SceneBody
 import dittocad.viewport.Smoothing
 import dittocad.viewport.TangentEdges
 import dittocad.viewport.fromWorld
+import dittocad.viewport.keeping
+import dittocad.viewport.withOwn
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -67,13 +69,6 @@ class PartView(internal val session: Session) {
 
     /** Whether a part is being edited, the session's [Session.part]; false while the document is looked at as a whole. */
     var inPart: Boolean by mutableStateOf(true)
-        private set
-
-    /**
-     * Where the view stands while the document is looked at whole: where the part opened stood as the view left it, so
-     * that part moved moves on screen as any other does (owner report 654); null in a part, which is seen from itself.
-     */
-    internal var frame: Transform? by mutableStateOf(null)
         private set
 
     /**
@@ -238,7 +233,6 @@ class PartView(internal val session: Session) {
             // Which parts there are, in order: an edit of a part's features makes the document's list anew, not this.
             partsListed(session.document.parts),
             session.joined().placements,
-            frame,
             session.gesturing,
             peeksUnder,
             // The overlap of the clash picked, the one drawn (owner report 573): the same list while its pair's answer
@@ -275,19 +269,18 @@ class PartView(internal val session: Session) {
     private val theirsDrawn = HashMap<String, TheirsDrawn>()
 
     /**
-     * Another part's bodies as last drawn: for [scene], placed at [placed], which is [placement] seen [from] where the
-     * view stands. Kept by those, so a drawing where none of them changed works out no placement of the part again.
+     * Another part's bodies as last drawn: for [scene], placed at [placed], where [placement] puts it, wherever the view
+     * stands. Kept by those, so a drawing where none of them changed works out no placement of the part again.
      */
     private class TheirsDrawn(
         val scene: Scene,
-        val from: Transform,
         val placements: Map<PartId, Transform>,
         val placement: Transform?,
         val placed: Transform,
         val theirs: TheirBodies,
     )
 
-    /** How many times another part's place was worked out for a drawing: again only where it or the view's moved. */
+    /** How many times another part's place was worked out for a drawing: again only where it moved. */
     internal var placesWorked = 0
         private set
 
@@ -316,15 +309,15 @@ class PartView(internal val session: Session) {
             placedOwn != Transform.IDENTITY -> ownBodies.map { it.movedBy(placedOwn).also { meshesMoved++ } }
             else -> ownBodies
         }
-        // Where the view stands, undone once for every part, not once a part ([seenFromActive]): the RC buggy's 642 each
-        // undid it at each step of a drag, 15 MB over sixty frames (2026-11-20).
-        val fromView = session.viewFrame().inverse()
+        // The other parts stand where the assembly places them, wherever the view stands: the view's frame carries them
+        // as they are drawn ([Scene.afterSeen]), so a part opened or left places none of them again (PERF-67).
+        val seen = othersSeenFrom(session.viewFrame())
         val placements = session.joined().placements
         // An instance opened is drawn as the part edited, where it stands; its source among the others, where it stands.
         // Listed straight into lists of their size: a list of every part made on the way to each was made again.
         val seenAs = session.seenAs
         val parts = session.document.parts
-        val others = othersNow(OthersKept.Source(parts, seenAs, fromView, session.evaluated, placements))
+        val others = othersNow(OthersKept.Source(parts, seenAs, session.evaluated, placements))
         val after = others.bodies
         // With the document looked at whole, a tool stands where its part does, and where parts clash is drawn see-through
         // in red over them.
@@ -335,11 +328,15 @@ class PartView(internal val session: Session) {
         }
         // The other parts' volumes drawn after the part's own as found for the drawing before, where nothing is hidden and
         // no tool shown: a step of one part's edit finds where its own volumes' faces stand alone.
-        val joined = if (own === drawnOwn.bodies && drawnOwn.after.bodies.isEmpty()) Scene(drawnOwn.found, after) else Scene(own, after)
+        val joined = if (own === drawnOwn.bodies && drawnOwn.after.bodies.isEmpty()) {
+            Scene(drawnOwn.found, after, seen)
+        } else {
+            Scene(own, after, seen)
+        }
         val scene = if (hidden.isEmpty() && shownTools.isEmpty()) {
             joined
         } else {
-            Scene(joined.bodies.filter { BodyId(it.id) !in hidden } + shownTools)
+            joined.keeping { BodyId(it.id) !in hidden }.let { kept -> kept.withOwn(kept.own + shownTools) }
         }
         return Drawing(scene, joined.bodies, others.sorted, own, session.seenAs, shownTools)
     }
@@ -352,9 +349,9 @@ class PartView(internal val session: Session) {
      * those alone drawn again ([OthersKept.again]); else each looked at.
      */
     private fun othersNow(source: OthersKept.Source): OthersKept {
-        val others = othersKept?.again(source) { theirBodiesOf(it, source.from, source.placements) }?.also { othersCarried++ } ?: run {
+        val others = othersKept?.again(source) { theirBodiesOf(it, source.placements) }?.also { othersCarried++ } ?: run {
             val theirs = theirsNow(source.parts.size) { into ->
-                source.parts.forEach { if (it.id != source.seenAs) into(theirBodiesOf(it.id, source.from, source.placements)) }
+                source.parts.forEach { if (it.id != source.seenAs) into(theirBodiesOf(it.id, source.placements)) }
             }
             OthersKept.of(source, theirs, othersDrawnOf(theirs), othersOf(theirs))
         }
@@ -403,26 +400,27 @@ class PartView(internal val session: Session) {
     }
 
     /**
-     * Part [part]'s bodies where its joints place it, among [placements], seen [from] where the view stands: as last drawn where
-     * neither it nor its result nor the view moved since, so a drag moves the meshes of the parts it moves alone, and its
-     * place is worked out again only then (each edit step of one part placed all the RC buggy's 642 again).
+     * Part [part]'s bodies where its joints place it, among [placements], wherever the view stands: as last drawn where
+     * neither it nor its result moved since, so a drag moves the meshes of the parts it moves alone, and its place is
+     * worked out again only then (each edit step of one part placed all the RC buggy's 642 again; each part opened or
+     * left placed them all again, PERF-67).
      */
-    private fun theirBodiesOf(part: PartId, from: Transform, placements: Map<PartId, Transform>): TheirBodies {
+    private fun theirBodiesOf(part: PartId, placements: Map<PartId, Transform>): TheirBodies {
         val result = session.resultOf(part)
         val drawn = theirsDrawn[part.value]?.takeIf { it.scene === result.scene }
         // Where its joints place it, as last found while the joints were placed so: looked up by its id, boxed, only
         // where they were placed again.
         val placement = if (drawn != null && drawn.placements === placements) drawn.placement else placements[part]
-        if (drawn != null && drawn.placement == placement && drawn.from == from) return drawn.theirs
+        if (drawn != null && drawn.placement == placement) return drawn.theirs
         placesWorked++
-        val placed = from after (placement ?: Transform.IDENTITY)
+        val placed = placement ?: Transform.IDENTITY
         // Placed with the evaluation, off the window's thread, where it placed them as they stand now: a large file
         // opened placed every part's volumes in the one frame that took its result in (the RC buggy's, 327 MB).
         val bodies = drawn?.takeIf { it.placed == placed }?.theirs?.bodies
             ?: session.placedAhead(part, result.scene, placed)?.also { meshesMoved += it.moved }?.bodies
             ?: placedAmongOthers(part, result, placed) { meshesMoved++ }
         return TheirBodies(part, result.scene, bodies).also {
-            theirsDrawn[part.value] = TheirsDrawn(result.scene, from, placements, placement, placed, it)
+            theirsDrawn[part.value] = TheirsDrawn(result.scene, placements, placement, placed, it)
         }
     }
 
@@ -460,7 +458,7 @@ class PartView(internal val session: Session) {
             ?.map(session.painting::outsideContext) ?: bodies
         drawn === session.scene -> ownDrawn?.takeIf { (scene, at, _) -> scene === drawn && at == placed }?.third
             ?: (
-                session.placedAhead(session.seenAs, drawn, placed)?.also { meshesMoved += it.moved }?.bodies
+                session.placedAhead(session.seenAs, drawn, placed, own = true)?.also { meshesMoved += it.moved }?.bodies
                     ?: bodies.map { session.painting.outsideContext(it).movedBy(placed).also { meshesMoved++ } }
                 ).also { ownDrawn = Triple(drawn, placed, it) }
         else -> bodies.map { session.painting.outsideContext(it).movedBy(placed) }
@@ -484,7 +482,15 @@ class PartView(internal val session: Session) {
         val drawn = ghosts
         // Each body asked after by its id's text: as a body's id, every body of every part was boxed to ask.
         val ids = drawn.mapTo(HashSet(drawn.size)) { it.value }
-        if (drawn.isEmpty()) base.scene else Scene(base.scene.bodies + base.every.filter { it.id in ids })
+        if (drawn.isEmpty()) {
+            base.scene
+        } else {
+            // Each where it stands: the part opened's with its own, another part's with the others, the view's frame
+            // carrying them ([Scene.afterSeen]).
+            val (theirs, own) = base.every.filter { it.id in ids }.partition { ofAnotherPart(it.id) }
+            val scene = base.scene
+            Scene(scene.own + own, if (theirs.isEmpty()) scene.after else SceneBodies(scene.after.bodies + theirs), scene.afterSeen)
+        }
     }
 
     // Each assembly's bodies as last found, with its parts' bodies they were found from, in order ([bodiesIn]). Read and
@@ -892,10 +898,10 @@ class PartView(internal val session: Session) {
         }
 
         private fun go(visit: Visit) {
-            reframing {
-                if (visit.part in session.document.partsById) session.active = visit.part
-                inPart = visit.inPart
-            }
+            // The camera is kept in the world's frame: the view going to the part's frame keeps every point on its pixel
+            // and the world's vertical up (report 655), and no other part moves for it.
+            if (visit.part in session.document.partsById) session.active = visit.part
+            inPart = visit.inPart
             editing = visit.editing
             operation = visit.operation
             reaching = null
@@ -998,49 +1004,13 @@ class PartView(internal val session: Session) {
         pointing = null
     }
 
-    /**
-     * Makes [change] to the part opened or to whether the document is looked at whole, the view going with it so every
-     * point stays on its pixel and the world's vertical stays up (report 655): the model is drawn from where the part
-     * opened stands, as the document looked at whole is, from where the part last opened stands.
-     */
-    private fun reframing(change: () -> Unit) {
-        val was = session.viewFrame()
-        change()
-        val to = if (inPart) null else session.joined().placements[session.seenAs] ?: Transform.IDENTITY
-        val seen = SeenFrom(to, session.seenAs, session.active)
-        reframeTo = null
-        // Where the view is to stand moves the other parts: they are placed there behind the window, the view standing
-        // where it stood till they are, the part opened drawn where it stands from there. A part of the RC buggy opened
-        // moved the 643 others' meshes on the window's thread, 106 MB (2026-11-19).
-        if ((to ?: session.joined().placements[session.seenAs] ?: Transform.IDENTITY) != was &&
-            session.placeAside(seen) { if (reframeTo == seen) reframedTo(seen.frame) }
-        ) {
-            frame = was
-            reframeTo = seen
-        } else {
-            reframedTo(to)
-        }
-    }
-
-    /** The view put at [to]: the camera, kept in the world's frame, keeps every point on its pixel. */
-    private fun reframedTo(to: Transform?) {
-        reframeTo = null
-        frame = to
-    }
-
-    // Where the view is to stand once the other parts are placed for it behind the window; null where it stands there.
-    private var reframeTo: SeenFrom? by mutableStateOf(null)
-
-    /** Whether the other parts are being placed behind the window for where the view is to stand ([reframing]). */
-    val placing: Boolean get() = reframeTo != null
-
     /** Opens [part] for editing, or with null goes to the document as a whole; nothing stays picked, and no sketch open. */
     fun enterPart(part: PartId?) = steps.taking {
         session.leaveTool()
-        reframing {
-            part?.takeIf { id -> id in session.document.partsById }?.let { session.active = it }
-            inPart = part != null
-        }
+        // The camera is kept in the world's frame: the view going to the part's frame keeps every point on its pixel and
+        // the world's vertical up (report 655), and no other part moves for it.
+        part?.takeIf { id -> id in session.document.partsById }?.let { session.active = it }
+        inPart = part != null
         // A part opened from outside the assembly open leaves it; one in it keeps it, to come back to.
         if (part != null && assembly?.let { it in session.document.assembliesHolding(part) } != true) assemblyOpen = null
         sketch.open(null)
@@ -1104,15 +1074,14 @@ class PartView(internal val session: Session) {
      * action bar asks after them each time the drawing changes, and a large part picked listed every face of it then.
      */
     fun bodiesOf(picked: Selection): Set<BodyId> {
-        fun drawn(keep: (String) -> Boolean): Set<BodyId> =
-            shown.bodies.mapNotNullTo(HashSet()) { BodyId(it.id).takeIf { _ -> keep(it.id) } }
+        // Those of [ids] drawn, each looked up in the scene: the scene's every body asked whose it is, for a part picked
+        // in the RC buggy, at each of the action bar's questions of a pick.
+        fun drawn(ids: Iterable<BodyId>): Set<BodyId> = shown.let { scene -> ids.filterTo(HashSet()) { scene.body(it.value) != null } }
         return when (picked) {
-            is Selection.Body -> drawn { it == picked.id.value }
-            is Selection.Bodies -> picked.ids.mapTo(HashSet()) { it.value }.let { ids -> drawn { it in ids } }
-            is Selection.Part -> drawing.let { now -> drawn { now.partOf(it) == picked.id } }
-            is Selection.Assembly -> session.document.partsWithin(picked.id).mapTo(HashSet()) { it.id }.let { held ->
-                drawing.let { now -> drawn { now.partOf(it) in held } }
-            }
+            is Selection.Body -> drawn(listOf(picked.id))
+            is Selection.Bodies -> drawn(picked.ids)
+            is Selection.Part -> drawn(drawing.bodiesOf(picked.id))
+            is Selection.Assembly -> drawing.let { now -> drawn(session.document.partsWithin(picked.id).flatMap { now.bodiesOf(it.id) }) }
             else -> highlighted.bodiesOf(highlightedFaces(session, picked))
         }
     }
@@ -1224,7 +1193,10 @@ class Drawing internal constructor(
     private val toolIds: Set<String> by lazy { tools.mapTo(HashSet()) { it.id } }
 
     /** The part the body [body] of the scene is of. */
-    fun partOf(body: String): PartId = others.ofBody[body] ?: active
+    fun partOf(body: String): PartId {
+        bodiesAsked++
+        return others.ofBody[body] ?: active
+    }
 
     /** Whether the body [body] of the scene is of a part other than the one being edited. */
     fun ofAnother(body: String): Boolean = body in others.ofBody
@@ -1234,6 +1206,12 @@ class Drawing internal constructor(
 
     /** The bodies of [part], hidden or not. */
     fun bodiesOf(part: PartId): Set<BodyId> = if (part == active) ownBodies else others.byPart[part].orEmpty()
+
+    companion object {
+        /** How many bodies have been asked whose part they are ([partOf]): work, counted and never timed. */
+        var bodiesAsked = 0L
+            private set
+    }
 }
 
 /** A part other than the one being edited, the [scene] of its result, and its [bodies] as drawn. */
@@ -1364,7 +1342,8 @@ internal fun boundsSeen(
     placed: Map<PartId, PlacedAhead> = emptyMap(),
 ): Aabb? {
     val (frame, seenAs, active) = seen
-    val from = lazy { (frame ?: placements[seenAs] ?: Transform.IDENTITY).inverse() }
+    // The other parts stand where the assembly places them; seen from the view's frame, they are carried from there.
+    val from = othersSeenFrom(frame)
     val own = ownPlacedFrom(frame, placements[seenAs])
     val all = BoxesReach()
     // Gone through by the ids as the maps hold them, boxed: a part's id taken out of an entry and looked up by was boxed
@@ -1379,8 +1358,8 @@ internal fun boundsSeen(
         val bounds = result.bounds ?: continue
         val move = when {
             part == opened -> own
-            else -> placedBy[part]?.takeIf { it.scene === result.scene }?.at
-                ?: (from.value after (placementsBy[part] ?: Transform.IDENTITY))
+            else -> (placedBy[part]?.takeIf { it.scene === result.scene && !it.own }?.at ?: placementsBy[part] ?: Transform.IDENTITY)
+                .let { at -> from?.after(at) ?: at }
         }
         all.take(bounds, move)
     }

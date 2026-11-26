@@ -45,6 +45,7 @@ import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.MIRROR_IMAGE
 import dittocad.model.evaluation.Names
+import dittocad.model.evaluation.PlacedPartBoxes
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.TargetChange
 import dittocad.model.evaluation.TargetsBefore
@@ -205,8 +206,6 @@ class Session(
      * nothing does, or nothing has held yet.
      */
     internal val lastGoodScene: Scene? get() = lastGood[active]?.takeIf { it !== resultOf(active) }?.scene
-
-    internal val placingsAside = PlacingsAside()
 
     /** Where the parts clash, as last found beside the engine; null before it is, or with one part. */
     internal var clashing: Clashing? by mutableStateOf(null)
@@ -921,6 +920,9 @@ class Session(
 
     /** The orders a dragged row is weighed by, those that repeat from one place to the next kept. */
     internal val placings = Placings()
+
+    /** The parts' boxes as the last drag began, which the next one starts from ([placedBoxes]). */
+    internal var keptBoxes: PlacedPartBoxes? = null
 
     /** What evaluating part [part] found, and its bodies as the viewport draws them. */
     fun resultOf(part: PartId): PartResult = evaluated.resultOf(part) ?: unevaluated

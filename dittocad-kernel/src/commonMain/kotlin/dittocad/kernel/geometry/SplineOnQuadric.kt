@@ -1,14 +1,15 @@
 package dittocad.kernel.geometry
 
 import dittocad.kernel.math.Vec3
+import kotlin.math.abs
 
 /**
  * Whether every point of this surface lies within the tolerance of [quadric], a plane, a cylinder or a sphere, proven:
  * a file writes a cylinder's wall as a B-spline that lies on it to the file's accuracy, and the two meet over the whole
- * patch, not in a curve ([Keeping]).
+ * patch, not in a curve ([Keeping]). Faces on it may [reach] past its border, where it runs on along its slope.
  */
-internal fun BSplineSurface.liesOn(quadric: Surface, tolerance: Tolerance): Boolean =
-    Levels.of(quadric, tolerance)?.let { levels -> Keeping(this, levels).let { keeping -> levels.forms.all(keeping::keeps) } } ?: false
+internal fun BSplineSurface.liesOn(quadric: Surface, tolerance: Tolerance, reach: Double = 0.0): Boolean =
+    Keeping.of(this, quadric, tolerance.linear, reach)?.let { keeping -> keeping.sides.all(keeping::keeps) } ?: false
 
 /**
  * Whether no point of this surface lies further than the tolerance on one side of [quadric], proven ([Keeping]): it
@@ -16,31 +17,41 @@ internal fun BSplineSurface.liesOn(quadric: Surface, tolerance: Tolerance): Bool
  * lying on a pin's cylinder, rests on that cylinder along the wall's edge and leaves it, and was searched for a curve
  * all along that edge, several times over and seconds each, its curves ending off the vertices made where they stop.
  */
-internal fun BSplineSurface.keepsToOneSideOf(quadric: Surface, tolerance: Tolerance): Boolean =
-    Levels.of(quadric, tolerance)?.let { levels -> Keeping(this, levels).let { keeping -> levels.forms.any(keeping::keeps) } } ?: false
+internal fun BSplineSurface.keepsToOneSideOf(quadric: Surface, tolerance: Tolerance, reach: Double = 0.0): Boolean =
+    Keeping.of(this, quadric, tolerance.linear, reach)?.let { keeping -> keeping.sides.any(keeping::keeps) } ?: false
 
 /**
- * Whether every point of a surface keeps a form of a quadric's [levels] at or above nought, proven: a point within the
- * tolerance of a quadric holds its implicit value between two levels, and that value along a Bézier piece of the
- * surface, the homogeneous net put into the quadric's form, is a polynomial whose Bernstein coefficients bound it. A
- * piece not proven by them is halved both ways, which brings its coefficients nearer its values; a point of it outside
- * the levels is a point that does not keep them. A piece no wider than the model's resolution and still not proven is
- * not taken to keep them.
+ * Whether every point of a surface keeps a side of a [quadric] within [t] of it, proven: a point within that of a
+ * quadric holds its implicit value between two levels, and that value along a Bézier piece of the surface, the
+ * homogeneous net put into the quadric's form, is a polynomial whose Bernstein coefficients bound it. A piece not proven
+ * by them is halved both ways, which brings its coefficients nearer its values; a point of it outside the levels is a
+ * point that does not keep them. A piece no wider than the model's resolution and still not proven is not taken to keep
+ * them.
+ *
+ * Past its border, as far as faces on it [reach], the surface runs on along its slope there ([beyond]): a point out
+ * there is a border point moved no further than the reach across the plane it touches. That moves it from the quadric
+ * by no more than the reach times the sine of how far that plane tilts from the quadric's, and the quadric's bend over
+ * the reach. Either the whole surface keeps within the tolerance less the reach, whatever the tilt, or it keeps within
+ * half the tolerance and each border keeps within the rest: tilted by less than the rest allows, or lying far enough
+ * off the quadric on the kept side that no tilt brings it across.
  */
-private class Keeping(private val surface: BSplineSurface, private val levels: Levels) {
-    /** Its Bézier patches, each of (degreeU + 1) by (degreeV + 1) points; null where a weight is not above nought. */
-    private val pieces: List<List<List<Homogeneous>>>? by lazy {
+private class Keeping(private val surface: BSplineSurface, private val quadric: Levels, private val t: Double, private val reach: Double) {
+    val sides: List<Int> = quadric.forms(t)?.indices?.toList().orEmpty()
+    private val bent = reach * reach * quadric.bend(t + reach) / 2
+
+    /** Its Bézier patches, row by row of pieces along u, each of (degreeU + 1) by (degreeV + 1) points; null where a weight is not above nought. */
+    private val grid: List<List<List<List<Homogeneous>>>>? by lazy {
         with(surface) {
             val homogeneous = net.mapIndexed { i, row ->
                 row.mapIndexed { j, p ->
                     val w = weights?.get(i)?.get(j) ?: 1.0
-                    val local = levels.frame(p)
+                    val local = quadric.frame(p)
                     Homogeneous(local.x * w, local.y * w, local.z * w, w)
                 }
             }
             if (homogeneous.any { row -> row.any { it.w <= 0.0 } }) return@lazy null
             val alongU = homogeneous.first().indices.map { j -> bezierPieces(degreeU, knotsU, homogeneous.map { it[j] }) }
-            alongU.first().indices.flatMap { a ->
+            alongU.first().indices.map { a ->
                 val rows = (0..degreeU).map { i -> alongU.map { it[a][i] } }
                 val split = rows.map { bezierPieces(degreeV, knotsV, it) }
                 split.first().indices.map { b -> split.map { it[b] } }
@@ -48,7 +59,34 @@ private class Keeping(private val surface: BSplineSurface, private val levels: L
         }
     }
 
-    fun keeps(form: (Homogeneous, Homogeneous) -> Double): Boolean = pieces?.all { holds(it, form) } == true
+    /** Each border of the surface, piece by piece: its points and those of the row next within. */
+    private val borders: List<Pair<List<Homogeneous>, List<Homogeneous>>> by lazy {
+        val pieces = grid ?: return@lazy emptyList()
+        val acrossU = if (surface.periodU != null) {
+            emptyList()
+        } else {
+            pieces.first().map { it[0] to it[1] } + pieces.last().map { it[it.lastIndex] to it[it.lastIndex - 1] }
+        }
+        val acrossV = if (surface.periodV != null) {
+            emptyList()
+        } else {
+            pieces.map { it.first() }.map { patch -> patch.map { it[0] } to patch.map { it[1] } } +
+                pieces.map { it.last() }.map { patch -> patch.map { it[it.lastIndex] } to patch.map { it[it.lastIndex - 1] } }
+        }
+        // A border closed to a point is no border: what runs past it runs past those that meet there.
+        (acrossU + acrossV).filter { (rim, _) -> wide(listOf(rim)) > 0.0 }
+    }
+
+    fun keeps(side: Int): Boolean {
+        val pieces = grid ?: return false
+        val form = { within: Double -> quadric.forms(within)?.get(side) }
+        val all = { kept: ((Homogeneous, Homogeneous) -> Double)? -> kept != null && pieces.all { row -> row.all { holds(it, kept) } } }
+        if (reach <= 0.0) return all(form(t))
+        val anyTilt = form(t - reach - bent)
+        val tilt = (t / 2 - bent) / reach
+        return (t - reach - bent > 0.0 && all(anyTilt)) ||
+            (tilt > 0.0 && all(form(t / 2)) && borders.all { (rim, next) -> rimKeeps(rim, next, anyTilt, tilt) })
+    }
 
     private fun holds(patch: List<List<Homogeneous>>, form: (Homogeneous, Homogeneous) -> Double): Boolean {
         val coefficients = product(patch, form)
@@ -58,36 +96,140 @@ private class Keeping(private val surface: BSplineSurface, private val levels: L
         if (corners.any { it < 0.0 } || wide(patch) <= Tolerance.DEFAULT.linear) return false
         return halves(patch).all { holds(it, form) }
     }
+
+    /**
+     * Whether the surface carried past [rim], [next] the row within, keeps the side: off it on the kept side by the
+     * reach ([far]), or tilted by less than [tilt].
+     */
+    private fun rimKeeps(
+        rim: List<Homogeneous>,
+        next: List<Homogeneous>,
+        far: ((Homogeneous, Homogeneous) -> Double)?,
+        tilt: Double,
+    ): Boolean {
+        val off = far?.let { product(listOf(rim), it).first() }
+        val turned = turn(rim, next, tilt)
+        if (off?.all { it >= 0.0 } == true || turned.all { it >= 0.0 }) return true
+        val ends = listOf(0 to 0, turned.lastIndex to (off?.lastIndex ?: 0))
+        val endFails = ends.any { (a, b) -> turned[a] < 0.0 && (off == null || off[b] < 0.0) }
+        if (endFails || wide(listOf(rim)) <= Tolerance.DEFAULT.linear) return false
+        val (rims, nexts) = halved(rim) to halved(next)
+        return rimKeeps(rims.first, nexts.first, far, tilt) && rimKeeps(rims.second, nexts.second, far, tilt)
+    }
+
+    /**
+     * The Bernstein coefficients along [rim] of how far the plane the surface touches there may tilt from the
+     * quadric's, by [tilt], less how far it does: [tilt]² |n|² |g|² − |n × g|², the surface's normal n across the rim
+     * from [next] and along it, the quadric's gradient g.
+     */
+    private fun turn(rim: List<Homogeneous>, next: List<Homogeneous>, tilt: Double): DoubleArray {
+        val c = Bernstein.of(rim)
+        val d = Bernstein.of(next).zip(c) { n, r -> n - r }
+        val e = c.map { it.derivative() }
+        // A rational point's derivative is w X' − w' X over w², the weight last of the coordinates.
+        val across = c.dropLast(1).zip(d.dropLast(1)) { x, dx -> c.last() * dx - d.last() * x }
+        val along = c.dropLast(1).zip(e.dropLast(1)) { x, ex -> c.last() * ex - e.last() * x }
+        val normal = cross(across, along)
+        val g = quadric.gradient(c)
+        val tilted = cross(normal, g)
+        return (dot(normal, normal) * dot(g, g) * (tilt * tilt) - dot(tilted, tilted)).coefficients
+    }
+
+    companion object {
+        fun of(surface: BSplineSurface, quadric: Surface, t: Double, reach: Double): Keeping? =
+            Levels.of(quadric)?.let { Keeping(surface, it, t, reach) }?.takeIf { it.sides.isNotEmpty() }
+    }
 }
 
-/** The forms a point within the tolerance of a quadric keeps at or above nought, in the quadric's own frame, homogeneous. */
-private class Levels(val frame: (Vec3) -> Vec3, val forms: List<(Homogeneous, Homogeneous) -> Double>) {
-    companion object {
-        fun of(quadric: Surface, tolerance: Tolerance): Levels? {
-            val t = tolerance.linear
-            val plane = { a: Homogeneous, b: Homogeneous, sign: Double -> sign * (a.z * b.w + a.w * b.z) / 2 + t * a.w * b.w }
-            return when (quadric) {
-                is Plane -> Levels(quadric.frame::toLocal, listOf({ a, b -> plane(a, b, 1.0) }, { a, b -> plane(a, b, -1.0) }))
-                is Cylinder -> round(quadric.frame::toLocal, quadric.radius, t) { a, b -> a.x * b.x + a.y * b.y }
-                is Sphere -> round(quadric.frame::toLocal, quadric.radius, t) { a, b -> a.x * b.x + a.y * b.y + a.z * b.z }
-                is Torus, is Cone, is Pipe, is Ruled, is SetbackPatch, is BSplineSurface, is OffsetSurface -> null
-            }
-        }
+/**
+ * A plane, a cylinder or a sphere in its own frame: its implicit forms, the gradient of its implicit value at a
+ * homogeneous point, and how sharply it bends.
+ */
+private class Levels(val frame: (Vec3) -> Vec3, private val radius: Double?, private val ball: Boolean) {
+    /**
+     * The forms a point within [t] of the quadric keeps at or above nought, homogeneous: a plane's height between −[t]
+     * and [t], a round one's squared distance from its axis or centre between those of its radius less and more [t].
+     * Null where [t] reaches past the axis or centre.
+     */
+    fun forms(t: Double): List<(Homogeneous, Homogeneous) -> Double>? {
+        val r = radius ?: return listOf(-1.0, 1.0).map { sign -> { a, b -> sign * (a.z * b.w + a.w * b.z) / 2 + t * a.w * b.w } }
+        if (abs(t) >= r) return null
+        val (low, high) = (r - t) * (r - t) to (r + t) * (r + t)
+        val square = { a: Homogeneous, b: Homogeneous -> a.x * b.x + a.y * b.y + if (ball) a.z * b.z else 0.0 }
+        return listOf({ a, b -> square(a, b) - low * a.w * b.w }, { a, b -> high * a.w * b.w - square(a, b) })
+    }
 
-        /**
-         * A round quadric's levels: its squared distance from the axis or the centre, [square], between those of
-         * [radius] less and more the tolerance.
-         */
-        private fun round(frame: (Vec3) -> Vec3, radius: Double, t: Double, square: (Homogeneous, Homogeneous) -> Double): Levels? {
-            if (t >= radius) return null
-            val (low, high) = (radius - t) * (radius - t) to (radius + t) * (radius + t)
-            return Levels(
-                frame,
-                listOf({ a, b -> square(a, b) - low * a.w * b.w }, { a, b -> high * a.w * b.w - square(a, b) }),
-            )
+    /** The gradient of its implicit value at the homogeneous points [c], x·w, y·w, z·w and w, a positive multiple of it. */
+    fun gradient(c: List<Bernstein>): List<Bernstein> = if (radius ==
+        null
+    ) {
+        listOf(Bernstein.ZERO, Bernstein.ZERO, Bernstein.ONE)
+    } else {
+        listOf(c[0], c[1], if (ball) c[2] else Bernstein.ZERO)
+    }
+
+    /** How sharply it bends at most, its points within [t] of it: none for a plane. */
+    fun bend(t: Double): Double = radius?.let { if (t < it) 1 / (it - t) else Double.POSITIVE_INFINITY } ?: 0.0
+
+    companion object {
+        fun of(quadric: Surface): Levels? = when (quadric) {
+            is Plane -> Levels(quadric.frame::toLocal, null, false)
+            is Cylinder -> Levels(quadric.frame::toLocal, quadric.radius, false)
+            is Sphere -> Levels(quadric.frame::toLocal, quadric.radius, true)
+            is Torus, is Cone, is Pipe, is Ruled, is SetbackPatch, is BSplineSurface, is OffsetSurface -> null
         }
     }
 }
+
+/** A polynomial over nought to one by its Bernstein [coefficients]. */
+private class Bernstein(val coefficients: DoubleArray) {
+    private val degree get() = coefficients.lastIndex
+
+    operator fun times(other: Bernstein): Bernstein {
+        val (m, n) = degree to other.degree
+        return Bernstein(
+            DoubleArray(m + n + 1) { k ->
+                (maxOf(0, k - n)..minOf(m, k)).sumOf { i ->
+                    choose(m, i) * choose(n, k - i) / choose(m + n, k) * coefficients[i] * other.coefficients[k - i]
+                }
+            },
+        )
+    }
+
+    operator fun times(scale: Double) = Bernstein(DoubleArray(coefficients.size) { coefficients[it] * scale })
+
+    operator fun plus(other: Bernstein): Bernstein {
+        val most = maxOf(degree, other.degree)
+        val (a, b) = raised(most) to other.raised(most)
+        return Bernstein(DoubleArray(most + 1) { a[it] + b[it] })
+    }
+
+    operator fun minus(other: Bernstein) = this + other * -1.0
+
+    /** Its derivative, a polynomial of one degree less. */
+    fun derivative(): Bernstein =
+        if (degree == 0) ZERO else Bernstein(DoubleArray(degree) { degree * (coefficients[it + 1] - coefficients[it]) })
+
+    /** Its coefficients raised to [to] degrees, the same polynomial. */
+    private fun raised(to: Int): DoubleArray = (degree until to).fold(coefficients) { c, _ ->
+        val n = c.size
+        DoubleArray(n + 1) { i -> (if (i > 0) i.toDouble() / n * c[i - 1] else 0.0) + (if (i < n) (1 - i.toDouble() / n) * c[i] else 0.0) }
+    }
+
+    companion object {
+        val ZERO = Bernstein(doubleArrayOf(0.0))
+        val ONE = Bernstein(doubleArrayOf(1.0))
+
+        /** The coordinates of a Bézier curve of homogeneous [points], each a polynomial: x·w, y·w, z·w and w. */
+        fun of(points: List<Homogeneous>): List<Bernstein> =
+            listOf(Homogeneous::x, Homogeneous::y, Homogeneous::z, Homogeneous::w).map { c -> Bernstein(points.map(c).toDoubleArray()) }
+    }
+}
+
+private fun cross(a: List<Bernstein>, b: List<Bernstein>): List<Bernstein> =
+    listOf(a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+private fun dot(a: List<Bernstein>, b: List<Bernstein>): Bernstein = a.zip(b) { x, y -> x * y }.reduce(Bernstein::plus)
 
 /**
  * The Bernstein coefficients of [form] over a Bézier [patch]: the form of a product of two polynomials of degree

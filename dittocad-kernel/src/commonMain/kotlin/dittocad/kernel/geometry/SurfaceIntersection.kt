@@ -264,20 +264,18 @@ private const val CROSSING = 0.05
 
 /**
  * What [holds] says of the surfaces as far as two faces reach past their borders: [past], which is that reach and the
- * tolerance. A point of a face that far out lies no further from a point within the border, so what holds within the
- * border at the tolerance less the reach holds of the face at the tolerance. False where no [past] is given, or the
- * reach is no less than the tolerance.
+ * tolerance, the reach given to [holds]. False where no [past] is given.
  */
-private fun proven(past: Double?, tolerance: Tolerance, holds: (Tolerance) -> Boolean): Boolean {
-    val reach = (past ?: return false) - tolerance.linear
-    return reach < tolerance.linear && holds(tolerance.copy(linear = tolerance.linear - maxOf(reach, 0.0)))
-}
+private fun proven(past: Double?, tolerance: Tolerance, holds: (Double) -> Boolean): Boolean =
+    holds(maxOf((past ?: return false) - tolerance.linear, 0.0))
 
-/** Whether this is a B-spline that lies on [quadric] ([liesOn]). */
-private fun Surface.liesOnQuadric(quadric: Surface, tolerance: Tolerance): Boolean = this is BSplineSurface && liesOn(quadric, tolerance)
+/** Whether this is a B-spline that lies on [quadric] as far as faces [reach] past its border ([liesOn]). */
+private fun Surface.liesOnQuadric(quadric: Surface, tolerance: Tolerance, reach: Double): Boolean =
+    this is BSplineSurface && liesOn(quadric, tolerance, reach)
 
 /** Whether [a] is a B-spline that keeps to one side of [b], a quadric, crossing it nowhere ([keepsToOneSideOf]). */
-private fun beside(a: Surface, b: Surface, tolerance: Tolerance): Boolean = a is BSplineSurface && a.keepsToOneSideOf(b, tolerance)
+private fun beside(a: Surface, b: Surface, tolerance: Tolerance, reach: Double): Boolean =
+    a is BSplineSurface && a.keepsToOneSideOf(b, tolerance, reach)
 
 /** Branches traced within [region], for a pair with no closed form. */
 private fun traced(
@@ -290,9 +288,10 @@ private fun traced(
     wanted: Wanted? = null,
 ): SurfaceIntersection = when {
     region == null -> SurfaceIntersection.Unsupported("a curve with no closed form is traced only within the region where it is wanted")
-    a.coincidesWith(b, tolerance, region.center) || proven(past, tolerance) { a.liesOnQuadric(b, it) || b.liesOnQuadric(a, it) } ->
+    a.coincidesWith(b, tolerance, region.center) ||
+        proven(past, tolerance) { a.liesOnQuadric(b, tolerance, it) || b.liesOnQuadric(a, tolerance, it) } ->
         SurfaceIntersection.Coincident
-    proven(past, tolerance) { beside(a, b, it) || beside(b, a, it) } -> NO_CURVES
+    proven(past, tolerance) { beside(a, b, tolerance, it) || beside(b, a, tolerance, it) } -> NO_CURVES
     else -> intersectionOrGap {
         wanted?.follow?.takeIf { smoothPieces(a).size == 1 && smoothPieces(b).size == 1 }?.let { followedBranches(a, b, region, it) }
             ?: tracedBySmoothPieces(a, b, tolerance, region) { one, other, within ->

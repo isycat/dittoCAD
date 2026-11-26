@@ -1,6 +1,6 @@
 package dittocad.model.document
 
-import dittocad.model.evaluation.EditedMap
+import dittocad.model.evaluation.changedFrom
 import dittocad.model.evaluation.edited
 import dittocad.model.evaluation.setting
 
@@ -45,7 +45,7 @@ fun Document.placing(moved: Collection<PartPlace>): Document {
  */
 fun Document.placedSince(before: Document): Set<PartId>? = when {
     places === before.places -> emptySet()
-    else -> (placesByPart as? EditedMap<PartId, PartPlace>)?.changedSince(before.placesByPart)
+    else -> placesByPart.changedFrom(before.placesByPart)
 }
 
 /** What [next], made from this document with its parts and assemblies as they are, finds as this one did. */
@@ -54,4 +54,11 @@ internal fun Document.carryPartsTo(next: Document) {
     next.placesCarried = partPlaces
     next.levelsCarried = parametersByLevel
     next.holdingCarried = holding
+    carryIndexesTo(next)
+}
+
+/** Carries to [next], made from this document, the joints by part and the copies' patterns found already. */
+internal fun Document.carryIndexesTo(next: Document) {
+    if (jointsFound) next.jointsCarried = joints to jointsByPart
+    if (copiesFound) next.patternsCarried = patterns to patternOfCopy
 }

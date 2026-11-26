@@ -38,10 +38,10 @@ class Dragging(
     private var joints: List<Joint> = start.joints
 
     /** Each part's joints, by their place among the document's: made once for the drag, as its joints do not change. */
-    private var jointsOf: Map<PartId, List<Int>> = jointsByPart(joints)
+    private var jointsOf: Map<PartId, List<Int>> = start.jointsByPart
 
     /** The parts patterns place from their sources: they move as their sources do. */
-    private val copies: Set<PartId> = start.patterns.flatMapTo(HashSet()) { pattern -> pattern.copies.map { it.part } }
+    private val copies: Set<PartId> = start.patternOfCopy.keys
 
     /** The pieces not the part's whose joints cannot hold as they stand, and those holding a pattern copy, asked again each step. */
     private val outside: Outside by lazy { outsideOf(start) }
@@ -67,7 +67,7 @@ class Dragging(
         require(pull.part == part) { "a drag of $part pulled by ${pull.part}" }
         if (document.joints !== joints) {
             joints = document.joints
-            jointsOf = jointsByPart(joints)
+            jointsOf = document.jointsByPart
         }
         val piece = pieceOf(document, part, tried)
         val relations = piece.relations()
@@ -192,14 +192,6 @@ class Dragging(
         /** Whether a piece apart from the part's, now [mine], cannot hold, which stops the drag. */
         fun blocks(document: Document, mine: Set<PartId>): Boolean = blocked.any { piece -> piece.none { it in mine } } ||
             copied.any { piece -> piece.none { it in mine } && !holds(document, pieceOf(document, piece.first(), null)) }
-    }
-
-    private companion object {
-        fun jointsByPart(joints: List<Joint>): Map<PartId, List<Int>> {
-            val of = HashMap<PartId, MutableList<Int>>()
-            joints.forEachIndexed { index, joint -> joint.parts.forEach { of.getOrPut(it, ::ArrayList) += index } }
-            return of
-        }
     }
 }
 

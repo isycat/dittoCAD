@@ -22,19 +22,13 @@ internal class OthersKept private constructor(
     private val places: Lazy<Map<PartId, Int>>,
 ) {
     /**
-     * What other parts are drawn from: the document's [parts], the part [seenAs], where the view stands [from], the
-     * evaluation that [evaluated] them, and the joints' [placements].
+     * What other parts are drawn from: the document's [parts], the part [seenAs], the evaluation that [evaluated] them,
+     * and the joints' [placements]. Not where the view stands: they stand where the assembly places them.
      */
-    class Source(
-        val parts: List<Part>,
-        val seenAs: PartId,
-        val from: Transform,
-        val evaluated: Evaluated,
-        val placements: Map<PartId, Transform>,
-    ) {
+    class Source(val parts: List<Part>, val seenAs: PartId, val evaluated: Evaluated, val placements: Map<PartId, Transform>) {
         /** The parts that may be drawn otherwise from this than from [was]; null where that is not known. */
         fun changedSince(was: Source): Set<PartId>? {
-            if (parts !== was.parts || seenAs != was.seenAs || from != was.from) return null
+            if (parts !== was.parts || seenAs != was.seenAs) return null
             val made = evaluated.partsChangedSince(was.evaluated) ?: return null
             val placed = if (placements === was.placements) emptySet() else (placements as? EditedMap)?.changedSince(was.placements)
             return (made + (placed ?: return null)) - seenAs

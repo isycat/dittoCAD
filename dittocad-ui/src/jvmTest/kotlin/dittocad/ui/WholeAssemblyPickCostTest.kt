@@ -18,10 +18,10 @@ import kotlin.test.assertTrue
 
 /**
  * A STEP assembly opened looked at whole, then picked whole, as the action bar asks every action whether it acts on it:
- * counted, never timed. The part opened is drawn where it stands, the view put there with it, so none of its volumes is
- * moved; the RC buggy's, standing turned off the origin, was moved whole by the near nothing its place undone and done
- * again comes to, in the frame its result came in, the action bar's question the first to ask for the drawing
- * (2026-11-19). A whole assembly picked and the bar asked again moves nothing and makes no drawing anew.
+ * counted, never timed. The part opened is drawn where it stands, its meshes moved there once from as made; the RC
+ * buggy's, standing turned off the origin, was moved whole by the near nothing its place undone and done again comes
+ * to, in the frame its result came in, the action bar's question the first to ask for the drawing (2026-11-19). A whole
+ * assembly picked and the bar asked again moves nothing and makes no drawing anew.
  */
 class WholeAssemblyPickCostTest {
     private val turned = PI / 7
@@ -55,9 +55,16 @@ class WholeAssemblyPickCostTest {
         val opened = session.view.drawing
         val own = opened.every.filter { !opened.ofAnother(it.id) }
         assertTrue(own.isNotEmpty(), "the part opened is drawn")
+        // Looked at whole, the part opened stands where the assembly places it, in the world's frame, as every part does:
+        // its meshes are its own made ones, moved there whole, never moved again by the near nothing its place undone and
+        // done again comes to.
         val made = session.scene.bodies.associateBy { it.id }
         own.forEach { drawn ->
-            assertTrue(drawn.mesh === made.getValue(drawn.id).mesh, "${drawn.id} of the part opened drawn as made, not moved")
+            val source = made.getValue(drawn.id).mesh
+            // A mesh moved again is moved from the one it was moved from, so its chain is never longer than one move.
+            val root = generateSequence(source) { it.motion?.source }.last()
+            val chain = generateSequence(drawn.mesh) { it.motion?.source }.toList()
+            assertTrue(chain.last() === root && chain.size <= 2, "${drawn.id} of the part opened moved once from as made")
         }
         val moved = session.view.meshesMoved
         session.view.select(Selection.Assembly(held))

@@ -38,10 +38,12 @@ internal fun Session.placeOf(mover: Mover, document: Document = this.document): 
 }
 
 /**
- * Where the view sees the parts from in [document]: where it was put, looked at whole; else where the part opened stands.
- * A part's place in the view's coordinates is found through it and written back through it, the same both ways.
+ * Where the view sees the parts from in [document] ([viewFrame]): the world's, looked at whole; else where the part
+ * opened stands. A part's place in the view's coordinates is found through it and written back through it, the same both
+ * ways.
  */
-private fun Session.partsSeenFrom(document: Document): Transform = view.frame ?: Joining.placementOf(document, seenAs)
+private fun Session.partsSeenFrom(document: Document): Transform =
+    if (view.inPart) Joining.placementOf(document, seenAs) else Transform.IDENTITY
 
 /**
  * Where each element and volume stands, and how each feature's own place carries what it makes, as found for one

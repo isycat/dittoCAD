@@ -4,6 +4,7 @@ import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.FaceMesh
@@ -288,8 +289,15 @@ class Scene(
     private val ownIndex: SceneBodies,
     /** The bodies drawn after its own, as found once however many scenes draw them. */
     val after: SceneBodies,
+    /**
+     * How the bodies [after] its own are carried from where they stand to where its own are drawn: the view's frame,
+     * undone, as a part is edited in its own frame among the others standing where the assembly places them. Null where
+     * they stand where its own are drawn. Their volumes and meshes stay where they stand, so a part opened or left places
+     * none of the others again ([seenAfter] reads a point of theirs where it is drawn).
+     */
+    val afterSeen: Transform? = null,
 ) {
-    constructor(own: List<SceneBody>, after: SceneBodies) : this(SceneBodies(own), after)
+    constructor(own: List<SceneBody>, after: SceneBodies, afterSeen: Transform? = null) : this(SceneBodies(own), after, afterSeen)
 
     constructor(bodies: List<SceneBody>) : this(bodies, SceneBodies.NONE)
 
@@ -308,7 +316,7 @@ class Scene(
      * bounds of every volume, worked out of each face's curves on the window's thread, held the RC buggy half a second
      * at each release of a turn (2026-11-26).
      */
-    val box: Aabb? by lazy { listOfNotNull(ownIndex.box, after.box).reduceOrNull(Aabb::union) }
+    val box: Aabb? by lazy { listOfNotNull(ownIndex.box, after.box?.let { seenAfter(it) }).reduceOrNull(Aabb::union) }
 
     /** The faces, corners and pieces of edges indexed and looked up, and what has been asked of them. */
     val work = Work()
@@ -387,34 +395,38 @@ class Scene(
     /** The display mesh of [key], or null where the scene draws no such face. */
     fun meshOf(key: FaceKey): FaceMesh? = body(key.body)?.mesh?.let { mesh -> mesh.faceIndex[key.face]?.let(mesh.faces::get) }
 
-    /** Each body's corners, by the body's id, each place once a body: what a pointer snaps to. */
+    /** Each body's corners, by the body's id, each place once a body, where drawn: what a pointer snaps to. */
     val corners: List<Pair<String, Vec3>> by lazy {
-        bodies.flatMap { body -> body.body.vertices.map { it.position }.distinct().map { body.id to it } }.also { work.add(it.size) }
+        bodies.flatMapIndexed { at, body ->
+            body.body.vertices.map { it.position }.distinct().map { body.id to drawnAt(at, it) }
+        }.also { work.add(it.size) }
     }
 
-    /** The middle of each body's straight edges, by the body's id, each place once a body: what a pointer snaps to. */
+    /** The middle of each body's straight edges, by the body's id, each place once a body, where drawn: what a pointer snaps to. */
     val midpoints: List<Pair<String, Vec3>> by lazy {
-        bodies.flatMap { body ->
+        bodies.flatMapIndexed { at, body ->
             body.body.edges.filter { it.curve is Line }.map { (it.startVertex.position + it.endVertex.position) / 2.0 }.distinct()
-                .map { body.id to it }
+                .map { body.id to drawnAt(at, it) }
         }.also { work.add(it.size) }
     }
 
     /**
-     * The centres of each body's round edges and of its flat faces, by the body's id, each place once a body: what a
-     * pointer snaps to.
+     * The centres of each body's round edges and of its flat faces, by the body's id, each place once a body, where
+     * drawn: what a pointer snaps to.
      */
     val centres: List<Pair<String, Vec3>> by lazy {
-        bodies.flatMap { body ->
+        bodies.flatMapIndexed { at, body ->
             val round = body.body.edges.mapNotNull { (it.curve as? Circle)?.frame?.origin }
             val flat = body.mesh.faces.filter { it.face.surface is Plane }.mapNotNull { it.centroid }
-            (round + flat).distinct().map { body.id to it }
+            (round + flat).distinct().map { body.id to drawnAt(at, it) }
         }.also { work.add(it.size) }
     }
 
     /** The pieces of each body's edges as they are drawn, by the body's id. */
     val segments: List<Pair<String, Pair<Vec3, Vec3>>> by lazy {
-        bodies.flatMap { body -> body.mesh.edges.flatMap { it.points.zipWithNext() }.map { body.id to it } }.also { work.add(it.size) }
+        bodies.flatMapIndexed { at, body ->
+            body.mesh.edges.flatMap { it.points.zipWithNext() }.map { (a, b) -> body.id to (drawnAt(at, a) to drawnAt(at, b)) }
+        }.also { work.add(it.size) }
     }
 }
 

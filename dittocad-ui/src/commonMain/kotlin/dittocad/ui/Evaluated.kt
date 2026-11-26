@@ -35,6 +35,8 @@ internal class Evaluated(
     val atRest: Boolean = false,
     // The evaluation these parts were edited from, if they were ([EditedMap]): what was found of the others carried on.
     previous: Evaluated? = null,
+    // The parts not at rest, where known already: those of the evaluation these parts are another form of.
+    unsettled: Set<PartId>? = null,
 ) {
     /**
      * The document evaluated: the one asked for, or, where the numbers the evaluation solved links to were written into
@@ -48,6 +50,17 @@ internal class Evaluated(
      * An evaluation only placed again ([placedFrom]) has those of the evaluation it places.
      */
     val partsChanged: Set<PartId>? = previous?.let { if (it.parts === parts) it.partsChanged else partsChangedSince(it) }
+
+    /**
+     * The parts whose results are not as opening the document shows them ([Session.PartResult.atRest]): those a step of
+     * a drag made, which the evaluation at rest after it makes again. Carried on from [previous] for the parts made again
+     * alone, never found by going through every part but where nothing is known of what was made.
+     */
+    val unsettled: Set<PartId> = unsettled ?: previous?.let { before ->
+        partsChanged?.let { changed ->
+            if (changed.isEmpty()) before.unsettled else before.unsettled - changed + changed.filter { parts[it]?.atRest == false }
+        }
+    } ?: parts.filterValues { !it.atRest }.keys
 
     // Each part's result by its id's text: a part looked up by its id in [parts] boxes the id, once for every part of a
     // large file each time it is drawn (the RC buggy's 642 at each step of a drag, 2026-11-20). Made with the result,
@@ -76,14 +89,20 @@ internal class Evaluated(
     fun resultOf(part: PartId): Session.PartResult? = byText[part.value]
 
     /** [this] with [parts] for its own, all else as it is but where the parts take up. */
-    fun withParts(parts: Map<PartId, Session.PartResult>) = Evaluated(parts, time, drawings, making, placing, placedAhead)
+    fun withParts(parts: Map<PartId, Session.PartResult>) =
+        Evaluated(parts, time, drawings, making, placing, placedAhead, unsettled = unsettled)
 
     /** [this] with its parts placed as the view [seen] from draws them, those [before] placed so kept ([placedAhead]). */
     fun placedFrom(seen: SeenFrom, before: Evaluated? = null): Evaluated {
         val placements = placing?.joined?.placements.orEmpty()
-        // Only the parts changed or placed elsewhere since [before] are placed anew, seen as they were.
-        val changed = partsChangedSince(before)?.takeIf { before?.framing?.first == seen }?.let { made ->
-            placedSince(before?.placing?.joined?.placements.orEmpty(), placements)?.let { placed -> made + placed }
+        // Only the parts changed or placed elsewhere since [before] are placed anew. The others stand where the assembly
+        // places them, wherever the view stands: a view put elsewhere places again only the part seen from, as it was and
+        // as it is (PERF-67).
+        val reseen = before?.framing?.first?.let { was -> if (was == seen) emptySet() else setOf(was.seenAs, seen.seenAs) }
+        val changed = partsChangedSince(before)?.let { made ->
+            placedSince(before?.placing?.joined?.placements.orEmpty(), placements)?.let { placed ->
+                reseen?.let { made + placed + it }
+            }
         }
         val placed = placedAhead(parts.keys, parts, placements, seen, before?.placedAhead, changed)
         // Asked for only as a document opens, to frame it: every part looked at once, there and then, behind the window; a
