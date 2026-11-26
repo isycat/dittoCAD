@@ -30,7 +30,7 @@ internal val Session.picksEdges: Boolean get() = when (val tool = openTool()) {
 internal fun Session.edgesClicked(key: EdgeKey, own: FeatureId? = null): List<EdgeKey> {
     if (!view.selectTangentEdges || !picksEdges) return listOf(key)
     val shown = view.shown.body(key.body)?.body ?: return listOf(key)
-    val faces = { edge: Edge -> shown.faces.filter { edge in it.edges }.map { it.name }.toSet() }
+    val faces = { edge: Edge -> shown.facesOn(edge).map { it.name }.toSet() }
     // In a blend's edit context, the run stops at the blend's own rounds: what lies past them is not what was clicked.
     val joins = { edge: Edge -> own == null || faces(edge).none { makerOf(it) == own } }
     return Blends.tangentEdges(shown, listOf(key.edge), joins).map { edge ->

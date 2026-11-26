@@ -36,6 +36,14 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlin.time.Clock
 import kotlin.time.TimeSource
 
+/**
+ * Where a save goes, [place], in the [form] its extension says; a .step or .stp the document is carried in where the
+ * user chose STEP with the dittoCAD document for it ([withDocument]), as a .stepx always carries it.
+ */
+class SaveChoice(val place: String, val withDocument: Boolean = false) {
+    val form: FileForm get() = FileForm.of(place)
+}
+
 /** The extension a part's file has. */
 const val PART_EXTENSION = "dittocad"
 
@@ -143,7 +151,7 @@ interface PlacedFiles : DocumentFiles {
      * Asks where to save [name], as one of [forms], the first suggested, the user choosing among them as a save dialog's
      * "Save as type" does; the place chosen, its form read from its extension, or null when the user cancels.
      */
-    suspend fun choose(name: String, forms: List<FileForm>): String?
+    suspend fun choose(name: String, forms: List<FileForm>): SaveChoice?
 
     /** Asks, under [title], for a folder to write several files in; its place, or null when the user cancels. */
     suspend fun chooseFolder(title: String): String?
@@ -251,6 +259,9 @@ private val ROOT_NAME = ProjectFolder.ROOT.substringBeforeLast('.')
 
 /** The forms a document is saved in, the whole of it kept: dittoCAD's own, and STEP with the document inside. */
 private val DOCUMENTS = listOf(FileForm.PART, FileForm.STEPX)
+
+// What Save as offers: the document's own forms, and STEP, geometry and names alone or carrying the document.
+private val SAVED_AS = DOCUMENTS + FileForm.STEP
 
 /**
  * Opening and saving the [workspace]'s parts through the platform's [files], one request at a time, and the files
@@ -363,10 +374,10 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
     }
 
     private suspend fun save(session: Session, ask: Boolean, form: FileForm?, withDocument: Boolean = false): Boolean {
-        val (place, writing) = where(session, ask, form) ?: return false
+        val (place, writing, carried) = where(session, ask, form) ?: return false
         if (writing == FileForm.FOLDER) return saveFolder(session, place)
         // A .step a document was opened from carries it, and is saved back as it came, the document inside (report 299).
-        val keeps = writing in DOCUMENTS || (writing == FileForm.STEP && place != null && place == session.place)
+        val keeps = writing in DOCUMENTS || carried || (writing == FileForm.STEP && place != null && place == session.place)
         val saved = files.write(bytesOf(session, writing, withDocument || keeps), session.title, place, writing) ?: return false
         // A plain STEP file or a mesh holds the geometry alone: the part is no more saved than it was, and keeps its file.
         if (!keeps) return true
@@ -391,16 +402,17 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
 
     /**
      * Where [session] is saved, and in what form: where it came from, in that form, unless [ask]ed or saved in another
-     * [form]; a place null for the platform to ask. A document is saved as a .dittocad or a .stepx, whichever the user
-     * chooses in the save dialog (report 297); null where they cancel.
+     * [form]; a place null for the platform to ask; and whether a STEP file there carries the document. A document is
+     * saved as a .dittocad, a .stepx, or a .step plain or carrying the document, whichever the user chooses in the save
+     * dialog, the extension typed saying which (reports 297; owner, 2026-11-26); null where they cancel.
      */
-    private suspend fun where(session: Session, ask: Boolean, form: FileForm?): Pair<String?, FileForm>? {
+    private suspend fun where(session: Session, ask: Boolean, form: FileForm?): Triple<String?, FileForm, Boolean>? {
         val from = session.place?.let(FileForm::of) ?: FileForm.PART
         val writing = form ?: from
         val place = session.place.takeUnless { ask || files !is PlacedFiles || writing != from }
-        val choosing = place == null && form == null && writing in DOCUMENTS
-        if (!choosing || files !is PlacedFiles) return place to writing
-        return files.choose(session.title, listOf(writing) + (DOCUMENTS - writing))?.let { it to FileForm.of(it) }
+        val choosing = place == null && form == null && writing in SAVED_AS
+        if (!choosing || files !is PlacedFiles) return Triple(place, writing, false)
+        return files.choose(session.title, listOf(writing) + (SAVED_AS - writing))?.let { Triple(it.place, it.form, it.withDocument) }
     }
 
     /** [session]'s document as a file in [form], a STEP file carrying the document where [withDocument]. */
@@ -645,30 +657,22 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         // The new tab shows how its making and meshing go from here.
         opening = false
         openingName = null
-        val opening = OpenStart(file.name, asked, asked.elapsedNow(), workspace.opened, ::tell)
+        val opening = OpenStart(file.name, asked, asked.elapsedNow(), workspace.opened)
         val title = file.place?.takeIf { file.form == FileForm.FOLDER }?.let(::folderNameOf) ?: file.name
         val session = Session(document, title, place, workspace.evaluations, opening)
         // A document of several parts opens as a whole; one of a single part opens in that part.
         if (session.document.parts.size > 1) session.view.enterPart(null)
         workspace.open(session)
-        readOn(session, geometryOnly = place == null)
+        readOn(session)
         // How the file was read is the new tab's to tell, and nothing went wrong.
         notice?.let { workspace.notices.notify(Tab.Part(session), Notice(it, failed = false)) }
         file.place?.let(::remember)
     }
 
-    /**
-     * What [session], just opened, reads on from here: a file's fillets as Fillets, where it was opened from a file's
-     * geometry alone, beside the engine with the file's solids showing meanwhile; and its imported parts as their files
-     * make them now, or each said to be unreadable.
-     */
-    private fun readOn(session: Session, geometryOnly: Boolean) {
-        if (geometryOnly) session.blendsAsFeatures { tell(session, it) }
+    /** What [session], just opened, reads on from here: its imported parts as their files make them now, or each said to be unreadable. */
+    private fun readOn(session: Session) {
         if (session.importedFiles().isNotEmpty()) request(FileRequest.RefreshImports(session))
     }
-
-    /** Tells the user, on [session]'s tab, [text]: how its document was read, nothing gone wrong in it. */
-    private fun tell(session: Session, text: String) = workspace.notices.notify(Tab.Part(session), Notice(text, failed = false))
 
     private suspend fun readF3d(file: OpenedFile): OpenedStep = try {
         readF3d(checkNotNull(file.bytes), "${file.name}.${file.form.extension}")

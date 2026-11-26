@@ -177,7 +177,7 @@ class JoinTest {
         val shift = Vec3(20.5, 20.0, 0.0) - (pin.face.surface as Cylinder).frame.origin.let { Vec3(it.x, it.y, 0.0) }
         session.dragPart(drag, Ray(middle + shift + Vec3(0.0, 0.0, 200.0), -facing))
         session.endGesture()
-        session.offerJoint(p2)
+        session.offerJoint(drag.snapped)
         assertEquals(JointKind.CONCENTRIC, assertNotNull(session.view.jointOffer).holds)
         assertTrue(session.document.joints.isEmpty(), "offered, not made")
         session.acceptJointOffer()
@@ -215,7 +215,7 @@ class JoinTest {
         assertEquals("Snaps: ${JointKind.CONCENTRIC.word}", said.text)
         assertTrue((said.at - faceMiddle(round("P1"))).length < 1e-6)
         session.endGesture()
-        session.offerJoint(p2, drag.snapped)
+        session.offerJoint(drag.snapped)
         assertEquals(JointKind.CONCENTRIC, assertNotNull(session.view.jointOffer).holds)
         session.acceptJointOffer()
         assertEquals(JointKind.CONCENTRIC, session.document.joints.single().holds)
@@ -239,7 +239,14 @@ class JoinTest {
     @Test
     fun aPinLetGoFarFromAnythingIsOfferedNoJoint() {
         session.view.select(Selection.Part(p2))
-        session.offerJoint(p2)
+        val pin = round("P2")
+        val middle = faceMiddle(pin)
+        val facing = Vec3(0.0, 0.0, -1.0)
+        val drag = assertNotNull(session.partDragAt(Pick.OnFace(pin), Ray(middle + Vec3(0.0, 0.0, 200.0), -facing), facing))
+        session.dragPart(drag, Ray(middle + Vec3(300.0, 0.0, 200.0), -facing))
+        session.endGesture()
+        assertNull(drag.snapped, "nothing near to snap to")
+        session.offerJoint(drag.snapped)
         assertNull(session.view.jointOffer)
     }
 

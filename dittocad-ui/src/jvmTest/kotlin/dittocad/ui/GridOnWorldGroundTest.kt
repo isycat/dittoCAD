@@ -40,7 +40,8 @@ class GridOnWorldGroundTest {
 
     private fun session() = Session(checkNotNull(assemblyOf(StepSplit.of(text, "stand"), "stand.step")), "stand")
 
-    private fun grid(session: Session): GridLines = Grids().of(Framing(session.view.camera, 1600, 900), style, session.viewFrame())
+    private fun grid(session: Session): GridLines =
+        Grids().of(Framing(session.view.worldCamera, 1600, 900), style, session.viewFrame().inverse())
 
     /** Each line, carried from where it is drawn into the world, lies on the ground; the X axis on X, the Y axis on Y. */
     private fun onWorldGround(session: Session) {

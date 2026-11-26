@@ -11,7 +11,9 @@ import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.evaluation.builtOn
+import dittocad.model.evaluation.holdsFileBlends
 import dittocad.model.evaluation.removing
+import dittocad.model.evaluation.withHeldBlendsOff
 
 /**
  * A delete of the features [features] and the elements [holders], asked of part [from], that waits to be told what to
@@ -39,11 +41,26 @@ fun Session.deleteAsking(features: Set<FeatureId>, holders: Set<ElementId> = emp
     view.deleteOffer = DeleteOffer(part, features, holders, namedForDelete(features, holders), dependents)
 }
 
-/** Deletes [features] and [holders] as one step; editing in place inside what goes goes back to what held it. */
+/**
+ * Deletes [features] and [holders] as one step; editing in place inside what goes goes back to what held it. A blend
+ * row that holds blends of a solid read from a file takes them off that solid as it goes ([withHeldBlendsOff]), aside
+ * from the window, on the faces it names alone; where that cannot be done, nothing is deleted and why is said on the row.
+ */
 private fun Session.deleteNow(features: Set<FeatureId>, holders: Set<ElementId>) {
     view.deleteOffer = null
+    val from = part
+    if (!from.holdsFileBlends(features)) return deleted(from, features, holders)
+    evaluations.runAside({ from.withHeldBlendsOff(features, conversions.evaluator) }) { (off, problem) ->
+        // The part changed meanwhile: this delete was of a part that is no longer there.
+        if (part !== from) return@runAside
+        if (problem != null) view.refused = problem else deleted(off, features, holders)
+    }
+}
+
+/** [from] without [features] and [holders], as one step; editing in place inside what goes goes back to what held it. */
+private fun Session.deleted(from: Part, features: Set<FeatureId>, holders: Set<ElementId>) {
     view.editing?.let { open -> holders.firstOrNull { open in part.within(it) } }?.let { view.enter(part.element(it).parent) }
-    change(part.removing(features, holders))
+    change(from.removing(features, holders))
 }
 
 /** How the question names what is deleted: its name where it is one thing, else how many. */

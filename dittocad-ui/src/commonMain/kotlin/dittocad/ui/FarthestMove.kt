@@ -27,7 +27,7 @@ internal fun Session.farthestMoveFix(feature: Feature): Fix? {
     val asked = quantityOf(definition.distance, evaluation.parameters.inScope, Dimension.LENGTH)?.value?.takeIf { it != 0.0 } ?: return null
     val face = FaceName(definition.face.value)
     val on = evaluation.bodies.entries.firstOrNull { (id, body) ->
-        (definition.body == null || id == definition.body) && body.faces.any { it.name == face || face in it.origins }
+        (definition.body == null || id == definition.body) && body.faceNamed(face) != null
     }?.key ?: return null
     return Fix(FARTHEST) { moveAsFarAsItGoes(feature, on, face, sign(asked)) }
 }

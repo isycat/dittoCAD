@@ -24,7 +24,7 @@ internal object ChamferedSlabs {
      * into a whole solid.
      */
     fun moved(body: Body, face: FaceName, distance: Double, tolerance: Tolerance): Body? {
-        val moved = body.faces.singleOrNull { it.name == face }?.takeIf { it.surface is Plane }
+        val moved = body.facesCalled(face).singleOrNull()?.takeIf { it.surface is Plane }
         val chamfers = moved?.let { rimChamfers(body, it, tolerance) } ?: return null
         val fine = tolerance.over(body)
         val size = evenWidth(chamfers, fine) ?: return null

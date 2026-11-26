@@ -118,7 +118,8 @@ class EditIsolationWorkTest {
         val many = perEdit(partsDocument(MANY_PARTS), edit)
         val few = perEdit(partsDocument(FEW), edit)
         assertEquals(1, few.parts, "the edited part alone evaluated")
-        assertEquals(4, few.asked, "the edited part's four neighbours asked again, no other pair")
+        // Each clashes: told so from the meshes, then measured.
+        assertEquals(4 * 2, few.asked, "the edited part's four neighbours asked again, no other pair")
         assertIsolated("parts", few, many, MANY_PARTS - FEW, BYTES_PER_PART)
     }
 

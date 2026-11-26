@@ -225,7 +225,8 @@ class Evaluator(
     }
 
     /** The solids the STEP file [step] that [part] holds reads as, read once for every evaluation of it. */
-    internal fun solidsOf(part: Part, step: String): List<ImportedSolid> = evaluatorOf(part.id).stepFiles.solidsOf(step)
+    internal fun solidsOf(part: Part, step: String, leave: Boolean = false): List<ImportedSolid> =
+        evaluatorOf(part.id).stepFiles.solidsOf(step, leave)
 
     private fun evaluatorOf(part: PartId): PartEvaluator = parts.getOrPut(part) { PartEvaluator(tolerance, scripts, tasks) }
 
@@ -1601,8 +1602,27 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         private fun blend(definition: BlendFeature): Computed {
             // Acting on nothing, as while its tool is open with every pick taken out, it changes nothing: no failure.
             if (definition.isEmpty) return NOTHING_MADE
-            val blending = bodies.blending(definition)
+            val word = definition.shape.sizeWord
+            val sizeAt = { at: FaceReference? ->
+                val first = length(definition.sizeAt(at), word)
+                BlendSizes(first, if (definition.shape == BlendShape.CHAMFER) length(definition.secondAt(at), word) else first)
+            }
+            // A blend of a file's solid it holds is the file's own at the file's size; at another it is taken off and made anew.
+            // Only the volumes it names an edge of, or holds a blend of, are read: an edit of any other leaves it as it was.
+            val touched = bodies.having("edges or held blends of $definition") { id, body ->
+                blendedEdges(definition, id, body).isNotEmpty() || heldBlendsOf(definition, body, tolerance).isNotEmpty()
+            }
+            val on = sizeAt(null).let { size ->
+                touched.mapValues { (_, body) -> kernel(offWhereResized(definition, body, size.first, size.second, tolerance)) }
+            }
+            val blending = on.blending(definition)
             madeWithAnother(blending)?.let { return it }
+            val held = on.filterKeys { it !in blending }.filterValues { body -> heldBlendsOf(definition, body, tolerance).isNotEmpty() }
+            if (blending.isEmpty() &&
+                held.isNotEmpty()
+            ) {
+                return Computed(held, emptyList(), FeatureOutcome.Done(modified = held.keys.toList()))
+            }
             if (blending.isEmpty()) {
                 throw FeatureFailure(
                     Problem(
@@ -1611,14 +1631,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                     ),
                 )
             }
-            val word = definition.shape.sizeWord
-            val sizeAt = { at: FaceReference? ->
-                val first = length(definition.sizeAt(at), word)
-                BlendSizes(first, if (definition.shape == BlendShape.CHAMFER) length(definition.secondAt(at), word) else first)
-            }
-            sizeAt(null)
             val results = blending.keys.associateWith { id ->
-                val body = bodies.getValue(id)
+                val body = on.getValue(id)
                 connected(id, body, blending.getValue(id), sizeAt(null).first)
                     ?: forkedBlend(definition, id, body, sizeAt) { on, its, by ->
                         kernel(definition.blendOf(on, its, by, named, tolerance))
@@ -1677,7 +1691,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             }
             val made = Blends.filletEach(body, radii, named, tolerance).orNull() ?: return null
             val keys = owner.entries.associate { (edge, row) ->
-                body.faces.filter { edge in it.edges }.map { it.name.value }.sorted().joinToString("|", "$named[", "]") to row.id.value
+                body.facesOn(edge).map { it.name.value }.sorted().joinToString("|", "$named[", "]") to row.id.value
             }
             val first = run.part.features.first { row -> group.any { it.first === row } }.id.value
             return made.renamed { name ->

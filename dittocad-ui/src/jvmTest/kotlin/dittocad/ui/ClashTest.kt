@@ -266,12 +266,18 @@ class ClashTest {
         val crowded = Session(three, "edited midway", evaluations = behind).also { it.view.enterPart(null) }
         val start = Booleans.runs
         behind.waiting.removeFirst()()
-        assertEquals(start + 1, Booleans.runs, "one pair answered: the first two parts, which the edit leaves be")
+        assertEquals(
+            1,
+            crowded.clashPairsAsked + (crowded.clashSearch?.asked ?: 0),
+            "one pair answered: the first two parts, which the edit leaves be",
+        )
         assertEquals(1, crowded.clashes().size, "its clash shown at once")
         val third = crowded.document.parts.last().id
         crowded.changeDocument(Joining.placing(crowded.document, mapOf(third to Transform.translation(Vec3(0.0, 6.0, 0.0)))))
         while (behind.waiting.isNotEmpty()) behind.waiting.removeFirst()()
-        assertEquals(start + 3, Booleans.runs, "the moved part's two pairs, and not the pair answered before the edit")
+        // Each clash is told from the meshes, then measured: the pair told before the edit is only measured.
+        assertEquals(1 + 2 + 3, crowded.clashPairsAsked, "the moved part's two pairs, and not the pair answered before the edit")
+        assertEquals(start + 3, Booleans.runs, "each clash measured once")
         assertEquals(3, crowded.clashes().size)
     }
 

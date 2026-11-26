@@ -273,7 +273,7 @@ private const val SHARED = 1e9
 /** [edge] of volume [body] among [bodies], named as [outlineOf] names it: by the two faces it lies between; null where not two. */
 fun usedEdgeOf(body: BodyId, edge: Edge, bodies: Map<BodyId, Body>): UsedEdge? {
     val found = bodies[body] ?: return null
-    val faces = found.faces.filter { edge in it.edges }.map { it.name.value }.sorted().takeIf { it.size == 2 } ?: return null
+    val faces = found.facesOn(edge).map { it.name.value }.sorted().takeIf { it.size == 2 } ?: return null
     val (first, second) = faces.map(::FaceReference)
     val pieces = Blends.edgesBetween(found, FaceName(first.value), FaceName(second.value))
         .sortedWith(compareBy({ it.midpoint.x }, { it.midpoint.y }, { it.midpoint.z }))

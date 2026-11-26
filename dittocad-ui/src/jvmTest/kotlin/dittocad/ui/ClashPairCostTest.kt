@@ -1,0 +1,79 @@
+package dittocad.ui
+
+import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec3
+import dittocad.model.document.Document
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.PartId
+import dittocad.model.document.ProfileDefinition
+import dittocad.model.evaluation.Joining
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/**
+ * Each pair a search for clashes answers costs the same to take in, however many pairs there are: the answer kept,
+ * and what no pair left reads let go, never every answer copied nor every pair left gone over (the RC buggy's 2,550
+ * pairs went over them all after each).
+ */
+class ClashPairCostTest {
+    // [count] 10 mm cubes in a row, each half into the one before.
+    private fun row(count: Int): Document = (1 until count).fold(
+        Document().updatingPart(PartId("P1")) {
+            it.adding("cube", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")).first
+        },
+    ) { more, index ->
+        more.addingPart("Cube $index").let { (next, part) ->
+            next.updatingPart(part) { it.adding("cube", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")).first }
+                .let { Joining.placing(it, mapOf(part to Transform.translation(Vec3(5.0 * index, 0.0, 0.0)))) }
+        }
+    }
+
+    private fun searched(count: Int): Clashing.Search {
+        val opened = Session(row(count), "row")
+        val search = Clashing.Search(opened.document, { opened.resultOf(it).evaluation }, assertNotNull(opened.placing), before = null)
+        while (!search.done) search.step()
+        assertEquals(count - 1, search.found().clashes.size, "each cube clashes with the one before")
+        return search
+    }
+
+    /**
+     * Cubes whose meshes show them deep in each other clash before a Boolean is run for them: each said to overlap at once, how
+     * much measured once every pair has its answer, as much as measured outright. The RC buggy's search spent nine
+     * tenths of its time making the overlap of parts its meshes already showed clashed.
+     */
+    @Test
+    fun aClashItsMeshesShowIsToldBeforeItIsMeasured() {
+        val opened = Session(row(4), "row")
+        val meshOf = { id: PartId, body: dittocad.kernel.topology.Body -> opened.resultOf(id).meshes.byBody[body]?.first }
+        val search = Clashing.Search(
+            opened.document,
+            { opened.resultOf(it).evaluation },
+            assertNotNull(opened.placing),
+            before = null,
+            meshOf = meshOf,
+            meshTolerance = Session.CHORD_TOLERANCE,
+        )
+        val start = Booleans.runs
+        while (!search.settling) search.step()
+        // Each cube only touches the one two along, which only the kernel tells from a thin overlap.
+        assertEquals(start + 2, Booleans.runs, "no Boolean for what the meshes show, one for each pair that only touches")
+        val told = search.found().clashes
+        assertEquals(3, told.size, "each cube said to clash with the one before")
+        assertTrue(told.all { it.volume.isNaN() }, "how much not yet measured")
+        while (!search.done) search.step()
+        assertEquals(start + 2 + 3, Booleans.runs, "each clash measured once")
+        assertEquals(List(3) { 500.0 }, search.found().clashes.map { it.volume }.map { kotlin.math.round(it * 1e6) / 1e6 })
+    }
+
+    @Test
+    fun eachPairAnsweredCostsTheSameAmongFewOrManyParts() {
+        val few = searched(6)
+        val many = searched(30)
+        val perFew = few.goneOver.toDouble() / few.asked
+        val perMany = many.goneOver.toDouble() / many.asked
+        assertTrue(perMany <= 4.0, "a few things gone over a pair: $perMany among 30 cubes, $perFew among 6")
+    }
+}

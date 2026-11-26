@@ -244,7 +244,7 @@ internal class ConstraintsLinked(private val part: Part, private val evaluation:
         return axis.origin + axis.z * ((middle - axis.origin) dot axis.z)
     }
 
-    private fun Body.named(name: FaceName): Face? = faces.firstOrNull { it.name == name || name in it.origins }
+    private fun Body.named(name: FaceName): Face? = faceNamed(name)
 
     // Written to the micrometre, as a snap writes a length, and an angle to the thousandth of a degree.
     private fun round(value: Double): Double = kotlin.math.round(value * MICRONS) / MICRONS

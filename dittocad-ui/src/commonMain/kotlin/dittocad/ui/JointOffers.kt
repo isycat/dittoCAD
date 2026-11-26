@@ -7,28 +7,17 @@ import dittocad.model.document.Joint
 import dittocad.model.document.JointKind
 import dittocad.model.document.PartId
 import dittocad.viewport.FaceKey
-import kotlin.math.abs
 
 /**
- * After part [part] is let go, the joint its faces suggest with another part's, as drawn: [snapped], the joint the drag
- * took it onto, where it was; else a flat face lying against another, facing it, where they overlap, or a round face on
- * another's axis. The nearest is offered, not made.
+ * After a part is let go, the joint its drag took it onto, [snapped], offered, not made; none where the drag snapped to
+ * nothing. The drag looks for that joint at each step, among the faces of the parts near it alone ([Snapping]), and
+ * places the part so it holds: letting go searches nothing again (owner, 2026-11-26: a second search on letting go,
+ * every face of the part against every face drawn, froze the window 6 to 11.8 s on the RC buggy, and could offer a
+ * joint the drag had found would not hold).
  */
-internal fun Session.offerJoint(part: PartId, snapped: Joint? = null) {
-    if (view.inPart) return
-    snapped?.let {
-        view.jointOffer = inferredOnAxis(it.copy(name = freeName(JOINT, document.joints.map { joint -> joint.name })))
-        return
-    }
-    val faces = view.shown.faces.filterNot { it.body.startsWith(CLASH) }
-    val (mine, theirs) = faces.partition { view.drawing.partOf(it.body) == part }
-    val joined = document.joints.flatMap { listOf(it.a, it.b) }.toSet()
-    val best = mine.flatMap { one -> theirs.mapNotNull { other -> fit(other, one)?.let { Triple(other, one, it) } } }
-        .filter { (other, one) -> partFaceOf(other) !in joined || partFaceOf(one) !in joined }
-        .minByOrNull { it.third.second }
-        ?: return
-    val (other, one, fit) = best
-    view.jointOffer = inferredOnAxis(Joint(freeName(JOINT, document.joints.map { it.name }), partFaceOf(other), partFaceOf(one), fit.first))
+internal fun Session.offerJoint(snapped: Joint?) {
+    if (view.inPart || snapped == null) return
+    view.jointOffer = inferredOnAxis(snapped.copy(name = freeName(JOINT, document.joints.map { it.name })))
 }
 
 /**
@@ -56,36 +45,7 @@ internal fun Session.partsToJoin(): Pair<PartId, PartId>? {
     return parts.takeIf { it.size == 2 && it[0] != it[1] }?.let { it[0] to it[1] }
 }
 
-/** How [a] and [b] could be joined where they are, and how far they are from it; null where they are not near. */
-private fun fit(a: FaceKey, b: FaceKey): Pair<JointKind, Double>? {
-    val (one, other) = a.face.surface to b.face.surface
-    return when {
-        one is Plane && other is Plane -> {
-            val facing = (one.frame.z dot other.frame.z) * (if (a.face.forward == b.face.forward) 1.0 else -1.0)
-            val gap = abs(one.signedDistance(faceMiddle(b)))
-            val across = (faceMiddle(b) - faceMiddle(a)).let { it - one.frame.z * (it dot one.frame.z) }.length
-            (JointKind.MATE to gap).takeIf { facing <= -ALIGNED && gap <= NEAR && across <= reach(a) + reach(b) }
-        }
-        one is Cylinder && other is Cylinder -> {
-            val along = abs(one.frame.z dot other.frame.z)
-            val off = (other.frame.origin - one.frame.origin).let { it - one.frame.z * (it dot one.frame.z) }.length
-            (JointKind.CONCENTRIC to off).takeIf { along >= ALIGNED && off <= minOf(one.radius, other.radius) }
-        }
-        else -> null
-    }
-}
-
-/** How far [key]'s face reaches from its middle. */
-private fun reach(key: FaceKey): Double {
-    val middle = faceMiddle(key)
-    return key.face.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }.maxOfOrNull { it.distanceTo(middle) } ?: 0.0
-}
-
 private const val JOINT = "Joint"
-
-// Faces within 3 degrees of facing one way, and this near, are near enough to be offered a joint.
-private val ALIGNED = kotlin.math.cos(3.0 * kotlin.math.PI / 180.0)
-private const val NEAR = 2.0
 
 /** How two [faces] are held as their shapes suggest: flat mated, round on one axis, balls at one centre, else parallel. */
 internal fun kindOf(faces: List<FaceKey>): JointKind = when {

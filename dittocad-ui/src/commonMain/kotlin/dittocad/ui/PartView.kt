@@ -45,7 +45,8 @@ import dittocad.viewport.SceneBodies
 import dittocad.viewport.SceneBody
 import dittocad.viewport.Smoothing
 import dittocad.viewport.TangentEdges
-import dittocad.viewport.reframed
+import dittocad.viewport.drawnFrom
+import dittocad.viewport.fromWorld
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -110,14 +111,52 @@ class PartView(internal val session: Session) {
     /** The feature whose edit context is open, with what of it the pointer is on, for a click to add or take away. */
     val inContext: ContextPicking? by derivedStateOf { operation?.takeIf { inPart }?.let(::ContextPicking) }
 
-    private val cameraNow = mutableStateOf(framing(session.scene))
+    /**
+     * The view's one camera, in the world's frame, its yaw and pitch about the world's vertical: what the view cube shows
+     * and the grid lies by. No frame the model is drawn in is kept in it, so none can turn it.
+     */
+    private val worldNow = mutableStateOf(framing(session.scene))
 
+    /** The view's camera in the world's frame ([worldNow]), whatever part the model is drawn from. */
+    val worldCamera: Camera get() = worldNow.value
+
+    // The camera as the model is drawn from the frame it is drawn in, kept for the world's camera and that frame.
+    private var drawn: Triple<Camera, Transform, Camera>? = null
+
+    // The frame the model is drawn in, read so only its change, not every edit of the document, reaches a reader.
+    private val drawnIn by derivedStateOf { session.viewFrame() }
+
+    /**
+     * The camera in the frame the model is drawn in ([viewFrame]): [worldCamera] carried there, never kept apart from it.
+     * Set, it is carried back into the world's frame, its yaw and pitch the world's as they always are.
+     */
     var camera: Camera
-        get() = cameraNow.value
-        set(value) {
-            if (value != cameraNow.value) cameraChanges++
-            cameraNow.value = value
+        get() {
+            val world = worldNow.value
+            val frame = drawnIn
+            drawn?.let { (from, at, camera) -> if (from === world && at == frame) return camera }
+            return world.drawnFrom(frame).also { drawn = Triple(world, frame, it) }
         }
+        set(value) = drawnAs(value, drawnIn)
+
+    /** The camera set to [value], as the model is drawn in [frame]: carried back into the world's frame. */
+    internal fun drawnAs(value: Camera, frame: Transform) {
+        // The target read and set unchanged is the world's it came from, never carried there and back.
+        val kept = drawn?.takeIf { (_, at, camera) -> at == frame && camera.target == value.target }?.first?.target
+        worldCameraIs(value.copy(target = kept ?: frame.point(value.target), turn = Transform.IDENTITY))
+    }
+
+    /**
+     * The world's camera changed by [change]: how the view projects and comes face-on, which no frame changes. A view made
+     * while a window composes sets its camera so, never reading [drawnIn] made in that same composition: a derived state
+     * read there as it is made has the window compose again each frame, a new view each time (LinkMarkTest, 2026-11-26).
+     */
+    internal fun worldCameraChanged(change: (Camera) -> Camera) = worldCameraIs(change(worldNow.value))
+
+    private fun worldCameraIs(world: Camera) {
+        if (world != worldNow.value) cameraChanges++
+        worldNow.value = world
+    }
 
     /** How many times the camera has changed: once a frame at most while the pointer drags, however fast it reports. */
     internal var cameraChanges = 0L
@@ -162,9 +201,8 @@ class PartView(internal val session: Session) {
     /** How many times what the view turns about has been looked for: once as each turn starts, however long it goes on. */
     internal var pivotsFound = 0
 
-    /** The camera as the view opened, before the model was evaluated, carried as the view goes with a part opened or left. */
-    internal var openedOn = camera
-        private set
+    /** The camera as the view opened, before the model was evaluated, in the world's frame. */
+    internal val openedOn = worldCamera
 
     var selection: Selection by mutableStateOf(Selection.Empty)
         private set
@@ -983,17 +1021,14 @@ class PartView(internal val session: Session) {
             frame = was
             reframeTo = seen
         } else {
-            reframedTo(to, was)
+            reframedTo(to)
         }
     }
 
-    /** The view put at [to], from [was] where it stood, every point kept on its pixel. */
-    private fun reframedTo(to: Transform?, was: Transform = session.viewFrame()) {
+    /** The view put at [to]: the camera, kept in the world's frame, keeps every point on its pixel. */
+    private fun reframedTo(to: Transform?) {
         reframeTo = null
         frame = to
-        val shift = session.viewFrame().inverse() after was
-        if (camera == openedOn) openedOn = openedOn.reframed(shift)
-        camera = camera.reframed(shift)
     }
 
     // Where the view is to stand once the other parts are placed for it behind the window; null where it stands there.
@@ -1293,18 +1328,12 @@ fun ofAnotherPart(body: String): Boolean = body.startsWith(OTHER_PART)
  * as the world stands; how it projects, as the settings applied when the tab opened say, is kept.
  */
 internal fun PartView.framedOnce() {
-    val untouched = camera.target == openedOn.target && camera.distance == openedOn.distance &&
-        camera.yaw == openedOn.yaw && camera.pitch == openedOn.pitch
-    // The part's own scene, not what is drawn: a session made while the window composes must read nothing the window
-    // writes later, or the window would make it anew each time.
-    // Z up as the world stands, however the frame the model is drawn in stands: the camera made as the tab opened knew
-    // nothing of where the part opened is placed (Support Wabeco opened upside down, 2026-11-19), turned or not since.
-    val upright = session.viewFrame().inverse().copy(translation = Vec3.ZERO)
-    if (!untouched) {
-        camera = camera.copy(turn = upright)
-        return
+    val untouched = worldCamera.let {
+        it.target == openedOn.target && it.distance == openedOn.distance && it.yaw == openedOn.yaw && it.pitch == openedOn.pitch
     }
-    camera = Camera.framing(session.everyPartsBounds() ?: return).keepingSettingsOf(camera).copy(turn = upright)
+    if (!untouched) return
+    // In the frame the model is drawn in as read now, never through [drawnIn]: a view opens here as it is made.
+    drawnAs(Camera.framing(session.everyPartsBounds() ?: return).keepingSettingsOf(worldCamera), session.viewFrame())
 }
 
 /**
@@ -1408,3 +1437,12 @@ private const val HALF = 0.5
  * for a face of another part, an id no feature of it has, since that part's features share its ids (owner report 571).
  */
 fun makerOf(face: FaceKey): FeatureId = if (ofAnotherPart(face.body)) FeatureId(face.body) else makerOf(face.face.name)
+
+/**
+ * Turns the view to [view] of the world's, as the view cube shows it and the grid lies: its Top looks down the world's
+ * vertical, whatever frame the model is drawn in.
+ */
+fun PartView.turnToWorlds(view: CubeView) {
+    turningRight = null
+    turning = camera.fromWorld(view.direction)
+}

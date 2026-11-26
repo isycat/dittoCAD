@@ -1,6 +1,5 @@
 package dittocad.ui
 
-import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Document
@@ -51,15 +50,16 @@ class ClashRestartTest {
     fun aPairBeingAskedOfPartsAnEditLeavesBeIsNotAskedAgain() {
         val behind = Behind(behindWidth = 2)
         val crowded = Session(three, "asked midway", evaluations = behind).also { it.view.enterPart(null) }
-        val start = Booleans.runs
+        // Counted where the pairs are given out, on this thread: the two asked side by side each run on a thread of
+        // their own, and the second may still be running as the first answer is taken.
         behind.waiting.removeFirst()()
-        assertEquals(start + 2, Booleans.runs, "two pairs asked side by side, one answer taken")
+        assertEquals(2, crowded.clashSearch?.asked, "two pairs asked side by side, one answer taken")
         // A fourth cube far from the three: what they are and where they stand is as it was.
         crowded.changeDocument(cube(crowded.document, "Far", Vec3(100.0, 0.0, 0.0)))
         while (behind.waiting.isNotEmpty()) behind.waiting.removeFirst()()
-        assertEquals(start + 3, Booleans.runs, "the third pair alone: the one being asked as the edit came is not asked again")
+        // Each pair asked twice: told to clash from its meshes, then measured.
+        assertEquals(3 * 2, crowded.clashPairsAsked, "the one being asked as the edit came is not asked again")
         assertEquals(3, crowded.clashes().size)
-        assertEquals(3, crowded.clashPairsAsked, "the dropped search's pairs counted with the next one's")
     }
 
     /**

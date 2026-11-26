@@ -75,8 +75,17 @@ object StepImport {
      */
     const val EDGE_FIT = LOOSEST_FIT
 
-    fun read(text: String, tolerance: Tolerance = Tolerance.DEFAULT, tasks: Tasks = Tasks.ONE_BY_ONE): List<ImportedSolid> =
-        Reading(SplitFiles.take(text) ?: StepFile.parse(text), tolerance, tasks).solids()
+    /**
+     * The solids [text] holds. A file split from one just read is taken as that read it, not parsed again; where [leave],
+     * it is left for the read to come as well, as where a file's solids are looked at while it is read, before it opens.
+     */
+    fun read(
+        text: String,
+        tolerance: Tolerance = Tolerance.DEFAULT,
+        tasks: Tasks = Tasks.ONE_BY_ONE,
+        leave: Boolean = false,
+    ): List<ImportedSolid> =
+        Reading((if (leave) SplitFiles.peek(text) else SplitFiles.take(text)) ?: StepFile.parse(text), tolerance, tasks).solids()
 }
 
 /** Each solid of [file], with its representation context, and every place the file's assemblies put it. */

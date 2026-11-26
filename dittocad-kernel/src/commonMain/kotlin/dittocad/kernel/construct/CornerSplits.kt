@@ -283,7 +283,7 @@ internal class CornerSplits(
         }.take(faces.size).map { it.first }.toList().also { if (it.distinct().size != faces.size) refuse(corner) }
     }
 
-    private fun edgesAt(corner: Vertex): List<Edge> = body.edges.filter { it.startVertex === corner || it.endVertex === corner }
+    private fun edgesAt(corner: Vertex): List<Edge> = body.edgesEnding(corner)
 
     private fun refuse(corner: Vertex): Nothing = fail(
         FailureKind.UNSUPPORTED_GEOMETRY,

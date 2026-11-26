@@ -39,6 +39,6 @@ object TangentEdges {
     }
 
     // An edge named by the two faces it lies between, in order of their names, as a pick of it names it.
-    private fun referenceOf(body: Body, edge: Edge): EdgeReference? = body.faces.filter { edge in it.edges }.map { it.name.value }
+    private fun referenceOf(body: Body, edge: Edge): EdgeReference? = body.facesOn(edge).map { it.name.value }
         .sorted().takeIf { it.size == 2 }?.let { (first, second) -> EdgeReference(FaceReference(first), FaceReference(second)) }
 }

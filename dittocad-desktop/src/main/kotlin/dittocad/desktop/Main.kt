@@ -115,7 +115,7 @@ fun main(args: Array<String>) {
     runCheck(launch)
     launch.snapshot?.let { return writeSnapshots(it, launch.files) }
     // What the app writes to its error stream, and what its native libraries do, is kept from here on.
-    val kept = Path.of(System.getProperty("user.home"), ".dittocad").also(::keepErrors)
+    val kept = appHome(launch.checking).also(::keepErrors)
     // A window thread held a second or more writes where every thread stands, so a freeze arrives with its cause.
     FreezeWatch(kept)
     // The pointer's moves and wheel turns reach the interface once a frame, whatever the mouse's polling rate.
@@ -322,7 +322,18 @@ private fun logOrbitStarts(launch: Launch, kept: Path, drawing: ModelDrawing) {
 }
 
 /** Whether the app runs one of its checks, not for a person. */
-private val Launch.checking: Boolean get() = orbitCheck != null || windowCheck || uiCheck != null || mcpCheck
+internal val Launch.checking: Boolean get() = orbitCheck != null || windowCheck || uiCheck != null || mcpCheck || uiEdits.isNotEmpty()
+
+/**
+ * The folder the app keeps its errors, freezes, preferences, timings and reports in: the user's own, except for a check,
+ * which gets one of its own in the temporary folder, so no automated run ever writes among the user's files (a deploy's
+ * checks and a pace probe's runs filed reports, freezes and error logs in the owner's, 2026-11-26).
+ */
+internal fun appHome(
+    checking: Boolean,
+    userHome: String = System.getProperty("user.home"),
+    temporary: String = System.getProperty("java.io.tmpdir"),
+): Path = if (checking) Path.of(temporary, "dittocad-check-home") else Path.of(userHome, ".dittocad")
 
 /** Bug reports kept in [kept], beside the error log, unless the user chose elsewhere, of what [window] shows. */
 internal fun reportsIn(kept: Path, drawing: ModelDrawing, window: () -> java.awt.Window?) =

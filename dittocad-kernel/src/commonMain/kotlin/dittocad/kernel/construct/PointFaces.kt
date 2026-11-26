@@ -52,7 +52,7 @@ internal class NoAreaFaces(body: Body, private val surfaces: Map<Face, Surface>)
  * a face of some size, a cut or a chamfer anew, which is not built yet.
  */
 internal fun movable(body: Body, face: FaceName) {
-    val found = body.faces.firstOrNull { it.name == face }
+    val found = body.faceCalled(face)
         ?: fail(FailureKind.INVALID_INPUT, "the face $face to move is not a face of the body")
     if (found.ofNoArea()) {
         fail(

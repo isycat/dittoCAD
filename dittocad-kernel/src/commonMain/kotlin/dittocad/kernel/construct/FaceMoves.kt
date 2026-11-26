@@ -47,9 +47,11 @@ internal object FaceMoves {
                 }
             }
         } catch (refused: FailureException) {
-            // A face that meets another in a knife edge is refused as that, whatever gave way first (decision 12).
-            val knife = refused.failure.kind.takeIf { it != FailureKind.INVALID_INPUT }?.let { body.knifeEdgeRefusal(face) }
-            throw knife?.let(::FailureException) ?: refused
+            // A face of a loop where the surface crosses itself, or one meeting another in a knife edge, is refused as
+            // that, whatever gave way first but a fault of the kernel's own, kept with where it was (decisions 12 and 21).
+            val cause = refused.failure.takeIf { it.kind != FailureKind.INVALID_INPUT && it.trace == null }
+                ?.let { body.crossingRefusal(face, tolerance) ?: body.knifeEdgeRefusal(face) }
+            throw cause?.let(::FailureException) ?: refused
         }
 
     /**
@@ -254,7 +256,7 @@ internal object FaceMoves {
      * surface, for each distance: the faces it carries are found once, at the first move asked for.
      */
     fun moverOf(body: Body, face: FaceName, sign: Double, tolerance: Tolerance, chain: Boolean = false): (Double) -> SurfaceMove {
-        val moved = body.faces.firstOrNull { it.name == face }
+        val moved = body.faceCalled(face)
             ?: fail(FailureKind.INVALID_INPUT, "the face $face to move is not a face of the body")
         val way = (moved.surface as? Plane)?.let { moved.normalAt(moved.edges.first().midpoint) * sign }
         val carried by lazy { way?.let { carriedWith(body, moved, it, tolerance.over(body)) } }
@@ -347,7 +349,7 @@ internal object FaceMoves {
      * them (a NIST part's slot, report 405). It moves with them, the slot wider or narrower all round ([slotOf]).
      */
     fun slotRound(body: Body, face: FaceName, tolerance: Tolerance): Boolean =
-        body.faces.firstOrNull { it.name == face }?.let { slotWalls(it, facesOfEdges(body), tolerance) } != null
+        body.faceCalled(face)?.let { slotWalls(it, facesOfEdges(body), tolerance) } != null
 
     /**
      * The two flat walls of [round], where it is the round bottom or end of a slot: a cylinder or a cone whose faces

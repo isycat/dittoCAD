@@ -34,7 +34,7 @@ class DocumentImportUiTest {
             stored[place]?.let { OpenedFile(place.substringBeforeLast('.'), it, place, FileForm.of(place)) }
                 ?: throw FileFailure("$place is gone")
 
-        override suspend fun choose(name: String, forms: List<FileForm>): String? = null
+        override suspend fun choose(name: String, forms: List<FileForm>): SaveChoice? = null
 
         override suspend fun chooseFolder(title: String): String? = null
 

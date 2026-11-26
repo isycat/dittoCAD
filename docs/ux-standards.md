@@ -166,6 +166,13 @@ A size is left out only where its ends fall too close together on the screen to 
 it is seen never hides it on its own, and a whole circle's radius is drawn across the view, so a turn of the view never
 makes it vanish (SizeSidesTest).
 
+### Dialogs keep their buttons whole
+
+Every dialog stands in one frame (`DialogFrame`): its title and close button at the top and its buttons at the bottom
+are always drawn whole, at their full size, however small the window; what lies between takes the room left and
+scrolls when there is too little. A dialog's button (`DialogButton`) never shrinks below its height, so no dialog has
+to guard against it (UX-25). A text box of several lines starts its first line at its top, never in its middle (UX-24).
+
 ### Volumes without end fade out
 
 Every volume that runs on without end (an extrusion through all, the side a plane cuts away) is drawn whole as far as
@@ -744,9 +751,11 @@ Already built, each held by its test:
 - The view menu (the eye at the status line's end) holds how the view looks now: the projection, ortho when face-on,
   what the view orbits about (also in Settings, View: the owner wants it at hand, 2026-11-19), the grid and Reset view.
   Orbit around offers Selection, Cursor and View in that order, each falling back to the next: nothing selected, the
-  view turns about what is under the pointer; over nothing, about the point of the model drawn nearest the pointer
-  (owner, 2026-11-24); with nothing drawn, about the view's centre. What it turns about is looked for once, as the
-  turn starts, never with each move (OrbitAboutTest, PointerRateWorkTest).
+  view turns about what is under the pointer; over nothing, about the origin of what is opened (the world's, an
+  assembly's or a part's) where it is in view, turning about the world's vertical through it as a turntable, never
+  rolled (owner, 2026-11-26); else about the point of the model drawn nearest the pointer (owner, 2026-11-24); with
+  nothing drawn, about the view's centre. What it turns about is looked for once, as the turn starts, never with each
+  move, and costs the same however large the model (OrbitAboutTest, OrbitPivotWorkTest, PointerRateWorkTest).
 - **The view has no hidden state** (2026-11-20). How the view behaves hangs only on where the eye is, which way it
   looks, and what it actually sees, never on how it was come to. The view's centre, which it orbits about and the view
   cube turns about, is what is at the middle of the view once a pan, zoom or turn is let go: a volume there, else the

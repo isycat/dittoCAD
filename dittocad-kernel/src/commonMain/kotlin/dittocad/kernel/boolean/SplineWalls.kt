@@ -171,7 +171,7 @@ fun Body.withWallsRunOnBeside(face: FaceName, tolerance: Tolerance, reach: Doubl
     runOnAmong.of(Triple(face, tolerance, reach)) { wallsRunOnBeside(face, tolerance, reach) }
 
 private fun Body.wallsRunOnBeside(face: FaceName, tolerance: Tolerance, reach: Double): Body {
-    val moved = faces.firstOrNull { it.name == face } ?: return this
+    val moved = faceCalled(face) ?: return this
     val edges = moved.edges.toSet()
     // A face that only meets it at a corner, across from it there, as the band below a twisted bar's moved band on its
     // narrow side, takes the corner when it splits: it runs on too. A corner splits only at the end of an edge where

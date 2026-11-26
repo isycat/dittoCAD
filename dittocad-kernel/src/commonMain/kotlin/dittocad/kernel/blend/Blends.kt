@@ -87,7 +87,7 @@ object Blends {
         if (smooth.isEmpty()) return@outcomeOf blended(body, picked, Section.Round(radius), name, tolerance)
         val resized = rounder(body, smooth, radius, tolerance)
         val rest = (picked - smooth.mapTo(HashSet()) { it.first }).flatMap { edge ->
-            body.faces.filter { edge in it.edges }.map { it.name }.let { (a, b) -> edgesBetween(resized, a, b) }
+            body.facesOn(edge).map { it.name }.let { (a, b) -> edgesBetween(resized, a, b) }
         }.distinct()
         if (rest.isEmpty()) resized else blended(resized, rest, Section.Round(radius), name, tolerance)
     }
@@ -114,7 +114,7 @@ object Blends {
      */
     private fun smoothOf(body: Body, edges: List<Edge>, tolerance: Tolerance): List<Pair<Edge, List<Face>>> =
         edges.distinct().mapNotNull { edge ->
-            body.faces.filter { edge in it.edges }.takeIf { it.size == 2 && smoothAlong(edge, it[0], it[1], tolerance) }?.let { edge to it }
+            body.facesOn(edge).takeIf { it.size == 2 && smoothAlong(edge, it[0], it[1], tolerance) }?.let { edge to it }
         }
 
     /** Why a blend of [edge], between [faces] that run smoothly into each other along it, is refused: there is nothing to [blend]. */
@@ -263,7 +263,7 @@ object Blends {
     private fun tightCorner(body: Body, edges: List<Edge>, section: Section, tolerance: Tolerance): Failure? {
         val tight = tightArcs(body, edges, section, tolerance).minByOrNull { radiusOf(it) ?: 0.0 } ?: return null
         val radius = checkNotNull(radiusOf(tight))
-        val beside = body.faces.filter { tight in it.edges }.map { it.name }
+        val beside = body.facesOn(tight).map { it.name }
         return Failure(
             FailureKind.INVALID_INPUT,
             Message.say(
@@ -297,7 +297,7 @@ object Blends {
     /** Those of [edges] that are arcs tighter than [section] is wide, turning round the body ([tightCorner]). */
     private fun tightArcs(body: Body, edges: List<Edge>, section: Section, tolerance: Tolerance): List<Edge> =
         edges.filter { edge -> radiusOf(edge)?.let { it < section.size - tolerance.linear } == true }
-            .filter { edge -> body.faces.filter { edge in it.edges }.let { it.size == 2 && SectionCut.turnsRoundBody(it[0], it[1]) } }
+            .filter { edge -> body.facesOn(edge).let { it.size == 2 && SectionCut.turnsRoundBody(it[0], it[1]) } }
 
     /**
      * [edges] with every edge of [body] each runs on into smoothly, through corners where it carries on tangent, as a

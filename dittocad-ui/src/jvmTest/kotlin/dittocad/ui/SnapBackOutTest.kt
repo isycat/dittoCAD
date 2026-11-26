@@ -1,0 +1,91 @@
+package dittocad.ui
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.rightClick
+import dittocad.kernel.math.Vec3
+import dittocad.model.document.BodyId
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FeatureId
+import dittocad.model.document.Part
+import dittocad.model.document.ProfileDefinition
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * Owner, 2026-11-26 (UX-26): with the move tool open and an arrow tapped, waiting for a click on the model, a click on
+ * nothing, Escape or a right click backs out of that wait alone; the tool stays open with what it moved. The next one
+ * then closes the tool, one layer a press (docs/ux-standards.md §8).
+ */
+@OptIn(ExperimentalTestApi::class)
+class SnapBackOutTest {
+    private val session = Session(
+        Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")).first,
+        "block",
+    )
+    private val workspace = Workspace(session)
+
+    private fun left() = session.evaluation.bodies.getValue(BodyId("F1")).bounds.min.x
+
+    /** The block moved 30 mm along -X in the move tool, then its X arrow tapped: it waits for a click on the model. */
+    private fun ComposeUiTest.movedThenTapped() {
+        setContent { App(workspace) }
+        waitForIdle()
+        session.view.select(Selection.Feature(FeatureId("F1")))
+        assertTrue(workspace.runCommand(MoveCommands.MOVE))
+        assertTrue(session.dragMoveArrow(Vec3.X, -SHIFT), "an arrow along X to drag")
+        waitForIdle()
+        val (feature, handles) = assertNotNull(handlesShown(session), "the move tool's handles")
+        session.tapped(feature, listOf(handles.first { !it.ring }))
+        waitForIdle()
+        assertNotNull(session.view.reaching, "the arrow waits for a click")
+    }
+
+    /** The wait is gone, the move tool still open with its move. */
+    private fun ComposeUiTest.backedOutOfTheSnapAlone(how: String) {
+        waitForIdle()
+        assertNull(session.view.reaching, "$how stops the wait")
+        assertNotNull(session.view.tool, "$how leaves the move tool open")
+        assertEquals(-SHIFT, left(), 1e-9, "$how keeps what it moved")
+    }
+
+    @Test
+    fun escapeBacksOutOfTheSnapThenCancelsTheTool() = uiTest {
+        movedThenTapped()
+        assertTrue(workspace.runKeys("Escape"))
+        backedOutOfTheSnapAlone("Escape")
+        assertTrue(workspace.runKeys("Escape"))
+        waitForIdle()
+        assertNull(session.view.tool, "a second Escape cancels the tool")
+        assertEquals(0.0, left(), 1e-9, "and takes back its move")
+    }
+
+    @Test
+    fun aClickOnNothingBacksOutOfTheSnapThenConfirmsTheTool() = uiTest {
+        movedThenTapped()
+        onNodeWithContentDescription("model view").performMouseInput { click(Offset(4f, 4f)) }
+        backedOutOfTheSnapAlone("A click on nothing")
+        onNodeWithContentDescription("model view").performMouseInput { click(Offset(4f, 4f)) }
+        waitForIdle()
+        assertNull(session.view.tool, "a second click on nothing confirms the tool")
+        assertEquals(-SHIFT, left(), 1e-9, "and keeps its move")
+    }
+
+    @Test
+    fun aRightClickBacksOutOfTheSnapAlone() = uiTest {
+        movedThenTapped()
+        onNodeWithContentDescription("model view").performMouseInput { rightClick(Offset(4f, 4f)) }
+        backedOutOfTheSnapAlone("A right click")
+    }
+
+    private companion object {
+        const val SHIFT = 30.0
+    }
+}

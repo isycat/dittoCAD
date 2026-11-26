@@ -102,8 +102,8 @@ internal fun Session.showClash(clash: Clash) {
 }
 
 /** [clash] in words: its two parts and how much space they share. */
-internal fun Session.clashInWords(clash: Clash): String =
-    "${document.part(clash.a).name} and ${document.part(clash.b).name} overlap by ${Units.shown.volume(clash.volume)}"
+internal fun Session.clashInWords(clash: Clash): String = "${document.part(clash.a).name} and ${document.part(clash.b).name} overlap" +
+    if (clash.volume.isNaN()) "" else " by ${Units.shown.volume(clash.volume)}"
 
 /** The clashes of [part] in words, each with the other part and how much space they share. */
 internal fun Session.clashesOf(part: PartId?): List<String> =
@@ -122,7 +122,14 @@ internal class Clashing private constructor(
     // The parts' boxes the pairs were found by: a later search holds only the parts made anew or moved against them.
     private val boxes: PartBoxes,
 ) {
-    val clashes: List<Clash> = kept.values.mapNotNull { (it.answer as? ClashAnswer.Compared)?.clash }
+    val clashes: List<Clash> = kept.mapNotNull { (pair, kept) ->
+        when (val answer = kept.answer) {
+            is ClashAnswer.Compared -> answer.clash
+            // Surely a clash, how much not yet measured: said to overlap, its volume and overlap to come.
+            ClashAnswer.Overlapping -> Clash(pair.first, pair.second, Double.NaN, emptyList(), Double.NaN)
+            else -> null
+        }
+    }
 
     /** Where parts overlap no thicker than the document's overlap warning threshold: not warned of, but counted. */
     val thinner: List<Clash> = kept.values.mapNotNull { (it.answer as? ClashAnswer.Compared)?.thinner }
@@ -204,6 +211,18 @@ internal class Clashing private constructor(
 
             // A pair over its budget before is asked to its end once the others are answered, never given it again.
             val heavy = ArrayDeque(candidates.pairs.filter { answers[it]?.answer == ClashAnswer.Dropped })
+
+            // The pairs surely clashing, how much still to be measured: once every pair has its answer.
+            val measure = ArrayDeque(candidates.pairs.filter { answers[it]?.answer == ClashAnswer.Overlapping })
+
+            // How many pairs left to ask each part is in: at none, what was placed of it is let go.
+            val pending = HashMap<PartId, Int>().also { counts ->
+                (light + heavy + measure).forEach { (a, b) -> listOf(a, b).forEach { counts[it] = (counts[it] ?: 0) + 1 } }
+            }
+
+            // The parts no pair left reads, in the order they came to it, and how far each worker has let go of them.
+            val gone = ArrayList<PartId>()
+            val letGo = HashMap<Int, Int>()
         }
 
         private val pairsFound = lazy {
@@ -224,7 +243,7 @@ internal class Clashing private constructor(
             val answers = candidates.pairs.mapNotNull { pair ->
                 from?.kept?.get(pair)?.takeIf { it.reads(madeOf(pair), placedOf(pair), threshold) }?.let { pair to it }
             }.toMap(LinkedHashMap())
-            Asking(from, candidates, answers).also { published = LinkedHashMap(answers) }
+            Asking(from, candidates, answers)
         }
         private val asking: Asking by pairsFound
 
@@ -235,6 +254,7 @@ internal class Clashing private constructor(
         private val answers get() = asking.answers
         private val light get() = asking.light
         private val heavy get() = asking.heavy
+        private val measure get() = asking.measure
 
         /** How many pairs of bodies this search intersected exactly, and how many its meshes found apart: work, counted. */
         val exact: Int get() = candidates.exact
@@ -247,12 +267,7 @@ internal class Clashing private constructor(
         val pairs: Int get() = candidates.pairs.size
 
         /** How many of the [pairs] are still to be answered or being answered, as far as told: none before they are found. */
-        val left: Int get() = if (begun) light.size + heavy.size + inFlight.size else 0
-
-        // The answers so far, published whole after each: a search dropped for a later one hands them on ([soFar]) from
-        // the thread that drops it, while a step behind the engine may still be finishing. Null till the pairs are found.
-        @Volatile
-        private var published: Map<Pair<PartId, PartId>, Kept>? = null
+        val left: Int get() = if (begun) light.size + heavy.size + measure.size + inFlight.size else 0
 
         @Volatile
         private var wanted = true
@@ -261,15 +276,19 @@ internal class Clashing private constructor(
         @Volatile
         private var keeping: Search? = null
 
+        /** How many answers, pairs and parts were gone over to take in the answers: work, counted. */
+        internal var goneOver = 0L
+            private set
+
         /** How many pairs this search has asked the kernel about, a pair asked again to its end counted again: work, counted. */
         var asked = 0
             private set
 
         /** Whether every pair has its answer, or the search was dropped. */
-        val done: Boolean get() = !wanted || (light.isEmpty() && heavy.isEmpty() && inFlight.isEmpty())
+        val done: Boolean get() = !wanted || (light.isEmpty() && heavy.isEmpty() && measure.isEmpty() && inFlight.isEmpty())
 
         /** Whether the pairs left are only those their first [budget] did not suffice for: what is found so far is worth showing. */
-        val settling: Boolean get() = light.isEmpty() && inFlight.values.none { it.second }
+        val settling: Boolean get() = light.isEmpty() && inFlight.values.none { it.second == LIGHT }
 
         /**
          * Stops the search for [next], or for none: a later search stands for it. The pairs being asked go on to their
@@ -316,24 +335,53 @@ internal class Clashing private constructor(
             if (!wanted) return@also
             candidates.workers(width)
             while (inFlight.size < width) {
-                val bounded = light.isNotEmpty()
-                // A pair over its budget waits for every pair within its own, those still being asked among them.
-                val pair = (if (bounded) light else heavy.takeIf { inFlight.values.none { it.second } })?.removeFirstOrNull() ?: break
-                val worker = (0 until width).first { it !in inFlight }
-                inFlight[worker] = pair to bounded
-                asked++
-                var asks = 0L
-                // A pair over its budget is the one all wait for at the end: its traces are shared out, each piece on
-                // its own copies. One within its budget counts its asks one after another.
-                val pieces = if (bounded || !onOwnThreads) Tasks.ONE_BY_ONE else alongsides.getOrPut(worker) { alongside(worker, split) }
-                started.start(worker) { candidates.asked(pair, worker, pieces) { going(pair) && (!bounded || ++asks <= budget) } }
+                val stage = nextStage() ?: break
+                val pair = queueOf(stage).removeFirstOrNull() ?: break
+                start((0 until width).first { it !in inFlight }, pair, stage)
             }
             if (inFlight.isEmpty()) return@also
             val worker = taken(started.next())
             if (!wanted) return@also
-            // Only the worker just done lets go of what it holds: the others are still asking on theirs.
-            val needed = (light + heavy + inFlight.values.map { it.first }).flatMapTo(HashSet()) { listOf(it.first, it.second) }
-            candidates.keepOnly(worker, needed)
+            // Only the worker just done lets go of what it holds of the parts no pair left reads: the others are still
+            // asking on theirs, and let go of them once done.
+            val from = asking.letGo[worker] ?: 0
+            val gone = asking.gone.subList(from, asking.gone.size)
+            goneOver += gone.size
+            candidates.letGo(worker, gone)
+            asking.letGo[worker] = asking.gone.size
+        }
+
+        /**
+         * Which pairs to ask next: within their budget first; over it once no pair within its own is left or being asked;
+         * a clash's measure once every pair has its answer. Null while the pairs over their budget wait.
+         */
+        private fun nextStage(): Int? = when {
+            light.isNotEmpty() -> LIGHT
+            inFlight.values.any { it.second == LIGHT } -> null
+            heavy.isNotEmpty() -> HEAVY
+            else -> MEASURE
+        }
+
+        private fun queueOf(stage: Int): ArrayDeque<Pair<PartId, PartId>> = when (stage) {
+            LIGHT -> light
+            HEAVY -> heavy
+            else -> measure
+        }
+
+        /** Starts the [worker]-th asking [pair], of [stage]'s pairs. */
+        private fun start(worker: Int, pair: Pair<PartId, PartId>, stage: Int) {
+            val bounded = stage == LIGHT
+            inFlight[worker] = pair to stage
+            asked++
+            var asks = 0L
+            // A pair over its budget is the one all wait for at the end: its traces are shared out, each piece on its own
+            // copies. One within its budget counts its asks one after another.
+            val pieces = if (bounded || !onOwnThreads) Tasks.ONE_BY_ONE else alongsides.getOrPut(worker) { alongside(worker, split) }
+            // Whether they clash first, from their meshes where those show it surely; how much once every pair is answered.
+            val settling = stage != MEASURE
+            started.start(worker) {
+                candidates.asked(pair, worker, pieces, settling) { going(pair) && (!bounded || ++asks <= budget) }
+            }
         }
 
         /**
@@ -342,18 +390,33 @@ internal class Clashing private constructor(
          */
         private fun taken(came: Pair<Int, ClashAnswer>): Int {
             val (worker, answer) = came
-            val (pair, bounded) = checkNotNull(inFlight.remove(worker))
+            val (pair, stage) = checkNotNull(inFlight.remove(worker))
+            val bounded = stage == LIGHT
             // Stopped, not over its budget: what was asked is let go.
             if (answer == ClashAnswer.Dropped && (!bounded || !going(pair))) return worker
             if (answer == ClashAnswer.Dropped && wanted) heavy += pair
+            if (answer == ClashAnswer.Overlapping && wanted) measure += pair
             answers[pair] = Kept(madeOf(pair), placedOf(pair), threshold, answer, drawn(answer))
-            published = LinkedHashMap(answers)
-            if ((answer as? ClashAnswer.Compared)?.clash != null) clashesFound++
+            goneOver++
+            if (answer != ClashAnswer.Dropped && answer != ClashAnswer.Overlapping) ended(pair)
+            if (((answer as? ClashAnswer.Compared)?.clash != null && stage != MEASURE) || answer == ClashAnswer.Overlapping) clashesFound++
             return worker
         }
 
+        // [pair] answered for good: a part no pair left reads has what was placed of it once for every worker let go.
+        private fun ended(pair: Pair<PartId, PartId>) {
+            for (part in listOf(pair.first, pair.second)) {
+                val left = (asking.pending[part] ?: continue) - 1
+                asking.pending[part] = left
+                if (left > 0) continue
+                asking.gone += part
+                candidates.letGo(part)
+                goneOver++
+            }
+        }
+
         // The pairs being asked, by the worker asking each, with whether within its budget; and how their answers come.
-        private val inFlight = HashMap<Int, Pair<Pair<PartId, PartId>, Boolean>>()
+        private val inFlight = HashMap<Int, Pair<Pair<PartId, PartId>, Int>>()
         private val started = Started<ClashAnswer>(aside = width > 1 && onOwnThreads)
         private val alongsides = HashMap<Int, Tasks>()
 
@@ -400,7 +463,7 @@ internal class Clashing private constructor(
          * answered since the clashes were last shown, and steady edits kept the search from ever finishing. Before its
          * pairs are found, what it began from.
          */
-        fun soFar(): Clashing? = published?.let(::foundOf) ?: previous?.soFar() ?: before
+        fun soFar(): Clashing? = if (begun) foundOf(answers) else previous?.soFar() ?: before
 
         /** How many times what is found was made from every pair's answer: work, counted. */
         internal var looked = 0
@@ -426,6 +489,11 @@ internal class Clashing private constructor(
         // nearest points searched for, a few microseconds each, under a second in all, where the parts that touch along a
         // thread's spline faces ask millions.
         const val PAIR_BUDGET = 50_000L
+
+        // Which pairs a pair being asked is of: within its first budget, over it, or a clash being measured.
+        const val LIGHT = 0
+        const val HEAVY = 1
+        const val MEASURE = 2
     }
 }
 

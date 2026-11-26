@@ -18,6 +18,7 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.BodyId
 import dittocad.model.document.Direction
 import dittocad.model.document.Document
@@ -85,9 +86,14 @@ class RemadeFromFileTest {
     // Tilted and off the origin, as a file places a part of an assembly.
     private val tilted = Frame(Vec3(5.0, -3.0, 12.0), Vec3(0.6, 0.8, 0.0), Vec3(-0.8 * sqrt(0.5), 0.6 * sqrt(0.5), sqrt(0.5)))
 
+    /**
+     * The part a file of [body] opens as, its solid alone: what Convert makes again here is the solid as the file has
+     * it, chamfers and fillets on it, and the rows that hold them are BlendsAsFeaturesTest's.
+     */
     private fun fileOf(body: Body): Part {
         val text = StepExport.write("part", listOf(StepSolid("part", body)), "")
-        return StepDocuments.read(text, "part.step").document.parts.single()
+        val part = StepDocuments.read(text, "part.step").document.parts.single()
+        return part.copy(features = part.features.filter { it.definition !is BlendFeature })
     }
 
     private fun turnedFile(loop: ProfileLoop.Path = shaft): Part =

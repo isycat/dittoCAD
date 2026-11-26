@@ -783,9 +783,7 @@ internal class SectionCut private constructor(
      * their surfaces past the end. None where the line runs on into the body or along a face, or ends on square faces.
      */
     private fun facingOn(vertex: Vertex, wedge: Wedge, out: Vec3): List<Face> {
-        val others = body.faces.filter { face ->
-            face !== wedge.first && face !== wedge.second && face.edges.any { it.startVertex === vertex || it.endVertex === vertex }
-        }
+        val others = body.facesAt[vertex].orEmpty().filter { face -> face !== wedge.first && face !== wedge.second }
         if (others.all { square(it, out, tolerance) }) return emptyList()
         return others.filter { (it.normalAt(vertex.position) dot out) > tolerance.angular }
     }
@@ -798,9 +796,7 @@ internal class SectionCut private constructor(
      * fill that stopped at the end would leave a flat shelf over that hollow.
      */
     private fun runOnRounds(vertex: Vertex, wedge: Wedge, out: Vec3): List<Face>? {
-        val others = body.faces.filter { face ->
-            face !== wedge.first && face !== wedge.second && face.edges.any { it.startVertex === vertex || it.endVertex === vertex }
-        }
+        val others = body.facesAt[vertex].orEmpty().filter { face -> face !== wedge.first && face !== wedge.second }
         val at = vertex.position
         val from = { face: Face, wall: Face -> (wall.normalAt(at) - face.normalAt(at)).length <= tolerance.angular }
         val round = { face: Face ->

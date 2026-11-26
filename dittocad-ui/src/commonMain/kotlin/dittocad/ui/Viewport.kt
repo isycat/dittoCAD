@@ -238,7 +238,15 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
                 session.view.turnedDraws++
                 session.view.lastDrawnCamera = framing.camera
             }
-            val grid = if (session.view.grid) grids.of(framing, gridStyle, session.viewFrame()) else null
+            val grid = if (session.view.grid) {
+                grids.of(
+                    Framing(session.view.worldCamera, w, h),
+                    gridStyle,
+                    session.viewFrame().inverse(),
+                )
+            } else {
+                null
+            }
             val lit = session.view.dragging?.let(::keyOf) ?: session.view.overHandle
             val gizmo = moving.value?.takeIf { it.isNotEmpty() }?.let { gizmoOf(it, Seen(framing.camera, w, h), lit, centreColour) }
             val frame = ModelFrame(
@@ -375,7 +383,7 @@ private fun SizesAndHandles(
         passive = session.view.sketch.let { it.feature != null && it.arming != null },
         typing = { session.view.reaching = null },
         // Escape discards and exits (owner): in the field a tool opened with, it cancels the tool too, not the field alone.
-        escaped = { if (session.toolOpen) session.cancelTool() },
+        escaped = { if (!session.backOutOfReach() && session.toolOpen) session.cancelTool() },
         // All a value box on the model takes live is one edit; Escape takes it all back, leaving nothing to undo.
         opened = session.typed::begin,
         closed = session.typed::end,
@@ -444,10 +452,12 @@ private class Picture(
     /**
      * What the pointer at [at] is on: a construction point where it is seen (at a vertex, on an edge or a face; one
      * hidden behind the model only by a held press's list); else a vertex, else an edge, else a construction line or ray, else the face under it or the
-     * construction plane in front of that face, whichever is nearer.
+     * construction plane in front of that face, whichever is nearer. With [hovering], only of the bodies whose edges
+     * and trees are made already, as the pointer passing over makes none of them on the window's thread (the RC
+     * buggy's first hover back in a part, 2026-11-26); a click finds every one.
      */
-    fun pickAt(at: Offset): Pick? {
-        val model = pickables.pickAt(at, aim, reach, reaches.first, reaches.second)
+    fun pickAt(at: Offset, hovering: Boolean = false): Pick? {
+        val model = pickables.pickAt(at, aim, reach, reaches.first, reaches.second, builtOnly = hovering)
         val datum = datumAt(datums.first, datums.second, aim, at, reaches.second)
         val point = datum != null && datums.first[datum.feature] is DatumGeometry.Point
         return when {
@@ -741,7 +751,7 @@ private class ViewportGestures(private val session: Session, private val picture
             val region = picture().aim.takeIf { point == null }?.let { selectedRegionUnder(session, it.camera, it.size, at) }
             if (session.view.sketchPointHovered != point) session.view.sketchPointHovered = point
             if (session.view.regionHovered != region) session.view.regionHovered = region
-            actions.hover(if (region == null && point == null) picture().pickAt(at) else null)
+            actions.hover(if (region == null && point == null) picture().pickAt(at, hovering = true) else null)
         }
     }
 
@@ -812,7 +822,7 @@ private class ViewportGestures(private val session: Session, private val picture
             session.view.partDragSays = null
             session.view.partDragSnap = null
             if (it.begun) session.endGesture()
-            if (dragging) session.offerJoint(it.part, it.snapped)
+            if (dragging) session.offerJoint(it.snapped)
         }
         // A view turned or moved looks at what is at its middle, whatever point the drag left the camera turning about.
         if (movedView) session.lookingAtMiddle(picture().aim)
@@ -931,12 +941,14 @@ private class ViewportGestures(private val session: Session, private val picture
         val reaching = view.reaching
         val face = view.pickingFace
         when {
+            // A handle waiting for a click goes first, the innermost layer: a click on the model brings it there, one on
+            // nothing or a right click backs out of the wait alone, the tool it was tapped in left open (owner, 2026-11-26).
+            reaching != null -> if (primary) reach(reaching, at) else session.backOutOfReach()
             // A right click cancels the tool open, as Escape does: all it did taken back, and it closes (owner, 2026-11-16).
             button == PointerButton.Secondary && actions.sketch() == null && session.openTool() != null -> session.cancelTool()
             view.tool?.waiting == true -> clickMoveWaiting(primary, at)
             // The cut tool takes a plane, a flat face or a sketch's curve clicked as what it cuts with.
             view.toolTakesPicks -> if (!pickedForTool(primary, at, double)) return false
-            reaching != null -> if (primary) reach(reaching, at) else view.reaching = null
             face != null -> {
                 if (primary) pickedFor(face, at)
                 view.pickingFace = null
@@ -1039,7 +1051,7 @@ private class ViewportGestures(private val session: Session, private val picture
      */
     private fun confirmedOnNothing(at: Offset): Boolean {
         val tool = session.openTool() ?: return false
-        if (session.waitsForPick || session.view.tool?.waiting == true) return false
+        if (session.waitsForPick || session.view.tool?.waiting == true || session.view.reaching != null) return false
         if (actions.sketch() != null) return false
         if (tool is OpenTool.Operation && underAt(at).holdsAny) return false
         if (picture().pickAt(at) != null) return false

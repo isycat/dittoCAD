@@ -43,10 +43,13 @@ class PartFilesTest {
         /** The forms the save dialog offered last, the first suggested. */
         var offered: List<FileForm> = emptyList()
 
-        override suspend fun choose(name: String, forms: List<FileForm>): String? {
+        override suspend fun choose(name: String, forms: List<FileForm>): SaveChoice? {
             offered = forms
-            return chosen
+            return chosen?.let { SaveChoice(it, withDocument = carrying) }
         }
+
+        /** Whether the save dialog hands back STEP with the dittoCAD document chosen for a .step. */
+        var carrying = false
 
         /** The folder the folder dialog hands back. */
         var folder: String? = null
@@ -123,7 +126,7 @@ class PartFilesTest {
     fun saveAsOffersStepxAsADocumentAndSaveKeepsIt() = runBlocking {
         files.chosen = "lid.stepx"
         partFiles.perform(FileRequest.Save(sample, ask = true))
-        assertEquals(listOf(FileForm.PART, FileForm.STEPX), files.offered)
+        assertEquals(listOf(FileForm.PART, FileForm.STEPX, FileForm.STEP), files.offered)
         assertEquals("lid.stepx", sample.place)
         assertTrue(
             dittocad.exchange.step.EmbeddedDocument.read(dittocad.exchange.step.StepFile.parse(files.stored.getValue("lid.stepx"))) != null,
@@ -133,7 +136,27 @@ class PartFilesTest {
         sample.update(sample.part.features.first().id) { it.copy(name = "renamed") }
         partFiles.perform(FileRequest.Save(sample, ask = false))
         assertTrue("renamed" in files.stored.getValue("lid.stepx"), "saved in place, as .stepx, without asking")
-        assertEquals(listOf(FileForm.PART, FileForm.STEPX), files.offered, "nothing asked again")
+        assertEquals(listOf(FileForm.PART, FileForm.STEPX, FileForm.STEP), files.offered, "nothing asked again")
+    }
+
+    /**
+     * Owner, 2026-11-26 (UX-28): Save as offers STEP too. A .step saved plain holds the geometry alone, and the part
+     * keeps the file it had; saved with STEP with the dittoCAD document chosen, the .step carries it and is the part's file.
+     */
+    @Test
+    fun saveAsOffersStepPlainOrCarryingTheDocument() = runBlocking {
+        val was = sample.place
+        files.chosen = "lid.step"
+        partFiles.perform(FileRequest.Save(sample, ask = true))
+        val plain = dittocad.exchange.step.StepFile.parse(files.stored.getValue("lid.step"))
+        assertEquals(null, dittocad.exchange.step.EmbeddedDocument.read(plain), "plain STEP: the geometry alone")
+        assertEquals(was, sample.place, "the part keeps its own file")
+        files.chosen = "lid with document.step"
+        files.carrying = true
+        partFiles.perform(FileRequest.Save(sample, ask = true))
+        val carried = dittocad.exchange.step.StepFile.parse(files.stored.getValue("lid with document.step"))
+        assertTrue(dittocad.exchange.step.EmbeddedDocument.read(carried) != null, "the document carried in the .step")
+        assertEquals("lid with document.step", sample.place, "and it is the part's file now")
     }
 
     /** [request], answering the question whether a .step carrying a document opens as it with [asDocument]. */

@@ -106,5 +106,5 @@ fun Part.locatingFace(location: FaceLocation, element: ElementId?): Part {
                 adding(it.word, it, element = element).first
             }
         }
-    return updating(holder.id) { it.locatedAt(location) }
+    return locatingIn(holder.id, holder.locatedAt(location).locationsHeld)
 }

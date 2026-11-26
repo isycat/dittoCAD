@@ -1,5 +1,6 @@
 package dittocad.kernel.math
 
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -50,6 +51,16 @@ data class Transform(val row0: Vec3, val row1: Vec3, val row2: Vec3, val transla
     fun direction(v: Vec3) = Vec3(row0 dot v, row1 dot v, row2 dot v)
 
     fun point(p: Vec3): Vec3 = direction(p) + translation
+
+    /** The least box holding [box] carried by this motion: its middle carried, its half-sizes by the rows' sizes along each. */
+    fun placed(box: Aabb): Aabb {
+        val (middle, half) = (box.min + box.max) / 2.0 to (box.max - box.min) / 2.0
+        val reach = Vec3(spread(row0, half), spread(row1, half), spread(row2, half))
+        val at = point(middle)
+        return Aabb(at - reach, at + reach)
+    }
+
+    private fun spread(row: Vec3, half: Vec3) = abs(row.x) * half.x + abs(row.y) * half.y + abs(row.z) * half.z
 
     /** The motion that applies [first], then this one. */
     infix fun after(first: Transform): Transform {

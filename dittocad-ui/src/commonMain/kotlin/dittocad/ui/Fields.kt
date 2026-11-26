@@ -135,7 +135,7 @@ fun Field(
     placeholder: String? = null,
     end: (@Composable () -> Unit)? = null,
 ) {
-    val look = FieldLook(code, invalid, trailing, placeholder, end)
+    val look = FieldLook(code, invalid, trailing, placeholder, end, lines = !singleLine)
     val interaction = remember { MutableInteractionSource() }
     val style = look.style()
     // Focused, it selects what it holds, as every field does, the caret the click puts down giving way to that.
@@ -211,6 +211,8 @@ class FieldLook(
     val placeholder: String? = null,
     val end: (@Composable () -> Unit)? = null,
     val atEnd: Boolean = false,
+    /** Whether it holds several lines: its text then starts at its top, however tall it is, never in its middle. */
+    val lines: Boolean = false,
 ) {
     @Composable
     fun style(): TextStyle = MaterialTheme.typography.bodyMedium.copy(
@@ -248,7 +250,7 @@ private fun FieldFrame(
             .heightIn(min = FIELD_HEIGHT)
             .padding(horizontal = FIELD_INSET, vertical = 4.dp),
         horizontalArrangement = if (look.atEnd) Arrangement.End else Arrangement.Start,
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = if (look.lines) Alignment.Top else Alignment.CenterVertically,
     ) {
         val text: @Composable () -> Unit = {
             if (empty && look.placeholder != null) Text(look.placeholder, style = look.style().copy(color = colors.onSurfaceVariant))

@@ -58,7 +58,7 @@ internal object CutRuns {
         val named = named(cut, body)
         // What is left of the run, as a file's fitted fillet strays past the faces it rounded, closes with the rest.
         val left = closing + named.faces.map { it.name }.filter { it.value.startsWith(PREFIX) }
-        return Cut(named, left.filterTo(HashSet()) { name -> named.faces.any { it.name == name } })
+        return Cut(named, left.filterTo(HashSet()) { name -> named.facesCalled(name).isNotEmpty() })
     }
 
     /**
@@ -88,7 +88,7 @@ internal object CutRuns {
                     in round.sides.second -> round.sides.first
                     else -> emptySet()
                 }
-            }.distinct().map { name -> body.faces.firstOrNull { it.name == name } }
+            }.distinct().map { name -> body.faceCalled(name) }
             return beside.filterNotNull().takeIf { faces -> faces.size == beside.size && faces.all { it.surface is Plane } }
         }
 

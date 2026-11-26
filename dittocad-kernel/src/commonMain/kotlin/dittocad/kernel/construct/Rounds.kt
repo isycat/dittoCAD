@@ -453,7 +453,7 @@ object Rounds {
      * patch set off from one ([BallAnew.sphereOf]). Null where [face] is no ball of a chain of fillets.
      */
     fun moveBall(body: Body, face: FaceName, distance: Double, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body>? {
-        val ball = body.faces.firstOrNull { it.name == face } ?: return null
+        val ball = body.faceCalled(face) ?: return null
         val sphere = BallAnew.sphereOf(ball) ?: return null
         val rounds = if (ball.surface is Sphere) of(body, tolerance.over(body)) else withSwept(body, tolerance)
         val chain = rounds.filter { face in it.chain }.takeIf { it.isNotEmpty() } ?: return null
@@ -614,7 +614,7 @@ object Rounds {
         // A face parted while the fillets were off, a piece of it made one with another face on its surface, is
         // looked for in every piece, where the fillet stood.
         val onSurface = { name: FaceName ->
-            val piece = was.faces.firstOrNull { it.name == name }
+            val piece = was.faceCalled(name)
             made.faces.filter { face ->
                 piece != null && face.forward == piece.forward &&
                     piece.surface.coincidesWith(face.surface, worked, piece.edges.first().midpoint)
@@ -737,7 +737,7 @@ object Rounds {
         val present = made.faces.mapTo(HashSet()) { it.name }
         val worked = tolerance.over(was)
         return chain.flatMap { it.sides.first + it.sides.second }.distinct().filter { it !in present }.mapNotNull { gone ->
-            val piece = was.faces.single { it.name == gone }
+            val piece = was.facesCalled(gone).single()
             made.faces.firstOrNull {
                 it.forward == piece.forward &&
                     piece.surface.coincidesWith(it.surface, worked, piece.edges.first().midpoint)

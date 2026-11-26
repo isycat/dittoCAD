@@ -30,8 +30,12 @@ internal class StepFiles(private val tolerance: Tolerance, private val tasks: Ta
     var read = 0
         private set
 
-    /** The solids [step], a STEP file's text, holds: read the first time it is asked for. */
-    fun solidsOf(step: String): List<ImportedSolid> = solids.getOrPut(step) { StepImport.read(step, tolerance, tasks).also { read++ } }
+    /**
+     * The solids [step], a STEP file's text, holds: read the first time it is asked for. Where [leave], a file split
+     * from one just read is left for the evaluator that opens it ([StepImport.read]).
+     */
+    fun solidsOf(step: String, leave: Boolean = false): List<ImportedSolid> =
+        solids.getOrPut(step) { StepImport.read(step, tolerance, tasks, leave).also { read++ } }
 
     /**
      * [solid]'s body with its faces named into [scope] and, where [by] is given, carried by it: the same body each time it

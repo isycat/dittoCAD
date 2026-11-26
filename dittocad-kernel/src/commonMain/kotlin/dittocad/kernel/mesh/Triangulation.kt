@@ -66,14 +66,20 @@ internal class Triangulation(initial: List<Vec2>) {
     private fun alive(t: Int): Boolean = t in 0 until count && corners[t * VERTICES] >= 0
 
     /** Indices of the live triangles, those with a super-triangle corner excluded. */
-    val live: List<Int> get() = liveFrom(0)
+    val live: IntArray get() = liveFrom(0)
 
     /** How many triangles have ever been made: a triangle keeps its index, and a new one takes the next. */
     val made: Int get() = count
 
     /** The live triangles among those made since there were [start]. */
-    fun liveFrom(start: Int): List<Int> =
-        (start until count).filter { t -> alive(t) && (0 until VERTICES).all { corners[t * VERTICES + it] >= SUPER_POINTS } }
+    fun liveFrom(start: Int): IntArray {
+        val found = IntArray(maxOf(count - start, 0))
+        var size = 0
+        for (t in start until count) {
+            if (alive(t) && (0 until VERTICES).all { corners[t * VERTICES + it] >= SUPER_POINTS }) found[size++] = t
+        }
+        return found.copyOf(size)
+    }
 
     /** The points of each live triangle, counterclockwise. */
     val faces: List<IntArray> get() = live.map { triangle(it)!! }

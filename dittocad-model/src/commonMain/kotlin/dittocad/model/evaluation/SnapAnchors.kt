@@ -147,7 +147,7 @@ fun centreAt(part: PartId, body: BodyId, point: Vec3, bodies: Map<BodyId, Body>)
     val found = bodies[body] ?: return null
     return found.edges.filter { edge -> (edge.curve as? Circle)?.let { (it.frame.origin - point).length <= ON } == true }
         .firstNotNullOfOrNull { edge ->
-            found.faces.filter { edge in it.edges }.map { linkTo(body, it.name) }.distinct().takeIf {
+            found.facesOn(edge).map { linkTo(body, it.name) }.distinct().takeIf {
                 it.size ==
                     PARTED
             }
@@ -175,7 +175,7 @@ fun cornerAt(part: PartId, body: BodyId, point: Vec3, bodies: Map<BodyId, Body>)
 fun edgePointAt(part: PartId, body: BodyId, point: Vec3, near: Double, bodies: Map<BodyId, Body>): Anchor.OnEdge? {
     val found = bodies[body] ?: return null
     val edge = found.edges.minByOrNull { it.distanceTo(point) }?.takeIf { it.distanceTo(point) <= near } ?: return null
-    val faces = found.faces.filter { edge in it.edges }.map { linkTo(body, it.name) }.distinct().takeIf { it.size == PARTED } ?: return null
+    val faces = found.facesOn(edge).map { linkTo(body, it.name) }.distinct().takeIf { it.size == PARTED } ?: return null
     val along = (edge.parameterOf(point) - edge.start) / (edge.end - edge.start)
     return Anchor.OnEdge(part, faces, along, point.list())
 }

@@ -83,16 +83,16 @@ internal class Piercings(private val tolerance: Tolerance) {
         val at = { t: Double -> edge.curve.point(t) }
         val side = { t: Double -> surface.signedDistance(at(t)) }
         val clear = tolerance.linear
-        val ts = (0..SAMPLES).map { edge.start + (edge.end - edge.start) * it / SAMPLES }
+        val ts = DoubleArray(SAMPLES + 1) { edge.start + (edge.end - edge.start) * it / SAMPLES }
         val corner = { end: Vertex -> face.edges.any { it.startVertex === end || it.endVertex === end } }
-        val sides = ts.mapIndexed { i, t ->
+        val sides = DoubleArray(SAMPLES + 1) { i ->
             when {
                 i == 0 && corner(edge.startVertex) -> 0.0
                 i == SAMPLES && corner(edge.endVertex) -> 0.0
-                else -> side(t)
+                else -> side(ts[i])
             }
         }
-        return ts.indices.drop(1).firstNotNullOfOrNull { i ->
+        return (1..SAMPLES).firstNotNullOfOrNull { i ->
             val (low, high) = sides[i - 1] to sides[i]
             if (abs(low) <= clear || abs(high) <= clear || (low < 0.0) == (high < 0.0)) return@firstNotNullOfOrNull null
             var (from, to) = ts[i - 1] to ts[i]

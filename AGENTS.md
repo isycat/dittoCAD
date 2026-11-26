@@ -65,12 +65,25 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
   technique that gets it there: a spatial index, incremental propagation through the dependency graph, memoisation,
   checks local to what changed. Constant-factor tuning inside an algorithm of the wrong complexity is not progress and
   is never reported as a fix.
+- **Three questions for any costly work, anywhere:** should it be done at all; should it be done here and now (this
+  place in the code, on this event, eagerly or only when asked); should it be done better (a kept index, an
+  incremental update, a proven bound). Work that grows with the size of the part or model never runs on an input
+  event (release, click, hover, drag, key) or for an overlay on the UI thread: a handler does work local to what is
+  under the pointer, from indexes kept with the model, or hands the work off the UI thread and shows its result when
+  it arrives. A single face, edge or vertex is looked up in the body's maps, never found by walking the body
+  (`LookupsRuleTest`).
 - Production-grade from the first commit: no hacks, no placeholders, no TODO stubs, no dead code, no silenced
   failures. An operation that cannot finish returns a `Failure` that names the reason and the elements involved; it
   never falls back to a guess.
 - What the manifesto requires is never declined as out of scope. Until it is built it is a gap, listed in the plan.
 - Nothing is faked, ever: no feature, control, value, progress or result that is not real. A feature is built for real
   or left out and listed as a gap; anything shown comes from computation or measurement.
+- No number is chosen. A cap, a work or time budget, a count of steps, tries or samples, or a distance or angle
+  that changes a result is never picked: it is the project's precision, the input's own size or accuracy, a bound the
+  mathematics proves, or a format's or standard's own value. Work is bounded by the algorithm, never cut off by a
+  budget; an iteration ends when it has converged to the project's precision, or is proven not to; a search covers
+  what a proven bound says may hold an answer, not a fixed number of samples. `ArbitraryNumbersRuleTest` fails any
+  named number not in `docs/arbitrary-numbers.tsv`, the list of those still to be replaced, which only shrinks.
 - No floating-point artifact ever reaches a user. A value a user defines is stored as defined, exactly; an
   approximation may be cached beside it, but replacing the definition with a number happens only when the user asks.
   Geometric decisions are exact, never a tolerance guess. Every number a user sees goes through the one formatter. The

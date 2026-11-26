@@ -5,12 +5,10 @@ import dittocad.model.evaluation.Upgrades
 
 /**
  * The document read from a file of an older version made as files write it now, as part of opening it: what its volumes
- * tell at once ([upgradedOnOpen]), and its file's fillets and chamfers made Fillets and Chamfers beside the engine ([blendsAsFeatures]), each left [told].
+ * tell at once ([upgradedOnOpen]).
  */
-internal fun Session.upgradeOnOpen(told: (String) -> Unit) {
-    val from = document.upgradeFrom ?: return
+internal fun Session.upgradeOnOpen() {
     upgradedOnOpen()?.let { asOpened = it }
-    if (Upgrades.findsBlends(from)) blendsAsFeatures(told)
 }
 
 /**

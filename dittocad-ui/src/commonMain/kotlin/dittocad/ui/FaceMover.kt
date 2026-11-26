@@ -41,7 +41,7 @@ import dittocad.model.evaluation.turnedSlideOf
 internal fun Session.faceOf(mover: Mover.Face): Pair<BodyId, Face>? {
     val name = FaceName(mover.face.value)
     return evaluation.bodies.entries.filter { mover.body == null || it.key == mover.body }.firstNotNullOfOrNull { (id, body) ->
-        body.faces.firstOrNull { it.name == name || name in it.origins }?.let { id to it }
+        body.faceNamed(name)?.let { id to it }
     }
 }
 
@@ -53,8 +53,11 @@ private fun Session.scopeOf(part: Part, mover: Mover.Face): ElementId? =
  * [mover]'s location in [document], in the view's coordinates: how far it moves the face's middle, which for a face its
  * holder turns as well is as far as the turned face slides ([TurnedSlide]).
  */
-internal fun Session.faceLocationIn(document: Document, mover: Mover.Face): Vec3 {
-    val part = document.partsById[active] ?: return Vec3.ZERO
+internal fun Session.faceLocationIn(document: Document, mover: Mover.Face): Vec3 = faceLocationOf(document.partsById[active], mover)
+
+// [mover]'s location as [part] writes it, in the view's coordinates ([faceLocationIn]).
+private fun Session.faceLocationOf(part: Part?, mover: Mover.Face): Vec3 {
+    if (part == null) return Vec3.ZERO
     val values = evaluation.parameters.inScope
     val holder = part.locationHolderOf(mover.face, mover.body)
     val written = holder?.locationOf(mover.face)?.location ?: return Vec3.ZERO
@@ -82,9 +85,17 @@ private fun Session.carryOf(part: Part, mover: Mover.Face, holder: Feature?): Ow
     return own.from(scope)
 }
 
-/** Where [mover] stands in [document] from where it stands now, as the part is made: carried by its location's change. */
-internal fun Session.facePlaceOf(mover: Mover.Face, document: Document): Transform =
-    Transform.translation(faceLocationIn(document, mover) - faceLocationIn(this.document, mover))
+/**
+ * Where [mover] stands in [document] from where it stands as the part is made now: carried by its location's change
+ * from the part that evaluation was made of. A drag's steps run ahead of their evaluations, the document moved on while
+ * the face is drawn where an earlier step left it: read against the document instead, each step moved the face again by
+ * all the evaluation lagged, faster the further behind it fell (owner reports 145 and 146: the Wabeco table's top flung
+ * 818 mm by one drag).
+ */
+internal fun Session.facePlaceOf(mover: Mover.Face, document: Document): Transform {
+    val made = resultOf(active).part.takeIf { it.id == active } ?: this.document.partsById[active]
+    return Transform.translation(faceLocationIn(document, mover) - faceLocationOf(made, mover))
+}
 
 /**
  * [mover]'s origin: the middle of its face as it is made now, in the view's coordinates; a round face's on its axis, so

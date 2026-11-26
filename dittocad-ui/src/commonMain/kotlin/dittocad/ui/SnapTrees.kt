@@ -4,7 +4,6 @@ import androidx.compose.ui.geometry.Offset
 import dittocad.kernel.math.Vec3
 import dittocad.viewport.Scene
 import dittocad.viewport.Work
-import kotlin.math.tan
 
 /**
  * The places of [scene] a size is brought to or snaps to, the corners, the middles of straight edges and the centres of
@@ -37,22 +36,8 @@ class SnapTrees(val scene: Scene) {
 
     private fun near(tree: SightTree, aim: Aim, pixel: Offset, reach: Float): IntArray {
         val found = Gathered()
-        work.add(tree.near(aim.rayAt(pixel), aim.widthAt(reach), found, found.stackFor(tree)))
+        work.add(tree.near(aim.screen, pixel, reach, found, found.stackFor(tree)))
         return found.sorted()
-    }
-}
-
-/**
- * How wide [pixels] are in the model at a distance along a ray from the eye: wider the further in a perspective view,
- * the same everywhere in a parallel one. Generous, as the distance along a ray is at least the depth.
- */
-internal fun Aim.widthAt(pixels: Float): SightTree.Reach {
-    val perPixel = 2.0 * tan(camera.fieldOfView / 2) / size.second
-    return if (camera.orthographic) {
-        val width = pixels * perPixel * camera.distance
-        SightTree.Reach { width }
-    } else {
-        SightTree.Reach { distance -> pixels * perPixel * distance }
     }
 }
 

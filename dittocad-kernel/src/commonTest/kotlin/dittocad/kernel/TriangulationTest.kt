@@ -177,7 +177,7 @@ class TriangulationTest {
         assertEquals(-1, triangulation.insert(Vec2(20.0, 5.0)), "a point outside")
         assertEquals(meshed.loops.single()[2], triangulation.insert(Vec2(10.0, 10.0)), "a corner again")
         assertEquals(before, triangulation.made, "no triangle is made")
-        assertEquals(emptyList(), triangulation.liveFrom(before))
+        assertEquals(emptyList(), triangulation.liveFrom(before).toList())
         val middle = triangulation.insert(Vec2(5.0, 5.0))
         assertEquals(4, triangulation.live.size, "a point in the middle makes a triangle a side")
         assertEquals(4, triangulation.liveFrom(before).size)

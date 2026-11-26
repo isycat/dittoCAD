@@ -28,7 +28,7 @@ internal object TaperedRounds {
 
     /** How far, and which way, [face] slides along the line its two flat sides meet on for each unit its middle moves out. */
     private fun slideOf(body: Body, face: FaceName, tolerance: Tolerance): Vec3? {
-        val round = body.faces.firstOrNull { it.name == face }?.takeIf { it.surface is Cone } ?: return null
+        val round = body.faceCalled(face)?.takeIf { it.surface is Cone } ?: return null
         val facesOf = facesOfEdges(body)
         val rails = round.edges.mapNotNull { edge ->
             facesOf[edge].orEmpty().firstOrNull { it !== round && it.surface is Plane && smoothAlong(edge, round, it, tolerance) }

@@ -3,9 +3,11 @@ package dittocad.desktop
 import androidx.compose.runtime.withFrameNanos
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.FeatureId
+import dittocad.render.GpuHeld
 import dittocad.render.Pace
 import dittocad.render.PresentTimes
 import dittocad.render.SurfaceAsked
+import dittocad.render.wgpuHeldSaid
 import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.ui.Tab
@@ -83,6 +85,10 @@ private const val MID_PIXEL = 40
 private const val SETTLE_AFTER_MILLIS = 400L
 private const val GIVE_UP_NANOS = 3_000_000_000L
 private const val DEFAULT_REFRESH = 60L
+private const val BYTES_IN_MB = 1L shl 20
+
+/** How long the window is left untouched at the end, past a collection's few seconds of waiting. */
+private const val REST_NANOS = 20_000_000_000L
 
 /**
  * `--orbit-check <seconds> <file>`: measures the pace of the window's frames while the app does what a user does, each
@@ -149,6 +155,8 @@ internal suspend fun orbitCheck(
     val settling = System.nanoTime()
     while (session.workingBehind() && System.nanoTime() - settling < OPEN_NANOS) delay(SETTLE_AFTER_MILLIS)
     orbitStarts(session, target, "with nothing at work behind the window")
+    // Untouched, as a person leaves a file open: what the app keeps of the memory it took once nothing works.
+    paced("at rest", REST_NANOS) {}
     watch?.close()
 }
 
@@ -377,6 +385,14 @@ private suspend fun paced(name: String, each: (Int) -> Unit = {}, more: () -> Bo
             "${surface.joinedAside - surfaceBefore.joinedAside} joined aside",
     )
     surface.times?.since(began, refreshPeriod)?.let { println("orbit check, $name, the model's frames: ${paceSaid(it, seconds)}") }
+    val held = GpuHeld.now()
+    val heap = Runtime.getRuntime()
+    println(
+        "orbit check, $name, the GPU holds ${held.buffers / BYTES_IN_MB} MB of buffers and " +
+            "${held.textures / BYTES_IN_MB} MB of textures; " +
+            "the heap is ${heap.totalMemory() / BYTES_IN_MB} MB, ${(heap.totalMemory() - heap.freeMemory()) / BYTES_IN_MB} MB of it in use",
+    )
+    wgpuHeldSaid()?.let { println("orbit check, $name, wgpu holds $it") }
     return took.size
 }
 

@@ -79,53 +79,41 @@ fun BugReportDialog(reporting: BugReporting, draft: ReportDraft) {
                 max = WIDTH,
             ).padding(24.dp).testTag(BUG_REPORT_DIALOG).outerShadow(8.dp, MaterialTheme.shapes.medium),
         ) {
-            Column {
-                Row(
-                    Modifier.fillMaxWidth().height(TITLE_HEIGHT).padding(start = 12.dp, end = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        REPORT_TITLE,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    PanelButton(Icons.Outlined.Close, CANCEL, onClick = reporting::cancel)
-                }
-                Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp)) {
-                    val screenshot = draft.screenshot
-                    if (screenshot == null) {
-                        Caption("No screenshot: ${draft.noScreenshot}")
-                    } else {
-                        Cropping(screenshot, crop) { crop = it }
-                        Row(Modifier.fillMaxWidth().heightIn(min = CAPTION_ROW), verticalAlignment = Alignment.CenterVertically) {
-                            Caption(cropCaption(screenshot, crop), Modifier.weight(1f).testTag(BUG_REPORT_CROP))
-                            // Shown, not offered, while nothing is cropped, so nothing moves as a crop is made.
-                            TextButton(onClick = { crop = null }, enabled = crop != null) { Text("Keep all of it") }
-                        }
+            DialogFrame(
+                REPORT_TITLE,
+                close = reporting::cancel,
+                closeTitle = CANCEL,
+                buttons = {
+                    // Each button its word alone; the keys that do it in its tooltip (owner, 2026-11-20).
+                    HoverTooltip(tooltip = { Tip(withKeys(CANCEL, "Escape")) }) { DialogButton(CANCEL, reporting::cancel) }
+                    HoverTooltip(tooltip = { Tip(withKeys(SAVE_REPORT, "Ctrl+Enter")) }) {
+                        DialogButton(SAVE_REPORT, save, Modifier.testTag(BUG_REPORT_SAVE), primary = true)
                     }
-                    Field(
-                        description,
-                        { description = it },
-                        Modifier.fillMaxWidth().heightIn(min = DESCRIPTION_HEIGHT).padding(top = 8.dp).focusRequester(focus)
-                            .testTag(BUG_REPORT_DESCRIPTION),
-                        singleLine = false,
-                        placeholder = "What went wrong, and what you expected",
-                    )
-                    Caption(
-                        "Saved in ${reporting.folder}, with the document, the app's version and what it logged this run",
-                        Modifier.padding(top = 8.dp),
-                    )
-                    Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                        // Each button its word alone; the keys that do it in its tooltip (owner, 2026-11-20).
-                        HoverTooltip(tooltip = { Tip(withKeys(CANCEL, "Escape")) }) {
-                            OutlinedButton(onClick = reporting::cancel, modifier = Modifier.pointerTarget()) { Text(CANCEL) }
-                        }
-                        HoverTooltip(tooltip = { Tip(withKeys(SAVE_REPORT, "Ctrl+Enter")) }) {
-                            Button(onClick = save, modifier = Modifier.pointerTarget().testTag(BUG_REPORT_SAVE)) { Text(SAVE_REPORT) }
-                        }
+                },
+            ) {
+                val screenshot = draft.screenshot
+                if (screenshot == null) {
+                    Caption("No screenshot: ${draft.noScreenshot}")
+                } else {
+                    Cropping(screenshot, crop) { crop = it }
+                    Row(Modifier.fillMaxWidth().heightIn(min = CAPTION_ROW), verticalAlignment = Alignment.CenterVertically) {
+                        Caption(cropCaption(screenshot, crop), Modifier.weight(1f).testTag(BUG_REPORT_CROP))
+                        // Shown, not offered, while nothing is cropped, so nothing moves as a crop is made.
+                        TextButton(onClick = { crop = null }, enabled = crop != null) { Text("Keep all of it") }
                     }
                 }
+                Field(
+                    description,
+                    { description = it },
+                    Modifier.fillMaxWidth().heightIn(min = DESCRIPTION_HEIGHT).padding(top = 8.dp).focusRequester(focus)
+                        .testTag(BUG_REPORT_DESCRIPTION),
+                    singleLine = false,
+                    placeholder = "What went wrong, and what you expected",
+                )
+                Caption(
+                    "Saved in ${reporting.folder}, with the document, the app's version and what it logged this run",
+                    Modifier.padding(top = 8.dp),
+                )
             }
         }
     }
@@ -204,7 +192,6 @@ const val BUG_REPORT_SAVE = "bug-report-save"
 private val WIDTH = 1100.dp
 private val PICTURE_HEIGHT = 520.dp
 private val DESCRIPTION_HEIGHT = 96.dp
-private val TITLE_HEIGHT = 30.dp
 private val CAPTION_ROW = 36.dp
 private val CROP_EDGE = 2.dp
 private const val SCRIM = 0.4f

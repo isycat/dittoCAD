@@ -38,7 +38,7 @@ internal object FaceWays {
         }
     }
 
-    private fun Body.faceNamed(name: FaceName): Face? = faces.firstOrNull { it.name == name }
+    private fun Body.faceNamed(name: FaceName): Face? = faceCalled(name)
 
     /** Which side of the plane [was] lay in each corner of [now] stands: 1 outside, -1 inside, 0 on it. */
     private fun sidesOf(was: Face?, now: Face?, tolerance: Tolerance): List<Int> {

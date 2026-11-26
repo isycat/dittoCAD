@@ -15,7 +15,7 @@ import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.RotationAxis
 import dittocad.model.document.holding
-import dittocad.model.document.locating
+import dittocad.model.document.locatingIn
 import dittocad.model.document.locationsHeld
 import dittocad.model.document.rotationsHeld
 import dittocad.model.evaluation.Names
@@ -55,7 +55,7 @@ private fun FaceAdjustmentItems(session: Session, holder: Feature, shows: (FaceR
     }
     holder.locationsHeld.forEachIndexed { index, location ->
         if (!shows(location.face, location.body)) return@forEachIndexed
-        val placed = { next: List<FaceLocation> -> session.update(holder.id) { it.locating(next) } }
+        val placed = { next: List<FaceLocation> -> session.change(session.part.locatingIn(holder.id, next)) }
         // Deleted, its face stands where what made it put it.
         InspectorItem(LOCATION_OF, { placed(holder.locationsHeld - location) }, faceLink(session, location.face, location.body)) {
             XyzField("Location", location.location, expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)) {

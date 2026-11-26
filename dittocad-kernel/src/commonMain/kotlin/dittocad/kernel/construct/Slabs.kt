@@ -33,7 +33,7 @@ internal object Slabs {
      * along it, the slab cannot be laid on its walls, or no whole solid is left.
      */
     fun moved(body: Body, face: FaceName, distance: Double, tolerance: Tolerance): Body? {
-        val moved = body.faces.singleOrNull { it.name == face }?.takeIf { it.surface is Plane } ?: return null
+        val moved = body.facesCalled(face).singleOrNull()?.takeIf { it.surface is Plane } ?: return null
         val sweep = Sweep(body, moved, distance, tolerance.over(body))
         val prism = Prisms.of(moved, distance, SLAB, tolerance).orNull()?.takeUnless { pieced(body, moved, sweep.tolerance) }
         val slab = prism?.let { laid(sweep, it) }
@@ -107,11 +107,11 @@ internal object Slabs {
      * from is made longer by the slab, and is not asked how far it goes.
      */
     private fun wallsOf(sweep: Sweep, prism: Body, slab: Body): Set<FaceName>? {
-        val end = slab.faces.singleOrNull { it.name == endOf(sweep.out) } ?: return null
+        val end = slab.facesCalled(endOf(sweep.out)).singleOrNull() ?: return null
         val taken = sweep.beside.filter { (edge, wall) -> into(wall, edge, sweep.shift) }
         return taken.takeIf {
             it.all { (edge, wall) ->
-                val side = sweep.sideOf(prism, edge)?.let { named -> slab.faces.singleOrNull { it.name == named.name } } ?: return null
+                val side = sweep.sideOf(prism, edge)?.let { named -> slab.facesCalled(named.name).singleOrNull() } ?: return null
                 reaches(wall, end.edges.filter { it in side.edges }, sweep.tolerance)
             }
         }?.mapTo(HashSet()) { it.second.name }
@@ -159,7 +159,7 @@ internal object Slabs {
     /** Whether every one of [walls] still stands beside a piece of [face] in [made]: one the face has passed the end of bounds it no more. */
     private fun walled(made: Body, face: FaceName, walls: Set<FaceName>): Boolean {
         val users = facesOfEdges(made)
-        val beside = made.faces.filter { face in it.origins }.flatMap { piece -> piece.edges.flatMap(users::getValue) }
+        val beside = made.facesAnswering(face).flatMap { piece -> piece.edges.flatMap(users::getValue) }
             .flatMapTo(HashSet()) { it.origins }
         return beside.containsAll(walls)
     }

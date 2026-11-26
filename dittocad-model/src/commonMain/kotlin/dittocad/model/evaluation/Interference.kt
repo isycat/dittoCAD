@@ -39,6 +39,12 @@ sealed interface ClashAnswer {
     /** Not compared: whoever asked wanted the answer no more before it was had. */
     data object Dropped : ClashAnswer
 
+    /**
+     * Taking up the same space for sure, as their meshes show, how much not yet worked out: a clash at any threshold of
+     * nothing, its overlap measured once asked to its end ([Candidates.asked], settling not).
+     */
+    data object Overlapping : ClashAnswer
+
     /** Not compared: the kernel could not intersect two of their bodies, as [failure] says. */
     data class Refused(val failure: Failure) : ClashAnswer
 }
@@ -110,7 +116,7 @@ object Interference {
         val boxes: PartBoxes,
         private val meshOf: (PartId, Body) -> BodyMesh? = { _, _ -> null },
         private val threshold: Real = Real.ZERO,
-        meshTolerance: Double = 0.0,
+        private val meshTolerance: Double = 0.0,
     ) {
         /** The pairs of parts whose boxes meet. */
         val pairs: List<Pair<PartId, PartId>> get() = boxes.pairs
@@ -162,7 +168,7 @@ object Interference {
 
         /**
          * A body's mesh placed where its part stands: placed once however many pairs it is in and whichever worker asks,
-         * since a placed mesh is only read; let go once no pair left to ask is of its part ([keepOnly]). Each worker
+         * since a placed mesh is only read; let go once no pair left to ask is of its part ([letGo]). Each worker
          * placed every mesh of its own once, as many copies as workers of every part's triangles.
          */
         @OptIn(ExperimentalAtomicApi::class)
@@ -190,14 +196,21 @@ object Interference {
         }
 
         /**
-         * Lets the [worker]-th go of its bodies placed of parts but those [needed]: asked on the asking thread while
-         * that worker asks nothing, once no pair left to ask is of them. Each worker holds what its searches found on its own copies, and
+         * Lets the [worker]-th go of its bodies placed of [parts]: asked on the asking thread while that worker asks
+         * nothing, once no pair left to ask is of them. Each worker holds what its searches found on its own copies, and
          * several workers holding every part's at once is several times the memory of one.
          */
-        fun keepOnly(worker: Int, needed: Set<PartId>) {
-            workers[worker].placed.keys.retainAll(needed)
-            meshes.forEach { (part, placed) -> if (part !in needed) placed.values.forEach(PlacedMesh::drop) }
-            shapes.forEach { (part, placed) -> if (part !in needed) placed.forEach(Shape::drop) }
+        fun letGo(worker: Int, parts: Collection<PartId>) {
+            if (worker < workers.size) parts.forEach { workers[worker].placed.remove(it) }
+        }
+
+        /**
+         * Lets go of the meshes and bodies placed of [part] that the workers share, once no pair left to ask is of it:
+         * each worker's own copies it lets go of itself ([letGo]), once it asks nothing.
+         */
+        fun letGo(part: PartId) {
+            meshes[part]?.values?.forEach(PlacedMesh::drop)
+            shapes[part]?.forEach(Shape::drop)
         }
 
         @OptIn(ExperimentalAtomicApi::class)
@@ -229,6 +242,37 @@ object Interference {
             return MeshOverlap.mayOverlap(first, second, near).also { if (!it) apartSoFar.incrementAndFetch() }
         }
 
+        /**
+         * Whether the two parts of [pair] surely take up the same space, as their meshes show, where any overlap is a
+         * clash (a threshold of nothing): a corner of one's mesh deep inside the other's ([MeshOverlap.surelyOverlap]),
+         * and no screw's cylinder of either on one axis with a threaded hole's of the other, whose engagement is no
+         * clash and only the overlap itself tells ([Threads.mayEngage]). The RC buggy's search spent nine tenths of
+         * its time making the overlap of parts its meshes already showed clashed.
+         */
+        private fun surelyOverlapping(pair: Pair<PartId, PartId>, by: Worker): Boolean {
+            if (meshTolerance <= 0.0 || threshold.compare(Real.ZERO) != Order.Equal) return false
+            val (a, b) = pair
+            return by.placedOf(a).any { (ownOne, one) ->
+                by.placedOf(b).any { (ownOther, other) ->
+                    other.bounds.overlaps(one.bounds) && surely(a, ownOne, b, ownOther) && !Threads.mayEngage(one, other)
+                }
+            }
+        }
+
+        @OptIn(ExperimentalAtomicApi::class)
+        private fun surely(a: PartId, one: Body, b: PartId, other: Body): Boolean {
+            val first = meshes.getValue(a).getValue(one).get() ?: return false
+            val second = meshes.getValue(b).getValue(other).get() ?: return false
+            return MeshOverlap.surelyOverlap(first, second, meshTolerance).also { if (it) surelySoFar.incrementAndFetch() }
+        }
+
+        @OptIn(ExperimentalAtomicApi::class)
+        private val surelySoFar = AtomicInt(0)
+
+        /** How many pairs of bodies their meshes showed surely overlap, never intersected for that: work, counted. */
+        @OptIn(ExperimentalAtomicApi::class)
+        val surely: Int get() = surelySoFar.load()
+
         /** Where the two parts of [pair] take up the same space thicker than the threshold; null where they do not. */
         fun clashOf(pair: Pair<PartId, PartId>): Clash? = (asked(pair) as? ClashAnswer.Compared)?.clash
 
@@ -245,10 +289,16 @@ object Interference {
             pair: Pair<PartId, PartId>,
             worker: Int = 0,
             split: Tasks = Tasks.ONE_BY_ONE,
+            settling: Boolean = false,
             going: () -> Boolean = { true },
-        ): ClashAnswer {
+        ): ClashAnswer = workers[worker].let { by ->
+            if (settling && surelyOverlapping(pair, by)) ClashAnswer.Overlapping else compared(pair, by, split, going)
+        }
+
+        /** Whether the two parts of [pair] take up the same space, and how much, as [asked] works it out to its end. */
+        @OptIn(ExperimentalAtomicApi::class)
+        private fun compared(pair: Pair<PartId, PartId>, by: Worker, split: Tasks, going: () -> Boolean): ClashAnswer {
             val (a, b) = pair
-            val by = workers[worker]
             val overlap = by.placedOf(a).flatMap { (ownOne, one) ->
                 by.placedOf(b).filter { (ownOther, other) ->
                     other.bounds.overlaps(one.bounds) && mayMeet(a, ownOne, b, ownOther)

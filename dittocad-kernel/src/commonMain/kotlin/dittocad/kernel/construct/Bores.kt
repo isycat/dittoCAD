@@ -45,7 +45,7 @@ internal object Bores {
      */
     fun filled(body: Body, face: FaceName, tolerance: Tolerance): Filled? {
         val worked = tolerance.over(body)
-        val moved = body.faces.singleOrNull { it.name == face }?.takeIf { it.surface is Plane }
+        val moved = body.facesCalled(face).singleOrNull()?.takeIf { it.surface is Plane }
         val bores = moved?.let { besides(body, it, worked) }?.takeIf { it.isNotEmpty() } ?: return null
         MoveWork.readied++
         val taken = bores.flatMapTo(HashSet()) { bore -> bore.faces.map { it.name } }
@@ -111,7 +111,7 @@ internal object Bores {
      * hole parted, brought to meet where it was, would move as one, and only the one was asked to.
      */
     private fun alone(filled: Body, face: FaceName, tolerance: Tolerance): Boolean {
-        val moved = filled.faces.singleOrNull { it.name == face } ?: return false
+        val moved = filled.facesCalled(face).singleOrNull() ?: return false
         val (plane, users) = (moved.surface as Plane) to facesOfEdges(filled)
         return moved.edges.flatMap(users::getValue).none { other ->
             val beside = (other.surface as? Plane)?.takeIf { other !== moved }

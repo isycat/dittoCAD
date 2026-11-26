@@ -31,6 +31,7 @@ import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.linkPlacement
+import dittocad.model.evaluation.withBlendsAsFeatures
 
 /**
  * A document written as a STEP file: its [text], and what of the document the file does not hold, each said plainly,
@@ -161,7 +162,9 @@ object StepDocuments {
         val uses = StepSplit.of(parsed, name, tasks)
         val document = assemblyOf(uses, file) ?: Document.of(partOf(uses, file, name))
         StepSplit.readBy(readersOf(document, uses))
-        return OpenedStep(document, notice)
+        // Its fillets and chamfers are rows as it is read, once: the document changes after only as its user changes it.
+        val found = document.withBlendsAsFeatures(tasks)
+        return OpenedStep(found.document, (listOfNotNull(notice) + blendNote(found.told)).joinToString("; ").ifEmpty { null })
     }
 
     /**
@@ -192,4 +195,14 @@ object StepDocuments {
     /** A volume's name: the name its code or file gives it, or else the name of the feature that made it. */
     internal fun nameOf(part: Part, body: BodyId): String =
         body.value.substringAfter('/', "").ifEmpty { part.featureOrNull(body.creator)?.name ?: body.value }
+}
+
+/** The most solids' notes one notice carries; a file of many solids would otherwise cover the viewport with it. */
+private const val NOTE_SOLIDS = 3
+
+/** [said], each solid's note of blends it could not read, as one notice: the first few in full and a count of the rest; none where empty. */
+internal fun blendNote(said: List<String>): List<String> {
+    if (said.isEmpty()) return emptyList()
+    val rest = said.size - NOTE_SOLIDS
+    return listOf(said.take(NOTE_SOLIDS).joinToString("; ") + if (rest > 0) "; and $rest more left as the file has them" else "")
 }

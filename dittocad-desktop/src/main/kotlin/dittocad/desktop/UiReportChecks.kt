@@ -22,6 +22,7 @@ import dittocad.ui.WARNINGS
 import dittocad.ui.WARNING_ROW
 import dittocad.ui.change
 import dittocad.ui.question
+import dittocad.ui.workingBehind
 import dittocad.viewport.Backdrop
 import dittocad.viewport.Camera
 import dittocad.viewport.Framing
@@ -74,6 +75,10 @@ internal fun UiRun.assemblyReports(session: Session): String {
         nodesTagged(WARNING_ROW).count { it.config.getOrNull(SemanticsProperties.TestTag) == WARNING_ROW }
     }
     clickAt(sign.center, "the warning sign again, to close its list")
+    // What follows reads the window once nothing works behind it: the search for clashes ending, not the clock, says so.
+    if (!settles("the search for clashes ends", WARNINGS_SECONDS) { !session.workingBehind() }) {
+        fail("$name: the search for clashes did not end within ${WARNINGS_SECONDS}s")
+    }
     val parts = step("the document's parts") { session.document.parts }
     val own = parts.first { it.link == null }
     shows(session, Selection.Part(own.id), "a part", FREEDOM_MARK)

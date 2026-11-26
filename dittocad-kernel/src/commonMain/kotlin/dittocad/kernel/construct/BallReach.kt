@@ -45,7 +45,7 @@ internal object BallReach {
     /** The faces the fillets of [chain] beside [ball] round, each a radius from its centre; null where any is not. */
     private fun facesRound(ball: Face, sphere: Sphere, chain: List<Round>, body: Body): List<Face>? {
         val beside = chain.filter { round ->
-            round.face != ball.name && body.faces.any { it.name == round.face && it.edges.any(ball.edges::contains) }
+            round.face != ball.name && body.facesCalled(round.face).any { it.edges.any(ball.edges::contains) }
         }
         val names = beside.flatMap { it.sides.first + it.sides.second }.toSet()
         val faces = body.faces.filter { it.name in names }

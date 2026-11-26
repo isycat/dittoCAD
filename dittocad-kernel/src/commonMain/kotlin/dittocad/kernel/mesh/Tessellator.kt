@@ -849,12 +849,11 @@ class Tessellator(
      * place.
      */
     private fun straying(index: Int, placed: Placed): Double = placed.measured(index) {
-        val corners = placed.triangulation.triangle(index)!!.asList()
+        val corners = placed.triangulation.triangle(index)!!
         if (tooLong(corners, placed)) return@measured Double.POSITIVE_INFINITY
-        val stray = corners.indices.filterNot {
-            placed.triangulation.isConstrained(index, it)
-        }.fold(placed.straying(corners)) { most, side ->
-            if (most > chordTolerance) most else maxOf(most, placed.sideStraying(index, side))
+        val stray = (0 until TRIANGLE).fold(placed.straying(corners)) { most, side ->
+            val skipped = most > chordTolerance || placed.triangulation.isConstrained(index, side)
+            if (skipped) most else maxOf(most, placed.sideStraying(index, side))
         }
         if (stray <= chordTolerance && turning(index, corners, placed)) TURNING else stray
     }
@@ -866,10 +865,10 @@ class Tessellator(
     private val bounded = longestSide.isFinite() || normalTurn.isFinite()
 
     /** Whether the triangle through [corners] has a side longer than [longestSide]. */
-    private fun tooLong(corners: List<Int>, placed: Placed): Boolean = longestSide.isFinite() && longestOf(corners, placed) > longestSide
+    private fun tooLong(corners: IntArray, placed: Placed): Boolean = longestSide.isFinite() && longestOf(corners, placed) > longestSide
 
-    private fun longestOf(corners: List<Int>, placed: Placed): Double {
-        val (a, b, c) = corners.map { placed[it] }
+    private fun longestOf(corners: IntArray, placed: Placed): Double {
+        val (a, b, c) = Triple(placed[corners[0]], placed[corners[1]], placed[corners[2]])
         return maxOf(a.distanceTo(b), b.distanceTo(c), c.distanceTo(a))
     }
 
@@ -881,9 +880,9 @@ class Tessellator(
      * triangle so small that a sag within the tolerance tilts it by the turn, nor a corner where the surface closes to a
      * point, which has no one normal.
      */
-    private fun turning(index: Int, corners: List<Int>, placed: Placed): Boolean {
+    private fun turning(index: Int, corners: IntArray, placed: Placed): Boolean {
         if (normalTurn.isInfinite() || corners.indices.any { placed.triangulation.isConstrained(index, it) }) return false
-        val (a, b, c) = corners.map { placed[it] }
+        val (a, b, c) = Triple(placed[corners[0]], placed[corners[1]], placed[corners[2]])
         val normal = (b - a) cross (c - a)
         // A triangle this small may tilt by that much within the tolerance alone: smaller ones would tilt no less.
         if (normal.length == 0.0 || longestOf(corners, placed) <= chordTolerance / tan(normalTurn)) return false
@@ -990,7 +989,10 @@ internal class Placed(val triangulation: Triangulation, val chart: Chart, privat
     }
 
     /** The middle of the surface's points at [corners], where a flat piece between them has its own. */
-    fun flat(corners: List<Int>): Vec3 = corners.fold(Vec3.ZERO) { sum, corner -> sum + this[corner] } / corners.size.toDouble()
+    fun flat(corners: IntArray): Vec3 {
+        val count = corners.size.toDouble()
+        return Vec3(corners.sumOf { this[it].x } / count, corners.sumOf { this[it].y } / count, corners.sumOf { this[it].z } / count)
+    }
 
     /**
      * How far the middle of the mesh points [corners], taken flat between them, lies from the surface. Where that is a
@@ -999,11 +1001,12 @@ internal class Placed(val triangulation: Triangulation, val chart: Chart, privat
      * Elsewhere that distance is a search, far dearer than the mesh it guides: the middle is measured from the chart's
      * middle on the surface, square to the surface there.
      */
-    fun straying(corners: List<Int>): Double {
+    fun straying(corners: IntArray): Double {
         MeshWork.measured()
         if (!charted) return abs(chart.face.surface.signedDistance(flat(corners)))
-        val places = corners.map(triangulation.points::get)
-        return chart.stray(flat(corners), Vec2(places.sumOf { it.x } / places.size, places.sumOf { it.y } / places.size))
+        val points = triangulation.points
+        val count = corners.size.toDouble()
+        return chart.stray(flat(corners), Vec2(corners.sumOf { points[it].x } / count, corners.sumOf { points[it].y } / count))
     }
 
     /** How far each triangle strays, and the middle of each of its three sides, by the triangle's index: not a number until measured. */
@@ -1033,7 +1036,7 @@ internal class Placed(val triangulation: Triangulation, val chart: Chart, privat
         val slot = index * TRIANGLE + side
         if (sides[slot].isNaN()) {
             val (from, to) = triangulation.corner(index, side) to triangulation.corner(index, (side + 1) % TRIANGLE)
-            sides[slot] = across(index, side, to).takeIf { !it.isNaN() } ?: straying(listOf(from, to))
+            sides[slot] = across(index, side, to).takeIf { !it.isNaN() } ?: straying(intArrayOf(from, to))
         }
         return sides[slot]
     }

@@ -4,7 +4,6 @@ import androidx.compose.ui.geometry.Offset
 import dittocad.kernel.math.Vec3
 import dittocad.viewport.Halving
 import dittocad.viewport.Projector
-import dittocad.viewport.Ray
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -16,11 +15,6 @@ import kotlin.math.sqrt
  * nothing. What it answers is a superset of what is within reach: the caller measures each exactly.
  */
 internal class SightTree(private val lows: DoubleArray, private val highs: DoubleArray) {
-    /** How wide a pick reaches at a distance along the ray: a function type would box each distance and answer. */
-    fun interface Reach {
-        fun at(distance: Double): Double
-    }
-
     /** An item found, by its index: a function type would box each index past 127. */
     fun interface Found {
         fun item(index: Int)
@@ -58,22 +52,23 @@ internal class SightTree(private val lows: DoubleArray, private val highs: Doubl
     }
 
     /**
-     * Each item whose box comes within [reach] of [ray] at its distance along the ray: [reach] the width a pick reaches
-     * there, which grows with the distance in a perspective view and is the same everywhere in a parallel one. Returns how
-     * many nodes it looked at.
+     * Each item whose box [screen] draws within [reach] pixels of [pixel]: judged by the rectangle every corner of a box
+     * is drawn in, which holds all of it, so a node far from the pointer on the screen is passed by however near the
+     * pointer's line of sight it lies in depth. Returns how many nodes it looked at.
      */
-    fun near(ray: Ray, reach: Reach, each: Found, pending: IntArray = IntArray(stackDepth)): Int {
+    fun near(screen: Projector, pixel: Offset, reach: Float, each: Found, pending: IntArray = IntArray(stackDepth)): Int {
         if (count == 0) return 0
         require(pending.size >= stackDepth) { "a stack of ${pending.size} for a tree that needs $stackDepth" }
         // Nodes still to look at, as a stack of indices: a lookup boxes nothing. Each node looked at leaves at most one
         // more than it took, so the stack is never deeper than the tree, a few dozen numbers.
+        val corner = FloatArray(2)
         var size = 1
         var visited = 0
         pending[0] = 0
         while (size > 0) {
             val node = pending[--size]
             visited++
-            if (!passes(ray, reach, node)) continue
+            if (offBy(screen, pixel, node, corner) > reach) continue
             val second = seconds[node]
             if (second < 0) {
                 for (at in firsts[node] until firsts[node] + sizes[node]) each.item(order[at])
@@ -185,25 +180,6 @@ internal class SightTree(private val lows: DoubleArray, private val highs: Doubl
         }
     }
 
-    /** Whether any point of [node]'s box may lie within reach of [ray]: judged by the ball round the box, generously. */
-    private fun passes(ray: Ray, reach: Reach, node: Int): Boolean {
-        val base = node * AXES
-        val half = sqrt(
-            square(nodeHighs[base] - nodeLows[base]) + square(nodeHighs[base + 1] - nodeLows[base + 1]) +
-                square(nodeHighs[base + 2] - nodeLows[base + 2]),
-        ) / 2
-        val vx = centre(base, 0) - ray.origin.x
-        val vy = centre(base, 1) - ray.origin.y
-        val vz = centre(base, 2) - ray.origin.z
-        val along = vx * ray.direction.x + vy * ray.direction.y + vz * ray.direction.z
-        val farthest = along + half
-        if (farthest < ray.from) return false
-        val off = sqrt(square(vx - ray.direction.x * along) + square(vy - ray.direction.y * along) + square(vz - ray.direction.z * along))
-        return off - half <= reach.at(max(farthest, 0.0)) * SLACK
-    }
-
-    private fun centre(base: Int, axis: Int) = (nodeLows[base + axis] + nodeHighs[base + axis]) / 2
-
     /** The node for items [from] until [until] of [order], made with its children; its index. */
     private fun build(from: Int, until: Int, level: Int): Int {
         deepest = max(deepest, level)
@@ -237,15 +213,10 @@ internal class SightTree(private val lows: DoubleArray, private val highs: Doubl
         return node
     }
 
-    private fun square(x: Double) = x * x
-
     companion object {
         private const val AXES = 3
         private const val LEAF = 8
         private const val CORNERS = 8
-
-        // How much wider than the pick's reach a box may pass: the reach is worked out at the box's far side.
-        private const val SLACK = 1.5
 
         /** Points, each a box of no size. */
         fun ofPoints(points: List<Vec3>): SightTree {

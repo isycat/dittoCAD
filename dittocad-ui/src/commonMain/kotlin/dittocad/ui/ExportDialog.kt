@@ -107,43 +107,28 @@ fun ExportDialog(workspace: Workspace, exporting: Exporting) {
             color = floatingColour(),
             modifier = Modifier.widthIn(max = WIDTH).testTag(EXPORT_DIALOG).taps(Unit) {}.outerShadow(8.dp, MaterialTheme.shapes.medium),
         ) {
-            Column {
-                Row(
-                    Modifier.fillMaxWidth().height(TITLE_HEIGHT).padding(start = 12.dp, end = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "Export",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    PanelButton(Icons.Outlined.Close, "Close", onClick = close)
+            DialogFrame(
+                "Export",
+                close = close,
+                buttons = {
+                    DialogButton("Cancel", close)
+                    DialogButton("Export…", ::export, primary = true, enabled = possible)
+                },
+            ) {
+                Text(
+                    "Export ${exportedName(session, exporting)} as",
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                forms.forEach { form ->
+                    val offered = form != ExportForm.DXF || sketch != null
+                    val note = if (offered) form.holds else "${form.holds}: open or select the sketch to export"
+                    FormRow(form, note, chosen == form, offered) { chosen = form }
+                    if (form == ExportForm.STEP && chosen == ExportForm.STEP) DocumentChoice(workspace)
                 }
-                Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp)) {
-                    Text(
-                        "Export ${exportedName(session, exporting)} as",
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    forms.forEach { form ->
-                        val offered = form != ExportForm.DXF || sketch != null
-                        val note = if (offered) form.holds else "${form.holds}: open or select the sketch to export"
-                        FormRow(form, note, chosen == form, offered) { chosen = form }
-                        if (form == ExportForm.STEP && chosen == ExportForm.STEP) DocumentChoice(workspace)
-                    }
-                    if (chosen.mesh != null) {
-                        Column(Modifier.padding(top = 8.dp).testTag(EXPORT_MESH_SETTINGS)) {
-                            MeshSettingsFields(workspace.meshExporting, files = true)
-                        }
-                    }
-                    Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                        OutlinedButton(onClick = close, modifier = Modifier.pointerTarget()) { Text("Cancel") }
-                        Button(
-                            onClick = ::export,
-                            enabled = possible,
-                            modifier = Modifier.pointerTarget(),
-                        ) { Text("Export…") }
+                if (chosen.mesh != null) {
+                    Column(Modifier.padding(top = 8.dp).testTag(EXPORT_MESH_SETTINGS)) {
+                        MeshSettingsFields(workspace.meshExporting, files = true)
                     }
                 }
             }
@@ -222,5 +207,4 @@ const val EXPORT_DIALOG = "export-dialog"
 const val EXPORT_FORM = "export-form-"
 
 private val WIDTH = 440.dp
-private val TITLE_HEIGHT = 30.dp
 private const val SCRIM = 0.4f

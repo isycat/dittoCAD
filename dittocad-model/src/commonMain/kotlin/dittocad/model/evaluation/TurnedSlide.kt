@@ -93,7 +93,7 @@ private fun ownLineOut(turn: FaceRotation, face: Pair<Body, Face>, normal: Vec3,
         is RotationAxis.Edge -> lineOfEdge(about.edge, reached.bodies)?.direction?.let { along ->
             val beside = FaceName(listOf(about.edge.first, about.edge.second).first { it != turn.face }.value)
             val flat = reached.bodies.values.firstNotNullOfOrNull { body ->
-                body.faces.firstOrNull { it.name == beside }
+                body.faceCalled(beside)
             }?.surface as? Plane
             // The edge slides across itself within the neighbour's plane.
             flat?.let { edgeSlideOut(flat.frame.z cross along, normal, Transform.rotation(along, -angle).direction(normal)) }

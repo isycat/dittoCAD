@@ -777,7 +777,7 @@ object Commands {
             },
         ) + HoldTools.COMMANDS + StandardView.entries.map { view ->
             Command(viewCommand(view), "${view.title} view", VIEW, Icons.Outlined._3dRotation, available = { it.hasPart() }) {
-                it.session.view.turning = view.direction
+                it.session.view.turnToWorlds(view.cube)
             }
         } + SelectionGroups.COMMANDS + QuickLists.COMMANDS +
         ElementsSearchCommands.ALL + SketchCommands.ALL + DrawingCommands.ALL +
@@ -1022,12 +1022,16 @@ private enum class Primitive(
 }
 
 /** The views a command or the view cube turns to, each by the direction it looks from. */
-enum class StandardView(val title: String, val direction: Vec3) {
-    FRONT("Front", CubeView(0, -1, 0).direction),
-    BACK("Back", CubeView(0, 1, 0).direction),
-    RIGHT("Right", CubeView(1, 0, 0).direction),
-    LEFT("Left", CubeView(-1, 0, 0).direction),
-    TOP("Top", CubeView(0, 0, 1).direction),
-    BOTTOM("Bottom", CubeView(0, 0, -1).direction),
-    ISOMETRIC("Isometric", CubeView(1, -1, 1).direction),
+enum class StandardView(val title: String, val cube: CubeView) {
+    FRONT("Front", CubeView(0, -1, 0)),
+    BACK("Back", CubeView(0, 1, 0)),
+    RIGHT("Right", CubeView(1, 0, 0)),
+    LEFT("Left", CubeView(-1, 0, 0)),
+    TOP("Top", CubeView(0, 0, 1)),
+    BOTTOM("Bottom", CubeView(0, 0, -1)),
+    ISOMETRIC("Isometric", CubeView(1, -1, 1)),
+    ;
+
+    /** The direction it looks from, in the world's axes. */
+    val direction: Vec3 get() = cube.direction
 }

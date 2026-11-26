@@ -50,7 +50,7 @@ class OrbitPivotWorkTest {
         // Each body's trees made ahead of the pointer, as they are once the model is shown.
         runBlocking { pickables.warm() }
         val before = pickables.work.count
-        val pivot = orbitPivot(session, aim, pickables, OrbitAbout.CURSOR, pointer)
+        val pivot = checkNotNull(pickables.nearestDrawnTo(pointer, aim))
         val drawn = pickables.edges.flatMap { it.points }.minOf { point ->
             camera.project(point, size.first, size.second)?.pixel?.let { (Offset(it.x.toFloat(), it.y.toFloat()) - pointer).getDistance() }
                 ?: Float.MAX_VALUE

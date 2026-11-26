@@ -9,7 +9,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 
 /** How far apart two faces' outward normals may point from opposite at a knife edge: about a degree. */
-private const val KNIFE = 0.02
+internal const val KNIFE = 0.02
 
 /** At how many steps along an edge its faces' normals are compared. */
 private const val KNIFE_SAMPLES = 4

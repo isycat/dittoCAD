@@ -127,6 +127,10 @@ class FilePicker(
 
     private val one = Mutex()
 
+    /** The type chosen as the last answer was given: what a save of a name of more than one type's extension is saved as. */
+    var lastType: FileType? = null
+        private set
+
     /** The folder the last answer was in, where a picker given nowhere to start opens next. */
     private var lastFolder: Path? = null
 
@@ -138,7 +142,10 @@ class FilePicker(
             val now = Asking(request, FileBrowser(request, at, io, os), listed, this)
             asking = now
             try {
-                now.answer.await().also { chosen -> chosen?.parent?.let { lastFolder = it } }
+                now.answer.await().also { chosen ->
+                    chosen?.parent?.let { lastFolder = it }
+                    lastType = now.browser.type
+                }
             } finally {
                 asking = null
                 coroutineContext.cancelChildren()

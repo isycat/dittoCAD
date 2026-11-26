@@ -42,6 +42,23 @@ internal object Threads {
     }
 
     /**
+     * Whether a screw's cylinder of [one] or [other] and a hole's cylinder of the other lie on one axis at the outer and
+     * minor diameters of a standard thread: where they do, what is in both may be the thread's engagement, no clash, and
+     * only the overlap itself tells ([engaged]).
+     */
+    fun mayEngage(one: Body, other: Body): Boolean {
+        fun cylinders(body: Body, outward: Boolean) = body.faces.mapNotNull { face ->
+            (face.surface as? Cylinder)?.takeIf { face.forward == outward }
+        }
+        fun screwIn(screws: Body, holes: Body) = cylinders(screws, true).let { outside ->
+            outside.isNotEmpty() && cylinders(holes, false).any { hole ->
+                outside.any { screw -> coaxial(screw.frame, hole.frame) && threadOf(2 * screw.radius, 2 * hole.radius) }
+            }
+        }
+        return screwIn(one, other) || screwIn(other, one)
+    }
+
+    /**
      * [piece], where two parts overlap, without the band a thread engages in, where it lies about a screw's cylinder and
      * a hole's cylinder on the same axis, at the outer and minor diameters of a standard thread: what is left is where
      * they truly take up the same space, as a screw run on through solid material past its hole, its tip in the hole's

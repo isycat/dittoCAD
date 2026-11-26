@@ -59,6 +59,7 @@ import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.contactWith
+import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.over
 import kotlin.math.abs
 import kotlin.math.sqrt
@@ -717,7 +718,9 @@ internal class Resurfacing(
     private fun meeting(vertex: Vertex): Vec3 {
         val faces = facesAt.getValue(vertex)
         val found = meetings.within(
-            touching.corner(vertex, faces) ?: alongKept(vertex) ?: seams.corner(vertex) ?: meeting(faces, vertex.position, reachAt(vertex)),
+            touching.corner(vertex, faces) ?: alongKept(vertex) ?: seams.corner(vertex)
+                ?: (tried { meeting(faces, vertex.position, reachAt(vertex)) } ?: knifeCorner(vertex, faces))
+                ?: meeting(faces, vertex.position, reachAt(vertex)),
             vertex.position,
         )
         // Settled on the far crossing of the edge between two that stay: the near one on the corner's side is taken.
@@ -729,6 +732,23 @@ internal class Resurfacing(
             .filter { at -> on(at) && sameHand(faces, vertex.position, at) }
             .minByOrNull { it.distanceTo(found) }
             ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, UNMET, listOf(vertex.position))
+    }
+
+    /**
+     * The corner of a closed edge between two faces that meet there in a knife edge, folding back on each other, one
+     * of them moved: steps towards where their offsets meet stall, the two pulling opposite ways, so it is taken on the
+     * curves the moved surfaces now meet in, nearest the corner, on the face that stays as it lay, the edge found again
+     * where the face it ran into runs on along its own surface (decision 12). Null at any other corner.
+     */
+    private fun knifeCorner(vertex: Vertex, faces: List<Face>): Vec3? {
+        val p = vertex.position
+        val folded = faces.size == 2 && edgesAt.getValue(vertex).all { it.isClosed } &&
+            (faces[0].normalAt(p) + faces[1].normalAt(p)).length <= KNIFE
+        val kept = faces.takeIf { folded }?.singleOrNull(::stays) ?: return null
+        val met = intersect(surfaces.getValue(faces[0]), surfaces.getValue(faces[1]), tolerance) as? SurfaceIntersection.Curves
+        return met?.curves.orEmpty().map { curve -> curve.point(curve.parameter(p)) }
+            .filter { at -> faces.all { abs(surfaces.getValue(it).signedDistance(at)) <= tolerance.linear } && kept.holds(at, tolerance) }
+            .minByOrNull { it.distanceTo(p) }
     }
 
     /**

@@ -23,7 +23,7 @@ class DocumentFolderUiTest {
             stored[place]?.let { OpenedFile(place.substringAfterLast('/').substringBeforeLast('.'), it, place, FileForm.of(place)) }
                 ?: throw FileFailure("$place is not there any more")
 
-        override suspend fun choose(name: String, forms: List<FileForm>): String? = null
+        override suspend fun choose(name: String, forms: List<FileForm>): SaveChoice? = null
 
         override suspend fun chooseFolder(title: String): String? = folder
 

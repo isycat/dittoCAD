@@ -6,6 +6,7 @@ import dittocad.viewport.Camera
 import dittocad.viewport.Picking
 import dittocad.viewport.Projection
 import dittocad.viewport.lockedAbout
+import kotlinx.coroutines.runBlocking
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.test.Test
@@ -20,7 +21,7 @@ class OrbitAboutTest {
     private val sample = Session(SampleModel.document(), SampleModel.TITLE)
     private val size = 1024 to 768
     private val aim = Aim(sample.scene, Picking(sample.scene), sample.view.camera, size, snap = 10f)
-    private val pickables = Pickables(sample.scene)
+    private val pickables = Pickables(sample.scene).also { runBlocking { it.warm() } }
 
     private fun pixel(point: Vec3, camera: Camera = sample.view.camera): Offset {
         val projected = checkNotNull(camera.project(point, size.first, size.second)).pixel
@@ -77,8 +78,9 @@ class OrbitAboutTest {
     }
 
     /**
-     * The pointer over no volume turns the view about the point of the model drawn nearest it (owner, 2026-11-24), not the
-     * view's centre: found nearest first in the trees of the model's edges, a few looks whatever the model's size.
+     * The pointer over no volume, with the origin out of view, turns the view about the point of the model drawn nearest
+     * it (owner, 2026-11-24), not the view's centre: found nearest first in the trees of the model's edges, a few looks
+     * whatever the model's size.
      */
     @Test
     fun theCursorBesideTheModelTurnsAboutTheNearestPointOfIt() {
@@ -89,12 +91,30 @@ class OrbitAboutTest {
         val beside = pixel(corner) + away * BESIDE
         val ray = sample.view.camera.ray(beside.x.toDouble(), beside.y.toDouble(), size.first, size.second)
         assertEquals(null, aim.picking.hitAt(ray), "the pointer is over no volume")
-        val pivot = orbitPivot(sample, aim, pickables, OrbitAbout.CURSOR, beside)
+        val pivot = checkNotNull(pickables.nearestDrawnTo(beside, aim))
         assertTrue(pivot != sample.view.camera.target, "not the view's centre")
         val drawn = (pixel(pivot) - beside).getDistance()
         assertTrue(drawn <= BESIDE + 1f, "drawn $drawn pixels from the pointer, the model's corner $BESIDE: $pivot")
         val bounds = sample.scene.bodies.map { it.body.bounds }.reduce { a, b -> a.union(b) }
         assertTrue(bounds.contains(pivot, 1e-6), "on the model: $pivot")
+    }
+
+    /**
+     * The pointer over no volume, with the origin of what is opened in view, turns the view about that origin, about the
+     * world's vertical through it, never rolled (owner, 2026-11-26): before the point of the model drawn nearest it.
+     */
+    @Test
+    fun theCursorOverNothingTurnsAboutTheOriginInView() {
+        val origin = pixel(Vec3.ZERO)
+        assertTrue(origin.x in 0f..size.first.toFloat() && origin.y in 0f..size.second.toFloat(), "the origin is in view")
+        val nothing = Offset(2f, 2f)
+        val ray = sample.view.camera.ray(nothing.x.toDouble(), nothing.y.toDouble(), size.first, size.second)
+        assertEquals(null, aim.picking.hitAt(ray), "the pointer is over no volume")
+        val pivot = orbitPivot(sample, aim, pickables, OrbitAbout.CURSOR, nothing)
+        assertEquals(Vec3.ZERO, pivot, "about the origin")
+        val turned = sample.view.camera.orbitedAbout(pivot, 0.4, 0.2)
+        assertTrue(pixel(Vec3.ZERO, turned).let { (it - origin).getDistance() < 0.01f }, "the origin stays where it is")
+        assertTrue(abs(turned.right.z) < 1e-9, "never rolled: the screen's right stays level")
     }
 
     /** With nothing of the model drawn at all, the pointer turns the view about its centre. */
@@ -110,6 +130,7 @@ class OrbitAboutTest {
         val scene = sample.view.shown
         assertTrue(scene.bodies.size >= 2, "the sample shows several volumes")
         val view = Aim(scene, Picking(scene), sample.view.camera, size, snap = 10f)
+        val viewPicks = Pickables(scene).also { runBlocking { it.warm() } }
         scene.bodies.forEach { body ->
             // The middle of one of its triangles seen from the eye with nothing before it, clear of every edge: pointed at
             // there, it is what is met.
@@ -124,7 +145,7 @@ class OrbitAboutTest {
                 view.picking.hitAt(ray)?.let { (face, distance) -> face.body == body.id && abs(distance - away) < 1e-6 } == true
             }
             checkNotNull(seen) { "no corner of ${body.id} is seen" }
-            val pivot = orbitPivot(sample, view, Pickables(scene), OrbitAbout.CURSOR, pixel(seen))
+            val pivot = orbitPivot(sample, view, viewPicks, OrbitAbout.CURSOR, pixel(seen))
             assertTrue(pivot.distanceTo(seen) < 0.5, "pointing at ${body.id} at $seen turns about it: $pivot")
         }
     }

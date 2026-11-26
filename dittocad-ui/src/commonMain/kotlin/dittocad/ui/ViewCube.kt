@@ -85,7 +85,8 @@ data class CubeView(val x: Int, val y: Int, val z: Int) {
  * letters; a line shows faintly where the cube hides it, and a letter the cube hides is hidden. The part of the cube
  * under the pointer lights, on every face it spans, and a click [turns] to it, or to the opposite view where the view
  * already looks from it. While the pointer is over the cube's area, two curved arrows by its top right [spins] the view
- * a quarter turn about the vertical, the way each points.
+ * a quarter turn about the vertical, the way each points. [cameraOf] is the view's camera in the world's frame
+ * ([PartView.worldCamera]): the cube shows the world's axes, never those of a part, an assembly or a file.
  */
 @Composable
 fun ViewCube(

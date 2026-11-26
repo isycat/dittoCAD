@@ -10,6 +10,7 @@ import dittocad.model.document.SnapLink
 import dittocad.viewport.Camera
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Picking
+import dittocad.viewport.Projector
 import dittocad.viewport.Ray
 import dittocad.viewport.Scene
 import dittocad.viewport.awayOf
@@ -77,6 +78,9 @@ class Aim(
         .filter { visible(it.first) }.sortedBy { it.third }
 
     private fun segmentsNear(pixel: Offset) = snaps.segmentsNear(this, pixel, snap).map { snaps.segments[it] }
+
+    /** How the camera puts points on its image: made once for this aim, asked by every lookup near the pointer. */
+    internal val screen: Projector by lazy { Projector(camera, size.first, size.second) }
 
     /** How far out from the origin the planes through it reach, as they are drawn. */
     val planesHalf: Double by lazy { originPlanesHalf(scene) }
@@ -194,6 +198,18 @@ fun Session.bringTo(waiting: Reaching, reach: Reach) {
         view.reaching = null
         offerLink(waiting.feature, waiting.together, SnapTarget(reach.point, reach.on, reach.plane))
     }
+}
+
+/**
+ * Backs out of a handle's wait for a click on the model, and the size its tap opened, where one waits: Escape, a click
+ * on nothing and a right click take back that innermost layer alone, never the tool it was tapped in (owner, 2026-11-26;
+ * docs/ux-standards.md §8). Whether one waited.
+ */
+fun Session.backOutOfReach(): Boolean {
+    if (view.reaching == null) return false
+    view.reaching = null
+    view.editingSize = null
+    return true
 }
 
 /**

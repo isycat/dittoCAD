@@ -39,7 +39,7 @@ fun PartView.frameSelection() {
 }
 
 /** A camera that frames [scene], or a 100 mm cube about the origin where it is empty. */
-internal fun framing(scene: Scene) = Camera.framing(scene.bodies.map { it.body.bounds }.reduceOrNull(Aabb::union) ?: EMPTY)
+internal fun framing(scene: Scene) = Camera.framing(scene.box ?: EMPTY)
 
 private const val EMPTY_HALF = 50.0
 private val EMPTY = Aabb(Vec3(-EMPTY_HALF, -EMPTY_HALF, -EMPTY_HALF), Vec3(EMPTY_HALF, EMPTY_HALF, EMPTY_HALF))

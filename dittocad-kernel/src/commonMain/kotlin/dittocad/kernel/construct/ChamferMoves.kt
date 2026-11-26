@@ -193,7 +193,7 @@ object ChamferMoves {
     internal fun stretchOf(body: Body, face: FaceName, tolerance: Tolerance): Chamfer? = read(body, face, tolerance, null, alone = false)
 
     private fun read(body: Body, face: FaceName, tolerance: Tolerance, work: WedgeWork?, alone: Boolean): Chamfer? {
-        val picked = body.faces.firstOrNull { it.name == face } ?: return null
+        val picked = body.faceCalled(face) ?: return null
         if (picked.surface !is Plane && picked.surface !is Cone) return null
         val fine = tolerance.over(body)
         val neighbours = facesOfEdges(body)
@@ -510,7 +510,7 @@ object ChamferMoves {
             val wedge = wedge(listOf(newFirst, beyond(newFirst, newSecond), newSecond))
             val (made, taken) = work.cutSeeingTaken(body, wedge, tolerance)
             taken.firstOrNull { lump -> lump.faces.none { face -> face.origins.any { it in names } } }?.let { stray ->
-                val faces = stray.faces.flatMap { it.origins }.filter { name -> body.faces.any { it.name == name } }.distinct()
+                val faces = stray.faces.flatMap { it.origins }.filter { name -> body.facesCalled(name).isNotEmpty() }.distinct()
                 fail(
                     FailureKind.UNSUPPORTED_GEOMETRY,
                     "the edge the chamfer was cut from goes on without it beside ${faces.joinToString()}: " +

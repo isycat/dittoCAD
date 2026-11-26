@@ -236,7 +236,7 @@ object BodyCheck {
      */
     private fun alongAnOperand(finding: Finding, at: Vec3, result: Body, operands: List<Body>, tolerance: Tolerance): Boolean {
         if (!finding.said.texts.first().startsWith(EDGE_OFF_A_FACE)) return false
-        val surface = finding.faces.singleOrNull()?.let { name -> result.faces.firstOrNull { it.name == name } }?.surface ?: return false
+        val surface = finding.faces.singleOrNull()?.let { name -> result.faceCalled(name) }?.surface ?: return false
         return operands.any { operand ->
             operand.faces.any { face -> face.surface == surface && face.edges.any { it.distanceTo(at) <= tolerance.linear } }
         }
@@ -256,7 +256,7 @@ object BodyCheck {
                 carried.any { (edge, by) -> edge.midpoint == at && within(gap, by) }
             } == true
             text.endsWith(VERTEX_OFF_ITS_CURVE) -> result.vertices.firstOrNull { it.position == at }?.let { vertex ->
-                result.edges.filter { it.startVertex === vertex || it.endVertex === vertex }.all { edge ->
+                result.edgesEnding(vertex).all { edge ->
                     val ends = listOf(edge.start to edge.startVertex, edge.end to edge.endVertex).filter { it.second === vertex }
                     within(ends.maxOf { (t, end) -> end.position.distanceTo(edge.curve.point(t)) }, carried[edge])
                 }
@@ -274,7 +274,7 @@ object BodyCheck {
         if (!finding.said.texts.first().endsWith(VERTEX_OFF_ITS_CURVE)) return false
         val vertex = result.vertices.firstOrNull { it.position == at } ?: return false
         if (vertex !in stopped) return false
-        return result.edges.filter { it.startVertex === vertex || it.endVertex === vertex }.all { edge ->
+        return result.edgesEnding(vertex).all { edge ->
             held(edge.startVertex, edge.curve.point(edge.start)) && held(edge.endVertex, edge.curve.point(edge.end))
         }
     }
@@ -428,7 +428,8 @@ object BodyCheck {
                 if (crossings) {
                     body.faces.filterNot { it in kept.faces }.mapNotNull {
                         it.loopsApart(tolerance) { loopsApart(it, tolerance, kept.before) }
-                    } + crossedEdges(body, tolerance, tasks, kept) + piercedFaces(body, tolerance, kept)
+                    } + crossedEdges(body, tolerance, tasks, kept) + piercedFaces(body, tolerance, kept) +
+                        ringedFaces(body, tolerance, kept)
                 } else {
                     emptyList()
                 }
@@ -543,6 +544,21 @@ object BodyCheck {
                     }} pass through ${met.face.name.value}",
                     met.at,
                     listOf(met.face.name) + met.beside.map { it.name },
+                )
+            },
+        )
+    }
+
+    /** Two faces of one shell crossing along a ring inside both ([Rings]), asked as [piercedFaces] asks its edges. */
+    private fun ringedFaces(body: Body, tolerance: Tolerance, kept: Kept): List<Finding> {
+        val fresh = kept.faces.takeIf { it.isNotEmpty() }?.let { keptFaces -> body.faces.filterNot { it in keptFaces }.toSet() }
+        return listOfNotNull(
+            Rings(tolerance).of(body, fresh, kept.before)?.let { ring ->
+                Finding(
+                    "a shell passes through itself: ${ring.faces.first.name.value} and ${ring.faces.second.name.value} " +
+                        "cross along a ring inside both",
+                    ring.at.first(),
+                    listOf(ring.faces.first.name, ring.faces.second.name),
                 )
             },
         )

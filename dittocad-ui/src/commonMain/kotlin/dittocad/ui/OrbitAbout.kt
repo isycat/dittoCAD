@@ -22,8 +22,10 @@ enum class OrbitAbout { SELECTION, CENTRE, CURSOR }
  *
  * - the selection ([OrbitAbout.SELECTION]) is the middle of what is selected; with nothing selected, as the pointer;
  * - the pointer ([OrbitAbout.CURSOR]) at [at] is where its ray first meets a volume the view shows, any of them, as
- *   [aim] has them; over none, the point of the model drawn nearest it ([Pickables.nearestDrawnTo] in [pickables],
- *   owner 2026-11-24); with nothing drawn, as the view's centre;
+ *   [aim] has them; over none, the origin of what is opened, the world's, an assembly's or a part's, where it is in
+ *   view: the view then turns about the world's vertical through it, as a turntable, never rolled (owner, 2026-11-26);
+ *   else the point of the model drawn nearest it ([Pickables.nearestDrawnTo] in [pickables], owner 2026-11-24); with
+ *   nothing drawn, as the view's centre;
  * - the view's centre ([OrbitAbout.CENTRE]) is the camera's own target, the point it looks at and turns about already,
  *   whatever the model or the pointer.
  */
@@ -31,8 +33,15 @@ fun orbitPivot(session: Session, aim: Aim, pickables: Pickables, about: OrbitAbo
     session.view.pivotsFound++
     val picked = if (about == OrbitAbout.SELECTION) pickedBounds(session, session.view.selection)?.center else null
     val pointed = if (about == OrbitAbout.CENTRE) null else at
-    return picked ?: pointed?.let { pointedAt(aim, it) ?: pickables.nearestDrawnTo(it, aim) } ?: aim.camera.target
+    return picked ?: pointed?.let { pointedAt(aim, it) ?: originInView(aim) ?: pickables.nearestDrawnTo(it, aim) } ?: aim.camera.target
 }
+
+/**
+ * The origin of what is opened, where [aim] shows it within its image: the origin of the frame the model is drawn in,
+ * whatever that is. One point put on the screen.
+ */
+private fun originInView(aim: Aim): Vec3? = aim.camera.project(Vec3.ZERO, aim.size.first, aim.size.second)?.pixel
+    ?.takeIf { it.x in 0.0..aim.size.first.toDouble() && it.y in 0.0..aim.size.second.toDouble() }?.let { Vec3.ZERO }
 
 /** Where the pointer at [at] first meets a volume [aim] shows; null over none. */
 private fun pointedAt(aim: Aim, at: Offset): Vec3? {
@@ -94,7 +103,7 @@ internal fun Session.viewPointAt(aim: Aim, at: Offset): Vec3? {
 
 /** The point on the ray through [at] nearest the middle of the volumes [aim] shows; null where none are shown. */
 private fun nearestShownAlong(aim: Aim, at: Offset): Vec3? {
-    val middle = aim.scene.bodies.map { it.body.bounds }.reduceOrNull { a, b -> a.union(b) }?.center ?: return null
+    val middle = aim.scene.box?.center ?: return null
     val ray = aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second)
     val along = ((middle - ray.origin) dot ray.direction) / (ray.direction dot ray.direction)
     return ray.origin + ray.direction * along.coerceAtLeast(ray.from)

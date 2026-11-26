@@ -48,6 +48,30 @@ class HoverCostTest {
         return points to (picking.work.count + pickables.work.count - before) / pixels.size
     }
 
+    /**
+     * The pointer passing over a volume whose edges and trees are not made yet makes none of them: it finds the face, and
+     * the edges and corners once the warming aside has made them (the RC buggy's first hover back in a part, 59 ms on the
+     * window's thread, 2026-11-26). A click still finds every one.
+     */
+    @Test
+    fun hoveringMakesNoVolumesEdgesOrTrees() {
+        val scene = Scene((0 until FEW).map(::plate))
+        val picking = Picking(scene).also { it.warm { true } }
+        val pickables = Pickables(scene)
+        val camera = Camera.framing(scene.bodies.map { it.body.bounds }.reduce { a, b -> a.union(b) })
+        val aim = Aim(scene, picking, camera, WIDTH to HEIGHT, SNAP)
+        val corner = scene.corners.map { it.second }.first { aim.visible(it) }
+        val at = checkNotNull(camera.project(corner, WIDTH, HEIGHT)).pixel.let { Offset(it.x.toFloat(), it.y.toFloat()) }
+        val hovered = pickables.pickAt(at, aim, { true }, VERTEX, EDGE, builtOnly = true)
+        assertTrue(hovered !is Pick.OnVertex && hovered !is Pick.OnEdge, "nothing of a volume not yet warmed: $hovered")
+        assertEquals(null, pickables.nearestDrawnTo(Offset(0f, 0f), aim), "nor the nearest of its edges")
+        // The tree of volumes' boxes walked, a few nodes: no volume's edges found, which would be hundreds.
+        val looked = pickables.work.count
+        runBlocking { pickables.warm() }
+        assertTrue(looked * 10 < pickables.work.count - looked, "$looked looked at, against ${pickables.work.count - looked} to warm")
+        assertTrue(pickables.pickAt(at, aim, { true }, VERTEX, EDGE, builtOnly = true) is Pick.OnVertex, "warmed, its corner")
+    }
+
     @Test
     fun aChangedVolumeFindsItsEdgesAndCornersWhenFirstAskedNotAsItsSceneIsMade() {
         // As each step of a drag makes a new scene with one volume changed: the window's thread makes the new scene's

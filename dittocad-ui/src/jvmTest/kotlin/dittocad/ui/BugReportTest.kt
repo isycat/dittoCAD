@@ -1,5 +1,8 @@
 package dittocad.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
@@ -8,6 +11,7 @@ import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
@@ -17,6 +21,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.withKeyDown
+import androidx.compose.ui.unit.dp
 import dittocad.model.document.DocumentFormat
 import java.nio.file.Files
 import java.nio.file.Path
@@ -124,6 +129,21 @@ class BugReportTest {
         assertTrue(next.resolve(ReportFolders.REPORT).exists())
         val whole = assertNotNull(ImageIO.read(next.resolve(ReportFolders.SCREENSHOT).toFile()))
         assertEquals(WIDTH to HEIGHT, whole.width to whole.height)
+    }
+
+    /** Owner, 2026-11-26 (UX-25): in a short window, with a tall screenshot and a long description, the buttons keep their size. */
+    @Test
+    fun theButtonsKeepTheirSizeInAShortWindow() = uiTest {
+        val workspace = workspace { Result.success(ImageBitmap(1900, 2000)) }
+        setContent { Box(Modifier.size(1000.dp, 520.dp)) { App(workspace) } }
+        assertTrue(workspace.runKeys("F12"))
+        waitForIdle()
+        onNode(hasTestTag(BUG_REPORT_DESCRIPTION)).performTextInput((1..12).joinToString("\n") { "line $it of what went wrong" })
+        waitForIdle()
+        val dialog = onNode(hasTestTag(BUG_REPORT_DIALOG)).getBoundsInRoot()
+        val save = onNode(hasTestTag(BUG_REPORT_SAVE)).getBoundsInRoot()
+        assertTrue(save.bottom - save.top >= 36.dp, "Save keeps its height: ${save.bottom - save.top}")
+        assertTrue(save.bottom <= dialog.bottom && save.top >= dialog.top, "and stands inside the dialog: $save in $dialog")
     }
 
     @Test

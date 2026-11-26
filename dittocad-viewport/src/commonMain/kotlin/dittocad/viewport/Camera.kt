@@ -273,11 +273,14 @@ private fun nearestAxis(direction: Vec3): Vec3 {
 internal fun turned(turn: Transform, direction: Vec3): Vec3 = if (turn == Transform.IDENTITY) direction else turn.direction(direction)
 
 /**
- * The same view, every point on the same pixel, of the model drawn in another frame: [shift] takes the frame it is
- * drawn in now into that one, as opening a part placed and tilted in an assembly does. Nothing on the screen moves.
+ * This camera, kept in the world's frame, as the model drawn from [frame] (taking the drawn frame into the world's) is
+ * seen: its target carried into that frame, and its directions with it. Its yaw and pitch stay the world's.
  */
-fun Camera.reframed(shift: Transform): Camera = if (shift == Transform.IDENTITY) {
+fun Camera.drawnFrom(frame: Transform): Camera = if (frame == Transform.IDENTITY) {
     this
 } else {
-    copy(target = shift.point(target), turn = shift.copy(translation = Vec3.ZERO) after turn)
+    frame.inverse().let { back -> copy(target = back.point(target), turn = back.copy(translation = Vec3.ZERO)) }
 }
+
+/** [direction], one of the world's, in the frame the model is drawn in, as [Camera.turnedTo] takes it. */
+fun Camera.fromWorld(direction: Vec3): Vec3 = turned(turn, direction)

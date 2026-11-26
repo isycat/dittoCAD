@@ -3,6 +3,7 @@ package dittocad.viewport
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.FaceMesh
@@ -143,6 +144,12 @@ class SceneBodies private constructor(
 
     /** How many faces they have. */
     val faceCount: Int = leadFaces + own.sumOf { it.mesh.faces.size }
+
+    /**
+     * A box round the bodies as drawn, from their meshes' boxes, never their volumes' exact bounds: found once for these
+     * bodies, however many scenes draw them; null where none has a point.
+     */
+    val box: Aabb? by lazy { bodies.mapNotNull { it.mesh.box }.reduceOrNull(Aabb::union) }
 
     // Each of its own bodies' ids' first place among [bodies], and the places of the few ids drawn more than once: one
     // map entry a body, no list for each.
@@ -294,6 +301,14 @@ class Scene(
 
     /** Every body drawn: its own, then those after them. */
     val bodies: List<SceneBody> = if (after.bodies.isEmpty()) own else Joined(own, after.bodies)
+
+    /**
+     * A box round every body drawn, from their meshes' boxes ([SceneBodies.box]): the bodies after its own bounded once
+     * however many scenes draw them, so a view's centre or its planes' reach asks the meshes nothing again. The exact
+     * bounds of every volume, worked out of each face's curves on the window's thread, held the RC buggy half a second
+     * at each release of a turn (2026-11-26).
+     */
+    val box: Aabb? by lazy { listOfNotNull(ownIndex.box, after.box).reduceOrNull(Aabb::union) }
 
     /** The faces, corners and pieces of edges indexed and looked up, and what has been asked of them. */
     val work = Work()

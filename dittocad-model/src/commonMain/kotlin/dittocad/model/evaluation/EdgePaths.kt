@@ -78,7 +78,7 @@ private fun edgesOf(reference: EdgeReference, bodies: Map<BodyId, Body>): List<E
     if (first == null || second == null) null else first.edges.filter { it in second.edges }.ifEmpty { null }
 }.orEmpty()
 
-private fun Body.named(name: String) = faces.firstOrNull { it.name == FaceName(name) || FaceName(name) in it.origins }
+private fun Body.named(name: String) = faceNamed(FaceName(name))
 
 private fun missing(edge: EdgeReference) = Problem(
     "the edge between ${edge.first.value} and ${edge.second.value} it runs along is not there any more",

@@ -16,6 +16,7 @@ import dittocad.kernel.construct.Swept
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.CurveContact
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
@@ -387,6 +388,16 @@ class Face internal constructor(
 
     val edges: List<Edge> by cached { loops.flatMap { loop -> loop.coedges.map(Coedge::edge) }.distinct() }
 
+    /**
+     * How far from any point of its box anything it is measured by may lie: its points, and a round face's axis or
+     * centre; its box's diagonal, and the radius of a cylinder or a sphere.
+     */
+    val spread: Double get() = (bounds.max - bounds.min).length + when (val round = surface) {
+        is Cylinder -> round.radius
+        is Sphere -> round.radius
+        else -> 0.0
+    }
+
     /** Tight bounds: its edges' and, on a surface that swells beyond them, where it does ([boxFrom]); a whole face's, its tiles'. */
     val bounds: Aabb by cached {
         if (tiled) tiles.map(Face::bounds).reduce(Aabb::union) else boxFrom(edges.map(Edge::bounds).reduce(Aabb::union))
@@ -622,11 +633,21 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
 
     val bounds: Aabb by cached { faces.map(Face::bounds).reduce(Aabb::union) }
 
+    /**
+     * Its faces' boxes in a tree, each grown by twice its spread ([Face.spread]): the faces that may lie within some
+     * distance of a place, measured by their points, axes and centres, are found by going down it, never by looking at
+     * every face; as a part dragged looks for the faces of another it could snap to. Made once, when first asked.
+     */
+    val spreadFaces: BoxTree by cached { BoxTree(faces.map { it.bounds.grown(2.0 * it.spread) }) }
+
     /** A box holding every face whole ([extent]): [bounds], grown where a file's face reaches past its edges. */
     internal val extent: Aabb by cached { faces.map { it.extent }.reduce(Aabb::union) }
 
     /** The boxes holding each whole face, in a tree, to find the faces near a point or a ray without testing them all. */
     internal val faceTree: BoxTree by cached { BoxTree(faces.map { it.extent }) }
+
+    /** The faces that share an edge with [face], found through the edges each face lies on, gathered once for the solid. */
+    fun facesBeside(face: Face): Set<Face> = face.edges.flatMapTo(HashSet()) { facesOf[it].orEmpty() }.apply { remove(face) }
 
     /** Each edge with the faces it lies on, gathered once for the solid: a move, its check and its shells each ask. */
     internal val facesOf: Map<Edge, List<Face>> by cached {
@@ -665,7 +686,40 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
         }
     }
 
-    fun faceNamed(name: FaceName): Face? = faces.firstOrNull { name in it.origins }
+    /** The faces [edge] lies on, in the body's order: looked up, never searched for. */
+    fun facesOn(edge: Edge): List<Face> = facesOf[edge].orEmpty()
+
+    /** The edges that start or end at [vertex], in the body's order: looked up, never searched for. */
+    fun edgesEnding(vertex: Vertex): List<Edge> = edgesAt[vertex].orEmpty()
+
+    /** The first face, in the body's order, that answers to [name] ([Face.origins]): looked up, never searched for. */
+    fun faceNamed(name: FaceName): Face? = answering[name]?.first()
+
+    /** The faces that answer to [name] ([Face.origins]), in the body's order. */
+    fun facesAnswering(name: FaceName): List<Face> = answering[name].orEmpty()
+
+    /** The faces whose own name is [name], in the body's order. */
+    fun facesCalled(name: FaceName): List<Face> = called[name].orEmpty()
+
+    /** The first face, in the body's order, whose own name is [name]. */
+    fun faceCalled(name: FaceName): Face? = called[name]?.first()
+
+    // The faces by their own names and by every name they answer to, each in the body's order: made once for a body,
+    // so finding a face by name costs the same in a body of ten faces and of ten thousand.
+    private val called: Map<FaceName, List<Face>> by cached { faces.groupBy { it.name } }
+    private val answering: Map<FaceName, List<Face>> by cached {
+        HashMap<FaceName, MutableList<Face>>().also { by -> faces.forEach { face -> face.origins.forEach { by.getOrPut(it) { ArrayList() } += face } } }
+    }
+
+    /** Each vertex with the edges at it, in the body's order of edges, gathered once for the solid. */
+    internal val edgesAt: Map<Vertex, List<Edge>> by cached {
+        HashMap<Vertex, MutableList<Edge>>().also { at ->
+            edges.forEach { edge ->
+                at.getOrPut(edge.startVertex) { ArrayList() } += edge
+                if (edge.endVertex !== edge.startVertex) at.getOrPut(edge.endVertex) { ArrayList() } += edge
+            }
+        }
+    }
 
     companion object {
         val EMPTY = Body(emptyList())

@@ -2,11 +2,15 @@ package dittocad.model
 
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.Across
+import dittocad.model.document.Axis
 import dittocad.model.document.Document
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.JointKind
 import dittocad.model.document.Operation
 import dittocad.model.document.PartId
+import dittocad.model.document.PatternFeature
+import dittocad.model.document.Placement
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.sphere
 import dittocad.model.evaluation.Evaluator
@@ -142,5 +146,55 @@ class SnapTest {
         listOf(Vec3.ZERO, Vec3(0.0, 0.0, 30.0)).forEach { end ->
             assertEquals(15.0, placed.point(end).z, 1e-6, "its axis a radius above the plate's top: ${placed.point(end)}")
         }
+    }
+
+    /**
+     * Owner, 2026-11-26 (PERF-57): a drag weighs only the faces near each other, never every face of the part against
+     * every face near it, and looks only at the faces of the parts near it that are near its own. A block over one corner
+     * of a plate holed 20 by 20 times: of its faces and the plate's 400 holes, the faces looked at and the pairs weighed
+     * are those within reach of each other, counted, never timed.
+     */
+    @Test
+    fun aBlockOverAPlateOfManyHolesWeighsOnlyTheFacesNearIt() {
+        val holed = Document().updatingPart(p1) { part ->
+            val (plate, _) = part.adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("400 mm", "400 mm"), "10 mm"))
+            val (cut, hole) = plate.adding(
+                "hole",
+                ExtrudeFeature(
+                    ProfileDefinition.Circle("2 mm"),
+                    "-20 mm",
+                    origin = listOf("10 mm", "10 mm", "15 mm"),
+                    operation = Operation.Cut(),
+                ),
+            )
+            cut.adding(
+                "holes",
+                PatternFeature(hole, Placement.Along(Axis.X, "20 mm"), "20", Operation.Cut(), across = Across(Axis.Y, "20 mm", "20")),
+            ).first
+        }
+        val (two, other) = holed.addingPart("Block")
+        val document = two.updatingPart(other) {
+            it.adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")).first
+        }
+        val placed = Joining.placing(document, mapOf(p2 to Transform.translation(Vec3(15.0, 15.0, 11.5))))
+        val bodies = placed.parts.associate { it.id to Evaluator().evaluate(it).bodies.values }
+        val plateFaces = bodies.getValue(p1).sumOf { it.faces.size }
+        val blockFaces = bodies.getValue(p2).sumOf { it.faces.size }
+        assertTrue(plateFaces > HOLES, "the plate holed: $plateFaces faces")
+        val (before, seenBefore) = Snapping.pairsWeighed to Snapping.facesSeen
+        val snap = Snapping.snapped(placed, bodies::getValue, emptyMap(), Pull(p2, Vec3(5.0, 5.0, 5.0), Vec3(20.0, 20.0, 16.5)), 3.0)
+        assertEquals(JointKind.MATE, assertNotNull(snap).joint.holds, "flat on the plate")
+        val weighed = Snapping.pairsWeighed - before
+        assertTrue(weighed <= blockFaces * NEAR_FACES, "$weighed pairs weighed of ${blockFaces * plateFaces}")
+        // Only the plate's faces near the block are looked at, found in the tree the plate keeps of its faces.
+        val seen = Snapping.facesSeen - seenBefore
+        assertTrue(seen <= blockFaces + NEAR_FACES, "$seen faces looked at of ${blockFaces + plateFaces}")
+    }
+
+    private companion object {
+        const val HOLES = 400
+
+        // The plate's own faces and the holes within reach of a face of the block, at most.
+        const val NEAR_FACES = 30
     }
 }

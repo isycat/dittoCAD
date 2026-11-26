@@ -33,6 +33,22 @@ internal object MeshOverlap {
             other.anyPointWithin(met, spacing) { x, y, z -> one.nearInside(x, y, z, near) }
     }
 
+    /**
+     * Whether [one] and [other] surely take up the same space: a point of either's mesh lies inside the other's
+     * further than [depth] from every one of its triangles. Each mesh lies within [tolerance] of its solid, so the point
+     * is within that of a point of its solid's surface, and where [depth] is more than both tolerances that point is
+     * inside the other solid, and the solid it is on fills space about it there too: they overlap, however little.
+     * Where no point lies that deep, the meshes say nothing either way.
+     */
+    fun surelyOverlap(one: Placed, other: Placed, tolerance: Double): Boolean {
+        val met = meeting(one.box, other.box) ?: return false
+        val depth = DEEP * tolerance
+        val size = met.max - met.min
+        val spacing = max(min(size.x, min(size.y, size.z)) / SAMPLES_ACROSS, tolerance)
+        return one.anyPointOn(met, spacing) { x, y, z -> other.deepInside(x, y, z, depth) } ||
+            other.anyPointOn(met, spacing) { x, y, z -> one.deepInside(x, y, z, depth) }
+    }
+
     /** [box] grown by [by] on every side. */
     private fun grown(box: Aabb, by: Double): Aabb = if (by == 0.0) box else Aabb(box.min - Vec3(by, by, by), box.max + Vec3(by, by, by))
 
@@ -145,6 +161,89 @@ internal object MeshOverlap {
             return tested
         }
 
+        /**
+         * Whether [test] holds at any point within [met] of the triangles that reach into it: their corners and points
+         * across them no further apart than [spacing], each tested as it is reached, at most so many in all.
+         */
+        fun anyPointOn(met: Aabb, spacing: Double, test: PointTest): Boolean {
+            var taken = 0
+            for (t in 0 until count) {
+                if (!reaches(t, met)) continue
+                val tested = pointsOn(t, met, spacing, test, MOST_POINTS - taken)
+                if (tested == FOUND) return true
+                taken += tested
+                if (taken >= MOST_POINTS) return false
+            }
+            return false
+        }
+
+        /**
+         * The corners of triangle [t] and points across it no further apart than [spacing], those within [met] tested in
+         * order, at most [room] of them: [FOUND] where [test] holds at one, else how many were tested.
+         */
+        private fun pointsOn(t: Int, met: Aabb, spacing: Double, test: PointTest, room: Int): Int {
+            val base = t * CORNERS * AXES
+            val ax = corners[base]
+            val ay = corners[base + 1]
+            val az = corners[base + 2]
+            val ux = corners[base + AXES] - ax
+            val uy = corners[base + AXES + 1] - ay
+            val uz = corners[base + AXES + 2] - az
+            val vx = corners[base + 2 * AXES] - ax
+            val vy = corners[base + 2 * AXES + 1] - ay
+            val vz = corners[base + 2 * AXES + 2] - az
+            val longest = sqrt(max(ux * ux + uy * uy + uz * uz, vx * vx + vy * vy + vz * vz))
+            val steps = (longest / spacing).toInt().coerceIn(1, MOST_STEPS)
+            var tested = 0
+            for (i in 0..steps) {
+                for (j in 0..steps - i) {
+                    val x = ax + (ux * i + vx * j) / steps
+                    val y = ay + (uy * i + vy * j) / steps
+                    val z = az + (uz * i + vz * j) / steps
+                    if (!met.holds(x, y, z)) continue
+                    if (test.at(x, y, z)) return FOUND
+                    if (++tested >= room) return tested
+                }
+            }
+            return tested
+        }
+
+        // Whether triangle [t]'s box meets [met].
+        private fun reaches(t: Int, met: Aabb): Boolean =
+            lowest(t, 0) <= met.max.x && highest(t, 0) >= met.min.x && lowest(t, 1) <= met.max.y &&
+                highest(t, 1) >= met.min.y && lowest(t, 2) <= met.max.z && highest(t, 2) >= met.min.z
+
+        /** Whether the point at [x], [y], [z] is inside the mesh and further than [depth] from every one of its triangles. */
+        fun deepInside(x: Double, y: Double, z: Double, depth: Double): Boolean {
+            if (!inside(x, y, z)) return false
+            val i0 = cellOf(x - depth, box.min.x, box.max.x)
+            val i1 = cellOf(x + depth, box.min.x, box.max.x)
+            val j0 = cellOf(y - depth, box.min.y, box.max.y)
+            val j1 = cellOf(y + depth, box.min.y, box.max.y)
+            for (i in i0..i1) {
+                for (j in j0..j1) {
+                    for (t in grid[i * cells + j]) if (within(t, x, y, z, depth)) return false
+                }
+            }
+            return true
+        }
+
+        /** Whether triangle [t] comes within [depth] of the point at [x], [y], [z]. */
+        private fun within(t: Int, x: Double, y: Double, z: Double, depth: Double): Boolean {
+            for (axis in 0 until AXES) {
+                val v = if (axis == 0) {
+                    x
+                } else if (axis == 1) {
+                    y
+                } else {
+                    z
+                }
+                if (v < lowest(t, axis) - depth || v > highest(t, axis) + depth) return false
+            }
+            val base = t * CORNERS * AXES
+            return squaredDistance(corners, base, x, y, z) <= depth * depth
+        }
+
         /** Whether the point at [x], [y], [z] is inside the mesh, or within [near] of it along an axis. */
         fun nearInside(x: Double, y: Double, z: Double, near: Double): Boolean = inside(x, y, z) ||
             (
@@ -188,6 +287,65 @@ internal object MeshOverlap {
         }
     }
 
+    /**
+     * The squared distance from the point at [px], [py], [pz] to the triangle whose corners are the nine numbers of
+     * [c] from [base]: to its nearest point, inside it or on its sides (Ericson, Real-Time Collision Detection, 5.1.5).
+     */
+    @Suppress("CyclomaticComplexMethod", "LongMethod", "ReturnCount")
+    private fun squaredDistance(c: DoubleArray, base: Int, px: Double, py: Double, pz: Double): Double {
+        val ax = c[base]
+        val ay = c[base + 1]
+        val az = c[base + 2]
+        val abx = c[base + 3] - ax
+        val aby = c[base + 4] - ay
+        val abz = c[base + 5] - az
+        val acx = c[base + 6] - ax
+        val acy = c[base + 7] - ay
+        val acz = c[base + 8] - az
+        val apx = px - ax
+        val apy = py - ay
+        val apz = pz - az
+        val d1 = abx * apx + aby * apy + abz * apz
+        val d2 = acx * apx + acy * apy + acz * apz
+        if (d1 <= 0.0 && d2 <= 0.0) return squared(apx, apy, apz)
+        val bpx = px - c[base + 3]
+        val bpy = py - c[base + 4]
+        val bpz = pz - c[base + 5]
+        val d3 = abx * bpx + aby * bpy + abz * bpz
+        val d4 = acx * bpx + acy * bpy + acz * bpz
+        if (d3 >= 0.0 && d4 <= d3) return squared(bpx, bpy, bpz)
+        val vc = d1 * d4 - d3 * d2
+        if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0) {
+            val v = d1 / (d1 - d3)
+            return squared(apx - v * abx, apy - v * aby, apz - v * abz)
+        }
+        val cpx = px - c[base + 6]
+        val cpy = py - c[base + 7]
+        val cpz = pz - c[base + 8]
+        val d5 = abx * cpx + aby * cpy + abz * cpz
+        val d6 = acx * cpx + acy * cpy + acz * cpz
+        if (d6 >= 0.0 && d5 <= d6) return squared(cpx, cpy, cpz)
+        val vb = d5 * d2 - d1 * d6
+        if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0) {
+            val w = d2 / (d2 - d6)
+            return squared(apx - w * acx, apy - w * acy, apz - w * acz)
+        }
+        val va = d3 * d6 - d5 * d4
+        if (va <= 0.0 && d4 - d3 >= 0.0 && d5 - d6 >= 0.0) {
+            val w = (d4 - d3) / (d4 - d3 + (d5 - d6))
+            val bcx = c[base + 6] - c[base + 3]
+            val bcy = c[base + 7] - c[base + 4]
+            val bcz = c[base + 8] - c[base + 5]
+            return squared(bpx - w * bcx, bpy - w * bcy, bpz - w * bcz)
+        }
+        val denominator = 1.0 / (va + vb + vc)
+        val v = vb * denominator
+        val w = vc * denominator
+        return squared(apx - abx * v - acx * w, apy - aby * v - acy * w, apz - abz * v - acz * w)
+    }
+
+    private fun squared(x: Double, y: Double, z: Double): Double = x * x + y * y + z * z
+
     /** Whether the point at [x], [y], [z] is within this box, its sides included. */
     private fun Aabb.holds(x: Double, y: Double, z: Double): Boolean = x in min.x..max.x && y in min.y..max.y && z in min.z..max.z
 
@@ -208,6 +366,12 @@ internal object MeshOverlap {
     }
 
     private const val AXES = 3
+
+    // How deep a point must lie in the other mesh, in tolerances. Each mesh lies within its tolerance c of its solid, so a
+    // point of one's mesh is within c of its solid's surface, and the other solid holds all within d - c of a point d deep
+    // in its mesh: deeper than 2c is a point of both solids, proven. The mesher holds c at the points it samples, not
+    // proven between them, so twice that: until the mesher's tolerance is a proven bound, from each span's bend.
+    private const val DEEP = 4.0
     private const val CORNERS = 3
 
     // About how many triangles a cell of the grid holds, and the most cells along a side.

@@ -509,7 +509,7 @@ private fun partedAtTouches(body: Body, closing: Set<Face>, rail: (Face, Edge, M
     val touch = touchIn(body, closing, rail) ?: return Parted(body, closing, emptySet(), emptyMap())
     val corner = touch.into.endVertex
     val (one, other) = Vertex(corner.position) to Vertex(corner.position)
-    val moved = body.edges.filter { it.startVertex === corner || it.endVertex === corner }.associateWith { edge ->
+    val moved = body.edgesEnding(corner).associateWith { edge ->
         val to = if (edge in touch.first) one else other
         Edge(
             edge.curve,

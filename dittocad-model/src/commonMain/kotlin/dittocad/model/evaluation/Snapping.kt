@@ -48,12 +48,31 @@ object Snapping {
         val at = { part: PartId -> Joining.placementOf(document, part) }
         val mine = bodiesOf(moving).toList().ifEmpty { return null }
         val box = mine.map { Interference.placedBox(it.bounds, at(moving)) }.reduce { all, next -> all.union(next) }
+        // The bodies of other parts near it, then, of those, only the faces near a face of its own, each found in the
+        // tree its body keeps of its faces ([Body.spreadFaces]): never every face of every part near.
+        val near = document.parts.map { it.id }.filter { it != moving }.flatMap { part ->
+            bodiesOf(part).filter { Interference.placedBox(it.bounds, at(part)).overlaps(box, reach) }.map { part to it }
+        }.ifEmpty { return null }
         val joined = document.joints.flatMap { listOf(it.a, it.b) }.toSet()
-        val ownFaces = mine.flatMap { body -> seen(moving, body, at(moving)) }
-        val theirFaces = document.parts.map { it.id }.filter { it != moving }.flatMap { part ->
-            bodiesOf(part).filter { Interference.placedBox(it.bounds, at(part)).overlaps(box, reach) }.flatMap { seen(part, it, at(part)) }
+        val placedMine = at(moving)
+        // Each face seen once a step, by its part: parts made alike share their bodies, placed apart.
+        val theirs = HashMap<Pair<PartId, Face>, Seen?>()
+        val fits = mine.flatMap { it.faces }.flatMap { face ->
+            val one = faceSeen(moving, face, placedMine) ?: return@flatMap emptyList()
+            val placed = Interference.placedBox(face.bounds, placedMine)
+            near.flatMap { (part, other) ->
+                val there = at(part)
+                // [face]'s box where [other] is made: a fit with one of its faces lies within twice both spreads and the reach.
+                val local = Interference.placedBox(placed, there.inverse())
+                other.spreadFaces.overlapping(local, 2.0 * (face.spread + reach)).mapNotNull { index ->
+                    val candidate = other.faces[index]
+                    theirs.getOrPut(part to candidate) { faceSeen(part, candidate, there) }
+                }
+            }.filter { other ->
+                pairsWeighed++
+                other.middle.distanceTo(one.middle) <= 2.0 * (one.spread + other.spread + reach)
+            }.mapNotNull { other -> fitOf(one, other, reach)?.let { Triple(other, one, it) } }
         }
-        val fits = ownFaces.flatMap { one -> theirFaces.mapNotNull { other -> fitOf(one, other, reach)?.let { Triple(other, one, it) } } }
             .filter { (other, one) -> other.end !in joined || one.end !in joined }
             .sortedBy { it.third.second }
         val others = document.parts.map { it.id }.filter { it != moving }.toSet()
@@ -68,17 +87,31 @@ object Snapping {
         }
     }
 
-    /** A face of [part] where [at] places it: its end as a joint names it, its surface placed, its middle and how far it reaches. */
-    private class Seen(val end: PartFace, val face: Face, val surface: Surface, val middle: Vec3, val extent: Double)
+    /** How many pairs of faces were weighed for a fit, and how many faces were looked at, all told: what snapping cost, for tests. */
+    var pairsWeighed: Long = 0
+        private set
+    var facesSeen: Long = 0
+        private set
 
-    /** The faces of [body] of [part] a joint can snap to, placed by [at]: flat, round and ball faces. */
-    private fun seen(part: PartId, body: Body, at: Transform): List<Seen> = body.faces.mapNotNull { face ->
-        if (face.surface !is Plane && face.surface !is Cylinder && face.surface !is Sphere) return@mapNotNull null
+    /** A face of [part] where [at] places it: its end as a joint names it, its surface placed, its middle and how far it reaches. */
+    private class Seen(val end: PartFace, val face: Face, val surface: Surface, val middle: Vec3, val extent: Double) {
+        /** How far from its middle what a fit measures of it may lie: its points, and a round face's axis or centre too. */
+        val spread: Double = extent + when (surface) {
+            is Cylinder -> surface.radius
+            is Sphere -> surface.radius
+            else -> 0.0
+        }
+    }
+
+    /** [face] of [part] as a joint can snap to it, placed by [at]: flat, round and ball faces; null for any other. */
+    private fun faceSeen(part: PartId, face: Face, at: Transform): Seen? {
+        if (face.surface !is Plane && face.surface !is Cylinder && face.surface !is Sphere) return null
+        facesSeen++
         // A whole face, a ball's, has no corner: its box's middle and corners stand for it.
         val points = face.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }.ifEmpty { face.bounds.corners }
         val middle = points.reduce { all, next -> all + next } * (1.0 / points.size)
         val extent = points.maxOf { it.distanceTo(middle) }
-        Seen(PartFace(part, FaceReference(face.name.value)), face, face.surface.transformed(at), at.point(middle), extent)
+        return Seen(PartFace(part, FaceReference(face.name.value)), face, face.surface.transformed(at), at.point(middle), extent)
     }
 
     /** How [one], of the part dragged, fits [other] within [reach], and how far it is from fitting; null where it does not. */

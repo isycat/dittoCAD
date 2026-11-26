@@ -75,7 +75,7 @@ internal object ChamferChains {
      */
     fun stretchesOf(body: Body, face: FaceName, tolerance: Tolerance): List<Chamfer>? {
         val fine = tolerance.over(body)
-        val strip = body.faces.singleOrNull { it.name == face }?.let { Strips.chainOf(body, it) }?.takeIf { it.size > 1 }
+        val strip = body.facesCalled(face).singleOrNull()?.let { Strips.chainOf(body, it) }?.takeIf { it.size > 1 }
         val stretches = strip?.mapNotNull { ChamferMoves.stretchOf(body, it.name, tolerance) }?.takeIf { it.size == strip.size }
         val size = stretches?.first()?.distances?.first ?: return null
         return stretches.takeIf { all -> all.all { stretch -> stretch.distances.toList().all { abs(it - size) <= fine.linear * EVEN } } }

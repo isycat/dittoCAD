@@ -6,7 +6,6 @@ import dittocad.kernel.check.facesMeasured
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Sphere
-import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
@@ -17,30 +16,29 @@ import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
-import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceReference
+import dittocad.model.document.FeatureId
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Evaluator
-import dittocad.model.evaluation.blendFacesWorked
 import dittocad.model.evaluation.removing
-import dittocad.model.evaluation.untriedNote
 import dittocad.model.evaluation.withBlendsAsFeatures
+import dittocad.model.evaluation.withHeldBlendsOff
 import dittocad.model.exchange.StepDocuments
 import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * The fillets and chamfers of a solid read from a file are Fillet and Chamfer features, as one made here is: the solid
- * is stored sharp, each chain of linked fillets a Fillet after it, rounding the edges it rounded, each chamfer a Chamfer
- * cutting the edges it cut, and the part makes the file's solid exactly. Deleting one deletes the blend: the solid is
- * sharp there.
+ * The fillets and chamfers of a solid read from a file are Fillet and Chamfer rows as the file is read, as one made here
+ * is: each chain of linked fillets a Fillet after the solid, rounding the edges it rounded, each chamfer a Chamfer. The
+ * solid is stored as the file gives it and each row holds the blend the file has, so the part is the file's solid with
+ * nothing made anew. Editing a row's size makes it anew at that size; deleting a row deletes the blend, the solid sharp.
  */
 class BlendsAsFeaturesTest {
     private val block = ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm")
@@ -48,6 +46,7 @@ class BlendsAsFeaturesTest {
     private val sides = (0..3).map { FaceReference("F1.side$it") }
     private val topEdges = sides.map { EdgeReference(it, top) }
     private val upright = sides.indices.map { EdgeReference(sides[it], sides[(it + 1) % sides.size]) }
+    private val sharpVolume = 40.0 * 30.0 * 20.0
 
     /**
      * [part] with a fillet of [size] of the edges round the top's loop on what [part] made: picked over its rounds,
@@ -70,46 +69,92 @@ class BlendsAsFeaturesTest {
         return evaluation.bodies.values.single()
     }
 
-    /** The part a STEP file of [made]'s solid opens as, as a file from another system would. */
-    private fun readBack(made: Part): Part {
-        val step = StepExport.write("block", listOf(StepSolid("block", bodyOf(made))), "")
+    /** The part a STEP file of [body] opens as, as a file from another system would: its blends rows as it is read. */
+    private fun opened(body: Body): Part {
+        val step = StepExport.write("block", listOf(StepSolid("block", body)), "")
         return StepDocuments.read(step, "block.step", asDocument = false).document.parts.single()
+    }
+
+    private fun readBack(made: Part): Part = opened(bodyOf(made))
+
+    private fun Part.rows(): List<FeatureId> = features.filter { it.definition is BlendFeature }.map { it.id }
+
+    private fun Part.sizes(): List<String> = rows().map { (feature(it).definition as BlendFeature).size }
+
+    /** This part with [rows] deleted as the user deletes them: their blends off the file's solid, then the rows gone. */
+    private fun Part.deleting(rows: Set<FeatureId>): Part {
+        val (off, problem) = withHeldBlendsOff(rows)
+        assertNull(problem, "${problem?.said}")
+        return off.removing(rows)
     }
 
     private fun assertSameVolume(expected: Double, actual: Double) =
         assertTrue(abs(expected - actual) <= 1e-6 * expected, "volume $actual, not $expected")
 
     @Test
-    fun aFileFilletIsAFilletFeatureAfterTheSharpSolid() {
+    fun aFileFilletIsAFilletRowAsTheFileIsRead() {
         val rounded = Part().adding("block", block).first.adding("round", BlendFeature(topEdges, "3 mm")).first
         val read = readBack(rounded)
-        val evaluator = Evaluator()
-        val solid = read.features.single()
-        val result = assertNotNull(read.withBlendsAsFeatures(solid.id, evaluator))
 
-        val fillet = result.part.feature(result.rows.single()).definition as BlendFeature
+        assertEquals(listOf("block", "Fillet"), read.features.map { it.name })
+        val fillet = read.feature(read.rows().single()).definition as BlendFeature
         assertEquals("3 mm", fillet.size)
         assertEquals(4, fillet.edges.size)
-        assertTrue(result.kept.isEmpty())
-        assertTrue(result.part.feature(solid.id).definition is ImportedFeature)
-        assertEquals("Fillet", result.part.feature(result.rows.single()).name)
+        assertTrue(read.features.first().definition is ImportedFeature)
+        assertSameVolume(bodyOf(rounded).properties.volume, bodyOf(read).properties.volume)
+    }
 
-        val made = bodyOf(result.part, evaluator)
-        assertSameVolume(bodyOf(rounded).properties.volume, made.properties.volume)
-        // The solid itself is sharp: no round face is left on it.
-        val sharp = bodyOf(result.part.copy(features = result.part.features.filter { it.id == solid.id }))
-        assertTrue(sharp.faces.none { it.surface is Cylinder || it.surface is Torus })
-        assertSameVolume(40.0 * 30.0 * 20.0, sharp.properties.volume)
+    @Test
+    fun aHeldRowMakesNothingNew() {
+        val rounded = Part().adding("block", block).first.adding("round", BlendFeature(topEdges, "3 mm")).first
+        val read = readBack(rounded)
+        val solidAlone = bodyOf(read.removing(read.rows().toSet()))
+        val made = bodyOf(read)
+        // The solid is stored as the file gives it, its rounds on it, and the row holding them leaves every face as it was.
+        assertEquals(solidAlone.faces.map { it.name }.toSet(), made.faces.map { it.name }.toSet())
+        assertEquals(solidAlone.faces.size, made.faces.size)
+        assertTrue(made.faces.any { it.surface is Cylinder })
     }
 
     @Test
     fun aFilletIsFoundWithoutIntegratingAVolume() {
-        val read = readBack(Part().adding("block", block).first.adding("round", BlendFeature(topEdges, "3 mm")).first)
+        val read = Part().adding("block", block).first.adding("round", BlendFeature(topEdges, "3 mm")).first
+        val body = bodyOf(read)
+        val step = StepExport.write("block", listOf(StepSolid("block", body)), "")
+        val plain = StepDocuments.read(step, "block.step", asDocument = false).document.parts.single()
+        val solid = plain.removing(plain.rows().toSet())
         val evaluator = Evaluator()
-        bodyOf(read, evaluator)
+        bodyOf(solid, evaluator)
         val before = facesMeasured
-        assertNotNull(read.withBlendsAsFeatures(read.features.single().id, evaluator))
+        val found = solid.withBlendsAsFeatures(solid.features.single().id, evaluator)
+        assertEquals(1, found?.rows?.size)
         assertEquals(before, facesMeasured, "no face's volume integral worked out")
+    }
+
+    @Test
+    fun editingAHeldFilletsSizeMakesItAnew() {
+        val start = Part().adding("block", block).first
+        val read = readBack(start.adding("round", BlendFeature(topEdges, "3 mm")).first)
+        val row = read.rows().single()
+        val edited = read.updating(row) { it.copy(definition = (it.definition as BlendFeature).copy(size = "2 mm")) }
+        val expected = bodyOf(start.adding("round", BlendFeature(topEdges, "2 mm")).first).properties.volume
+        assertSameVolume(expected, bodyOf(edited).properties.volume)
+    }
+
+    @Test
+    fun deletingAHeldFilletLeavesTheSolidSharp() {
+        val rounded = Part().adding("block", block).first.adding("round", BlendFeature(topEdges, "3 mm")).first
+        val read = readBack(rounded)
+        val deleted = read.deleting(read.rows().toSet())
+        assertEquals(listOf("block"), deleted.features.map { it.name })
+        // The file as stored is written again without the fillet: the solid itself is sharp.
+        assertNotEquals(
+            (read.features.single { it.definition is ImportedFeature }.definition as ImportedFeature).step,
+            (deleted.features.single().definition as ImportedFeature).step,
+        )
+        val sharp = bodyOf(deleted)
+        assertTrue(sharp.faces.none { it.surface is Cylinder })
+        assertSameVolume(sharpVolume, sharp.properties.volume)
     }
 
     /** [cylinder] round the length of [face] as a file may write it: a rational B-spline, its seam away from the face. */
@@ -132,7 +177,7 @@ class BlendsAsFeaturesTest {
     }
 
     @Test
-    fun aFileFilletWrittenAsASplineIsAFilletFeature() {
+    fun aFileFilletWrittenAsASplineIsAFilletRow() {
         val rounded = Part().adding("block", block).first.adding("round", BlendFeature(topEdges.take(1), "3 mm")).first
         val body = bodyOf(rounded)
         val round = body.faces.single { it.surface is Cylinder }
@@ -147,84 +192,60 @@ class BlendsAsFeaturesTest {
                 }
             },
         )
-        val step = StepExport.write("block", listOf(StepSolid("block", written)), "")
-        val read = StepDocuments.read(step, "block.step", asDocument = false).document.parts.single()
-        assertTrue(bodyOf(read).faces.any { it.surface is BSplineSurface }, "the round read as the file writes it")
-        val result = assertNotNull(read.withBlendsAsFeatures(read.features.single().id))
-        assertEquals("3 mm", (result.part.feature(result.rows.single()).definition as BlendFeature).size)
-        assertTrue(result.kept.isEmpty(), "kept ${result.kept}")
-        assertSameVolume(40.0 * 30.0 * 20.0, bodyOf(result.part.removing(result.rows.toSet())).properties.volume)
+        val read = opened(written)
+        assertEquals(listOf("3 mm"), read.sizes())
+        assertSameVolume(sharpVolume, bodyOf(read.deleting(read.rows().toSet())).properties.volume)
     }
 
     @Test
-    fun deletingTheFilletFeatureLeavesTheSolidSharp() {
-        val rounded = Part().adding("block", block).first.adding("round", BlendFeature(topEdges, "3 mm")).first
+    fun aFilletLaidOverAnotherIsARowAfterIt() {
+        val corners = Part().adding("block", block).first.adding("corners", BlendFeature(upright, "5 mm")).first
+        val rounded = laidOver(corners, "2 mm")
         val read = readBack(rounded)
-        val result = assertNotNull(read.withBlendsAsFeatures(read.features.single().id))
-        val deleted = result.part.removing(result.rows.toSet())
-        assertSameVolume(40.0 * 30.0 * 20.0, bodyOf(deleted).properties.volume)
+        assertEquals(listOf("5 mm", "2 mm"), read.sizes())
+        assertSameVolume(bodyOf(rounded).properties.volume, bodyOf(read).properties.volume)
+        // Deleting the one laid over leaves the corners as the file had them.
+        val over = read.rows().last()
+        assertSameVolume(bodyOf(corners).properties.volume, bodyOf(read.deleting(setOf(over))).properties.volume)
     }
 
     @Test
-    fun aFilletLaidOverAnotherIsAFeatureAfterIt() {
-        val rounded = laidOver(Part().adding("block", block).first.adding("corners", BlendFeature(upright, "5 mm")).first, "2 mm")
-        val read = readBack(rounded)
-        val evaluator = Evaluator()
-        val result = assertNotNull(read.withBlendsAsFeatures(read.features.single().id, evaluator))
-        val sizes = result.rows.map { (result.part.feature(it).definition as BlendFeature).size }
-        assertTrue(result.kept.isEmpty(), "kept ${result.kept}")
-        assertEquals(listOf("5 mm", "2 mm"), sizes)
-        assertSameVolume(bodyOf(rounded).properties.volume, bodyOf(result.part, evaluator).properties.volume)
-    }
-
-    @Test
-    fun findingASolidsBlendsStopsAtItsWork() {
-        val rounded = laidOver(Part().adding("block", block).first.adding("corners", BlendFeature(upright, "5 mm")).first, "2 mm")
-        val read = readBack(rounded)
-        val solid = read.features.single().id
-        val before = blendFacesWorked
-        val all = assertNotNull(read.withBlendsAsFeatures(solid))
-        val everything = blendFacesWorked - before
-        assertEquals(2, all.rows.size)
-        // Work enough for one try: the latest blend comes off, every other stays on the solid, said so.
-        val start = blendFacesWorked
-        val bounded = assertNotNull(read.withBlendsAsFeatures(solid, budget = 1))
-        val worked = blendFacesWorked - start
-        assertTrue(worked in 1..<everything, "one try's work, $worked of $everything")
-        assertEquals(listOf("2 mm"), bounded.rows.map { (bounded.part.feature(it).definition as BlendFeature).size })
-        assertEquals(4, bounded.kept.size, "the corners stay on the solid")
-        assertTrue(bounded.left.any { "not tried" in it }, "${bounded.left}")
-    }
-
-    @Test
-    fun aFileChamferIsAChamferFeatureAfterTheSharpSolid() {
+    fun aFileChamferIsAChamferRow() {
         val chamfered = Part().adding("block", block).first.adding("cut", BlendFeature(topEdges, "2 mm", BlendShape.CHAMFER)).first
         val read = readBack(chamfered)
-        val evaluator = Evaluator()
-        val result = assertNotNull(read.withBlendsAsFeatures(read.features.single().id, evaluator))
-
-        val row = result.part.feature(result.rows.single())
+        val row = read.feature(read.rows().single())
         val chamfer = row.definition as BlendFeature
         assertEquals("Chamfer", row.name)
         assertEquals(BlendShape.CHAMFER, chamfer.shape)
         assertEquals("2 mm", chamfer.size)
         assertEquals(4, chamfer.edges.size)
-        assertTrue(result.kept.isEmpty(), "kept ${result.kept}")
-        assertSameVolume(bodyOf(chamfered).properties.volume, bodyOf(result.part, evaluator).properties.volume)
-        assertSameVolume(40.0 * 30.0 * 20.0, bodyOf(result.part.removing(result.rows.toSet())).properties.volume)
+        assertSameVolume(bodyOf(chamfered).properties.volume, bodyOf(read).properties.volume)
+        assertSameVolume(sharpVolume, bodyOf(read.deleting(read.rows().toSet())).properties.volume)
     }
 
+    /**
+     * Rounds of the top's edges ending on chamfers of the upright ones: neither has a face of the other for a side, so
+     * they are the same solid made in either order, and each row deletes its own.
+     */
     @Test
-    fun aFilletLaidOverAChamferIsAFeatureAfterIt() {
-        val made = Part().adding("block", block).first
-            .adding("corners", BlendFeature(upright, "4 mm", BlendShape.CHAMFER)).first
-            .adding("round", BlendFeature(topEdges, "1 mm")).first
+    fun aFilletEndingOnAChamferAndTheChamferAreRowsOfTheirOwn() {
+        val block = Part().adding("block", block).first
+        val chamfers = BlendFeature(upright, "4 mm", BlendShape.CHAMFER)
+        val rounds = BlendFeature(topEdges, "1 mm")
+        val made = block.adding("corners", chamfers).first.adding("round", rounds).first
         val read = readBack(made)
-        val evaluator = Evaluator()
-        val result = assertNotNull(read.withBlendsAsFeatures(read.features.single().id, evaluator))
-        assertTrue(result.kept.isEmpty(), "kept ${result.kept}")
-        assertEquals(listOf("block", "Chamfer", "Fillet"), result.part.features.map { it.name })
-        assertSameVolume(bodyOf(made).properties.volume, bodyOf(result.part, evaluator).properties.volume)
+        assertEquals("block", read.features.first().name)
+        assertEquals(setOf("Chamfer", "Fillet"), read.features.drop(1).map { it.name }.toSet())
+        assertSameVolume(bodyOf(made).properties.volume, bodyOf(read).properties.volume)
+        val byName = { name: String -> read.features.single { it.name == name }.id }
+        assertSameVolume(
+            bodyOf(block.adding("corners", chamfers).first).properties.volume,
+            bodyOf(read.deleting(setOf(byName("Fillet")))).properties.volume,
+        )
+        assertSameVolume(
+            bodyOf(block.adding("round", rounds).first).properties.volume,
+            bodyOf(read.deleting(setOf(byName("Chamfer")))).properties.volume,
+        )
     }
 
     private fun cornersOf(face: Face): List<Vec3> =
@@ -249,7 +270,7 @@ class BlendsAsFeaturesTest {
 
     /**
      * A file fits a patch to each ball where three fillets meet, off the ball inside its arcs by more than the file's
-     * fit: the corners are the fillet's own, and the solid comes off sharp with one Fillet on it.
+     * fit: the corners are the fillet's own, one Fillet holds them, and deleting it leaves the solid sharp.
      */
     @Test
     fun aFilesBallCornersFittedOffTheBallAreTheFilletsOwn() {
@@ -267,56 +288,20 @@ class BlendsAsFeaturesTest {
                 Face(patch, face.forward == (outward > 0.0), face.loops, face.name)
             },
         )
-        val step = StepExport.write("block", listOf(StepSolid("block", fitted)), "")
-        val read = StepDocuments.read(step, "block.step", asDocument = false).document.parts.single()
-        assertEquals(4, bodyOf(read).faces.count { it.surface is BSplineSurface }, "fitted corners as read")
-        val result = assertNotNull(read.withBlendsAsFeatures(read.features.single().id))
-        assertTrue(result.kept.isEmpty(), "kept ${result.kept}")
-        assertEquals(listOf("3 mm"), result.rows.map { (result.part.feature(it).definition as BlendFeature).size })
-        assertSameVolume(40.0 * 30.0 * 20.0, bodyOf(result.part.removing(result.rows.toSet())).properties.volume)
+        val read = opened(fitted)
+        assertEquals(listOf("3 mm"), read.sizes())
+        assertSameVolume(sharpVolume, bodyOf(read.deleting(read.rows().toSet())).properties.volume)
     }
 
     @Test
-    fun aSolidWithoutFilletsIsLeftAsItIs() {
+    fun aSolidWithoutFilletsHasNoRows() {
         val read = readBack(Part().adding("block", block).first)
-        assertNull(read.withBlendsAsFeatures(read.features.single().id))
-    }
-
-    @Test
-    fun aFileImportedHasItsFilletsAsFilletFeatures() {
-        val rounded = Part().adding("block", block).first.adding("round", BlendFeature(topEdges, "3 mm")).first
-        val step = StepExport.write("block", listOf(StepSolid("block", bodyOf(rounded))), "")
-        val part = StepDocuments.read(step, "block.step", asDocument = false).document.withBlendsAsFeatures().document.parts.single()
-        assertEquals(listOf("block", "Fillet"), part.features.map { it.name })
-        assertSameVolume(bodyOf(rounded).properties.volume, bodyOf(part).properties.volume)
-    }
-
-    @Test
-    fun aFileFilletAnotherFeatureReadsStaysOnTheSolid() {
-        val rounded = Part().adding("block", block).first.adding("round", BlendFeature(topEdges, "3 mm")).first
-        val read = readBack(rounded)
-        val solid = read.features.single()
-        val round = bodyOf(read).faces.first { it.surface is Cylinder }.name.value
-        val held = read.adding("delete", FaceDeleteFeature(listOf(FaceReference(round)))).first
-        assertNull(held.withBlendsAsFeatures(solid.id))
+        assertEquals(listOf("block"), read.features.map { it.name })
     }
 
     private companion object {
         // How far the middle control point of a fitted ball corner is moved off the ball: its middle then lies about half a
         // micrometre off, past the file's own fit and within what files fit ball corners to.
         const val FITTED_BULGE = 0.002
-    }
-
-    @Test
-    fun aNoteOfManyBlendsLeftOnASolidNamesFewAndCountsTheRest() {
-        val many = (1..83).map { "the fillet face$it" }
-        val note = untriedNote(many, 5)
-        assertTrue(note.length < 300, "${note.length} characters: $note")
-        assertTrue("83 of its blends stay" in note && "and 80 more" in note, note)
-        assertTrue("the fillet face1 and the fillet face2 and the fillet face3" in note, note)
-        assertEquals(
-            "1 of its blend stays as the file has them, not tried: finding a solid's blends stops after the work of 5 faces (the fillet face1)",
-            untriedNote(many.take(1), 5),
-        )
     }
 }

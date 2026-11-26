@@ -29,7 +29,7 @@ enum class OriginPlane(val normal: Vec3, val across: Vec3, val up: Vec3, val col
 }
 
 /** How far out from the origin the planes are drawn: past every body of [scene] by a margin, and never too small to see. */
-fun originPlanesHalf(scene: Scene): Double = scene.bodies.map { it.body.bounds }.flatMap { listOf(it.min, it.max) }
+fun originPlanesHalf(scene: Scene): Double = listOfNotNull(scene.box).flatMap { listOf(it.min, it.max) }
     .maxOfOrNull { maxOf(abs(it.x), abs(it.y), abs(it.z)) }
     ?.let { it * PLANE_MARGIN }
     ?.coerceAtLeast(PLANE_LEAST) ?: PLANE_LEAST

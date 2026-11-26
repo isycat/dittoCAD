@@ -84,7 +84,7 @@ internal object RoundReading {
 
     /** [face] of [body] as a fillet, one along a curved edge among them, or null where it is not one. */
     fun roundOf(body: Body, face: FaceName, tolerance: Tolerance): Round? =
-        body.faces.firstOrNull { it.name == face }?.let { roundOf(Seen(facesOfEdges(body), tolerance, swept = true), it) }
+        body.faceCalled(face)?.let { roundOf(Seen(facesOfEdges(body), tolerance, swept = true), it) }
 
     /**
      * How a body is looked at for its fillets, once for all its faces: the faces either side of each edge, how closely

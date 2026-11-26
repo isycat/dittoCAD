@@ -145,9 +145,13 @@ fun PlacedViewCube(session: Session, places: PanelPlaces) {
         places.cube = anchor
         atEdge?.let { places.cubeAtEdge = it }
     }
-    ViewCube({ session.view.camera }, {
-        session.view.turning = it.direction
-    }, { session.view.spinning += it }, carrying.modifier, carrying.carry)
+    ViewCube(
+        { session.view.worldCamera },
+        { session.view.turnToWorlds(it) },
+        { session.view.spinning += it },
+        carrying.modifier,
+        carrying.carry,
+    )
 }
 
 /** The other one docked: the action bar for the view cube, the view cube for the bar. */

@@ -189,7 +189,7 @@ fun InspectorContent(session: Session) {
         InspectorOpening(
             opening.field.label,
             close = { session.view.opening = null },
-            escaped = { if (session.toolOpen) session.cancelTool() },
+            escaped = { if (!session.backOutOfReach() && session.toolOpen) session.cancelTool() },
         )
     }
     // The model answers a pick in the frame it is made; what is said about it here follows in the next. The same picks
@@ -325,7 +325,9 @@ private fun Selected(session: Session, selection: Selection) {
             // What every one of them holds, set on all of them at once (owner report 623).
             SharedSettings(session, selection.rows)
             session.partClearanceText()?.let { ReadOnlyRow("Clearance", it) }
-            session.pickedClash()?.let { ReadOnlyRow("Overlap", "${Units.written.length(it.volume)}³") }
+            session.pickedClash()?.let {
+                ReadOnlyRow("Overlap", if (it.volume.isNaN()) "being measured" else "${Units.written.length(it.volume)}³")
+            }
         }
     }
 }

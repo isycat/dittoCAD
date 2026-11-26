@@ -69,9 +69,10 @@ import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
-import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -297,13 +298,15 @@ fun ElementsContent(session: Session, openDrawing: (DrawingId) -> Unit = {}) {
         inFrameOfItsOwn()
         list.reveal(index, faded)
     }
-    CompositionLocalProvider(LocalRowCarry provides carry, LocalGutter provides gutter) {
+    val rootInWindow = remember { RootInWindow() }
+    CompositionLocalProvider(LocalRowCarry provides carry, LocalGutter provides gutter, LocalRootInWindow provides rootInWindow) {
         var tall by remember { mutableStateOf(0) }
         Column {
             folds.search?.let { query -> ElementsSearch(folds, query) }
             Box(
                 Modifier.onGloballyPositioned {
                     origin = it.positionInWindow()
+                    rootInWindow.offset = origin - it.positionInRoot()
                     tall = it.size.height
                 },
             ) {
@@ -1414,6 +1417,13 @@ internal fun leadOf(depth: Int, gutter: Boolean) = STEP * depth + if (gutter) ST
 /** Whether the list's own level keeps room for fold arrows: only where a row there folds. */
 private val LocalGutter = staticCompositionLocalOf { false }
 
+/** Where the root of the panel's composition is in the window: found once by the panel, read by each row. */
+private class RootInWindow {
+    var offset: Offset = Offset.Zero
+}
+
+private val LocalRootInWindow = staticCompositionLocalOf { RootInWindow() }
+
 /** Folds or opens an element's row, in the room before its icon. */
 @Composable
 private fun FoldButton(open: Boolean, toggle: () -> Unit) {
@@ -1547,6 +1557,7 @@ private fun TreeRow(
     var origin by remember { mutableStateOf(Offset.Zero) }
     val menu = LocalRowMenu.current
     val gutter = LocalGutter.current
+    val rootInWindow = LocalRootInWindow.current
     Row(
         Modifier.fillMaxWidth()
             .heightIn(min = ROW_HEIGHT)
@@ -1554,10 +1565,12 @@ private fun TreeRow(
             .zIndex(if (carried) 1f else 0f)
             // Where the row stands and what the pointer does on it are read before it is drawn where it is carried, so
             // they go by where it stands.
+            // In the window, by where the panel's root is in it, found once by the panel: asked of each row, the window
+            // asked the system where it is on the screen, a row at a time (the RC buggy's rows, up to half a second).
             .onGloballyPositioned {
-                origin = it.positionInWindow()
-                if (takes != null && !carried) carry?.stands(takes, it.boundsInWindow())
-                if (carries && !carried) carry?.row(stands, it.boundsInWindow())
+                origin = it.positionInRoot() + rootInWindow.offset
+                if (takes != null && !carried) carry?.stands(takes, it.boundsInRoot().translate(rootInWindow.offset))
+                if (carries && !carried) carry?.row(stands, it.boundsInRoot().translate(rootInWindow.offset))
             }
             .pointerSteps(Triple(stands, row.depth, gutter)) { step ->
                 val deadZone = CARRY_DEAD_ZONE.toPx()

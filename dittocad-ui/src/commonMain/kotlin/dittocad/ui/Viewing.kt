@@ -210,11 +210,9 @@ class Viewing(private val preferences: Preferences) {
 
     /** Has [session]'s view project, size faces and turn as chosen. */
     fun applyTo(session: Session) {
-        session.view.camera = session.view.camera.copy(
-            projection = projection,
-            orthoWhenFaceOn = orthoWhenFaceOn,
-            faceOnWithin = angleOf(orthoWithin) ?: 0.0,
-        )
+        session.view.worldCameraChanged {
+            it.copy(projection = projection, orthoWhenFaceOn = orthoWhenFaceOn, faceOnWithin = angleOf(orthoWithin) ?: 0.0)
+        }
         session.view.faceSizes = faceSizes
         session.view.orbitAbout = orbitAbout
         session.view.grid = grid

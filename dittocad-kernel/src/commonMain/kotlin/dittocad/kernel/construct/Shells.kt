@@ -61,7 +61,7 @@ object Shells {
      */
     fun turnFace(body: Body, face: FaceName, hinge: Line, angle: Double, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
         outcomeOf {
-            if (body.faces.none { it.name == face }) fail(FailureKind.INVALID_INPUT, "the face $face to turn is not a face of the body")
+            if (body.facesCalled(face).isEmpty()) fail(FailureKind.INVALID_INPUT, "the face $face to turn is not a face of the body")
             if (abs(angle) >= PI / 2) {
                 fail(FailureKind.INVALID_INPUT, "a face turns by less than a right angle", remedy = "turn it by fewer degrees")
             }
@@ -79,7 +79,7 @@ object Shells {
         body.shiftedAmong.of(Triple(face, by, tolerance)) { shifted(body, face, by, tolerance) }
 
     private fun shifted(body: Body, face: FaceName, by: Vec3, tolerance: Tolerance): Outcome<Body> = outcomeOf {
-        val shifted = body.faces.firstOrNull { it.name == face }
+        val shifted = body.faceCalled(face)
             ?: fail(FailureKind.INVALID_INPUT, "the face $face to move is not a face of the body")
         if (by.length <= tolerance.linear) return@outcomeOf body
         // In steps no longer than the face's own size, so each starts its corners' search near where they end.
@@ -89,7 +89,7 @@ object Shells {
         try {
             (1..steps).fold(body) { moved, step ->
                 // What goes with the face is found on the body each step leaves: a round made anew lies between its faces there.
-                val carried = carriedWith(moved, moved.faces.first { it.name == face }, by, worked)
+                val carried = carriedWith(moved, moved.facesCalled(face).first(), by, worked)
                 val whole = carried.whole.map { it.name }.toSet()
                 val reach = moved.bounds.size.length
                 Resurfacing(moved, ShiftMove(whole, by / steps.toDouble(), worked, reach, step < steps, carried.anew), tolerance).result()

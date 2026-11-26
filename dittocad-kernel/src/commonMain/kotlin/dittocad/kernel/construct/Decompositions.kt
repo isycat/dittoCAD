@@ -495,7 +495,8 @@ private class TurnedPieceOf(private val body: Body, private val faces: List<Face
             }
         }
         val ball = faces.firstNotNullOfOrNull { it.surface as? Sphere }
-        val flats = body.faces.filter { it.name !in inGroup && it.surface is Plane && it.edges.any { edge -> edge in edges } }
+        val near = edges.flatMapTo(HashSet(), body::facesOn)
+        val flats = body.faces.filter { it in near && it.name !in inGroup && it.surface is Plane }
         val found = turning?.let(::listOf) ?: ball?.let { centre -> flats.map { centre.frame.origin to (it.surface as Plane).frame.z } }
         return found.orEmpty().map { (at, way) -> { section(at, way.normalized()) } }
     }

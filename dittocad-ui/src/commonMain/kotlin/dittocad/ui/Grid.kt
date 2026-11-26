@@ -34,10 +34,9 @@ internal class Grids {
         private set
 
     /**
-     * The grid [framing] shows, in [style], lying on the world's ground with its axes on the world's X and Y, the model
-     * drawn from [frame] (where the view stands, [viewFrame]): the camera looks at what is drawn, so the grid is carried
-     * there by [frame] undone. Drawn in the frame itself, the grid lay on the ground of the part first in an assembly:
-     * through Support Wabeco's middle, and turned with the RC buggy's first part once it loaded (2026-11-20).
+     * The grid [framing] shows, in [style], lying on the world's ground with its axes on the world's X and Y: [framing]'s
+     * camera is the view's in the world's frame ([PartView.worldCamera]), and the lines are carried into the frame the
+     * model is drawn in by [drawnFrom] (the world's frame into it) alone, as the model's camera is.
      *
      * Its spacing hangs only on how far the camera is from the ground along the line of sight through the middle of the
      * view ([groundDepth]), so turning about where that line meets the ground keeps it, and the same view, however it
@@ -47,14 +46,13 @@ internal class Grids {
      * meets the ground near the eye, as looking up at a model from below, the first ring's lines alone stopped well short
      * of the model and read as a second ground somewhere else (owner, 2026-11-24).
      */
-    fun of(framing: Framing, style: GridStyle, frame: Transform = Transform.IDENTITY): GridLines {
+    fun of(framing: Framing, style: GridStyle, drawnFrom: Transform = Transform.IDENTITY): GridLines {
         val (camera, width, height) = framing
         val ray = camera.ray(width / 2.0, height / 2.0, width, height)
-        val (origin, direction) = frame.point(ray.origin) to frame.direction(ray.direction)
+        val (origin, direction) = ray.origin to ray.direction
         val meets = direction.z.takeIf { abs(it) > GRAZING }?.let { -origin.z / it }?.takeIf { it >= ray.from }
         val centre = meets?.let { origin + direction * it } ?: Vec3(origin.x, origin.y, 0.0)
         val step = gridStep(camera, height, style.apart, groundDepth(origin, direction))
-        val drawnFrom = frame.inverse()
         val start = Vec3(floor(centre.x / step) * step, floor(centre.y / step) * step, 0.0)
         val lattice = Lattice(start, step, style, drawnFrom)
         val lines = made?.takeIf { it.first == lattice }?.second ?: linesOf(lattice).also {

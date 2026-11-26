@@ -28,6 +28,18 @@ import kotlin.time.Duration.Companion.milliseconds
 internal fun typeOf(form: FileForm) = FileType(form.kind, listOf(form.extension))
 
 /**
+ * [form] as Save as offers it: STEP with STEP's shorter spelling, and STEP with the document as a .stepx or a .step or
+ * .stp, the type chosen saying it carries the document; the name typed keeping whichever of them it ends in.
+ */
+internal fun savedAs(form: FileForm): FileType = when (form) {
+    FileForm.STEP -> FileType(form.kind, listOf(form.extension, STP))
+    FileForm.STEPX -> FileType(form.kind, listOf(form.extension, FileForm.STEP.extension, STP))
+    else -> typeOf(form)
+}
+
+private const val STP = "stp"
+
+/**
  * Parts' files on the desktop: opened and saved through dittoCAD's own file picker, drawn in the window ([picker]),
  * each file's place its path, and every write made whole beside the file before it replaces it.
  */
@@ -63,8 +75,13 @@ class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
         }
     }
 
-    override suspend fun choose(name: String, forms: List<FileForm>): String? =
-        picker.ask(PickerRequest("Save as", PickerMode.SAVE, forms.map(::typeOf), fileNameOf(name)))?.toString()
+    override suspend fun choose(name: String, forms: List<FileForm>): SaveChoice? {
+        val types = forms.map(::savedAs)
+        val chosen = picker.ask(PickerRequest("Save as", PickerMode.SAVE, types, fileNameOf(name)))?.toString() ?: return null
+        // A .step saved with STEP with the dittoCAD document chosen carries it, as a .stepx does.
+        val carried = picker.lastType == savedAs(FileForm.STEPX) && FileForm.of(chosen) == FileForm.STEP
+        return SaveChoice(chosen, withDocument = carried)
+    }
 
     override suspend fun chooseFolder(title: String): String? = picker.ask(PickerRequest(title, PickerMode.FOLDER))?.toString()
 

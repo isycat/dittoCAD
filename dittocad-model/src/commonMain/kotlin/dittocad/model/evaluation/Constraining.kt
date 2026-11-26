@@ -66,7 +66,7 @@ internal class Constraining(private val part: Part, private val tolerance: Toler
             }
         }
         val holes = isHole(face) && isHole(held)
-        if (body.faces.any { it.name == held.name } && holes && within) {
+        if (body.facesCalled(held.name).isNotEmpty() && holes && within) {
             refuse(
                 Problem(
                     "${name(definition.moved)} on the axis of ${name(definition.held)} would lie wholly inside the wider hole",

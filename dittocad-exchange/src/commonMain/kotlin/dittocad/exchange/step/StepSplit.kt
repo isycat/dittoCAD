@@ -271,6 +271,9 @@ internal object SplitFiles {
         }
     }
 
+    /** The file [text] was written as, if it is kept, counting no read of it. */
+    fun peek(text: String): StepFile? = kept.load()[text]?.file
+
     /** The file [text] was written as, if it is kept, counting one read of it. */
     fun take(text: String): StepFile? {
         var found: StepFile? = null

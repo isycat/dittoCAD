@@ -10,8 +10,6 @@ import dittocad.model.document.FeatureId
 import dittocad.model.evaluation.baseOf
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
-import dittocad.viewport.Projector
-import dittocad.viewport.Ray
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBodies
 import dittocad.viewport.SceneBody
@@ -68,6 +66,9 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
          * vertices and the trees made of them; null where none has been asked for.
          */
         fun foundSoFar(): Finding? = if (finding.isInitialized()) found.soFar() else null
+
+        /** Whether its edges, vertices and both their trees are made: what the pointer may ask of without making any. */
+        val built: Boolean get() = finding.isInitialized() && found.treesMade
         val edges: List<Drawn> get() = found.edges
         val vertices: Map<VertexKey, List<FaceKey>> get() = found.vertices
         val byEdge: Map<EdgeKey, Drawn> get() = found.byEdge
@@ -116,6 +117,7 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
             }
             val pieces by piecesMade
             val corners by cornersMade
+            val treesMade: Boolean get() = piecesMade.isInitialized() && cornersMade.isInitialized()
 
             fun soFar() = Finding(
                 edges,
@@ -174,12 +176,15 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
     // Every body's, the scene's own then the rest's, read through, never copied into one list.
     private val byBody: List<BodyPicks> = tail?.let { Joined(head.byBody, it.byBody) } ?: head.byBody
 
-    /** Hands [each] the bodies whose boxes [ray] passes within [within] of, in the scene's order. */
-    private inline fun nearBodies(ray: Ray, within: SightTree.Reach, each: (BodyPicks) -> Unit) {
+    /**
+     * Hands [each] the bodies whose boxes [aim] draws within [within] pixels of [pixel], in the scene's order; with [builtOnly], only
+     * those whose edges and trees are made already, so the pointer makes none of them on the window's thread.
+     */
+    private inline fun nearBodies(aim: Aim, pixel: Offset, within: Float, builtOnly: Boolean, each: (BodyPicks) -> Unit) {
         for (run in listOfNotNull(head, tail)) {
             val bodies = Gathered()
-            work.add(run.tree.near(ray, within, bodies, bodies.stackFor(run.tree)))
-            bodies.sortedEach { each(run.byBody[run.drawn[it]]) }
+            work.add(run.tree.near(aim.screen, pixel, within, bodies, bodies.stackFor(run.tree)))
+            bodies.sortedEach { at -> run.byBody[run.drawn[at]].takeIf { !builtOnly || it.built }?.let(each) }
         }
     }
 
@@ -329,10 +334,16 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
      * What is at [pixel] for [aim]: the vertex nearest it within [vertexReach] pixels, else the edge nearest it within
      * [edgeReach], else the face under it; only what is seen and on a face [reach] lets the pointer reach.
      */
-    fun pickAt(pixel: Offset, aim: Aim, reach: (FaceKey) -> Boolean, vertexReach: Float, edgeReach: Float): Pick? =
-        seenVertices(pixel, aim, reach, vertexReach).firstOrNull()?.let(Pick::OnVertex)
-            ?: seenEdges(pixel, aim, reach, edgeReach).firstOrNull()?.let(Pick::OnEdge)
-            ?: aim.picking.faceAt(aim.rayAt(pixel))?.takeIf(reach)?.let(Pick::OnFace)
+    fun pickAt(
+        pixel: Offset,
+        aim: Aim,
+        reach: (FaceKey) -> Boolean,
+        vertexReach: Float,
+        edgeReach: Float,
+        builtOnly: Boolean = false,
+    ): Pick? = seenVertices(pixel, aim, reach, vertexReach, builtOnly = builtOnly).firstOrNull()?.let(Pick::OnVertex)
+        ?: seenEdges(pixel, aim, reach, edgeReach, builtOnly = builtOnly).firstOrNull()?.let(Pick::OnEdge)
+        ?: aim.picking.faceAt(aim.rayAt(pixel))?.takeIf(reach)?.let(Pick::OnFace)
 
     /**
      * The vertices seen within [vertexReach] pixels of [pixel], on a face [reach] lets the pointer reach, nearest first;
@@ -351,15 +362,15 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
         reach: (FaceKey) -> Boolean,
         vertexReach: Float,
         hidden: Boolean = false,
+        builtOnly: Boolean = false,
     ): Sequence<VertexKey> {
-        val ray = aim.rayAt(pixel)
-        val within = aim.widthAt(vertexReach)
+        val within = vertexReach
         val found = Gathered()
         val near = ArrayList<Pair<VertexKey, List<FaceKey>>>()
-        nearBodies(ray, within) { body ->
+        nearBodies(aim, pixel, within, builtOnly) { body ->
             for (run in body.corners.runs) {
                 found.clear()
-                work.add(run.tree.near(ray, within, found, found.stackFor(run.tree)))
+                work.add(run.tree.near(aim.screen, pixel, within, found, found.stackFor(run.tree)))
                 // A vertex of the trees made before, there while the body still has it.
                 found.sortedEach { at -> run.keys[at].let { key -> body.vertices[key]?.let { near += key to it } } }
             }
@@ -390,16 +401,17 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
         reach: (FaceKey) -> Boolean,
         edgeReach: Float,
         hidden: Boolean = false,
+        builtOnly: Boolean = false,
     ): Sequence<EdgeKey> {
         val ray = aim.rayAt(pixel)
-        val within = aim.widthAt(edgeReach)
+        val within = edgeReach
         val found = Gathered()
         val seen = ArrayList<Triple<EdgeKey, Vec3, Float>>()
-        nearBodies(ray, within) { body ->
+        nearBodies(aim, pixel, within, builtOnly) { body ->
             val pieces = body.pieces
             for (run in pieces.runs) {
                 found.clear()
-                work.add(run.tree.near(ray, within, found, found.stackFor(run.tree)))
+                work.add(run.tree.near(aim.screen, pixel, within, found, found.stackFor(run.tree)))
                 // Only the pieces the tree finds near the ray are measured, an edge's pieces in a row: a curved edge is
                 // drawn in many, and measuring each of them for every edge near the pointer made each pick slow.
                 var edge: Drawn? = null
@@ -437,7 +449,7 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
      */
     fun nearestDrawnTo(pixel: Offset, aim: Aim): Vec3? {
         val ray = aim.rayAt(pixel)
-        val screen = Projector(aim.camera, aim.size.first, aim.size.second)
+        val screen = aim.screen
         var nearest: Vec3? = null
         var pixels = Double.POSITIVE_INFINITY
         val within = { pixels }
@@ -445,6 +457,8 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
             work.add(
                 run.tree.nearest(screen, pixel, within) { entry ->
                     val body = run.byBody[run.drawn[entry]]
+                    // A body not yet warmed is passed by: the pivot makes nothing on the window's thread.
+                    if (!body.built) return@nearest
                     val pieces = body.pieces
                     for (piecesRun in pieces.runs) {
                         work.add(

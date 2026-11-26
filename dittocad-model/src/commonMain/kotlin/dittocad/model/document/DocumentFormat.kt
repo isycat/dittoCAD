@@ -282,17 +282,9 @@ object DocumentFormat {
     /** The version from which a blend names each edge that runs on smoothly, never a switch that takes them. */
     private const val TANGENTS_NAMED = 134
 
-    // Before 135 a file's fillets were faces of its solid, not Fillets; before 136 its chamfers were, not Chamfers.
-    private const val BLENDS_AS_FEATURES = 136
-
     // Whether [document], written at version [written], has what only its evaluation can write as files write it now.
     private fun upgrades(written: Int, document: Document) =
-        written < AFTER_COMPOSITES || (written < TANGENTS_NAMED && document.switchesTangents) ||
-            (written < BLENDS_AS_FEATURES && document.readsFiles)
-
-    // Whether a part of it reads a solid from a file.
-    private val Document.readsFiles: Boolean
-        get() = parts.any { part -> part.features.any { (it.definition as? ImportedFeature)?.fromFile == true } }
+        written < AFTER_COMPOSITES || (written < TANGENTS_NAMED && document.switchesTangents)
 
     // Whether a blend in it has the switch that took the edges its own run on into smoothly.
     private val Document.switchesTangents: Boolean

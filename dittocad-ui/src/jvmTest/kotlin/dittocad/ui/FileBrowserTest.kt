@@ -110,6 +110,22 @@ class FileBrowserTest {
         assertEquals(root.resolve("parts/part 2.step"), browser.choice.replace())
     }
 
+    /**
+     * Owner, 2026-11-26 (UX-27): Save as with the document's types offered, a name typed with .step stays .step, never
+     * .step.stepx; each extension Save as offers is kept as typed.
+     */
+    @Test
+    fun saveAsKeepsAStepExtensionTyped() = runBlocking {
+        val browser = browser(PickerMode.SAVE, types = listOf(FileForm.PART, FileForm.STEPX, FileForm.STEP).map(::savedAs), name = "lid")
+        listOf("dittocad", "stepx", "step", "stp").forEach { extension ->
+            browser.name = "cat-door-handle-test.$extension"
+            assertEquals(root.resolve("parts/cat-door-handle-test.$extension"), browser.choice.confirm(), "kept as .$extension")
+        }
+        browser.choose(savedAs(FileForm.STEPX))
+        browser.name = "cat-door-handle-test"
+        assertEquals(root.resolve("parts/cat-door-handle-test.stepx"), browser.choice.confirm(), "no extension takes the type's")
+    }
+
     @Test
     fun choosingAnotherTypeRenamesTheExtension() {
         val browser = browser(PickerMode.SAVE, types = listOf(step, stl), name = "cup")

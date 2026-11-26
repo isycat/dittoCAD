@@ -364,7 +364,7 @@ object Joining {
 
     private fun faceOf(end: PartFace, made: Made): Face? {
         val name = FaceName(end.face.value)
-        return made.bodiesOf(end.part).firstNotNullOfOrNull { body -> body.faces.firstOrNull { it.name == name || name in it.origins } }
+        return made.bodiesOf(end.part).firstNotNullOfOrNull { body -> body.faceNamed(name) }
     }
 
     /** The size [written] gives [joint], in millimetres or radians; [Refused] where it gives none of its kind. */
