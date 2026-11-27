@@ -9,9 +9,11 @@ import kotlin.math.min
  * Boxes in a tree that finds those a ray enters before some distance, the nearest boxes looked at first: so a ray asks
  * after the few faces near it, not after every face there is. Made once for what it holds, a body's faces, and kept while
  * that is unchanged; turning the view costs it nothing. Its nodes are flat arrays, so looking things up boxes nothing.
- * The boxes are given as their low and high corners, [lows] and [highs], three numbers each, or as [Aabb]s.
+ * The boxes are given as their low and high corners, [lows] and [highs], three numbers each, or as [Aabb]s: read while
+ * the tree is made and not kept, as the tree's nodes hold all a search asks. A body's triangle trees kept the corners of
+ * every triangle as well, a tenth of what the buggy held at rest (2026-11-27).
  */
-internal class BoxTree(private val lows: DoubleArray, private val highs: DoubleArray) {
+internal class BoxTree(lows: DoubleArray, highs: DoubleArray) {
     /** [boxes] in a tree. */
     constructor(boxes: List<Aabb>) : this(cornersOf(boxes) { it.min }, cornersOf(boxes) { it.max })
 
@@ -43,10 +45,9 @@ internal class BoxTree(private val lows: DoubleArray, private val highs: DoubleA
 
     /** How many levels below the root the tree goes. */
     private var deepest = 0
-    private val halving = Halving(lows, highs)
 
     init {
-        if (count > 0) build(0, count, 0)
+        if (count > 0) Building(lows, highs).build(0, count, 0)
     }
 
     /** How deep a search's stack of nodes waiting grows at most: each node taken off it puts two on, a level down. */
@@ -106,37 +107,42 @@ internal class BoxTree(private val lows: DoubleArray, private val highs: DoubleA
         return near
     }
 
-    /** The node for items [from] until [until] of [order], made with its children; its index. */
-    private fun build(from: Int, until: Int, level: Int): Int {
-        deepest = max(deepest, level)
-        val node = grown++
-        val at = node * AXES
-        for (axis in 0 until AXES) {
-            nodeLows[at + axis] = Double.POSITIVE_INFINITY
-            nodeHighs[at + axis] = Double.NEGATIVE_INFINITY
-        }
-        for (index in from until until) {
-            val item = order[index] * AXES
+    /** What a tree is made from, the corners of its boxes, read only while it is made. */
+    private inner class Building(private val lows: DoubleArray, private val highs: DoubleArray) {
+        private val halving = Halving(lows, highs)
+
+        /** The node for items [from] until [until] of [order], made with its children; its index. */
+        fun build(from: Int, until: Int, level: Int): Int {
+            deepest = max(deepest, level)
+            val node = grown++
+            val at = node * AXES
             for (axis in 0 until AXES) {
-                nodeLows[at + axis] = min(nodeLows[at + axis], lows[item + axis])
-                nodeHighs[at + axis] = max(nodeHighs[at + axis], highs[item + axis])
+                nodeLows[at + axis] = Double.POSITIVE_INFINITY
+                nodeHighs[at + axis] = Double.NEGATIVE_INFINITY
             }
-        }
-        firsts[node] = from
-        sizes[node] = until - from
-        seconds[node] = -1
-        if (until - from > LEAF) {
-            // Halved along its longest side, by the items' middles.
-            var axis = 0
-            for (other in 1 until AXES) {
-                if (nodeHighs[at + other] - nodeLows[at + other] > nodeHighs[at + axis] - nodeLows[at + axis]) axis = other
+            for (index in from until until) {
+                val item = order[index] * AXES
+                for (axis in 0 until AXES) {
+                    nodeLows[at + axis] = min(nodeLows[at + axis], lows[item + axis])
+                    nodeHighs[at + axis] = max(nodeHighs[at + axis], highs[item + axis])
+                }
             }
-            halving.halve(order, from, until, axis)
-            val half = (from + until) / 2
-            build(from, half, level + 1)
-            seconds[node] = build(half, until, level + 1)
+            firsts[node] = from
+            sizes[node] = until - from
+            seconds[node] = -1
+            if (until - from > LEAF) {
+                // Halved along its longest side, by the items' middles.
+                var axis = 0
+                for (other in 1 until AXES) {
+                    if (nodeHighs[at + other] - nodeLows[at + other] > nodeHighs[at + axis] - nodeLows[at + axis]) axis = other
+                }
+                halving.halve(order, from, until, axis)
+                val half = (from + until) / 2
+                build(from, half, level + 1)
+                seconds[node] = build(half, until, level + 1)
+            }
+            return node
         }
-        return node
     }
 
     companion object {

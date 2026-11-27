@@ -1,6 +1,8 @@
 package dittocad.model
 
 import dittocad.model.evaluation.EditedList
+import dittocad.model.evaluation.appending
+import dittocad.model.evaluation.removing
 import dittocad.model.evaluation.setting
 import kotlin.random.Random
 import kotlin.test.Test
@@ -25,6 +27,44 @@ class EditedListTest {
             assertEquals(plain.hashCode(), edited.hashCode())
             assertEquals(plain.toString(), edited.toString())
         }
+    }
+
+    @Test
+    fun anEditedListIsTheListItsRemovalsAppendsAndSettingsWouldMake() {
+        val random = Random(17)
+        for (size in listOf(0, 1, 31, 32, 33, 1_024, 1_025, 40_000)) {
+            val plain = MutableList(size) { "v$it" }
+            var edited: List<String> = plain.toList()
+            repeat(600) { step ->
+                val choice = random.nextInt(3)
+                when {
+                    choice == 0 && plain.isNotEmpty() -> random.nextInt(plain.size).let { place ->
+                        plain.removeAt(place)
+                        edited = edited.removing(place)
+                    }
+                    choice == 1 || plain.isEmpty() -> {
+                        plain += "a$step"
+                        edited = edited.appending("a$step")
+                    }
+                    else -> random.nextInt(plain.size).let { place ->
+                        plain[place] = "s$step"
+                        edited = edited.setting(place, "s$step")
+                    }
+                }
+            }
+            assertEquals<List<String>>(plain, edited, "$size places")
+            assertEquals(plain.indices.map { plain[it] }, edited.indices.map { edited[it] }, "$size places, each read")
+        }
+    }
+
+    @Test
+    fun aRemovalLeavesTheListItWasMadeFromAsItWas() {
+        val first = EditedList.of(List(100) { it })
+        val second = first.removing(40).appending(-1)
+        assertEquals(List(100) { it }, first)
+        assertEquals(List(100) { it }.filter { it != 40 } + -1, second)
+        assertNull(second.changedSince(first), "places moved: any may have changed")
+        assertEquals(List(1_100) { false }.drop(1) + true, EditedList.filled(1_100, false).removing(0).appending(true))
     }
 
     @Test

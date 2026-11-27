@@ -223,6 +223,9 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
     /** How many faces' states have been written: only those of faces whose colour or mark changed. */
     val faceStateWrites: Int get() = states.faceWrites
 
+    /** How many faces have been asked their marks: only those of bodies whose marks may have changed. */
+    val faceMarksAsked: Long get() = states.facesAsked
+
     /** How many shaders this view has made for its bodies: the same few however many bodies it draws. */
     val bodyShaders: Int get() = shaders.count
 

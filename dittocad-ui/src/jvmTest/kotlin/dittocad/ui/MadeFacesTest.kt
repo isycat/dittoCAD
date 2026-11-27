@@ -1,10 +1,17 @@
 package dittocad.ui
 
+import dittocad.kernel.construct.Solids
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.mesh.Tessellator
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.makerOf
+import dittocad.viewport.Rgb
+import dittocad.viewport.Scene
+import dittocad.viewport.SceneBodies
+import dittocad.viewport.SceneBody
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -71,5 +78,26 @@ class MadeFacesTest {
     private companion object {
         const val BLOCKS = 6
         const val TURNS = 20
+        const val OTHERS = 300
+    }
+
+    /**
+     * A scene of a part edited among many others looks at the part's own bodies alone to find what its features made:
+     * each step of the RC buggy's chamfer edit looked at every other part's every body (2026-11-27).
+     */
+    @Test
+    fun aPartEditedAmongOthersLooksAtItsOwnBodiesAlone() {
+        val (session, blocks) = blocks()
+        val own = session.view.shown.own
+        val solid = Solids.box(Vec3(10.0, 10.0, 10.0), "box").orThrow()
+        val mesh = Tessellator(0.01).mesh(solid).orThrow()
+        val others = SceneBodies((0 until OTHERS).map { SceneBody("part:p$it:box", solid, mesh, Rgb(200, 200, 200)) })
+        repeat(TURNS) {
+            val scene = Scene(own, others)
+            val looked = MadeFaces.bodiesLooked.count
+            val made = MadeFaces.of(scene).of(blocks[1]).map { it.key }
+            assertEquals(own.size.toLong(), MadeFaces.bodiesLooked.count - looked, "the part's ${own.size} bodies looked at, no other's")
+            assertEquals(scene.faces.filter { makerOf(it.face.name) == blocks[1] && !ofAnotherPart(it.body) }, made)
+        }
     }
 }

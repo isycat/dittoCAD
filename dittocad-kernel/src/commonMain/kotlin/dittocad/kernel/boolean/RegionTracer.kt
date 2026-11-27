@@ -162,13 +162,31 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
         return made
     }
 
-    /** [uses], leaving together at [reach], ordered as they lie twice as far along and further, while each of them reaches. */
+    /**
+     * [uses], leaving together at [reach], ordered by the side of each other they lie twice as far along and further,
+     * while each of them reaches. A file's vertex may stand off its edge's curve as far as the file's accuracy, and two
+     * tangent curves may lie no further apart than that: the directions from where each curve starts then tell nothing,
+     * so each use is placed by which side of the other's own curve it lies on, which no vertex moves.
+     */
     private fun further(uses: List<Coedge>, reach: Double, apart: Double): List<Coedge> {
         val farther = reach * 2
-        if (uses.any { it.edge.bounds.size.length * HALF < farther }) return uses
-        val first = chordAngle(uses.first(), farther)
-        val sorted = uses.sortedBy { wrapped(chordAngle(it, farther) - first, -PI, TWO_PI) }
+        if (uses.any { it.edge.bounds.size.length * HALF < farther }) return bySides(uses, reach)
+        val sorted = bySides(uses, farther)
         return runs(sorted, farther, apart).flatMap { run -> if (run.size == 1) run else further(run, farther, apart) }
+    }
+
+    /** [uses] that leave together, clockwise first: one before another whose point [reach] along lies left of its curve. */
+    private fun bySides(uses: List<Coedge>, reach: Double): List<Coedge> =
+        uses.sortedWith { a, b -> (side(b, a, reach) - side(a, b, reach)).compareTo(0.0) }
+
+    /** The angle, counterclockwise from [use]'s own way along its curve, at which [other]'s point [reach] along lies off it. */
+    private fun side(use: Coedge, other: Coedge, reach: Double): Double {
+        val p = chordEnd(other, reach)
+        val at = use.edge.parameterOf(p)
+        val q = use.edge.curve.point(at)
+        val along = use.edge.curve.derivative(at).let { if (use.forward) it else -it }
+        val ahead = q + along * (maxOf(p.distanceTo(q), tolerance.linear) / along.length)
+        return wrapped(planeAngle(use.startVertex, q, p) - planeAngle(use.startVertex, q, ahead), -PI, TWO_PI)
     }
 
     /**

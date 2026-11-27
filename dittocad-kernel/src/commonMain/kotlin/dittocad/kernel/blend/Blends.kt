@@ -109,6 +109,13 @@ object Blends {
     }
 
     /**
+     * Those of [edges] of [body] with a corner to blend: all but those whose two faces run smoothly into each other, as
+     * a blend of a whole body blends its sharp edges and leaves the lines where its rounds meet their sides.
+     */
+    fun sharp(body: Body, edges: List<Edge>, tolerance: Tolerance = Tolerance.DEFAULT): List<Edge> =
+        smoothOf(body, edges, tolerance).map { it.first }.toSet().let { smooth -> edges.filter { it !in smooth } }
+
+    /**
      * Those of [edges] whose two faces run smoothly into each other along them, each with those faces: an edge a round
      * leaves where it meets the face it rounds into, drawn as a line though there is no corner there.
      */
@@ -505,7 +512,7 @@ private class BlendBuild(
         val conical = varying.values.map { sweptFace(it.edge, it.forward, it.backward, it.surface, it.surfaceForward) }
         val chamfered = openBands.values.map { sweptFace(it.edge, it.first, it.second, it.surface, it.forward) }
         val canals = varyingRims.values.map { sweptFace(it.edge, it.plane, it.wall, it.surface, it.surfaceForward) }
-        val overRims = overRolls.values.map { sweptFace(it.edge, it.first, it.second, it.surface, false) }
+        val overRims = overRolls.values.map { sweptFace(it.edge, it.first, it.second, checkNotNull(overs).surfaceOf(it), false) }
         val swept = named(straight + round + rolled + conical + chamfered + canals + overRims + closed)
         // Blends that meet across a face leave it no room: what each made where they meet is made one.
         val blended = MetAcross(

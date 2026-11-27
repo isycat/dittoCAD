@@ -3,6 +3,7 @@ package dittocad.model
 import dittocad.exchange.step.StepImport
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.check.MassProperties
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
@@ -14,11 +15,12 @@ import kotlin.test.assertTrue
 import kotlin.test.fail
 
 /**
- * Report 162 (KB-28): the cat door handle tray's inner floor, filleted along its 7 edges. Its long wall is 5.4 mm high
- * and meets the tilted floor at 80 degrees, so a 6 mm fillet's ball would touch it above its top: it rolls on the floor
- * and over the wall's top edge, as another app rolls it, and along each rounded corner from where its contact comes to the
- * corner's top edge. It matches what another app made of the same file to the project's precision: 0.0001 mm anywhere on the
- * surface, so the volume to the surface's area times that.
+ * Report 162 (KB-28): the cat door handle tray's inner floor, filleted along its 7 edges. Its long wall is 5.4 mm high,
+ * so a fillet larger than that rolls over the wall's top edge, as another app rolls it, and never refuses. Each size matches
+ * what another app made of the same file: our faces are the ball's own to the project's precision, 0.0001 mm anywhere on the
+ * surface, and another app's rolled faces are B-splines fitted to the ball within the accuracy its files state, so the
+ * volumes agree to the solid's area times the one and the rolled faces' area times the other. At 8 mm another app's fits
+ * lie up to 0.008 mm from the ball, each between the same edges as ours, and its volume is 0.9 mm³ above ours.
  */
 class CatDoorTrayFilletTest {
     private val tray: Body = StepImport.read(CAT_DOOR_TRAY_STEP).single().body
@@ -48,7 +50,8 @@ class CatDoorTrayFilletTest {
     private fun assertMatchesFusion(radius: Double, referenceVolume: Double) {
         val body = filleted(radius)
         assertEquals(emptyList(), BodyCheck.findings(body), "a sound solid at $radius mm")
-        val within = body.properties.area * PRECISION
+        val rolled = body.faces.filter { it.name.value.startsWith("fillet") }.sumOf { MassProperties.of(Body(listOf(it))).area }
+        val within = body.properties.area * PRECISION + rolled * FUSION_ACCURACY
         assertTrue(
             abs(body.properties.volume - referenceVolume) <= within,
             "at $radius mm the volume is ${body.properties.volume}, another app's $referenceVolume (within $within)",
@@ -63,13 +66,20 @@ class CatDoorTrayFilletTest {
     @Test
     fun aSixMillimetreFilletRollsOverTheLowWallsTopEdgeAsFusionDoes() = assertMatchesFusion(6.0, FUSION_6)
 
+    @Test
+    fun anEightMillimetreFilletRollsOverTheLowWallsTopEdgeAsFusionDoes() = assertMatchesFusion(8.0, FUSION_8)
+
     private companion object {
         /** The project's precision, a length in millimetres. */
         const val PRECISION = 1e-4
 
         const val SHARP = 22461.689871663133
 
-        /** The volume of another app's result (cat-door-handle-test-other-6.step), read as dittoCAD reads it. */
+        /** The volumes of another app's results (cat-door-handle-test-other-6.step and -8.step), read as dittoCAD reads them. */
         const val FUSION_6 = 23553.167095660447
+        const val FUSION_8 = 23923.301312896165
+
+        /** How near its true shape another app states its geometry lies, in millimetres: both files' uncertainty measure. */
+        const val FUSION_ACCURACY = 0.01
     }
 }

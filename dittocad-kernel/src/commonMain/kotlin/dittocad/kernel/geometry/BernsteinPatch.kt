@@ -1,0 +1,151 @@
+package dittocad.kernel.geometry
+
+import dittocad.kernel.math.Vec3
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
+
+/**
+ * A polynomial over a span's unit square in Bernstein form, of degrees [p] in u and [q] in v, each coefficient [parts]
+ * numbers (a point's three or a weight's one), row by row along u: sums and derivatives of such are such again,
+ * exactly but for rounding, and the polynomial lies within the hull of its coefficients over the square.
+ */
+internal class BernsteinPatch(val p: Int, val q: Int, val parts: Int, val c: DoubleArray) {
+    private fun at(i: Int, j: Int, k: Int) = c[(i * (q + 1) + j) * parts + k]
+
+    /**
+     * This polynomial of a point's three parts less [shift] times [weight], a polynomial of one part: both raised to
+     * the higher of their degrees, the weight's not at all where it has none, as one weight's.
+     */
+    fun less(shift: Vec3, weight: BernsteinPatch): BernsteinPatch {
+        val constant = weight.p == 0 && weight.q == 0
+        val own = if (constant) this else elevated(max(p, weight.p), max(q, weight.q))
+        val w = if (constant) weight else weight.elevated(own.p, own.q)
+        val by = doubleArrayOf(shift.x, shift.y, shift.z)
+        return BernsteinPatch(
+            own.p,
+            own.q,
+            parts,
+            DoubleArray(own.c.size) { k ->
+                own.c[k] -
+                    by[k % parts] * w.c[if (constant) 0 else k / parts]
+            },
+        )
+    }
+
+    /** Its derivative along u ([alongU]) or v, over a span [width] wide that way: its coefficients' differences, times its degree. */
+    fun derivative(alongU: Boolean, width: Double): BernsteinPatch {
+        val degree = if (alongU) p else q
+        if (degree == 0) return BernsteinPatch(p, q, parts, DoubleArray(c.size))
+        val pp = if (alongU) p - 1 else p
+        val qq = if (alongU) q else q - 1
+        val step = if (alongU) (q + 1) * parts else parts
+        val scale = degree / width
+        val out = DoubleArray((pp + 1) * (qq + 1) * parts)
+        for (i in 0..pp) {
+            for (j in 0..qq) {
+                val to = (i * (qq + 1) + j) * parts
+                val from = (i * (q + 1) + j) * parts
+                for (m in 0 until parts) out[to + m] = (c[from + m + step] - c[from + m]) * scale
+            }
+        }
+        return BernsteinPatch(pp, qq, parts, out)
+    }
+
+    /** The same polynomial in degrees [toP] and [toQ], no less than its own: each degree raised one at a time. */
+    fun elevated(toP: Int, toQ: Int): BernsteinPatch {
+        var raised = this
+        while (raised.p < toP) raised = raised.raisedOnce(true)
+        while (raised.q < toQ) raised = raised.raisedOnce(false)
+        return raised
+    }
+
+    private fun raisedOnce(alongU: Boolean): BernsteinPatch {
+        val pp = if (alongU) p + 1 else p
+        val qq = if (alongU) q else q + 1
+        val degree = if (alongU) pp else qq
+        val out = DoubleArray((pp + 1) * (qq + 1) * parts)
+        // Each coefficient r of the raised is r / n of the one before it and the rest of the one at r, n its degree.
+        val before = if (alongU) (q + 1) * parts else parts
+        for (i in 0..pp) {
+            for (k in 0 until (qq + 1) * parts) {
+                val j = k / parts
+                val r = if (alongU) i else j
+                val share = r.toDouble() / degree
+                val here = (i * (q + 1) + j) * parts + k % parts
+                out[i * (qq + 1) * parts + k] =
+                    (if (r == 0) 0.0 else share * c[here - before]) + (if (r == degree) 0.0 else (1.0 - share) * c[here])
+            }
+        }
+        return BernsteinPatch(pp, qq, parts, out)
+    }
+
+    /** The most its coefficients come to: as lengths, or along [along], a unit direction, where it is a point's; as sizes, a weight's. */
+    fun most(along: Vec3? = null): Double {
+        var most = 0.0
+        for (k in 0 until c.size / parts) {
+            val size = when {
+                parts == 1 -> abs(c[k])
+                along == null -> sqrt(
+                    c[k * parts] * c[k * parts] + c[k * parts + 1] * c[k * parts + 1] + c[k * parts + 2] * c[k * parts + 2],
+                )
+                else -> abs(c[k * parts] * along.x + c[k * parts + 1] * along.y + c[k * parts + 2] * along.z)
+            }
+            most = max(most, size)
+        }
+        return most
+    }
+
+    /** The product of its part [k] and [other]'s part [l]: a polynomial of one part, each pair of coefficients by its share. */
+    fun times(k: Int, other: BernsteinPatch, l: Int): BernsteinPatch {
+        val (pp, qq) = (p + other.p) to (q + other.q)
+        val out = DoubleArray((pp + 1) * (qq + 1))
+        val (mineU, otherU, bothU) = Triple(binomials(p), binomials(other.p), binomials(pp))
+        val (mineV, otherV, bothV) = Triple(binomials(q), binomials(other.q), binomials(qq))
+        val across = DoubleArray(other.q + 1)
+        // Each pair of rows, this one's i-th and the other's a-th, adds into the product's (i + a)-th.
+        for (rows in 0 until (p + 1) * (other.p + 1)) {
+            val (i, a) = rows / (other.p + 1) to rows % (other.p + 1)
+            val alongU = mineU[i] * otherU[a] / bothU[i + a]
+            for (b in 0..other.q) across[b] = otherV[b] * other.at(a, b, l)
+            for (j in 0..q) {
+                val mine = at(i, j, k) * alongU * mineV[j]
+                val row = (i + a) * (qq + 1) + j
+                for (b in 0..other.q) out[row + b] += mine * across[b] / bothV[j + b]
+            }
+        }
+        return BernsteinPatch(pp, qq, 1, out)
+    }
+
+    /** Its sum with [other], of the same degrees and parts, each times [scale]: coefficient by coefficient. */
+    fun plus(other: BernsteinPatch, scale: Double): BernsteinPatch = BernsteinPatch(
+        p,
+        q,
+        parts,
+        DoubleArray(c.size) {
+            c[it] +
+                scale * other.c[it]
+        },
+    )
+
+    /** The least of its coefficients, of a polynomial of one part. */
+    fun least(): Double = c.fold(Double.POSITIVE_INFINITY) { low, x -> min(low, x) }
+}
+
+/** n choose k for each k, read from Pascal's triangle, as many rows as asked made once and shared by every thread that reads it. */
+private fun binomials(n: Int): DoubleArray {
+    var rows = pascal
+    if (n >= rows.size) {
+        rows = Array(n + 1) { row -> rows.getOrNull(row) ?: DoubleArray(0) }
+        for (row in pascal.size..n) {
+            rows[row] =
+                DoubleArray(row + 1) { if (it == 0 || it == row) 1.0 else rows[row - 1][it - 1] + rows[row - 1][it] }
+        }
+        pascal = rows
+    }
+    return rows[n]
+}
+
+@kotlin.concurrent.Volatile
+private var pascal: Array<DoubleArray> = arrayOf(doubleArrayOf(1.0))

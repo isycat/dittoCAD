@@ -187,6 +187,9 @@ class OffscreenView(private val cullLines: Boolean = true, private val packs: Bo
     /** How many faces' states the view has written. */
     val faceStateWrites: Int get() = view.faceStateWrites
 
+    /** How many faces the view has asked their marks. */
+    val faceMarksAsked: Long get() = view.faceMarksAsked
+
     /** How many times the view has written its bodies' slots. */
     val slotWrites: Int get() = view.slotWrites
 

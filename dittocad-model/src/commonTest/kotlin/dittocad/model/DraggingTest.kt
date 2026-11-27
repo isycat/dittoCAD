@@ -284,6 +284,20 @@ class DraggingTest {
         }
     }
 
+    @Test
+    fun aPartTakenAwayGoesOverTheJointsOfItsPieceAloneAmongFewPairsAndMany() {
+        // A pin taken away: its joint goes, every other pair's piece kept as it was numbered, none gone over.
+        val goneOver = { pairs: Int ->
+            val start = document(pairs)
+            val joined = Joining.placed(start, bodies, emptyMap())
+            val next = start.removingPart(pinOf(2))
+            val again = assertNotNull(Joining.placedWithout(next, bodies, emptyMap(), joined, setOf(pinOf(2))), "placed without the pin")
+            assertSame(wholePlaced(next, bodies), again, "placed again without the pin among $pairs pairs")
+            again.jointsGoneOver to again.partsPlaced
+        }
+        assertEquals(goneOver(FEW_PAIRS), goneOver(MANY_PAIRS), "joints gone over among $FEW_PAIRS pairs and among $MANY_PAIRS")
+    }
+
     /** What each of [steps] steps of a drag of the first pin costs among [pairs] pairs: joints related and parts' bodies read. */
     private fun stepCost(pairs: Int, steps: Int): Pair<Long, Int> {
         val start = document(pairs, {
@@ -317,5 +331,7 @@ class DraggingTest {
     private companion object {
         // Placements alike to well within the kernel's own precision.
         const val PLACED = 1e-12
+        const val FEW_PAIRS = 10
+        const val MANY_PAIRS = 100
     }
 }

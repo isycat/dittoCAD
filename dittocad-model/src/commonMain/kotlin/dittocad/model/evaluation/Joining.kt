@@ -46,6 +46,10 @@ data class Joined(
     /** How many parts' places this placing set: every part's where all were placed, else those of the pieces placed again. */
     var partsPlaced: Int = placements.size
         internal set
+
+    /** How many joints were gone over to carry the placing on past parts taken away: work, counted. */
+    var jointsGoneOver: Int = 0
+        internal set
 }
 
 /** A drag of [part] by its point [grabbed], in its own coordinates, toward [target] in the document's. */

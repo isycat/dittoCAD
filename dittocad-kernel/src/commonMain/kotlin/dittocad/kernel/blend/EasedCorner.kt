@@ -273,12 +273,59 @@ internal class FadedEnd(
 
     val fits: Boolean get() = stretch != null
 
-    fun joint(): Joint {
+    /**
+     * The joint, where [lone]'s blend, on a curved edge, has the stretch's own section at the vertex: or, where its cuts
+     * beside the plane come to the edge between its other face and the side before its edge comes to the vertex, as a
+     * chamfer under a sloping face along a rounded corner, that blend handed over to the stretch as to a blend of its size
+     * along the onward edge ([SmoothRun]), the stretch starting on the section the hand-over ends it on at the vertex.
+     * Null where the hand-over would end the stretch anywhere else. [turns] are the vertex's, [tolerance] and [fit] the
+     * hand-over's.
+     */
+    fun handedFrom(lone: Ending, turns: List<Turn>, tolerance: Tolerance, fit: Tolerance, cornerName: (List<Face>) -> FaceName): Joint? {
         val faded = checkNotNull(stretch)
-        val onPlane = Vertex(faded.onPlane.point(faded.start))
-        val onSide = Vertex(faded.onSide.point(faded.start))
+        val (startOnPlane, startOnSide) = faded.onPlane.point(faded.start) to faded.onSide.point(faded.start)
+        val near = { a: Vec3?, b: Vec3 -> a != null && a.distanceTo(b) <= tolerance.linear }
+        val onCut = { face: Face, p: Vec3 -> lone.contactOn(face).let { near(it.point(it.parameter(p)), p) } }
+        val edges = turns.flatMap { listOf(it.arriving.edge, it.leaving.edge) }.distinct()
+        val touching = { edge: Edge, a: Face, b: Face ->
+            turns.count { (it.arriving.edge === edge || it.leaving.edge === edge) && (it.face === a || it.face === b) }
+        }
+        val between = { a: Face, b: Face -> edges.single { touching(it, a, b) == 2 } }
+        val beyond = onward.sweep?.ending
+        val meets = onCut(plane, startOnPlane) && onCut(wall, startOnSide)
+        val run = if (meets || beyond == null) {
+            null
+        } else {
+            SmoothRun(vertex, lone, beyond, between, cornerName, tolerance, fit).joint()
+        }
+        val onS = run?.contacts?.get(onward.edge to plane)
+        val onSide = run?.contacts?.get(onward.edge to side)
+        val section = run?.blendEnds?.get(onward.edge)?.singleOrNull()
+        return when {
+            run == null -> joint().takeIf { meets }
+            section == null || !near(onS?.position, startOnPlane) || !near(onSide?.position, startOnSide) -> null
+            else -> joint(Triple(checkNotNull(onS), checkNotNull(onSide), section)).let { started ->
+                Joint(
+                    ends = started.ends.filterKeys { it !in run.ends } + run.ends,
+                    contacts = run.contacts.filterKeys { it.first === lone.edge },
+                    links = (run.links.keys + started.links.keys).associateWith { run.links[it].orEmpty() + started.links[it].orEmpty() },
+                    blendEnds = run.blendEnds.filterKeys { it === lone.edge },
+                    corners = run.corners + started.corners,
+                )
+            }
+        }
+    }
+
+    /**
+     * The joint, the stretch starting from [start] where given: its contacts on the plane and the side and the section
+     * between them that the blend it runs out from ends on, as where that blend is handed over to it ([SmoothRun]).
+     */
+    fun joint(start: Triple<Vertex, Vertex, Edge>? = null): Joint {
+        val faded = checkNotNull(stretch)
+        val onPlane = start?.first ?: Vertex(faded.onPlane.point(faded.start))
+        val onSide = start?.second ?: Vertex(faded.onSide.point(faded.start))
         val out = Vertex(onward.edge.curve.point(faded.end))
-        val atBlend = faded.sectionAt(faded.start, onPlane, onSide)
+        val atBlend = start?.third ?: faded.sectionAt(faded.start, onPlane, onSide)
         val alongPlane = along(faded.onPlane, onPlane, out, vertex.position)
         val alongSide = along(faded.onSide, onSide, out, vertex.position)
         return Joint(

@@ -30,7 +30,6 @@ caps	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Side.kt	MOST
 caps	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SpreadBounds.kt	FURTHEST	17
 caps	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SpreadBounds.kt	MOST_X	24
 caps	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SpreadBounds.kt	MOST_Y	26
-caps	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SurfaceBends.kt	MOST_BENDS	65_536L
 caps	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/TouchingBranch.kt	FIRST_CAP	1e-6
 caps	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/TouchingBranch.kt	LONGEST_CAP	0.125
 caps	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/TouchingBranch.kt	REACH_IN_CAPS	1.5
@@ -310,7 +309,6 @@ iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Displa
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Displacing.kt	PASSES	40
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/EasedSpine.kt	NEAREST_STEPS	8
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/EasedSpine.kt	SPEED_HALVINGS	32
-iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/IntersectionCurve.kt	NEAREST_STEPS	8
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Joins.kt	CROSSING_HALVINGS	48
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/LevelCurves.kt	MAX_STEPS	20_000
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/LevelCurves.kt	MIN_LOOP_STEPS	3
@@ -508,6 +506,11 @@ structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SideBen
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SpanPatch.kt	AXES	3
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SpanPatch.kt	HALF	0.5
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SpanPatch.kt	HOMOGENEOUS	4
+structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/BentPiece.kt	HALF	0.5
+structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SpanPatch.kt	TWO	2
+structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Numerators.kt	AXES	3
+structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Numerators.kt	HOMOGENEOUS	4
+structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Numerators.kt	TWO	2
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SpreadBounds.kt	AXES	3
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Tracing.kt	CORNERS	8
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Tracing.kt	HALF	0.5
@@ -1165,7 +1168,6 @@ thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Inters
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/IntersectionCurve.kt	FLAT_LENGTH	1e-9
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/IntersectionCurve.kt	FLAT_RATE	1e-9
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/IntersectionCurve.kt	FOUND_SLOT_BITS	6
-thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/IntersectionCurve.kt	LEAST_BENT	0.125
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/IntersectionCurve.kt	REBOUND_TURN	1.0
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/IntersectionCurve.kt	ROOT_BEND	1e-6
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/IntersectionCurve.kt	RUN_TURN	0.5
@@ -1292,10 +1294,8 @@ thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Spread
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SpreadBounds.kt	SEED_ROWS	4
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SpreadBounds.kt	SQUARE_PICK	0.9
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SpreadBounds.kt	WIDE_AT	2
-thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SurfaceBends.kt	BEND_MARGIN	1.5
+thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/BentPiece.kt	LOOSEST	1.25
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SurfaceBends.kt	CLOSING_CLEAR	2.0
-thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SurfaceBends.kt	FINER	16
-thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SurfaceBends.kt	SAME_CLOSING	1e-6
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SurfaceIntersection.kt	CROSSING	0.05
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/SurfaceIntersection.kt	MEETINGS_KEPT	512
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/TouchingBranch.kt	AXIS_SLOT_BITS	4

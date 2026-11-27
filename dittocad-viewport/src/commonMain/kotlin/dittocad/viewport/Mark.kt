@@ -57,3 +57,15 @@ private const val ALPHA_SHIFT = 24
 private const val ALPHA = CHANNEL shl ALPHA_SHIFT
 private const val RED = 16
 private const val GREEN = 8
+
+/**
+ * Marks by face id that can say of a run of ids that they are the very marks another such list gives them, without a
+ * face asked: so a view given new marks writes again only the faces of the bodies whose marks are others.
+ */
+interface MarkRuns {
+    /**
+     * True where every face of ids [first] to [last] has here the very mark [other] gives it, known without asking each
+     * face; false where that is not known so, the faces then asked one by one.
+     */
+    fun markedAs(other: List<Mark?>, first: Int, last: Int): Boolean
+}

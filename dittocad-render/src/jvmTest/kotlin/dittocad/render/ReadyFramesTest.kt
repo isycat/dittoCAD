@@ -66,6 +66,7 @@ class ReadyFramesTest {
         val told = readies
         runTasks()
         assertEquals(told + 1, readies, "told once they are packed")
+        assertEquals(emptyList(), packs.outsideRuns(meshesDrawnFor(edited)), "and joined: the frames' thread joins none of them")
         val shown = frame(edited, 0.4)
         assertSame(shown, ready.pass(shown), "then the edit is drawn")
         assertEquals(3, ready.stoodIn)

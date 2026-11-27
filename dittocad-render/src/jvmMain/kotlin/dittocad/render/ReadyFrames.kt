@@ -11,7 +11,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * Has the frames' thread draw only scenes whose bodies' packs are made: a frame of a scene with meshes not packed yet
  * has them packed on [workers], a share each, and meanwhile stands in for itself with the scene last ready seen as the
  * frame asks (its camera, size, backdrop, handle and smoothing), or with nothing of a view shown anew; [ready] is called
- * once they are packed, for the frame asked for last to be shown again. As the window shows the last result while the
+ * once they are packed, and joined into the run of a batch, for the frame asked for last to be shown again. As the window shows the last result while the
  * engine makes the next, it shows the last result while the next one's meshes are made ready for the GPU.
  */
 internal class ReadyFrames(
@@ -67,11 +67,18 @@ internal class ReadyFrames(
                     whole = true
                 } finally {
                     if (!whole) failed.set(true)
-                    if (left.decrementAndGet() == 0) done(scene, failed.get())
+                    if (left.decrementAndGet() == 0) done(scene, failed.get() || !joined(meshes))
                 }
             }
         }
     }.isSuccess
+
+    /**
+     * Joins [meshes]' packs into a run for the batch the frames' thread makes of them ([KeptPacks.prepareRun]), on the
+     * worker that packed the last of them: the frames' thread takes it whole, and joins none of them itself. Each step
+     * of the RC buggy's chamfer edit joined the edited part's batch on that thread (2026-11-27). False where it failed.
+     */
+    private fun joined(meshes: List<BodyMesh>): Boolean = runCatching { packs.prepareRun(meshes) }.isSuccess
 
     private fun done(scene: Scene, failed: Boolean) {
         synchronized(this) {

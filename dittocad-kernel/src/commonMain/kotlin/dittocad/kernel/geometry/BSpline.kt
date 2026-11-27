@@ -1228,8 +1228,12 @@ data class BSplineSurface(
         BSplineCurve(degreeV, knotsV, net.first(), weights?.first()).takeIf { closedU && knotsU.count { it == knotsU.first() } > degreeU }
     }
 
-    /** The surface [at] parameters: its point and its derivatives along u and v there. */
-    internal class Value(val at: Vec2, val point: Vec3, val du: Vec3, val dv: Vec3)
+    /**
+     * The surface at some parameters: its point and its derivatives along u and v there. A spread of a surface keeps one
+     * for each of its points, and the parameters, which the spread holds as numbers already, were kept again in each,
+     * 225 thousand of them on the RC buggy at rest (2026-11-27).
+     */
+    internal class Value(val point: Vec3, val du: Vec3, val dv: Vec3)
 
     /**
      * The point at [u] and [v] and its derivatives along u and v, the rational surface's by the quotient rule, as nine
@@ -1249,7 +1253,7 @@ data class BSplineSurface(
         val sums = sums(uv.x, uv.y, 1, beforeU, beforeV)
         val w = sums[WEIGHT]
         val point = Vec3(sums[0] / w, sums[1] / w, sums[2] / w)
-        return Value(uv, point, sums.slope(ALONG_U, point, w), sums.slope(ALONG_V, point, w))
+        return Value(point, sums.slope(ALONG_U, point, w), sums.slope(ALONG_V, point, w))
     }
 
     /**
@@ -1375,17 +1379,8 @@ data class BSplineSurface(
         shapeRead.sideBends ?: SideBends.read(this, basisU.samples, basisV.samples, closedU).also { shapeRead.sideBends = it }
     }
 
-    /** How sharply the surface bends at each of a spread of its points, and near the points its net closes to ([SurfaceBends.read]). */
-    internal val bends: SurfaceBends by lazy {
-        val bend = { uv: Vec2 ->
-            // Up to thousands of points read on a large spline, the most of a search's first meeting with it: work counted.
-            stillWanted()
-            val at = evaluated(uv, beforeU = false, beforeV = false)
-            val closing = (at.du cross at.dv).length <= crossFloor
-            SurfaceBends.Bend(at.point, if (closing) Double.NaN else curvature(uv), closing)
-        }
-        shapeRead.bends ?: SurfaceBends.read(basisU.samples, basisV.samples, bend).also { shapeRead.bends = it }
-    }
+    /** How sharply the surface bends, proven piece by piece of its knot spans, and the points its net closes to ([SurfaceBends.of]). */
+    internal val bends: SurfaceBends by lazy { shapeRead.bends ?: SurfaceBends.of(this).also { shapeRead.bends = it } }
 
     /**
      * [distanceHessian]'s form along [along], `aᵀ H a`, worked number by number: a point's every step onto a curve two
@@ -2721,7 +2716,7 @@ private fun BSplineSurface.alone(p: Vec3, uv: Vec2): Boolean {
     val side = sideBends.bendNear(uv, at, 2 * gap)
     if (side == null) {
         val square = abs(off dot du) <= SQUARE_OFF * gap * du.length && abs(off dot dv) <= SQUARE_OFF * gap * dv.length
-        return square && bends.fitsClearOfClosings(at, 2 * gap) { it * gap <= ALONE_BEND }
+        return square && bends.fits(at, 2 * gap) { it * gap <= ALONE_BEND }
     }
     val offU = offSide(off dot du, gap * du.length, uv.x.takeIf { sideBends.open(true, it) }, spanU)
     val offV = offSide(off dot dv, gap * dv.length, uv.y.takeIf { sideBends.open(false, it) }, spanV)
@@ -2729,7 +2724,7 @@ private fun BSplineSurface.alone(p: Vec3, uv: Vec2): Boolean {
     val normal = (du cross dv).takeIf { it.length > 0.0 }?.normalized()
     val a = normal?.let { abs(off dot it) } ?: gap
     val b = sqrt(maxOf(0.0, gap * gap - a * a))
-    return normal != null && offU && offV && bends.fitsClearOfClosings(at, 2 * gap) { it * (a + b) + side * b <= ALONE_BEND }
+    return normal != null && offU && offV && bends.fits(at, 2 * gap) { it * (a + b) + side * b <= ALONE_BEND }
 }
 
 /**

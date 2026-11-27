@@ -1,5 +1,6 @@
 package dittocad.model.document
 
+import dittocad.model.evaluation.appending
 import dittocad.model.evaluation.changedFrom
 import dittocad.model.evaluation.edited
 import dittocad.model.evaluation.setting
@@ -22,17 +23,9 @@ fun Document.placing(moved: Collection<PartPlace>): Document {
         if (at == null) added += place else list = list.setting(at, place)
     }
     val byPart = placesByPart.edited(moved.associateBy { it.part })
-    val index = if (added.isEmpty()) {
-        placeIndex
-    } else {
-        placeIndex.edited(
-            added.withIndex().associate { (n, place) ->
-                place.part to
-                    list.size + n
-            },
-        )
-    }
-    return copy(places = if (added.isEmpty()) list else list + added).also { placed ->
+    var index = placeIndex
+    added.forEachIndexed { n, place -> index = index.withPlace(place.part, list.size + n) }
+    return copy(places = added.fold(list) { all, place -> all.appending(place) }).also { placed ->
         placed.placesByPartCarried = byPart
         placed.placeIndexCarried = index
         carryPartsTo(placed)
@@ -49,22 +42,38 @@ fun Document.placedSince(before: Document): Set<PartId>? = when {
 }
 
 /**
+ * Whether this document's joints are [before]'s with only the joints of some of the parts [gone] taken out: the very
+ * same list, or one [removingPart] said so of, never found by going through the joints; else they are compared.
+ */
+fun Document.jointsLeftSince(before: Document, gone: Set<PartId>): Boolean = joints === before.joints ||
+    jointsTaken?.let { it.from === before.joints && it.left === joints && it.parts.all(gone::contains) } == true ||
+    joints == before.joints.filterNot { it.a.part in gone || it.b.part in gone }
+
+/**
+ * Whether this document's joints are [before]'s with more after them: the very same list, or one [joining] said so of,
+ * never found by going through the joints; else they are compared.
+ */
+fun Document.jointsAddedSince(before: Document): Boolean = joints === before.joints ||
+    jointsAddedTo?.let { (was, now) -> was === before.joints && now === joints } == true ||
+    (joints.size >= before.joints.size && joints.subList(0, before.joints.size) == before.joints)
+
+/**
  * The document with [added] joined after its joints. Costs what it adds: the parts, their places and the joints by part
  * are carried on, the joints added put in, never found again from every joint and part.
  */
 fun Document.joining(added: List<Joint>): Document {
     if (added.isEmpty()) return this
-    val next = copy(joints = joints + added)
+    val next = copy(joints = added.fold(joints) { all, joint -> all.appending(joint) })
     carryPartsTo(next)
     carryPlacesTo(next)
+    next.jointsTaken = null
+    next.jointsAddedTo = joints to next.joints
     if (jointsFound) {
-        val byPart = HashMap<PartId, List<Int>>()
+        val byPart = HashMap<PartId, MutableList<Int>>()
         added.forEachIndexed { n, joint ->
-            listOf(joint.a.part, joint.b.part).distinct().forEach { part ->
-                byPart[part] = (byPart[part] ?: jointsByPart[part].orEmpty()) + (joints.size + n)
-            }
+            listOf(joint.a.part, joint.b.part).distinct().forEach { part -> byPart.getOrPut(part, ::ArrayList) += joints.size + n }
         }
-        next.jointsCarried = next.joints to jointsByPart.edited(byPart)
+        next.jointsCarried = next.joints to jointsByPart.withPlaces(byPart)
     }
     return next
 }
@@ -87,6 +96,9 @@ internal fun Document.carryPartsTo(next: Document) {
 /** Carries to [next], made from this document, the joints by part, the copies' patterns and the parts linked to each found already. */
 internal fun Document.carryIndexesTo(next: Document) {
     if (jointsFound) next.jointsCarried = joints to jointsByPart
+    next.jointsTaken = jointsTaken
+    next.jointsAddedTo = jointsAddedTo
+    next.patternIndexCarried = patternIndexCarried
     if (copiesFound) next.patternsCarried = patterns to patternOfCopy
     if (linkedFound && partsMapped) next.linkedToCarried = partsById to linkedTo
 }

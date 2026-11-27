@@ -328,9 +328,26 @@ corner whose wall meets the floor at a changing angle, the contact comes to the 
 the top edge, are split there, and the ball rolls on both faces before and over the top edge past it, both pieces
 ending on the ball's arc through the split. The tube round the top edge that the ball's centre is a radius from is
 framed by the wall, which holds the edge: a tube's frame must be square to its spine. Where two walls under the ball
-meet, the edge between them goes and both pieces end on the ball through the top of it. Not built yet: a ball that
-rolls over a top edge and hands over from the floor onto a round beside it, or whose end the top face cuts (the tray
-at 8 mm).
+meet, the edge between them goes and both pieces end on the ball through the top of it. A ball rolling over a top
+edge whose contact on the floor comes to a smooth edge with a round beside it hands over onto the round there, the
+edge cut where the ball's centre lies over it, and the stretch beyond rolls on the round and over the top edge. Where
+the top face beyond the top edge comes under the ball before the stretch ends, it cuts the ball's end: the top edge
+is cut where the ball's centre stands a radius above the top face, the rest of it goes, and the blend ends on the
+curve its rings cut in the top face, each ring's point found in closed form and the curve fitted through them to the
+tolerance (the tray at 8 mm, as another app makes it). Such a ball's path closes round the top edge, a centre on either
+side of the wall, so the tube along it runs on the stretch of the path its balls roll alone (`IntersectionCurve.between`).
+At the cap the balls pivot on the top edge's end: the tube's u there runs as the root of the distance along its edges,
+a point's nearest place on a traced curve is closed in on by the offset along the curve, which still falls there where
+the distance barely changes, and a curve on a tube is summed by a variable that leaves each end as its square.
+
+A blend picked on part of a tangent chain, its edge running on smoothly at a vertex into an edge not blended along a
+flat face, runs out along that edge, its size easing to nothing (`FadedEnd`): a fillet or a chamfer, on a straight
+edge, an arc or any curved edge. Where a sloping flat face makes a curved chamfer's cut come to the edge between the
+round and the side before its edge comes to the vertex, as along a shelled box's rounded inner corner under a sloping
+top, the chamfer is handed over as to a chamfer of its size along the edge beyond (`SmoothRun`) and the run-out starts
+from there (report 86). A blend of a whole body blends its sharp edges and leaves the lines where its rounds meet their
+sides (`Blends.sharp`). Not built yet: the run-out along an edge whose shared face is curved (the buggy's servo mount,
+BR-02).
 
 Open: the same along an open edge, as a rib's wall standing on a strip of cone narrower than its foot fillet. The ball
 along each of the rib's sides runs on past the side's end into the mitre with the wall's fillet and crosses the valley

@@ -1084,7 +1084,8 @@ private fun breaks(curve: Curve, from: Double, to: Double): List<Double> = when 
  * parameter at each knot: it is summed in its runs, by how far along each a point lies, between the places it passes
  * from one piece of a B-spline surface to the next ([spans]), by the first of three rules that gives the same as the
  * one before. On a surface whose own parameters have joints it is summed from knot to knot of its trace instead.
- * Every other curve's pieces are cut short enough for one rule.
+ * On a pipe every other curve is integrated until two rules agree, and every other curve's pieces elsewhere are cut short
+ * enough for one rule.
  */
 private fun Face.along(curve: Curve, a: Double, b: Double, areaAlone: Boolean, at: (Passing) -> Integrals): Integrals {
     val exact = exactRule(curve, areaAlone)
@@ -1100,6 +1101,14 @@ private fun Face.along(curve: Curve, a: Double, b: Double, areaAlone: Boolean, a
             }
         }
         curve is IntersectionCurve -> settled(a, b, Check(agreed(), rules = listOf(KRONROD_7)), f = f)
+        // A pipe's parameters along a curve on it run as smoothly as the curve only where the ball through each point
+        // moves along it: where its balls pivot on one point of a rim the curve rolls over, a curve that ends there
+        // passes from ring to ring ever faster towards its end, as the root of its distance from it. Summed over w,
+        // with t = a + (b - a)(1 - cos πw) / 2, which leaves each end as the square of w, what is summed is smooth again.
+        surface is Pipe -> settled(0.0, 1.0, Check(agreed())) { w ->
+            f(a + (b - a) * (1 - cos(PI * w)) / 2) *
+                ((b - a) * PI * sin(PI * w) / 2)
+        }
         else -> gauss(a, b, SIXTEEN_POINT, f)
     }
 }

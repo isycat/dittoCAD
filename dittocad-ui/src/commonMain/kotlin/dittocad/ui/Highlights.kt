@@ -7,6 +7,7 @@ import dittocad.viewport.Apart
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Mark
 import dittocad.viewport.MarkLayer
+import dittocad.viewport.MarkRuns
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBodies
@@ -41,7 +42,7 @@ internal fun marksOf(
     // The faces of the bodies the scene does not draw ([Scene.aside]) marked with the rest after its own, passed by.
     val marks = kept.marksOf(after, ownFaces, marking)
     val aside = scene.asideFaces
-    return Followed(own, if (aside.isEmpty()) marks else Apart(marks, aside.first, aside.last - aside.first + 1))
+    return Followed(own, marks, aside)
 }
 
 /**
@@ -85,11 +86,36 @@ internal class MarksKept {
     }
 }
 
-/** [own]'s marks, then [after]'s, read through: the background's and the scene's own faces' first. */
-private class Followed(private val own: RunMarks, private val after: List<Mark?>) : AbstractList<Mark?>() {
+/**
+ * [own]'s marks, then [kept]'s but those of the faces [aside], read through: the background's and the scene's own faces'
+ * first.
+ */
+private class Followed(private val own: RunMarks, private val kept: RunMarks, private val aside: IntRange) :
+    AbstractList<Mark?>(),
+    MarkRuns {
+    private val after: List<Mark?> = if (aside.isEmpty()) kept else Apart(kept, aside.first, aside.last - aside.first + 1)
+
     override val size: Int get() = own.size + after.size
 
     override fun get(index: Int): Mark? = if (index < own.size) own[index] else after[index - own.size]
+
+    override fun markedAs(other: List<Mark?>, first: Int, last: Int): Boolean = when {
+        other === this -> true
+        other !is Followed || other.own.size != own.size -> false
+        last < own.size -> own.markedAs(other.own, first, last)
+        first >= own.size -> other.aside == aside && afterMarkedAs(other.kept, first - own.size, last - own.size)
+        else -> false
+    }
+
+    // Whether the faces of places [first] to [last] after the scene's own are marked as [other] marks them: the same
+    // marks kept, or the same runs of them, the faces [aside] passed by.
+    private fun afterMarkedAs(other: RunMarks, first: Int, last: Int): Boolean {
+        if (other === kept) return true
+        if (aside.isEmpty() || last < aside.first) return kept.markedAs(other, first, last)
+        if (first < aside.first) return false
+        val count = aside.last - aside.first + 1
+        return kept.markedAs(other, first + count, last + count)
+    }
 }
 
 /** How a face of [scene] is marked over its shading, as [highlights] light it, in [colors]. */
@@ -205,19 +231,47 @@ internal class RunMarks private constructor(
     private val starts: IntArray,
     private val alike: Array<Mark?>,
     private val apart: Array<Array<Mark?>?>,
-) : AbstractList<Mark?>() {
+) : AbstractList<Mark?>(),
+    MarkRuns {
     override fun get(index: Int): Mark? {
         if (index !in 0 until size) throw IndexOutOfBoundsException("$index of $size")
-        // The last run starting at or before it.
+        val run = runAt(index)
+        if (run < 0) return null
+        val faces = apart[run]
+        return if (faces != null) faces[index - starts[run]] else alike[run]
+    }
+
+    // The last run starting at or before [index]; -1 where none does.
+    private fun runAt(index: Int): Int {
         var low = 0
         var high = starts.size - 1
         while (low < high) {
             val middle = (low + high + 1) / 2
             if (starts[middle] <= index) low = middle else high = middle - 1
         }
-        if (starts.isEmpty() || starts[low] > index) return null
-        val faces = apart[low]
-        return if (faces != null) faces[index - starts[low]] else alike[low]
+        return if (starts.isEmpty() || starts[low] > index) -1 else low
+    }
+
+    // Where run [run] ends: the id past its last face.
+    private fun endOf(run: Int): Int = if (run + 1 < starts.size) starts[run + 1] else size
+
+    /**
+     * True where ids [first] to [last] lie within one run here and one in [other], marked alike with one mark in both,
+     * or with the very same marks face by face: a body none of whose faces is lit asked once, never a face of it.
+     */
+    override fun markedAs(other: List<Mark?>, first: Int, last: Int): Boolean {
+        if (other === this) return true
+        if (other !is RunMarks || last >= size || last >= other.size) return false
+        val run = runAt(first)
+        val theirs = other.runAt(first)
+        if (run < 0 || theirs < 0) return false
+        if (last >= endOf(run) || last >= other.endOf(theirs)) return false
+        val faces = apart[run]
+        val their = other.apart[theirs]
+        return when (faces) {
+            null -> their == null && alike[run] === other.alike[theirs]
+            else -> faces === their && starts[run] == other.starts[theirs]
+        }
     }
 
     /** Marks made a run at a time: [body] begins the next run of faces, [face] gives each its mark in order. */

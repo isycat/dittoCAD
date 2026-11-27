@@ -250,6 +250,10 @@ object TracingWork {
     var shells: Long = 0L
         internal set
 
+    /** How many pieces of B-spline spans were bounded for how sharply they bend ([Piece]). */
+    var pieces: Long = 0L
+        internal set
+
     /** How many times a curve leaving a point where two surfaces touch was solved for where it lies a distance out ([Cap]). */
     var capPoints: Long = 0L
         internal set
@@ -355,7 +359,7 @@ private class Cover(
         val base = checkNotNull(surface.splineBase)
         val (alongU, alongV) = stretches(base.breaksU, base.degreeU) to stretches(base.breaksV, base.degreeV)
         val seed = { from: Vec2, radius: Double -> seeded(formed, surface, from, radius) }
-        val within = Sheet(surface::point, surface::normal, bendFrom(surface) { it }, seed)
+        val within = Sheet(surface::point, surface::normal, bendFrom(surface), seed)
         // Each patch's corners are mostly its neighbours' too: the surface is asked once at each, kept by its place each way.
         val (endsU, endsV) = StretchEnds(alongU) to StretchEnds(alongV)
         val net = arrayOfNulls<Vec3>(endsU.count * endsV.count)
@@ -429,7 +433,7 @@ private class Cover(
         return Sheet(
             point = point,
             normal = { st -> normals.getOrPut(st.x) { surface.normal(at(st.x)) } },
-            bend = bendFrom(surface) { st -> at(st.x) }?.let { own ->
+            bend = bendFrom(surface)?.let { own ->
                 // A patch further out than it reaches is of the side carried straight on alone, which bends as the side does.
                 { centre, st, reach -> carriedPast(surface, at(st.x)).takeIf { st.y > reach }?.invoke(reach) ?: own(centre, st, reach) }
             },
@@ -484,17 +488,9 @@ private class Cover(
         return (st - shortest * (formed.signedDistance(p) / steep * reach)).takeIf { steep > 0.0 }
     }
 
-    /**
-     * How a B-spline bends within a reach of the point a sheet of it has at parameters given, [near] the surface's own
-     * there: where its net closes to a point the bend is measured at its points nearest two beside that one, found
-     * from those parameters and not from nothing, as each of a flood of patches along such a surface would.
-     */
-    private fun bendFrom(surface: Surface, near: (Vec2) -> Vec2): ((Vec3, Vec2, Double) -> Double)? =
-        (surface as? BSplineSurface)?.let { own ->
-            { centre, at, reach ->
-                own.bends.bound(centre, reach) { own.curvature(own.parametersNear(it, near(at), reach * FAR + margin)) }
-            }
-        }
+    /** How a B-spline bends within a reach of a point of a sheet of it: proven, piece by piece of its spans ([SurfaceBends.bound]). */
+    private fun bendFrom(surface: Surface): ((Vec3, Vec2, Double) -> Double)? =
+        (surface as? BSplineSurface)?.let { own -> { centre, _, reach -> own.bends.bound(centre, reach) } }
 
     /** How the B-spline [surface] carried straight on past its side at [uv] bends within a reach given of that point of the side. */
     private fun carriedPast(surface: Surface, uv: Vec2): ((Double) -> Double?)? = (surface as? BSplineSurface)?.let { own ->

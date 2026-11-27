@@ -9,6 +9,10 @@ import dittocad.kernel.math.Transform
 import dittocad.model.document.Document
 import dittocad.model.document.Joint
 import dittocad.model.document.PartId
+import dittocad.model.document.before
+import dittocad.model.document.holds
+import dittocad.model.document.numberOf
+import dittocad.model.document.with
 import dittocad.constraints.PartId as Placed
 
 /**
@@ -22,9 +26,22 @@ internal class JointPieces private constructor(
     private val joints: List<Joint>,
     private val held: PartId?,
     private val pieceOf: Map<PartId, Piece>,
+    // The joints taken away since the pieces were first numbered, by their places then, in order: each piece keeps its
+    // joints numbered so, and one after a joint taken away is one sooner among [joints], so a joint taken away renumbers
+    // no piece it was not in.
+    private val gone: IntArray = IntArray(0),
 ) {
-    /** A piece placed: its parts, its joints by their place among the document's, how it was solved, and the joints it found redundant. */
+    /** A piece placed: its parts, its joints by their numbers, how it was solved, and the joints it found redundant. */
     private class Piece(val parts: Set<PartId>, val joints: List<Int>, val solved: Placement.Solved, val redundant: Set<Int>)
+
+    // A piece's joint's place among [joints], and the number a joint there keeps in a piece.
+    private fun placeOf(number: Int): Int = number - gone.before(number)
+
+    private fun numberOf(place: Int): Int = gone.numberOf(place)
+
+    // [piece], solved where its joints are numbered by their places among [joints], numbered as the pieces are.
+    private fun numbered(piece: Piece, by: (Int) -> Int): Piece =
+        if (gone.isEmpty()) piece else Piece(piece.parts, piece.joints.map(by), piece.solved, piece.redundant.mapTo(HashSet(), by))
 
     /**
      * The placing [previous] of a document carried on to [document], that document with only the parts [moved] placed
@@ -43,19 +60,20 @@ internal class JointPieces private constructor(
         val redundant = HashSet(previous.redundant)
         for (was in again) {
             val relations = JointHolds(made).let { holds ->
-                was.joints.flatMap { index ->
+                was.joints.map(::placeOf).flatMap { index ->
                     val joint = joints[index]
                     holds.relationsOf(index, joint, listOf(joint.a.part, joint.b.part).associateWith { Joining.placementOf(document, it) })
                 }
             }
-            val piece = solved(document, was.parts, relations, held) ?: return null
+            val solved = solved(document, was.parts, relations, held) ?: return null
+            val piece = numbered(solved, ::numberOf)
             piece.parts.forEach { pieces[it] = piece }
             changes += piece.solved.placements.mapKeys { PartId(it.key.value) }
             freedom += piece.solved.freedom - was.solved.freedom
             was.parts.forEach { motions[it] = null }
             piece.solved.motions.forEach { (part, ways) -> motions[PartId(part.value)] = ways }
-            redundant -= was.redundant
-            redundant += piece.redundant
+            redundant -= was.redundant.map(::placeOf).toSet()
+            redundant += solved.redundant
         }
         return Joined(
             previous.placements.edited(changes),
@@ -64,7 +82,7 @@ internal class JointPieces private constructor(
             previous.motions.edited(motions),
             redundant,
         ).also {
-            it.pieces = JointPieces(document.joints, held, pieceOf.edited(pieces))
+            it.pieces = JointPieces(document.joints, held, pieceOf.edited(pieces), gone)
             it.partsPlaced = changes.size
         }
     }
@@ -72,23 +90,23 @@ internal class JointPieces private constructor(
     /**
      * The placing [previous] of a document carried on to [document], that document with the parts [gone] taken away and
      * with them their joints, the rest standing as they stood: each piece that held one of them parted into what its
-     * other joints still relate and solved again, every other piece as [previous] placed it, its joints numbered by
-     * their place among [document]'s. Where the part held fast for the others goes, or is left joined to none, the
-     * first part joined after it is held instead, as placing them all holds it, and its piece solved again so. Null
-     * where the joints left are not those or a piece then clashes, when every joint is placed again.
+     * other joints still relate and solved again, every other piece as [previous] placed it, never renumbered. Where the
+     * part held fast for the others goes, or is left joined to none, the first part joined after it is held instead, as
+     * placing them all holds it, and its piece solved again so. Null where the joints left are not those or a piece then
+     * clashes, when every joint is placed again.
      */
     fun placedWithout(document: Document, made: Made, previous: Joined, gone: Set<PartId>): Joined? {
-        val renumbered = renumberedIn(document, gone) ?: return null
+        val taken = takenIn(document, gone) ?: return null
+        val after = JointPieces(document.joints, held, pieceOf, taken.fold(this.gone) { all, at -> all.with(numberOf(at)) })
         val holds = JointHolds(made)
         val relationsOf = { piece: Piece ->
-            piece.joints.filter { renumbered[it] >= 0 }.flatMap { was ->
-                val index = renumbered[was]
+            piece.joints.map(after::placeOf).flatMap { index ->
                 val joint = document.joints[index]
                 holds.relationsOf(index, joint, listOf(joint.a.part, joint.b.part).associateWith { Joining.placementOf(document, it) })
             }
         }
         val touched = gone.mapNotNull(pieceOf::get).distinct().toMutableList()
-        val groups = touched.flatMap { piecesOf(relationsOf(it)) }.toMutableList()
+        val groups = touched.flatMap { piece -> piecesOf(relationsOf(after.kept(piece))) }.toMutableList()
         val holding = heldWithout(document, touched, groups)
         pieceOf[holding]?.takeIf { holding != held && it !in touched }?.let { piece ->
             touched += piece
@@ -99,40 +117,66 @@ internal class JointPieces private constructor(
             val piece = solved(document, parts, related, holding) ?: return null
             piece.parts.forEach { pieces[it] = piece }
         }
-        return carriedWithout(document, previous, Parting(gone, renumbered, holding), touched, pieces).takeIf { holds.problems.isEmpty() }
+        val wasRedundant = touched.flatMapTo(HashSet()) { piece -> piece.redundant.filterNot { it in this.gone }.map(::placeOf) }
+        val parting = Parting(gone, taken, holding, wasRedundant, if (toldIn(document, gone) == null) joints.size else 0)
+        return after.carriedWithout(document, previous, parting, touched, pieces).takeIf { holds.problems.isEmpty() }
     }
 
-    /** Each of this placing's joints numbered by its place among [document]'s, those of the parts [gone] -1; null where the rest are not [document]'s. */
-    private fun renumberedIn(document: Document, gone: Set<PartId>): IntArray? {
-        val renumbered = IntArray(joints.size) { -1 }
+    // [piece] with only the joints left among [joints].
+    private fun kept(piece: Piece): Piece = Piece(piece.parts, piece.joints.filterNot { it in gone }, piece.solved, piece.redundant)
+
+    /**
+     * The places among this placing's joints of those [document] took away with the parts [gone], in order: as it took
+     * them, where it says so ([Document.jointsTaken]); else found by going through the joints. Null where the joints
+     * left are not [document]'s.
+     */
+    private fun takenIn(document: Document, gone: Set<PartId>): IntArray? {
+        toldIn(document, gone)?.let { return it }
+        val taken = ArrayList<Int>()
         var kept = 0
         for (index in joints.indices) {
             val joint = joints[index]
-            if (joint.a.part in gone || joint.b.part in gone) continue
+            if (joint.a.part in gone || joint.b.part in gone) {
+                taken += index
+                continue
+            }
             if (kept >= document.joints.size || document.joints[kept] != joint) return null
-            renumbered[index] = kept++
+            kept++
         }
-        return renumbered.takeIf { kept == document.joints.size }
+        return taken.toIntArray().takeIf { kept == document.joints.size }
     }
+
+    // The places of the joints [document] says it took away with the parts [gone] ([Document.jointsTaken]), if it does.
+    private fun toldIn(document: Document, gone: Set<PartId>): IntArray? =
+        document.jointsTaken?.takeIf { it.from === joints && it.left === document.joints && it.parts == gone }?.at
 
     /**
      * The part held fast once the pieces [touched] are parted into [groups]: the one held, where it is still joined, else
      * the first part in [document] a joint still relates, found among the parts joined alone.
      */
     private fun heldWithout(document: Document, touched: List<Piece>, groups: List<Pair<Set<PartId>, List<Pair<Int, Relation>>>>): PartId? {
+        val holding = held ?: return null
+        if (pieceOf[holding]?.let { it !in touched } == true || groups.any { holding in it.first }) return holding
         val joined = groups.flatMapTo(HashSet()) { it.first }
         for ((part, piece) in pieceOf) if (piece !in touched) joined += part
-        return held?.takeIf { it in joined } ?: joined.minByOrNull { document.partPlaces[it] ?: Int.MAX_VALUE }
-    }
-
-    /** The parts taken away, each joint's new number, -1 for theirs, and the part then held fast. */
-    private class Parting(val gone: Set<PartId>, val renumbered: IntArray, val held: PartId?) {
-        fun renumber(joints: Collection<Int>): Set<Int> = joints.filter { renumbered[it] >= 0 }.mapTo(HashSet()) { renumbered[it] }
+        return joined.minByOrNull { document.partPlaces[it] ?: Int.MAX_VALUE }
     }
 
     /**
-     * [previous] with the pieces [touched] replaced by [pieces], the parts [parting] takes out gone, and every joint
-     * numbered as it says: the pieces left as they were renumbered alone, never solved again.
+     * The parts taken away, the places of the joints taken with them among the joints before, in order, the part then
+     * held fast, and the joints the pieces solved again had found redundant, by their places before.
+     */
+    private class Parting(val gone: Set<PartId>, val taken: IntArray, val held: PartId?, val wasRedundant: Set<Int>, val goneOver: Int) {
+        // Where the joint at [place] before stands now; null where it was taken away.
+        fun now(place: Int): Int? = if (taken.holds(place)) null else place - taken.before(place)
+
+        fun renumber(joints: Collection<Int>): Set<Int> = joints.mapNotNullTo(HashSet(), ::now)
+    }
+
+    /**
+     * [previous] with the pieces [touched] replaced by [pieces], solved where the joints are numbered by their places
+     * among [document]'s, the parts [parting] takes out gone: the pieces left as they were, never renumbered, and only
+     * the joints the placing says are redundant or cannot hold renumbered.
      */
     private fun carriedWithout(
         document: Document,
@@ -141,7 +185,7 @@ internal class JointPieces private constructor(
         touched: List<Piece>,
         pieces: Map<PartId, Piece>,
     ): Joined {
-        val (gone, renumbered) = parting.gone to parting.renumbered
+        val gone = parting.gone
         val changes = HashMap<PartId, Transform?>()
         val motions = HashMap<PartId, List<Motion>?>()
         var freedom = previous.freedom
@@ -159,23 +203,18 @@ internal class JointPieces private constructor(
             piece.solved.motions.forEach { (part, ways) -> motions[PartId(part.value)] = ways }
             freedom += piece.solved.freedom
         }
-        // The pieces left as they were, their joints renumbered: as many as the jointed parts, none solved.
-        val pieceOf = HashMap<PartId, Piece>()
-        val renamed = HashMap<Piece, Piece>()
-        for ((part, piece) in this.pieceOf) {
-            if (part in gone || piece in touched) continue
-            pieceOf[part] = renamed.getOrPut(piece) {
-                Piece(piece.parts, piece.joints.map { renumbered[it] }, piece.solved, parting.renumber(piece.redundant))
-            }
-        }
-        pieceOf += pieces
-        val problems = previous.problems.entries.filter { renumbered[it.key] >= 0 }.associate { renumbered[it.key] to it.value }
-        val redundant = parting.renumber(previous.redundant) - touched.flatMap { parting.renumber(it.redundant) }.toSet() +
-            solvedAgain.flatMap { it.redundant }
+        val numbered = solvedAgain.associateWith { numbered(it, ::numberOf) }
+        val edits = HashMap<PartId, Piece?>()
+        for (piece in touched) piece.parts.forEach { edits[it] = null }
+        for ((part, piece) in pieces) edits[part] = numbered.getValue(piece)
+        val problems = previous.problems.entries.mapNotNull { (at, problem) -> parting.now(at)?.let { it to problem } }.toMap()
+        val redundant = parting.renumber(previous.redundant.filterNot { it in parting.wasRedundant }) + solvedAgain.flatMap { it.redundant }
         return Joined(previous.placements.edited(changes), problems, freedom, previous.motions.edited(motions), redundant)
             .also {
-                it.pieces = JointPieces(document.joints, parting.held, pieceOf)
+                it.pieces = JointPieces(document.joints, parting.held, pieceOf.edited(edits), this.gone)
                 it.partsPlaced = changes.size
+                it.jointsGoneOver = parting.goneOver + previous.problems.size + previous.redundant.size +
+                    touched.sumOf { piece -> piece.joints.size }
             }
     }
 

@@ -9,6 +9,7 @@ import dittocad.viewport.Finish
 import dittocad.viewport.Look
 import dittocad.viewport.Mark
 import dittocad.viewport.MarkLayer
+import dittocad.viewport.MarkRuns
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
@@ -57,10 +58,17 @@ internal class FaceStates {
     var uploads = 0
         private set
 
-    /** The bodies whose faces the states hold, the id of each one's first face, and the marks they were written with. */
-    private var bodies: List<SceneBody> = emptyList()
-    private var firsts = IntArray(0)
+    /**
+     * The scene's own bodies whose faces the states hold and the id of each one's first face; then those drawn after
+     * them, theirs, and the scene that drew them; and the marks they were written with, and how many faces they have.
+     */
+    private var ownBodies: List<SceneBody> = emptyList()
+    private var ownFirsts = IntArray(0)
+    private var afterBodies: List<SceneBody> = emptyList()
+    private var afterFirsts = IntArray(0)
+    private var afterOf: Scene? = null
     private var marks: List<Mark?> = emptyList()
+    private var faces = 0
 
     // The faces that glow, by id.
     private val glowingFaces = HashSet<Int>()
@@ -70,6 +78,13 @@ internal class FaceStates {
 
     /** How many faces' states have been written since this was made: those of faces whose colour or mark changed. */
     var faceWrites = 0
+        private set
+
+    /**
+     * How many faces' marks have been asked since this was made: those of the bodies whose marks may be others, never a
+     * face of a body marked as it was ([MarkRuns]). Work, counted and never timed.
+     */
+    var facesAsked = 0L
         private set
 
     /**
@@ -87,29 +102,65 @@ internal class FaceStates {
         write(0, 0, 0, 0, LEVELS)
         writeMark(0, 0, 0, 0, 0)
         writeFinish(0, Finish.PLAIN, 0, 1.0)
-        val heldFirsts = IntArray(scene.bodies.size)
-        var id = 1
-        scene.bodies.forEachIndexed { index, body ->
-            heldFirsts[index] = id
-            // The same body at the same ids, in a texture that kept its texels: its colours are what they were.
-            val kept = !grown && bodies.getOrNull(index) === body && firsts.getOrNull(index) == id
-            body.mesh.faces.forEachIndexed { place, face ->
-                val mark = look.marks.getOrNull(id)
-                if (!kept || mark !== marks.getOrNull(id)) {
-                    writeFace(id, body.colorOf(face.face), body.finishOf(face.face), mark, body.shownAt(place))
-                }
-                id++
-            }
+        val ownFaces = scene.found.faceCount
+        val marks = look.marks
+        ownFirsts = section(scene.own, 1, if (grown) emptyList() else ownBodies, ownFirsts, marks)
+        ownBodies = scene.own
+        // The bodies after the scene's own, as they were at the same ids and marked as they were, are passed by whole:
+        // each step of one part's edit asked every other part's every face its mark (the RC buggy's chamfer, 2026-11-27).
+        val held = afterOf
+        val same = !grown && held != null && held.after === scene.after && held.aside == scene.aside &&
+            held.found.faceCount == ownFaces
+        if (!same || !alike(marks, ownFaces + 1, scene.faceCount)) {
+            afterFirsts = section(scene.afterDrawn, ownFaces + 1, if (grown) emptyList() else afterBodies, afterFirsts, marks)
+            afterBodies = scene.afterDrawn
         }
+        afterOf = scene
         // Faces past the scene's last are no longer shown.
-        glowingFaces.removeAll { it >= id }
-        fadedFaces.removeAll { it >= id }
-        bodies = scene.bodies
-        firsts = heldFirsts
-        marks = look.marks
+        if (scene.faceCount < faces) {
+            glowingFaces.removeAll { it > scene.faceCount }
+            fadedFaces.removeAll { it > scene.faceCount }
+        }
+        faces = scene.faceCount
+        this.marks = marks
         upload()
         return grown
     }
+
+    /**
+     * Writes [bodies]' faces, the first of id [from], with [marks], where they changed since [held] were written at
+     * [heldFirsts], none held in a texture made anew: a body that is the one held before at the same first id keeps its colours, and its faces are asked
+     * their marks only where [marks] may mark them otherwise. The id of each body's first face.
+     */
+    private fun section(bodies: List<SceneBody>, from: Int, held: List<SceneBody>, heldFirsts: IntArray, marks: List<Mark?>): IntArray {
+        val firsts = IntArray(bodies.size)
+        var id = from
+        bodies.forEachIndexed { index, body ->
+            firsts[index] = id
+            val count = body.mesh.faces.size
+            // The same body at the same ids: its colours are what they were.
+            val kept = index < held.size && heldFirsts[index] == id && held[index] === body
+            if (!kept || !alike(marks, id, id + count - 1)) write(body, id, kept, marks)
+            id += count
+        }
+        return firsts
+    }
+
+    // Writes [body]'s faces, the first of id [first], where [kept] says not, or a face's mark is another.
+    private fun write(body: SceneBody, first: Int, kept: Boolean, marks: List<Mark?>) {
+        body.mesh.faces.forEachIndexed { place, face ->
+            val id = first + place
+            val mark = marks.getOrNull(id)
+            facesAsked++
+            if (!kept || mark !== this.marks.getOrNull(id)) {
+                writeFace(id, body.colorOf(face.face), body.finishOf(face.face), mark, body.shownAt(place))
+            }
+        }
+    }
+
+    // Whether [marks] mark faces [first] to [last] as those held were, known without a face asked.
+    private fun alike(marks: List<Mark?>, first: Int, last: Int): Boolean =
+        last < first || marks === this.marks || (marks as? MarkRuns)?.markedAs(this.marks, first, last) == true
 
     /**
      * Writes face [id]'s state: its [colour] and [finish], and its [mark]; it hides what its finish, its mark and how much

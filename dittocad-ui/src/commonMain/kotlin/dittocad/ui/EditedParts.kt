@@ -5,6 +5,8 @@ import dittocad.model.document.Document
 import dittocad.model.document.Part
 import dittocad.model.document.PartId
 import dittocad.model.document.SnapLink
+import dittocad.model.document.jointsAddedSince
+import dittocad.model.document.jointsLeftSince
 import dittocad.model.document.placedSince
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.changedFrom
@@ -93,8 +95,8 @@ private fun Document.partsComeOrGoneSince(before: Document, placed: Set<PartId>,
     val came = changed.filterTo(HashSet()) { it !in before.partsById }
     // The joints as they were, less those of the parts taken away, or with joints between parts come added after them.
     val added = joints.subList(before.joints.size.coerceAtMost(joints.size), joints.size)
-    val joined = joints.after(before.joints) && added.all { it.a.part in came && it.b.part in came }
-    if (!joined && joints != before.joints.filterNot { it.a.part in gone || it.b.part in gone }) return null
+    val joined = jointsAddedSince(before) && added.all { it.a.part in came && it.b.part in came }
+    if (!joined && !jointsLeftSince(before, gone)) return null
     val edited = readingPlaced(placed)
     for (id in changed) edited += changedWithSources(before, id)
     tally.parts += changed.size

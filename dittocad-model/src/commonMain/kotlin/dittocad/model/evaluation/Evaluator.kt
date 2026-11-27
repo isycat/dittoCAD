@@ -3504,11 +3504,12 @@ private fun Map<BodyId, Body>.blending(definition: BlendFeature): Map<BodyId, Li
 
 /**
  * The edges of [body], [id], that [definition] blends: those it names, each of its chains as the body has it, every edge
- * round each face it names, any piece of it, and every edge of the body where it names the volume.
+ * round each face it names, any piece of it, and every sharp edge of the body where it names the volume: the lines
+ * where its rounds meet their sides have no corner to blend.
  */
 internal fun blendedEdges(definition: BlendFeature, id: BodyId, body: Body): List<Edge> {
     if (definition.on.isNotEmpty() && id !in definition.on) return emptyList()
-    if (id in definition.bodies) return body.edges
+    if (id in definition.bodies) return Blends.sharp(body, body.edges)
     val named = definition.edges.flatMap { Blends.edgesBetween(body, FaceName(it.first.value), FaceName(it.second.value)) }
     val chained = definition.chains.flatMap { chainOn(body, it) }
     val faces = definition.faces.map { FaceName(it.value) }

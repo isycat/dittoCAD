@@ -5,9 +5,11 @@ import dittocad.code.parseMaths
 import dittocad.code.readNames
 import dittocad.model.evaluation.Ahead
 import dittocad.model.evaluation.Builds
+import dittocad.model.evaluation.appending
 import dittocad.model.evaluation.buildsWorkedOut
 import dittocad.model.evaluation.changedFrom
 import dittocad.model.evaluation.edited
+import dittocad.model.evaluation.removing
 import dittocad.model.evaluation.setting
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
@@ -1220,6 +1222,14 @@ data class Document(
     // The copies' patterns as found for a list of patterns, carried from the document this one was made from.
     @Transient internal var patternsCarried: Pair<List<PartPattern>, Map<PartId, PartPattern>>? = null
 
+    /** Where the patterns stand and each copy in its pattern ([PatternIndex]): found once for a list of patterns, and carried on. */
+    internal val patternIndex: PatternIndex by lazy {
+        patternIndexCarried?.takeIf { it.first === patterns }?.second ?: PatternIndex.of(patterns)
+    }
+
+    // The patterns' index as carried on to a document whose patterns are a part's taken away's.
+    @Transient internal var patternIndexCarried: Pair<List<PartPattern>, PatternIndex>? = null
+
     /**
      * The parts linked to each part, by the part they are linked to (an instance's source): found once a document, and
      * carried on to a document made from it, only the parts whose ids the parts by id say changed since looked at again
@@ -1236,6 +1246,16 @@ data class Document(
 
     // The parts by id and the parts linked to each, as found for the document this one was made from.
     @Transient internal var linkedToCarried: Pair<Map<PartId, Part>, Map<PartId, Set<PartId>>>? = null
+
+    /**
+     * Where this document's joints are those of another's with the joints of some parts taken out, as taking those parts
+     * away takes them ([removingPart]): that list, the parts, and where the joints taken stood in it, said so that what
+     * was found of the joints can be carried on without going through them.
+     */
+    @Transient internal var jointsTaken: JointsTaken? = null
+
+    // Where this document's joints are another list's with more joined after them ([joining]): that list, and these.
+    @Transient internal var jointsAddedTo: Pair<List<Joint>, List<Joint>>? = null
 
     // Whether the parts linked to each were found for this document: carried on only where they were.
     internal val linkedFound: Boolean get() = linkedToMade.isInitialized()
@@ -1278,10 +1298,10 @@ data class Document(
     fun addingPart(name: String, assembly: AssemblyId? = null): Pair<Document, PartId> {
         val id = PartId("P$nextPart")
         val part = Part(id, name, assembly = assembly)
-        return copy(parts = parts + part, nextPart = nextPart + 1).also { added ->
+        return copy(parts = parts.appending(part), nextPart = nextPart + 1).also { added ->
             if (!partsMapped || id in partsById || partsById.size != parts.size) return@also
             added.partsCarried = partsById.edited(mapOf(id to part))
-            if (partPlacesMade.isInitialized()) added.placesCarried = partPlaces.edited(mapOf(id to parts.size))
+            if (partPlacesMade.isInitialized()) added.placesCarried = partPlaces.withPlace(id, parts.size)
             added.placesByPartCarried = placesByPart
             added.placeIndexCarried = placeIndex
             carryIndexesTo(added)
@@ -1305,11 +1325,84 @@ data class Document(
     }
 
     /**
-     * The document without part [id], and without the joints that hold it and where it was placed. The parts by id and
-     * the places by part found already are carried on, the part taken out: an edit that removes a part reads which parts
-     * changed from them (change isolation).
+     * The document without part [id], and without the joints that hold it and where it was placed. Where each part's id
+     * is its own, the part, its joints and its place are taken out of the lists where they stand, every other entry
+     * shared ([removing]), and what is found by part is carried on, the part taken out, places after it renumbered as
+     * they are asked for ([withoutPlace]): an edit that removes a part costs what that part does (change isolation).
      */
-    fun removingPart(id: PartId): Document = copy(
+    fun removingPart(id: PartId): Document {
+        val place = partPlaces[id]
+        // Each part's id its own, and each copy in one pattern: then each stands at a place of its own.
+        val alone = partPlaces.size == parts.size && placeIndex.size == places.size && (patterns.isEmpty() || patternIndex.alone)
+        if (place == null || !alone) return removingPartFound(id)
+        val held = jointsByPart[id].orEmpty()
+        val at = placeIndex[id]
+        val (patternsLeft, index) = patternsWithout(id)
+        val removed = copy(
+            parts = parts.removing(place),
+            joints = held.sortedDescending().fold(joints) { all, joint -> all.removing(joint) },
+            places = at?.let { places.removing(it) } ?: places,
+            patterns = patternsLeft,
+        )
+        if (index != null) {
+            removed.patternIndexCarried = patternsLeft to index
+            removed.patternsCarried = patternsLeft to PatternsByCopy(patternsLeft, index)
+        }
+        if (partsMapped) removed.partsCarried = partsById.edited(mapOf(id to null))
+        removed.placesByPartCarried = placesByPart.edited(mapOf(id to null))
+        removed.placesCarried = partPlaces.withoutPlace(id)
+        removed.placeIndexCarried = if (at == null) placeIndex else placeIndex.withoutPlace(id)
+        carryJointsTo(removed, id, held)
+        if (patterns.isEmpty()) removed.patternsCarried = patterns to patternOfCopy
+        removed.levelsCarried = parametersByLevel
+        if (linkedFound && partsMapped) removed.linkedToCarried = partsById to linkedTo
+        return removed
+    }
+
+    // Carries to [removed], this document without part [id], the joints by part without its joints, which stood at
+    // [held], and that it took them out.
+    private fun carryJointsTo(removed: Document, id: PartId, held: List<Int>) {
+        val taken = jointsTaken?.takeIf { it.left === joints }
+        removed.jointsTaken = if (taken == null) {
+            JointsTaken(joints, removed.joints, setOf(id), held.sorted().toIntArray())
+        } else {
+            JointsTaken(
+                taken.from,
+                removed.joints,
+                taken.parts + id,
+                held.fold(taken.at) { all, joint ->
+                    all.with(taken.at.numberOf(joint))
+                },
+            )
+        }
+        val partners = held.flatMapTo(HashSet()) { listOf(joints[it].a.part, joints[it].b.part) }
+        removed.jointsCarried = removed.joints to jointsByPart.withoutPlaces(id, partners)
+    }
+
+    /**
+     * The patterns without part [id], found from where they stand ([patternIndex]): a pattern of it gone, its copies
+     * left as instances, and it taken out of the pattern it is a copy in; with where they then stand, null where there
+     * are none.
+     */
+    private fun patternsWithout(id: PartId): Pair<List<PartPattern>, PatternIndex?> {
+        if (patterns.isEmpty()) return patterns to null
+        var left = patterns
+        var index = patternIndex
+        for (place in index.sourcePlaces(id).sortedDescending()) {
+            index = index.withoutPattern(place, left[place].copies.size)
+            left = left.removing(place)
+        }
+        val pattern = index.patternPlace(id)
+        val copy = index.copyPlace(id)
+        if (pattern != null && copy != null) {
+            left = left.setting(pattern, left[pattern].let { it.copy(copies = it.copies.removing(copy)) })
+            index = index.withoutCopy(id)
+        }
+        return left to index
+    }
+
+    // [removingPart] where ids repeat, or a copy is in two patterns: every list gone through.
+    private fun removingPartFound(id: PartId): Document = copy(
         parts = parts.filterNot { it.id == id },
         joints = joints.filterNot { it.a.part == id || it.b.part == id },
         places = places.filterNot { it.part == id },
@@ -1319,9 +1412,9 @@ data class Document(
         }.map { pattern -> pattern.copy(copies = pattern.copies.filterNot { it.part == id }) },
     ).also { removed ->
         if (!partsMapped || partsById.size != parts.size) return@also
-        if (linkedFound) removed.linkedToCarried = partsById to linkedTo
         removed.partsCarried = partsById.edited(mapOf(id to null))
         removed.placesByPartCarried = placesByPart.edited(mapOf(id to null))
+        if (linkedFound) removed.linkedToCarried = partsById to linkedTo
     }
 
     /** The document with its parameter [name], which every part can read, set to [expression]; added when it has none. */
@@ -1483,3 +1576,6 @@ private fun Map<PartId, Set<PartId>>.relinked(
     }
     return if (edits.isEmpty()) this else edited(edits)
 }
+
+/** [left], the joints of [from] less those of [parts], which stood at [at] among them, in order. */
+internal class JointsTaken(val from: List<Joint>, val left: List<Joint>, val parts: Set<PartId>, val at: IntArray)

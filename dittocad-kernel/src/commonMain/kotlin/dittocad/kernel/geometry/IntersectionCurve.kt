@@ -203,33 +203,87 @@ class IntersectionCurve internal constructor(
 
     private class Feet(val last: Vec3, val lastAt: Double, val earlier: Vec3?, val earlierAt: Double)
 
+    /**
+     * A step [nearestTo] takes from [t] to [next], the curve's point running at [speed] there, where the point's offset
+     * along the curve is [along] and its distance [distance]: by Newton's method on the offset if [newton], else down the
+     * distance. Where it leads is kept if the step there closes what this one was taken to close.
+     */
+    private class Step(val t: Double, val next: Double, val speed: Double, val newton: Boolean, val along: Double, val distance: Double) {
+        fun closedBy(after: Step): Boolean = if (newton) after.along < along else after.distance < distance
+    }
+
     private fun nearestTo(p: Vec3): Double {
-        val span = trace.lengths.last()
         var t = trace.nearest(p)
-        // Once a step moves the point less than [SETTLED], the rest would move it less still and are not taken.
-        for (step in 0 until NEAREST_STEPS) {
-            // The piece found once a step, for the curve's point, its tangent and how far a step may go.
-            val within = trace.within(t)
-            val piece = trace.pieceAt(within)
-            // The surfaces' gradients found once a step, for the tangent and for how the curve bends.
-            val at = onCurve(t, within, piece)
-            val na = first.gradient(at)
-            val nb = second.gradient(at)
-            val velocity = velocityOn(within, piece, at, na, nb)
-            // Where the surfaces touch, as at a canal's crease, the curve has no way to go and no step leads anywhere.
-            if (!velocity.isFinite || velocity.length <= SETTLED) break
-            val off = at - p
-            val bent = 1.0 + bentToward(at, na, nb, velocity, off)
-            val reach = piece.length
-            // Where the surfaces touch the bending is not told, and past the curve's own centre of bending it leads away.
-            val rate = (velocity dot velocity) * (if (bent.isFinite() && bent >= LEAST_BENT) bent else 1.0)
-            val moved = ((off dot velocity) / rate).coerceIn(-reach, reach)
-            val next = (t - moved).let { if (trace.closed) it else it.coerceIn(0.0, span) }
-            val settled = abs(next - t) * velocity.length <= SETTLED
-            t = next
-            if (settled) break
+        // Newton's steps on the distance, each judged by what it closes: where the curve bends away from the point, a
+        // step towards the root of the offset along the curve, taken if that offset shrinks; elsewhere, past the curve's
+        // own centre of bending or where the surfaces touch and the bending is not told, a step down the distance, taken
+        // if the distance shrinks. Near the centre of bending the distance barely changes along the curve, too little to
+        // tell one step from the next, while the offset along it still falls to its rounding. A step that closes nothing
+        // is halved, and once a step moves the point less than [SETTLED] the rest would move it less still and are not
+        // taken.
+        var before: Step? = null
+        var done = false
+        while (!done) {
+            val step = stepFrom(t, p)
+            val last = before
+            when {
+                // Where the surfaces touch, as at a canal's crease, the curve has no way to go and no step leads anywhere.
+                step == null -> done = true
+                last != null && !last.closedBy(step) -> {
+                    val back = (t - last.t) / 2
+                    done = abs(back) * step.speed <= SETTLED
+                    t = if (done) last.t else last.t + back
+                }
+                else -> {
+                    before = step
+                    done = abs(step.next - t) * step.speed <= SETTLED
+                    t = step.next
+                }
+            }
         }
         return trace.period?.let { wrapped(t, 0.0, it) } ?: t
+    }
+
+    /** The step [nearestTo] takes from [t] towards the foot of [p]; null where the curve has no way to go. */
+    private fun stepFrom(t: Double, p: Vec3): Step? {
+        // The piece found once a step, for the curve's point, its tangent and how far a step may go.
+        val within = trace.within(t)
+        val piece = trace.pieceAt(within)
+        // The surfaces' gradients found once a step, for the tangent and for how the curve bends.
+        val at = onCurve(t, within, piece)
+        val off = at - p
+        val na = first.gradient(at)
+        val nb = second.gradient(at)
+        val velocity = velocityOn(within, piece, at, na, nb)
+        if (!velocity.isFinite || velocity.length <= SETTLED) return null
+        val bent = 1.0 + bentToward(at, na, nb, velocity, off)
+        val newton = bent.isFinite() && bent > 0.0
+        val rate = (velocity dot velocity) * (if (newton) bent else 1.0)
+        val moved = ((off dot velocity) / rate).coerceIn(-piece.length, piece.length)
+        val next = (t - moved).let { if (trace.closed) it else it.coerceIn(0.0, trace.lengths.last()) }
+        return Step(t, next, velocity.length, newton, abs(off dot velocity) / velocity.length, off.length)
+    }
+
+    /**
+     * The piece of this curve from [from] to [to], round a closed one as far as it runs, as a curve of its own: its knots
+     * those of this curve between them, with a knot at each end, and each piece as bent as the piece of this curve it
+     * lies on. A point beside the piece finds its nearest point on the piece alone, as a ball's rolled along part of a
+     * path that closes round a rim, where a ball on the far side would pass through the same point of the rim.
+     */
+    internal fun between(from: Double, to: Double): IntersectionCurve {
+        val knots = trace.knots.take(trace.points.size)
+        val turns =
+            trace.period?.let { period -> (floor(from / period).toInt()..floor(to / period).toInt()).map { it * period } } ?: listOf(0.0)
+        val inner = turns.flatMap { turn -> knots.indices.map { it to knots[it] + turn } }.filter { it.second > from && it.second < to }
+        val ats = listOf(from) + inner.map { it.second } + to
+        val bends = ats.zipWithNext { a, b -> trace.numbers.curvatures[trace.numbers.pieceIndexAt(trace.within((a + b) / 2))] }
+        val piece = Trace(
+            listOf(point(from)) + inner.map { trace.points[it.first] } + point(to),
+            listOf(derivative(from).normalized()) + inner.map { trace.tangents[it.first] } + derivative(to).normalized(),
+            false,
+            bends,
+        )
+        return IntersectionCurve(first, second, piece)
     }
 
     /** The same curve run the other way, the surfaces it lies on taken in the other order, so that its tangent turns with it. */
@@ -363,8 +417,6 @@ class IntersectionCurve internal constructor(
         "IntersectionCurve(${first::class.simpleName}, ${second::class.simpleName}, ${trace.points.size} knots)"
 
     private companion object {
-        const val NEAREST_STEPS = 8
-        const val LEAST_BENT = 0.125
 
         /** A step along the curve that moves its point less than this, in millimetres, a thousandth of a nanometre, settles it. */
         const val SETTLED = 1e-12

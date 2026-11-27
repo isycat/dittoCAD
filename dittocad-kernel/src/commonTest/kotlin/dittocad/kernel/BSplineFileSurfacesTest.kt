@@ -174,7 +174,7 @@ class BSplineFileSurfacesTest {
         assertEquals(Containment.OUTSIDE, face.locate(Vec3(WIDTH / 2.0, DEPTH + 1.0, 3.0), Tolerance.DEFAULT), "a point beyond the face")
     }
 
-    /** The mesh closes, holds the solid's volume and area nearly, and no triangle of the top strays from it by more than twice the chord. */
+    /** The mesh closes, holds the solid's volume within its area times the chord and its area nearly, and no triangle of the top strays from it by more than twice the chord. */
     private fun assertMeshed(body: Body) {
         val exact = body.properties
         val mesh = Tessellator(chord).mesh(body).orThrow()
@@ -191,7 +191,10 @@ class BSplineFileSurfacesTest {
         val area = triangles.sumOf { (_, c) -> ((c[1] - c[0]) cross (c[2] - c[0])).length / 2 }
         val volume = triangles.sumOf { (_, c) -> (c[0] dot (c[1] cross c[2])) / 6 }
         assertTrue(abs(area - exact.area) / exact.area < 2e-3, "area $area against ${exact.area}")
-        assertTrue(abs(volume - exact.volume) / exact.volume < 2e-3, "volume $volume against ${exact.volume}")
+        // No point of the mesh lies further than the chord from the surface, so nor does more volume lie between them
+        // than the surface's area that far deep: a tenth of a percent was asked of a corner a hundredth of the prism,
+        // and was met only while each edge was cut finer than its bend needs.
+        assertTrue(abs(volume - exact.volume) <= exact.area * chord, "volume $volume against ${exact.volume}")
         val onTop = triangles.filter { it.first.surface is BSplineSurface }
         // A triangle laid across a ridge strays most along its sides, so their middles are measured with its centre.
         onTop.forEach { (face, corners) ->

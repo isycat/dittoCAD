@@ -13,6 +13,7 @@ import dittocad.model.evaluation.featuresIn
 import dittocad.model.evaluation.makerOf
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Scene
+import dittocad.viewport.SceneBodies
 import dittocad.viewport.SceneBody
 import dittocad.viewport.Weak
 import dittocad.viewport.Work
@@ -30,7 +31,13 @@ internal class MadeFaces private constructor(val scene: Scene, previous: List<Ma
 
     // Each mesh's faces by their makers, as places in the mesh: a mesh drawn in the scene before keeps its own.
     // Only the part being edited's bodies: another part's features share its ids (owner report 571).
-    private val byMesh: Map<BodyMesh, MeshMakers> = scene.bodies.filterNot { ofAnotherPart(it.id) }.associate { body ->
+    // The bodies a feature of the part may have made, by their places among the scene's: its own, where every body drawn
+    // after them is another part's, as while a part is edited among the others; each step of the RC buggy's chamfer
+    // edit looked at its every other part's every body (2026-11-27).
+    private val ofThePart: List<IndexedValue<SceneBody>> = (if (othersAfter(scene)) scene.own else scene.bodies)
+        .also { bodiesLooked.add(it.size) }.withIndex().filterNot { ofAnotherPart(it.value.id) }
+
+    private val byMesh: Map<BodyMesh, MeshMakers> = ofThePart.associate { (_, body) ->
         body.mesh to (previous.firstNotNullOfOrNull { it.byMesh[body.mesh] } ?: MeshMakers(body.mesh, makersIn(body.mesh)))
     }
 
@@ -39,14 +46,12 @@ internal class MadeFaces private constructor(val scene: Scene, previous: List<Ma
 
     /** The faces [feature] made, in the scene's order of bodies and, within a body, of its mesh's faces. */
     fun of(feature: FeatureId): List<Made> = byMaker.getOrPut(feature) {
-        scene.bodies.flatMapIndexed { index, body ->
-            byMesh[body.mesh]?.takeUnless { ofAnotherPart(body.id) }?.makers?.get(feature)?.map { at -> made(index, body, at) }.orEmpty()
-        }
+        ofThePart.flatMap { (index, body) -> byMesh[body.mesh]?.makers?.get(feature)?.map { at -> made(index, body, at) }.orEmpty() }
     }
 
     /** The faces any of [features] made, in the scene's order. */
-    fun of(features: Set<FeatureId>): List<Made> = scene.bodies.flatMapIndexed { index, body ->
-        val makers = byMesh[body.mesh]?.takeUnless { ofAnotherPart(body.id) }?.makers ?: return@flatMapIndexed emptyList()
+    fun of(features: Set<FeatureId>): List<Made> = ofThePart.flatMap { (index, body) ->
+        val makers = byMesh[body.mesh]?.makers ?: return@flatMap emptyList()
         features.flatMap { feature -> makers[feature]?.asList().orEmpty() }.sorted().map { at -> made(index, body, at) }
     }
 
@@ -55,8 +60,8 @@ internal class MadeFaces private constructor(val scene: Scene, previous: List<Ma
      * treatment (a fillet, a chamfer, any blend) made after them that stands in for theirs, as [MeshMakers.standingIn]
      * finds them. Only faces the scene holds: none the features after them took away.
      */
-    fun standing(features: Set<FeatureId>): List<Made> = scene.bodies.flatMapIndexed { index, body ->
-        val mesh = byMesh[body.mesh]?.takeUnless { ofAnotherPart(body.id) } ?: return@flatMapIndexed emptyList()
+    fun standing(features: Set<FeatureId>): List<Made> = ofThePart.flatMap { (index, body) ->
+        val mesh = byMesh[body.mesh] ?: return@flatMap emptyList()
         val own = features.flatMap { feature -> mesh.makers[feature]?.asList().orEmpty() }
         (own + mesh.standingIn(features)).sorted().map { at -> made(index, body, at) }
     }
@@ -109,6 +114,9 @@ internal class MadeFaces private constructor(val scene: Scene, previous: List<Ma
         /** The faces read to find their makers, since the start: each mesh's once. */
         val work = Work()
 
+        /** The bodies looked at to find those of the part: work, counted and never timed. */
+        val bodiesLooked = Work()
+
         // The last few scenes' indexes: the model's scene and the scene being painted are each asked in a frame. The
         // latest held, the rest weakly: each holds its scene, and those held kept steps of a drag, their meshes and the
         // GPU's packs of them, past their use.
@@ -127,6 +135,19 @@ internal class MadeFaces private constructor(val scene: Scene, previous: List<Ma
         }
 
         private const val KEPT = 4
+
+        // Whether every body of the bodies last asked of is another part's, and those bodies: asked once of each.
+        private var othersChecked: Weak<SceneBodies>? = null
+        private var allOthers = false
+
+        /** Whether every body [scene] draws after its own is another part's: found once for each list of them. */
+        private fun othersAfter(scene: Scene): Boolean {
+            if (othersChecked?.get() !== scene.after) {
+                allOthers = scene.after.bodies.all { ofAnotherPart(it.id) }
+                othersChecked = Weak(scene.after)
+            }
+            return allOthers
+        }
     }
 }
 

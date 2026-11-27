@@ -44,6 +44,8 @@ internal class Ending(
     val flat: Boolean = false,
     /** Where a rolled ball's centre is beside the edge's middle, where it is one. */
     val centre: Vec3? = null,
+    /** The blend's section all along the edge, where it keeps one. */
+    val section: Section? = null,
 )
 
 internal val Rim.ending: Ending get() = Ending(edge, plane, wall, {
@@ -56,13 +58,15 @@ internal val Rim.ending: Ending get() = Ending(edge, plane, wall, {
     }
 }, surface, size, section is Section.Flat)
 
-internal val RollingBall.ending: Ending get() = Ending(edge, first, second, ::contactOn, surface, size, centre = nearCentre)
+internal val RollingBall.ending: Ending get() =
+    Ending(edge, first, second, ::contactOn, surface, size, centre = nearCentre, section = Section.Round(size))
 
 internal val Sweep.ending: Ending get() = Ending(edge, forward, backward, ::contact, surface, section.size, section is Section.Flat)
 
 internal val VaryingSweep.ending: Ending get() = Ending(edge, forward, backward, ::contact, surface, size)
 
-internal val ChamferBand.ending: Ending get() = Ending(edge, first, second, ::contactOn, surface, distance, flat = true)
+internal val ChamferBand.ending: Ending get() =
+    Ending(edge, first, second, ::contactOn, surface, distance, flat = true, section = Section.Flat(distance))
 
 internal val VaryingRim.ending: Ending get() = Ending(edge, plane, wall, ::contactOn, surface, size)
 

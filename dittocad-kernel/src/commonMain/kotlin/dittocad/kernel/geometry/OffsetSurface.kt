@@ -147,33 +147,13 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
         }
     }
 
-    /** How sharply the offset bends at each of a spread of its points, and near the points its base's net closes to ([SurfaceBends.read]). */
-    internal val bends: SurfaceBends by lazy {
-        SurfaceBends.read(spread(base.breaksU, base.degreeU), spread(base.breaksV, base.degreeV), ::bend)
-    }
+    /** How sharply the offset bends, proven: its base's bends offset ([SurfaceBends.offset]). */
+    internal val bends: SurfaceBends by lazy { base.bends.offset(distance) }
 
-    /** The bound [bends] takes for the offset's bends within [reach] of [p], measured near a point its base closes to. */
-    internal fun bendBound(p: Vec3, reach: Double): Double = bends.bound(p, reach) { bend(parameters(it)).bend }
+    /** The bound [bends] takes for the offset's bends within [reach] of [p]. */
+    internal fun bendBound(p: Vec3, reach: Double): Double = bends.bound(p, reach)
 
     private val crossFloor: Double by lazy { base.crossFloor() }
-
-    /**
-     * The larger of the offset's two principal curvatures at [uv], whichever way each bends: each way its base bends
-     * there, round a centre the distance nearer or farther, and without bound where the distance comes to that centre.
-     */
-
-    private fun bend(uv: Vec2): SurfaceBends.Bend {
-        val at = base.curved(uv)
-        val cross = at.du cross at.dv
-        if (cross.length <= crossFloor) return SurfaceBends.Bend(point(uv), Double.NaN, true)
-        val normal = cross.normalized()
-        val metric = Square(at.du dot at.du, at.du dot at.dv, at.du dot at.dv, at.dv dot at.dv)
-        val turn = metric.inverse() * Square(at.duu dot normal, at.duv dot normal, at.duv dot normal, at.dvv dot normal) * -1.0
-        val mean = (turn.a + turn.d) / 2.0
-        val apart = sqrt(maxOf(0.0, mean * mean - (turn.a * turn.d - turn.b * turn.c)))
-        val sharper = listOf(mean + apart, mean - apart).maxOf { abs(it / (1.0 + it * distance)) }
-        return SurfaceBends.Bend(at.point + normal * distance, sharper, false)
-    }
 
     /** Gauss–Newton steps on the offset from [start] towards the foot of [p], held within the base's parameters. */
     private fun refined(start: Vec2, p: Vec3): Vec2 = (0 until NEAREST_STEPS).fold(start) { uv, _ ->

@@ -6,6 +6,7 @@ import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.FaceName
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Mark
+import dittocad.viewport.MarkRuns
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBodies
@@ -136,5 +137,46 @@ class RunMarksTest {
         same(Highlights(listOf(faceOf(5, 0)), emptyList(), emptySet(), whole = false), "a face after picked")
         same(Highlights(emptyList(), emptyList(), setOf(bodies[4].body.faces[1].name), whole = false), "a failure named")
         assertEquals(4, kept.madeAgain, "made again for each change but the face picked, which marks them all anew")
+    }
+
+    /**
+     * Marks say a body's faces are marked as before only where every face of it has the very mark it had: so the view
+     * passes by the faces of the bodies not lit, and the bodies drawn after the scene's own whole while they are kept.
+     */
+    @Test
+    fun marksSayABodyIsMarkedAsBeforeOnlyWhereEachFaceIs() {
+        val bodies = (0 until 6).map { index ->
+            val solid = Solids.box(Vec3(10.0, 10.0, 10.0), "box $index").orThrow()
+            SceneBody("box $index", solid, Tessellator(0.01).mesh(solid).orThrow(), Rgb(200, 200, 200))
+        }
+        val scene = Scene(bodies.take(2), SceneBodies(bodies.drop(2)), aside = 1..1)
+        val kept = MarksKept()
+        val faceOf = { body: Int, face: Int -> FaceKey(bodies[body].id, bodies[body].body.faces[face]) }
+        val reach = PicksReach.ofBodies { it == "box 0" || it == "box 1" }
+        val looks = listOf(
+            Highlights(listOf(faceOf(0, 1)), emptyList(), emptySet(), whole = false),
+            Highlights(listOf(faceOf(0, 2)), listOf(faceOf(1, 0)), emptySet(), whole = false),
+            Highlights(listOf(faceOf(0, 2)), emptyList(), emptySet(), whole = false),
+            Highlights(listOf(faceOf(4, 0)), emptyList(), emptySet(), whole = false),
+            Highlights(emptyList(), emptyList(), emptySet(), whole = false),
+        )
+        val made = looks.map { marksOf(scene, it, reach, DittoColorScheme, { false }, kept) }
+        val drawn = scene.bodies
+        val firsts = drawn.runningFold(1) { first, body -> first + body.mesh.faces.size }
+        var passed = 0
+        for (now in made.indices) {
+            for (was in made.indices) passed += passedBy(made[now], made[was], firsts, "look $now after $was")
+        }
+        assertTrue(passed > drawn.size * made.size, "most bodies passed by: $passed")
+        // The bodies after the scene's own, kept from one look to the next, are passed by whole.
+        assertTrue((made[2] as MarkRuns).markedAs(made[1], firsts[2], scene.faceCount), "the bodies after, kept, passed by at once")
+    }
+
+    // How many bodies, their faces from [firsts], [now] says are marked as [was] marks them, each face of them checked so.
+    private fun passedBy(now: List<Mark?>, was: List<Mark?>, firsts: List<Int>, step: String): Int = (0 until firsts.size - 1).count { at ->
+        val (first, last) = firsts[at] to firsts[at + 1] - 1
+        (now as MarkRuns).markedAs(was, first, last).also { passed ->
+            if (passed) (first..last).forEach { assertSame(was[it], now[it], "face $it of body $at, $step") }
+        }
     }
 }

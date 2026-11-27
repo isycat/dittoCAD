@@ -100,28 +100,29 @@ internal class Corners(
             ?.takeIf { faces.size == CORNER_FACES && edges.size == CORNER_FACES }
         val sweep = edge?.let(sweeps::get)
         val arc = edge?.let(arcs::get)?.takeUnless { it.swallows || it.closesToApex }
-        val section = sweep?.section ?: arc?.section
+        val lone = edge?.let(alone::get)
+        val section = sweep?.section ?: arc?.section ?: lone?.section
         val onward = if (edge != null && section != null) onwardFrom(vertex, turns, edges, edge, section) else null
-        val sides = sweep?.let { listOf(it.forward, it.backward) } ?: listOfNotNull(arc?.plane, arc?.wall)
+        val sides = sidesOf(edge)
         return onward?.let { (way, plane) ->
-            val ease = Ease(
-                checkNotNull(section).size,
-                0.0,
-                roomAlong(way.edge, vertex),
-                roundRoom =
-                EasedStretch.lengthOf(way.edge) * SHARED,
-            )
-            FadedEnd(vertex, checkNotNull(edge), ease, plane to sides.single { it !== plane }, way, cornerName(faces))
-                .takeIf { it.fits }?.joint()
+            val round = EasedStretch.lengthOf(way.edge) * SHARED
+            val ease = Ease(checkNotNull(section).size, 0.0, roomAlong(way.edge, vertex), roundRoom = round)
+            val end = FadedEnd(vertex, checkNotNull(edge), ease, plane to sides.single { it !== plane }, way, cornerName(faces))
+                .takeIf { it.fits }
+            if (lone == null) end?.joint() else end?.handedFrom(lone, turns, tolerance, fit, ::cornerName)
         }
     }
+
+    /** The two faces the blend of [edge] lies between. */
+    private fun sidesOf(edge: Edge?): List<Face> = edge?.let(sweeps::get)?.let { listOf(it.forward, it.backward) }
+        ?: listOfNotNull(arcs[edge]?.plane ?: alone[edge]?.first, arcs[edge]?.wall ?: alone[edge]?.second)
 
     /**
      * The edge [edge], blended to [section], runs on smoothly into at [vertex], with the flat one of its blend's faces that
      * edge shares and its other face running on smoothly from the blend's other; null where there is none.
      */
     private fun onwardFrom(vertex: Vertex, turns: List<Turn>, edges: List<Edge>, edge: Edge, section: Section): Pair<Onward, Face>? {
-        val sides = sweeps[edge]?.let { listOf(it.forward, it.backward) } ?: listOfNotNull(arcs[edge]?.plane, arcs[edge]?.wall)
+        val sides = sidesOf(edge)
         val tangent = { e: Edge -> e.curve.derivative(e.parameterOf(vertex.position)).normalized() }
         val onward = edges.singleOrNull { it !== edge && (tangent(it) cross tangent(edge)).length <= SMOOTH }
         val uses = turns.flatMap { turn -> listOf(turn.arriving, turn.leaving).filter { it.edge === onward }.map { turn.face to it } }

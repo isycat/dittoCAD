@@ -22,7 +22,7 @@ internal fun BSplineSurface.carriedBound(p: Vec3, reach: Double, out: () -> Doub
 internal fun Surface.fitsAbout(p: Vec3, reach: Double, out: () -> Double, fits: (Double) -> Boolean): Boolean {
     if (this !is BSplineSurface) return fits(bendAbout(p, reach, out))
     carriedBound(p, reach, out)?.let { return fits(it) }
-    return bends.fits(p, reach, { curvature(parameters(it)) }, fits)
+    return bends.fits(p, reach, fits)
 }
 
 /**

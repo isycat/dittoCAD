@@ -1,7 +1,9 @@
 package dittocad.kernel.geometry
 
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 import kotlin.math.ulp
 
@@ -28,7 +30,7 @@ internal class ParameterSpan(val fromU: Double, val toU: Double, val fromV: Doub
  * One knot span of a surface, [span], as a rational Bézier patch of degrees [degreeU] and [degreeV]: its control points
  * with their weights, x·w, y·w, z·w and w, row by row along u.
  */
-internal class SpanPatch(val degreeU: Int, val degreeV: Int, val span: ParameterSpan, private val weighted: DoubleArray) {
+internal class SpanPatch(val degreeU: Int, val degreeV: Int, val span: ParameterSpan, internal val weighted: DoubleArray) {
     private val across = degreeV + 1
 
     private fun at(i: Int, j: Int, c: Int) = weighted[(i * across + j) * HOMOGENEOUS + c]
@@ -66,16 +68,17 @@ internal class SpanPatch(val degreeU: Int, val degreeV: Int, val span: Parameter
      * (a, b) is at least |∂ᵃᵤ∂ᵇᵥ S| at every point of the span. The numerator and weight are bounded by their Bernstein
      * coefficients' differences, and the quotient's from S AXES = N by Leibniz' rule, each order from those before it. The
      * numerator is first moved by a point of the patch times the weight, so the zeroth order is how far the patch
-     * reaches from that point.
+     * reaches from that point. Given [along], a unit direction, the bounds are of the patch's offset along it, (S − middle) · along,
+     * and its derivatives: how fast it leaves a plane square to that direction, not how fast it moves.
      */
-    fun bounds(highest: Int): Bounds {
+    fun bounds(highest: Int, along: Vec3? = null): Bounds {
         val middle = point(span.middleU, span.middleV)
         val (du, dv) = (span.toU - span.fromU) to (span.toV - span.fromV)
         val numerator = Array(highest + 1) { DoubleArray(highest + 1) }
         val weight = Array(highest + 1) { DoubleArray(highest + 1) }
         orders(highest).filter { (a, b) -> a <= degreeU && b <= degreeV }.forEach { (a, b) ->
             val scale = falling(degreeU, a) * falling(degreeV, b) / (pow(du, a) * pow(dv, b))
-            val (n, w) = differenced(a, b, middle)
+            val (n, w) = differenced(a, b, middle, along)
             numerator[a][b] = n * scale
             weight[a][b] = w * scale
         }
@@ -96,7 +99,7 @@ internal class SpanPatch(val degreeU: Int, val degreeV: Int, val span: Parameter
      * lengths, and of their weights: each worked as the sum of signed binomial multiples it is, and taken larger by the
      * rounding its terms' sizes allow, so that it is never smaller than it is.
      */
-    private fun differenced(a: Int, b: Int, middle: Vec3): Pair<Double, Double> {
+    private fun differenced(a: Int, b: Int, middle: Vec3, along: Vec3?): Pair<Double, Double> {
         var most = 0.0
         var mostWeight = 0.0
         val terms = grid(a, b)
@@ -116,10 +119,127 @@ internal class SpanPatch(val degreeU: Int, val degreeV: Int, val span: Parameter
             }
             // Each sum is off by no more than its terms' sizes times the rounding of as many additions as it has.
             val off = size * terms.size * 1.0.ulp
-            most = max(most, sqrt(sums[0] * sums[0] + sums[1] * sums[1] + sums[2] * sums[2]) + off)
+            val sum = Vec3(sums[0], sums[1], sums[2])
+            most = max(most, (if (along == null) sum.length else abs(sum dot along)) + off)
             mostWeight = max(mostWeight, abs(sums[AXES]) + off)
         }
         return most to mostWeight
+    }
+
+    /** Its polynomials to the second order ([quotientBounds]), worked once however many directions they are read along. */
+    internal val numerators: Numerators by lazy { Numerators(this) }
+
+    /** The least box holding the patch's points: its surface lies within their hull, its weights being positive. */
+    fun hull(): Aabb {
+        val corners = (0 until weighted.size / HOMOGENEOUS).map { pointAt(it) }
+        return corners.drop(1).fold(Aabb(corners.first(), corners.first())) { box, p -> box.including(p) }
+    }
+
+    private fun pointAt(k: Int): Vec3 = weighted[k * HOMOGENEOUS + AXES].let { w ->
+        Vec3(weighted[k * HOMOGENEOUS] / w, weighted[k * HOMOGENEOUS + 1] / w, weighted[k * HOMOGENEOUS + 2] / w)
+    }
+
+    /**
+     * The patch's derivatives at [u], [v] to the second order, [a] [b] for ∂ᵃᵤ∂ᵇᵥ S, the zeroth its point: the weighted
+     * points' differences there, by de Casteljau's steps, and the quotient's by Leibniz' rule.
+     */
+    fun derivatives(u: Double, v: Double): Array<Array<Vec3>> {
+        val (du, dv) = (span.toU - span.fromU) to (span.toV - span.fromV)
+        val alongU = basis(degreeU, (u - span.fromU) / du, du)
+        val alongV = basis(degreeV, (v - span.fromV) / dv, dv)
+        // The weighted points' derivatives, (a, b) at (a * 3 + b) * 4, four numbers each: rows along v first, then across u.
+        val rows = DoubleArray((TWO + 1) * HOMOGENEOUS)
+        val h = DoubleArray((TWO + 1) * (TWO + 1) * HOMOGENEOUS)
+        for (i in 0..degreeU) {
+            rows.fill(0.0)
+            // Each (b, c) at b * 4 + c, one number of the b-th derivative along v.
+            for (j in 0 until across) {
+                val from = (i * across + j) * HOMOGENEOUS
+                for (k in rows.indices) rows[k] += alongV[k / HOMOGENEOUS][j] * weighted[from + k % HOMOGENEOUS]
+            }
+            for (a in 0..TWO) {
+                val (times, to) = alongU[a][i] to a * (TWO + 1) * HOMOGENEOUS
+                for (k in 0 until (TWO + 1 - a) * HOMOGENEOUS) h[to + k] += times * rows[k]
+            }
+        }
+        // The quotient's by Leibniz' rule, S W = N: each order less the lower orders' products, over W.
+        val n = { a: Int, b: Int -> (a * (TWO + 1) + b) * HOMOGENEOUS }
+        val w = { a: Int, b: Int -> h[n(a, b) + AXES] }
+        val vec = { a: Int, b: Int -> Vec3(h[n(a, b)], h[n(a, b) + 1], h[n(a, b) + 2]) }
+        val weight = w(0, 0)
+        val s = vec(0, 0) / weight
+        val su = (vec(1, 0) - s * w(1, 0)) / weight
+        val sv = (vec(0, 1) - s * w(0, 1)) / weight
+        val suu = (vec(2, 0) - su * (TWO * w(1, 0)) - s * w(2, 0)) / weight
+        val suv = (vec(1, 1) - su * w(0, 1) - sv * w(1, 0) - s * w(1, 1)) / weight
+        val svv = (vec(0, 2) - sv * (TWO * w(0, 1)) - s * w(0, 2)) / weight
+        return arrayOf(arrayOf(s, sv, svv), arrayOf(su, suv), arrayOf(suu))
+    }
+
+    /** The longest line of the net along u, and along v: each no shorter than the patch's curves that way between its sides. */
+    fun netLengths(): Pair<Double, Double> {
+        val line = { i: Int, j: Int, alongU: Boolean ->
+            val (k, l) = if (alongU) (i + 1) * across + j to i * across + j else i * across + j + 1 to i * across + j
+            pointAt(k).distanceTo(pointAt(l))
+        }
+        val alongU = (0..degreeV).maxOf { j -> (0 until degreeU).sumOf { i -> line(i, j, true) } }
+        val alongV = (0..degreeU).maxOf { i -> (0 until degreeV).sumOf { j -> line(i, j, false) } }
+        return alongU to alongV
+    }
+
+    /** The same patch, its points shared, with nothing worked of it yet: what a piece of it works is not kept by it. */
+    fun fresh(): SpanPatch = SpanPatch(degreeU, degreeV, span, weighted)
+
+    /** The patch with its parameters' roles swapped: u for v and v for u. */
+    fun transposed(): SpanPatch {
+        val swapped = DoubleArray(weighted.size)
+        for (i in 0..degreeU) {
+            for (j in 0..degreeV) {
+                weighted.copyInto(
+                    swapped,
+                    (j * (degreeU + 1) + i) * HOMOGENEOUS,
+                    (i * across + j) * HOMOGENEOUS,
+                    (i * across + j + 1) * HOMOGENEOUS,
+                )
+            }
+        }
+        return SpanPatch(degreeV, degreeU, ParameterSpan(span.fromV, span.toV, span.fromU, span.toU), swapped)
+    }
+
+    /**
+     * The point the side of the patch where v is its span's end ([atEnd]) or start closes to, all of that side's points
+     * within [within] of it; null where they do not.
+     */
+    fun closingAlongV(atEnd: Boolean, within: Double): Vec3? {
+        val j = if (atEnd) degreeV else 0
+        val pole = pointAt(j)
+        return pole.takeIf { degreeV > 0 && (0..degreeU).all { pointAt(it * across + j).distanceTo(pole) <= within } }
+    }
+
+    /**
+     * T of S − [pole] = (v − v₀) T, where the side of the patch at v₀, its span's end ([atEnd]) or start, closes to
+     * [pole]: the numerator less the pole times the weight has that side's coefficients nothing, and so the factor
+     * v − v₀, and what is left, one degree less in v, is raised again to the patch's degree over the same weights.
+     */
+    fun factored(atEnd: Boolean, pole: Vec3): SpanPatch {
+        val q = degreeV
+        val dv = span.toV - span.fromV
+        val out = DoubleArray(weighted.size)
+        for (i in 0..degreeU) {
+            val moved = { j: Int -> Vec3(at(i, j, 0), at(i, j, 1), at(i, j, 2)) - pole * at(i, j, AXES) }
+            // Bernstein's B_j of degree q is t (or 1 − t) times q / j (or q / (q − j)) times B_(j−1) (or B_j) of degree q − 1.
+            val lower = List(q) { j -> if (atEnd) moved(j) * (-q / ((q - j) * dv)) else moved(j + 1) * (q / ((j + 1) * dv)) }
+            for (j in 0..q) {
+                val share = j.toDouble() / q
+                val raised = (if (j > 0) lower[j - 1] * share else Vec3.ZERO) + (if (j < q) lower[j] * (1.0 - share) else Vec3.ZERO)
+                val k = (i * across + j) * HOMOGENEOUS
+                out[k] = raised.x
+                out[k + 1] = raised.y
+                out[k + 2] = raised.z
+                out[k + AXES] = at(i, j, AXES)
+            }
+        }
+        return SpanPatch(degreeU, degreeV, span, out)
     }
 
     /** Proven bounds on a patch's derivatives, [of] (a, b) for ∂ᵃᵤ∂ᵇᵥ S, the zeroth how far it reaches from [middle]. */
@@ -130,6 +250,35 @@ internal class SpanPatch(val degreeU: Int, val degreeV: Int, val span: Parameter
 
 /** Each order (a, b) of derivative up to [highest] all told, the lower orders all told first. */
 private fun orders(highest: Int): List<Pair<Int, Int>> = (0..highest).flatMap { order -> (0..order).map { it to order - it } }
+
+/**
+ * Bernstein's polynomials of [degree] at [s] of a span [width] wide, and their first and second derivatives along the
+ * span: [k][i] the k-th of the i-th, by Cox–de Boor's steps over the lower degrees.
+ */
+private fun basis(degree: Int, s: Double, width: Double): Array<DoubleArray> {
+    val byDegree = Array(degree + 1) { DoubleArray(it + 1) }
+    byDegree[0][0] = 1.0
+    for (d in 1..degree) {
+        for (i in 0..d) {
+            byDegree[d][i] =
+                (if (i < d) (1.0 - s) * byDegree[d - 1][i] else 0.0) + (if (i > 0) s * byDegree[d - 1][i - 1] else 0.0)
+        }
+    }
+    val out = Array(TWO + 1) { DoubleArray(degree + 1) }
+    byDegree[degree].copyInto(out[0])
+    // B'_i = n (B_{i−1} − B_i) of the degree below, and B''_i likewise of those, each over the width.
+    for (order in 1..min(TWO, degree)) {
+        val below = byDegree[degree - order]
+        val scale = falling(degree, order) / pow(width, order)
+        for (i in 0..degree) {
+            out[order][i] = scale * (0..order).sumOf { k ->
+                val at = i - k
+                if (at >= 0 && at < below.size) (if ((order - k) % 2 == 0) 1.0 else -1.0) * choose(order, k) * below[at] else 0.0
+            }
+        }
+    }
+    return out
+}
 
 /** Each (i, j) from (0, 0) to ([lastI], [lastJ]). */
 private fun grid(lastI: Int, lastJ: Int): List<Pair<Int, Int>> = (0..lastI).flatMap { i -> (0..lastJ).map { i to it } }
@@ -257,6 +406,9 @@ private fun abs(x: Double) = kotlin.math.abs(x)
 private const val HOMOGENEOUS = 4
 private const val AXES = 3
 private const val HALF = 0.5
+
+/** The derivatives worked at a point: a bend asks the second. */
+private const val TWO = 2
 
 /** How much a bound worked in floating point is taken larger, for the rounding of the sums it was worked from. */
 private val ROUNDED = 1.0 + 64 * 1.0.ulp

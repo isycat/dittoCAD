@@ -63,14 +63,19 @@ private val SWELL = 3.0 / (2.0 + cos(2 * PI / PER_TURN))
 /** Over the 426 searches the patches in and near the region make, and well under the 3 287 every turn's patches made. */
 private const val MOST_SEARCHES = 550L
 
-/** Over the 121 233 times the screw is evaluated, and under the 124 830 when each patch's corners were asked of it alone. */
-private const val MOST_EVALUATIONS = 122_500L
+/**
+ * Over the 16 038 times the screw is evaluated: 116 925 when how sharply it bends was sampled, a spread of its points
+ * read for each surface, and 124 830 when each patch's corners were asked of it alone.
+ */
+private const val MOST_EVALUATIONS = 18_000L
 
 /**
- * The most shells a patch's turn is summed over, a tenth above the 606 asked: each surface's turn is summed only as far
+ * The most shells a patch's turn is summed over, a tenth above the 762 asked: each surface's turn is summed only as far
  * as it may leave the flanks' normals apart, and the nut's not at all where the screw's alone does not: 1,050 before.
+ * Bent as proven, a little less than the sampled bends' half as much again, the turns are summed a shell or so further
+ * before they reach that (606 then).
  */
-private const val MOST_SHELLS = 670L
+private const val MOST_SHELLS = 840L
 
 private fun helix(radius: Double, lift: Double): BSplineCurve = (PER_TURN * TURNS).let { pieces ->
     BSplineCurve(
