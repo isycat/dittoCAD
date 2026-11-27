@@ -72,6 +72,7 @@ internal fun Session.searchClashes() {
     while (!search.done) search.step()
     clashSearch = null
     clashPairsAsked += search.asked
+    clashPartsHeld += search.partsHeld
     clashing = search.found()
 }
 
@@ -85,6 +86,7 @@ internal fun Session.dropClashSearch(next: Clashing.Search?) {
     clashSearch = null
     search.drop(next)
     clashPairsAsked += search.asked
+    clashPartsHeld += search.partsHeld
 }
 
 /** Whether the body [body] of the scene is where parts clash, drawn and never picked. */
@@ -181,7 +183,7 @@ internal class Clashing private constructor(
         placing: JointPlacing,
         private val before: Clashing?,
         private val budget: Long = PAIR_BUDGET,
-        meshOf: (PartId, Body) -> BodyMesh? = { _, _ -> null },
+        private val meshOf: (PartId, Body) -> BodyMesh? = { _, _ -> null },
         meshTolerance: Double = 0.0,
         private val width: Int = 1,
         private val onOwnThreads: Boolean = false,
@@ -281,6 +283,26 @@ internal class Clashing private constructor(
 
         /** How many answers, pairs and parts were gone over to take in the answers: work, counted. */
         internal var goneOver = 0L
+            private set
+
+        /** How many parts this search held against the others' boxes to find its pairs ([PartBoxes.partsHeld]): work, counted. */
+        internal val partsHeld: Int get() = if (begun) candidates.boxes.partsHeld else 0
+
+        /**
+         * How many bodies of the parts its pairs left to ask read have no mesh yet, each intersected exactly with every
+         * body its box meets: found from those parts alone, never from every part, and none before its pairs are found.
+         */
+        internal fun unmeshed(): Int = if (!begun) {
+            0
+        } else {
+            asking.pending.keys.sumOf { part ->
+                partsTallied++
+                made(part).bodies.values.count { meshOf(part, it) == null }
+            }
+        }
+
+        /** How many parts were gone over to tell how many bodies have no mesh yet ([unmeshed]): work, counted. */
+        internal var partsTallied = 0
             private set
 
         /** How many pairs this search has asked the kernel about, a pair asked again to its end counted again: work, counted. */

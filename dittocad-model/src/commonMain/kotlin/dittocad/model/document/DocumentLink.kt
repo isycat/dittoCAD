@@ -144,7 +144,13 @@ fun Document.importingDocument(file: String, name: String, source: Document): Pa
             assembly.link?.let { link -> mapped[link.source]?.let { link.copy(source = it) } },
         )
     }
-    val holder = copy(assemblies = assemblies + Assembly(top, name) + made, nextAssembly = nextAssembly + 1 + made.size)
+    // Its parts and places carried on, the assemblies added: what holds which part is found again for them.
+    val holder = copy(assemblies = assemblies + Assembly(top, name) + made, nextAssembly = nextAssembly + 1 + made.size).also { held ->
+        if (partsMapped) held.partsCarried = partsById
+        held.placesCarried = partPlaces
+        carryPlacesTo(held)
+        carryIndexesTo(held)
+    }
     return holder.importingParts(file, source, mapped, top) to top
 }
 
@@ -155,12 +161,12 @@ private fun Document.importingParts(file: String, source: Document, mapped: Map<
         val (added, id) = document.importingPart(file, source, part.id, part.assembly?.let(mapped::get) ?: top) ?: return@fold document
         ids[part.id] = id
         val place = source.places.firstOrNull { it.part == part.id }?.copy(part = id)
-        if (place == null) added else added.copy(places = added.places + place)
+        if (place == null) added else added.placing(listOf(place))
     }
     // The joints between them hold them here as there.
     val joints = source.joints.mapNotNull { joint ->
         val (a, b) = (ids[joint.a.part] ?: return@mapNotNull null) to (ids[joint.b.part] ?: return@mapNotNull null)
         joint.copy(a = joint.a.copy(part = a), b = joint.b.copy(part = b))
     }
-    return imported.copy(joints = imported.joints + joints)
+    return imported.joining(joints)
 }

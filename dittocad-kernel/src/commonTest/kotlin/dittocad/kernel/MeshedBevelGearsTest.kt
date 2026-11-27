@@ -85,6 +85,43 @@ class MeshedBevelGearsTest {
     @Test
     fun meshedToothFlanksMeetAlike() = listOf(Tolerance.DEFAULT, FILE).forEach { tolerance -> flanksMeetAlike(tolerance) }
 
+    /**
+     * A cut across the pinion whose edge on its back cone runs within a small angle of the line the back cones touch on,
+     * through the point where the cones' conic crosses that line: the edge lies within the resolution of the wheel's
+     * back cone for a long way either side, and its crossing found anywhere along there left the cut the wheel's cone
+     * takes from the conic ending at another corner (an RC buggy's differential gears, refused as faces either side of
+     * a cut lying on one side of the other solid). It crosses where the conic does.
+     */
+    @Test
+    fun aCutAlongTheTouchingLineCrossesItWhereTheConicDoes() = listOf(Tolerance.DEFAULT, FILE).forEach { tolerance ->
+        listOf(1e-3, 1e-2).forEach { turn -> cutAlongTheTouchingLine(tolerance, turn) }
+    }
+
+    private fun cutAlongTheTouchingLine(tolerance: Tolerance, turn: Double) {
+        val (first, second) = backCone(PINION, Vec3.Z) to backCone(PI / 2 - PINION, Vec3.X)
+        val region = Aabb(Vec3(-2 * LENGTH, -2 * LENGTH, -2 * LENGTH), Vec3(2 * LENGTH, 2 * LENGTH, 2 * LENGTH))
+        val met = intersect(first, second, Tolerance.DEFAULT, region) as? SurfaceIntersection.Curves ?: fail("the back cones meet")
+        val crossing = met.crossings.minByOrNull { it.distanceTo(PITCH_POINT) } ?: fail("the conic crosses the line")
+        val normal = first.normal(first.parameters(crossing)).normalized()
+        val along = (BACK * cos(turn) + (normal cross BACK) * sin(turn)).normalized()
+        val size = 4 * LENGTH
+        val side = Solids.box(
+            Vec3(size, size, size),
+            "side",
+            Frame(crossing - normal * (size / 2) - along * (size / 2), normal, along),
+        ).orThrow()
+        val pinion = Booleans.subtract(blank(PINION, Frame(Vec3.ZERO, Vec3.X, Vec3.Z), RIM, "pinion"), side).orThrow()
+        val wheel = blank(PI / 2 - PINION, Frame(Vec3.ZERO, Vec3.Z, Vec3.X), RIM, "wheel")
+        val volumes = listOf(pinion to wheel, wheel to pinion).map { (one, other) ->
+            when (val meeting = Booleans.intersect(one, other, tolerance) { true }) {
+                is Outcome.Done -> if (meeting.value.isEmpty) 0.0 else MassProperties.of(meeting.value).volume
+                is Outcome.Failed -> fail("turned $turn at ${tolerance.linear}, the gears in mesh refused: ${meeting.failure}")
+                null -> fail("stopped")
+            }
+        }
+        assertTrue(abs(volumes[0] - volumes[1]) <= PRECISION, "turned $turn at ${tolerance.linear}, either way round alike: $volumes")
+    }
+
     private fun flanksMeetAlike(tolerance: Tolerance) = listOf(0.0, 1e-4, 1e-2).forEach { lean ->
         val slot = { turn: Vec3, side: Double, name: String ->
             box(4 * LENGTH, 2 * LENGTH, 4 * LENGTH, Vec3(-2 * LENGTH, if (side > 0) 0.0 else -2 * LENGTH, -2 * LENGTH), name)

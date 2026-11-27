@@ -173,8 +173,8 @@ private fun certifiedRoots(
     val distances = HashMap<Double, Double>()
     val slopes = HashMap<Double, Double>()
     val point = { t: Double -> points.getOrPut(t) { curve.point(t) } }
-    val distance = { t: Double -> distances.getOrPut(t) { surface.signedDistance(point(t)) } }
-    val slope = { t: Double -> slopes.getOrPut(t) { surface.gradient(point(t)) dot curve.derivative(t).normalized() } }
+    val distance = OfNumber { t -> distances.getOrPut(t) { surface.signedDistance(point(t)) } }
+    val slope = OfNumber { t -> slopes.getOrPut(t) { surface.gradient(point(t)) dot curve.derivative(t).normalized() } }
     var halved = 0
     fun span(from: Double, to: Double, curvature: Double): List<Met> {
         val (p, q) = point(from) to point(to)
@@ -258,7 +258,7 @@ private fun stretchOf(
     run: Met.Near,
     breaks: List<Double>,
     point: (Double) -> Vec3,
-    distance: (Double) -> Double,
+    distance: OfNumber,
     tolerance: Tolerance,
 ): List<Double>? {
     val beyond = { t: Double -> if (t == breaks.first() || t == breaks.last()) distance(t) else 2.0 * distance(t) }
@@ -278,7 +278,7 @@ private fun stretchOf(
  * the way along, and a sign that rounding gives that distance placed the touch a tenth of a micron along the curve, a
  * vertex of its own beside the corner.
  */
-private fun contactOf(run: Met.Near, breaks: List<Double>, distance: (Double) -> Double, slope: (Double) -> Double): List<Double> {
+private fun contactOf(run: Met.Near, breaks: List<Double>, distance: OfNumber, slope: OfNumber): List<Double> {
     val (from, to) = run.from to run.to
     val (g0, g1) = distance(from) to distance(to)
     return listOf(
@@ -383,8 +383,8 @@ private fun lineTorusRoots(line: Line, torus: Torus, tolerance: Tolerance): List
     val c = (from dot from) + torus.major * torus.major - torus.minor * torus.minor
     val around = 4.0 * torus.major * torus.major
     val (e, f) = (way.x * way.x + way.y * way.y) to 2.0 * (from.x * way.x + from.y * way.y)
-    val quartic = { t: Double -> (a * t * t + c).let { it * it } - around * ((e * t + f) * t + from.x * from.x + from.y * from.y) }
-    val distance = { t: Double -> torus.signedDistance(line.point(near + t)) }
+    val quartic = OfNumber { t -> (a * t * t + c).let { it * it } - around * ((e * t + f) * t + from.x * from.x + from.y * from.y) }
+    val distance = OfNumber { t -> torus.signedDistance(line.point(near + t)) }
     val turns = cubicRoots(0.0, (2.0 * a * c - around * e) / (2.0 * a * a), -around * f / (4.0 * a * a))
         .filter { it > within.first() && it < within.last() }
     val touches = turns.filter { abs(distance(it)) <= tolerance.linear }
@@ -475,7 +475,7 @@ private fun numericRoots(curve: Curve, start: Double, end: Double, surface: Surf
         CurveContactWork.distances += 1
         along.signedDistance(curve.point(t))
     }
-    val rate = { t: Double -> surface.gradient(curve.point(t)) dot curve.derivative(t) }
+    val rate = OfNumber { t -> surface.gradient(curve.point(t)) dot curve.derivative(t) }
     if (curve !is BSplineCurve && (end - start) / TWO_PI * ROOT_SAMPLES_PER_TURN > ROOT_SAMPLES_MOST) {
         fail(
             FailureKind.LIMIT_EXCEEDED,
@@ -629,7 +629,7 @@ private fun rootsBetween(
     marks: List<Pair<Double, Double>>,
     curve: Curve,
     distance: (Double) -> Double,
-    rate: (Double) -> Double,
+    rate: OfNumber,
     tolerance: Tolerance,
 ): List<Double> = marks.zipWithNext().mapNotNull { (a, b) ->
     val crosses = a.second * b.second < 0.0
@@ -770,7 +770,7 @@ private fun Curve.speedLimit(): Double? = when (this) {
  * until the rate's signs differ there; [found] itself where they never do. Near a touch the points lie beside the
  * surface, where its normal is known; far from one it need not be, as on the axis of a pipe.
  */
-private fun touchNear(rate: (Double) -> Double, found: Double, from: Double, to: Double): Double {
+private fun touchNear(rate: OfNumber, found: Double, from: Double, to: Double): Double {
     val reach = min(found - from, to - found)
     val width = generateSequence(reach * FIRST_BRACKET) { it * BRACKET_GROWTH }.takeWhile { it <= reach }
         .firstOrNull { (rate(found - it) > 0.0) != (rate(found + it) > 0.0) } ?: return found
@@ -878,11 +878,19 @@ private fun fastest(curve: Curve): Double = curve.speedLimit()?.takeIf { it > 0.
  */
 private fun decided(best: Double, reach: Double, within: Double): Boolean = best > within || best + reach < -within
 
+/**
+ * A number worked out of a number, asked with the number itself: a function type boxed each number it was asked at and
+ * each it gave, two objects a step of every root search.
+ */
+fun interface OfNumber {
+    operator fun invoke(t: Double): Double
+}
+
 /** The root of [f] between [from] and [to], where [f] changes sign, by the Illinois method. */
-fun monotoneRoot(f: (Double) -> Double, from: Double, to: Double): Double = monotoneRoot(f, from, to, f(from), f(to))
+fun monotoneRoot(f: OfNumber, from: Double, to: Double): Double = monotoneRoot(f, from, to, f(from), f(to))
 
 /** The root of [f] between [from] and [to], where it is known to be [atFrom] and [atTo] and changes sign. */
-internal fun monotoneRoot(f: (Double) -> Double, from: Double, to: Double, atFrom: Double, atTo: Double): Double {
+internal fun monotoneRoot(f: OfNumber, from: Double, to: Double, atFrom: Double, atTo: Double): Double {
     var a = from
     var b = to
     var fa = atFrom

@@ -4,6 +4,7 @@ import dittocad.kernel.diagnostics.tried
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.OfNumber
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
@@ -352,7 +353,7 @@ internal class BlendBridges(
         val (off, otherOff) = offsetOf(end.early, centre) to offsetOf(other, centre)
         val beyond = surfaces(other)
         val ball = { t: Double -> line.point(t).let { it + on.gradient(it) * off } }
-        val miss = { t: Double -> beyond.signedDistance(ball(t)) - otherOff }
+        val miss = OfNumber { t -> beyond.signedDistance(ball(t)) - otherOff }
         val start = line.parameter(end.corner.position)
         val step = SECANT / line.derivative(start).length
         val roots = listOf(step, -step).mapNotNull { first ->

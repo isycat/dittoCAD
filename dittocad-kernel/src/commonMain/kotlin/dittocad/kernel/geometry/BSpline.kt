@@ -10,6 +10,7 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.LOOSEST_FIT
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
@@ -84,8 +85,32 @@ private class Written(knots: DoubleArray) {
 internal class Basis(val degree: Int, knots: List<Double>) {
     private val knots = knots.toDoubleArray()
 
-    /** What is worked out of the knots, worked out when first asked: a moved copy of a surface asks for none of it. */
-    private fun <T> prepared(work: () -> T): Lazy<T> = lazy(LazyThreadSafetyMode.PUBLICATION, work)
+    // What is worked out of the knots, worked out when first asked, each kept in a field of its own: a moved copy of a
+    // surface asks for none of it. A lazy value each, and the function it held, took more than the values kept: the RC
+    // buggy's bases held 390 thousand of them (2026-11-27). Two threads may both work one out; either result is the same.
+    @Volatile
+    private var writtenKept: Written? = null
+
+    @Volatile
+    private var breaksKept: List<Double>? = null
+
+    @Volatile
+    private var piecesKept: List<Int>? = null
+
+    @Volatile
+    private var samplesKept: List<Double>? = null
+
+    @Volatile
+    private var stationsKept: List<Int>? = null
+
+    @Volatile
+    private var reachKept: Double? = null
+
+    @Volatile
+    private var creasesKept: List<Double>? = null
+
+    @Volatile
+    private var stretchesKept: Stretches? = null
 
     /** How many functions there are: as many as control points along this direction. */
     val count = knots.size - degree - 1
@@ -116,16 +141,16 @@ internal class Basis(val degree: Int, knots: List<Double>) {
     private val lastPiece = (count - 1 downTo degree).first { this.knots[it] < this.knots[it + 1] }
 
     /** How often each knot is written, counted in one pass: a file's surface has hundreds, and each was counted among them all. */
-    private val written: Written by prepared { Written(this.knots) }
+    private val written: Written get() = writtenKept ?: Written(this.knots).also { writtenKept = it }
 
     /** The parameters where the pieces meet, the domain's ends among them. */
-    val breaks: List<Double> by prepared {
+    val breaks: List<Double> get() = breaksKept ?: run {
         BasisWork.prepared++
-        knots.subList(degree, count + 1).distinct()
-    }
+        this.knots.asList().subList(degree, count + 1).distinct()
+    }.also { breaksKept = it }
 
     /** The pieces, each as the index of the knot it starts at: control points `it - degree` to `it` draw it. */
-    val pieces: List<Int> by prepared { (degree until count).filter { this.knots[it] < this.knots[it + 1] } }
+    val pieces: List<Int> get() = piecesKept ?: (degree until count).filter { this.knots[it] < this.knots[it + 1] }.also { piecesKept = it }
 
     /**
      * How many of [samples] each piece has: [SAMPLES_PER_PIECE], or one to each degree above that. A piece of degree n
@@ -135,9 +160,9 @@ internal class Basis(val degree: Int, knots: List<Double>) {
     val perPiece: Int = maxOf(SAMPLES_PER_PIECE, degree)
 
     /** Parameters spread through every piece, [perPiece] to each, from which a search starts. */
-    val samples: List<Double> by prepared {
+    val samples: List<Double> get() = samplesKept ?: (
         breaks.zipWithNext { a, b -> (0 until perPiece).map { a + (b - a) * it / perPiece } }.flatten() + to
-    }
+        ).also { samplesKept = it }
 
     /** The places in [samples] of those spread through [piece], counted from the first: the last piece's with the domain's end. */
     fun samplesOf(piece: Int): IntRange = piece * perPiece..(piece + 1) * perPiece - (if (piece == pieces.lastIndex) 0 else 1)
@@ -146,19 +171,20 @@ internal class Basis(val degree: Int, knots: List<Double>) {
     fun endsOf(piece: Int): Pair<Int, Int> = piece * perPiece to (piece + 1) * perPiece
 
     /** The places in [samples] a bend is measured between: every one, or the ends alone of pieces that are each straight. */
-    val stations: List<Int> by prepared { samples.indices.filter { degree > 1 || it % perPiece == 0 } }
+    val stations: List<Int> get() = stationsKept ?: samples.indices.filter { degree > 1 || it % perPiece == 0 }.also { stationsKept = it }
 
     /** The widest gap between [samples]: no search moves further in one step. */
-    val reach: Double by prepared { breaks.zipWithNext { a, b -> (b - a) / perPiece }.max() }
+    val reach: Double get() = reachKept ?: breaks.zipWithNext { a, b -> (b - a) / perPiece }.max().also { reachKept = it }
 
     /**
      * The parameters inside the domain where the pieces need only meet, a knot written as often as the degree or more:
      * the curve or surface may turn a corner there, or only change its speed.
      */
-    val creases: List<Double> by prepared { breaks.drop(1).dropLast(1).filter { multiplicity(it) >= degree } }
+    val creases: List<Double> get() = creasesKept
+        ?: breaks.drop(1).dropLast(1).filter { multiplicity(it) >= degree }.also { creasesKept = it }
 
     /** The stretches between [creases], from the domain's start to its end: smooth within each. */
-    val stretches: Stretches by prepared { Stretches(listOf(from) + creases + to) }
+    val stretches: Stretches get() = stretchesKept ?: Stretches(listOf(from) + creases + to).also { stretchesKept = it }
 
     /**
      * Each stretch's own knots, clamped at both its ends, with the index of the first control point that draws it: at a
@@ -912,7 +938,7 @@ data class BSplineCurve(val degree: Int, val knots: List<Double>, val points: Li
      */
     private fun extremesAlong(axis: Vec3): List<Double> {
         val rises = HashMap<Int, Double>()
-        val rise = { t: Double -> derivative(t) dot axis }
+        val rise = OfNumber { t -> derivative(t) dot axis }
         val riseAt = { sample: Int -> rises.getOrPut(sample) { rise(basis.samples[sample]) } }
         val heights = points.takeIf { weights == null }?.map { it dot axis }
         val trends = basis.pieces.map { span -> heights?.let { trend((span - degree until span).map { at -> it[at + 1] - it[at] }) } }

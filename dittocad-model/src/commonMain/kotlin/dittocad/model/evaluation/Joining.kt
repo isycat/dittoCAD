@@ -42,6 +42,10 @@ data class Joined(
 ) {
     /** The pieces the joints were placed in, each on its own, to place again only those of parts placed anew; null where they clash. */
     internal var pieces: JointPieces? = null
+
+    /** How many parts' places this placing set: every part's where all were placed, else those of the pieces placed again. */
+    var partsPlaced: Int = placements.size
+        internal set
 }
 
 /** A drag of [part] by its point [grabbed], in its own coordinates, toward [target] in the document's. */
@@ -132,6 +136,21 @@ object Joining {
         moved: Set<PartId>,
         originOf: (PartId, ElementId?) -> Vec3 = NO_ORIGINS,
     ): Joined? = previous.pieces?.placedAgain(document, Made(bodiesOf, originOf, parameters), previous, moved)
+
+    /**
+     * [document]'s parts placed so its joints hold, as [placed] places them, [previous] being how they were placed in the
+     * document this one is with only the parts [gone] taken away, and their joints with them: the pieces that held them
+     * placed again, every other as [previous] placed it. Null where [previous] cannot be carried on so, when [placed]
+     * places them all. Scales with the pieces of the parts taken away.
+     */
+    fun placedWithout(
+        document: Document,
+        bodiesOf: (PartId) -> Collection<Body>,
+        parameters: Map<String, Quantity>,
+        previous: Joined,
+        gone: Set<PartId>,
+        originOf: (PartId, ElementId?) -> Vec3 = NO_ORIGINS,
+    ): Joined? = previous.pieces?.placedWithout(document, Made(bodiesOf, originOf, parameters), previous, gone)
 
     /**
      * Where [pull]'s part and the parts its joints reach go as it is dragged, its point grabbed, in its own coordinates,

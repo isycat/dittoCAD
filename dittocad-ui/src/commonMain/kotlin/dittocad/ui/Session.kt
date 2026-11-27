@@ -40,9 +40,11 @@ import dittocad.model.document.lockedPartChanged
 import dittocad.model.document.parametersAbove
 import dittocad.model.document.partFound
 import dittocad.model.evaluation.EditedList
+import dittocad.model.evaluation.EditedMap
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.FeatureOutcome
+import dittocad.model.evaluation.HeldPieces
 import dittocad.model.evaluation.MIRROR_IMAGE
 import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.PlacedPartBoxes
@@ -131,8 +133,17 @@ class Session(
     /** How many times a part was evaluated anew, its result not kept: the work an edit costs, counted (owner, performance). */
     internal var partsEvaluated = 0
 
+    /** How many parts evaluations went over to find which an edit reaches, every part where it was not found so: work, counted. */
+    internal var partsGoneOver = 0
+
     /** How many pairs of parts searches for clashes asked the kernel about, each search's once it ends: work, counted. */
     internal var clashPairsAsked = 0
+
+    /** How many parts searches for clashes held against the others' boxes to find their pairs, each search's once it ends. */
+    internal var clashPartsHeld = 0
+
+    /** How many parts searches for clashes went over to tell how many of their bodies have no mesh yet: work, counted. */
+    internal var clashPartsTallied = 0
 
     /** How many steps of drags in an open sketch were solved on the UI thread, ahead of the engine. */
     internal var sketchSteps = 0
@@ -200,6 +211,12 @@ class Session(
 
     // Each part's last result in which nothing failed, kept with the result each evaluation brings.
     private var lastGood: Map<PartId, PartResult> by mutableStateOf(emptyMap())
+
+    // The results [lastGood] was last kept from.
+    private var lastGoodFrom: Map<PartId, PartResult>? = null
+
+    // The failures last found in results, with the results and the part being edited they were found for ([failedOf]).
+    internal var failedKept: FailedKept? = null
 
     /**
      * The bodies of [part] as they stood when nothing in it last failed, while something in it fails now; null while
@@ -503,7 +520,8 @@ class Session(
             open.done(OpenTime(open.name, open.read, result.making, result.time - result.making, volumes, open.asked.elapsedNow()))
         }
         evaluated = result
-        lastGood = heldGood(result.parts, lastGood)
+        lastGood = heldGood(result.parts, lastGood, lastGoodFrom)
+        lastGoodFrom = result.parts
         // What fails as the document opens is where edits are measured from: none of it is new.
         newFailures.seen(opened, failedOf(result))
         findClashes(opened)
@@ -844,7 +862,8 @@ class Session(
         targetsBefore = targetsAfter(targetsBefore, evaluated, result)
         // A solid of an earlier step of a sketch drag shows with the sketch as the newest step left it.
         evaluated = if (asked == revision) result else result.sketchedAs(evaluated)
-        lastGood = heldGood(result.parts, lastGood)
+        lastGood = heldGood(result.parts, lastGood, lastGoodFrom)
+        lastGoodFrom = result.parts
         if (asked != revision) return
         newFailures.seen(next, failedOf(result))
         // A drag's steps keep the clashes found before it; its end is evaluated again, and found then.
@@ -924,6 +943,12 @@ class Session(
     /** The parts' boxes as the last drag began, which the next one starts from ([placedBoxes]). */
     internal var keptBoxes: PlacedPartBoxes? = null
 
+    /** The sketches' curves that can be a path as last asked for, which the next ask starts from ([pathCurves]). */
+    internal var keptPathCurves: PathCurves? = null
+
+    /** Whether each piece of the joints held as the last drag of a jointed part began, which the next one starts from. */
+    internal var keptPieces: HeldPieces? = null
+
     /** What evaluating part [part] found, and its bodies as the viewport draws them. */
     fun resultOf(part: PartId): PartResult = evaluated.resultOf(part) ?: unevaluated
 
@@ -960,11 +985,11 @@ class Session(
         // Where nothing runs beside the engine, the pairs are found here, and asked once something asks for them.
         if (!evaluations.hasBesides && search.done) {
             clashSearch = null
+            clashPartsHeld += search.partsHeld
             clashing = search.found()
         }
         if (!evaluations.hasBesides) return
-        val unmeshed = made.parts.sumOf { part -> parts[part.id]?.evaluation?.bodies?.values?.count { meshOf(part.id, it) == null } ?: 0 }
-        val told = ClashSearchTold(made.parts.size, unmeshed)
+        val told = ClashSearchTold()
 
         // One pair behind after another while it is the search wanted, each clash shown as soon as it is found.
         fun searchOn(asked: Clashing.Search) {
@@ -974,6 +999,8 @@ class Session(
             if (asked.done) {
                 clashSearch = null
                 clashPairsAsked += asked.asked
+                clashPartsHeld += asked.partsHeld
+                clashPartsTallied += asked.partsTallied
                 if (!evaluating) handBackAtRest()
             } else {
                 evaluations.runBehind(asked::step, ::searchOn)
@@ -1184,16 +1211,42 @@ internal fun Session.targetChangeOf(feature: FeatureId): TargetChange? = targets
  * each looked up by its id, boxed, in maps of every part (the RC buggy's 642, 2026-11-20).
  */
 private fun targetsAfter(held: Map<PartId, TargetsBefore>, shown: Evaluated, next: Evaluated): Map<PartId, TargetsBefore> {
+    // Where only some parts were made anew since [shown], those alone are looked at: the others' stand as they were.
+    next.partsChangedSince(shown)?.let { changed -> return targetsAfter(held, shown, next, changed) }
     val after = HashMap<PartId, TargetsBefore>()
     for ((id, before) in held) {
         val was = shown.resultOf(id)
         if (was != null && was === next.resultOf(id)) after[id] = before
     }
     for ((id, now) in next.parts) {
+        PartsLooked.count++
         val was = shown.resultOf(id)
         if (was == null || was === now) continue
         val moved = (held[id] ?: TargetsBefore()).after(was.part, was.evaluation, now.part, now.evaluation)
         if (!moved.isEmpty()) after[id] = moved
+    }
+    return after
+}
+
+/** [targetsAfter] where only the parts [changed] were made anew since [shown]. */
+private fun targetsAfter(
+    held: Map<PartId, TargetsBefore>,
+    shown: Evaluated,
+    next: Evaluated,
+    changed: Set<PartId>,
+): Map<PartId, TargetsBefore> {
+    if (changed.isEmpty()) return held
+    val after = HashMap(held)
+    for (id in changed) {
+        PartsLooked.count++
+        val was = shown.resultOf(id)
+        val now = next.resultOf(id)
+        val moved = when {
+            now == null || was == null -> null
+            was === now -> continue
+            else -> (held[id] ?: TargetsBefore()).after(was.part, was.evaluation, now.part, now.evaluation).takeUnless { it.isEmpty() }
+        }
+        if (moved == null) after.remove(id) else after[id] = moved
     }
     return after
 }
@@ -1278,11 +1331,39 @@ internal fun Session.PartResult.withSketchesOf(sketched: Evaluation) = withEvalu
  * but beside a failure. A part's result held before holds still, and is not looked over again: each result taken in looked
  * over every part's every outcome (the RC buggy's 642, at each step of a chamfer edited, 2026-11-20).
  */
-private fun heldGood(made: Map<PartId, Session.PartResult>, held: Map<PartId, Session.PartResult>): Map<PartId, Session.PartResult> {
+private fun heldGood(
+    made: Map<PartId, Session.PartResult>,
+    held: Map<PartId, Session.PartResult>,
+    wasMade: Map<PartId, Session.PartResult>?,
+): Map<PartId, Session.PartResult> {
     // Each result says once whether it holds: only one that does not is looked up in what held, its id boxed.
-    fun holds(id: PartId, now: Session.PartResult) = now.holds || held[id] === now
-    if (made.all { (id, now) -> holds(id, now) }) return made
-    return made.mapNotNull { (id, now) -> (if (holds(id, now)) now else held[id])?.let { id to it } }.toMap()
+    fun holds(id: PartId, now: Session.PartResult) = (now.holds || held[id] === now).also { PartsLooked.count++ }
+    // Where [made] is the results [held] was last kept from with some parts' made anew, those alone are looked at: each
+    // other part's is as it was kept (every part of the RC buggy's at each step of a chamfer's drag, 2026-11-27).
+    val changed = if (wasMade === made) emptySet() else (made as? EditedMap)?.changedSince(wasMade)
+    return when {
+        wasMade != null && changed != null -> heldGood(made, held, wasMade, changed, ::holds)
+        made.all { (id, now) -> holds(id, now) } -> made
+        else -> made.mapNotNull { (id, now) -> (if (holds(id, now)) now else held[id])?.let { id to it } }.toMap()
+    }
+}
+
+/** [heldGood] where only the parts [changed] were made anew since [wasMade], which [held] was kept from. */
+private fun heldGood(
+    made: Map<PartId, Session.PartResult>,
+    held: Map<PartId, Session.PartResult>,
+    wasMade: Map<PartId, Session.PartResult>,
+    changed: Set<PartId>,
+    holds: (PartId, Session.PartResult) -> Boolean,
+): Map<PartId, Session.PartResult> = when {
+    held === wasMade && changed.all { id -> made[id]?.let { holds(id, it) } != false } -> made
+    changed.isEmpty() -> held
+    else -> held.edited(changed.associateWith { id -> made[id]?.let { now -> if (holds(id, now)) now else held[id] } })
+}
+
+/** How many parts' results were looked at as results came: work, counted and never timed. */
+internal object PartsLooked {
+    var count = 0L
 }
 
 /** [next] with the numbers [result] solved links to written in, of parts and of their places; [next] itself where it solved none. */

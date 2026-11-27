@@ -49,6 +49,9 @@ enum class Containment { INSIDE, BOUNDARY, OUTSIDE }
  */
 internal fun <T> cached(compute: () -> T): Lazy<T> = lazy(LazyThreadSafetyMode.PUBLICATION, compute)
 
+/** A value found, which may be none: kept in a field, where null says it is not found yet. */
+internal class Found<T>(val value: T)
+
 /** How often something kept with an edge was given again where it would have been worked out anew: work saved, counted. */
 internal object Kept {
     @Volatile
@@ -163,16 +166,26 @@ class Edge internal constructor(
 
     val midpoint: Vec3 get() = curve.point((start + end) / 2)
 
+    // What is worked out of the edge the first time it is asked, kept in fields of its own rather than in a lazy value
+    // each ([cached]): a lazy value and the function it holds cost more than the value kept, and the RC buggy's edges and
+    // faces held 1.2 million of them (2026-11-27). Two threads may both work one out; either result is the same.
+    @Volatile
+    private var boundsKept: Aabb? = null
+
+    @Volatile
+    private var endGapKept: Double? = null
+
     /** Tight bounds, from the edge's ends and the curve's axis extremes within its span. */
-    val bounds: Aabb by cached {
+    val bounds: Aabb get() = boundsKept ?: run {
         val extremes = curve.extremes(listOf(Vec3.X, Vec3.Y, Vec3.Z), start, end)
         Aabb.of(listOf(startVertex.position, endVertex.position) + extremes.map(curve::point))
-    }
+    }.also { boundsKept = it }
 
     /** How far the edge's vertices lie from its curve's own ends. */
-    internal val endGap: Double by cached {
-        maxOf(startVertex.position.distanceTo(curve.point(start)), endVertex.position.distanceTo(curve.point(end)))
-    }
+    internal val endGap: Double get() = endGapKept ?: maxOf(
+        startVertex.position.distanceTo(curve.point(start)),
+        endVertex.position.distanceTo(curve.point(end)),
+    ).also { endGapKept = it }
 
     /** What has been worked out of this edge on the surfaces of the faces it bounds, kept for the faces a cut makes of them. */
     @Volatile
@@ -326,31 +339,64 @@ fun Face.withLoops(loops: List<Loop>): Face = Face(surface, forward, loops, name
  * them ([withLoops]): its extent, its rim on its surface, how far its edges stray off it, and whether it is a fillet
  * along a curved edge or the ball where fillets meet.
  */
-internal class FaceWork(face: Face, moved: Moved? = null) {
+internal class FaceWork(private val face: Face, private val moved: Moved? = null) {
     /** What a face moved rigidly takes from the face it was moved from, moved: its rim, its edges' strays, its points inside. */
     class Moved(val rim: () -> ParameterRim, val strays: () -> Map<Edge, Double>, val interior: () -> List<Vec3>)
 
-    val extent: Aabb by cached { extentOf(face) }
+    // Each worked out the first time it is asked and kept in a field of its own, as an edge's are ([Edge.bounds]).
+    @Volatile
+    private var extentKept: Aabb? = null
 
-    val rim: ParameterRim by cached { moved?.rim?.invoke() ?: ParameterRim.of(face) }
+    @Volatile
+    private var rimKept: ParameterRim? = null
 
-    val tiles: List<Face> by cached { tilesOf(face) }
+    @Volatile
+    private var tilesKept: List<Face>? = null
 
-    val roundTheTube: Boolean by cached { goesRoundTheTube(face) }
+    @Volatile
+    private var roundKept: Boolean? = null
 
-    val strays: Map<Edge, Double> by cached { moved?.strays?.invoke() ?: straysOf(face) }
+    @Volatile
+    private var straysKept: Map<Edge, Double>? = null
 
-    val interior: List<Vec3> by cached { moved?.interior?.invoke() ?: interiorOf(face) }
+    @Volatile
+    private var interiorKept: List<Vec3>? = null
 
-    val swept: Swept? by cached {
-        RoundWork.sweeps++
-        Swept.of(face)
-    }
+    @Volatile
+    private var sweptKept: Found<Swept?>? = null
 
-    val ball: Sphere? by cached {
-        RoundWork.balls++
-        BallAnew.sphereOf(face)
-    }
+    @Volatile
+    private var ballKept: Found<Sphere?>? = null
+
+    val extent: Aabb get() = extentKept ?: extentOf(face).also { extentKept = it }
+
+    val rim: ParameterRim get() = rimKept ?: (moved?.rim?.invoke() ?: ParameterRim.of(face)).also { rimKept = it }
+
+    val tiles: List<Face> get() = tilesKept ?: tilesOf(face).also { tilesKept = it }
+
+    val roundTheTube: Boolean get() = roundKept ?: goesRoundTheTube(face).also { roundKept = it }
+
+    val strays: Map<Edge, Double> get() = straysKept ?: (moved?.strays?.invoke() ?: straysOf(face)).also { straysKept = it }
+
+    val interior: List<Vec3> get() = interiorKept ?: (moved?.interior?.invoke() ?: interiorOf(face)).also { interiorKept = it }
+
+    val swept: Swept? get() = (
+        sweptKept ?: Found(
+            run {
+                RoundWork.sweeps++
+                Swept.of(face)
+            },
+        ).also { sweptKept = it }
+        ).value
+
+    val ball: Sphere? get() = (
+        ballKept ?: Found(
+            run {
+                RoundWork.balls++
+                BallAnew.sphereOf(face)
+            },
+        ).also { ballKept = it }
+        ).value
 
     val sweptAmong = KeptAmong<Swept?>()
 
@@ -386,7 +432,30 @@ class Face internal constructor(
     /** Every name this face answers to: those it is given, and its own, whoever made it. */
     val origins: Set<FaceName> = if (name in origins) origins else origins + name
 
-    val edges: List<Edge> by cached { loops.flatMap { loop -> loop.coedges.map(Coedge::edge) }.distinct() }
+    // What is worked out of the face the first time it is asked, each kept in a field of its own, as an edge's are
+    // ([Edge.bounds]).
+    @Volatile
+    private var edgesKept: List<Edge>? = null
+
+    @Volatile
+    private var edgeTreeKept: BoxTree? = null
+
+    @Volatile
+    private var boundsKept: Aabb? = null
+
+    @Volatile
+    private var workKept: FaceWork? = null
+
+    @Volatile
+    private var reachKept: Double? = null
+
+    @Volatile
+    private var measureKept: Integrals? = null
+
+    @Volatile
+    private var aloneKept: BodyCheck.Alone? = null
+
+    val edges: List<Edge> get() = edgesKept ?: loops.flatMap { loop -> loop.coedges.map(Coedge::edge) }.distinct().also { edgesKept = it }
 
     /**
      * How far from any point of its box anything it is measured by may lie: its points, and a round face's axis or
@@ -399,18 +468,18 @@ class Face internal constructor(
     }
 
     /** Its edges' boxes in a tree, found once: the edges near a point or crossing a scan are gone down to, never all tested. */
-    internal val edgeTree: BoxTree by cached { BoxTree(edges.map(Edge::bounds)) }
+    internal val edgeTree: BoxTree get() = edgeTreeKept ?: BoxTree(edges.map(Edge::bounds)).also { edgeTreeKept = it }
 
     /** Tight bounds: its edges' and, on a surface that swells beyond them, where it does ([boxFrom]); a whole face's, its tiles'. */
-    val bounds: Aabb by cached {
+    val bounds: Aabb get() = boundsKept ?: (
         if (tiled) tiles.map(Face::bounds).reduce(Aabb::union) else boxFrom(edges.map(Edge::bounds).reduce(Aabb::union))
-    }
+        ).also { boundsKept = it }
 
     /** What is worked out of the face's surface and loops: its own, or that of the face it was made again from ([withLoops]). */
     @Volatile
     private var given: FaceWork? = null
 
-    private val work: FaceWork by cached { given ?: FaceWork(this) }
+    private val work: FaceWork get() = workKept ?: (given ?: FaceWork(this)).also { workKept = it }
 
     /** Takes what was worked out of [face], a face on the same surface, the same way round, with the same loops. */
     internal fun shareWork(face: Face) {
@@ -483,18 +552,17 @@ class Face internal constructor(
      * How far past its edges' box the face may reach: as far as a file's edge strays off the surface beyond the model
      * resolution, the face's own boundary on its surface lying that far from the edge.
      */
-    internal val reach: Double by cached { strays.values.filter { it > Tolerance.DEFAULT.linear }.maxOrNull() ?: 0.0 }
-
-    private val measuring = cached { measureOf(this) }
+    internal val reach: Double get() = reachKept
+        ?: (strays.values.filter { it > Tolerance.DEFAULT.linear }.maxOrNull() ?: 0.0).also { reachKept = it }
 
     /** What the face adds to its solid's volume, area and moments ([measureOf]), integrated once whichever solids hold it. */
-    internal val measure: Integrals by measuring
+    internal val measure: Integrals get() = measureKept ?: measureOf(this).also { measureKept = it }
 
     /** Whether the face is measured already ([measure]): its area and moments are then had at once. */
-    val measured: Boolean get() = measuring.isInitialized()
+    val measured: Boolean get() = measureKept != null
 
     /** What a check finds of the face alone ([BodyCheck.alone]), found once whichever solids hold it. */
-    internal val alone: BodyCheck.Alone by cached { BodyCheck.alone(this) }
+    internal val alone: BodyCheck.Alone get() = aloneKept ?: BodyCheck.alone(this).also { aloneKept = it }
 
     /** The face as a fillet along a curved edge ([Swept.of]), found once whichever solids hold it. */
     internal val swept: Swept? get() = work.swept

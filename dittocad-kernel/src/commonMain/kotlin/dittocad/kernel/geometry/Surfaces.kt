@@ -58,6 +58,19 @@ sealed interface Surface {
 }
 
 /**
+ * [Surface.signedDistance] of the point ([x], [y], [z]): no point made where a formula gives it, for a search asking it
+ * often, and the same number the point gives.
+ */
+fun Surface.signedDistance(x: Double, y: Double, z: Double): Double = when (this) {
+    is Plane -> signedDistance(x, y, z)
+    is Cylinder -> signedDistance(x, y, z)
+    is Sphere -> signedDistance(x, y, z)
+    is Torus -> signedDistance(x, y, z)
+    is Cone -> signedDistance(x, y, z)
+    else -> signedDistance(Vec3(x, y, z))
+}
+
+/**
  * Whether this surface carried along [way] lies where it lay near [at], a point of it: a plane along itself, a
  * cylinder along its axis.
  */
@@ -149,7 +162,11 @@ class Scan(
         this(planePoint, planeNormal, side, { p: Vec3 -> (p - planePoint) dot along }, surfacePoint = surfacePoint)
 
     /** The signed distance of [p] from the plane. Curves crossing the path change its sign. */
-    fun offset(p: Vec3): Double = (p - planePoint) dot planeNormal
+    fun offset(p: Vec3): Double = offset(p.x, p.y, p.z)
+
+    /** [offset] of the point ([x], [y], [z]), as the vectors work it: no point made, for a root sought along a curve. */
+    fun offset(x: Double, y: Double, z: Double): Double =
+        (x - planePoint.x) * planeNormal.x + (y - planePoint.y) * planeNormal.y + (z - planePoint.z) * planeNormal.z
 
     val normal: Vec3 get() = planeNormal
 
@@ -174,7 +191,13 @@ data class Plane(val frame: Frame) : Surface {
 
     override val linearInV: Boolean get() = true
 
-    override fun point(uv: Vec2): Vec3 = frame.origin + frame.x * uv.x + frame.y * uv.y
+    // A coordinate at a time, in the order the vector sum takes: the same point, no vector made on the way.
+    override fun point(uv: Vec2): Vec3 {
+        val o = frame.origin
+        val x = frame.x
+        val y = frame.y
+        return Vec3(o.x + x.x * uv.x + y.x * uv.y, o.y + x.y * uv.x + y.y * uv.y, o.z + x.z * uv.x + y.z * uv.y)
+    }
 
     override fun normal(uv: Vec2): Vec3 = frame.z
 
@@ -183,7 +206,15 @@ data class Plane(val frame: Frame) : Surface {
         return Vec2(offset dot frame.x, offset dot frame.y)
     }
 
-    override fun signedDistance(p: Vec3): Double = (p - frame.origin) dot frame.z
+    override fun signedDistance(p: Vec3): Double = signedDistance(p.x, p.y, p.z)
+
+    // A coordinate at a time, as (p - origin) · z works it out.
+    fun signedDistance(x: Double, y: Double, z: Double): Double {
+        val ox = x - frame.origin.x
+        val oy = y - frame.origin.y
+        val oz = z - frame.origin.z
+        return ox * frame.z.x + oy * frame.z.y + oz * frame.z.z
+    }
 
     override fun uRate(uv: Vec2, tangent: Vec3): Double = tangent dot frame.x
 
@@ -218,7 +249,21 @@ data class Cylinder(val frame: Frame, val radius: Double) : Surface {
 
     private fun circumferential(u: Double): Vec3 = frame.y * cos(u) - frame.x * sin(u)
 
-    override fun point(uv: Vec2): Vec3 = frame.origin + radial(uv.x) * radius + frame.z * uv.y
+    // A coordinate at a time, in the order the vector sum takes: the same point, no vector made on the way.
+    override fun point(uv: Vec2): Vec3 {
+        val c = cos(uv.x)
+        val s = sin(uv.x)
+        val o = frame.origin
+        val x = frame.x
+        val y = frame.y
+        val z = frame.z
+        val v = uv.y
+        return Vec3(
+            o.x + (x.x * c + y.x * s) * radius + z.x * v,
+            o.y + (x.y * c + y.y * s) * radius + z.y * v,
+            o.z + (x.z * c + y.z * s) * radius + z.z * v,
+        )
+    }
 
     override fun normal(uv: Vec2): Vec3 = radial(uv.x)
 
@@ -227,10 +272,18 @@ data class Cylinder(val frame: Frame, val radius: Double) : Surface {
         return Vec2(wrapped(atan2(offset dot frame.y, offset dot frame.x), 0.0, TWO_PI), offset dot frame.z)
     }
 
-    override fun signedDistance(p: Vec3): Double {
-        val offset = p - frame.origin
-        val height = offset dot frame.z
-        return (offset - frame.z * height).length - radius
+    override fun signedDistance(p: Vec3): Double = signedDistance(p.x, p.y, p.z)
+
+    // A coordinate at a time, as the offset from the axis, less its height along it, works it out.
+    fun signedDistance(x: Double, y: Double, z: Double): Double {
+        val ox = x - frame.origin.x
+        val oy = y - frame.origin.y
+        val oz = z - frame.origin.z
+        val height = ox * frame.z.x + oy * frame.z.y + oz * frame.z.z
+        val ax = ox - frame.z.x * height
+        val ay = oy - frame.z.y * height
+        val az = oz - frame.z.z * height
+        return sqrt(ax * ax + ay * ay + az * az) - radius
     }
 
     override fun uRate(uv: Vec2, tangent: Vec3): Double = (tangent dot circumferential(uv.x)) / radius
@@ -262,7 +315,22 @@ data class Sphere(val frame: Frame, val radius: Double) : Surface {
 
     private fun radial(uv: Vec2): Vec3 = around(uv.x) * cos(uv.y) + frame.z * sin(uv.y)
 
-    override fun point(uv: Vec2): Vec3 = frame.origin + radial(uv) * radius
+    // A coordinate at a time, in the order the vector sum takes: the same point, no vector made on the way.
+    override fun point(uv: Vec2): Vec3 {
+        val c = cos(uv.x)
+        val s = sin(uv.x)
+        val cv = cos(uv.y)
+        val sv = sin(uv.y)
+        val o = frame.origin
+        val x = frame.x
+        val y = frame.y
+        val z = frame.z
+        return Vec3(
+            o.x + ((x.x * c + y.x * s) * cv + z.x * sv) * radius,
+            o.y + ((x.y * c + y.y * s) * cv + z.y * sv) * radius,
+            o.z + ((x.z * c + y.z * s) * cv + z.z * sv) * radius,
+        )
+    }
 
     override fun normal(uv: Vec2): Vec3 = radial(uv)
 
@@ -272,7 +340,15 @@ data class Sphere(val frame: Frame, val radius: Double) : Surface {
         return Vec2(wrapped(atan2(offset dot frame.y, offset dot frame.x), 0.0, TWO_PI), atan2(offset dot frame.z, across))
     }
 
-    override fun signedDistance(p: Vec3): Double = p.distanceTo(frame.origin) - radius
+    override fun signedDistance(p: Vec3): Double = signedDistance(p.x, p.y, p.z)
+
+    // A coordinate at a time, as the distance from the centre works it out.
+    fun signedDistance(x: Double, y: Double, z: Double): Double {
+        val ox = x - frame.origin.x
+        val oy = y - frame.origin.y
+        val oz = z - frame.origin.z
+        return sqrt(ox * ox + oy * oy + oz * oz) - radius
+    }
 
     override fun uRate(uv: Vec2, tangent: Vec3): Double = (tangent dot circumferential(uv.x)) / (radius * cos(uv.y))
 
@@ -306,7 +382,25 @@ data class Torus(val frame: Frame, val major: Double, val minor: Double, val sea
 
     private fun tube(uv: Vec2): Vec3 = around(uv.x) * cos(uv.y) + frame.z * sin(uv.y)
 
-    override fun point(uv: Vec2): Vec3 = frame.origin + around(uv.x) * major + tube(uv) * minor
+    // A coordinate at a time, in the order the vector sum takes: the same point, no vector made on the way.
+    override fun point(uv: Vec2): Vec3 {
+        val c = cos(uv.x)
+        val s = sin(uv.x)
+        val cv = cos(uv.y)
+        val sv = sin(uv.y)
+        val o = frame.origin
+        val x = frame.x
+        val y = frame.y
+        val z = frame.z
+        val ax = x.x * c + y.x * s
+        val ay = x.y * c + y.y * s
+        val az = x.z * c + y.z * s
+        return Vec3(
+            o.x + ax * major + (ax * cv + z.x * sv) * minor,
+            o.y + ay * major + (ay * cv + z.y * sv) * minor,
+            o.z + az * major + (az * cv + z.z * sv) * minor,
+        )
+    }
 
     override fun normal(uv: Vec2): Vec3 = tube(uv)
 
@@ -317,9 +411,23 @@ data class Torus(val frame: Frame, val major: Double, val minor: Double, val sea
         return Vec2(wrapped(atan2(offset dot frame.y, offset dot frame.x), 0.0, TWO_PI), v)
     }
 
-    override fun signedDistance(p: Vec3): Double {
-        val offset = p - frame.origin
-        return hypot(hypot(offset dot frame.x, offset dot frame.y) - major, offset dot frame.z) - minor
+    override fun signedDistance(p: Vec3): Double = signedDistance(p.x, p.y, p.z)
+
+    // A coordinate at a time, as the offset from the centre in the frame works it out.
+    fun signedDistance(x: Double, y: Double, z: Double): Double {
+        val ox = x - frame.origin.x
+        val oy = y - frame.origin.y
+        val oz = z - frame.origin.z
+        return hypot(
+            hypot((ox * frame.x.x + oy * frame.x.y + oz * frame.x.z), (ox * frame.y.x + oy * frame.y.y + oz * frame.y.z)) - major,
+            (
+                ox *
+                    frame.z.x +
+                    oy * frame.z.y +
+                    oz * frame.z.z
+                ),
+        ) -
+            minor
     }
 
     override fun uRate(uv: Vec2, tangent: Vec3): Double = (tangent dot circumferential(uv.x)) / (major + minor * cos(uv.y))
@@ -356,7 +464,22 @@ data class Cone(val frame: Frame, val radius: Double, val slope: Double) : Surfa
 
     private fun at(v: Double): Double = radius + slope * v
 
-    override fun point(uv: Vec2): Vec3 = frame.origin + around(uv.x) * at(uv.y) + frame.z * uv.y
+    // A coordinate at a time, in the order the vector sum takes: the same point, no vector made on the way.
+    override fun point(uv: Vec2): Vec3 {
+        val c = cos(uv.x)
+        val s = sin(uv.x)
+        val r = at(uv.y)
+        val v = uv.y
+        val o = frame.origin
+        val x = frame.x
+        val y = frame.y
+        val z = frame.z
+        return Vec3(
+            o.x + (x.x * c + y.x * s) * r + z.x * v,
+            o.y + (x.y * c + y.y * s) * r + z.y * v,
+            o.z + (x.z * c + y.z * s) * r + z.z * v,
+        )
+    }
 
     override fun normal(uv: Vec2): Vec3 = (around(uv.x) - frame.z * slope).normalized()
 
@@ -367,9 +490,18 @@ data class Cone(val frame: Frame, val radius: Double, val slope: Double) : Surfa
         return Vec2(wrapped(atan2(offset dot frame.y, offset dot frame.x), 0.0, TWO_PI), height)
     }
 
-    override fun signedDistance(p: Vec3): Double {
-        val offset = p - frame.origin
-        return (hypot(offset dot frame.x, offset dot frame.y) - at(offset dot frame.z)) / sqrt(1.0 + slope * slope)
+    override fun signedDistance(p: Vec3): Double = signedDistance(p.x, p.y, p.z)
+
+    // A coordinate at a time, as the offset from the apex in the frame works it out.
+    fun signedDistance(x: Double, y: Double, z: Double): Double {
+        val ox = x - frame.origin.x
+        val oy = y - frame.origin.y
+        val oz = z - frame.origin.z
+        return (
+            hypot((ox * frame.x.x + oy * frame.x.y + oz * frame.x.z), (ox * frame.y.x + oy * frame.y.y + oz * frame.y.z)) -
+                at((ox * frame.z.x + oy * frame.z.y + oz * frame.z.z))
+            ) /
+            sqrt(1.0 + slope * slope)
     }
 
     override fun uRate(uv: Vec2, tangent: Vec3): Double = (tangent dot circumferential(uv.x)) / at(uv.y)

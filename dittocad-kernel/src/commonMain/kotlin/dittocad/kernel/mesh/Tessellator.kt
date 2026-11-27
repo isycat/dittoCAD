@@ -48,6 +48,7 @@ import dittocad.kernel.geometry.curvatureBound
 import dittocad.kernel.geometry.ends
 import dittocad.kernel.geometry.isFlat
 import dittocad.kernel.geometry.isSearched
+import dittocad.kernel.geometry.signedDistance
 import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
@@ -58,9 +59,11 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.Found
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.parametersFrom
 import dittocad.numbers.Message
+import kotlin.concurrent.Volatile
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
@@ -89,21 +92,30 @@ class FaceMesh internal constructor(
     // The box a mesh this one keeps the points of found already.
     private var boxKept: Aabb? = null
 
+    // Its box and centroid once found, each in a field of its own, as an edge's and a face's are ([Edge.bounds]).
+    @Volatile
+    private var boxFound: Found<Aabb?>? = null
+
+    @Volatile
+    private var centroidFound: Found<Vec3?>? = null
+
     /** A box round its points, null where it has none: found once for its points, however many edits keep them. */
-    val box: Aabb? by lazy { boxKept ?: positions.takeIf { it.isNotEmpty() }?.let(Aabb::of) }
+    val box: Aabb? get() = (boxFound ?: Found(boxKept ?: positions.takeIf { it.isNotEmpty() }?.let(Aabb::of)).also { boxFound = it }).value
 
     /** This mesh for [face], made anew of the same edges divided as they were: its points, and their box, kept. */
     internal fun keptFor(face: Face): FaceMesh =
         FaceMesh(face, positions, normals, triangles, passing, laid?.on(face)).also { it.boxKept = box }
 
     /** The middle of its area, each triangle weighed by its own: found once a mesh; null for a face of no area. */
-    val centroid: Vec3? by lazy {
+    val centroid: Vec3? get() = (centroidFound ?: Found(centroidOf()).also { centroidFound = it }).value
+
+    private fun centroidOf(): Vec3? {
         val weighed = (0 until triangles.size / TRIANGLE_CORNERS).map { triangle ->
             val (a, b, c) = (0 until TRIANGLE_CORNERS).map { positions[triangles[triangle * TRIANGLE_CORNERS + it]] }
             ((b - a) cross (c - a)).length to (a + b + c) / TRIANGLE_CORNERS.toDouble()
         }
         val area = weighed.sumOf { it.first }
-        if (area > 0.0) weighed.fold(Vec3.ZERO) { sum, (weight, middle) -> sum + middle * weight } / area else null
+        return if (area > 0.0) weighed.fold(Vec3.ZERO) { sum, (weight, middle) -> sum + middle * weight } / area else null
     }
 }
 
@@ -572,7 +584,7 @@ class Tessellator(
      * where that lies off the surface ([welded]), found among the face's points on its edges, [rims], where the loops
      * [unwrapped] have none for it; the surface's elsewhere.
      */
-    private fun positions(placed: Placed, used: List<Int>, boundary: Int, rims: List<List<Vec3>>, unwrapped: List<Unwrapped>): List<Vec3> {
+    private fun positions(placed: Placed, used: IntArray, boundary: Int, rims: List<List<Vec3>>, unwrapped: List<Unwrapped>): List<Vec3> {
         val edges = buildMap { unwrapped.forEach { putAll(it.edges) } }
         val feet = buildMap { unwrapped.forEach { putAll(it.points) } }
         val welds by lazy { Welds(rims.flatten(), unwrapped.maxOfOrNull { it.gap } ?: 0.0) }
@@ -600,7 +612,7 @@ class Tessellator(
      * The normals of [face] at the points [used] of [placed], at [positions]: where a point's parameters are found by a
      * search, the chart already holds them, its normal turned outward; else the surface's own.
      */
-    private fun normalsAt(face: Face, placed: Placed, used: List<Int>, positions: List<Vec3>): List<Vec3> = if (face.surface.isSearched) {
+    private fun normalsAt(face: Face, placed: Placed, used: IntArray, positions: List<Vec3>): List<Vec3> = if (face.surface.isSearched) {
         used.map { placed.normal(it).let { normal -> if (face.forward) normal else -normal } }
     } else {
         positions.map(face::normalAt)
@@ -610,7 +622,7 @@ class Tessellator(
      * How a mesh of the points [used] of what was [placed] lies in its chart: which of them each of its face's loops,
      * [unwrapped], runs through, but one that goes round the surface or has a point that is not among them.
      */
-    private fun laid(unwrapped: List<Unwrapped>, placed: Placed, used: List<Int>, canonical: Boolean): Laid {
+    private fun laid(unwrapped: List<Unwrapped>, placed: Placed, used: IntArray, canonical: Boolean): Laid {
         val chart = placed.chart
         val triangulation = placed.triangulation
         val numbers = renumbered(used, triangulation.points.size)
@@ -714,13 +726,16 @@ class Tessellator(
 
     /** Whether [p], in triangle [index], lies further than [margin] from its corners and from its sides that are the boundary's. */
     private fun clear(index: Int, p: Vec2, triangulation: Triangulation, margin: Double): Boolean {
-        val corners = triangulation.triangle(index)!!.map(triangulation.points::get)
-        return corners.indices.all { side ->
-            val (a, b) = corners[side] to corners[(side + 1) % TRIANGLE]
-            val along = ((p - a) dot (b - a)) / ((b - a) dot (b - a))
-            val nearest = a + (b - a) * along.coerceIn(0.0, 1.0)
-            p.distanceTo(a) > margin && (!triangulation.isConstrained(index, side) || p.distanceTo(nearest) > margin)
+        // Corner by corner, number by number: asked of every seed of a pattern, the corners and vectors each made were
+        // the most a curved face's meshing made of any one thing.
+        val points = triangulation.points
+        for (side in 0 until TRIANGLE) {
+            val a = points[triangulation.corner(index, side)]
+            val b = points[triangulation.corner(index, (side + 1) % TRIANGLE)]
+            if (!(p.distanceTo(a) > margin)) return false
+            if (triangulation.isConstrained(index, side) && !(nearestGap(p, a, b) > margin)) return false
         }
+        return true
     }
 
     /**
@@ -866,7 +881,7 @@ class Tessellator(
      * place.
      */
     private fun straying(index: Int, placed: Placed): Double = placed.measured(index) {
-        val corners = placed.triangulation.triangle(index)!!
+        val corners = placed.cornersOf(index)
         if (tooLong(corners, placed)) return@measured Double.POSITIVE_INFINITY
         val stray = (0 until TRIANGLE).fold(placed.straying(corners)) { most, side ->
             val skipped = most > chordTolerance || placed.triangulation.isConstrained(index, side)
@@ -885,7 +900,9 @@ class Tessellator(
     private fun tooLong(corners: IntArray, placed: Placed): Boolean = longestSide.isFinite() && longestOf(corners, placed) > longestSide
 
     private fun longestOf(corners: IntArray, placed: Placed): Double {
-        val (a, b, c) = Triple(placed[corners[0]], placed[corners[1]], placed[corners[2]])
+        val a = placed[corners[0]]
+        val b = placed[corners[1]]
+        val c = placed[corners[2]]
         return maxOf(a.distanceTo(b), b.distanceTo(c), c.distanceTo(a))
     }
 
@@ -899,7 +916,9 @@ class Tessellator(
      */
     private fun turning(index: Int, corners: IntArray, placed: Placed): Boolean {
         if (normalTurn.isInfinite() || corners.indices.any { placed.triangulation.isConstrained(index, it) }) return false
-        val (a, b, c) = Triple(placed[corners[0]], placed[corners[1]], placed[corners[2]])
+        val a = placed[corners[0]]
+        val b = placed[corners[1]]
+        val c = placed[corners[2]]
         val normal = (b - a) cross (c - a)
         // A triangle this small may tilt by that much within the tolerance alone: smaller ones would tilt no less.
         if (normal.length == 0.0 || longestOf(corners, placed) <= chordTolerance / tan(normalTurn)) return false
@@ -973,8 +992,8 @@ class Tessellator(
  * boundary's were found when its loops were laid in the chart, and are [given].
  */
 internal class Placed(val triangulation: Triangulation, val chart: Chart, private val given: Map<Vec2, Vec3>) {
-    private val known = ArrayList<Vec3?>()
-    private val normals = ArrayList<Vec3?>()
+    private val known = ArrayList<Vec3?>(triangulation.points.size)
+    private val normals = ArrayList<Vec3?>(triangulation.points.size)
 
     /** Whether a point's normal is read from the chart: taken with the point, the surface gives both at one evaluation. */
     private val charted = chart.face.surface.isSearched
@@ -1005,25 +1024,44 @@ internal class Placed(val triangulation: Triangulation, val chart: Chart, privat
             ?: chart.normal(triangulation.points[index]).also { normals[index] = it }
     }
 
-    /** The middle of the surface's points at [corners], where a flat piece between them has its own. */
-    fun flat(corners: IntArray): Vec3 {
-        val count = corners.size.toDouble()
-        return Vec3(corners.sumOf { this[it].x } / count, corners.sumOf { this[it].y } / count, corners.sumOf { this[it].z } / count)
-    }
-
     /**
      * How far the middle of the mesh points [corners], taken flat between them, lies from the surface. Where that is a
      * formula it is asked of the surface itself: the middle may lie along the surface from the chart's middle, which is
      * no straying, and at an apex, where every angle round the axis is one point, the chart's middle is no guide.
      * Elsewhere that distance is a search, far dearer than the mesh it guides: the middle is measured from the chart's
-     * middle on the surface, square to the surface there.
+     * middle on the surface, square to the surface there. The middle is summed number by number, as a sum of each
+     * coordinate over the corners: asked of every triangle and side a mesh makes.
      */
     fun straying(corners: IntArray): Double {
         MeshWork.measured()
-        if (!charted) return abs(chart.face.surface.signedDistance(flat(corners)))
-        val points = triangulation.points
         val count = corners.size.toDouble()
-        return chart.stray(flat(corners), Vec2(corners.sumOf { points[it].x } / count, corners.sumOf { points[it].y } / count))
+        var x = 0.0
+        var y = 0.0
+        var z = 0.0
+        for (corner in corners) {
+            val at = this[corner]
+            x += at.x
+            y += at.y
+            z += at.z
+        }
+        if (!charted) return abs(chart.face.surface.signedDistance(x / count, y / count, z / count))
+        val points = triangulation.points
+        return chart.stray(
+            Vec3(x / count, y / count, z / count),
+            Vec2(
+                corners.sumOf { points[it].x } / count,
+                corners.sumOf { points[it].y } / count,
+            ),
+        )
+    }
+
+    // The corners of the triangle and of the side asked last ([cornersOf], [sideStraying]), written over for each.
+    private val triangleCorners = IntArray(TRIANGLE)
+    private val sideCorners = IntArray(2)
+
+    /** The points of live triangle [index], written into one array kept for it: good until the next triangle is asked. */
+    fun cornersOf(index: Int): IntArray = triangleCorners.also { corners ->
+        for (k in 0 until TRIANGLE) corners[k] = triangulation.corner(index, k)
     }
 
     /** How far each triangle strays, and the middle of each of its three sides, by the triangle's index: not a number until measured. */
@@ -1032,7 +1070,9 @@ internal class Placed(val triangulation: Triangulation, val chart: Chart, privat
 
     private fun room(index: Int) {
         if (index < triangles.size) return
-        val size = maxOf(index + 1, triangles.size * 2)
+        // Room at once for every triangle made so far, then twice as much: grown from one, both were copied a dozen
+        // times over for each face refined.
+        val size = maxOf(index + 1, triangles.size * 2, triangulation.made)
         triangles = triangles.copyOf(size).also { it.fill(Double.NaN, triangles.size) }
         sides = sides.copyOf(size * TRIANGLE).also { it.fill(Double.NaN, sides.size) }
     }
@@ -1052,8 +1092,14 @@ internal class Placed(val triangulation: Triangulation, val chart: Chart, privat
         room(index)
         val slot = index * TRIANGLE + side
         if (sides[slot].isNaN()) {
-            val (from, to) = triangulation.corner(index, side) to triangulation.corner(index, (side + 1) % TRIANGLE)
-            sides[slot] = across(index, side, to).takeIf { !it.isNaN() } ?: straying(intArrayOf(from, to))
+            val from = triangulation.corner(index, side)
+            val to = triangulation.corner(index, (side + 1) % TRIANGLE)
+            sides[slot] = across(index, side, to).takeIf { !it.isNaN() } ?: straying(
+                sideCorners.also {
+                    it[0] = from
+                    it[1] = to
+                },
+            )
         }
         return sides[slot]
     }
@@ -1794,3 +1840,14 @@ internal class Chart(
 
 /** The fewest corners a loop has. */
 private const val CORNERS = 3
+
+/** How far [p] lies from the nearest point of the side from [a] to [b], as the vectors work it out. */
+private fun nearestGap(p: Vec2, a: Vec2, b: Vec2): Double {
+    val ux = b.x - a.x
+    val uy = b.y - a.y
+    val along = ((p.x - a.x) * ux + (p.y - a.y) * uy) / (ux * ux + uy * uy)
+    val t = along.coerceIn(0.0, 1.0)
+    val dx = p.x - (a.x + ux * t)
+    val dy = p.y - (a.y + uy * t)
+    return sqrt(dx * dx + dy * dy)
+}

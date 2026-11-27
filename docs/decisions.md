@@ -100,6 +100,11 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
 
 ### Decided by the coordinator while the owner was away; hers to reverse
 
+- **An overlap within the file's own accuracy is where two parts touch.** A lump of what two parts share that is no
+  thicker anywhere than the resolution their file holds them to (the meeting tolerance, from how far the file's own
+  edges stray) is a seated contact, not a clash: a set screw in a ball's hole, the ball's face dipping into the hole by
+  up to 0.001 mm where the file is accurate to 0.002 mm, made four 7e-6 mm³ "clashes" in the RC buggy. No new number
+  and no stored field: the accuracy is the file's own. An overlap thicker than that anywhere is a clash as before.
 - **Our own copy of skiko, keeping Skia's compiled shaders on disk.** The window's first frame spends 119 to 217 ms
   compiling Skia's Direct3D shaders on the window's thread (the local machine, 2026-11-26), and skiko gives no way to hand Skia a
   persistent shader cache. The app keeps its own copy of skiko, as it does of kool: as small a change as does it, in
@@ -108,3 +113,13 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
   compiles it with `D3DCompile` again at every launch (`GrD3DPipelineStateBuilder::loadHLSLFromCache`), and the
   pipeline states are made anew too, so the copy would save the translation alone, not the compile. Keeping the
   compiled shaders needs a change to Skia itself, which skiko ships prebuilt: not started without the owner's word.
+
+## 2026-11-27
+
+### Decided by the coordinator while the owner was away; hers to reverse
+
+- **A part's colour follows its id, not its place in the list.** Each part's colour was the palette's at its place
+  among the parts, so taking an early part away recoloured every part after it, and showing them again cost as much
+  as there were parts after it (PERF-60). Now each part's colour is the palette's at the number in its id (P1 the
+  first colour, as before). A file none of whose parts was ever taken away or reordered looks just as it did. Once one
+  is taken away, the others keep their colours instead of all moving along. No stored field: the id is already saved.

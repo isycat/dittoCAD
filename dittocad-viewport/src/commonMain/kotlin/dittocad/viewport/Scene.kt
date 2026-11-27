@@ -224,6 +224,9 @@ class SceneBodies private constructor(
      */
     class Shared(val count: Int, val differing: Set<Int>)
 
+    // Boxes round the first bodies and round the last, found once for these bodies ([boxApart]).
+    internal val boxRuns: BoxRuns by lazy { BoxRuns(bodies) }
+
     /** Where the faces of the body at [at] start among theirs. */
     internal fun firstAt(at: Int): Int = if (at < leadCount) checkNotNull(lead).firstAt(at) else leadFaces + firsts[at - leadCount]
 
@@ -272,6 +275,30 @@ private class Patched<T>(private val base: List<T>, patches: Map<Int, T>) : Abst
     }
 }
 
+/** A box round the bodies as drawn but those at the places [apart], as [SceneBodies.box]; null where none of them has a point. */
+fun SceneBodies.boxApart(apart: IntRange): Aabb? = if (apart.isEmpty()) box else boxRuns.apart(apart)
+
+/** Boxes round the first of [bodies] and round the last, by how many: a box round all but a run of them from two. */
+internal class BoxRuns(bodies: List<SceneBody>) {
+    private val before = bodies.runningFold(null as Aabb?) { box, body -> listOfNotNull(box, body.mesh.box).reduceOrNull(Aabb::union) }
+    private val after = bodies.asReversed().runningFold(null as Aabb?) { box, body ->
+        listOfNotNull(box, body.mesh.box).reduceOrNull(Aabb::union)
+    }
+
+    /** A box round the bodies but those at the places [apart]. */
+    fun apart(apart: IntRange): Aabb? = listOfNotNull(before[apart.first], after[before.size - 2 - apart.last]).reduceOrNull(Aabb::union)
+}
+
+/** How many faces the bodies before the one at [at] have: all of theirs where [at] is past the last. */
+internal fun SceneBodies.facesBefore(at: Int): Int = if (at >= bodies.size) faceCount else firstAt(at)
+
+/** [base]'s items but the [count] from [first], read through, never copied. */
+class Apart<T>(private val base: List<T>, private val first: Int, private val count: Int) : AbstractList<T>() {
+    override val size: Int get() = base.size - count
+
+    override fun get(index: Int): T = base[if (index < first) index else index + count]
+}
+
 /** [head]'s items, then [tail]'s, read through, never copied. */
 private class Joined<T>(private val head: List<T>, private val tail: List<T>) : AbstractList<T>() {
     override val size: Int get() = head.size + tail.size
@@ -296,8 +323,15 @@ class Scene(
      * none of the others again ([seenAfter] reads a point of theirs where it is drawn).
      */
     val afterSeen: Transform? = null,
+    /**
+     * The places among [after]'s bodies of those it does not draw: the part it draws as its own, which [after] holds too
+     * where the assembly places it, so the bodies after its own are the same whichever part is opened, and a part opened
+     * or left finds none of the others again (PERF-67). Empty where it draws them all.
+     */
+    val aside: IntRange = IntRange.EMPTY,
 ) {
-    constructor(own: List<SceneBody>, after: SceneBodies, afterSeen: Transform? = null) : this(SceneBodies(own), after, afterSeen)
+    constructor(own: List<SceneBody>, after: SceneBodies, afterSeen: Transform? = null, aside: IntRange = IntRange.EMPTY) :
+        this(SceneBodies(own), after, afterSeen, aside)
 
     constructor(bodies: List<SceneBody>) : this(bodies, SceneBodies.NONE)
 
@@ -307,8 +341,20 @@ class Scene(
     /** Its own bodies as found, for a scene that draws them as this one does to find them no more. */
     val found: SceneBodies get() = ownIndex
 
+    // How many of [after]'s bodies it does not draw ([aside]), and where their faces start and how many they have among
+    // [after]'s faces.
+    private val asideCount = if (aside.isEmpty()) 0 else aside.last - aside.first + 1
+    private val asideFirstFace = if (asideCount == 0) 0 else after.firstAt(aside.first)
+    private val asideFaceCount = if (asideCount == 0) 0 else after.facesBefore(aside.last + 1) - asideFirstFace
+
+    /** The places among [after]'s faces of those of the bodies it does not draw ([aside]). */
+    val asideFaces: IntRange = if (asideCount == 0) IntRange.EMPTY else asideFirstFace until asideFirstFace + asideFaceCount
+
+    /** The bodies drawn after its own: [after]'s, but those [aside]. */
+    val afterDrawn: List<SceneBody> = if (asideCount == 0) after.bodies else Apart(after.bodies, aside.first, asideCount)
+
     /** Every body drawn: its own, then those after them. */
-    val bodies: List<SceneBody> = if (after.bodies.isEmpty()) own else Joined(own, after.bodies)
+    val bodies: List<SceneBody> = if (afterDrawn.isEmpty()) own else Joined(own, afterDrawn)
 
     /**
      * A box round every body drawn, from their meshes' boxes ([SceneBodies.box]): the bodies after its own bounded once
@@ -316,7 +362,7 @@ class Scene(
      * bounds of every volume, worked out of each face's curves on the window's thread, held the RC buggy half a second
      * at each release of a turn (2026-11-26).
      */
-    val box: Aabb? by lazy { listOfNotNull(ownIndex.box, after.box?.let { seenAfter(it) }).reduceOrNull(Aabb::union) }
+    val box: Aabb? by lazy { listOfNotNull(ownIndex.box, after.boxApart(aside)?.let { seenAfter(it) }).reduceOrNull(Aabb::union) }
 
     /** The faces, corners and pieces of edges indexed and looked up, and what has been asked of them. */
     val work = Work()
@@ -324,11 +370,25 @@ class Scene(
     private val ownCount = own.size
 
     /** How many faces the scene draws: the highest id a face has. */
-    val faceCount: Int = ownIndex.faceCount + after.faceCount
+    val faceCount: Int = ownIndex.faceCount + after.faceCount - asideFaceCount
+
+    // The place among [after]'s bodies of the body at [at] among [bodies], one drawn after its own.
+    private fun afterAt(at: Int): Int = (at - ownCount).let { if (asideCount > 0 && it >= aside.first) it + asideCount else it }
+
+    // The place among [bodies] of the body at [at] among [after]'s; null for one [aside].
+    private fun drawnOf(at: Int): Int? = when {
+        asideCount == 0 || at < aside.first -> ownCount + at
+        at <= aside.last -> null
+        else -> ownCount + at - asideCount
+    }
 
     // Where the faces of the body at [at] start among the scene's: a face's id is found from its body and its place in
     // the body's mesh, which the mesh keeps however many scenes draw it.
-    private fun firstOf(at: Int): Int = if (at < ownCount) ownIndex.firstAt(at) else ownIndex.faceCount + after.firstAt(at - ownCount)
+    private fun firstOf(at: Int): Int = if (at < ownCount) {
+        ownIndex.firstAt(at)
+    } else {
+        afterAt(at).let { ownIndex.faceCount + after.firstAt(it) - if (asideCount > 0 && it > aside.last) asideFaceCount else 0 }
+    }
 
     /**
      * Every face, in id order: each body's keys read through, never copied into one list, so a scene made each step of
@@ -351,16 +411,17 @@ class Scene(
 
     private fun keysOf(at: Int): List<FaceKey> = bodies[at].keys(work)
 
-    private fun bodyHolding(face: Int): Int = if (face < ownIndex.faceCount ||
-        after.bodies.isEmpty()
-    ) {
+    private fun bodyHolding(face: Int): Int = if (face < ownIndex.faceCount || afterDrawn.isEmpty()) {
         ownIndex.holding(face)
     } else {
-        ownCount + after.holding(face - ownIndex.faceCount)
+        (face - ownIndex.faceCount).let { if (asideCount > 0 && it >= asideFirstFace) it + asideFaceCount else it }
+            .let { checkNotNull(drawnOf(after.holding(it))) }
     }
 
     // The first place of a body of id [id] among [bodies]; null where none is.
-    private fun placeOf(id: String): Int? = ownIndex.firstPlaceOf(id) ?: after.firstPlaceOf(id)?.let { it + ownCount }
+    private fun placeOf(id: String): Int? = ownIndex.firstPlaceOf(id) ?: after.firstPlaceOf(id)?.let { first ->
+        drawnOf(first) ?: after.placesOf(id).firstNotNullOfOrNull(::drawnOf)
+    }
 
     fun idOf(key: FaceKey): Int {
         work.add()
@@ -380,8 +441,8 @@ class Scene(
         val (inOwn, inAfter) = ownIndex.firstPlaceOf(body) to after.firstPlaceOf(body)
         val once = !ownIndex.repeats(body) && !after.repeats(body)
         // A body drawn once, as nearly every one is, gives its mesh's keys themselves, never a copy of them.
-        if (once && (inOwn == null || inAfter == null)) return (inOwn ?: inAfter?.let { it + ownCount })?.let(::keysOf).orEmpty()
-        return (ownIndex.placesOf(body) + after.placesOf(body).map { it + ownCount }).flatMap(::keysOf)
+        if (once && (inOwn == null || inAfter == null)) return (inOwn ?: inAfter?.let(::drawnOf))?.let(::keysOf).orEmpty()
+        return (ownIndex.placesOf(body) + after.placesOf(body).mapNotNull(::drawnOf)).flatMap(::keysOf)
     }
 
     /** The first body of id [id], or null where none is. */
@@ -431,18 +492,18 @@ class Scene(
 }
 
 // The keys of the meshes last named, the latest first, for a body drawn anew with a mesh drawn before: an edit makes
-// the edited part's volumes it left as they were anew, each with the mesh it had. A few, so no mesh a drag left behind is
-// held for long.
-private var keysOfMeshes: List<Pair<BodyMesh, List<FaceKey>>> = emptyList()
+// the edited part's volumes it left as they were anew, each with the mesh it had. A few, each mesh held weakly: held,
+// a drag's step meshes, and the GPU's packs of them, were kept till later steps pushed them out.
+private var keysOfMeshes: List<Pair<Weak<BodyMesh>, List<FaceKey>>> = emptyList()
 
 private const val MESHES_KEPT = 8
 
 /** The faces of [mesh] as keys of body [id], as named last for it, else named, [work] counting each face named. */
 private fun keysNamed(id: String, mesh: BodyMesh, work: Work): List<FaceKey> {
     val kept = keysOfMeshes
-    kept.firstOrNull { (named, keys) -> named === mesh && (keys.isEmpty() || keys.first().body == id) }?.let { return it.second }
+    kept.firstOrNull { (named, keys) -> named.get() === mesh && (keys.isEmpty() || keys.first().body == id) }?.let { return it.second }
     return mesh.faces.map { FaceKey(id, it.face) }.also { keys ->
         work.add(keys.size)
-        keysOfMeshes = (listOf(mesh to keys) + kept).take(MESHES_KEPT)
+        keysOfMeshes = (listOf(Weak(mesh) to keys) + kept.filter { it.first.get() != null }).take(MESHES_KEPT)
     }
 }

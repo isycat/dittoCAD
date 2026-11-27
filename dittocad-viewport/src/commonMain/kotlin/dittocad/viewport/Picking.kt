@@ -85,6 +85,13 @@ class Picking(scene: Scene, previous: Picking? = null) {
     // How many bodies the head has: a body's place in the picking is in the head below it, in the tail past it.
     private val headCount = head.bodies.size
 
+    // The places in the tail of the bodies the scene does not draw ([Scene.aside]): the tail holds them, as it is the
+    // picking before's whichever part is opened, and a ray passes them by. None where there is no tail.
+    private val aside: IntRange = if (tail == null) IntRange.EMPTY else scene.aside
+
+    // Whether the body at [at] in the picking's order is drawn.
+    private fun drawnAt(at: Int): Boolean = at < headCount || (at - headCount) !in aside
+
     // Where the bodies after the scene's own stand, from where its own are drawn: a ray goes back there for them.
     private val afterBack: Transform? = scene.afterSeen?.inverse()
 
@@ -102,8 +109,13 @@ class Picking(scene: Scene, previous: Picking? = null) {
     // Where the faces of the body at [at] start in the scene's order.
     private fun startOf(at: Int): Int = if (at < headCount) head.starts[at] else head.faceCount + checkNotNull(tail).starts[at - headCount]
 
-    /** The bodies' faces of the meshes a picking's new meshes replace, for them to find their faces among. */
-    private class Donated(val donors: List<BodyFaces>)
+    /**
+     * What was found of the faces of the meshes a picking's new meshes replace, for them to find their faces among: what
+     * was found, never the meshes, so a mesh replaced is let go. Each step of a drag replaced the step before's mesh by
+     * one that held it till a ray came, and so every step's mesh before it, and the GPU's packs of them with it (the RC
+     * buggy's chamfer, 130 MB of packs to 515 MB, kept at rest, 2026-11-27).
+     */
+    private class Donated(val made: List<FacesMade>)
 
     /**
      * A run of the scene's bodies: each body's faces once, in the scene's order, where it is drawn, and its meshes' faces
@@ -200,6 +212,9 @@ class Picking(scene: Scene, previous: Picking? = null) {
         /** Its faces bounded where they have been, for the meshes after it to keep. */
         val madeSoFar: FacesMade? get() = made
 
+        /** What it hands on to the meshes after it: its faces bounded, or, not bounded yet, what it was handed. */
+        val handedOn: List<FacesMade> get() = made?.let(::listOf) ?: donated?.made.orEmpty()
+
         /**
          * Its faces bounded, bounded now where they were not and no mesh it replaced had them, the points bounded
          * added to [work]: in the trees of the mesh it replaced that shares most of them, where one was made, only
@@ -207,7 +222,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
          */
         fun made(work: Work, listed: Work, treed: Work): FacesMade = made ?: run {
             val kept = donated
-            val donors = kept?.donors?.mapNotNull { it.madeSoFar }.orEmpty()
+            val donors = kept?.made.orEmpty()
             (FacesMade.from(mesh.faces, donors, work, listed, treed) ?: anew(kept, work, listed, treed)).also {
                 made = it
                 donated = null
@@ -218,7 +233,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
         // that mesh listed them, never listed again together at each step (PickingTreeTest).
         private fun anew(kept: Donated?, work: Work, listed: Work, treed: Work): FacesMade {
             val at = mesh.faces.indices.filter { mesh.faces[it].positions.isNotEmpty() }.toIntArray()
-            val donors = kept?.donors.orEmpty().mapNotNull { it.madeSoFar }
+            val donors = kept?.made.orEmpty()
             val was = at.map { face ->
                 donors.firstNotNullOfOrNull { made -> made.entryOf(mesh.faces[face], listed).takeIf { it >= 0 }?.let { made to it } }
             }
@@ -360,7 +375,8 @@ class Picking(scene: Scene, previous: Picking? = null) {
 
     /** Every face [ray] meets, each once where it first meets it and how far along the ray that is, nearest first. */
     fun hitsAlong(ray: Ray): List<Pair<FaceKey, Double>> = tailRay(ray).let { afterRay ->
-        listOfNotNull(head, tail).flatMap { it.bodies }.withIndex().flatMap { (at, body) -> hitsOf(body, rayAt(at, ray, afterRay)) }
+        listOfNotNull(head, tail).flatMap { it.bodies }.withIndex().filter { drawnAt(it.index) }
+            .flatMap { (at, body) -> hitsOf(body, rayAt(at, ray, afterRay)) }
     }.sortedBy { it.second }
 
     // Every face of [body] [ray] meets, each where it first meets it, in the mesh's order of faces.
@@ -428,7 +444,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
         // A body gone from the scene, kept in the tree till it is made again, is passed.
         override fun item(index: Int) {
             val body = at[index]
-            if (body >= 0) checkNotNull(visits).visit(offset + body)
+            if (body >= 0 && drawnAt(offset + body)) checkNotNull(visits).visit(offset + body)
         }
     }
 
@@ -653,7 +669,8 @@ class Picking(scene: Scene, previous: Picking? = null) {
          * null where none is gone.
          */
         fun donatedOf(sections: List<Section>, drawn: (BodyMesh) -> Boolean): Donated? =
-            sections.flatMap { section -> section.bounded.filterKeys { !drawn(it) }.values }.takeIf { it.isNotEmpty() }?.let(::Donated)
+            sections.flatMap { section -> section.bounded.filterKeys { !drawn(it) }.values.flatMap { it.handedOn } }.distinct()
+                .takeIf { it.isNotEmpty() }?.let(::Donated)
 
         fun donatedOf(section: Section, drawn: (BodyMesh) -> Boolean): Donated? = donatedOf(listOf(section), drawn)
 

@@ -7,6 +7,7 @@ import dittocad.model.document.Document
 import dittocad.model.document.PartId
 import dittocad.model.document.PartLink
 import dittocad.model.document.partFound
+import dittocad.model.document.placing
 
 /** The part [part] is made as: its source where it is a linked instance, through instances of instances; else itself. */
 fun Document.sourceOf(part: PartId): PartId = if (partFound(part)?.link == null) part else linkChain(part).last()
@@ -53,7 +54,7 @@ fun Document.instancingPart(part: PartId, name: String, offset: Transform): Pair
     val (added, id) = addingPart(name, original.assembly)
     val linked = added.updatingPart(id) { it.copy(link = linkLike(part)) }
     val at = offset after Joining.placementOf(this, part)
-    return linked.copy(places = linked.places + Joining.placeOf(id, at)) to id
+    return linked.placing(listOf(Joining.placeOf(id, at))) to id
 }
 
 /** Why part [part] cannot be unlinked; null where it can. */
@@ -90,6 +91,6 @@ fun Document.unlinkingPart(part: PartId): Document? {
 /** The document without part [part], each instance of it unlinked first so it keeps what it showed. */
 fun Document.removingPartKeepingInstances(part: PartId): Document =
     // A pattern of it is dissolved first, so its copies are unlinked as any instance is.
-    copy(patterns = patterns.filterNot { part in it.sources }).let { freed ->
+    (if (patterns.none { part in it.sources }) this else copy(patterns = patterns.filterNot { part in it.sources })).let { freed ->
         freed.parts.filter { it.link?.source == part }.fold(freed) { document, instance -> document.unlinkingPart(instance.id) ?: document }
     }.removingPart(part).followingInstances()

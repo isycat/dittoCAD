@@ -287,22 +287,24 @@ internal object MeshPatch {
  * [corners], three a triangle among [points] points, with each point the triangles use numbered as they first come to
  * it, and the points used in that order.
  */
-internal fun numbered(corners: IntArray, points: Int): Pair<IntArray, List<Int>> {
+internal fun numbered(corners: IntArray, points: Int): Pair<IntArray, IntArray> {
     val numbers = IntArray(points) { UNUSED }
-    val used = ArrayList<Int>()
+    // As numbers, not a list of them: a list boxed every point of every mesh made.
+    val used = IntArray(points)
+    var count = 0
     val indices = IntArray(corners.size) { at ->
         val point = corners[at]
         if (numbers[point] == UNUSED) {
-            numbers[point] = used.size
-            used += point
+            numbers[point] = count
+            used[count++] = point
         }
         numbers[point]
     }
-    return indices to used
+    return indices to used.copyOf(count)
 }
 
 /** Where each of [points] points is among those [used], in their order; a point not among them has no place. */
-internal fun renumbered(used: List<Int>, points: Int): IntArray {
+internal fun renumbered(used: IntArray, points: Int): IntArray {
     val numbers = IntArray(points) { UNUSED }
     used.forEachIndexed { number, point -> numbers[point] = number }
     return numbers

@@ -2,6 +2,7 @@ package dittocad.model.evaluation
 
 import dittocad.kernel.Tasks
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.boolean.lessTouching
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.Outcome
@@ -331,12 +332,13 @@ object Interference {
                 }.mapNotNull { (_, other) ->
                     exactSoFar.incrementAndFetch()
                     when (val met = Booleans.intersect(one, other, split = split, going = going) ?: return ClashAnswer.Dropped) {
-                        is Outcome.Done -> met.value.takeIf { !it.isEmpty }
+                        is Outcome.Done -> met.value.lessTouching(one, other).takeIf { !it.isEmpty }
                         is Outcome.Failed -> return ClashAnswer.Refused(met.failure)
                     }
                 }
             }
-            // What is in both is an overlap however thin: no tolerance hides any (owner).
+            // What is in both is an overlap however thin (owner), but for what lies within the accuracy the file holds the
+            // two to, which is where they touch (decisions, 2026-11-26).
             // A screw's thread in its tapped hole, the band between the screw at its nominal size and the hole at the
             // thread's minor size, is no clash (owner report 572).
             val pieces = overlap.map { it to MassProperties.of(it) }.filter { (_, mass) -> mass.volume > 0.0 }

@@ -2,6 +2,7 @@ package dittocad.kernel.topology
 
 import dittocad.kernel.boolean.RegionTracer
 import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.OfNumber
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
@@ -127,7 +128,7 @@ private fun levelClearOf(edges: List<Edge>, heightOf: (Vec3) -> Double, minor: D
 
 /** Where along [edge] [offset] changes sign, in order. */
 internal fun crossingsOf(edge: Edge, offset: (Vec3) -> Double): List<Double> {
-    val at = { t: Double -> offset(edge.curve.point(t)) }
+    val at = OfNumber { t -> offset(edge.curve.point(t)) }
     val ts = (0..EDGE_STEPS).map { edge.start + (edge.end - edge.start) * it / EDGE_STEPS }
     val values = ts.mapIndexed { index, t ->
         when (index) {

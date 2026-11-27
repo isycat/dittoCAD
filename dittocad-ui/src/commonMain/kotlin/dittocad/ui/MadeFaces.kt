@@ -14,6 +14,7 @@ import dittocad.model.evaluation.makerOf
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
+import dittocad.viewport.Weak
 import dittocad.viewport.Work
 
 /**
@@ -108,14 +109,21 @@ internal class MadeFaces private constructor(val scene: Scene, previous: List<Ma
         /** The faces read to find their makers, since the start: each mesh's once. */
         val work = Work()
 
-        // The last few scenes' indexes. The model's scene and the scene being painted are each asked in a frame.
-        private var kept: List<MadeFaces> = emptyList()
+        // The last few scenes' indexes: the model's scene and the scene being painted are each asked in a frame. The
+        // latest held, the rest weakly: each holds its scene, and those held kept steps of a drag, their meshes and the
+        // GPU's packs of them, past their use.
+        private var latest: MadeFaces? = null
+        private var kept: List<Weak<MadeFaces>> = emptyList()
 
         /** [scene]'s faces by their makers, made from the last index made where it draws the same meshes. */
         fun of(scene: Scene): MadeFaces {
-            val last = kept
+            latest?.takeIf { it.scene === scene }?.let { return it }
+            val last = kept.mapNotNull { it.get() }
             last.firstOrNull { it.scene === scene }?.let { return it }
-            return MadeFaces(scene, last).also { kept = (listOf(it) + last).take(KEPT) }
+            return MadeFaces(scene, last).also {
+                latest = it
+                kept = (listOf(it) + last).take(KEPT).map(::Weak)
+            }
         }
 
         private const val KEPT = 4

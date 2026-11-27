@@ -1544,22 +1544,11 @@ private fun TreeRow(
     // What is picked on the model lives here: lit faintly, so the row says where (owner report 257).
     val holds = remember(session, stands) { derivedStateOf(structuralEqualityPolicy()) { session.holdsPick(stands) } }.value
     DisposableEffect(carry, stands, takes) { onDispose { carry?.forget(stands, takes) } }
-    // Where the pointer was pressed on the row, as the row stands, not as it is drawn while carried.
-    var pressedAt by remember { mutableStateOf<Offset?>(null) }
+    // What a press on the row found, read by its handlers alone, never by its composition: plain fields, not states, as
+    // a list composes rows by the score where a pick jumps it to another assembly (2026-11-27).
+    val press = remember { RowPress() }
     val doubleClick = LocalViewConfiguration.current.doubleTapTimeoutMillis
-    // When the last press came, and whether it came soon enough after the one before to make a double click: timed by the
-    // events themselves, so a first click that keeps the app busy for a while still pairs with the second.
-    var lastPress by remember { mutableStateOf<Long?>(null) }
-    var again by remember { mutableStateOf(false) }
-    // A slow second click on the row already selected renames it in place, once no second click makes it a double.
-    var wasSelected by remember { mutableStateOf(false) }
-    var renameLater by remember { mutableStateOf<Job?>(null) }
-    // Held at the press, Ctrl (Cmd on a Mac) adds the row to what is picked or takes it out, and Shift picks every row
-    // drawn from the anchor to it, as in any file list (report 349).
-    var toggling by remember { mutableStateOf(false) }
-    var ranging by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    var origin by remember { mutableStateOf(Offset.Zero) }
     val menu = LocalRowMenu.current
     val gutter = LocalGutter.current
     val rootInWindow = LocalRootInWindow.current
@@ -1573,7 +1562,7 @@ private fun TreeRow(
             // In the window, by where the panel's root is in it, found once by the panel: asked of each row, the window
             // asked the system where it is on the screen, a row at a time (the RC buggy's rows, up to half a second).
             .onGloballyPositioned {
-                origin = it.positionInRoot() + rootInWindow.offset
+                press.origin = it.positionInRoot() + rootInWindow.offset
                 if (takes != null && !carried) carry?.stands(takes, it.boundsInRoot().translate(rootInWindow.offset))
                 if (carries && !carried) carry?.row(stands, it.boundsInRoot().translate(rootInWindow.offset))
             }
@@ -1591,28 +1580,28 @@ private fun TreeRow(
                     } else if (step.buttons.isSecondaryPressed) {
                         if (stands !in session.view.selection.rows) session.view.select(stands)
                         step.consume()
-                        menu(origin + step.position)
+                        menu(press.origin + step.position)
                     } else {
                         val at = step.uptimeMillis
-                        again = lastPress?.let { at - it <= doubleClick } == true
-                        toggling = step.keyboardModifiers.let { it.isCtrlPressed || it.isMetaPressed }
-                        ranging = step.keyboardModifiers.isShiftPressed
-                        lastPress = at
-                        wasSelected = session.view.selection == stands
-                        pressedAt = step.position
+                        press.again = press.lastPress?.let { at - it <= doubleClick } == true
+                        press.toggling = step.keyboardModifiers.let { it.isCtrlPressed || it.isMetaPressed }
+                        press.ranging = step.keyboardModifiers.isShiftPressed
+                        press.lastPress = at
+                        press.wasSelected = session.view.selection == stands
+                        press.pressedAt = step.position
                     }
                     // Pulled past the dead zone, the row is carried with the pointer; what it stands for goes
                     // where it is let go.
-                    StepKind.MOVE -> pressedAt?.takeIf { carries && carry != null }?.let { from ->
+                    StepKind.MOVE -> press.pressedAt?.takeIf { carries && carry != null }?.let { from ->
                         val pulled = step.position - from
                         if (carry?.carried != stands && pulled.getDistance() > deadZone) carry?.take(stands)
                         if (carry?.carried == stands) {
                             claim()
-                            carry.pull(pulled, origin + step.position)
+                            carry.pull(pulled, press.origin + step.position)
                         }
                     }
                     StepKind.RELEASE -> {
-                        pressedAt = null
+                        press.pressedAt = null
                         if (carry?.carried == stands) {
                             step.consume()
                             carry.letGo()
@@ -1645,27 +1634,27 @@ private fun TreeRow(
             }
             .pointerTarget()
             .clickable {
-                renameLater?.cancel()
+                press.renameLater?.cancel()
                 val pickable = pickedTogether(stands, stands)
-                if (!(ranging && pickable)) session.view.shownRows.anchor = stands
+                if (!(press.ranging && pickable)) session.view.shownRows.anchor = stands
                 when {
                     // The cut tool open takes a plane's or a sketch's row as what it cuts with.
-                    session.cutWithRow(stands) -> lastPress = null
-                    ranging && pickable -> {
-                        lastPress = null
-                        session.pickRowsTo(stands, keeping = toggling)
+                    session.cutWithRow(stands) -> press.lastPress = null
+                    press.ranging && pickable -> {
+                        press.lastPress = null
+                        session.pickRowsTo(stands, keeping = press.toggling)
                     }
-                    toggling && pickable -> {
-                        lastPress = null
+                    press.toggling && pickable -> {
+                        press.lastPress = null
                         session.view.select(
                             toggledRow(session.view.selection, stands, { it in session.evaluation.datums }, session::isProfileRow),
                         )
                     }
-                    again && opens != null -> {
-                        lastPress = null
+                    press.again && opens != null -> {
+                        press.lastPress = null
                         opens()
                     }
-                    wasSelected && !again && session.view.renaming == null -> renameLater = scope.launch {
+                    press.wasSelected && !press.again && session.view.renaming == null -> press.renameLater = scope.launch {
                         delay(doubleClick)
                         // Only while it is still what is picked: another row picked meanwhile, with Ctrl say, is not
                         // a slow second click on this one.
@@ -1789,4 +1778,31 @@ internal const val LISTED = "ListRows"
 internal fun Session.outsideContext(element: ElementId?): Boolean {
     val context = view.editing ?: return false
     return element == null || element !in part.within(context)
+}
+
+/** What a press on a tree row found: where, when, with which keys, and the rename it may start. */
+private class RowPress {
+    /** Where the pointer was pressed on the row, as the row stands, not as it is drawn while carried. */
+    var pressedAt: Offset? = null
+
+    /**
+     * When the last press came, and whether it came soon enough after the one before to make a double click ([again]):
+     * timed by the events themselves, so a first click that keeps the app busy for a while still pairs with the second.
+     */
+    var lastPress: Long? = null
+    var again = false
+
+    /** A slow second click on the row already selected renames it in place, once no second click makes it a double. */
+    var wasSelected = false
+    var renameLater: Job? = null
+
+    /**
+     * Held at the press, Ctrl (Cmd on a Mac) adds the row to what is picked or takes it out ([toggling]), and Shift picks
+     * every row drawn from the anchor to it ([ranging]), as in any file list (report 349).
+     */
+    var toggling = false
+    var ranging = false
+
+    /** Where the row stands in the window. */
+    var origin = Offset.Zero
 }

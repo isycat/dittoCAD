@@ -174,6 +174,49 @@ class DraggingTest {
         dragsAsTheWholeSolve(free, PartId("Bfree"), Vec3.ZERO, path(Vec3.ZERO, Vec3(4.0, 0.0, 0.0)))
     }
 
+    @Test
+    fun whetherTheJointsElsewhereHoldIsKeptFromDragToDragAndAskedAgainOnlyWhereAPartChanged() {
+        val pairs = 5
+        var document = document(pairs, displaced = setOf(2))
+        // What the parts are made as: an object for each part, a part made anew a new one.
+        var made: dittocad.model.evaluation.EditedMap<PartId, Any> = dittocad.model.evaluation.EditedMap.of(
+            document.parts.associate {
+                it.id to
+                    Any()
+            },
+        )
+        val grabbed = Vec3(100.0, 50.0, 30.0)
+        var kept: dittocad.model.evaluation.HeldPieces? = null
+        // Each drag: the pair whose pin is dragged, and the pairs whose pins stand off their holes as it begins.
+        val drags = listOf(0 to setOf(2), 1 to setOf(2), 0 to emptySet(), 3 to setOf(4), 3 to setOf(1, 4), 2 to emptySet())
+        var wasOff = setOf(2)
+        for ((index, drag) in drags.withIndex()) {
+            val (pair, off) = drag
+            // The pins put on their holes' axes, or off them, where this drag needs them otherwise than the last.
+            val moved = (off - wasOff) + (wasOff - off)
+            document = Joining.placing(
+                document,
+                moved.associate { pinOf(it) to Transform.translation(Vec3(100.0 * it - 80.0 + if (it in off) 3.0 else 0.0, -30.0, 5.0)) },
+            )
+            wasOff = off
+            if (index == 3) made = made.edited(mapOf(plateOf(4) to Any()))
+            val pull = Pull(pinOf(pair), grabbed, Joining.placementOf(document, pinOf(pair)).point(grabbed) + Vec3(0.0, 0.0, 5.0))
+            val dragging = Dragging(document, bodies, emptyMap(), pinOf(pair), madeFrom = made, before = kept)
+            val step = dragging.step(document, pull)
+            assertEquals(Dragging(document, bodies, emptyMap(), pinOf(pair)).step(document, pull), step, "drag $index as from nothing")
+            assertEquals(
+                WholeDragging.dragged(document, bodies, emptyMap(), pull),
+                step?.let {
+                    document.placedAs(it)
+                },
+                "drag $index as the whole solve",
+            )
+            val held = assertNotNull(dragging.heldPieces, "drag $index asked whether the joints elsewhere hold")
+            if (kept != null) assertTrue(held.piecesAsked < pairs, "drag $index asked ${held.piecesAsked} of $pairs pieces")
+            kept = held
+        }
+    }
+
     /** [one] and [other] the same: every part placed alike to within what the kernel's numbers hold, all else exactly. */
     private fun assertSame(one: Joined, other: Joined, what: String) {
         assertEquals(one.placements.keys, other.placements.keys, "$what: the same parts placed")
@@ -214,6 +257,28 @@ class DraggingTest {
             val moved = assertNotNull(next.placedSince(now), "the parts placed elsewhere known")
             val again = assertNotNull(Joining.placedAgain(next, bodies, emptyMap(), joined, moved), "placed again")
             assertSame(wholePlaced(next, bodies), again, "placed again after $part moved")
+            now = next
+            joined = again
+        }
+    }
+
+    @Test
+    fun theJointsPlacedAgainWhereAPartWasTakenAwayAreThoseSolvingEveryJointAtOnceGives() {
+        val kinds = listOf(
+            listOf(JointKind.CONCENTRIC),
+            listOf(JointKind.CONCENTRIC, JointKind.SLIDE_STOPS),
+            listOf(JointKind.HINGE),
+            listOf(JointKind.FIXED),
+        )
+        // The last pair's pin off its hole's axis, so its piece's placing differs from where it is written.
+        var now = document(kinds.size, { kinds[it] }, displaced = setOf(kinds.size - 1))
+        var joined = Joining.placed(now, bodies, emptyMap())
+        // A pin, the plate held fast for the others, a pin left joined to none, and the last joined part.
+        for (part in listOf(pinOf(2), plateOf(0), pinOf(1), plateOf(3))) {
+            val next = now.removingPart(part)
+            val again = assertNotNull(Joining.placedWithout(next, bodies, emptyMap(), joined, setOf(part)), "placed without $part")
+            assertSame(wholePlaced(next, bodies), again, "placed again after $part was taken away")
+            assertEquals(Joining.placed(next, bodies, emptyMap()).placements.keys, again.placements.keys, "the parts placed without $part")
             now = next
             joined = again
         }

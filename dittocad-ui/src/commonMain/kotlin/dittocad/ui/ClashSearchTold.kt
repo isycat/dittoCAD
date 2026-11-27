@@ -4,20 +4,22 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 /**
- * What a clash search behind the engine says as it goes: that it started, with how many of its bodies have no mesh yet
- * (each is intersected exactly with every body its box meets), how far it has come every few seconds, and its end. A
- * search on the buggy that went on for minutes said nothing till it ended, and was never seen to.
+ * What a clash search behind the engine says as it goes: once its pairs are found, how many there are and how many of
+ * the bodies they read have no mesh yet (each is intersected exactly with every body its box meets), how far it has
+ * come every few seconds, and its end. A search on the buggy that went on for minutes said nothing till it ended, and
+ * was never seen to.
  */
-internal class ClashSearchTold(parts: Int, unmeshed: Int) {
+internal class ClashSearchTold {
     private val started = TimeSource.Monotonic.markNow()
     private var told = started
-
-    init {
-        println("clash search: started, $parts parts, $unmeshed bodies without a mesh yet")
-    }
+    private var begun = false
 
     /** Said after each step of [search], [clashes] found so far: its end, or how far it has come if a while has passed. */
     fun after(search: Clashing.Search, clashes: Int) {
+        if (!begun) {
+            begun = true
+            println("clash search: started, ${search.pairs} pairs of parts, ${search.unmeshed()} bodies without a mesh yet")
+        }
         val counts = "${search.exact} pairs of bodies intersected exactly, ${search.apart} apart by their meshes, $clashes clashes, " +
             "${started.elapsedNow().inWholeMilliseconds} ms"
         if (search.done) {

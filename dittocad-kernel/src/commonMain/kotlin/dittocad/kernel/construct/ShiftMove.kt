@@ -9,6 +9,7 @@ import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.OfNumber
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
@@ -197,7 +198,7 @@ internal class ShiftMove(
     private fun crossingAlong(spine: Curve?, on: Surface, third: Surface, near: Vec3): Vec3? {
         if (spine == null) return null
         val foot = { t: Double -> spine.point(t).let { it - on.gradient(it) * on.signedDistance(it) } }
-        val off = { t: Double -> third.signedDistance(foot(t)) }
+        val off = OfNumber { t -> third.signedDistance(foot(t)) }
         val start = spine.parameter(near)
         val step = SECANT / spine.derivative(start).length
         val here = off(start)

@@ -84,14 +84,17 @@ class PartSwitchWorkTest {
         assertTrue(perPart < SAME_PER_PART, "each part more costs the part seen from opened and left $perPart bytes, over $SAME_PER_PART")
     }
 
-    /** Parts opened in turn, each left: the part left joins the others, the part opened leaves them, no other is placed. */
+    /**
+     * Parts opened in turn, each left: every part is among the others, the part opened set aside there while it is drawn
+     * as the scene's own, so the others' lists and what the pointer looks things up in are the same whichever is opened.
+     */
     @Test
     fun partsOpenedInTurnCostAboutTheSameAmongManyPartsAsAmongFew() {
         val few = switches(FEW, OPENED)
         val many = switches(MANY, OPENED)
         val perPart = (many - few) / (MANY - FEW)
         println("parts opened in turn and left: $few bytes among $FEW parts, $many among $MANY; $perPart bytes a part more")
-        assertTrue(perPart < TURN_PER_PART, "each part more costs a part opened in turn and left $perPart bytes, over $TURN_PER_PART")
+        assertTrue(perPart < SAME_PER_PART, "each part more costs a part opened in turn and left $perPart bytes, over $SAME_PER_PART")
     }
 
     private companion object {
@@ -103,12 +106,8 @@ class PartSwitchWorkTest {
         const val SWITCHES = 16
 
         // Nothing of the other parts is made: they are the same list of the same bodies. Every other part was placed again
-        // at each switch, its volumes and meshes moved, and its edges and corners found again: 25,315 bytes a part.
+        // at each switch, its volumes and meshes moved, and its edges and corners found again: 25,315 bytes a part. With
+        // the others placed no more, their lists and indexes made again where another part was opened: 1,309 bytes a part.
         const val SAME_PER_PART = 50L
-
-        // The others stand as they were, none placed again or picked again; the lists and indexes of them, which the part
-        // left joins and the part opened leaves, are made again: 1,492 bytes a part, which PERF-67 goes on to take away.
-        // Every other part was placed again at each switch and its edges and corners found again: 25,315 bytes a part.
-        const val TURN_PER_PART = 2_000L
     }
 }

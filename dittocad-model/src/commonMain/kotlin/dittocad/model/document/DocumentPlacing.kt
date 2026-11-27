@@ -48,6 +48,33 @@ fun Document.placedSince(before: Document): Set<PartId>? = when {
     else -> placesByPart.changedFrom(before.placesByPart)
 }
 
+/**
+ * The document with [added] joined after its joints. Costs what it adds: the parts, their places and the joints by part
+ * are carried on, the joints added put in, never found again from every joint and part.
+ */
+fun Document.joining(added: List<Joint>): Document {
+    if (added.isEmpty()) return this
+    val next = copy(joints = joints + added)
+    carryPartsTo(next)
+    carryPlacesTo(next)
+    if (jointsFound) {
+        val byPart = HashMap<PartId, List<Int>>()
+        added.forEachIndexed { n, joint ->
+            listOf(joint.a.part, joint.b.part).distinct().forEach { part ->
+                byPart[part] = (byPart[part] ?: jointsByPart[part].orEmpty()) + (joints.size + n)
+            }
+        }
+        next.jointsCarried = next.joints to jointsByPart.edited(byPart)
+    }
+    return next
+}
+
+/** Carries to [next], made from this document with its places as they are, its places by part and where each stands. */
+internal fun Document.carryPlacesTo(next: Document) {
+    next.placesByPartCarried = placesByPart
+    next.placeIndexCarried = placeIndex
+}
+
 /** What [next], made from this document with its parts and assemblies as they are, finds as this one did. */
 internal fun Document.carryPartsTo(next: Document) {
     if (partsMapped) next.partsCarried = partsById
@@ -57,8 +84,9 @@ internal fun Document.carryPartsTo(next: Document) {
     carryIndexesTo(next)
 }
 
-/** Carries to [next], made from this document, the joints by part and the copies' patterns found already. */
+/** Carries to [next], made from this document, the joints by part, the copies' patterns and the parts linked to each found already. */
 internal fun Document.carryIndexesTo(next: Document) {
     if (jointsFound) next.jointsCarried = joints to jointsByPart
     if (copiesFound) next.patternsCarried = patterns to patternOfCopy
+    if (linkedFound && partsMapped) next.linkedToCarried = partsById to linkedTo
 }

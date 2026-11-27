@@ -87,13 +87,14 @@ class PartOpenedPlacesNoOtherTest {
         assertTrue(aside.isEmpty(), "nothing placed behind the window")
         assertEquals(session.joined().placements[part] ?: Transform.IDENTITY, session.viewFrame(), "the view stands at the part opened")
         val opened = session.view.drawing
-        // Every other part but the one the whole was seen from is drawn by the very volumes and meshes it was.
+        // Every other part is drawn by the very volumes and meshes it was.
         val wholeBodies = whole.every.filter { ofAnotherPart(it.id) }.associateBy { it.id }
         opened.every.filter { ofAnotherPart(it.id) && opened.partOf(it.id) != left }.forEach {
             val was = checkNotNull(wholeBodies[it.id]) { "${it.id} drawn looked at whole" }
             assertTrue(was.body === it.body && was.mesh === it.mesh, "${it.id} drawn as it was")
         }
-        assertEquals(1, session.view.meshesMoved - before, "only the part the whole was seen from placed among the others")
+        // The part the whole was seen from was among the others already, set aside while drawn as the scene's own.
+        assertEquals(0, session.view.meshesMoved - before, "no part placed among the others")
         assertEquals(0.0, pixelOf(session, target).distanceTo(pixel), 1e-6, "every point on its pixel")
         // The others stand where the assembly places them, carried to where the part opened is drawn.
         assertEquals(session.viewFrame().inverse(), opened.scene.afterSeen, "the view's frame carries the others")

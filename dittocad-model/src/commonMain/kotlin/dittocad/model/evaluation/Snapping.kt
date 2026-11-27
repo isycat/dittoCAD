@@ -54,7 +54,7 @@ object Snapping {
         val mine = bodiesOf(moving).toList().ifEmpty { return null }
         val box = mine.map { Interference.placedBox(it.bounds, placedMine) }.reduce { all, next -> all.union(next) }
         val near = scope.bodiesNear(document, box, reach, dragging.placedSoFar).ifEmpty { return null }
-        val step = Step(scope, moving, placedMine, dragging.joinedFaces, reach)
+        val step = Step(scope, moving, placedMine, dragging::joined, reach)
         // The nearest first; where as near, in the order weighing every pair took them in: the part's own faces, then
         // the other parts', each in the order of the parts, their volumes and their faces.
         val fits = near.flatMap { other -> mine.withIndex().flatMap { (index, body) -> step.fitsWith(index, body, other) } }
@@ -74,7 +74,13 @@ object Snapping {
      * One step of a drag of [moving], placed by [placedMine], looking within [reach] in [scope]; [joined] the faces
      * joints hold already. Each face is seen once a step, by its part: parts made alike share their bodies, placed apart.
      */
-    private class Step(val scope: SnapScope, val moving: PartId, val placedMine: Transform, val joined: Set<PartFace>, val reach: Double) {
+    private class Step(
+        val scope: SnapScope,
+        val moving: PartId,
+        val placedMine: Transform,
+        val joined: (PartFace) -> Boolean,
+        val reach: Double,
+    ) {
         private val seen = HashMap<Pair<PartId, Face>, Seen?>()
 
         private fun look(part: PartId, face: Face, at: Transform) = seen.getOrPut(part to face) { faceSeen(part, face, at) }
@@ -105,7 +111,7 @@ object Snapping {
 
         /** How [one] fits [that], weighed; null where both are joined already, too far apart, or not fitting. */
         private fun fit(one: Seen, that: Seen): Pair<JointKind, Double>? {
-            if (that.end in joined && one.end in joined) return null
+            if (joined(that.end) && joined(one.end)) return null
             pairsWeighed++
             if (that.middle.distanceTo(one.middle) > 2.0 * (one.spread + that.spread + reach)) return null
             return fitOf(one, that, reach)

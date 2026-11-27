@@ -15,7 +15,9 @@ import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.FaceSide
 import dittocad.kernel.geometry.Follow
 import dittocad.kernel.geometry.IntersectionCurve
+import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Meet
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
@@ -95,6 +97,12 @@ internal class Arrangement(
     /** The corner of either solid [p] cannot be told from ([atCorner]), where it lies further off it than the tolerance. */
     private fun cornerAt(p: Vec3): Vertex? = cornerTable.find(p)?.takeIf { atCorner(p, it, leavingCorners[it].orEmpty()) }
     private val met = overlapping(target.faces, tool.faces, tolerance.linear, Face::extent, Face::extent)
+
+    /** The faces either side of each edge of either solid. */
+    private val edgeFaces: Map<Edge, List<Face>> = target.facesOf + tool.facesOf
+
+    /** Where a face of one solid and one of the other meet, where their surfaces touch along a curve ([touchingMeeting]). */
+    private val touchingMeetings = HashMap<Pair<Face, Face>, SurfaceIntersection.Curves?>()
 
     /**
      * Each face of the tool that is a face of the target too, on one surface with one boundary over one region, with the
@@ -206,6 +214,7 @@ internal class Arrangement(
     private val splits = (splitsAtVertices(target, tool) + splitsAtVertices(tool, target))
         .plus(crossings(crossedByTarget).let { it + alongside(it, tool) })
         .plus(crossings(crossedByTool).let { it + alongside(it, target) })
+        .plus(acrossOneSurface())
         .groupBy({ it.edge }, { it.vertex to it.at })
         .mapValues { (_, stops) -> stops.toMap() }
     private val pieces = target.edges.associateWith { cutIntoPieces(it, target) } + tool.edges.associateWith { cutIntoPieces(it, tool) }
@@ -479,6 +488,34 @@ internal class Arrangement(
             .mapNotNull { (edge, vertex) -> splitAt(edge, vertex) }
     }
 
+    /**
+     * Where the edges of two faces on one surface, one of each solid's, cross each other. Each lies on the other's
+     * surface all along, so no face it crosses says where it leaves the other face: a ring's whole torus is cut along its
+     * widest and narrowest circles, and where it lies in a groove of its torus written in pieces round its axis, each
+     * circle was laid whole round a piece holding half of it. A circle or an ellipse lies in a plane, and an edge
+     * crosses it where it crosses that plane on it.
+     */
+    private fun acrossOneSurface(): List<Split> = met
+        .filter { (face, other) -> twins[other] !== face && coincident(face, other, tolerance) }
+        .flatMap { (face, other) -> overlapping(face.edges, other.edges, tolerance.linear, Edge::bounds, Edge::bounds) }
+        .distinct()
+        .flatMap { (one, two) -> crossingsOf(one, two) + crossingsOf(two, one) }
+
+    /** Where [edge] crosses [planar], an edge along a circle or an ellipse, as it crosses the plane that holds it. */
+    private fun crossingsOf(edge: Edge, planar: Edge): List<Split> {
+        val frame = when (val curve = planar.curve) {
+            is Circle -> curve.frame
+            is Ellipse -> curve.frame
+            else -> return emptyList()
+        }
+        return curveSurfaceContact(edge.curve, edge.start, edge.end, Plane(frame), tolerance).parameters.flatMap { t ->
+            val point = edge.curve.point(t)
+            if (planar.distanceTo(point) > reachAlong(planar)) return@flatMap emptyList()
+            val vertex = endAt(edge, t) ?: vertices.find(point) ?: cornerAt(point) ?: vertices.at(point)
+            listOfNotNull(splitAt(edge, vertex), splitAt(planar, vertex))
+        }
+    }
+
     /** Where faces split edges, of each of [pairs] of an edge of one solid and a face of the other ([crossing]). */
     private fun crossings(pairs: List<Pair<Edge, Face>>): List<Split> = pairs.flatMap { (edge, face) -> crossings(edge, face) }
 
@@ -488,8 +525,7 @@ internal class Arrangement(
      * it. A cowling's thread edge lying in a collet's bottom crosses the collet's thread face 36 nanometres past the
      * edge where that face meets the bottom, which strays 87: it leaves the bottom there, and was cut nowhere.
      */
-    private fun crossings(edge: Edge, face: Face): List<Split> = contactsOf(edge, face).flatMap { t ->
-        val point = edge.curve.point(t)
+    private fun crossings(edge: Edge, face: Face): List<Split> = crossingsOf(edge, face).flatMap { (t, point) ->
         val where = face.locate(point, tolerance)
         val loosely = { face.edges.any { it in strays && it.distanceTo(point) <= reachAlong(it) } }
         if (where == Containment.OUTSIDE && !loosely()) return@flatMap emptyList()
@@ -504,6 +540,45 @@ internal class Arrangement(
         val bounding = if (where == Containment.BOUNDARY) face.edges else face.edges.filter { it in strays }
         val met = bounding.filter { it.distanceTo(point) <= reachAlong(it) }
         (listOf(edge) + met).mapNotNull { splitAt(it, vertex) }
+    }
+
+    /**
+     * Where [edge] crosses [face]'s surface, by its parameter and point. Where the surface touches the surface of one of
+     * the edge's own faces along a curve, as two meshed bevel gears' cones touch along a line, the edge lies on it as
+     * nearly as it lies on that line, and crosses it as flatly as a cube crosses zero: a search along the edge found the
+     * crossing anywhere along a millimetre of it, or not at all, and the gears' cuts ended inside faces. There the edge,
+     * the meeting of its two faces, crosses the surface where the curves its one face crosses it on (the line they touch
+     * on aside: the edge only touches the surface there) cross the other's surface.
+     */
+    private fun crossingsOf(edge: Edge, face: Face): List<Pair<Double, Vec3>> =
+        throughTouching(edge, face) ?: contactsOf(edge, face).map { it to edge.curve.point(it) }
+
+    /**
+     * Where [edge] crosses [face] by way of the curves along which [face] crosses one of the edge's two faces that it
+     * touches besides: null where it touches neither that it meets in closed form, or crosses it nowhere else.
+     */
+    private fun throughTouching(edge: Edge, face: Face): List<Pair<Double, Vec3>>? {
+        val sides = edgeFaces[edge]?.takeIf { it.size == 2 } ?: return null
+        if (face.surface.isSearched) return null
+        return sides.indices.filter { !sides[it].surface.isSearched }.mapNotNull { k ->
+            val crossing = touchingMeeting(sides[k], face)?.let { met -> met.curves - met.touching.toSet() }
+            crossing?.takeIf { it.isNotEmpty() }?.flatMap { curve ->
+                val (from, to) = spanNear(curve, edge.bounds) ?: return@flatMap emptyList()
+                curveSurfaceContact(curve, from, to, sides[1 - k].surface, tolerance).parameters.map(curve::point)
+            }
+        }.takeIf { it.isNotEmpty() }?.flatten()
+            ?.filter { edge.distanceTo(it) <= reachAlong(edge) }
+            ?.map { edge.parameterOf(it) to it }
+    }
+
+    /** Where [side] and [face] meet, where one's cone touches the other along a line: each pair worked out once. */
+    private fun touchingMeeting(side: Face, face: Face): SurfaceIntersection.Curves? {
+        val pair = side to face
+        if (pair in touchingMeetings) return touchingMeetings[pair]
+        val (a, b) = side.surface to face.surface
+        val touches = apexOn(a, b, tolerance) || apexOn(b, a, tolerance)
+        val met = if (touches) intersect(a, b, tolerance, overlap(side.extent, face.extent)) else null
+        return (met as? SurfaceIntersection.Curves)?.takeIf { it.touching.isNotEmpty() }.also { touchingMeetings[pair] = it }
     }
 
     /** Where [edge] meets [face]'s surface, along the edge: as worked out ahead ([contacts]), or here. */
@@ -1030,6 +1105,25 @@ internal class Arrangement(
             Cut(other, edge, face.name).takeIf { inOther == Containment.INSIDE },
         )
     }
+}
+
+/** The span of [curve]'s parameters about [box]: a closed curve's turn, a traced one's whole run, a line's across the box. */
+private fun spanNear(curve: Curve, box: Aabb): Pair<Double, Double>? {
+    curve.period?.let { return 0.0 to it }
+    return when (curve) {
+        is IntersectionCurve -> curve.knots.first() to curve.knots.last()
+        is Line -> box.corners.map { curve.parameter(it) }.let { it.min() to it.max() }
+        else -> null
+    }
+}
+
+/**
+ * Whether [cone] is a cone with its apex on [other], a cylinder or a cone: only so does a cone touch either along a line,
+ * and that pair is met in closed form.
+ */
+private fun apexOn(cone: Surface, other: Surface, tolerance: Tolerance): Boolean {
+    if (cone !is Cone || (other !is Cone && other !is Cylinder)) return false
+    return abs(other.signedDistance(cone.frame.origin - cone.frame.z * (cone.radius / cone.slope))) <= tolerance.linear
 }
 
 /** Where two boxes overlap, grown a little so a curve on the overlap's face is wholly inside it. */

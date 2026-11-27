@@ -18,10 +18,24 @@ internal fun <A, B> overlapping(
     work: BoxTests? = null,
 ): List<Pair<A, B>> {
     if (first.isEmpty() || second.isEmpty()) return emptyList()
-    val pairs = ArrayList<Long>()
-    val tests = BoxTree(first.map(boxOfFirst)).overlapping(BoxTree(second.map(boxOfSecond)), margin) { a, b -> pairs += pairKey(a, b) }
+    val keys = Keys()
+    val tests = BoxTree(first.map(boxOfFirst)).overlapping(BoxTree(second.map(boxOfSecond)), margin) { a, b -> keys.add(pairKey(a, b)) }
     work?.let { it.count += tests }
-    return pairs.sorted().map { first[(it shr PAIR_SHIFT).toInt()] to second[(it and PAIR_MASK).toInt()] }
+    val sorted = keys.sorted()
+    return List(sorted.size) { first[(sorted[it] shr PAIR_SHIFT).toInt()] to second[(sorted[it] and PAIR_MASK).toInt()] }
+}
+
+/** The pairs' keys as they are found, kept as numbers: a list of them boxed each one. */
+private class Keys {
+    private var held = LongArray(1)
+    private var count = 0
+
+    fun add(key: Long) {
+        if (count == held.size) held = held.copyOf(2 * count)
+        held[count++] = key
+    }
+
+    fun sorted(): LongArray = held.copyOf(count).also { it.sort() }
 }
 
 private fun pairKey(first: Int, second: Int): Long = (first.toLong() shl PAIR_SHIFT) or second.toLong()

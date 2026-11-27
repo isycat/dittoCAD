@@ -414,7 +414,7 @@ class TouchingBranch internal constructor(
 
     /** Where the tangent's share along [axis] changes sign on the caps, between their evenly spread parameters, those reaching from [from] to [to]. */
     private fun capExtremes(axis: Vec3, from: Double, to: Double): List<Double> {
-        val rate = { t: Double -> derivative(t).normalized() dot axis }
+        val rate = OfNumber { t -> derivative(t).normalized() dot axis }
         return listOfNotNull(0.0 to start.length, end?.let { start.length + tailLength to total }).flatMap { (low, high) ->
             val knots = List(CAP_SAMPLES + 1) { low + (high - low) * it / CAP_SAMPLES }
             knots.zipWithNext().filter { (a, b) -> b >= from && a <= to && (rate(a) <= 0.0) != (rate(b) <= 0.0) }

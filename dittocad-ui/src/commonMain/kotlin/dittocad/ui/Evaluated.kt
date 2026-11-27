@@ -120,10 +120,29 @@ internal class Evaluated(
  * at each step of a drag, held nothing (2026-11-20).
  */
 internal fun Session.failedOf(result: Evaluated): Map<PartId, List<Problem>> {
+    val kept = failedKept
+    // Where only some parts were made anew since the failures were last found, those alone, and the part being edited
+    // then and now, are looked at again: every part of the RC buggy's was, at each step of a chamfer's drag (2026-11-27).
+    val changed = kept?.let { if (result.parts === it.parts) emptySet() else (result.parts as? EditedMap)?.changedSince(it.parts) }
     val failed = HashMap<PartId, List<Problem>>()
-    for ((id, it) in result.parts) {
-        val problems = if (id == active && it.evaluation === evaluation) failedProblems() else it.evaluation.problems
-        if (problems.isNotEmpty()) failed[id] = problems
+    if (kept != null && changed != null) {
+        failed.putAll(kept.failed)
+        for (id in changed + active + kept.active) {
+            val problems = result.parts[id]?.let { problemsOf(id, it) }.orEmpty()
+            if (problems.isEmpty()) failed.remove(id) else failed[id] = problems
+        }
+    } else {
+        for ((id, it) in result.parts) problemsOf(id, it).takeIf { it.isNotEmpty() }?.let { failed[id] = it }
     }
+    failedKept = FailedKept(result.parts, active, failed)
     return failed
 }
+
+/** The failures of part [id] in its result [it], shown: the part being edited's but those only paused. */
+private fun Session.problemsOf(id: PartId, it: Session.PartResult): List<Problem> {
+    PartsLooked.count++
+    return if (id == active && it.evaluation === evaluation) failedProblems() else it.evaluation.problems
+}
+
+/** The failures [failed] found in the results [parts], [active] the part being edited as they were found. */
+internal class FailedKept(val parts: Map<PartId, Session.PartResult>, val active: PartId, val failed: Map<PartId, List<Problem>>)

@@ -10,6 +10,7 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.isSearched
+import dittocad.kernel.geometry.signedDistance
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -22,6 +23,7 @@ import dittocad.kernel.topology.locate
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sqrt
 
 /**
  * Where two edges of one face cross, on any surface and whatever curves the edges lie on. A face is a region of its
@@ -243,8 +245,15 @@ internal fun misses(surface: Surface, a: Aabb, b: Aabb, margin: Double): Boolean
         else -> false
     }
     if (!measured) return false
-    val low = Vec3(max(a.min.x, b.min.x), max(a.min.y, b.min.y), max(a.min.z, b.min.z))
-    val high = Vec3(min(a.max.x, b.max.x), min(a.max.y, b.max.y), min(a.max.z, b.max.z))
-    val middle = (low + high) * MIDDLE
-    return abs(surface.signedDistance(middle)) > middle.distanceTo(high) + margin
+    // Number by number, as the vectors work them: asked of every pair of edge pieces near a face.
+    val hx = min(a.max.x, b.max.x)
+    val hy = min(a.max.y, b.max.y)
+    val hz = min(a.max.z, b.max.z)
+    val mx = (max(a.min.x, b.min.x) + hx) * MIDDLE
+    val my = (max(a.min.y, b.min.y) + hy) * MIDDLE
+    val mz = (max(a.min.z, b.min.z) + hz) * MIDDLE
+    val dx = mx - hx
+    val dy = my - hy
+    val dz = mz - hz
+    return abs(surface.signedDistance(mx, my, mz)) > sqrt(dx * dx + dy * dy + dz * dz) + margin
 }

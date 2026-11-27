@@ -100,12 +100,13 @@ internal class PartsMaking(private val session: Session) {
                     mirrorImage(next, indexed, was, dragging, shown)
                 } else {
                     was?.keptFor(next, indexed, dragging, across)
-                        ?: evaluatePart(next, indexed.value, indexed.index, dragging, shown, was, across = across).also {
+                        ?: evaluatePart(next, indexed.value, colourOf(indexed.value.id), dragging, shown, was, across = across).also {
                             session.partsEvaluated++
                         }
                 }
             }
         }
+        session.partsGoneOver += carried?.goneOver ?: next.parts.size
         val mirrored = carried?.mirrored ?: mirrorImages(next, previous, dragging, shown)
         val (made, parts, placing) = carried?.let { Triple(it.made, it.parts, it.placing) }
             ?: next.madeAndPlaced(mirrored, session.unevaluated.evaluation, previous?.placing, shown) { placed, first ->
@@ -151,10 +152,10 @@ internal class PartsMaking(private val session: Session) {
                 made,
             ->
             // Looked up by the id's text: each of a large file's parts was boxed to look up at each step of a drag.
-            val (index, part) = indexed
+            val part = indexed.value
             val before = made[part.id] ?: first[part.id] ?: previous?.resultOf(part.id)
             before?.keptFor(next, indexed, dragging, across)
-                ?: evaluatePart(next, part, index, dragging, writes, before, across = across).also { session.partsEvaluated++ }
+                ?: evaluatePart(next, part, colourOf(part.id), dragging, writes, before, across = across).also { session.partsEvaluated++ }
         }
     }
 
@@ -170,8 +171,9 @@ internal class PartsMaking(private val session: Session) {
     /** Mirror image [image] of [next], by its place among the parts: its source's evaluation reflected, as [before] where that stands for it. */
     private fun mirrorImage(next: Document, image: IndexedValue<Part>, before: PartResult?, dragging: Boolean, writes: Notation) =
         next.part(next.sourceOf(image.value.id)).let { source ->
-            before?.imageKeptFor(next, source, image.index, dragging)
-                ?: evaluatePart(next, source, image.index, dragging, writes, before, reflected = true).also { session.partsEvaluated++ }
+            val colour = colourOf(image.value.id)
+            before?.imageKeptFor(next, source, colour, dragging)
+                ?: evaluatePart(next, source, colour, dragging, writes, before, reflected = true).also { session.partsEvaluated++ }
         }
 
     /**
@@ -344,9 +346,10 @@ private fun Session.PartResult.keptFor(
     dragging: Boolean,
     across: Map<SnapLink, SnapLink> = emptyMap(),
 ): Session.PartResult? {
-    val (index, part) = placed
+    val part = placed.value
     if (!standsFor(next, part, dragging, across)) return null
-    return if ((this.part === part || this.part == part) && colours == index) this else reshown(this, part, index)
+    val colour = colourOf(part.id)
+    return if ((this.part === part || this.part == part) && colours == colour) this else reshown(this, part, colour)
 }
 
 /**
@@ -410,6 +413,14 @@ private class VolumesCarried(
     val bodies: Map<BodyId, Body> = if (replaced.isEmpty()) after else LinkedHashMap(replaced).apply { putAll(after) }
 }
 
-// This mirror image, kept where [source] is made as it was, the values above it the same, and it is coloured [index].
+// This mirror image, kept where [source] is made as it was, the values above it the same, and it is coloured from [index].
 private fun Session.PartResult.imageKeptFor(next: Document, source: Part, index: Int, dragging: Boolean): Session.PartResult? =
     takeIf { reflected && shared == next.parametersAbove(source.id) && (dragging || atRest) && part == source && colours == index }
+
+/**
+ * Where along the palette [part]'s colours start: from the number in its id, so a part keeps its colour as others come
+ * and go before it, and a part taken away recolours none after it (PERF-60; decided 2026-11-27, see docs/decisions.md).
+ * The parts of a file none was taken from or put among are coloured as by their places, P1 first. An id with no number
+ * is coloured from its text.
+ */
+internal fun colourOf(part: PartId): Int = part.value.drop(1).toIntOrNull()?.takeIf { it > 0 }?.minus(1) ?: part.value.hashCode()

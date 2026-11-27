@@ -13,6 +13,7 @@ import de.fabmax.kool.scene.geometry.IndexedVertexList
 import de.fabmax.kool.util.Float32Buffer
 import dittocad.kernel.math.Transform
 import dittocad.kernel.mesh.BodyMesh
+import dittocad.viewport.Weak
 
 /** Floats a texel holds. */
 private const val TEXEL_FLOATS = 4

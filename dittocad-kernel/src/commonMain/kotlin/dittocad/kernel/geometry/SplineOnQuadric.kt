@@ -1,15 +1,17 @@
 package dittocad.kernel.geometry
 
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
 
 /**
  * Whether every point of this surface lies within the tolerance of [quadric], a plane, a cylinder or a sphere, proven:
  * a file writes a cylinder's wall as a B-spline that lies on it to the file's accuracy, and the two meet over the whole
- * patch, not in a curve ([Keeping]). Faces on it may [reach] past its border, where it runs on along its slope.
+ * patch, not in a curve ([Keeping]). Faces on it may [reach] past its border, where it runs on along its slope. Given
+ * [near], only its points within that box are asked after.
  */
-internal fun BSplineSurface.liesOn(quadric: Surface, tolerance: Tolerance, reach: Double = 0.0): Boolean =
-    Keeping.of(this, quadric, tolerance.linear, reach)?.let { keeping -> keeping.sides.all(keeping::keeps) } ?: false
+internal fun BSplineSurface.liesOn(quadric: Surface, tolerance: Tolerance, reach: Double = 0.0, near: Aabb? = null): Boolean =
+    Keeping.of(this, quadric, tolerance.linear, reach, near)?.let { keeping -> keeping.sides.all(keeping::keeps) } ?: false
 
 /**
  * Whether no point of this surface lies further than the tolerance on one side of [quadric], proven ([Keeping]): it
@@ -18,7 +20,15 @@ internal fun BSplineSurface.liesOn(quadric: Surface, tolerance: Tolerance, reach
  * all along that edge, several times over and seconds each, its curves ending off the vertices made where they stop.
  */
 internal fun BSplineSurface.keepsToOneSideOf(quadric: Surface, tolerance: Tolerance, reach: Double = 0.0): Boolean =
-    Keeping.of(this, quadric, tolerance.linear, reach)?.let { keeping -> keeping.sides.any(keeping::keeps) } ?: false
+    Keeping.of(this, quadric, tolerance.linear, reach, null)?.let { keeping -> keeping.sides.any(keeping::keeps) } ?: false
+
+/**
+ * Whether no point of this surface within [near] lies further than the tolerance past [quadric] against its normal, the
+ * way its own normal points where [natural] or the other way: on the side the normal points from it, or within the
+ * tolerance of it ([Keeping]). A ball's face round a set screw's hole dips into the screw's cylinder by less than that.
+ */
+internal fun BSplineSurface.keepsOff(quadric: Surface, tolerance: Tolerance, natural: Boolean, near: Aabb): Boolean =
+    Keeping.of(this, quadric, tolerance.linear, 0.0, near)?.let { keeping -> keeping.keeps(keeping.side(natural)) } ?: false
 
 /**
  * Whether every point of a surface keeps a side of a [quadric] within [t] of it, proven: a point within that of a
@@ -35,8 +45,30 @@ internal fun BSplineSurface.keepsToOneSideOf(quadric: Surface, tolerance: Tolera
  * half the tolerance and each border keeps within the rest: tilted by less than the rest allows, or lying far enough
  * off the quadric on the kept side that no tilt brings it across.
  */
-private class Keeping(private val surface: BSplineSurface, private val quadric: Levels, private val t: Double, private val reach: Double) {
+private class Keeping(
+    private val surface: BSplineSurface,
+    private val quadric: Levels,
+    private val t: Double,
+    private val reach: Double,
+    near: Aabb?,
+) {
+    /** Where the surface is asked after, in the quadric's frame: a piece of it whose points all lie outside keeps anything. */
+    private val within = near?.let { box ->
+        listOf(box.min.x, box.max.x).flatMap { x ->
+            listOf(box.min.y, box.max.y).flatMap { y -> listOf(box.min.z, box.max.z).map { Vec3(x, y, it) } }
+        }
+            .map(quadric.frame).let { corners -> corners.drop(1).fold(Aabb(corners.first(), corners.first()), Aabb::including) }
+    }
+
+    private fun away(points: List<Homogeneous>): Boolean = within?.let { box ->
+        val at = points.map { it.point }
+        !at.drop(1).fold(Aabb(at.first(), at.first()), Aabb::including).overlaps(box)
+    } == true
+
     val sides: List<Int> = quadric.forms(t)?.indices?.toList().orEmpty()
+
+    /** The side of the quadric its normal points to where [natural], the other where not. */
+    fun side(natural: Boolean): Int = quadric.side(natural)
     private val bent = reach * reach * quadric.bend(t + reach) / 2
 
     /** Its Bézier patches, row by row of pieces along u, each of (degreeU + 1) by (degreeV + 1) points; null where a weight is not above nought. */
@@ -89,6 +121,7 @@ private class Keeping(private val surface: BSplineSurface, private val quadric: 
     }
 
     private fun holds(patch: List<List<Homogeneous>>, form: (Homogeneous, Homogeneous) -> Double): Boolean {
+        if (away(patch.flatten())) return true
         val coefficients = product(patch, form)
         if (coefficients.all { row -> row.all { it >= 0.0 } }) return true
         val (first, last) = coefficients.first() to coefficients.last()
@@ -107,6 +140,7 @@ private class Keeping(private val surface: BSplineSurface, private val quadric: 
         far: ((Homogeneous, Homogeneous) -> Double)?,
         tilt: Double,
     ): Boolean {
+        if (away(rim + next)) return true
         val off = far?.let { product(listOf(rim), it).first() }
         val turned = turn(rim, next, tilt)
         if (off?.all { it >= 0.0 } == true || turned.all { it >= 0.0 }) return true
@@ -136,8 +170,8 @@ private class Keeping(private val surface: BSplineSurface, private val quadric: 
     }
 
     companion object {
-        fun of(surface: BSplineSurface, quadric: Surface, t: Double, reach: Double): Keeping? =
-            Levels.of(quadric)?.let { Keeping(surface, it, t, reach) }?.takeIf { it.sides.isNotEmpty() }
+        fun of(surface: BSplineSurface, quadric: Surface, t: Double, reach: Double, near: Aabb?): Keeping? =
+            Levels.of(quadric)?.let { Keeping(surface, it, t, reach, near) }?.takeIf { it.sides.isNotEmpty() }
     }
 }
 
@@ -167,6 +201,12 @@ private class Levels(val frame: (Vec3) -> Vec3, private val radius: Double?, pri
     } else {
         listOf(c[0], c[1], if (ball) c[2] else Bernstein.ZERO)
     }
+
+    /**
+     * Which of its [forms] holds of the side its own normal points to where [natural]: a plane's normal points up, its
+     * height above −t the second; a round one's out, its squared distance above its radius less t the first.
+     */
+    fun side(natural: Boolean): Int = if ((radius == null) == natural) 1 else 0
 
     /** How sharply it bends at most, its points within [t] of it: none for a plane. */
     fun bend(t: Double): Double = radius?.let { if (t < it) 1 / (it - t) else Double.POSITIVE_INFINITY } ?: 0.0

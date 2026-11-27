@@ -41,9 +41,10 @@ class SnapTrees(val scene: Scene, previous: SnapTrees? = null) {
 
     /**
      * Bodies of the scene in a run, each one's places and pieces, and their boxes in a tree, made when first asked for:
-     * each body's kept from [kept] while it is drawn by the same mesh.
+     * each body's kept from [kept] while it is drawn by the same mesh, those made counted in [found]. Of no trees: a run
+     * kept by the next scene's trees holds none of the scene it was made for.
      */
-    private inner class Run(drawn: List<SceneBody>, kept: SnapTrees?) {
+    private class Run(drawn: List<SceneBody>, kept: SnapTrees?, found: Work) {
         val bodies: List<BodySnaps> = drawn.map { body ->
             kept?.snapsOf(body.mesh)?.takeIf { it.body.body === body.body && it.body.id == body.id } ?: BodySnaps(body, found)
         }
@@ -66,28 +67,33 @@ class SnapTrees(val scene: Scene, previous: SnapTrees? = null) {
     }
 
     // The scene's own bodies, made when first asked for, as an aim made for every camera is made with none asked.
-    private val ownMade: Lazy<Run> = lazy { Run(scene.own, before).also { letGo() } }
+    private val ownMade: Lazy<Run> = lazy { Run(scene.own, before, found) }
 
     // The bodies drawn after the scene's own, where they stand ([Scene.afterSeen]): those of the trees before while they
     // draw the same, however the view's frame moves, so a part opened or left makes none of the others' trees again.
     private val afterMade: Lazy<Run> = lazy {
         val kept = before?.takeIf { it.scene.after === scene.after && it.afterMade.isInitialized() }?.afterMade?.value
-        (kept ?: Run(scene.after.bodies, before)).also { letGo() }
+        kept ?: Run(scene.after.bodies, before, found)
     }
 
-    // The trees before let go once both runs are made from them.
+    // Each run, the trees before let go once both are made from them: asked after each is made, as a lazy is not
+    // made yet while it is being made, so one asked from within the run made last never let them go, and every scene's
+    // trees held the trees before, and every step's scene of a drag with them.
+    private val own: Run get() = ownMade.value.also { letGo() }
+    private val after: Run get() = afterMade.value.also { letGo() }
+
     private fun letGo() {
-        if (ownMade.isInitialized() && afterMade.isInitialized()) before = null
+        if (before != null && ownMade.isInitialized() && afterMade.isInitialized()) before = null
     }
 
-    private val runs: List<Run> by lazy { listOf(ownMade.value, afterMade.value) }
+    private val runs: List<Run> by lazy { listOf(own, after) }
 
     // A body's snaps kept here for [mesh], in either run.
     private fun snapsOf(mesh: BodyMesh): BodySnaps? =
         ownMade.takeIf { it.isInitialized() }?.value?.byMesh?.get(mesh) ?: afterMade.takeIf { it.isInitialized() }?.value?.byMesh?.get(mesh)
 
     // Whether [run] holds the bodies drawn after the scene's own.
-    private fun isAfter(run: Run) = run !== ownMade.value
+    private fun isAfter(run: Run) = run !== own
 
     // How [aim] puts [run]'s bodies on its image, where they stand.
     private fun screenOf(run: Run, aim: Aim): Projector = if (isAfter(run)) aim.afterScreen else aim.screen
@@ -144,11 +150,12 @@ class SnapTrees(val scene: Scene, previous: SnapTrees? = null) {
     private inline fun nearBodies(aim: Aim, pixel: Offset, reach: Float, each: (Int, Run, BodySnaps) -> Unit) {
         var first = 0
         for (run in runs) {
-            if (run.bodies.isNotEmpty()) {
-                for (at in near(run.tree, screenOf(run, aim), pixel, reach)) {
-                    val order = run.withAny[at]
-                    each(first + order, run, run.bodies[order])
-                }
+            // The bodies the scene does not draw ([Scene.aside]), kept with the rest after its own, passed by.
+            val aside = if (isAfter(run)) scene.aside else IntRange.EMPTY
+            val found = if (run.bodies.isEmpty()) IntArray(0) else near(run.tree, screenOf(run, aim), pixel, reach)
+            for (at in found) {
+                val order = run.withAny[at]
+                if (order !in aside) each(first + order, run, run.bodies[order])
             }
             first += run.bodies.size
         }

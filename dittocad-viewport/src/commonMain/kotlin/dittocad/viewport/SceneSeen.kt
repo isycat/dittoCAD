@@ -17,12 +17,18 @@ fun Scene.seenAfter(box: Aabb): Aabb = afterSeen?.let(box::movedBy) ?: box
 fun Scene.seenAfter(motion: Transform?): Transform? = afterSeen?.let { seen -> motion?.let(seen::after) ?: seen } ?: motion
 
 /** This scene with [own] for its own bodies, those drawn after them as they are. */
-fun Scene.withOwn(own: List<SceneBody>): Scene = Scene(own, after, afterSeen)
+fun Scene.withOwn(own: List<SceneBody>): Scene = Scene(own, after, afterSeen, aside)
 
 /** This scene with only the bodies [keep] takes, those after its own kept apart, as they are where [keep] takes all of them. */
 fun Scene.keeping(keep: (SceneBody) -> Boolean): Scene {
-    val kept = after.bodies.filter(keep)
-    return Scene(own.filter(keep), if (kept.size == after.bodies.size) after else SceneBodies(kept), afterSeen)
+    val kept = afterDrawn.filter(keep)
+    return if (kept.size ==
+        afterDrawn.size
+    ) {
+        Scene(own.filter(keep), after, afterSeen, aside)
+    } else {
+        Scene(own.filter(keep), SceneBodies(kept), afterSeen)
+    }
 }
 
 /** A point of the body at [at] among [Scene.bodies], as it stands, where it is drawn. */

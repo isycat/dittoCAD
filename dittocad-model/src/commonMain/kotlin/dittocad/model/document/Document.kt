@@ -6,6 +6,7 @@ import dittocad.code.readNames
 import dittocad.model.evaluation.Ahead
 import dittocad.model.evaluation.Builds
 import dittocad.model.evaluation.buildsWorkedOut
+import dittocad.model.evaluation.changedFrom
 import dittocad.model.evaluation.edited
 import dittocad.model.evaluation.setting
 import kotlinx.serialization.EncodeDefault
@@ -1133,7 +1134,9 @@ data class Document(
     @Transient internal var placesCarried: Map<PartId, Int>? = null
 
     /** Each part's place in [parts] by its id, the first of an id. */
-    val partPlaces: Map<PartId, Int> by lazy {
+    val partPlaces: Map<PartId, Int> get() = partPlacesMade.value
+
+    @Transient private val partPlacesMade = lazy {
         placesCarried ?: HashMap<PartId, Int>(2 * parts.size).also { places ->
             for (place in parts.indices.reversed()) places[parts[place].id] = place
         }
@@ -1153,8 +1156,11 @@ data class Document(
 
     @Transient internal var holdingCarried: AssemblyHolding? = null
 
-    /** Whether [partsById] has been made. */
-    internal val partsMapped: Boolean get() = partsByIdMade.isInitialized()
+    /**
+     * Whether [partsById] has been made, or is carried on to be read as it is: a document made by two edits in a row, as
+     * a part added and then filled, carries it through both.
+     */
+    internal val partsMapped: Boolean get() = partsByIdMade.isInitialized() || partsCarried != null
 
     fun part(id: PartId): Part = partFound(id) ?: throw NoSuchElementException("no part $id")
 
@@ -1214,6 +1220,26 @@ data class Document(
     // The copies' patterns as found for a list of patterns, carried from the document this one was made from.
     @Transient internal var patternsCarried: Pair<List<PartPattern>, Map<PartId, PartPattern>>? = null
 
+    /**
+     * The parts linked to each part, by the part they are linked to (an instance's source): found once a document, and
+     * carried on to a document made from it, only the parts whose ids the parts by id say changed since looked at again
+     * ([changedFrom]), never every part.
+     */
+    val linkedTo: Map<PartId, Set<PartId>> get() = linkedToMade.value
+
+    @Transient private val linkedToMade = lazy {
+        linkedToCarried?.let { (byId, linked) -> partsById.changedFrom(byId)?.let { linked.relinked(byId, partsById, it) } }
+            ?: HashMap<PartId, MutableSet<PartId>>().also { of ->
+                for (part in parts) part.link?.source?.let { of.getOrPut(it, ::LinkedHashSet) += part.id }
+            }
+    }
+
+    // The parts by id and the parts linked to each, as found for the document this one was made from.
+    @Transient internal var linkedToCarried: Pair<Map<PartId, Part>, Map<PartId, Set<PartId>>>? = null
+
+    // Whether the parts linked to each were found for this document: carried on only where they were.
+    internal val linkedFound: Boolean get() = linkedToMade.isInitialized()
+
     // Whether the joints by part and the copies' patterns were found for this document: carried on only where they were.
     internal val jointsFound: Boolean get() = jointsByPartMade.isInitialized()
     internal val copiesFound: Boolean get() = patternOfCopyMade.isInitialized()
@@ -1244,10 +1270,22 @@ data class Document(
 
     fun removingDrawing(id: DrawingId): Document = copy(drawings = drawings.filterNot { it.id == id })
 
-    /** Adds an empty part with a new id to [assembly], or to the document's own level; returns the document and the id. */
+    /**
+     * Adds an empty part with a new id to [assembly], or to the document's own level; returns the document and the id.
+     * The parts by id and their places among the parts found already are carried on, the part put in: an edit that
+     * adds a part reads which parts changed from them (change isolation).
+     */
     fun addingPart(name: String, assembly: AssemblyId? = null): Pair<Document, PartId> {
         val id = PartId("P$nextPart")
-        return copy(parts = parts + Part(id, name, assembly = assembly), nextPart = nextPart + 1) to id
+        val part = Part(id, name, assembly = assembly)
+        return copy(parts = parts + part, nextPart = nextPart + 1).also { added ->
+            if (!partsMapped || id in partsById || partsById.size != parts.size) return@also
+            added.partsCarried = partsById.edited(mapOf(id to part))
+            if (partPlacesMade.isInitialized()) added.placesCarried = partPlaces.edited(mapOf(id to parts.size))
+            added.placesByPartCarried = placesByPart
+            added.placeIndexCarried = placeIndex
+            carryIndexesTo(added)
+        } to id
     }
 
     /** The document with [id] changed by [change], which keeps its id. */
@@ -1266,7 +1304,11 @@ data class Document(
         }
     }
 
-    /** The document without part [id], and without the joints that hold it and where it was placed. */
+    /**
+     * The document without part [id], and without the joints that hold it and where it was placed. The parts by id and
+     * the places by part found already are carried on, the part taken out: an edit that removes a part reads which parts
+     * changed from them (change isolation).
+     */
     fun removingPart(id: PartId): Document = copy(
         parts = parts.filterNot { it.id == id },
         joints = joints.filterNot { it.a.part == id || it.b.part == id },
@@ -1275,7 +1317,12 @@ data class Document(
         patterns = patterns.filterNot {
             id in it.sources
         }.map { pattern -> pattern.copy(copies = pattern.copies.filterNot { it.part == id }) },
-    )
+    ).also { removed ->
+        if (!partsMapped || partsById.size != parts.size) return@also
+        if (linkedFound) removed.linkedToCarried = partsById to linkedTo
+        removed.partsCarried = partsById.edited(mapOf(id to null))
+        removed.placesByPartCarried = placesByPart.edited(mapOf(id to null))
+    }
 
     /** The document with its parameter [name], which every part can read, set to [expression]; added when it has none. */
     fun withParameter(name: String, expression: String): Document = copy(parameters = parameters.setting(name, expression))
@@ -1416,4 +1463,23 @@ internal fun List<Parameter>.setting(name: String, expression: String): List<Par
     map { if (it.name == name) it.copy(expression = expression) else it }
 } else {
     this + Parameter(name, expression)
+}
+
+/**
+ * These parts linked to each part, found where the parts by id were [was], as they are where they are [now], the parts
+ * [changed] between them alone looked at: each linked elsewhere, or no longer, taken from its source's and put in its new one's.
+ */
+private fun Map<PartId, Set<PartId>>.relinked(
+    was: Map<PartId, Part>,
+    now: Map<PartId, Part>,
+    changed: Set<PartId>,
+): Map<PartId, Set<PartId>> {
+    val edits = HashMap<PartId, Set<PartId>>()
+    for (id in changed) {
+        val (before, after) = was[id]?.link?.source to now[id]?.link?.source
+        if (before == after) continue
+        before?.let { edits[it] = (edits[it] ?: this[it].orEmpty()) - id }
+        after?.let { edits[it] = (edits[it] ?: this[it].orEmpty()) + id }
+    }
+    return if (edits.isEmpty()) this else edited(edits)
 }

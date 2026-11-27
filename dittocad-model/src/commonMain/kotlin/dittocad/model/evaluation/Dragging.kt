@@ -23,15 +23,20 @@ import dittocad.constraints.PartId as Placed
  * cannot be taken, as solving them all says. Pattern copies, placed from their sources, may move with the drag, so the
  * pieces holding one are asked again each step.
  *
- * Scales, per step, with the piece's parts and joints and the pieces holding pattern copies; as it begins, once, with the
- * document's joints and pattern copies.
+ * Scales, per step, with the piece's parts and joints and the pieces holding pattern copies; as it begins, with the
+ * pieces placed otherwise or made anew since the last drag began ([HeldPieces]), or once with every joint where nothing
+ * was kept.
  */
 class Dragging(
     start: Document,
     bodiesOf: (PartId) -> Collection<Body>,
-    parameters: Map<String, Quantity>,
+    private val parameters: Map<String, Quantity>,
     val part: PartId,
     originOf: (PartId, ElementId?) -> Vec3 = NO_ORIGINS,
+    // What the parts are made as, an edit of the map [before] was found from, and whether each piece of the joints held
+    // as the last drag began: only the pieces changed since are asked again ([HeldPieces]).
+    private val madeFrom: Map<PartId, *>? = null,
+    private val before: HeldPieces? = null,
 ) {
     private val made = Made(bodiesOf, originOf, parameters)
 
@@ -44,10 +49,18 @@ class Dragging(
     private val copies: Set<PartId> = start.patternOfCopy.keys
 
     /** The pieces not the part's whose joints cannot hold as they stand, and those holding a pattern copy, asked again each step. */
-    private val outside: Outside by lazy { outsideOf(start) }
+    private val outside: Outside by lazy {
+        held.let { Outside(it.blocked.map(HeldPieces.Piece::parts), it.copied.map(HeldPieces.Piece::parts)) }
+    }
 
-    /** The faces the document's joints hold already: snapping joins no two of them again. */
-    val joinedFaces: Set<PartFace> by lazy { joints.flatMapTo(HashSet()) { listOf(it.a, it.b) } }
+    private val heldMade = lazy { HeldPieces.of(start, parameters, madeFrom, before) { pieceHeld(start, it) } }
+    private val held: HeldPieces by heldMade
+
+    /** Whether each piece of the joints holds as the drag began, where a step has asked: what the next drag starts from. */
+    val heldPieces: HeldPieces? get() = if (heldMade.isInitialized()) held else null
+
+    /** Whether a joint of the document holds [face] already, looked up by its part's joints: snapping joins no two of them again. */
+    fun joined(face: PartFace): Boolean = jointsOf[face.part].orEmpty().any { joints[it].a == face || joints[it].b == face }
 
     /** Every part a step has placed: any of them may now stand elsewhere than where the drag began, with the pattern copies. */
     val placedSoFar: Set<PartId> get() = placed + copies
@@ -148,27 +161,11 @@ class Dragging(
         return Held(index, holds.relationsOf(index, joint, placements).map { it.second }, stops)
     }
 
-    /**
-     * The pieces of [document] other than [part]'s: those whose joints cannot hold where their parts stand, and those
-     * holding a pattern copy, which may move with the drag.
-     */
-    private fun outsideOf(document: Document): Outside {
-        val mine = pieceOf(document, part, null).parts
-        val done = HashSet(mine)
-        val blocked = ArrayList<Set<PartId>>()
-        val copied = ArrayList<Set<PartId>>()
-        for (joint in joints) {
-            for (end in joint.parts) {
-                if (end in done) continue
-                val piece = pieceOf(document, end, null)
-                done += piece.parts
-                when {
-                    piece.parts.any { it in copies } -> copied += piece.parts
-                    !holds(document, piece) -> blocked += piece.parts
-                }
-            }
-        }
-        return Outside(blocked, copied)
+    /** The piece of [document] holding [from], whether it holds where its parts stand and whether it holds a pattern copy. */
+    private fun pieceHeld(document: Document, from: PartId): HeldPieces.Piece {
+        val piece = pieceOf(document, from, null)
+        val copied = piece.parts.any { it in copies }
+        return HeldPieces.Piece(piece.parts, copied || holds(document, piece), copied)
     }
 
     /** Whether [piece]'s joints hold, its parts standing where [document] places them, as solving them with the rest says. */

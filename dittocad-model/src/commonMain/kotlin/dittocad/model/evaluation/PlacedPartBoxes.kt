@@ -21,6 +21,7 @@ class PlacedPartBoxes private constructor(private val read: Read, private val en
      */
     private class Read(document: Document, val made: Map<PartId, *>?) {
         val parts: List<Part> = document.parts
+        val partsById: Map<PartId, Part> = document.partsById
         val partPlaces: Map<PartId, Int> = document.partPlaces
         val places: List<PartPlace> = document.places
         val placesByPart: Map<PartId, PartPlace> = document.placesByPart
@@ -58,14 +59,14 @@ class PlacedPartBoxes private constructor(private val read: Read, private val en
         private set
 
     /**
-     * The parts placed otherwise or made anew in [document], made as [madeNow] says, since these boxes were found; null
-     * where that is not known, when any may be.
+     * The parts placed otherwise, made anew, added or taken away in [document], made as [madeNow] says, since these boxes
+     * were found; null where that is not known, when any may be.
      */
     private fun changedIn(document: Document, madeNow: Map<PartId, *>?): Set<PartId>? {
-        if (!read.sameParts(document)) return null
+        val parts = if (read.sameParts(document)) emptySet() else document.partsById.changedFrom(read.partsById) ?: return null
         val moved = if (document.places === read.places) emptySet() else document.placesByPart.changedFrom(read.placesByPart) ?: return null
         val remade = madeNow?.let { now -> read.made?.let { now.changedFrom(it) } } ?: return null
-        return moved + remade
+        return parts + moved + remade
     }
 
     /** These boxes with [changed]'s found again in [document]: only theirs are boxed and put in the kept space. */
@@ -97,7 +98,7 @@ class PlacedPartBoxes private constructor(private val read: Read, private val en
     ): Map<PartId, Entry?> {
         val changes = HashMap<PartId, Entry?>()
         for (id in changed) {
-            val now = if (id in document.partPlaces) madeOf(id) else null
+            val now = if (id in document.partsById) madeOf(id) else null
             val at = Joining.placementOf(document, id)
             if (now == null || entries[id]?.standsAs(now, at) != true) changes[id] = now?.let { boxed(it, at, bodiesOf(id)) }
         }

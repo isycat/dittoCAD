@@ -3,6 +3,7 @@ package dittocad.ui
 import androidx.compose.material3.ColorScheme
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.viewport.Apart
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Mark
 import dittocad.viewport.MarkLayer
@@ -31,13 +32,16 @@ internal fun marksOf(
 ): List<Mark?> {
     val marking = Marking(scene, highlights, colors, reach, seeThrough)
     val after = scene.after
-    val ownFaces = scene.faceCount - after.faceCount
+    val ownFaces = scene.found.faceCount
     val lastId = scene.faceCount
-    if (kept == null || after.bodies.isEmpty() || marking.litIn(ownFaces + 1, lastId)) {
+    if (kept == null || scene.afterDrawn.isEmpty() || marking.litIn(ownFaces + 1, lastId)) {
         return RunMarks.Making(lastId + 1).also { marking.mark(it, scene.bodies, 0, 0) }.made()
     }
     val own = RunMarks.Making(ownFaces + 1).also { marking.mark(it, scene.own, 0, 0) }.made()
-    return Followed(own, kept.marksOf(after, ownFaces, marking))
+    // The faces of the bodies the scene does not draw ([Scene.aside]) marked with the rest after its own, passed by.
+    val marks = kept.marksOf(after, ownFaces, marking)
+    val aside = scene.asideFaces
+    return Followed(own, if (aside.isEmpty()) marks else Apart(marks, aside.first, aside.last - aside.first + 1))
 }
 
 /**
@@ -82,7 +86,7 @@ internal class MarksKept {
 }
 
 /** [own]'s marks, then [after]'s, read through: the background's and the scene's own faces' first. */
-private class Followed(private val own: RunMarks, private val after: RunMarks) : AbstractList<Mark?>() {
+private class Followed(private val own: RunMarks, private val after: List<Mark?>) : AbstractList<Mark?>() {
     override val size: Int get() = own.size + after.size
 
     override fun get(index: Int): Mark? = if (index < own.size) own[index] else after[index - own.size]

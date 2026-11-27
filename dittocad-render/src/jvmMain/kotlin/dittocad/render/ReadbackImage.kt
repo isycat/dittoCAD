@@ -84,7 +84,7 @@ class ReadbackImage {
             }
             // The frame made last stands in for this one while it is made, where it is of the same view: another
             // document's model is never shown in this one's place (report 387).
-            kept.lastOrNull()?.takeIf { it.drawn.owner === frame.owner }?.image
+            kept.lastOrNull()?.takeIf { it.drawn?.owner === frame.owner }?.image
         }
         image?.let { canvas.drawImage(it, 0f, 0f) }
     }
@@ -124,6 +124,9 @@ class ReadbackImage {
         stats?.count()
         synchronized(this) {
             frames++
+            // Only the frame drawn last is asked what it was drawn for: the ones before keep their pixels alone, so
+            // none holds a scene past its use, as a drag's steps were, their meshes with them.
+            kept.lastOrNull()?.drawn = null
             kept.addLast(Kept(buffer, image, key))
         }
         image
@@ -151,5 +154,5 @@ class ReadbackImage {
     }
 
     /** A frame kept: its pixels, the image over them, and what it was drawn for. */
-    private class Kept(val pixels: Bitmap, val image: Image, val drawn: FrameKey)
+    private class Kept(val pixels: Bitmap, val image: Image, var drawn: FrameKey?)
 }

@@ -141,7 +141,7 @@ data class TubeSeam(
 
     /** Where the tangent's share along [axis] changes sign, bracketed between evenly spread parameters. */
     override fun extremes(axis: Vec3): List<Double> {
-        val rate = { t: Double -> derivative(t) dot axis }
+        val rate = OfNumber { t -> derivative(t) dot axis }
         val knots = List(SAMPLES + 1) { it.toDouble() / SAMPLES }
         return knots.zipWithNext().filter { (a, b) -> (rate(a) <= 0.0) != (rate(b) <= 0.0) }.map { (a, b) -> monotoneRoot(rate, a, b) }
     }

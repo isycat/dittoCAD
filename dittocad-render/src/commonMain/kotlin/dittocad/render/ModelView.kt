@@ -386,6 +386,9 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
         seen.isEnabled = layers.isNotEmpty()
         hidden.drop(layers.size).forEach {
             model.removeNode(it)
+            // Forgotten by the passes that drew it, which held its mesh and so the node and the scene it showed last.
+            seen.forget(it.drawn)
+            glow.forget(it.drawn)
             it.release()
         }
         hidden = layers.mapIndexed { index, layer ->
@@ -900,6 +903,9 @@ private class HiddenNode(seen: Texture2d) : Node("hidden") {
         it.shader = shader
         addNode(it)
     }
+
+    /** Its meshes, as the passes that draw them know them. */
+    val drawn: List<Mesh<*>> get() = listOf(faces)
     private var members = membersOf(1)
     private var rows = 1
     private var ids: List<Int>? = null
@@ -970,7 +976,11 @@ private class HiddenNode(seen: Texture2d) : Node("hidden") {
     /** Reads which face is seen where from [seen]. */
     fun read(seen: Texture2d) = shader.bindTexture2d(SEEN).set(seen)
 
+    // Released, it holds nothing of what it showed: the GPU's own release of its mesh, a few frames later, holds the node.
     override fun doRelease() {
+        shownScene = null
+        shownFaces = null
+        meshes = null
         super.doRelease()
         members.release()
     }

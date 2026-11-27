@@ -26,6 +26,17 @@ sealed interface Curve {
 
     fun point(t: Double): Vec3
 
+    /**
+     * The point at [t] written into [into], its x, y and z: what [point] gives, with no point made where the curve is a
+     * line or a conic, for a search that asks a point of it at each step only to measure it.
+     */
+    fun pointInto(t: Double, into: DoubleArray) {
+        val at = point(t)
+        into[0] = at.x
+        into[1] = at.y
+        into[2] = at.z
+    }
+
     fun derivative(t: Double): Vec3
 
     /** The parameter of the point on the curve nearest [p]; for a periodic curve, within one period from zero. */
@@ -54,7 +65,14 @@ sealed interface Curve {
 data class Line(val origin: Vec3, val direction: Vec3) : Curve {
     override val period: Double? get() = null
 
-    override fun point(t: Double): Vec3 = origin + direction * t
+    // Worked out a coordinate at a time, as origin + direction * t is, with no point made between.
+    override fun point(t: Double): Vec3 = at(t, ::Vec3)
+
+    override fun pointInto(t: Double, into: DoubleArray) = at(t) { x, y, z -> into.put(x, y, z) }
+
+    // The point at [t] given to [made] a coordinate at a time, as origin + direction * t works it out.
+    private inline fun <R> at(t: Double, made: (Double, Double, Double) -> R): R =
+        made(origin.x + direction.x * t, origin.y + direction.y * t, origin.z + direction.z * t)
 
     override fun derivative(t: Double): Vec3 = direction
 
@@ -73,7 +91,19 @@ data class Line(val origin: Vec3, val direction: Vec3) : Curve {
 data class Circle(val frame: Frame, val radius: Double) : Curve {
     override val period: Double get() = TWO_PI
 
-    override fun point(t: Double): Vec3 = frame.origin + (frame.x * cos(t) + frame.y * sin(t)) * radius
+    override fun point(t: Double): Vec3 = at(t, ::Vec3)
+
+    override fun pointInto(t: Double, into: DoubleArray) = at(t) { x, y, z -> into.put(x, y, z) }
+
+    // The point at [t] given to [made] a coordinate at a time, in the order origin + (x cos t + y sin t) r sums it.
+    private inline fun <R> at(t: Double, made: (Double, Double, Double) -> R): R {
+        val c = cos(t)
+        val s = sin(t)
+        val o = frame.origin
+        val x = frame.x
+        val y = frame.y
+        return made(o.x + (x.x * c + y.x * s) * radius, o.y + (x.y * c + y.y * s) * radius, o.z + (x.z * c + y.z * s) * radius)
+    }
 
     override fun derivative(t: Double): Vec3 = (frame.y * cos(t) - frame.x * sin(t)) * radius
 
@@ -96,7 +126,19 @@ data class Circle(val frame: Frame, val radius: Double) : Curve {
 data class Ellipse(val frame: Frame, val major: Double, val minor: Double) : Curve {
     override val period: Double get() = TWO_PI
 
-    override fun point(t: Double): Vec3 = frame.origin + frame.x * (major * cos(t)) + frame.y * (minor * sin(t))
+    override fun point(t: Double): Vec3 = at(t, ::Vec3)
+
+    override fun pointInto(t: Double, into: DoubleArray) = at(t) { x, y, z -> into.put(x, y, z) }
+
+    // The point at [t] given to [made] a coordinate at a time, in the order origin + x a cos t + y b sin t sums it.
+    private inline fun <R> at(t: Double, made: (Double, Double, Double) -> R): R {
+        val a = major * cos(t)
+        val b = minor * sin(t)
+        val o = frame.origin
+        val x = frame.x
+        val y = frame.y
+        return made(o.x + x.x * a + y.x * b, o.y + x.y * a + y.y * b, o.z + x.z * a + y.z * b)
+    }
 
     override fun derivative(t: Double): Vec3 = frame.y * (minor * cos(t)) - frame.x * (major * sin(t))
 
@@ -182,7 +224,7 @@ data class TorusSection(val origin: Vec3, val up: Vec3, val toward: Vec3, val al
     )
 
     override fun extremes(axis: Vec3): List<Double> {
-        val rate = { t: Double -> derivative(t) dot axis }
+        val rate = OfNumber { t -> derivative(t) dot axis }
         val knots = List(EXTREME_SAMPLES + 1) { PI / 2 + TWO_PI * it / EXTREME_SAMPLES }
         return knots.zipWithNext().filter { (a, b) -> rate(a) * rate(b) < 0.0 }.map { (a, b) -> monotoneRoot(rate, a, b) }
     }
@@ -199,4 +241,11 @@ data class TorusSection(val origin: Vec3, val up: Vec3, val toward: Vec3, val al
         const val EXTREME_SAMPLES = 64
         const val QUARTER_TURNS = 4.0
     }
+}
+
+/** Writes [x], [y] and [z] in as a point's coordinates. */
+internal fun DoubleArray.put(x: Double, y: Double, z: Double) {
+    this[0] = x
+    this[1] = y
+    this[2] = z
 }

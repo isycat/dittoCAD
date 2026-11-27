@@ -4,6 +4,7 @@ import dittocad.kernel.boolean.overlapping
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.isSearched
+import dittocad.kernel.geometry.signedDistance
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Containment
@@ -79,29 +80,39 @@ internal class Piercings(private val tolerance: Tolerance) {
      * between two points is not found.
      */
     private fun through(edge: Edge, face: Face): Vec3? {
-        val surface = face.surface
-        val at = { t: Double -> edge.curve.point(t) }
-        val side = { t: Double -> surface.signedDistance(at(t)) }
         val clear = tolerance.linear
-        val ts = DoubleArray(SAMPLES + 1) { edge.start + (edge.end - edge.start) * it / SAMPLES }
+        val point = doubleArrayOf(0.0, 0.0, 0.0)
         val corner = { end: Vertex -> face.edges.any { it.startVertex === end || it.endVertex === end } }
-        val sides = DoubleArray(SAMPLES + 1) { i ->
-            when {
-                i == 0 && corner(edge.startVertex) -> 0.0
-                i == SAMPLES && corner(edge.endVertex) -> 0.0
-                else -> side(ts[i])
-            }
+        // Each sample's side worked out as it is reached, the one before kept: no array of sides made.
+        var low = if (corner(edge.startVertex)) 0.0 else side(edge, face, sample(edge, 0), point)
+        for (i in 1..SAMPLES) {
+            val high = if (i == SAMPLES && corner(edge.endVertex)) 0.0 else side(edge, face, sample(edge, i), point)
+            val crosses = abs(low) > clear && abs(high) > clear && (low < 0.0) != (high < 0.0)
+            if (crosses) crossing(edge, face, sample(edge, i - 1), sample(edge, i), low < 0.0)?.let { return it }
+            low = high
         }
-        return (1..SAMPLES).firstNotNullOfOrNull { i ->
-            val (low, high) = sides[i - 1] to sides[i]
-            if (abs(low) <= clear || abs(high) <= clear || (low < 0.0) == (high < 0.0)) return@firstNotNullOfOrNull null
-            var (from, to) = ts[i - 1] to ts[i]
-            repeat(HALVINGS) {
-                val middle = (from + to) / 2
-                if ((side(middle) < 0.0) == (low < 0.0)) from = middle else to = middle
-            }
-            at((from + to) / 2).takeIf { face.locate(it, tolerance) == Containment.INSIDE }
+        return null
+    }
+
+    // The parameter of [edge]'s sample [i] of [SAMPLES].
+    private fun sample(edge: Edge, i: Int): Double = edge.start + (edge.end - edge.start) * i / SAMPLES
+
+    // Where [edge] crosses [face]'s surface between [from] and [to], found by halving, if that lies inside the face.
+    private fun crossing(edge: Edge, face: Face, from: Double, to: Double, belowFirst: Boolean): Vec3? {
+        val point = doubleArrayOf(0.0, 0.0, 0.0)
+        var a = from
+        var b = to
+        repeat(HALVINGS) {
+            val middle = (a + b) / 2
+            if ((side(edge, face, middle, point) < 0.0) == belowFirst) a = middle else b = middle
         }
+        return edge.curve.point((a + b) / 2).takeIf { face.locate(it, tolerance) == Containment.INSIDE }
+    }
+
+    // How far the point of [edge] at [t] lies from [face]'s surface, signed, with [point] to hold it: no point made.
+    private fun side(edge: Edge, face: Face, t: Double, point: DoubleArray): Double {
+        edge.curve.pointInto(t, point)
+        return face.surface.signedDistance(point[0], point[1], point[2])
     }
 
     /**

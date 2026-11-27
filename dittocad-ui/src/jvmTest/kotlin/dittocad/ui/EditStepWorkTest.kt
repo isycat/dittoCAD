@@ -151,9 +151,48 @@ class EditStepWorkTest {
         assertEquals(first, ofAssembly, "the assembly's parts' bodies")
     }
 
+    /**
+     * The part opened among many edited a step at a time, as a chamfer's handle is dragged: each step's drawing carries
+     * the other parts on as they were drawn, none of them looked at again (the RC buggy: every part drawn again a step).
+     */
+    @Test
+    fun anEditStepOfThePartOpenedDrawsNoOtherPartAgain() {
+        val parts = (1..PARTS * 10).map { i -> Part().adding("block", box(20 * i)).first.copy(id = PartId("P$i"), name = "Part $i") }
+        val session = Session(Document(parts = parts, nextPart = parts.size + 1), "doc")
+        session.view.enterPart(parts.first().id)
+        session.view.drawing
+        val feature = session.part.features.last().id
+        val carried = session.view.othersCarried
+        repeat(STEPS) { step ->
+            session.update(feature) { it.copy(definition = box(20, 12 + step)) }
+            session.view.drawing
+        }
+        assertEquals(carried + STEPS, session.view.othersCarried, "drawings that carried the other parts on, of $STEPS steps")
+    }
+
+    /**
+     * The results of an edit step of one part among many come in: what of them held, what failed and what each cut was
+     * made on are looked at again for the parts made anew alone, never for every part (the RC buggy's 642 at each step).
+     */
+    @Test
+    fun anEditStepsResultLooksAtThePartsMadeAnewAlone() {
+        val parts = (1..PARTS * 10).map { i -> Part().adding("block", box(20 * i)).first.copy(id = PartId("P$i"), name = "Part $i") }
+        val session = Session(Document(parts = parts, nextPart = parts.size + 1), "doc")
+        session.view.enterPart(parts.first().id)
+        val feature = session.part.features.last().id
+        session.update(feature) { it.copy(definition = box(20, 11)) }
+        val looked = PartsLooked.count
+        repeat(STEPS) { step -> session.update(feature) { it.copy(definition = box(20, 12 + step)) } }
+        val each = (PartsLooked.count - looked) / STEPS
+        assertTrue(each <= LOOKED_A_STEP, "$each parts' results looked at a step, of ${parts.size}")
+    }
+
     private companion object {
         const val PARTS = 8
         const val INSTANCES = 2
         const val STEPS = 3
+
+        // The part edited, in each of the three, and the part being edited then and now.
+        const val LOOKED_A_STEP = 6
     }
 }

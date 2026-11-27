@@ -35,7 +35,7 @@ internal class SideBends private constructor(private val sides: List<Side>) {
     /**
      * A side: where u ([alongV] false: the side runs along v) or v is [at]; its spread's [points], the bend of each and
      * the bend there of the surface carried straight on past the side ([carriedBend]), no number where the side all but
-     * stops; no two neighbours further apart than [spread].
+     * stops; how far about it each stands for the side, as far as its further neighbour lies ([stands]).
      */
     private class Side(
         val alongV: Boolean,
@@ -43,7 +43,7 @@ internal class SideBends private constructor(private val sides: List<Side>) {
         val points: List<Vec3>,
         val bends: DoubleArray,
         val carried: DoubleArray,
-        val spread: Double,
+        val stands: DoubleArray,
     )
 
     /**
@@ -70,12 +70,11 @@ internal class SideBends private constructor(private val sides: List<Side>) {
         var most: Double? = null
         for (side in sides) {
             if (!side.holds(uv)) continue
-            val near = reach + side.spread
             val values = of(side)
             // Asked of most points a search finds past a side: read in place, nothing made.
             var bend = 0.0
             for (k in side.points.indices) {
-                val stands = side.points[k].distanceTo(p) <= near
+                val stands = side.points[k].distanceTo(p) <= reach + side.stands[k]
                 if (stands) bend = maxOf(bend, values[k].takeUnless(Double::isNaN) ?: Double.POSITIVE_INFINITY)
             }
             most = maxOf(most ?: 0.0, bend * BEND_MARGIN)
@@ -111,8 +110,9 @@ internal class SideBends private constructor(private val sides: List<Side>) {
             }
             val carried = DoubleArray(values.size) { k -> carriedBend(values[k], alongV) }
             val points = values.map { it.point }
-            val spread = points.zipWithNext().maxOfOrNull { (a, b) -> a.distanceTo(b) } ?: 0.0
-            return Side(alongV, at, points, bends, carried, spread)
+            val apart = points.zipWithNext { a, b -> a.distanceTo(b) }
+            val stands = DoubleArray(points.size) { k -> maxOf(apart.getOrElse(k - 1) { 0.0 }, apart.getOrElse(k) { 0.0 }) }
+            return Side(alongV, at, points, bends, carried, stands)
         }
 
         /**

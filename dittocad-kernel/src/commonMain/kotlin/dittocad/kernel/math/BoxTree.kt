@@ -1,5 +1,7 @@
 package dittocad.kernel.math
 
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
@@ -36,7 +38,7 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
      */
     private fun build(boxes: List<Aabb>, indices: IntArray, from: Int, to: Int): Node {
         if (to - from <= LEAF_SIZE) {
-            val box = (from + 1 until to).fold(boxes[indices[from]]) { all, at -> all.union(boxes[indices[at]]) }
+            val box = leafBox(boxes, indices, from, to)
             val most = ceilings?.let { given -> (from until to).maxOf { given[indices[it]] } } ?: Double.POSITIVE_INFINITY
             val held = indices.copyOfRange(from, to)
             val corners = DoubleArray(held.size * CORNER_NUMBERS)
@@ -414,4 +416,28 @@ fun interface IndexGapValue {
 /** A pair of indices, one of each of two trees' boxes, handed on with nothing boxed. */
 fun interface IndexPair {
     fun of(first: Int, second: Int)
+}
+
+/**
+ * The box of [boxes] at [indices] from [from] to [to], as [Aabb.union] folds them from the first, number by number:
+ * a box made at each of a leaf's boxes was a fifth of what a tree's building made.
+ */
+private fun leafBox(boxes: List<Aabb>, indices: IntArray, from: Int, to: Int): Aabb {
+    val first = boxes[indices[from]]
+    var lx = first.min.x
+    var ly = first.min.y
+    var lz = first.min.z
+    var hx = first.max.x
+    var hy = first.max.y
+    var hz = first.max.z
+    for (at in from + 1 until to) {
+        val (low, high) = boxes[indices[at]]
+        lx = min(min(lx, low.x), high.x)
+        ly = min(min(ly, low.y), high.y)
+        lz = min(min(lz, low.z), high.z)
+        hx = max(max(hx, low.x), high.x)
+        hy = max(max(hy, low.y), high.y)
+        hz = max(max(hz, low.z), high.z)
+    }
+    return Aabb(Vec3(lx, ly, lz), Vec3(hx, hy, hz))
 }

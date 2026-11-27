@@ -307,7 +307,7 @@ class IntersectionCurve internal constructor(
     private fun extremesAlong(axis: Vec3, from: Double, to: Double): List<Double> {
         val along = listOf(first, second).filterIsInstance<Plane>().minOfOrNull { (it.frame.z cross axis).length / axis.length } ?: 1.0
         if (along == 0.0) return emptyList()
-        val rate = { t: Double -> derivative(t).normalized() dot axis }
+        val rate = OfNumber { t -> derivative(t).normalized() dot axis }
         return trace.pieces.filter { it.to > from && it.from < to }.flatMap { piece ->
             val low = if (from > piece.from) from to rate(from) else piece.from to (piece.start.tangent dot axis)
             val high = if (to < piece.to) to to rate(to) else piece.to to (piece.end.tangent dot axis)
@@ -326,7 +326,7 @@ class IntersectionCurve internal constructor(
         if (from >= to) return emptyList()
         val reach = errorBound * (abs(normal.x) + abs(normal.y) + abs(normal.z))
         val along = listOf(first, second).filterIsInstance<Plane>().minOfOrNull { (it.frame.z cross normal).length / normal.length } ?: 1.0
-        val rate = { t: Double -> derivative(t).normalized() dot normal }
+        val rate = OfNumber { t -> derivative(t).normalized() dot normal }
         val shifts = trace.period?.let { period -> floor(from / period).let { turns -> listOf(turns * period, (turns + 1) * period) } }
             ?: listOf(0.0)
         val stops = shifts.flatMap { shift ->
@@ -434,7 +434,7 @@ internal fun rootsOfRate(
     bend: Double,
     arc: Double = Double.POSITIVE_INFINITY,
     turn: ((Double, Double) -> Double)? = null,
-    rate: (Double) -> Double,
+    rate: OfNumber,
 ): List<Double> {
     // A turn with no bound prunes no span and ends no halving: the search would not end.
     if (!bend.isFinite()) {

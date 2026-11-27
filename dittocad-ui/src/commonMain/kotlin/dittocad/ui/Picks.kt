@@ -9,6 +9,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
 import dittocad.model.document.FeatureId
 import dittocad.model.evaluation.baseOf
+import dittocad.viewport.Apart
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Projector
@@ -157,6 +158,9 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
         }
         val edges: List<Drawn> by lazy { byBody.flatMap { it.edges } }
 
+        // Where each body's edges start among [edges], and past the last.
+        val edgesBefore: IntArray by lazy { byBody.runningFold(0) { at, body -> at + body.edges.size }.toIntArray() }
+
         // Whether every body's edges and trees have been found ahead of the pointer.
         var warmed = false
     }
@@ -168,6 +172,21 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
         previous?.tail?.takeIf { it.from === after } ?: Run(after.bodies, after, previous)
     }
     private val head = Run(if (tail == null) scene.bodies else scene.own, null, previous)
+
+    // The places in [tail] of the bodies the scene does not draw ([Scene.aside]): kept with the rest, passed by.
+    private val aside: IntRange = if (tail == null) IntRange.EMPTY else scene.aside
+
+    // Whether the body at [at] of [run] is drawn.
+    private fun shown(run: Run, at: Int): Boolean = run !== tail || at !in aside
+
+    // [run]'s items, one a body or the run of each body's, but those of the bodies [aside].
+    private fun <T> drawnOf(run: Run, items: List<T>, before: (Int) -> Int): List<T> = if (run !== tail ||
+        aside.isEmpty()
+    ) {
+        items
+    } else {
+        before(aside.first).let { first -> Apart(items, first, before(aside.last + 1) - first) }
+    }
 
     // How the bodies after the scene's own are carried from where they stand to where its own are drawn
     // ([Scene.afterSeen]): their edges and corners are found where they stand, kept however the view's frame moves.
@@ -186,7 +205,7 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
     private fun keptFor(body: SceneBody): BodyPicks? = keptOf(body.id)?.takeIf { it.body.mesh === body.mesh && it.body.body === body.body }
 
     // Every body's, the scene's own then the rest's, read through, never copied into one list.
-    private val byBody: List<BodyPicks> = tail?.let { Joined(head.byBody, it.byBody) } ?: head.byBody
+    private val byBody: List<BodyPicks> = tail?.let { Joined(head.byBody, drawnOf(it, it.byBody) { at -> at }) } ?: head.byBody
 
     /**
      * Hands [each] the bodies whose boxes [aim] draws within [within] pixels of [pixel], in the scene's order; with [builtOnly], only
@@ -196,7 +215,9 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
         for (run in listOfNotNull(head, tail)) {
             val bodies = Gathered()
             work.add(run.tree.near(screenOf(run, aim), pixel, within, bodies, bodies.stackFor(run.tree)))
-            bodies.sortedEach { at -> run.byBody[run.drawn[at]].takeIf { !builtOnly || it.built }?.let { each(run, it) } }
+            bodies.sortedEach { at ->
+                run.drawn[at].takeIf { shown(run, it) }?.let(run.byBody::get)?.takeIf { !builtOnly || it.built }?.let { each(run, it) }
+            }
         }
     }
 
@@ -208,7 +229,7 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
     }
 
     /** Every edge as drawn, the scene's own bodies' then the rest's, read through, never copied into one list. */
-    val edges: List<Drawn> by lazy { tail?.let { Joined(head.edges, it.edges) } ?: head.edges }
+    val edges: List<Drawn> by lazy { tail?.let { Joined(head.edges, drawnOf(it, it.edges) { at -> it.edgesBefore[at] }) } ?: head.edges }
 
     /** Every vertex, with the faces that meet at it. */
     val vertices: Map<VertexKey, List<FaceKey>> by lazy {
@@ -483,6 +504,7 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
             val screen = screenOf(run, aim)
             work.add(
                 run.tree.nearest(screen, pixel, within) { entry ->
+                    if (!shown(run, run.drawn[entry])) return@nearest
                     val body = run.byBody[run.drawn[entry]]
                     // A body not yet warmed is passed by: the pivot makes nothing on the window's thread.
                     if (!body.built) return@nearest

@@ -33,6 +33,7 @@ import dittocad.model.evaluation.MakersRead
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.SolvedSketch
 import dittocad.model.evaluation.assembliesHolding
+import dittocad.model.evaluation.edited
 import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.partsWithin
 import dittocad.model.evaluation.sourceOf
@@ -319,6 +320,7 @@ class PartView(internal val session: Session) {
         val parts = session.document.parts
         val others = othersNow(OthersKept.Source(parts, seenAs, session.evaluated, placements))
         val after = others.bodies
+        val aside = others.asideOf(seenAs)
         // With the document looked at whole, a tool stands where its part does, and where parts clash is drawn see-through
         // in red over them.
         val shownTools = if (inPart) {
@@ -329,9 +331,9 @@ class PartView(internal val session: Session) {
         // The other parts' volumes drawn after the part's own as found for the drawing before, where nothing is hidden and
         // no tool shown: a step of one part's edit finds where its own volumes' faces stand alone.
         val joined = if (own === drawnOwn.bodies && drawnOwn.after.bodies.isEmpty()) {
-            Scene(drawnOwn.found, after, seen)
+            Scene(drawnOwn.found, after, seen, aside)
         } else {
-            Scene(own, after, seen)
+            Scene(own, after, seen, aside)
         }
         val scene = if (hidden.isEmpty() && shownTools.isEmpty()) {
             joined
@@ -350,10 +352,16 @@ class PartView(internal val session: Session) {
      */
     private fun othersNow(source: OthersKept.Source): OthersKept {
         val others = othersKept?.again(source) { theirBodiesOf(it, source.placements) }?.also { othersCarried++ } ?: run {
+            val kept = othersKept
             val theirs = theirsNow(source.parts.size) { into ->
-                source.parts.forEach { if (it.id != source.seenAs) into(theirBodiesOf(it.id, source.placements)) }
+                // The part seen as set aside as it was last drawn among the others, while there is such: each step of its
+                // edit places it among them no more, as it is drawn as the scene's own.
+                source.parts.forEach { part ->
+                    val aside = if (part.id == source.seenAs) kept?.theirsOf(part.id) else null
+                    into(aside ?: theirBodiesOf(part.id, source.placements))
+                }
             }
-            OthersKept.of(source, theirs, othersDrawnOf(theirs), othersOf(theirs))
+            OthersKept.of(source, theirs, othersDrawnOf(theirs), othersOf(theirs), kept)
         }
         othersKept = others
         othersDrawn = others.theirs to others.bodies
@@ -489,7 +497,12 @@ class PartView(internal val session: Session) {
             // carrying them ([Scene.afterSeen]).
             val (theirs, own) = base.every.filter { it.id in ids }.partition { ofAnotherPart(it.id) }
             val scene = base.scene
-            Scene(scene.own + own, if (theirs.isEmpty()) scene.after else SceneBodies(scene.after.bodies + theirs), scene.afterSeen)
+            Scene(
+                scene.own + own,
+                if (theirs.isEmpty()) scene.after else SceneBodies(scene.after.bodies + theirs),
+                scene.afterSeen,
+                scene.aside,
+            )
         }
     }
 
@@ -1218,35 +1231,42 @@ class Drawing internal constructor(
 internal class TheirBodies(val part: PartId, val scene: Scene, val bodies: List<SceneBody>)
 
 /** Which part each body of [theirs] is of, by the body's id, and each part's bodies. */
-internal class OthersSorted private constructor(
-    private val bodies: HashMap<String, PartId>,
-    private val parts: HashMap<PartId, Set<BodyId>>,
-) {
+internal class OthersSorted private constructor(private val bodies: Map<String, PartId>, private val parts: Map<PartId, Set<BodyId>>) {
     constructor(theirs: List<TheirBodies>) : this(HashMap(), HashMap()) {
-        theirs.forEach(::sort)
+        val bodies = bodies as HashMap
+        val parts = parts as HashMap
+        theirs.forEach { their ->
+            their.bodies.forEach { bodies[it.id] = their.part }
+            parts[their.part] = bodiesOf(their)
+        }
     }
 
     val ofBody: Map<String, PartId> get() = bodies
     val byPart: Map<PartId, Set<BodyId>> get() = parts
 
-    private fun sort(their: TheirBodies) {
-        their.bodies.forEach { bodies[it.id] = their.part }
-        parts[their.part] = their.bodies.mapTo(HashSet(their.bodies.size)) { BodyId(it.id) }
-        bodiesSorted += their.bodies.size
-    }
-
-    /** These with each part of [changed] sorted again from its bodies as they were to those it has now: the rest as they are. */
-    fun with(changed: List<Pair<TheirBodies, TheirBodies>>): OthersSorted = OthersSorted(HashMap(bodies), HashMap(parts)).also { sorted ->
+    /**
+     * These with each part of [changed] sorted again from its bodies as they were to those it has now: the rest as they
+     * are, the maps edited for those parts alone ([edited]). Copied whole, they held the window's thread at each step of
+     * a chamfer of the RC buggy's dragged, every body of its 642 parts copied (2026-11-27).
+     */
+    fun with(changed: List<Pair<TheirBodies, TheirBodies>>): OthersSorted {
+        val byBody = LinkedHashMap<String, PartId?>()
+        val byItsPart = LinkedHashMap<PartId, Set<BodyId>?>()
         changed.forEach { (was, now) ->
-            was.bodies.forEach { sorted.bodies.remove(it.id) }
-            sorted.sort(now)
+            was.bodies.forEach { byBody[it.id] = null }
+            now.bodies.forEach { byBody[it.id] = now.part }
+            byItsPart[now.part] = bodiesOf(now)
         }
+        return OthersSorted(bodies.edited(byBody), parts.edited(byItsPart))
     }
 
     companion object {
         /** How many bodies have been sorted by their part: work, counted and never timed. */
         var bodiesSorted = 0L
             private set
+
+        private fun bodiesOf(their: TheirBodies): Set<BodyId> =
+            their.bodies.mapTo(HashSet(their.bodies.size)) { BodyId(it.id) }.also { bodiesSorted += their.bodies.size }
     }
 }
 

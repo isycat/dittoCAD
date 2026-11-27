@@ -133,7 +133,7 @@ data class MitreSeam(val first: PlanarPath, val second: PlanarPath, val frame: F
 
     /** Where the tangent's share along [axis] changes sign over the quarter turn, bracketed between evenly spread parameters. */
     override fun extremes(axis: Vec3): List<Double> {
-        val rate = { t: Double -> derivative(t) dot axis }
+        val rate = OfNumber { t -> derivative(t) dot axis }
         val knots = List(EXTREME_SAMPLES + 1) { PI / 2 * it / EXTREME_SAMPLES }
         return knots.zipWithNext().filter { (a, b) -> (rate(a) <= 0.0) != (rate(b) <= 0.0) }.map { (a, b) -> monotoneRoot(rate, a, b) }
     }

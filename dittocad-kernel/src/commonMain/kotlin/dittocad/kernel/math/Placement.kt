@@ -154,22 +154,27 @@ data class Aabb(val min: Vec3, val max: Vec3) {
 
     /** Whether the segment from [origin] along the unit [direction] for [length] passes within [margin] of the box. */
     fun meetsSegment(origin: Vec3, direction: Vec3, length: Double, margin: Double): Boolean {
-        val slabs = listOf(
-            Triple(origin.x, direction.x, min.x to max.x),
-            Triple(origin.y, direction.y, min.y to max.y),
-            Triple(origin.z, direction.z, min.z to max.z),
-        )
-        val (near, far) = slabs.fold(0.0 to length) { (near, far), (from, along, slab) ->
-            val (low, high) = slab.first - margin to slab.second + margin
-            when {
-                along != 0.0 -> {
-                    val (enter, leave) = ((low - from) / along).let { a -> ((high - from) / along).let { b -> minOf(a, b) to maxOf(a, b) } }
-                    max(near, enter) to min(far, leave)
-                }
-                from in low..high -> near to far
-                else -> 1.0 to 0.0
-            }
-        }
+        // Slab by slab, number by number: asked of every box a search's segments pass, the pairs and triples each made
+        // were the most a solid's check made of any one thing.
+        val lx = min.x - margin
+        val ly = min.y - margin
+        val lz = min.z - margin
+        val hx = max.x + margin
+        val hy = max.y + margin
+        val hz = max.z + margin
+        val outside = (direction.x == 0.0 && origin.x !in lx..hx) || (direction.y == 0.0 && origin.y !in ly..hy) ||
+            (direction.z == 0.0 && origin.z !in lz..hz)
+        if (outside) return false
+        val near =
+            max(
+                max(max(0.0, slab(origin.x, direction.x, lx, hx, true)), slab(origin.y, direction.y, ly, hy, true)),
+                slab(origin.z, direction.z, lz, hz, true),
+            )
+        val far =
+            min(
+                min(min(length, slab(origin.x, direction.x, lx, hx, false)), slab(origin.y, direction.y, ly, hy, false)),
+                slab(origin.z, direction.z, lz, hz, false),
+            )
         return near <= far
     }
 
@@ -207,4 +212,14 @@ data class Aabb(val min: Vec3, val max: Vec3) {
             return Aabb(Vec3(lowX, lowY, lowZ), Vec3(highX, highY, highZ))
         }
     }
+}
+
+/**
+ * Where a segment from [from] running at [along] enters the slab from [low] to [high], if [entering], else where it
+ * leaves it: without bound either way where it runs along the slab.
+ */
+private fun slab(from: Double, along: Double, low: Double, high: Double, entering: Boolean): Double = when {
+    along == 0.0 -> if (entering) Double.NEGATIVE_INFINITY else Double.POSITIVE_INFINITY
+    entering -> minOf((low - from) / along, (high - from) / along)
+    else -> maxOf((low - from) / along, (high - from) / along)
 }

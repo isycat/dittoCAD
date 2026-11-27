@@ -69,7 +69,7 @@ class SectionAcross internal constructor(
 
     /** Where the tangent's share along [axis] changes sign, bracketed between evenly spread fractions across. */
     override fun extremes(axis: Vec3): List<Double> {
-        val rate = { t: Double -> derivative(t) dot axis }
+        val rate = OfNumber { t -> derivative(t) dot axis }
         val knots = List(EXTREME_SAMPLES + 1) { it.toDouble() / EXTREME_SAMPLES }
         return knots.zipWithNext().filter { (a, b) -> (rate(a) <= 0.0) != (rate(b) <= 0.0) }.map { (a, b) -> monotoneRoot(rate, a, b) }
     }

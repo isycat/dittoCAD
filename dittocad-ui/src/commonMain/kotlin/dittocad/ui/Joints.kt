@@ -26,6 +26,7 @@ import dittocad.model.evaluation.PartLinks
 import dittocad.model.evaluation.PartPlaceSolving
 import dittocad.model.evaluation.PartsPlaced
 import dittocad.model.evaluation.Pull
+import dittocad.model.evaluation.changedFrom
 import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
@@ -181,9 +182,27 @@ internal class JointPlacing private constructor(
 
     private val namedSet: Set<PartId> by lazy { named.toHashSet() }
 
-    /** Whether this placing read [key] and the parts as made in [now], each the very same evaluation. */
-    private fun reads(key: List<Any>, parts: List<Part>, now: List<Evaluation>): Boolean = this.key == key && sameIds(parts) &&
-        (now === made || (made.size == now.size && made.zip(now).all { (was, then) -> was === then }))
+    // The parts whose places the links hold.
+    private val heldByLinks: Set<PartId> by lazy { links.mapTo(HashSet()) { it.handle.part } }
+
+    /**
+     * Whether this placing read [key] and the parts as made in [now], each the very same evaluation; the parts' ids as it
+     * read them, or those with only [came] added or taken away.
+     */
+    private fun reads(key: List<Any>, parts: List<Part>, now: List<Evaluation>, came: Set<PartId>?): Boolean =
+        this.key == key && (came != null || sameIds(parts)) &&
+            (now === made || (made.size == now.size && made.zip(now).all { (was, then) -> was === then }))
+
+    /**
+     * The parts added to the parts this placing placed or taken from them in [document], an evaluation carried on
+     * ([remade] known), where no joint or link names one: found from the parts by id ([changedFrom]), never from every
+     * part. Null where the parts are those it placed, or that is not known, or a joint or a link names one of them.
+     */
+    private fun cameOrWent(document: Document, remade: Set<PartId>?): Set<PartId>? {
+        val changed = cameOrGone(document, remade) ?: return null
+        val came = changed.filterTo(HashSet()) { (it in document.partsById) != (it in start.partsById) }
+        return came.takeIf { parts -> parts.none { it in namedSet || it in heldByLinks } }
+    }
 
     /**
      * Whether [document] holds the joints and links this placing read and the same parts: then it names the same parts,
@@ -203,6 +222,36 @@ internal class JointPlacing private constructor(
 
     /** The evaluations of the parts it names, where only [remade] may be made otherwise since and none of them is named: its own. */
     private fun madeAgain(remade: Set<PartId>?): List<Evaluation>? = made.takeIf { remade != null && remade.none { it in namedSet } }
+
+    /**
+     * The parts [start] places elsewhere than this placing's start did, with [came], added or taken away, placed again
+     * with them: where they stand, or nowhere; null where that is not known.
+     */
+    private fun movedIn(start: Document, came: Set<PartId>?): Set<PartId>? =
+        start.placedSince(this.start)?.let { if (came == null) it else it + came }
+
+    /**
+     * The parts taken from those this placing placed in [document], their joints with them and nothing else changed: the
+     * links, values and notation it read, every part left standing where it stood in [start], as the links leave the
+     * places, and none of the parts the joints now [named] made again. Found from the parts by id ([changedFrom]), never
+     * from every part; null where anything else changed.
+     */
+    private fun goneFrom(document: Document, start: Document, key: List<Any>, named: List<PartId>, remade: Set<PartId>?): Set<PartId>? {
+        val gone = cameOrGone(document, remade)?.takeIf { parts -> parts.none { it in document.partsById || it in heldByLinks } }
+        val kept = key[1] == this.key[1] && key[3] == this.key[3] && key[4] == this.key[4]
+        val placed = gone?.let { start.placedSince(this.start) }
+        val readers = named.toHashSet()
+        val stands = placed != null && placed.all { it in gone.orEmpty() } && links.none { it.to.part in gone.orEmpty() }
+        return gone.takeIf { kept && stands && remade?.none { it in readers } == true }
+    }
+
+    /** The parts added to the parts this placing placed or taken from them in [document], found from the parts by id. */
+    private fun cameOrGone(document: Document, remade: Set<PartId>?): Set<PartId>? =
+        if (remade == null || document.parts.size == start.parts.size) null else document.partsById.changedFrom(start.partsById)
+
+    /** Whether [start], [moved] from this placing's start and [came] added or taken away, stands as its start did. */
+    private fun standsIn(start: Document, moved: Set<PartId>?, came: Set<PartId>?): Boolean =
+        if (moved == null) came == null && start.places == this.start.places else moved.isEmpty()
 
     // Whether [parts] have the ids of the parts it placed, in their order: compared one by one, never listed, which made
     // a list of every part's id for each edit of one (PERF-28).
@@ -242,12 +291,17 @@ internal class JointPlacing private constructor(
             val start = placed.placedIn(document)
             // The notation written with last: read so ([linksAgain]).
             val key = listOf(document.joints, links, named, parameters, writes)
-            val same = previous?.takeIf { it.reads(key, document.parts, made) }
-            val moved = same?.let { start.placedSince(it.start) }
-            if (same != null && (if (moved == null) start.places == same.start.places else moved.isEmpty())) return same
+            val came = previous?.cameOrWent(document, remade)
+            val same = previous?.takeIf { it.reads(key, document.parts, made, came) }
+            val moved = same?.movedIn(start, came)
+            if (same?.standsIn(start, moved, came) == true) return same
             val bodies = { part: PartId -> evaluationOf(part).bodies.values }
             val origins = { part: PartId, element: ElementId? -> evaluationOf(part).offsetOf(element) }
+            // Parts taken away with their joints: the pieces that held them alone placed again (PERF-60).
+            val gone = if (same == null) previous?.goneFrom(document, start, key, named, remade) else null
+            val without = gone?.let { previous?.joined?.let { was -> Joining.placedWithout(start, bodies, parameters, was, it, origins) } }
             val joined = moved?.let { Joining.placedAgain(start, bodies, parameters, same.joined, it, origins) }
+                ?: without
                 ?: Joining.placed(start, bodies, parameters, origins)
             return JointPlacing(key, start, made, placed, joined, (previous?.solves ?: 0) + 1)
         }

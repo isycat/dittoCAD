@@ -135,7 +135,7 @@ private fun Face.roughly(coedge: Coedge, base: Double, rough: Rough) {
         when {
             exact != null -> gauss(a, b, exact, passing(curve, at)).also(own::exactly)
             curve is IntersectionCurve && inRuns(curve) -> curve.runs(a, b).forEach { run ->
-                spans(run, curve).zipWithNext().forEach { (low, high) -> own.piece(low, high) { at(run.at(it)) } }
+                spans(run, curve).zipWithNext().forEach { (low, high) -> own.piece(low, high, Integrand { at(run.at(it)) }) }
             }
             else -> own.piece(a, b, passing(curve, at))
         }
@@ -195,7 +195,7 @@ private class Rough {
     }
 
     /** Adds the piece of [f] from [a] to [b] by the four-point rule, and how far the two-point rule differs from it. */
-    fun piece(a: Double, b: Double, f: (Double) -> Integrals) {
+    fun piece(a: Double, b: Double, f: Integrand) {
         val coarse = gauss(a, b, TWO_POINT, f)
         val fine = gauss(a, b, FOUR_POINT, f)
         add(fine, Integrals(0.0, abs(fine.area - coarse.area), Vec3.ZERO, sweep = abs(fine.sweep - coarse.sweep)))
@@ -505,13 +505,15 @@ private fun Face.pointSums(areaAlone: Boolean, crossing: Crossing?, base: Double
         val foot = surface.footRate(uv, passing.point, passing.rate)
         val du = foot?.x ?: surface.uRate(uv, passing.rate)
         val area = if (areaAlone && du != 0.0) surface.areaAcross(base, uv) else null
-        when {
+        val held = when {
             // At the point a patch closes to, where `H` is summed from, u is anything and `H` nothing; along a side of a
             // patch drawn to a point its parameters have no rate.
             du == 0.0 || du.isNaN() || (uv.y == base && !du.isFinite()) -> Integrals.ZERO
             area != null -> Integrals(0.0, (if (forward) area else -area) * du, Vec3.ZERO, sweep = du)
             else -> across(base, uv, crossing?.patch, sums) * du
-        } + if (areaAlone) Integrals.ZERO else surface.stripAt(uv, passing, foot)
+        }
+        // The area alone has no strip to the edge: nothing is added, and no sum made of it.
+        if (areaAlone) held else held + surface.stripAt(uv, passing, foot)
     }
 }
 
@@ -1112,8 +1114,8 @@ private fun Face.exactRule(curve: Curve, areaAlone: Boolean): List<Pair<Double, 
 }
 
 /** [at] at the point of [curve] at each parameter, the tangent found first: a B-spline curve keeps the point it found it at. */
-private fun passing(curve: Curve, at: (Passing) -> Integrals): (Double) -> Integrals =
-    { t: Double -> curve.derivative(t).let { at(Passing(t, curve.point(t), it)) } }
+private fun passing(curve: Curve, at: (Passing) -> Integrals): Integrand =
+    Integrand { t -> curve.derivative(t).let { at(Passing(t, curve.point(t), it)) } }
 
 /**
  * Whether [curve] is summed along this face in runs: a curve where two surfaces meet, on a surface whose parameters are

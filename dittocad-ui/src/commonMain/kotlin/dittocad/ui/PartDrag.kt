@@ -117,6 +117,15 @@ internal fun Session.dragPart(drag: PartDrag, ray: Ray, through: Boolean = false
     }
 }
 
+/** [drag]'s joints' solve, made at its first step from whether the joints held as the last drag began ([Dragging]). */
+private fun Session.draggingOf(
+    drag: PartDrag,
+    bodies: (PartId) -> Collection<dittocad.kernel.topology.Body>,
+    parameters: Map<String, dittocad.code.units.Quantity>,
+    origins: (PartId, dittocad.model.document.ElementId?) -> Vec3,
+): Dragging =
+    drag.dragging ?: Dragging(document, bodies, parameters, drag.part, origins, evaluated.parts, keptPieces).also { drag.dragging = it }
+
 /** [drag]'s part alone, to [target], where the pointer is [seen] on the drag's plane, or turned while [turning]. */
 private fun Session.dragAlone(drag: PartDrag, seen: Vec3, target: Vec3, through: Boolean, turning: Boolean) {
     val bodies = { part: PartId -> resultOf(part).evaluation.bodies.values }
@@ -125,11 +134,15 @@ private fun Session.dragAlone(drag: PartDrag, seen: Vec3, target: Vec3, through:
     val origins = { part: PartId, element: dittocad.model.document.ElementId? -> resultOf(part).evaluation.offsetOf(element) }
     val pull = Pull(drag.part, drag.grabbed, target)
     val parameters = evaluation.parameters.ofDocument
-    val dragging = drag.dragging ?: Dragging(document, bodies, parameters, drag.part, origins).also { drag.dragging = it }
+    val dragging = draggingOf(drag, bodies, parameters, origins)
     val scope = drag.snapScope ?: SnapScope(document, bodies, drag.part, placedBoxes()).also { drag.snapScope = it }
-    val moved = dragging.step(document, pull) ?: return
-    val snap = Snapping.snapped(Joining.placing(document, moved), bodies, parameters, pull, drag.reach, origins, scope, dragging)
-    val next = snap?.placements ?: moved
+    val moved = dragging.step(document, pull)
+    val snap = moved?.let {
+        Snapping.snapped(Joining.placing(document, it), bodies, parameters, pull, drag.reach, origins, scope, dragging)
+    }
+    // What the joints' pieces answered as the drag began, for the next drag to start from.
+    keptPieces = dragging.heldPieces ?: keptPieces
+    val next = snap?.placements ?: moved ?: return
     // Unless parts are let pass through each other, a step that runs the part into another is not taken.
     val passing = view.dragThrough || through
     val hit = if (passing) null else runsInto(drag, next, bodies)

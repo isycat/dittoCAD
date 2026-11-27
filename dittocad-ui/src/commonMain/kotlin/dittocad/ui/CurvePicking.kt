@@ -22,7 +22,6 @@ import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.SweepFeature
 import dittocad.model.evaluation.Members
-import dittocad.model.evaluation.lifted
 import dittocad.viewport.Camera
 
 /** A curve of a sketch, by the sketch it is in and its id there. */
@@ -153,31 +152,17 @@ private fun spaceChain(space: dittocad.model.document.SpaceSketch, line: SketchC
 
 /**
  * The curve of any sketch drawn within [reach] pixels of [at], as [camera] shows the view [size] pixels: the nearest;
- * construction curves are no path. Sketches suppressed or not solved show none.
+ * construction curves are no path. Sketches suppressed or not solved show none. Only the curves whose boxes project
+ * near the pointer are projected ([PathCurves]).
  */
 fun curveAt(session: Session, camera: Camera, size: Pair<Int, Int>, at: Offset, reach: Float): SketchCurveKey? =
-    drawnCurves(session, camera, size).mapNotNull { (key, screen) ->
-        screen.zipWithNext().minOfOrNull { (a, b) -> distanceToSegment(at, a, b) }?.takeIf { it <= reach }?.let { key to it }
-    }.minByOrNull { it.second }?.first
+    session.pathCurves().at(camera, size, at, reach)
 
 /** Every sketch's curves that can be a path, each as the points it runs through on the screen. */
 private fun drawnCurves(session: Session, camera: Camera, size: Pair<Int, Int>): List<Pair<SketchCurveKey, List<Offset>>> =
-    session.part.features.filter { !it.suppressed && it.definition is SketchFeature }.flatMap { feature ->
-        val sketch = (feature.definition as SketchFeature).sketch
-        // A sketch in space: its lines, from point to point as solved.
-        sketch.space?.let { space ->
-            val points = session.evaluation.spaceSketches[feature.id]?.points ?: return@flatMap emptyList()
-            return@flatMap space.lines.filterNot { it.construction }.map { line ->
-                SketchCurveKey(feature.id, line.id) to listOfNotNull(points[line.start], points[line.end]).mapNotNull { point ->
-                    camera.project(point, size.first, size.second)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
-                }
-            }
-        }
-        val solved = session.evaluation.sketches[feature.id] ?: return@flatMap emptyList()
-        sketch.curves.filterNot { it.construction }.map { curve ->
-            SketchCurveKey(feature.id, curve.id) to curvePoints(curve, solved).mapNotNull { point ->
-                camera.project(lifted(solved.frame, point), size.first, size.second)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
-            }
+    session.pathCurves().all.map { (key, points) ->
+        key to points.mapNotNull { point ->
+            camera.project(point, size.first, size.second)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
         }
     }
 
@@ -206,14 +191,6 @@ fun CurvesOverlay(session: Session, camera: () -> Camera, width: Int, height: In
             drawPath(line, colour, style = Stroke((if (key == hovered || key in picked) BOLD else THIN).toPx()))
         }
     }
-}
-
-private fun distanceToSegment(point: Offset, a: Offset, b: Offset): Float {
-    val along = b - a
-    val length = along.getDistanceSquared()
-    if (length == 0f) return (point - a).getDistance()
-    val t = (((point - a).x * along.x + (point - a).y * along.y) / length).coerceIn(0f, 1f)
-    return (point - (a + along * t)).getDistance()
 }
 
 // How curves waiting to be picked are drawn: faint, and bold where lit or picked.

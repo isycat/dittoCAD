@@ -19,6 +19,7 @@ import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.MitreSeam
 import dittocad.kernel.geometry.NormalFoot
+import dittocad.kernel.geometry.OfNumber
 import dittocad.kernel.geometry.OffsetSurface
 import dittocad.kernel.geometry.Parabola
 import dittocad.kernel.geometry.Pipe
@@ -81,21 +82,36 @@ internal fun Edge.crossings(scan: Scan): List<Double> {
         is TouchingBranch -> traced.stopsAcross(scan.normal, scan::offset, start, end)
         else -> extremes(scan.normal)
     }
-    val parameters = listOf(start) + turns + end
-    val offsets = parameters.mapIndexed { index, t ->
+    // In arrays, and a list made only for a crossing found: every edge of a face is asked at every scan across it.
+    val last = turns.size + 1
+    val parameters = DoubleArray(last + 1) { index ->
+        if (index == 0) {
+            start
+        } else if (index == last) {
+            end
+        } else {
+            turns[index - 1]
+        }
+    }
+    val offsets = DoubleArray(last + 1) { index ->
         scan.offset(
             when (index) {
                 0 -> startVertex.position
-                parameters.lastIndex -> endVertex.position
-                else -> curve.point(t)
+                last -> endVertex.position
+                else -> curve.point(parameters[index])
             },
         )
     }
-    return (0 until parameters.lastIndex)
-        .filter { (offsets[it] <= 0.0) != (offsets[it + 1] <= 0.0) }
-        .map { curve.point(rootOn(scan, parameters[it], parameters[it + 1], offsets[it], offsets[it + 1])) }
-        .filter(scan::accepts)
-        .map(scan::height)
+    var heights: ArrayList<Double>? = null
+    for (i in 0 until last) {
+        if ((offsets[i] <= 0.0) == (offsets[i + 1] <= 0.0)) continue
+        val at = curve.point(rootOn(scan, parameters[i], parameters[i + 1], offsets[i], offsets[i + 1]))
+        if (!scan.accepts(at)) continue
+        val found = heights ?: ArrayList<Double>(2)
+        found.add(scan.height(at))
+        heights = found
+    }
+    return heights ?: emptyList()
 }
 
 /**
@@ -105,7 +121,11 @@ internal fun Edge.crossings(scan: Scan): List<Double> {
  * where the straight run between the ends' offsets passes the plane.
  */
 private fun Edge.rootOn(scan: Scan, from: Double, to: Double, before: Double, after: Double): Double {
-    val offset = { t: Double -> scan.offset(curve.point(t)) }
+    val point = doubleArrayOf(0.0, 0.0, 0.0)
+    val offset = OfNumber { t ->
+        curve.pointInto(t, point)
+        scan.offset(point[0], point[1], point[2])
+    }
     val crosses = (offset(from) <= 0.0) != (offset(to) <= 0.0)
     return if (crosses) monotoneRoot(offset, from, to) else from + (to - from) * (before / (before - after))
 }

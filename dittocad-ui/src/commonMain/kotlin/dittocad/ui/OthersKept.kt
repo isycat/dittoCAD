@@ -8,8 +8,10 @@ import dittocad.model.evaluation.EditedMap
 import dittocad.viewport.SceneBodies
 
 /**
- * The other parts as a drawing drew them: [theirs], each part's bodies in the order of the parts, [bodies], all of them
- * in that order, and [sorted], which part each body is of. Carried on to the next drawing ([again]) where only some
+ * Every part as a drawing drew them among the others: [theirs], each part's bodies in the order of the parts, [bodies],
+ * all of them in that order, and [sorted], which part each body is of. The part seen as is among them too, where the
+ * assembly places it, set aside while it is drawn as the scene's own ([asideOf]): so they are the same whichever part is
+ * opened, and a part opened or left draws none of them again (PERF-67). Carried on to the next drawing ([again]) where only some
  * parts were made anew or placed elsewhere since, as at a drag's step: those alone are drawn again and put in their
  * places, and no other part is looked at (PERF-60).
  */
@@ -20,18 +22,45 @@ internal class OthersKept private constructor(
     val sorted: OthersSorted,
     // Where each part's bodies stand among [theirs]: found once for every drawing carried on from these.
     private val places: Lazy<Map<PartId, Int>>,
+    // Where each part's bodies start among [bodies], by its place among [theirs], and past the last: found once for
+    // every drawing carried on from these, each part drawn again with as many bodies as before.
+    private val starts: Lazy<IntArray>,
 ) {
+    /** [part]'s bodies as drawn among the others; null where it is not among them. */
+    fun theirsOf(part: PartId): TheirBodies? = places.value[part]?.let(theirs::get)
+
+    /** The places among [bodies] of [part]'s. */
+    fun asideOf(part: PartId): IntRange = places.value[part]?.let { at -> starts.value[at] until starts.value[at + 1] } ?: IntRange.EMPTY
+
     /**
      * What other parts are drawn from: the document's [parts], the part [seenAs], the evaluation that [evaluated] them,
      * and the joints' [placements]. Not where the view stands: they stand where the assembly places them.
      */
     class Source(val parts: List<Part>, val seenAs: PartId, val evaluated: Evaluated, val placements: Map<PartId, Transform>) {
-        /** The parts that may be drawn otherwise from this than from [was]; null where that is not known. */
+        /**
+         * The parts that may be drawn otherwise from this than from [was]; null where that is not known. The part seen as
+         * is set aside, drawn as the scene's own: drawn again among the others once another part is seen as, so each
+         * step of its edit draws none of it twice.
+         */
         fun changedSince(was: Source): Set<PartId>? {
-            if (parts !== was.parts || seenAs != was.seenAs) return null
-            val made = evaluated.partsChangedSince(was.evaluated) ?: return null
+            val edited = editedSince(was) ?: return null
+            val made = (evaluated.partsChangedSince(was.evaluated) ?: return null) + edited
             val placed = if (placements === was.placements) emptySet() else (placements as? EditedMap)?.changedSince(was.placements)
-            return (made + (placed ?: return null)) - seenAs
+            val changed = made + (placed ?: return null) - seenAs
+            return if (was.seenAs == seenAs) changed else changed + was.seenAs
+        }
+
+        /**
+         * The parts the document's list has anew since [was]'s, each where it stood: an edit of one part sets it alone
+         * in the list, every step of a chamfer's drag so, and every part was drawn again for it (the RC buggy, 2026-11-27).
+         * Null where the list was made anew otherwise, or a part stands where another stood.
+         */
+        private fun editedSince(was: Source): Set<PartId>? {
+            if (parts === was.parts) return emptySet()
+            val places = (parts as? EditedList<Part>)?.changedSince(was.parts) ?: return null
+            return places.mapTo(HashSet(places.size)) { at ->
+                parts[at].id.takeIf { at < was.parts.size && was.parts[at].id == it } ?: return null
+            }
         }
     }
 
@@ -45,7 +74,7 @@ internal class OthersKept private constructor(
         val (theirs, replaced) = replacing(changed, theirsOf) ?: return null
         val bodies = if (replaced.isEmpty()) this.bodies else this.bodies.patched(replaced.flatMap { it.second.bodies }) ?: return null
         val sorted = if (replaced.all { (was, drawn) -> was.scene === drawn.scene }) sorted else sorted.with(replaced)
-        return OthersKept(now, theirs, bodies, sorted, places)
+        return OthersKept(now, theirs, bodies, sorted, places, starts)
     }
 
     // [theirs] with each of [changed] as [theirsOf] gives it, and each one so drawn anew with what it was; null where one
@@ -69,11 +98,16 @@ internal class OthersKept private constructor(
     }
 
     companion object {
-        /** [theirs], [bodies] and [sorted] as drawn from [source]. */
-        fun of(source: Source, theirs: List<TheirBodies>, bodies: SceneBodies, sorted: OthersSorted): OthersKept {
+        /**
+         * [theirs], [bodies] and [sorted] as drawn from [source]: where each part's bodies stand found as for [was] where
+         * it drew the very same, as each step of an edit of the part seen as does.
+         */
+        fun of(source: Source, theirs: List<TheirBodies>, bodies: SceneBodies, sorted: OthersSorted, was: OthersKept? = null): OthersKept {
+            if (was != null && was.theirs === theirs) return OthersKept(source, theirs, bodies, sorted, was.places, was.starts)
             val places =
                 lazy { HashMap<PartId, Int>(theirs.size * 2).also { at -> theirs.forEachIndexed { i, their -> at[their.part] = i } } }
-            return OthersKept(source, theirs, bodies, sorted, places)
+            val starts = lazy { theirs.runningFold(0) { at, their -> at + their.bodies.size }.toIntArray() }
+            return OthersKept(source, theirs, bodies, sorted, places, starts)
         }
     }
 }
