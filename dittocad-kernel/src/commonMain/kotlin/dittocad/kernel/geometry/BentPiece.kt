@@ -20,8 +20,8 @@ import kotlin.math.ulp
  * bend of [flat] turns the whole surface under a radian.
  */
 internal class Piecing(val precision: Double, val flat: Double) {
-    /** The root piece of a span's [patch]: its sides that close to points found, each within [precision] of one. */
-    fun root(patch: SpanPatch): Piece = open(patch, patch.closingSides(precision))
+    /** The root piece of a span's [patch]: its sides that close to points found ([closingSides]). */
+    fun root(patch: SpanPatch): Piece = open(patch, patch.closingSides())
 
     /** A piece of [patch], whose sides [closings] close to points. */
     fun open(patch: SpanPatch, closings: List<ClosingSide>): Piece = when (closings.size) {
@@ -148,7 +148,10 @@ internal class Piece(
         curvatures = if (turned) both?.flipped() else both
         found = curvatures?.most ?: Double.POSITIVE_INFINITY
         seen = if (curvatures == null) null else seen(own, turned, known)
-        fixed = spent(own) || (found.isInfinite() && width(own) <= piecing.precision)
+        // Beside a side that closes to a point the bend is bounded up to the point: a piece of a span that closes is halved
+        // towards the point as far as a search reaches, and is not settled at the precision with no bound, as a point 3
+        // microns off it was, with none within 0.01 mm.
+        fixed = spent(own) || (found.isInfinite() && left == null && width(own) <= piecing.precision)
         // The patch lies within its net's hull and within its reach of its middle: within both boxes, the tighter where they cross.
         val hull = own.hull()
         val reach = own.quotientBounds().let { b -> Aabb(b.middle, b.middle).grown(b.of(0, 0)) }
@@ -201,15 +204,24 @@ internal class Piece(
 /** Whether a piece is settled read offset by [distance]. */
 private class Settled(val distance: Double, val answer: Boolean)
 
-/** The points this patch's sides close to, each side's points within [precision] of one. */
-internal fun SpanPatch.closingPoints(precision: Double): List<Vec3> = closingSides(precision).map { it.point }
+/** The points this patch's sides close to ([closingSides]). */
+internal fun SpanPatch.closingPoints(): List<Vec3> = closingSides().map { it.point }
 
-private fun SpanPatch.closingSides(precision: Double): List<ClosingSide> = listOfNotNull(
-    closingAlongV(false, precision)?.let { ClosingSide(false, false, it) },
-    closingAlongV(true, precision)?.let { ClosingSide(false, true, it) },
-    transposed().closingAlongV(false, precision)?.let { ClosingSide(true, false, it) },
-    transposed().closingAlongV(true, precision)?.let { ClosingSide(true, true, it) },
-)
+/**
+ * The sides of this patch that close to a point: each side's points within the model's resolution of one. The patch
+ * less that point is then that side's factor times the rest ([SpanPatch.factored]), which holds only where the side's
+ * points are the point. A side whose points lie a file's accuracy apart is no point: a groove's spline about an O-ring
+ * begins with spans narrower than the file's 0.01 mm, and taken to close, each was factored as though it did and given
+ * no bound, and a search beside it halved its cells to a ten-millionth of the region (hex drive O-rings).
+ */
+private fun SpanPatch.closingSides(): List<ClosingSide> = Tolerance.DEFAULT.linear.let { precision ->
+    listOfNotNull(
+        closingAlongV(false, precision)?.let { ClosingSide(false, false, it) },
+        closingAlongV(true, precision)?.let { ClosingSide(false, true, it) },
+        transposed().closingAlongV(false, precision)?.let { ClosingSide(true, false, it) },
+        transposed().closingAlongV(true, precision)?.let { ClosingSide(true, true, it) },
+    )
+}
 
 /** A side of a patch that closes to [point]: where u ([acrossU]) or v is its span's end ([atEnd]) or start. */
 internal class ClosingSide(val acrossU: Boolean, val atEnd: Boolean, val point: Vec3)

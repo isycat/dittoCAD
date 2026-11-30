@@ -66,11 +66,8 @@ internal class SurfaceBends private constructor(private val pieces: SpanPieces, 
             val spans = surface.spanPatches()
             val closings = ArrayList<Vec3>()
             spans.forEach {
-                it.closingPoints(surface.edgeFit).forEach { point ->
-                    if (closings.none { it.distanceTo(point) <= surface.edgeFit }) {
-                        closings +=
-                            point
-                    }
+                it.closingPoints().forEach { point ->
+                    if (closings.none { it.distanceTo(point) <= Tolerance.DEFAULT.linear }) closings += point
                 }
             }
             val piecing = Piecing(surface.edgeFit, 1.0 / surface.hull.size.length)

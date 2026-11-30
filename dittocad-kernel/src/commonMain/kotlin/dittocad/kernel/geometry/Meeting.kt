@@ -144,6 +144,16 @@ internal class Meeting(val first: Surface, val second: Surface) {
             val crossing = minOf(sine(p), sine(q)) - bending * chord * ARC_PER_CHORD
             (bending / crossing).takeIf { crossing > 0.0 && it * chord * ARC_PER_CHORD <= PIECE_BEND }
         }
+        // Where a B-spline meets a plane, a cylinder or a sphere, their implicit value along the spline bounds the
+        // curve's own bend, however nearly flush they lie ([SplineQuadricBends]).
+        val wanted = PIECE_BEND / (chord * ARC_PER_CHORD)
+        splineQuadric?.takeIf { minOf(crossingSine(p), crossingSine(q)) < Marcher.NEARLY_TOUCHING }?.bend(p, middle, chord, wanted)?.let {
+            if (it <=
+                wanted
+            ) {
+                return it
+            }
+        }
         // Past a side the piece is asked about from its start, whose nearest points are known: what lies within a chord
         // of its middle lies within half as much again of its start.
         val about = chord * (1.0 + HALF)
@@ -189,6 +199,9 @@ internal class Meeting(val first: Surface, val second: Surface) {
 
     /** Where both surfaces are tubes, the level of their squared distances' difference they meet on. */
     val tubes: TubePair? = TubePair.of(first, second)
+
+    /** Where one surface is a B-spline and the other a plane, a cylinder or a sphere, the proven bends of the curve where they meet. */
+    val splineQuadric: SplineQuadricBends? = SplineQuadricBends.of(first, second)
 
     /**
      * As [projection], from a point of the curve [beside] whose parameters on each spline are known, giving the point

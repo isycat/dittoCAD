@@ -48,12 +48,22 @@ fun Session.typeSize(char: Char): Boolean {
     // Drawing in 3D, X, Y or Z tapped before any size holds the next segment along that axis.
     val axis = Axis.entries.firstOrNull { it.name.equals(char.toString(), ignoreCase = true) }
     return when {
+        picksPlaneWith(char) -> true.also { pickPlaneInSpace() }
         !typesSize(this) -> false.also { mode.typed = null }
         typed == null && axis != null && typesInSpace(this) -> true.also { lockInSpace(axis) }
         typed == null && (char.isDigit() || char == '.') -> true.also { mode.typed = char.toString() }
         typed != null && !char.isISOControl() -> true.also { mode.typed = typed + char }
         else -> false
     }
+}
+
+/**
+ * Whether [char] is P drawing in 3D with the Line tool, nothing typed: it asks for a flat face to draw on, or, with one,
+ * draws in space again, before any point is placed too.
+ */
+private fun Session.picksPlaneWith(char: Char): Boolean {
+    val mode = view.sketch
+    return mode.typed == null && char.equals('p', ignoreCase = true) && mode.feature != null && mode.threeD && mode.tool == SketchTool.LINE
 }
 
 /** Takes back the last character typed; with none left, typing stops. */

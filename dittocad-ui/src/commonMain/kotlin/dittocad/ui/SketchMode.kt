@@ -210,6 +210,12 @@ class SketchMode(private val changed: () -> Unit = {}) {
     /** In 3D, the axis tapped to hold the next segment along, until it is placed or the axis is tapped again. */
     var spaceLock: dittocad.model.document.Axis? by mutableStateOf(null)
 
+    /** In 3D, the flat face picked to draw on: points over nothing land on its plane; null draws in space. */
+    var spacePlane: SpacePlane? by mutableStateOf(null)
+
+    /** In 3D, whether the next click picks a flat face to draw on. */
+    var pickingPlane: Boolean by mutableStateOf(false)
+
     /** In 3D, the round edge the pointer was last on, whose centre it then snaps to, as the pointer comes near it. */
     var spaceRound: dittocad.viewport.EdgeKey? = null
 
@@ -311,6 +317,8 @@ class SketchMode(private val changed: () -> Unit = {}) {
         spaceAim = null
         spaceLock = null
         spaceRound = null
+        spacePlane = null
+        pickingPlane = false
         // Only lines are drawn in 3D: another drawing tool draws on the sketch's plane.
         if (next.places && next != SketchTool.LINE) threeD = false
         typed = null

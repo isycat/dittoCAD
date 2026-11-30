@@ -4,6 +4,7 @@ import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
+import dittocad.kernel.construct.RoundWork
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.diagnostics.Outcome
@@ -52,6 +53,33 @@ class RoundsTest {
     }
 
     private fun roundFace(body: Body) = body.faces.single { it.name.value.startsWith("rim") || it.name.value.startsWith("edge") }.name
+
+    /**
+     * A fillet read on a body is not read again on one a face move made of it that leaves its faces and those beside them
+     * as they were: each step of a drag on a large imported part read every fillet row's rounds anew (the RC buggy's
+     * chassis, 2026-11-30). One the move reaches is read anew.
+     */
+    @Test
+    fun aFilletAMoveDoesNotReachIsNotReadAgain() {
+        // A pocket's rim rounded: the plate's bottom moved down reaches its sides, never the pocket, its rim or the top.
+        val pocketed = Booleans.subtract(
+            box(60.0, 40.0, 10.0, name = "plate"),
+            cylinder(6.0, 30.0, Frame.WORLD.copy(origin = Vec3(30.0, 20.0, 5.0)), "hole"),
+        ).orThrow()
+        val body = rimmed(pocketed, 2.0)
+        val round = roundFace(body)
+        val read = Rounds.roundOf(body, round)
+        val bottom = body.faces.first { it.surface is Plane && it.bounds.max.z < 1e-9 }.name
+        val longer = Shells.moveFace(body, bottom, 5.0).orThrow()
+        val before = RoundWork.roundsIn
+        val again = Rounds.roundOf(longer, round)
+        assertEquals(before, RoundWork.roundsIn, "the rim read as before")
+        assertEquals(read?.radius, again?.radius)
+        assertEquals(read?.sides, again?.sides)
+        val deeper = Shells.moveFace(body, top, 2.0).orThrow()
+        Rounds.roundOf(deeper, round)
+        assertTrue(RoundWork.roundsIn > before, "the rim read anew beside a top that moved")
+    }
 
     @Test
     fun aHolesRimFilletIsFoundAndTheHoleIsNot() {

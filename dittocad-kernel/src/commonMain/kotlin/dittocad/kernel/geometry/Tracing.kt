@@ -1162,6 +1162,11 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
      * too long is told by the first point of it too sharp ([fitsAbout]): the answer is the same.
      */
     private fun shortEnough(here: Vec3, length: Double, sine: Double, out: Pair<Double, Double>): Boolean {
+        // The step's proof reads the curve within its chord of the step's middle, so within half as much again of here.
+        val wanted = PIECE_BEND / (length * ARC_PER_CHORD)
+        if (sine < NEARLY_TOUCHING) {
+            meeting.splineQuadric?.let { if (it.bend(here, here, length + length / 2, wanted) <= wanted) return true }
+        }
         val most = PIECE_BEND * sine
         if (meeting.tubes == null && (a is BSplineSurface || b is BSplineSurface)) {
             return if (b is BSplineSurface) {
@@ -1195,10 +1200,14 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
         shortest * (a.bendAbout(here, shortest) + b.bendAbout(here, shortest)) > PIECE_BEND * meeting.crossingSine(here)
     }
 
-    private companion object {
+    internal companion object {
         const val MARGIN = 0.02
 
-        /** The sine at which surfaces crossing out of the region come near enough touching that a walk there ends. */
+        /**
+         * The sine at which surfaces crossing out of the region come near enough touching that a walk there ends; and
+         * below which a step along where a B-spline meets a quadric is proven from the two together ([SplineQuadricBends]),
+         * their bends added over it then many times the curve's own.
+         */
         const val NEARLY_TOUCHING = 0.05
 
         /** A point this far past a border, against the region's size, is off the surface and not on its border. */

@@ -82,6 +82,27 @@ These are handled, not given up at:
   each piece no more than its own bound. An offset reads the same pieces, each bend κ as κ / (1 − d κ) and each box
   as within d.
 
+## As built (stage 3, B-spline against a plane, cylinder or sphere)
+
+Where a B-spline meets a quadric, the curve is where one polynomial is nought: F(u, v) = W² q(S(u, v)), q the quadric's
+implicit value (a plane's height, a round one's squared distance from its axis or centre less its radius squared), its
+Bernstein coefficients over each span made exactly from pairs of the span's weighted points (`SplineQuadricBends`).
+
+- **The level curve's bend.** In y = R w, R the Cholesky factor of the metric at a piece's middle, the curve F = 0 bends
+  by at most |F_yy| / |∇_y F|: the largest eigenvalue of F's second derivatives' sizes in y (each from its Bernstein
+  coefficients' differences, carried by R⁻¹) over the gradient at the middle less that times the piece's reach in y.
+  Near the curve F's second derivatives are the two surfaces' second forms less each other's, so where the two lie
+  nearly flush both numerator and gradient are small together, and the bound is near the curve's own bend.
+- **Carried to the surface.** With r the most J R⁻¹ differs from the middle's isometry over the piece, the surface
+  curve bends by at most ((1 + r) κ_y + |S_yy|) / (1 − r)², |S_yy| over unit directions from the second derivatives'
+  bounds. No bound where the gradient may come to nothing: there the surfaces touch, and the bends added are asked.
+- **Pieces.** A piece whose coefficients are all of one sign holds none of the curve and is passed over. A search
+  halves a piece while its bound is more than the step needs and it is wider than half the reach, F's coefficients
+  halved with the patch; rounding is carried as each coefficient's error, from the largest form of two points.
+- **Where it is read.** `Meeting.bendBetween` asks it first for each step, and `Marcher.shortEnough` for each length
+  tried; the bends added are asked only where it gives no bound. A flush bore about a pin is walked in as many steps
+  at a quarter of a degree as at two (`FlushBoreStepsTest`).
+
 ## Order of work
 
 1. Bézier form of each span, and proven derivative bounds of S to the third order (with tests against dense

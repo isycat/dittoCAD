@@ -134,6 +134,31 @@ class SketchIn3DTest {
     }
 
     @Test
+    fun aFlatFacePickedToDrawOnTakesPointsOverNothingOntoItsPlaneLinkedThere() {
+        val sketch = part.sketchIn3D()
+        assertTrue(part.typeSize('p'))
+        assertTrue(part.view.sketch.pickingPlane, "P asks for a face to draw on")
+        val onTop = Vec3(3.0, 2.0, 10.0)
+        pointer(sketch) { ModelHit.OnFace(onTop, FaceKey("F1", top)) }.click(pixel(onTop), adding = false)
+        assertEquals(FaceName("F1.top"), part.view.sketch.spacePlane?.face, "the top picked, no point placed")
+        assertTrue(checkNotNull(sketchOf(part, sketch)).points.isEmpty())
+        // Past the block, over nothing: on the top's plane, not refused.
+        val past = Vec3(40.0, 30.0, 10.0)
+        pointer(sketch).hover(pixel(past))
+        assertEquals("On the face's plane", part.view.sketch.spaceAim?.on?.words)
+        pointer(sketch).click(pixel(past), adding = false)
+        val point = checkNotNull(sketchOf(part, sketch)).points.single()
+        val placed = pointsInModel(part.evaluation.sketches[sketch]).getValue(point.id)
+        // Exactly on the plane; across it, where the pointer's pixel, a float, puts it.
+        assertTrue(abs(placed.z - past.z) < 1e-9 && placed.distanceTo(past) < 1e-4, "on the top's plane where the pointer is: $placed")
+        assertIs<Anchor.OnFace>(part.document.sketchLinksOf(part.active, sketch).single().to, "linked to the top's plane")
+        // Past the top's edges, the spot of its plane holds as any spot on it does.
+        assertEquals(emptyList(), part.evaluation.problems, "held there without a problem")
+        assertTrue(part.typeSize('p'))
+        assertNull(part.view.sketch.spacePlane, "P again draws in space again")
+    }
+
+    @Test
     fun thePointerSaysWhatTheNextPointLandsOnBeforeTheClick() {
         val sketch = part.sketchIn3D()
         val onTop = Vec3(3.0, 2.0, 10.0)

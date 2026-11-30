@@ -268,7 +268,12 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
     private fun pairRings(rings: List<Traced>): List<List<Traced>> {
         if (rings.isEmpty()) return emptyList()
         // One edge used from both sides gives two rings at one height: the band below ends before the band above starts.
-        val height = heights()
+        // Each ring's height is worked from its own way round, which may differ in the last place from the other's: rings
+        // of the same edges take one height, the least, so the two sort by their windings alone.
+        val worked = heights()
+        val sameEdges = rings.groupBy { ring -> ring.loop.coedges.map { it.edge }.toSet() }
+        val heightOf = rings.associateWith { ring -> sameEdges.getValue(ring.loop.coedges.map { it.edge }.toSet()).minOf(worked) }
+        val height = { ring: Traced -> heightOf.getValue(ring) }
         val sorted = rings.sortedWith(compareBy(height, { it.windings }))
         val closings = ringEnds.map { if (surface.splineBase != null) it.level else surface.scan(0.0).height(it.point) }
         val openBelow = sorted.first().windings < 0 && closings.any { it < height(sorted.first()) }

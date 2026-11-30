@@ -221,7 +221,9 @@ class IntersectionCurve internal constructor(
         // if the distance shrinks. Near the centre of bending the distance barely changes along the curve, too little to
         // tell one step from the next, while the offset along it still falls to its rounding. A step that closes nothing
         // is halved, and once a step moves the point less than [SETTLED] the rest would move it less still and are not
-        // taken.
+        // taken. Nor is one that cannot move the parameter at all: far along a long curve, as one a kilometre out, the
+        // parameter's own rounding moves the point more than [SETTLED], and a step halved to under it lands back on one
+        // of its ends, where it was taken from again without end (a face moved a kilometre in V8).
         var before: Step? = null
         var done = false
         while (!done) {
@@ -232,12 +234,13 @@ class IntersectionCurve internal constructor(
                 step == null -> done = true
                 last != null && !last.closedBy(step) -> {
                     val back = (t - last.t) / 2
-                    done = abs(back) * step.speed <= SETTLED
-                    t = if (done) last.t else last.t + back
+                    val between = last.t + back
+                    done = abs(back) * step.speed <= SETTLED || between == last.t || between == t
+                    t = if (done) last.t else between
                 }
                 else -> {
                     before = step
-                    done = abs(step.next - t) * step.speed <= SETTLED
+                    done = abs(step.next - t) * step.speed <= SETTLED || step.next == t
                     t = step.next
                 }
             }

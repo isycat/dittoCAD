@@ -12,6 +12,7 @@ import dittocad.kernel.construct.Bores
 import dittocad.kernel.construct.CarriedFace
 import dittocad.kernel.construct.FaceWalk
 import dittocad.kernel.construct.Round
+import dittocad.kernel.construct.RoundReading
 import dittocad.kernel.construct.RoundWork
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.Swept
@@ -405,6 +406,10 @@ internal class FaceWork(private val face: Face, private val moved: Moved? = null
 
     val sweptAmong = KeptAmong<Swept?>()
 
+    /** The face read as a fillet on the last body asked ([RoundReading.roundOf]), kept for any body beside it alike. */
+    @Volatile
+    var roundRead: RoundReading.Read? = null
+
     // One for each reach the walls beside it run on to: a range's trial moves keep what a drag's steps ask.
     val carriedAmong = KeptAmong<CarriedFace?>(RUN_ON_REACHES)
 }
@@ -549,6 +554,12 @@ class Face internal constructor(
      * ([dittocad.kernel.construct.Rounds]).
      */
     internal val sweptAmong: KeptAmong<Swept?> get() = work.sweptAmong
+
+    internal var roundRead: RoundReading.Read?
+        get() = work.roundRead
+        set(read) {
+            work.roundRead = read
+        }
 
     /**
      * The face made ready to be carried along edges with faces moved beside it, kept with those edges and faces

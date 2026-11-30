@@ -260,7 +260,7 @@ private fun dot(a: List<Bernstein>, b: List<Bernstein>): Bernstein = a.zip(b) { 
  * The Bernstein coefficients of [form] over a Bézier [patch]: the form of a product of two polynomials of degree
  * (p, q) is of degree (2p, 2q), each coefficient a weighted sum of the form of pairs of the patch's points.
  */
-private fun product(patch: List<List<Homogeneous>>, form: Form): List<DoubleArray> {
+internal fun product(patch: List<List<Homogeneous>>, form: Form): List<DoubleArray> {
     val (p, q) = patch.lastIndex to patch.first().lastIndex
     val (shareU, shareV) = productShares(p) to productShares(q)
     return List(2 * p + 1) { u ->
@@ -283,7 +283,7 @@ private fun product(patch: List<List<Homogeneous>>, form: Form): List<DoubleArra
  * A form of two homogeneous points, a number: an interface of its own, so asking it boxes no number, as a function's
  * type does: the collision search of the RC buggy boxed each answer, gigabytes of them.
  */
-private fun interface Form {
+internal fun interface Form {
     fun at(a: Homogeneous, b: Homogeneous): Double
 }
 

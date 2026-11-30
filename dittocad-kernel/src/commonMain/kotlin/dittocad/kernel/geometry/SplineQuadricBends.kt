@@ -1,0 +1,329 @@
+package dittocad.kernel.geometry
+
+import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.BoxTree
+import dittocad.kernel.math.Vec3
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
+import kotlin.math.ulp
+
+/**
+ * How sharply the curve where a B-spline surface meets a plane, a cylinder or a sphere bends, proven from one
+ * polynomial: the quadric's implicit value at the surface's point times the weight squared, F(u, v) = W² q(S(u, v)),
+ * whose Bernstein coefficients over each span are made exactly ([product]). The curve is where F is nought, in the
+ * span's parameters: a level curve, bending there by F's second derivatives across over its gradient's length. Where
+ * the two surfaces lie nearly flush, as a bore about the pin it holds, both are small together: F's second derivatives
+ * are the two surfaces' bends less each other's, not added, so the curve is proven to bend about as it does, where the
+ * two surfaces' bends added over the sine they cross at were hundreds of times more, and a walk along it took
+ * thousands of steps a curve. See docs/design/proven-span-bounds.md (stage 3).
+ *
+ * The parameters are first carried to y = R w, R the Cholesky factor of the span's metric at a piece's middle, in which
+ * the surface is an isometry there: the curve's bend in y, κ_y ≤ |F_yy| / |∇_y F|, carries to the surface's own as
+ * ((1 + r) κ_y + |S_yy|) / (1 − r)², r the most the surface's derivatives differ from the middle's over the piece.
+ */
+internal class SplineQuadricBends private constructor(
+    private val spline: BSplineSurface,
+    private val quadric: Surface,
+    private val levels: QuadricLevels,
+) {
+    private val spans: List<SpanPatch> by lazy { spline.spanPatches() }
+    private val tree: BoxTree by lazy { BoxTree(spans.map { it.hull() }) }
+    private val roots by lazy { arrayOfNulls<CrossingPiece>(spans.size) }
+
+    /**
+     * The boxes of the spline's borders, each side of a span on a side of the surface that is no seam: each the box of
+     * that side's points, which the side lies within.
+     */
+    private val borders: BoxTree by lazy {
+        val (fromU, toU) = spans.minOf { it.span.fromU } to spans.maxOf { it.span.toU }
+        val (fromV, toV) = spans.minOf { it.span.fromV } to spans.maxOf { it.span.toV }
+        val openU = spline.periodU == null
+        val openV = spline.periodV == null
+        BoxTree(
+            spans.flatMap { patch ->
+                listOfNotNull(
+                    patch.side(true, 0).takeIf { openU && patch.span.fromU == fromU },
+                    patch.side(true, patch.degreeU).takeIf { openU && patch.span.toU == toU },
+                    patch.side(false, 0).takeIf { openV && patch.span.fromV == fromV },
+                    patch.side(false, patch.degreeV).takeIf { openV && patch.span.toV == toV },
+                )
+            },
+        )
+    }
+
+    /**
+     * A proven bound on how sharply the curve from its point [from] bends at its points within [reach] of [p], [from]
+     * among them: the most of the pieces of the spans there that the curve may cross, each halved while its bound is
+     * more than [wanted] and it is wider than half the reach; infinite where a piece the curve may cross has no bound,
+     * as where the surfaces touch. Past the spline's border the curve runs on along its slope carried on, which no span
+     * holds: so infinite where [from] lies past it, or a border comes within the reach, and the curve from [from] may
+     * cross it there.
+     */
+    fun bend(from: Vec3, p: Vec3, reach: Double, wanted: Double): Double {
+        if (borders.any(p, reach, { false }) { true } || spline.beyond(from) > 0.0) return Double.POSITIVE_INFINITY
+        var most = 0.0
+        tree.any(p, reach, { false }) { at ->
+            most = max(most, most(root(at), p, reach, max(wanted, most)))
+            most == Double.POSITIVE_INFINITY
+        }
+        return most
+    }
+
+    private fun root(at: Int): CrossingPiece = roots[at] ?: CrossingPiece.of(spans[at], levels).also { roots[at] = it }
+
+    private fun most(piece: CrossingPiece, p: Vec3, reach: Double, wanted: Double): Double = when {
+        !piece.crossed || nearest(piece.box, p) > reach -> 0.0
+        piece.bend <= wanted || piece.size <= reach / 2 -> piece.bend
+        else -> piece.halves()?.let { halves ->
+            val first = most(halves[0], p, reach, wanted)
+            min(piece.bend, max(first, most(halves[1], p, reach, max(wanted, first))))
+        } ?: piece.bend
+    }
+
+    companion object {
+        /** The bends of where [first] and [second] meet, where one is a B-spline of positive weights and the other a plane, a cylinder or a sphere. */
+        fun of(first: Surface, second: Surface): SplineQuadricBends? {
+            val spline = first as? BSplineSurface ?: second as? BSplineSurface
+            val quadric = if (spline === first) second else first
+            if (spline == null || spline.weights?.any { row -> row.any { it <= 0.0 } } == true) return null
+            // Each curve traced, and each walk, asks its pair anew: the pieces of the last pair asked are read again.
+            spline.shapeRead.crossings?.takeIf { it.quadric == quadric }?.let { return it }
+            return QuadricLevels.of(quadric)?.let { SplineQuadricBends(spline, quadric, it) }?.also { spline.shapeRead.crossings = it }
+        }
+    }
+}
+
+/** The box of the points of the patch's side where u ([acrossU]) or v is its [index]-th line of points. */
+private fun SpanPatch.side(acrossU: Boolean, index: Int): Aabb {
+    val stride = 4
+    val count = if (acrossU) degreeV + 1 else degreeU + 1
+    val points = List(count) { k ->
+        val at = (if (acrossU) index * (degreeV + 1) + k else k * (degreeV + 1) + index) * stride
+        val w = weighted[at + stride - 1]
+        Vec3(weighted[at] / w, weighted[at + 1] / w, weighted[at + 2] / w)
+    }
+    return points.drop(1).fold(Aabb(points.first(), points.first())) { box, point -> box.including(point) }
+}
+
+/**
+ * A plane, a cylinder or a sphere as an implicit value of homogeneous points in its own frame, [form], nought on it: a
+ * plane's height, a round one's squared distance from its axis or centre less its radius squared, each times the
+ * weights; and how large the form of two points can come to, at most the larger of each point's [size].
+ */
+internal class QuadricLevels(val frame: (Vec3) -> Vec3, val form: Form, private val radius: Double?, private val ball: Boolean) {
+    /** How large the form of this point and any other can come to, at most the larger of the two. */
+    fun size(a: Homogeneous): Double = if (radius == null) {
+        a.z * a.z + a.w * a.w
+    } else {
+        a.x * a.x + a.y * a.y + (if (ball) a.z * a.z else 0.0) + radius * radius * a.w * a.w
+    }
+
+    companion object {
+        fun of(quadric: Surface): QuadricLevels? = when (quadric) {
+            is Plane -> QuadricLevels(quadric.frame::toLocal, { a, b -> (a.z * b.w + a.w * b.z) / 2 }, null, false)
+            is Cylinder -> round(quadric.frame::toLocal, quadric.radius, false)
+            is Sphere -> round(quadric.frame::toLocal, quadric.radius, true)
+            is Torus, is Cone, is Pipe, is Ruled, is SetbackPatch, is BSplineSurface, is OffsetSurface -> null
+        }
+
+        private fun round(frame: (Vec3) -> Vec3, radius: Double, ball: Boolean): QuadricLevels {
+            val squared = radius * radius
+            return QuadricLevels(
+                frame,
+                { a, b -> a.x * b.x + a.y * b.y + (if (ball) a.z * b.z else 0.0) - squared * a.w * b.w },
+                radius,
+                ball,
+            )
+        }
+    }
+}
+
+/**
+ * A piece of a span, [patch], with F's Bernstein coefficients over it, [f], each within [rounding] of the exact: whether
+ * the curve may cross it, F's coefficients not all of one sign, and if so the bound on its bend there ([bendOf]),
+ * infinite where none holds. Its halves are made the first time a search asks more of it than its own bound answers.
+ */
+private class CrossingPiece(val patch: SpanPatch, private val f: Array<DoubleArray>, private val rounding: Double) {
+    val box: Aabb = patch.hull()
+    val size = (box.max - box.min).length
+    val crossed: Boolean
+    val bend: Double
+    private var halves: Array<CrossingPiece>? = null
+
+    init {
+        TracingWork.pieces++
+        var (low, high) = Double.POSITIVE_INFINITY to Double.NEGATIVE_INFINITY
+        for (row in f) {
+            for (value in row) {
+                low = min(low, value)
+                high = max(high, value)
+            }
+        }
+        crossed = low <= rounding && high >= -rounding
+        bend = if (crossed) bendOf(patch, f, rounding) else 0.0
+    }
+
+    /** Its two halves across its longer way, F's coefficients halved with it; null where its span can be halved no further. */
+    fun halves(): Array<CrossingPiece>? = halves ?: run {
+        val span = patch.span
+        val alongU = patch.netLengths().let { (u, v) -> u >= v }
+        val middle = if (alongU) span.middleU else span.middleV
+        if (middle <= (if (alongU) span.fromU else span.fromV) || middle >= (if (alongU) span.toU else span.toV)) return null
+        val (low, high) = patch.halved(alongU)
+        val (lowF, highF) = halvedGrid(f, alongU)
+        // Each of de Casteljau's steps rounds each coefficient once more, by no more than the largest's ulp each.
+        val more = rounding + f.size.toDouble() * f.first().size * largest(f).ulp
+        arrayOf(CrossingPiece(low, lowF, more), CrossingPiece(high, highF, more)).also { halves = it }
+    }
+
+    companion object {
+        fun of(patch: SpanPatch, levels: QuadricLevels): CrossingPiece {
+            // Each point's x·w, y·w, z·w and w, one after another.
+            val stride = 4
+            val points = List(patch.degreeU + 1) { i ->
+                List(patch.degreeV + 1) { j ->
+                    val k = (i * (patch.degreeV + 1) + j) * stride
+                    Homogeneous(
+                        patch.weighted[k],
+                        patch.weighted[k + 1],
+                        patch.weighted[k + 2],
+                        patch.weighted[k + stride - 1],
+                    ).movedBy(levels.frame)
+                }
+            }
+            val f = product(points, levels.form).toTypedArray()
+            // Each coefficient is a weighted mean of forms of pairs of points, each term no larger than the largest size.
+            val size = points.maxOf { row -> row.maxOf(levels::size) }
+            return CrossingPiece(patch, f, size.ulp * f.size * f.first().size * (patch.degreeU + patch.degreeV + 2))
+        }
+    }
+}
+
+/**
+ * The bound on how sharply the curve F = 0 bends over [patch]: in y = R w, the level curve's bend κ_y is at most F's
+ * second derivatives' largest size over the gradient's least, the gradient at the middle less what the second
+ * derivatives can take off it over the piece; carried to the surface by its derivatives' least and most stretch
+ * there and its second derivatives' size. Infinite where the derivatives cross to nothing, the stretch may come to
+ * nothing, or the gradient may.
+ */
+private fun bendOf(patch: SpanPatch, f: Array<DoubleArray>, rounding: Double): Double {
+    val span = patch.span
+    val d = patch.numerators.atMiddle
+    val (su, sv) = d[1][0] to d[0][1]
+    val r11 = su.length
+    val r12 = if (r11 > 0.0) (su dot sv) / r11 else 0.0
+    val r22 = sqrt(max(0.0, (sv dot sv) - r12 * r12))
+    if (!(r11 > 0.0 && r22 > 0.0)) return Double.POSITIVE_INFINITY
+    // R⁻¹ = [[a, β], [0, c]], b = |β|.
+    val (a, beta, c) = Triple(1.0 / r11, -r12 / (r11 * r22), 1.0 / r22)
+    val b = abs(beta)
+    val (hu, hv) = (span.toU - span.fromU) / 2 to (span.toV - span.fromV) / 2
+    val m = patch.quotientBounds()
+    // How far J R⁻¹ lies from the middle's, an isometry, anywhere on the piece.
+    val firstOff = m.of(2, 0) * hu + m.of(1, 1) * hv
+    val secondOff = m.of(1, 1) * hu + m.of(0, 2) * hv
+    val off = hypot(firstOff * a, firstOff * b + secondOff * c)
+    // |S_yy(t, t)| for a unit t in y: w = R⁻¹ t has |w_u| ≤ √(a² + b²) and |w_v| ≤ c.
+    val across = hypot(a, b)
+    val second = m.of(2, 0) * across * across + 2 * m.of(1, 1) * across * c + m.of(0, 2) * c * c
+    val forms = SecondForms(f, 2 * hu, 2 * hv, rounding)
+    // F's gradient in y at the middle, R⁻ᵀ ∇_w F, and its second derivatives' sizes in y, R⁻ᵀ H R⁻¹ by entries' sizes.
+    val (gu, gv) = a * forms.u to beta * forms.u + c * forms.v
+    val gradientOff = (a + b) * forms.uOff + c * forms.vOff
+    val (uu, uv, vv) = Triple(
+        a * a * forms.uu,
+        a * (b * forms.uu + c * forms.uv),
+        b * b * forms.uu + 2 * b * c * forms.uv + c * c * forms.vv,
+    )
+    // The largest eigenvalue of the entries' sizes bounds every matrix within them (Perron).
+    val hessian = (uu + vv) / 2 + hypot((uu - vv) / 2, uv)
+    val reach = hypot(r11 * hu + abs(r12) * hv, r22 * hv)
+    val gradient = hypot(gu, gv)
+    val taken = hessian * reach
+    val least = gradient - taken - gradientOff - (gradient + taken) * f.size * 1.0.ulp
+    if (!(off < 1.0 && least > 0.0)) return Double.POSITIVE_INFINITY
+    val bend = ((1.0 + off) * hessian / least + second) / ((1.0 - off) * (1.0 - off))
+    return bend * (1.0 + f.size * f.first().size * 1.0.ulp)
+}
+
+/**
+ * F's first derivatives at a piece's middle, [u] and [v], each within [uOff] and [vOff]; and its second derivatives'
+ * largest sizes over the piece, [uu], [uv] and [vv], from their Bernstein coefficients, F's own [f] over a piece [wideU]
+ * by [wideV], each within [rounding].
+ */
+private class SecondForms(f: Array<DoubleArray>, wideU: Double, wideV: Double, rounding: Double) {
+    val u: Double
+    val v: Double
+    val uOff: Double
+    val vOff: Double
+    val uu: Double
+    val uv: Double
+    val vv: Double
+
+    init {
+        val (p, q) = f.lastIndex to f.first().lastIndex
+        val (du, dv) = p / wideU to q / wideV
+        u = if (p == 0) 0.0 else du * atMiddle(Array(p) { i -> DoubleArray(q + 1) { j -> f[i + 1][j] - f[i][j] } })
+        v = if (q == 0) 0.0 else dv * atMiddle(Array(p + 1) { i -> DoubleArray(q) { j -> f[i][j + 1] - f[i][j] } })
+        uOff = 2 * rounding * du * (1.0 + f.size * 1.0.ulp)
+        vOff = 2 * rounding * dv * (1.0 + f.size * 1.0.ulp)
+        var (most, mostAcross, mostV) = Triple(0.0, 0.0, 0.0)
+        for (i in 0..p) {
+            for (j in 0..q) {
+                if (i + 2 <= p) most = max(most, abs(f[i + 2][j] - 2 * f[i + 1][j] + f[i][j]))
+                if (i + 1 <= p && j + 1 <= q) mostAcross = max(mostAcross, abs(f[i + 1][j + 1] - f[i + 1][j] - f[i][j + 1] + f[i][j]))
+                if (j + 2 <= q) mostV = max(mostV, abs(f[i][j + 2] - 2 * f[i][j + 1] + f[i][j]))
+            }
+        }
+        val grown = 1.0 + f.size * f.first().size * 1.0.ulp
+        uu = p * (p - 1) / (wideU * wideU) * (most + 2 * 2 * rounding) * grown
+        uv = du * dv * (mostAcross + 2 * 2 * rounding) * grown
+        vv = q * (q - 1) / (wideV * wideV) * (mostV + 2 * 2 * rounding) * grown
+    }
+}
+
+/** The value at the middle of both its parameters of a polynomial by its Bernstein [coefficients], by de Casteljau's steps. */
+private fun atMiddle(coefficients: Array<DoubleArray>): Double {
+    val column = DoubleArray(coefficients.size) { i -> atMiddle(coefficients[i].copyOf()) }
+    return atMiddle(column)
+}
+
+/** The value at its middle of a curve's polynomial by its Bernstein [values], worked in place. */
+private fun atMiddle(values: DoubleArray): Double {
+    for (step in values.lastIndex downTo 1) {
+        for (k in 0 until step) values[k] = (values[k] + values[k + 1]) / 2
+    }
+    return values[0]
+}
+
+/** A patch's Bernstein coefficients halved at the middle of u ([alongU]) or of v, by de Casteljau's steps: each half's. */
+private fun halvedGrid(f: Array<DoubleArray>, alongU: Boolean): Pair<Array<DoubleArray>, Array<DoubleArray>> {
+    val (rows, columns) = f.size to f.first().size
+    val (low, high) = Array(rows) { DoubleArray(columns) } to Array(rows) { DoubleArray(columns) }
+    val count = if (alongU) rows else columns
+    val work = DoubleArray(count)
+    for (line in 0 until if (alongU) columns else rows) {
+        for (k in 0 until count) work[k] = if (alongU) f[k][line] else f[line][k]
+        // De Casteljau's triangle: its left side the low half's, its right side read backwards the high half's.
+        for (k in 0 until count) {
+            if (alongU) low[k][line] = work[0] else low[line][k] = work[0]
+            val last = count - 1 - k
+            if (alongU) high[last][line] = work[last] else high[line][last] = work[last]
+            for (n in 0 until last) work[n] = (work[n] + work[n + 1]) / 2
+        }
+    }
+    return low to high
+}
+
+private fun largest(f: Array<DoubleArray>): Double = f.maxOf { row -> row.maxOf { abs(it) } }
+
+/** How far the point of [box] nearest [p] lies from it: nothing inside it. */
+private fun nearest(box: Aabb, p: Vec3): Double {
+    val x = maxOf(box.min.x - p.x, 0.0, p.x - box.max.x)
+    val y = maxOf(box.min.y - p.y, 0.0, p.y - box.max.y)
+    val z = maxOf(box.min.z - p.z, 0.0, p.z - box.max.z)
+    return sqrt(x * x + y * y + z * z)
+}

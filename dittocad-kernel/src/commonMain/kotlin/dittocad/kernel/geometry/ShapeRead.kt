@@ -46,6 +46,14 @@ internal class ShapeRead : Forgettable {
             if (value != null) listed()
         }
 
+    /** The proven bends of where it meets the plane, cylinder or sphere it was last asked against ([SplineQuadricBends]). */
+    @Volatile
+    var crossings: SplineQuadricBends? = null
+        set(value) {
+            field = value
+            if (value != null) listed()
+        }
+
     // Whether it is on the list of those read since they were last let go ([AtRest]).
     @Volatile
     private var onList = false
@@ -64,6 +72,7 @@ internal class ShapeRead : Forgettable {
         pieceTree = null
         spread = null
         bezier = null
+        crossings = null
     }
 }
 

@@ -83,8 +83,27 @@ internal object RoundReading {
     }
 
     /** [face] of [body] as a fillet, one along a curved edge among them, or null where it is not one. */
-    fun roundOf(body: Body, face: FaceName, tolerance: Tolerance): Round? =
-        body.faceCalled(face)?.let { roundOf(Seen(facesOfEdges(body), tolerance, swept = true), it) }
+    fun roundOf(body: Body, face: FaceName, tolerance: Tolerance): Round? {
+        val at = body.faceCalled(face) ?: return null
+        val facesOf = facesOfEdges(body)
+        at.roundRead?.takeIf { it.holdsIn(facesOf, tolerance) }?.let { return it.round }
+        val asked = HashMap<Edge, List<Face>>()
+        val telling = object : Map<Edge, List<Face>> by facesOf {
+            override fun get(key: Edge): List<Face>? = facesOf[key].also { asked[key] = it.orEmpty() }
+        }
+        return roundOf(Seen(telling, tolerance, swept = true), at).also { at.roundRead = Read(it, tolerance, asked) }
+    }
+
+    /**
+     * A face read as a fillet, [round], at [tolerance], with the faces beside each edge the reading [asked] of: a body that
+     * holds the face, and the same faces beside each of those edges, as a move keeps what it does not reach, reads it so.
+     */
+    internal class Read(val round: Round?, private val tolerance: Tolerance, private val asked: Map<Edge, List<Face>>) {
+        fun holdsIn(facesOf: Map<Edge, List<Face>>, tolerance: Tolerance): Boolean =
+            tolerance == this.tolerance && asked.all { (edge, faces) -> sameFaces(facesOf[edge].orEmpty(), faces) }
+
+        private fun sameFaces(now: List<Face>, then: List<Face>) = now.size == then.size && now.indices.all { now[it] === then[it] }
+    }
 
     /**
      * How a body is looked at for its fillets, once for all its faces: the faces either side of each edge, how closely
@@ -136,8 +155,14 @@ internal object RoundReading {
          * [face] as a fillet along a curved edge, worked out once for the face among the same faces across its edges,
          * at the same tolerance, whichever body holds them: each step of a move looks at the body it moves from anew.
          */
-        private fun readAmongNeighbours(face: Face): Swept? =
+        private fun readAmongNeighbours(face: Face): Swept? = if (!sweepable(face.surface)) {
+            // Read by arcs or by rolling only on a spline or a pipe: no face beside another is asked of.
+            null
+        } else {
             face.sweptAmong.of(Triple(face.edges.map { neighbours[it].orEmpty() }, tolerance, swept)) { readOf(face) }
+        }
+
+        private fun sweepable(surface: Surface) = surface.splineBase != null || (surface as? Pipe)?.varies == false
 
         /**
          * [face] as a fillet along a curved edge: where those are looked for, read by its arcs ([Face.swept]), or, where

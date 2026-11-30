@@ -510,20 +510,37 @@ class Session(
         loading = Loading(meshed = 0, of = null)
         val shown = Units.shown
         val seen = seenNow()
-        ownRuns.run({ engine.evaluate(opened, previous = null, emptySet(), shown, dragging = false).placedFrom(seen) }) { ended ->
-            ended.fold({ placedForNow(it) { placed -> openedCame(asked, placed, opening) } }) { if (asked == revision) stopped(it) }
+        val queued = TimeSource.Monotonic.markNow()
+        var began = Duration.ZERO
+        var finished = Duration.ZERO
+        val work = {
+            began = queued.elapsedNow()
+            val evaluated = engine.evaluate(opened, previous = null, emptySet(), shown, dragging = false)
+            evaluated.placedFrom(seen).also { finished = queued.elapsedNow() }
+        }
+        ownRuns.run(work) { ended ->
+            ended.fold({
+                placedForNow(it) { placed ->
+                    val waits = Waits(began, queued.elapsedNow() - finished)
+                    openedCame(asked, placed, opening?.let { open -> waits to open })
+                }
+            }) { if (asked == revision) stopped(it) }
         }
     }
+
+    /** How long an opening's evaluation [waited] for the engine, and how long its result took to be [handed] to the window. */
+    private class Waits(val waited: Duration, val handed: Duration)
 
     /**
      * The evaluation of the document opened, asked for as edit [asked] as [opening] began, come: taken in, unless a later
      * one stands for it.
      */
-    private fun openedCame(asked: Int, result: Evaluated, opening: OpenStart?) {
+    private fun openedCame(asked: Int, result: Evaluated, opening: Pair<Waits, OpenStart>?) {
         if (asked != revision) return
-        opening?.let { open ->
+        opening?.let { (waits, open) ->
             val volumes = result.parts.values.distinct().sumOf { it.meshes.byBody.size }
-            open.done(OpenTime(open.name, open.read, result.making, result.time - result.making, volumes, open.asked.elapsedNow()))
+            val meshed = result.time - result.making
+            open.done(OpenTime(open.name, open.read, result.making, meshed, volumes, open.asked.elapsedNow(), waits.waited, waits.handed))
         }
         evaluated = result
         lastGood = heldGood(result.parts, lastGood, lastGoodFrom)

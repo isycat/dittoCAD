@@ -96,6 +96,11 @@ sealed interface SpaceSnap {
         override val words = "On the sketch's plane"
     }
 
+    /** On the plane of the flat face picked to draw on, [plane]: the point is linked to the spot of the face's plane. */
+    class OnFacePlane(val plane: SpacePlane) : SpaceSnap {
+        override val words = "On the face's plane"
+    }
+
     /**
      * Over nothing that gives the point a depth: a click places nothing; a length typed places it that far toward the
      * pointer, on the plane through the line's last point that faces the view.
@@ -104,6 +109,12 @@ sealed interface SpaceSnap {
         override val words = "Type a length, or tap X, Y or Z"
     }
 }
+
+/**
+ * A flat face picked to draw on in 3D: face [face] of body [body], found again by its name as the model is made anew,
+ * its plane through [origin] square to [normal]. It adds no element: each point drawn on it is linked to it.
+ */
+data class SpacePlane(val body: String, val face: dittocad.kernel.topology.FaceName, val origin: Vec3, val normal: Vec3)
 
 /** Where the Line tool in 3D would put its next point: [at], landing on [on]. */
 class SpaceAim(val at: Vec3, val on: SpaceSnap)
@@ -245,7 +256,10 @@ class SpacePointer(
     private fun withinReach(point: Vec3, at: Offset): Boolean = screen(point)?.let { (it - at).getDistance() <= reach } == true
 
     /** Where the pointer at [at] meets the plane through [from] facing the view, or with no [from] the sketch's plane. */
-    private fun inSpace(at: Offset, from: Vec3?): SpaceAim? = if (from != null) {
+    private fun inSpace(at: Offset, from: Vec3?): SpaceAim? = mode.spacePlane?.let { plane ->
+        // A face picked to draw on: the pointer lands on its plane, wherever it is over nothing.
+        onPlane(at, plane.origin, plane.normal)?.let { SpaceAim(it, SpaceSnap.OnFacePlane(plane)) }
+    } ?: if (from != null) {
         onPlane(at, from, cameraOf().facing)?.let { SpaceAim(it, SpaceSnap.Free) }
     } else {
         session.evaluation.sketches[feature]?.frame
@@ -275,7 +289,18 @@ class SpacePointer(
     /** A click at [at]: the Line tool places its next point there, as [aimAt] says; the selection tool picks what is there. */
     fun click(at: Offset, adding: Boolean) {
         if (mode.tool != SketchTool.LINE) return mode.pick(itemAt(at), adding)
+        if (mode.pickingPlane) return pickPlane(at)
         aimAt(at)?.let { session.placeInSpace(feature, it) }
+    }
+
+    /** A click while a plane to draw on is asked for: a flat face there becomes it; anything else says what to pick. */
+    private fun pickPlane(at: Offset) {
+        val face = hit(at) as? ModelHit.OnFace
+        val flat = face?.takeIf { it.key.face.surface is dittocad.kernel.geometry.Plane }
+            ?: return session.view.announce(PICK_A_FLAT_FACE)
+        mode.pickingPlane = false
+        mode.spacePlane = SpacePlane(flat.key.body, flat.key.face.name, flat.at, flat.key.face.normalAt(flat.at))
+        mode.spaceAim = null
     }
 
     /**
@@ -399,6 +424,13 @@ private fun Session.slidTo(place: Anchor, wanted: Vec3, bodies: Map<BodyId, ditt
 private fun SnapLink.slidTo(moved: Map<SnappedHandle, Anchor>): SnapLink =
     moved[handle]?.takeIf { to is Anchor.OnFace || to is Anchor.OnEdge }?.let { copy(to = it) } ?: this
 
+/** The spot [at] of [plane]'s face's surface, past the face too; null where the face is no longer there. */
+private fun Session.facePlaneSpot(plane: SpacePlane, at: Vec3): Anchor? {
+    val bodies = evaluation.bodies
+    val face = bodies[BodyId(plane.body)]?.faces?.firstOrNull { it.name == plane.face } ?: return null
+    return facePointAt(active, BodyId(plane.body), face, at, bodies)
+}
+
 /** The principal plane square to [axis], whose normal a line held along the axis runs along. */
 private fun squareTo(axis: Axis): SketchPlane = when (axis) {
     Axis.X -> SketchPlane.YZ
@@ -471,8 +503,13 @@ private fun Session.withLandedPoint(
 ): Pair<SketchDefinition, SketchPointId> {
     val local = solved.frame.toLocal(landing.at)
     val (withPoint, added) = sketch.addingPoint(local.x, local.y, local.z.takeIf { landing.on != SpaceSnap.OnPlane })
-    val hit = (landing.on as? SpaceSnap.OnModel)?.hit ?: return withPoint to added
-    val anchor = anchorOf(hit)
+    val on = landing.on
+    val anchor = when {
+        on is SpaceSnap.OnModel -> anchorOf(on.hit)
+        // On a face's plane, past the face too: the spot of its plane, which moves as the face does.
+        on is SpaceSnap.OnFacePlane -> facePlaneSpot(on.plane, landing.at)
+        else -> return withPoint to added
+    }
     if (anchor == null) return withPoint.constrained(SketchConstraint.Fixed(added)) to added
     links += SnapLink(sketchPointHandle(active, feature, added), anchor)
     return withPoint to added
@@ -482,6 +519,22 @@ private fun Session.withLandedPoint(
 fun typesInSpace(session: Session): Boolean {
     val mode = session.view.sketch
     return mode.feature != null && mode.threeD && mode.tool == SketchTool.LINE && mode.chainedFrom != null
+}
+
+/**
+ * P tapped while drawing in 3D: asks for a flat face to draw on, the next click picking it; tapped with one picked,
+ * draws in space again, as before one was.
+ */
+fun Session.pickPlaneInSpace() {
+    val mode = view.sketch
+    if (mode.spacePlane != null || mode.pickingPlane) {
+        mode.spacePlane = null
+        mode.pickingPlane = false
+    } else {
+        mode.pickingPlane = true
+        view.announce(PICK_A_FLAT_FACE)
+    }
+    mode.spaceAim = null
 }
 
 /** X, Y or Z tapped while a 3D line is drawn: holds its next segment along that axis, or, tapped again, lets go. */
@@ -579,7 +632,12 @@ fun SpaceSketchOverlay(session: Session, camera: () -> Camera, width: Int, heigh
         }
         if (!mode.threeD) return@Canvas
         // While drawing in 3D it says so at all times, so 3D and the plane are never mistaken for each other.
-        val banner = measurer.measure(IN_3D, TextStyle(color = colors.primary, fontSize = LABEL_SIZE))
+        val said = when {
+            mode.pickingPlane -> PICK_A_FLAT_FACE
+            mode.spacePlane != null -> ON_FACE_PLANE
+            else -> IN_3D
+        }
+        val banner = measurer.measure(said, TextStyle(color = colors.primary, fontSize = LABEL_SIZE))
         drawOutlinedText(banner, Offset((size.width - banner.size.width) / 2f, BANNER_TOP.toPx()))
         val aim = mode.spaceAim ?: return@Canvas
         val from = mode.chainedFrom?.let { points[it] }
@@ -652,7 +710,7 @@ private fun DrawScope.landingMark(snap: SpaceSnap, at: Offset, colour: Color) {
                 drawCircle(colour, SPACE_DOT.toPx() / 2, at)
             }
         }
-        is SpaceSnap.Along, SpaceSnap.OnPlane -> drawCircle(colour, SPACE_DOT.toPx(), at)
+        is SpaceSnap.Along, SpaceSnap.OnPlane, is SpaceSnap.OnFacePlane -> drawCircle(colour, SPACE_DOT.toPx(), at)
         // A cross: nothing there to land on.
         SpaceSnap.Free -> {
             drawLine(colour, at - Offset(r, r), at + Offset(r, r), stroke.width)
@@ -674,7 +732,12 @@ private val BANNER_TOP = 48.dp
 internal const val NOTHING_GIVES_DEPTH = "Nothing here gives the point a depth: click a point, corner, edge or face, tap X, Y or Z, " +
     "or type a length"
 
-private const val IN_3D = "Drawing in 3D · 3 to draw on the sketch's plane"
+private const val IN_3D = "Drawing in 3D · 3 to draw on the sketch's plane · P to draw on a face's plane"
+
+/** Said while a flat face to draw on is asked for. */
+internal const val PICK_A_FLAT_FACE = "Click a flat face to draw on its plane · P to draw in space again"
+
+private const val ON_FACE_PLANE = "Drawing in 3D on a face's plane · P to draw in space again"
 private const val DASH_ON = 8f
 private const val HALF_WAY = 0.5
 private const val GUIDE_ALPHA = 0.5f
