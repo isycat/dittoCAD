@@ -743,15 +743,17 @@ internal fun Session.listRows(
     // open, and the rows outside it are dimmed; entering changes nothing of how the tree stands (owner report 697).
     val context = listing.scope?.let { setOf(it) + part.ancestors(it) }.orEmpty()
     val isOpen = { element: ElementId -> opened[element] == true || element in context }
-    val edited = partLevel(part, evaluation, isOpen, listed = ::listed, lines = ::listsLines, halves = ::halfRows)
+    val edited = partLevel(part, evaluation, isOpen, Listed(::listed, rowsInside()), lines = ::listsLines, halves = ::halfRows)
     // A part not being edited lists its rows as they are, in its own order, read only.
     val other = { id: PartId, depth: Int ->
         val source = document.sourceOf(id)
         val evaluation = resultOf(source).evaluation
         document.partsById[source]?.let { part ->
             val opens = { element: ElementId -> openedIn["in:${id.value}:element:${element.value}"] == true }
-            val listed = { scope: ElementId? -> part.listedAt(scope, evaluation, listings.freeFirst) }
-            partLevel(part, evaluation, opens, listed, lines = { false })(null, depth).map { ListRow.InPart(it, id) }
+            // Where its rows lie inside others, found once for this listing of it.
+            val inside = RowsInside.of(part, document.snapLinks)
+            val listed = { scope: ElementId? -> part.listedAt(scope, evaluation, inside, listings.freeFirst) }
+            partLevel(part, evaluation, opens, Listed(listed, inside), lines = { false })(null, depth).map { ListRow.InPart(it, id) }
         }.orEmpty()
     }
     val parts = { member: ListedPart, depth: Int ->
@@ -770,16 +772,19 @@ internal fun Session.listRows(
     return folding(rows, folded)
 }
 
+/** A part's rows as the list shows them: each level's [rows] in order, and which lie [inside] others. */
+private class Listed(val rows: (ElementId?) -> List<Selection>, val inside: RowsInside)
+
 /**
  * The rows of [part], as [evaluation] found it, a level from its scope at a depth: each element, open where [isOpen]
  * says, with what it holds under it, and each volume with a cutting plane's pieces after it. [listed] gives a level's
- * rows in order, and [lines] whether a sketch lists what it is drawn of under it.
+ * rows in order and which lie inside others, and [lines] whether a sketch lists what it is drawn of under it.
  */
 private fun partLevel(
     part: Part,
     evaluation: Evaluation,
     isOpen: (ElementId) -> Boolean,
-    listed: (ElementId?) -> List<Selection>,
+    listed: Listed,
     lines: (FeatureId) -> Boolean,
     // The rows of the halves a cut divided a blend into, under its row, at a depth.
     halves: (FeatureId, Int) -> List<ListRow> = { _, _ -> emptyList() },
@@ -787,24 +792,25 @@ private fun partLevel(
     val pieces = evaluation.derived.entries.groupBy { it.value.by }
     // Which elements hold anything, so only those fold.
     val holding = part.features.mapNotNullTo(HashSet()) { it.element } + part.elements.mapNotNull { it.parent }
-    fun level(scope: ElementId?, depth: Int): List<ListRow> = scopeRowsOf(part, evaluation, listed(scope), scope).flatMap { row ->
-        when (row) {
-            is ScopeRow.Element -> isOpen(row.element.id).let { open ->
-                // An instance lists all its source holds, however deep, as the source does.
-                val source = row.element.link?.source?.takeIf { it in part.elementsById && row.element.id !in part.within(it) }
-                val holds = (source ?: row.element.id) in holding
-                listOf(ListRow.OfElement(row.element, depth, open.takeIf { holds })) + when {
-                    !open || !holds -> emptyList()
-                    source != null -> level(source, depth + 1).map { ListRow.Proxied(it, row.element.id) }
-                    else -> level(row.element.id, depth + 1)
+    fun level(scope: ElementId?, depth: Int): List<ListRow> =
+        scopeRowsOf(part, evaluation, listed.inside, listed.rows(scope), scope).flatMap { row ->
+            when (row) {
+                is ScopeRow.Element -> isOpen(row.element.id).let { open ->
+                    // An instance lists all its source holds, however deep, as the source does.
+                    val source = row.element.link?.source?.takeIf { it in part.elementsById && row.element.id !in part.within(it) }
+                    val holds = (source ?: row.element.id) in holding
+                    listOf(ListRow.OfElement(row.element, depth, open.takeIf { holds })) + when {
+                        !open || !holds -> emptyList()
+                        source != null -> level(source, depth + 1).map { ListRow.Proxied(it, row.element.id) }
+                        else -> level(row.element.id, depth + 1)
+                    }
                 }
+                // A cutting plane's pieces fork after it: they stand under it, and can never be listed before it.
+                is ScopeRow.Volume ->
+                    listOf(ListRow.OfVolume(row.id, depth + row.inset, lines(row.id))) + halves(row.id, depth + row.inset + 1) +
+                        piecesOf(PartAt(part, evaluation), pieces[row.id].orEmpty(), row.id, depth + row.inset + 1, row.pieceEdits)
             }
-            // A cutting plane's pieces fork after it: they stand under it, and can never be listed before it.
-            is ScopeRow.Volume ->
-                listOf(ListRow.OfVolume(row.id, depth + row.inset, lines(row.id))) + halves(row.id, depth + row.inset + 1) +
-                    piecesOf(PartAt(part, evaluation), pieces[row.id].orEmpty(), row.id, depth + row.inset + 1, row.pieceEdits)
         }
-    }
     return ::level
 }
 
@@ -1069,11 +1075,18 @@ private sealed interface ScopeRow {
 }
 
 /** The rows level [scope] of [part] lists, in order, [listed] being them in the order the list shows them. */
-private fun scopeRowsOf(part: Part, evaluation: Evaluation, listed: List<Selection>, scope: ElementId?): List<ScopeRow> {
-    // In the order the list shows them, a row lying inside another, as a sketch in a sketch, right after it a step further in.
+private fun scopeRowsOf(
+    part: Part,
+    evaluation: Evaluation,
+    inside: RowsInside,
+    listed: List<Selection>,
+    scope: ElementId?,
+): List<ScopeRow> {
+    // In the order the list shows them, a row lying inside another, as a sketch in a sketch or a plane made through a
+    // sketch's points, right after it a step further in.
     val listedIds = listed.mapNotNullTo(HashSet()) { (it as? Selection.Feature)?.id }
     // Looked up by id, never by scanning: a part of thousands of volumes lists them on every edit, as each frame of a drag.
-    val parentOf = { id: FeatureId -> (part.featureOrNull(id)?.definition as? SketchFeature)?.sketch?.parent?.takeIf(listedIds::contains) }
+    val parentOf = { id: FeatureId -> inside[id]?.takeIf(listedIds::contains) }
     val levelOf = { id: FeatureId -> generateSequence(parentOf(id), parentOf).count() }
     // An edit of one piece of a split stands under that piece, on its branch of the fork, not among the rest.
     val pieceEdits = part.features.filter { it.element == scope && pieceOf(it) in evaluation.derived }

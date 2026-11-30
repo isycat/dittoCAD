@@ -32,12 +32,9 @@ fun selectedSketches(session: Session): List<FeatureId> {
         }
         else -> emptyList()
     }.filter { session.part.featureOrNull(it)?.definition is SketchFeature }
-    val features = session.part.features
-    val inside = generateSequence(selected.toSet()) { reached ->
-        val next = reached + features.filter { (it.definition as? SketchFeature)?.sketch?.parent in reached }.map { it.id }
-        next.takeIf { it.size > reached.size }
-    }.last()
-    return features.map { it.id }.filter { it in inside }
+    // The sketches lying inside those selected, however deep, found by lookup.
+    val inside = session.rowsInside().withInside(selected.toSet())
+    return session.part.features.filter { it.id in inside && it.definition is SketchFeature }.map { it.id }
 }
 
 /** A sketch curve drawn on the model: the points it runs through in the model's space, and whether it is a construction curve. */

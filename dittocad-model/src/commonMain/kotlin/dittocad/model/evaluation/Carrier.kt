@@ -48,9 +48,9 @@ fun interface SketchPoints {
         /** No sketch is read: a place a sketch names is not there. */
         val NONE = SketchPoints { _, _ -> null }
 
-        /** The points of [sketches], each solved in its plane. */
+        /** The points of [sketches], each where it solved: a flat one on its sketch's plane, a free one off it at its height. */
         fun of(sketches: Map<FeatureId, SolvedSketch>) = SketchPoints { sketch, point ->
-            sketches[sketch]?.let { solved -> solved.geometry.points[point]?.let { solved.frame.toWorld(Vec3(it.x, it.y, 0.0)) } }
+            sketches[sketch]?.let { solved -> solved.geometry.at(point)?.let(solved.frame::toWorld) }
         }
     }
 }
@@ -80,9 +80,10 @@ internal fun Anchor.carrier(
         null -> null
     }
     is Anchor.Sketched -> points.at(sketch, point)?.let(Carrier::Point)
+    // Between two places at one spot no way runs: not there, as a link to it then says, rather than stopping all else.
     is Anchor.Between -> ends.mapNotNull {
         it.point(bodies, datums, points)
-    }.takeIf { it.size == ends.size && it.size >= 2 }?.let { (a, b) ->
+    }.takeIf { it.size == ends.size && it.size >= 2 }?.takeIf { (a, b) -> (b - a).length > 0.0 }?.let { (a, b) ->
         Carrier.Through(a + (b - a) * share, (b - a).normalized())
     }
     is Anchor.Centroid -> centroidOf(this, bodies)?.let(Carrier::Point)

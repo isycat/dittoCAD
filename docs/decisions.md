@@ -162,3 +162,8 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
   through a free point bounds no region.
 - **A flat point linked to a place off its plane is held where that place is seen square onto the plane**, so it never
   leaves the plane; a flat line linked to a way off the plane runs along that way seen square onto the plane.
+- **A point drawn on a plane made on the fly takes its depth from the plane, with no link to it.** The plane is held by
+  links to three of the sketch's points, so a link from the sketch to the plane would read the sketch itself. A point
+  drawn on a face's plane is linked to that spot of the face's plane, past the face's edges too.
+- **Construction held only by one sketch's points is listed under that sketch,** found from its links, with nothing
+  stored (decision 6).

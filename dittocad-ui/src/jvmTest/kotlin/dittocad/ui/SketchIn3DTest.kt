@@ -24,6 +24,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -156,6 +157,44 @@ class SketchIn3DTest {
         assertEquals(emptyList(), part.evaluation.problems, "held there without a problem")
         assertTrue(part.typeSize('p'))
         assertNull(part.view.sketch.spacePlane, "P again draws in space again")
+    }
+
+    /** Whether [place] reads nothing but points of sketch [sketch]: each a point of it, or made between or square to such. */
+    private fun readsOnlyPointsOf(place: Anchor, sketch: FeatureId): Boolean = when (place) {
+        is Anchor.Sketched -> place.sketch == sketch
+        is Anchor.Between -> place.ends.all { readsOnlyPointsOf(it, sketch) }
+        is Anchor.Square -> place.places.all { readsOnlyPointsOf(it, sketch) }
+        else -> false
+    }
+
+    @Test
+    fun threeOfTheSketchsPointsPickedMakeAPlaneOnTheFlyLinkedToThemAndDrawnOn() {
+        val sketch = part.sketchIn3D()
+        val corners = listOf(Vec3(30.0, 0.0, 0.0), Vec3(30.0, 10.0, 0.0), Vec3(30.0, 0.0, 10.0))
+        corners.forEach { at -> part.editSketch(sketch) { it.addingPoint(at.x, at.y, at.z.takeIf { z -> z != 0.0 }).first } }
+        val before = part.part.features.size
+        assertTrue(part.typeSize('p'))
+        corners.forEach { pointer(sketch).click(pixel(it), adding = false) }
+        assertEquals(before + 1, part.part.features.size, "a construction plane made: ${pointsInModel(part.evaluation.sketches[sketch])}")
+        val plane = checkNotNull(part.view.sketch.spacePlane?.construction)
+        assertIs<dittocad.model.document.ConstructionFeature>(part.part.feature(plane).definition)
+        val held = part.document.snapLinks.filter { it.handle.of == dittocad.model.document.HandleOwner.Feature(plane) }
+        assertTrue(held.isNotEmpty() && held.all { readsOnlyPointsOf(it.to, sketch) }, "held by the sketch's points alone: $held")
+        // Listed right under the sketch, a step in, as its links read nothing but the sketch's points (decision 6).
+        val rows = part.listRows(emptyMap(), emptyMap(), emptyMap()).filterIsInstance<ListRow.OfVolume>()
+        val sketchRow = rows.indexOfFirst { it.id == sketch }
+        assertEquals(plane, rows.getOrNull(sketchRow + 1)?.id, "right under the sketch: $rows")
+        assertEquals(rows[sketchRow].depth + 1, rows[sketchRow + 1].depth, "a step in: $rows")
+        // Over nothing, a point lands on the plane x = 30, its depth given by it.
+        val off = Vec3(30.0, 20.0, 15.0)
+        pointer(sketch).hover(pixel(off))
+        assertEquals("On the plane", part.view.sketch.spaceAim?.on?.words)
+        pointer(sketch).click(pixel(off), adding = false)
+        val placed = checkNotNull(sketchOf(part, sketch)).points.last()
+        assertNull(part.stopping, "the part evaluated with the plane through its points")
+        val at = assertNotNull(pointsInModel(part.evaluation.sketches[sketch])[placed.id], "solved: $placed")
+        assertTrue(abs(at.x - 30.0) < 1e-6, "on the plane: $at")
+        assertEquals(emptyList(), part.evaluation.problems)
     }
 
     @Test

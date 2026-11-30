@@ -7,10 +7,13 @@ import dittocad.model.evaluation.OrderStep
 import dittocad.model.evaluation.ScopeOrder
 import dittocad.model.evaluation.orderOf
 
-/** The rows of level [scope] of this part, evaluated as [evaluation], as the list shows them; [freeFirst] as [rowsAt] says. */
-internal fun Part.listedAt(scope: ElementId?, evaluation: Evaluation, freeFirst: Boolean = false): List<Selection> {
+/**
+ * The rows of level [scope] of this part, evaluated as [evaluation], as the list shows them, [inside] saying which lie
+ * inside others; [freeFirst] as [rowsAt] says.
+ */
+internal fun Part.listedAt(scope: ElementId?, evaluation: Evaluation, inside: RowsInside, freeFirst: Boolean = false): List<Selection> {
     val order = evaluation.orders[scope] ?: orderOf(scope, evaluation)
-    return rowsAt(scope, coherent(order, appliedAt(scope, evaluation.order.map(OrderStep::Apply))), freeFirst)
+    return rowsAt(scope, coherent(order, appliedAt(scope, evaluation.order.map(OrderStep::Apply))), inside, freeFirst)
 }
 
 /**

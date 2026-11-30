@@ -251,7 +251,7 @@ class RowCarry(private val session: Session, private val opened: (ElementId) -> 
     private fun moved(item: Selection, into: Into): Part? {
         if (into.members != null || into.part != null) return null
         val sketch = (item as? Selection.Feature)?.id?.takeIf { sketchOf(session, it) != null }
-        val parent = sketch?.let { sketchOf(session, it)?.parent }
+        val parent = sketch?.let { session.rowsInside()[it] }
         return when {
             into.sketch != null -> sketch?.takeIf { it != into.sketch && parent != into.sketch }
                 ?.let { session.part.reparentingSketch(it, into.sketch, session.evaluation) }
@@ -329,10 +329,10 @@ fun Session.placing(item: Selection, drop: Drop.Beside): Part? = (place(item, dr
  * as every operation does). Null where nothing would change, or it cannot go to that level.
  */
 fun Session.place(item: Selection, drop: Drop.Beside): RowPlace? {
-    val into = part.levelOf(drop.beside) ?: return null
-    val moved = part.movedBeside(item, into, evaluation) ?: return null
+    val into = part.levelOf(drop.beside, rowsInside()) ?: return null
+    val moved = part.movedBeside(item, into, evaluation, rowsInside()) ?: return null
     val wanted = orderAt(into.element, item, drop) ?: return null
-    val held = unreachedIn(moved) ?: moved.heldFrom(into.element, item, wanted)
+    val held = unreachedIn(moved) ?: moved.heldFrom(into.element, item, wanted, RowsInside.of(moved, document.snapLinks))
     return when {
         held != null -> RowPlace.Held(held)
         part.solvedFirst(item) -> placeSolvedFirst(moved, into.element, item, wanted)
@@ -363,9 +363,10 @@ internal fun Session.stepped(up: Boolean): Pair<Selection, RowPlace?>? =
 /** The one row selected, with the row listed a place [up] its level, or down, that it would go past; null where none is. */
 private fun Session.neighbour(up: Boolean): Pair<Selection, Selection>? {
     val item = view.selection.rows.singleOrNull()?.takeIf { it is Selection.Feature || it is Selection.Element } ?: return null
-    val level = part.levelOf(item) ?: return null
-    val rows = listings.of(part, evaluation, level) {
-        listed(level.element).filter { part.levelOf(it) == level }
+    val level = part.levelOf(item, rowsInside()) ?: return null
+    val inside = rowsInside()
+    val rows = listings.of(part, evaluation, inside, level) {
+        listed(level.element).filter { part.levelOf(it, inside) == level }
     }
     val beside = rows.getOrNull(rows.indexOf(item).takeIf { it >= 0 }?.let { if (up) it - 1 else it + 1 } ?: return null) ?: return null
     return item to beside
@@ -397,11 +398,12 @@ fun Session.step(up: Boolean) {
  */
 private fun Session.orderAt(scope: ElementId?, item: Selection, drop: Drop.Beside): List<Selection>? {
     val shown = listed(scope)
-    val carried = part.featuresIn(item).takeIf { item is Selection.Feature }.orEmpty()
+    val inside = rowsInside()
+    val carried = part.featuresIn(item, inside).takeIf { item is Selection.Feature }.orEmpty()
     val going = listOf(item) + shown.filter { it is Selection.Feature && it != item && it.id in carried }
     val others = shown.filterNot(going::contains)
     val at = others.indexOf(drop.beside).takeIf { it >= 0 } ?: return null
-    val beside = part.featuresIn(drop.beside).takeIf { drop.beside is Selection.Feature }.orEmpty()
+    val beside = part.featuresIn(drop.beside, inside).takeIf { drop.beside is Selection.Feature }.orEmpty()
     val end = if (drop.after) others.indexOfLast { it == drop.beside || (it is Selection.Feature && it.id in beside) } + 1 else at
     return others.toMutableList().apply { addAll(end, going) }.takeIf { it != shown }
 }

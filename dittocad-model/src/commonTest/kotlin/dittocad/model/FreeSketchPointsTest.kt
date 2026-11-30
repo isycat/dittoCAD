@@ -26,6 +26,7 @@ import dittocad.model.document.sketchPointHandle
 import dittocad.model.document.sketchWayHandle
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
+import dittocad.model.evaluation.facingWay
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.test.Test
@@ -50,6 +51,36 @@ class FreeSketchPointsTest {
         sketches.getValue(sketch).let { solved -> solved.frame.toWorld(checkNotNull(solved.geometry.at(point))) }
 
     private fun near(a: Vec3, b: Vec3) = (a - b).length < 1e-6
+
+    @Test
+    fun aFreePointSolvedShapeByShapeKeepsItsHeight() {
+        // Two flat points and a free one, nothing joining them: each is a shape of its own, solved apart.
+        val (one, _) = SketchDefinition().addingPoint(30.0, 0.0)
+        val (two, _) = one.addingPoint(30.0, 10.0)
+        val (sketch, free) = two.addingPoint(30.0, 0.0, 10.0)
+        val solve = checkNotNull(dittocad.model.evaluation.SketchPartSolves().solve(sketch, emptyMap(), null)) { "solved shape by shape" }
+        assertEquals(10.0, solve.geometry.heights[free], "off the plane at its height, as solving it whole puts it")
+    }
+
+    @Test
+    fun aPlaceASketchsFreePointNamesIsWhereThePointIsOffThePlane() {
+        val (part, sketch, ends) = post()
+        val evaluation = evaluated(Document.of(part))
+        val points = dittocad.model.evaluation.SketchPoints.of(evaluation.sketches)
+        ends.forEach { point ->
+            val at = checkNotNull(points.at(sketch, point))
+            assertTrue(near(at, evaluation.at(sketch, point)), "at its height, not on the plane: $at")
+        }
+    }
+
+    @Test
+    fun aWayBetweenTwoPointsAtOnePlaceRunsNowhereAndStopsNothing() {
+        val (part, sketch, ends) = post()
+        val (foot, _) = ends
+        val points = dittocad.model.evaluation.SketchPoints.of(evaluated(Document.of(part)).sketches)
+        val between = Anchor.Between(part.id, listOf(Anchor.Sketched(part.id, sketch, foot), Anchor.Sketched(part.id, sketch, foot)))
+        assertEquals(null, between.facingWay(emptyMap(), emptyMap(), points), "no way, so not there: a link to it says so")
+    }
 
     /** A block, and a sketch on the ground with a post of two free points, a line between them and its length held. */
     private fun post(): Triple<Part, FeatureId, List<SketchPointId>> {

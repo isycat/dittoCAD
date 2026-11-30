@@ -3,7 +3,6 @@ package dittocad.ui
 import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
-import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.OrderStep
 import dittocad.model.evaluation.ScopeOrder
@@ -14,8 +13,8 @@ import dittocad.model.evaluation.reparentingSketch
  * The part with [item] gone to the level [into] names, and into the row it names there: itself where it stands there
  * already; null where it cannot go there, as anything but a sketch into a sketch.
  */
-internal fun Part.movedBeside(item: Selection, into: Into, evaluation: Evaluation): Part? {
-    val from = levelOf(item) ?: return null
+internal fun Part.movedBeside(item: Selection, into: Into, evaluation: Evaluation, inside: RowsInside): Part? {
+    val from = levelOf(item, inside) ?: return null
     return when {
         from == into -> this
         from.sketch != into.sketch -> (item as? Selection.Feature)?.takeIf { isSketch(item) }?.let { sketch ->
@@ -29,8 +28,8 @@ internal fun Part.movedBeside(item: Selection, into: Into, evaluation: Evaluatio
  * Why [item] cannot stand where [wanted] lists it at level [scope] of this part: a row it builds on would stand after it,
  * or one that builds on it before it. Null where neither would.
  */
-internal fun Part.heldFrom(scope: ElementId?, item: Selection, wanted: List<Selection>): String? {
-    val own = featuresIn(item)
+internal fun Part.heldFrom(scope: ElementId?, item: Selection, wanted: List<Selection>, inside: RowsInside): String? {
+    val own = featuresIn(item, inside)
     val at = wanted.indexOf(item)
     val rows = { ids: Collection<FeatureId> ->
         ids.filterNot(own::contains).mapNotNull { rowAt(scope, it) }.map { it to wanted.indexOf(it) }
@@ -42,11 +41,12 @@ internal fun Part.heldFrom(scope: ElementId?, item: Selection, wanted: List<Sele
         ?: builders?.let { "${nameOf(it.first)} builds on ${nameOf(item)}, so it comes after it" }
 }
 
-/** The features [item] stands for: a feature and those lying in it, as a sketch's sketches, or an element's, however deep. */
-internal fun Part.featuresIn(item: Selection): Set<FeatureId> = when (item) {
-    is Selection.Feature -> generateSequence(setOf(item.id)) { found ->
-        found + features.filter { (it.definition as? SketchFeature)?.sketch?.parent in found }.map { it.id }
-    }.zipWithNext().first { (before, after) -> before == after }.first
+/**
+ * The features [item] stands for: a feature and the rows lying inside it ([inside]), as a sketch's sketches, or an
+ * element's, however deep.
+ */
+internal fun Part.featuresIn(item: Selection, inside: RowsInside): Set<FeatureId> = when (item) {
+    is Selection.Feature -> inside.withInside(setOf(item.id))
     is Selection.Element -> within(item.id).let { inside -> features.filter { it.element in inside }.mapTo(HashSet()) { it.id } }
     else -> emptySet()
 }
@@ -75,7 +75,11 @@ internal fun Session.shows(
     steps: List<OrderStep>,
     wanted: List<Selection>,
     order: ScopeOrder?,
-): Boolean = candidate.rowsAt(scope, candidate.coherent(order, candidate.appliedAt(scope, steps)), listings.freeFirst) == wanted
+): Boolean {
+    // The candidate may hold a sketch moved into another: where rows lie is found for it, once per candidate weighed.
+    val inside = if (candidate === part) rowsInside() else RowsInside.of(candidate, document.snapLinks)
+    return candidate.rowsAt(scope, candidate.coherent(order, candidate.appliedAt(scope, steps)), inside, listings.freeFirst) == wanted
+}
 
 /**
  * [item], which takes no place in the order, put where [wanted] lists it: by its own priority alone where one puts it

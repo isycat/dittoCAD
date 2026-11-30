@@ -22,8 +22,12 @@ fun Session.listed(scope: ElementId?): List<Selection> {
     val part = part
     val evaluation = evaluation
     val freeFirst = listings.freeFirst
-    return listings.of(part, evaluation, scope) { part.listedAt(scope, evaluation, freeFirst) }
+    val inside = rowsInside()
+    return listings.of(part, evaluation, inside, scope) { part.listedAt(scope, evaluation, inside, freeFirst) }
 }
+
+/** Where the rows of the part being edited lie inside others ([RowsInside]), made once for the part and its links. */
+internal fun Session.rowsInside(): RowsInside = listings.inside(part, document.snapLinks)
 
 /** The rows of level [scope] that [steps], a whole order or one level's, apply or take in, in that order. */
 internal fun Part.appliedAt(scope: ElementId?, steps: List<OrderStep>): List<Selection> {
@@ -52,7 +56,7 @@ internal fun Part.appliedAt(scope: ElementId?, steps: List<OrderStep>): List<Sel
  * the row made just before it, or at the top where [freeFirst], as the user may choose, and before what builds on it, its priority putting it after rows of a lower one; one
  * that lies in another such row, as a sketch in a sketch, right after that one.
  */
-internal fun Part.rowsAt(scope: ElementId?, given: List<Selection>, freeFirst: Boolean = false): List<Selection> {
+internal fun Part.rowsAt(scope: ElementId?, given: List<Selection>, inside: RowsInside, freeFirst: Boolean = false): List<Selection> {
     // What this part solves first is placed below, never as an applied step: an order made for the part as it was, as
     // one whose plane cut before an undo took the cut back, can still hold it, and the row would be listed twice.
     val applied = given.filterNot(::solvedFirst)
@@ -73,12 +77,17 @@ internal fun Part.rowsAt(scope: ElementId?, given: List<Selection>, freeFirst: B
         }
     }
     val firstIds = first.mapTo(HashSet()) { it.id }
-    val parentOf = first.associate { it.id to (it.definition as? SketchFeature)?.sketch?.parent?.takeIf(firstIds::contains) }
-    val inside = first.groupBy { parentOf[it.id] }.mapValues { (_, rows) -> rows.sortedWith(compareBy({ it.priority }, { it.id })) }
-    fun subtree(feature: Feature): List<Feature> = listOf(feature) + inside[feature.id].orEmpty().flatMap(::subtree)
     if (first.isEmpty()) return ordered
+    // A row that takes a place in the order lies inside one solved first as construction held by a sketch's points does:
+    // listed under that sketch, a step in, not where the order applies it (decision 6).
+    val tucked = volumes.filter { inside[it.id] in firstIds }
+    ordered.removeAll(tucked.mapTo(HashSet()) { Selection.Feature(it.id) })
+    val nested = first + tucked
+    val parentOf = nested.associate { it.id to inside[it.id]?.takeIf(firstIds::contains) }
+    val under = nested.groupBy { parentOf[it.id] }.mapValues { (_, rows) -> rows.sortedWith(compareBy({ it.priority }, { it.id })) }
+    fun subtree(feature: Feature): List<Feature> = listOf(feature) + under[feature.id].orEmpty().flatMap(::subtree)
     val readers = features.flatMap { reader -> reader.buildsOn().map { it to reader.id } }.groupBy({ it.first }, { it.second })
-    inside[null].orEmpty().forEach { root ->
+    under[null].orEmpty().forEach { root ->
         val tree = subtree(root)
         val treeIds = tree.mapTo(HashSet()) { it.id }
         val before = tree.flatMap { readers[it.id].orEmpty() }.filterNot(treeIds::contains).mapNotNull(rowOf)
@@ -120,9 +129,9 @@ internal fun Part.isSketch(item: Selection): Boolean = item is Selection.Feature
 // A row solved before any feature applies, as a sketch, which takes no place in the order.
 internal fun Part.solvedFirst(item: Selection): Boolean = item is Selection.Feature && featureOrNull(item.id)?.solvedFirst == true
 
-/** The level [item] stands at: the element it is in, or the part's own, and the sketch it lies in where it does. */
-internal fun Part.levelOf(item: Selection): Into? = when (item) {
-    is Selection.Feature -> featureOrNull(item.id)?.let { Into(it.element, (it.definition as? SketchFeature)?.sketch?.parent) }
+/** The level [item] stands at: the element it is in, or the part's own, and the row it lies inside where it does. */
+internal fun Part.levelOf(item: Selection, inside: RowsInside): Into? = when (item) {
+    is Selection.Feature -> featureOrNull(item.id)?.let { Into(it.element, inside[it.id]) }
     is Selection.Element -> elementsById[item.id]?.let { Into(it.parent) }
     else -> null
 }

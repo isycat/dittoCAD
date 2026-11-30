@@ -210,7 +210,19 @@ class IntersectionCurve internal constructor(
      * distance. Where it leads is kept if the step there closes what this one was taken to close.
      */
     private class Step(val t: Double, val next: Double, val speed: Double, val newton: Boolean, val along: Double, val distance: Double) {
-        fun closedBy(after: Step): Boolean = if (newton) after.along < along else after.distance < distance
+        /**
+         * Whether [after] closes what this step was taken to close, below the least it has come to at any point kept
+         * yet ([least]): not only below this step's. Steps of the two kinds take turns where the curve's speed and bend
+         * change faster than a step can tell, and a step judged against the one before alone may be kept for shrinking
+         * the offset along the curve while the distance grows, and the next for shrinking the distance while the offset
+         * grows, round the same few points for ever. Against the least of each, a point kept once is never kept again.
+         */
+        fun closedBy(after: Step, least: Least): Boolean = if (newton) after.along < least.along else after.distance < least.distance
+    }
+
+    /** The least offset along the curve and the least distance of the points [nearestTo] has kept, each of any step's. */
+    private class Least(val along: Double = Double.POSITIVE_INFINITY, val distance: Double = Double.POSITIVE_INFINITY) {
+        fun with(step: Step) = Least(min(along, step.along), min(distance, step.distance))
     }
 
     private fun nearestTo(p: Vec3): Double {
@@ -218,21 +230,23 @@ class IntersectionCurve internal constructor(
         // Newton's steps on the distance, each judged by what it closes: where the curve bends away from the point, a
         // step towards the root of the offset along the curve, taken if that offset shrinks; elsewhere, past the curve's
         // own centre of bending or where the surfaces touch and the bending is not told, a step down the distance, taken
-        // if the distance shrinks. Near the centre of bending the distance barely changes along the curve, too little to
-        // tell one step from the next, while the offset along it still falls to its rounding. A step that closes nothing
-        // is halved, and once a step moves the point less than [SETTLED] the rest would move it less still and are not
-        // taken. Nor is one that cannot move the parameter at all: far along a long curve, as one a kilometre out, the
+        // if the distance shrinks: each below the least of any point kept yet ([Step.closedBy]). Near the centre of
+        // bending the distance barely changes along the curve, too little to tell one step from the next, while the
+        // offset along it still falls to its rounding. A step that closes nothing is halved, and once a step moves the
+        // point less than [SETTLED] the rest would move it less still and are not taken. Nor is one that cannot move the parameter at all: far along a long curve, as one a kilometre out, the
         // parameter's own rounding moves the point more than [SETTLED], and a step halved to under it lands back on one
         // of its ends, where it was taken from again without end (a face moved a kilometre in V8).
         var before: Step? = null
+        var least = Least()
         var done = false
         while (!done) {
             val step = stepFrom(t, p)
+            TraceWork.footSteps++
             val last = before
             when {
                 // Where the surfaces touch, as at a canal's crease, the curve has no way to go and no step leads anywhere.
                 step == null -> done = true
-                last != null && !last.closedBy(step) -> {
+                last != null && !last.closedBy(step, least) -> {
                     val back = (t - last.t) / 2
                     val between = last.t + back
                     done = abs(back) * step.speed <= SETTLED || between == last.t || between == t
@@ -240,6 +254,7 @@ class IntersectionCurve internal constructor(
                 }
                 else -> {
                     before = step
+                    least = least.with(step)
                     done = abs(step.next - t) * step.speed <= SETTLED || step.next == t
                     t = step.next
                 }
@@ -776,6 +791,9 @@ internal class Trace private constructor(internal val numbers: TraceNumbers) {
 internal object TraceWork {
     /** How many times a point has been measured against a chord. */
     var chordsRead: Long = 0L
+
+    /** How many steps were taken towards the feet of points on traced curves ([IntersectionCurve.parameter]). */
+    var footSteps: Long = 0L
 }
 
 /** The distance from [p] to the nearest chord: the trace's own points lie no further than its error bound off their chords. */

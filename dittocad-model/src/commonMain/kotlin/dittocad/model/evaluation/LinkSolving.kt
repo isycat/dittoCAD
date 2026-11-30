@@ -434,9 +434,8 @@ internal class RunSoFar(
     val sketched: SketchPoints by lazy {
         val solved = HashMap<FeatureId, Pair<Frame, SketchGeometry>?>()
         SketchPoints { sketch, point ->
-            solved.getOrPut(sketch) { sketchOn.of(sketch, bodies) }?.let { (frame, geometry) ->
-                geometry.points[point]?.let { frame.toWorld(Vec3(it.x, it.y, 0.0)) }
-            }
+            // A free point off the plane at its height, as the sketch solved it.
+            solved.getOrPut(sketch) { sketchOn.of(sketch, bodies) }?.let { (frame, geometry) -> geometry.at(point)?.let(frame::toWorld) }
         }
     }
 }

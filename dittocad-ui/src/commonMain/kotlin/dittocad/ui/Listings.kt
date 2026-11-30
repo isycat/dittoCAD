@@ -1,9 +1,9 @@
 package dittocad.ui
 
 import dittocad.model.document.ElementId
-import dittocad.model.document.Feature
 import dittocad.model.document.Part
 import dittocad.model.document.SketchFeature
+import dittocad.model.document.SnapLink
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.buildsOn
 import dittocad.model.evaluation.solvedFirst
@@ -27,34 +27,45 @@ internal class Listings {
 
     private var part: Part? = null
     private var evaluation: Evaluation? = null
+    private var listedInside: RowsInside? = null
     private val byLevel = HashMap<Any?, List<Selection>>()
 
-    /** Level [scope]'s rows, every one listed there. */
-    fun of(part: Part, evaluation: Evaluation, scope: ElementId?, list: () -> List<Selection>): List<Selection> =
-        kept(part, evaluation, scope, list)
+    // Where rows lie inside others, with the part and links it was made for: made again only when either is new.
+    private class Inside(val part: Part, val links: List<SnapLink>, val rows: RowsInside)
+
+    private var inside: Inside? = null
+
+    /** Where the rows of [part] lie inside others, [links] holding its construction ([RowsInside]); made once for them. */
+    fun inside(part: Part, links: List<SnapLink>): RowsInside = inside?.takeIf { it.part === part && it.links === links }?.rows
+        ?: RowsInside.of(part, links).also { inside = Inside(part, links, it) }
+
+    /** Level [scope]'s rows, every one listed there, [inside] saying which lie inside others. */
+    fun of(part: Part, evaluation: Evaluation, inside: RowsInside, scope: ElementId?, list: () -> List<Selection>): List<Selection> =
+        kept(part, evaluation, inside, scope, list)
 
     /** The rows that stand at [level] alone, a sketch's own inside it apart, as a row moved up or down passes them. */
-    fun of(part: Part, evaluation: Evaluation, level: Into, list: () -> List<Selection>): List<Selection> =
-        kept(part, evaluation, level, list)
+    fun of(part: Part, evaluation: Evaluation, inside: RowsInside, level: Into, list: () -> List<Selection>): List<Selection> =
+        kept(part, evaluation, inside, level, list)
 
-    private fun listsAsBefore(part: Part, evaluation: Evaluation): Boolean {
+    private fun listsAsBefore(part: Part, evaluation: Evaluation, inside: RowsInside): Boolean {
         val was = this.part ?: return false
         val then = this.evaluation ?: return false
-        return listsAlike(was, part) && sameOrders(then, evaluation)
+        return inside == listedInside && listsAlike(was, part) && sameOrders(then, evaluation)
     }
 
-    private fun kept(part: Part, evaluation: Evaluation, key: Any?, list: () -> List<Selection>): List<Selection> {
-        if (part !== this.part || evaluation !== this.evaluation) {
+    private fun kept(part: Part, evaluation: Evaluation, inside: RowsInside, key: Any?, list: () -> List<Selection>): List<Selection> {
+        if (part !== this.part || evaluation !== this.evaluation || inside !== listedInside) {
             // An edit of what nothing listed reads, as each step of a size's drag, lists every level as it was: the
             // part edited's rows were listed anew at each step (the RC buggy's chamfer, 2026-11-20). A level whose
             // order the evaluation did not hold was found from its faces, and is listed again.
-            if (listsAsBefore(part, evaluation)) {
+            if (listsAsBefore(part, evaluation, inside)) {
                 byLevel.keys.retainAll { scope -> (if (scope is Into) scope.element else scope as ElementId?) in evaluation.orders }
             } else {
                 byLevel.clear()
             }
             this.part = part
             this.evaluation = evaluation
+            listedInside = inside
         }
         return byLevel[key] ?: list().also {
             work.add()
@@ -65,20 +76,18 @@ internal class Listings {
 
 /**
  * Whether [was] and [now] list their rows alike: the same elements, and each feature at the same level, priority and
- * place among what it builds on, a sketch in the same sketch. A feature the edit left as it was is asked nothing.
+ * place among what it builds on; which row lies inside which is compared apart ([RowsInside]). A feature the edit left
+ * as it was is asked nothing.
  */
 private fun listsAlike(was: Part, now: Part): Boolean = was.elements == now.elements && was.features.size == now.features.size &&
     was.features.indices.all { at ->
         val one = was.features[at]
         val two = now.features[at]
         one === two || (
-            one.id == two.id && one.element == two.element && one.priority == two.priority &&
-                one.solvedFirst == two.solvedFirst && sketchParentOf(one) == sketchParentOf(two) &&
+            one.id == two.id && one.element == two.element && one.priority == two.priority && one.solvedFirst == two.solvedFirst &&
                 (one.definition is SketchFeature) == (two.definition is SketchFeature) && one.buildsOn() == two.buildsOn()
             )
     }
-
-private fun sketchParentOf(feature: Feature) = (feature.definition as? SketchFeature)?.sketch?.parent
 
 /** Whether [was] and [now] apply the same steps, and order each level alike. */
 private fun sameOrders(was: Evaluation, now: Evaluation): Boolean = was.order == now.order && was.orders.size == now.orders.size &&

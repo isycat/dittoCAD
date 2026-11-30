@@ -28,7 +28,7 @@ class SplitUndoRowsTest {
         assertEquals(2, session.evaluation.bodies.size, "the box in two")
         val whileCut = session.evaluation.order.map(OrderStep::Apply)
         session.undo()
-        val rows = session.part.rowsAt(null, session.part.appliedAt(null, whileCut))
+        val rows = session.part.rowsAt(null, session.part.appliedAt(null, whileCut), session.rowsInside())
         assertEquals(rows.distinct(), rows, "each row once")
         assertEquals(session.part.features.map { Selection.Feature(it.id) }.toSet(), rows.toSet(), "the box and the plane")
         val keys = session.listRows(emptyMap(), emptyMap(), emptyMap()).map { it.key }

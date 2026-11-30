@@ -85,7 +85,9 @@ class SketchPartSolves {
         val redundant = parts.indices.flatMapTo(HashSet()) { index -> solves[index].redundant.map { parts[index].constraints[it] } }
         // Radii in the order the sketch has its rounds, as solving it whole gives them.
         val ordered = sketch.curves.filterIsInstance<SketchCurve.Round>().associate { it.id to radii.getValue(it.id) }
-        return SketchSolve(sketch, SketchGeometry(points, ordered), freedom, redundant, emptySet(), memory)
+        // Each free point's height as its shape solved it: a point off the plane stays off it, as solving it whole keeps it.
+        val heights = HashMap<SketchPointId, Double>().also { all -> solves.forEach { all += it.geometry.heights } }
+        return SketchSolve(sketch, SketchGeometry(points, ordered, heights = heights), freedom, redundant, emptySet(), memory)
     }
 
     private fun structureOf(sketch: SketchDefinition): Structure {
