@@ -134,16 +134,15 @@ internal class BernsteinPatch(val p: Int, val q: Int, val parts: Int, val c: Dou
 }
 
 /** n choose k for each k, read from Pascal's triangle, as many rows as asked made once and shared by every thread that reads it. */
-private fun binomials(n: Int): DoubleArray {
-    var rows = pascal
-    if (n >= rows.size) {
-        rows = Array(n + 1) { row -> rows.getOrNull(row) ?: DoubleArray(0) }
-        for (row in pascal.size..n) {
-            rows[row] =
-                DoubleArray(row + 1) { if (it == 0 || it == row) 1.0 else rows[row - 1][it - 1] + rows[row - 1][it] }
-        }
-        pascal = rows
+internal fun binomials(n: Int): DoubleArray {
+    // The rows read once: another thread may grow the triangle meanwhile, and rows counted from its size were left empty.
+    val known = pascal
+    if (n < known.size) return known[n]
+    val rows = Array(n + 1) { row -> known.getOrNull(row) ?: DoubleArray(0) }
+    for (row in known.size..n) {
+        rows[row] = DoubleArray(row + 1) { if (it == 0 || it == row) 1.0 else rows[row - 1][it - 1] + rows[row - 1][it] }
     }
+    pascal = rows
     return rows[n]
 }
 

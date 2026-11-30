@@ -12,8 +12,15 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.topology.FaceName
+import dittocad.model.document.BlendFeature
+import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
+import dittocad.model.document.EdgeReference
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Part
+import dittocad.model.document.ProfileDefinition
 import dittocad.viewport.EdgeKey
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -147,6 +154,44 @@ class ToolPanelTest {
         assertEquals(before, fresh.sample.document, "$kind took back all it did")
         assertEquals(steps, fresh.sample.historyLength, "$kind left no step to undo")
         assertEquals(kind is OpenTool.Operation, fresh.sample.canRedo, "$kind: only a making already a step is redone")
+    }
+
+    /**
+     * In a feature opened to edit, Ctrl+Z takes back one change at a time, each redoable; with none left since it was
+     * opened, the next closes it as Escape does, nothing changed (docs/decisions.md, 14).
+     */
+    @Test
+    fun ctrlZStepsBackInAnOpenFeatureThenClosesIt() {
+        val (part, chamfer) = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")).first.adding(
+            "chamfer",
+            BlendFeature(listOf(EdgeReference(FaceReference("F1.bottom"), FaceReference("F1.side0"))), "2 mm", BlendShape.CHAMFER),
+        )
+        val session = Session(part, "blend")
+        val keys = Workspace(session)
+        val undo = assertNotNull(keys.keymap.commandFor("Ctrl+Z", keys.keyScopes()))
+        session.view.enter(null, chamfer)
+        val opened = session.document
+        fun edges() = (session.part.feature(chamfer).definition as BlendFeature).edges.size
+        fun edge(a: String, b: String): Pick {
+            val shown = session.view.shown.bodies.first()
+            val (one, other) = listOf(a, b).map { name -> shown.body.faces.single { it.name.value == name } }
+            return Pick.OnEdge(EdgeKey(shown.id, one.edges.single { it in other.edges }, setOf(one.name, other.name)))
+        }
+        session.pickThrough(edge("F1.top", "F1.side0"), adding = false)
+        session.pickThrough(edge("F1.top", "F1.side2"), adding = false)
+        assertEquals(3, edges(), "two changes made in it")
+        assertTrue(keys.runCommand(undo))
+        assertEquals(2, edges(), "the first Ctrl+Z takes back the last change")
+        assertEquals(chamfer, session.view.operation, "and leaves it open")
+        assertTrue(keys.runCommand(undo))
+        assertEquals(1, edges(), "the second takes back the first change")
+        assertEquals(chamfer, session.view.operation, "and leaves it open")
+        assertTrue(keys.runCommand(undo))
+        assertNull(session.view.operation, "with no change left, the third closes it")
+        assertNull(session.openTool(), "nothing is left open")
+        assertEquals(opened, session.document, "nothing changed")
+        session.redo()
+        assertEquals(2, edges(), "each change taken back can be redone")
     }
 
     private fun assertRan(command: String) = assertTrue(workspace.runCommand(command), "$command ran")

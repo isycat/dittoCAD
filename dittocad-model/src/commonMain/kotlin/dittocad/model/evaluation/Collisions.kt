@@ -138,7 +138,10 @@ class Collider(
         val inBoth = { point: Vec3 -> inside(other.second, point) && inside(one.second, back.point(point)) }
         val pairs = ArrayList<Long>()
         Collisions.boxesTested +=
-            mine.tree.overlapping(theirs.tree, 0.0, into) { a, b -> pairs += a.toLong() shl Int.SIZE_BITS or b.toLong() }
+            mine.tree.overlapping(theirs.tree, 0.0, into) { a, b ->
+                pairs += a.toLong() shl Int.SIZE_BITS or b.toLong()
+                false
+            }
         val (a, b) = { pair: Long -> (pair ushr Int.SIZE_BITS).toInt() } to { pair: Long -> pair.toInt() }
         if (pairs.any { crossings.cross(mine.triangle(a(it), into), theirs.triangle(b(it), Transform.IDENTITY), inBoth) }) return true
         // Faces lying flush along each other cross nowhere, and yet the volumes may overlap: a triangle near the other

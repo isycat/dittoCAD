@@ -91,6 +91,17 @@ class FeatureConversionTest {
         assertTrue("2 volumes" in refused.reason, refused.reason)
     }
 
+    @Test
+    fun aPrismConvertsToCodeAndBackWithItsAngle() {
+        val prism = Part().adding("nut", ExtrudeFeature(ProfileDefinition.Polygon("10 mm", "6", "15 deg"), "8 mm")).first
+        val code = converted(prism)
+        assertEquals(CodeFeature("val nut by volume(prism(10.mm, 6, 8.mm, 15.deg))\n"), code.feature(plate).definition)
+        val hexagon = 6 * kotlin.math.sqrt(3.0) / 4 * 100 * 8
+        assertNear(hexagon, volumeOf(prism))
+        assertNear(hexagon, volumeOf(code))
+        assertEquals(prism, converted(code))
+    }
+
     private fun assertNear(expected: Double, actual: Double) =
         assertTrue(abs(expected - actual) <= 1e-9 * maxOf(1.0, abs(expected)), "expected $expected, got $actual")
 }

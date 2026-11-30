@@ -241,16 +241,19 @@ class SnapLinkTest {
     @Test
     fun aFaceMovedAloneSnappedToAnEdgeFollowsIt() {
         val post = post("30 mm")
-        // The block's top, which no feature's size moves: a face move, up to the post's top edge.
-        reach(Selection.Faces(listOf(topOf(block))), HandleName.FACE_MOVE, Vec3(-25.0, 10.0, 30.0), Snapped.EDGE)
+        // The block's top, which no feature's size moves: the block's own top moved, up to the post's top edge.
+        reach(Selection.Faces(listOf(topOf(block))), HandleName.DISTANCE, Vec3(-25.0, 10.0, 30.0), Snapped.EDGE)
         sample.answerLink(LinkAnswer.YES)
-        val moving = sample.part.features.single { it.definition is FaceMoveFeature }.id
-        assertEquals(10.0, distanceOf(moving), 1e-9, "moved up to the post's top")
-        assertEquals(HandleOwner.Feature(moving), sample.document.snapLinks.single().handle.of, "the face move it made")
+        assertEquals(emptyList(), sample.part.features.filter { it.definition is FaceMoveFeature }, "no element added")
+        assertEquals(30.0, blockTop(), 1e-9, "moved up to the post's top")
+        assertIs<HandleOwner.Face>(sample.document.snapLinks.single().handle.of, "the block's own top")
         assertIs<Anchor.OnEdge>(sample.document.snapLinks.single().to)
         height(post, "35 mm")
-        assertEquals(15.0, distanceOf(moving), 1e-9, "the block's top follows the post's")
+        assertEquals(35.0, blockTop(), 1e-9, "the block's top follows the post's")
     }
+
+    /** How high the block's top stands. */
+    private fun blockTop(): Double = topOf(block).face.edges.maxOf { it.startVertex.position.z }
 
     @Test
     fun aFaceItsMakerSizesSnappedToAnEdgeLinksThatSize() {

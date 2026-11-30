@@ -182,6 +182,11 @@ private class Rename(private val from: String, private val to: String, private v
     private fun profile(profile: ProfileDefinition): ProfileDefinition = when (profile) {
         is ProfileDefinition.Rectangle -> profile.copy(width = maths(profile.width), height = maths(profile.height))
         is ProfileDefinition.Circle -> profile.copy(radius = maths(profile.radius))
+        is ProfileDefinition.Polygon -> profile.copy(
+            radius = maths(profile.radius),
+            sides = maths(profile.sides),
+            angle = maths(profile.angle),
+        )
         is ProfileDefinition.Sketched, is ProfileDefinition.Face, is ProfileDefinition.Frozen -> profile
     }
 

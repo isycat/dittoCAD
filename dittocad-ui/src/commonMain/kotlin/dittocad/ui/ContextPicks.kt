@@ -43,6 +43,9 @@ sealed interface Input {
     data class Curve(val curve: SketchCurveKey) : Input
 
     data class Region(val sketch: FeatureId, val region: String) : Input
+
+    /** Where a solid drawn and swept stands: a flat face or a point clicked with its tool open (SK-06). */
+    data class Place(val pick: Pick) : Input
 }
 
 /** The feature whose edit context is open, and the input of it a click would add or take away now, lit (report 285). */
@@ -66,6 +69,7 @@ fun Session.inputAt(feature: FeatureId, under: Under): Input? {
     val input = under.curve?.takeIf { pathOf(feature) != null }?.let(Input::Curve)
         ?: under.region?.takeIf { it.sketch == profileOf(definition)?.sketch }
         ?: (definition as? BlendFeature)?.let { blendInputAt(feature, it, under.pick) }
+        ?: placeInputAt(feature, definition, under.pick)
         ?: faceInputAt(definition, under.pick)
         ?: repeatInputAt(feature, definition, under.pick)
         ?: definition.targets?.let { targetAt(under.pick) }
@@ -92,7 +96,7 @@ fun Session.has(feature: FeatureId, input: Input): Boolean {
         is Input.Face -> definition?.let(::facesOf).orEmpty().contains(input.face)
         is Input.Volume -> (definition as? BlendFeature)?.bodies.orEmpty().contains(input.body)
         is Input.Source -> definition?.let(::sourceOf) == input
-        is Input.Chain -> false
+        is Input.Chain, is Input.Place -> false
         is Input.Target -> input.body in evaluation.targetsOf(feature)?.targets.orEmpty()
         is Input.Curve -> (pathOf(feature) as? PathReference.Curves)?.let {
             it.sketch == input.curve.sketch &&
@@ -112,6 +116,7 @@ fun Session.toggleInput(feature: FeatureId, input: Input) {
     val on = has(feature, input)
     if (input is Input.Curve) return pickCurve(feature, input.curve, adding = true, joined = false)
     if (input is Input.Chain) return pickCurve(feature, input.curve, adding = true, joined = true)
+    if (input is Input.Place) return placeAt(feature, input.pick)
     update(feature) { current -> withInput(current.definition, input, on)?.let { current.copy(definition = it) } ?: current }
 }
 
@@ -125,7 +130,7 @@ internal fun Session.withInput(definition: FeatureDefinition, input: Input, on: 
     is Input.Target -> definition.targets?.let { definition.withTargets(toggled(it, input.body, on)) }
     is Input.Region -> profileOf(definition)?.let { profile -> withProfile(definition, toggled(profile, input.region, on)) }
     is Input.Source -> withSource(definition, input)
-    is Input.Curve, is Input.Chain -> null
+    is Input.Curve, is Input.Chain, is Input.Place -> null
 }
 
 /**

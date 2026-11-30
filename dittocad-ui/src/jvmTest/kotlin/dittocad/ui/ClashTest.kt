@@ -12,6 +12,7 @@ import dittocad.model.document.DocumentFormat
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.evaluation.Interference
 import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.addingAssembly
 import dittocad.viewport.Annotation
@@ -184,23 +185,30 @@ class ClashTest {
     }
 
     /**
-     * A pair the kernel needs long for does not hold up the pairs after it: each is given a budget of the kernel's
-     * work first, counted, and what it does not suffice for is asked to its end once every other pair has its answer,
-     * said meanwhile to be still compared, never to be clear.
+     * A pair the kernel needs long for does not hold up the pairs after it: the pairs are asked in the order of the work
+     * each is likely to take, read from their faces before any is asked, the least first, and each once, to its end. A
+     * pair given a budget of the kernel's work and asked again to its end after the others did its first work twice.
      */
     @Test
-    fun aPairOverItsBudgetIsAskedLastAndSaidToBeStillCompared() {
-        val opened = Session(three, "budgeted")
-        val search = Clashing.Search(opened.document, {
-            opened.resultOf(it).evaluation
-        }, assertNotNull(opened.placing), before = null, budget = 0)
-        repeat(3) { search.step() }
-        assertTrue(search.settling && !search.done, "every pair asked once, none to its end")
-        val meanwhile = search.found()
-        assertEquals(emptyList(), meanwhile.clashes)
-        assertEquals(3, meanwhile.uncompared.count { it.failure == null }, "still to be compared, not clear")
+    fun theCheapestPairsAreAskedFirstAndEachOnce() {
+        // A prism of many sides placed into both cubes: its two pairs meet many more faces than the cubes' pair does.
+        val crowded = document.addingPart("Prism").let { (more, prism) ->
+            more.updatingPart(prism) { it.adding("prism", ExtrudeFeature(ProfileDefinition.Polygon("6 mm", "48"), "10 mm")).first }
+                .let { Joining.placing(it, mapOf(prism to Transform.translation(Vec3(5.0, 5.0, 5.0)))) }
+        }
+        val opened = Session(crowded, "cheapest first")
+        val evaluationOf = { id: PartId -> opened.resultOf(id).evaluation }
+        val placing = assertNotNull(opened.placing)
+        val candidates = Interference.candidates(opened.document, { evaluationOf(it).bodies.values }, placing.joined.placements)
+        val likely = candidates.pairs.associateWith(candidates::likelyWork)
+        val cubes = PartId("P1") to p2
+        assertEquals(3, likely.size)
+        assertTrue(likely.all { (pair, work) -> pair == cubes || work > likely.getValue(cubes) }, "the cubes' pair the least: $likely")
+        val search = Clashing.Search(opened.document, evaluationOf, placing, before = null)
+        search.step()
+        assertEquals(listOf(cubes), search.found().clashes.map { it.a to it.b }, "the cubes' pair answered first")
         while (!search.done) search.step()
-        assertEquals(6, search.asked)
+        assertEquals(3, search.asked, "each pair asked once")
         assertEquals(3, search.found().clashes.size)
         assertEquals(emptyList(), search.found().uncompared)
     }
@@ -269,11 +277,13 @@ class ClashTest {
         assertEquals(
             1,
             crowded.clashPairsAsked + (crowded.clashSearch?.asked ?: 0),
-            "one pair answered: the first two parts, which the edit leaves be",
+            "one pair answered",
         )
-        assertEquals(1, crowded.clashes().size, "its clash shown at once")
-        val third = crowded.document.parts.last().id
-        crowded.changeDocument(Joining.placing(crowded.document, mapOf(third to Transform.translation(Vec3(0.0, 6.0, 0.0)))))
+        val answered = crowded.clashes().single().let { setOf(it.a, it.b) }
+        // The part of no pair answered is moved: the edit leaves the pair answered be.
+        val third = crowded.document.parts.single { it.id !in answered }.id
+        val at = assertNotNull(crowded.placing).joined.placements[third] ?: Transform.IDENTITY
+        crowded.changeDocument(Joining.placing(crowded.document, mapOf(third to (Transform.translation(Vec3(0.0, 1.0, 0.0)) after at))))
         while (behind.waiting.isNotEmpty()) behind.waiting.removeFirst()()
         // Each clash is told from the meshes, then measured: the pair told before the edit is only measured.
         assertEquals(1 + 2 + 3, crowded.clashPairsAsked, "the moved part's two pairs, and not the pair answered before the edit")

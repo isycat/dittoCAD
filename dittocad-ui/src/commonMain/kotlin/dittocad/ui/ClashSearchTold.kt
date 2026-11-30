@@ -18,9 +18,9 @@ internal class ClashSearchTold {
     fun after(search: Clashing.Search, clashes: Int) {
         if (!begun) {
             begun = true
-            println("clash search: started, ${search.pairs} pairs of parts, ${search.unmeshed()} bodies without a mesh yet")
+            println("clash search: started, ${search.pairs} pairs of parts, ${search.unmeshed()} volumes without a mesh yet")
         }
-        val counts = "${search.exact} pairs of bodies intersected exactly, ${search.apart} apart by their meshes, $clashes clashes, " +
+        val counts = "${search.exact} pairs of volumes intersected exactly, ${search.apart} apart by their meshes, $clashes clashes, " +
             "${started.elapsedNow().inWholeMilliseconds} ms"
         if (search.done) {
             println("clash search: ${search.pairs} pairs of parts, $counts")

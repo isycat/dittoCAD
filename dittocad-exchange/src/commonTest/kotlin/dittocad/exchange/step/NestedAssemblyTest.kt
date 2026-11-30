@@ -35,11 +35,11 @@ class NestedAssemblyTest {
     private val inSub = Frame(Vec3(100.0, 0.0, 0.0), Vec3.Y, -Vec3.X)
     private val subUses = listOf(Frame(Vec3(0.0, 0.0, 20.0), Vec3.X, Vec3.Y), Frame(Vec3(0.0, 50.0, 0.0), Vec3.X, Vec3.Z))
 
-    private fun relatedShapes(): String {
-        val base = StepExport.write("block", listOf(StepSolid("block", box)), "2026-11-12T00:00:00")
+    private fun relatedShapes(solid: StepSolid = StepSolid("block", box)): String {
+        val base = StepExport.write("block", listOf(solid), "2026-11-12T00:00:00")
         val file = StepFile.parse(base)
-        val solid = file.ofType("ADVANCED_BREP_SHAPE_REPRESENTATION").single()
-        val context = (solid.attributes()[2] as StepValue.Reference).id
+        val brep = file.ofType("ADVANCED_BREP_SHAPE_REPRESENTATION").single()
+        val context = (brep.attributes()[2] as StepValue.Reference).id
         val definitionLink = file.ofType("SHAPE_DEFINITION_REPRESENTATION").single()
         val partDefinition = "#${file.ofType("PRODUCT_DEFINITION").single().id}"
         val productContext = "#${file.ofType("PRODUCT_CONTEXT").single().id}"
@@ -47,7 +47,7 @@ class NestedAssemblyTest {
         val more = Appended(file.entities.keys.max() + 1)
         // The part's shape, as such files write it: a plain representation, related to the solid's by a relationship.
         val partShape = more.add("SHAPE_REPRESENTATION('block',(${more.placement(Frame.WORLD)}),#$context)")
-        more.add("SHAPE_REPRESENTATION_RELATIONSHIP('','',$partShape,#${solid.id})")
+        more.add("SHAPE_REPRESENTATION_RELATIONSHIP('','',$partShape,#${brep.id})")
         fun product(name: String): Pair<String, String> {
             val product = more.add("PRODUCT('$name','$name','',($productContext))")
             val formation = more.add("PRODUCT_DEFINITION_FORMATION('','',$product)")
@@ -73,7 +73,7 @@ class NestedAssemblyTest {
         use(sub, part, inSub, "NAUO1")
         subUses.forEachIndexed { index, at -> use(top, sub, at, "NAUO${index + 2}") }
         // The part's definition's shape is the plain representation, not the solid's.
-        val linked = base.replace(file.source(definitionLink), file.source(definitionLink).replace("#${solid.id})", "$partShape)"))
+        val linked = base.replace(file.source(definitionLink), file.source(definitionLink).replace("#${brep.id})", "$partShape)"))
         check(linked != base)
         return linked.replace("ENDSEC;\nEND-ISO", "${more.text}ENDSEC;\nEND-ISO")
     }
@@ -121,5 +121,21 @@ class NestedAssemblyTest {
         assertEquals(2, uses.size)
         assertEquals(listOf(listOf("sub"), listOf("sub")), uses.map { use -> use.within.map { it.name } })
         assertEquals(2, uses.map { it.within.single().key }.toSet().size, "the two uses of the sub-assembly are told apart")
+    }
+
+    /** A coloured solid used through a sub-assembly keeps its colour and its face's at every use, whole or split (report 482). */
+    @Test
+    fun aColouredSolidKeepsItsColoursThroughTheSubAssembly() {
+        val red = Colour(200, 30, 40)
+        val teal = Colour(0, 128, 128)
+        val top = box.faces.first().name
+        val text = relatedShapes(StepSolid("block", box, red, mapOf(top to teal)))
+        val whole = StepImport.read(text)
+        assertEquals(2, whole.size)
+        assertEquals(listOf(red, red), whole.map { it.colour })
+        assertEquals(listOf(mapOf(top to teal), mapOf(top to teal)), whole.map { it.faceColours })
+        val split = StepSplit.of(text, "assembly").map { use -> StepImport.read(use.step).single() }
+        assertEquals(listOf(red, red), split.map { it.colour })
+        assertEquals(listOf(mapOf(top to teal), mapOf(top to teal)), split.map { it.faceColours })
     }
 }

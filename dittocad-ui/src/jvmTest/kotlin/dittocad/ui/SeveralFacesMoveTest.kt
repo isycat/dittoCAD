@@ -16,7 +16,8 @@ import kotlin.test.assertTrue
 
 /**
  * Several faces moved at once: the faces picked, Move face, the
- * distance typed, each face moved along its own normal, one step to undo.
+ * distance typed, each face moved along its own normal, one step to undo. Applied, each face is its own volume's face
+ * moved, no element of its own (report 166).
  */
 class SeveralFacesMoveTest {
     private val session =
@@ -42,6 +43,16 @@ class SeveralFacesMoveTest {
         assertEquals(emptyList(), session.evaluation.problems)
         assertEquals(15.0, bounds().max.z, 1e-9, "the top 5 mm up")
         assertEquals(45.0, bounds().max.x, 1e-9, "the right side 5 mm out")
+        // Applied, each face is the block's own face moved: no element is kept for it (report 166).
+        session.applyTool()
+        assertEquals(emptyList(), session.part.features.filter { it.definition is FaceMoveFeature }, "no element kept")
+        assertEquals(2, session.part.features.single().faceLocations.size, "the block holds both faces' places")
+        assertEquals(emptyList(), session.evaluation.problems)
+        assertEquals(15.0, bounds().max.z, 1e-9, "the top still 5 mm up")
+        assertEquals(45.0, bounds().max.x, 1e-9, "the right side still 5 mm out")
+        session.undo()
+        assertEquals(10.0, bounds().max.z, 1e-9, "one step to undo")
+        assertEquals(40.0, bounds().max.x, 1e-9)
     }
 
     /** One of its faces gone, the face move moves the rest; its last gone, it goes. */

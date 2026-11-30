@@ -7,6 +7,7 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.isRoot
 import dittocad.model.document.BodyId
+import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -49,7 +50,59 @@ class TerminologyTest {
         }.distinct()
         assertEquals(emptyList(), bad)
     }
+
+    /**
+     * No text written in the interface's code uses a never word, tooltips and questions included, which a window shows
+     * only on pointing or asking. Left out: the other words a command
+     * is searched by, which are other programs' on purpose; what the MCP server tells an AI client; and log lines.
+     */
+    @Test
+    fun noTextWrittenForTheInterfaceUsesANeverWord() {
+        val literal = Regex("\"((?:[^\"\\\\]|\\\\.)*)\"")
+        val bad = File("src/commonMain/kotlin/dittocad/ui").listFiles().orEmpty()
+            .filter { it.extension == "kt" && it.name !in NOT_READ_BY_PEOPLE && !it.name.startsWith("Mcp") }
+            .flatMap { file ->
+                file.readLines().withIndex().filterNot { (_, line) ->
+                    line.trim().let {
+                        it.startsWith("//") || it.startsWith("*") ||
+                            "println" in it
+                    }
+                }
+                    .flatMap { (index, line) ->
+                        literal.findAll(withoutTemplates(line)).map { it.groupValues[1] }
+                            .filter {
+                                " " in it
+                            }.flatMap { text -> misworded(text).map { "${file.name}:${index + 1}: \"$text\" says $it" } }.toList()
+                    }
+            }
+        assertEquals(emptyList(), bad)
+    }
 }
+
+/** [line] with each `${...}` and `$name` in it taken out, braces within counted, so the strings inside them go too. */
+private fun withoutTemplates(line: String): String = buildString {
+    var depth = 0
+    var at = 0
+    while (at < line.length) {
+        val char = line[at]
+        when {
+            line.startsWith("\${", at) -> {
+                depth++
+                at++
+            }
+            depth > 0 && char == '{' -> depth++
+            depth > 0 && char == '}' -> depth--
+            depth == 0 && char == '$' && at + 1 < line.length && line[at + 1].isLetter() -> {
+                while (at + 1 < line.length && line[at + 1].isLetterOrDigit()) at++
+            }
+            depth == 0 -> append(char)
+        }
+        at++
+    }
+}
+
+/** Sources whose text no person reads in the window: a command's search words from other programs, the MCP tools' schemas. */
+private val NOT_READ_BY_PEOPLE = setOf("CommandWords.kt", "ToolSchemas.kt")
 
 /** The never-used words of docs/terminology.md that are never right in any sense a user reads. */
 internal val NEVER_WORDS = listOf(

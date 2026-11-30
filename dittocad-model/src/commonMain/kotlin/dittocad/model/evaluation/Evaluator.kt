@@ -104,6 +104,7 @@ import dittocad.model.document.TargetScope
 import dittocad.model.document.expressions
 import dittocad.model.document.instruction
 import dittocad.model.document.parametersAbove
+import dittocad.model.document.radiusOf
 import dittocad.model.document.standsIn
 import dittocad.model.document.withLinksMade
 import dittocad.numbers.Message
@@ -1926,10 +1927,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 is ProfileDefinition.Rectangle -> (length(profile.width, "width") to length(profile.height, "height")).let { (w, h) ->
                     listOf(Vec2(0.0, 0.0), Vec2(w, 0.0), Vec2(w, h), Vec2(0.0, h))
                 }
-                is ProfileDefinition.Circle -> length(profile.radius, "radius").let { r ->
+                else -> radiusOf(profile)?.let { length(it, "radius") }?.let { r ->
                     listOf(Vec2(-r, -r), Vec2(r, -r), Vec2(r, r), Vec2(-r, r))
-                }
-                else -> listOf(Vec2(0.0, 0.0))
+                } ?: listOf(Vec2(0.0, 0.0))
             }
             return flat.map { frame.toWorld(Vec3(it.x, it.y, 0.0)) }
         }

@@ -104,7 +104,7 @@ private fun axesOf(mesh: BodyMesh): List<Vec3> = mesh.faces.mapNotNull { (it.fac
 /** The way [definition], [feature]'s extrusion, runs, in the part: its sketch's normal, or its plane's in its element. */
 private fun Session.wayOf(feature: Feature, definition: ExtrudeFeature): Vec3? = when (val profile = definition.profile) {
     is ProfileDefinition.Sketched -> evaluation.sketches[profile.sketch]?.frame?.z
-    is ProfileDefinition.Rectangle, is ProfileDefinition.Circle -> frameOn(definition.plane, Vec3.ZERO).z.let { z ->
+    is ProfileDefinition.Drawn -> frameOn(definition.plane, Vec3.ZERO).z.let { z ->
         evaluation.frames[feature.element]?.direction(z) ?: z
     }
     else -> null

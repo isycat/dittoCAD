@@ -9,10 +9,18 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BlendFeature
+import dittocad.model.document.Document
+import dittocad.model.document.FaceMoveFeature
+import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Part
+import dittocad.model.document.locationHolderOf
 import dittocad.model.evaluation.FeatureOutcome
+import dittocad.model.evaluation.makerOf
 
 /**
  * A tool open in the part, waiting for the user (docs/ux-standards.md §8): the move tool, or a handle, an extrusion's
@@ -220,9 +228,17 @@ private fun Session.applyOperation() {
         cancelOperation()
         return view.announce("Nothing picked: no $kind made")
     }
+    val from = operationFrom
     endOwnWait(feature)
     view.enter(view.editing)
-    view.select(Selection.Feature(feature))
+    val placed = facesPlacedOf(feature)
+    if (placed == null) return view.select(Selection.Feature(feature))
+    // Every face it moved is held by its own volume: their places moved, the move is no element (report 166), all the
+    // tool did still one step to undo.
+    val picked = making?.from
+    changeDocument(placed)
+    from?.let(oneStep::since)
+    picked?.let(view::select)
 }
 
 /** Takes back all done in the feature open in its own context, its making too where it opened as made, and leaves it. */
@@ -315,3 +331,26 @@ const val OPERATION_SAYS = "Click edges, faces or volumes to add them or take th
 
 /** What the move tool says while it waits for nothing: nothing, its handle and its values being there to use. */
 const val MOVE_TOOL_SAYS = ""
+
+/**
+ * The document with [feature], a move of several faces each along its own normal by one distance, taken out and each
+ * face's own place moved so instead, where every face is a flat face its own volume holds the place of, the move
+ * turning none and holding no place of its own: pulled together, they still only change sizes their volumes have.
+ * Null where it is any other, or a face is not so held.
+ */
+private fun Session.facesPlacedOf(feature: FeatureId): Document? {
+    val move = (definitionOf(feature) as? FaceMoveFeature)?.takeIf { it.body == null && it.rotations.isEmpty() && it.locations.isEmpty() }
+    val distance = move?.let { lengthOf(it.distance, evaluation.parameters.inScope) } ?: return null
+    val without = document.updatingPart(active) { it.copy(features = it.features.filterNot { kept -> kept.id == feature }) }
+    val held = without.partsById[active] ?: return null
+    return move.faces.fold<FaceReference, Document?>(without) { so, face -> so?.let { placedFace(it, held, face, distance) } }
+}
+
+/** [document] with [face]'s own place moved [distance] along its normal, where [held] holds it on the volume that made it. */
+private fun Session.placedFace(document: Document, held: Part, face: FaceReference, distance: Double): Document? {
+    val name = FaceName(face.value)
+    val shown = evaluation.bodies.values.firstNotNullOfOrNull { it.faceNamed(name) }?.takeIf { it.surface is Plane }
+    val own = held.featureOrNull(makerOf(name))
+    val holds = own != null && held.locationHolderOf(face)?.id == own.id && faceMoveLevel(name) == own.element
+    return shown?.takeIf { holds }?.let { faceMoved(document, Mover.Face(face, null), it.normalAt(it.edges.first().midpoint) * distance) }
+}

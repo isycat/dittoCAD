@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.FileCopy
 import androidx.compose.material.icons.outlined.FitScreen
 import androidx.compose.material.icons.outlined.Flip
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Hexagon
 import androidx.compose.material.icons.outlined.IosShare
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
@@ -229,6 +230,7 @@ object Commands {
     const val MIRROR = "feature.mirror"
     const val ADD_BOX = "create.box"
     const val ADD_CYLINDER = "create.cylinder"
+    const val ADD_PRISM = "create.prism"
     const val ADD_SPHERE = "create.sphere"
     const val ADD_CODE = "create.code"
     const val FOLD = "element.fold"
@@ -736,11 +738,8 @@ object Commands {
         partMaterialCommand(CREATE) +
         patternPartsCommand(CREATE) +
         mirrorPartsCommand(CREATE) +
-        Primitive.entries.map { primitive ->
-            Command(primitive.id, primitive.title, CREATE, primitive.icon, available = { it.hasPart() }, makes = primitive.makes) {
-                it.session.add(primitive.base, primitive.makes)
-            }
-        } + Command(ADD_SPHERE, "Add sphere", CREATE, Icons.Outlined.Language, available = { it.hasPart() }, inputs = SPHERE_INPUTS) {
+        Primitive.entries.map(::primitiveCommand) +
+        Command(ADD_SPHERE, "Add sphere", CREATE, Icons.Outlined.Language, available = { it.hasPart() }, inputs = SPHERE_INPUTS) {
             it.session.add("sphere", sphere(RADIUS))
         } + Command(ADD_CODE, "Add code element", CREATE, Icons.Outlined.Code, available = { it.hasPart() }) {
             // A volume written as code, its size a parameter, open to edit: the code beside the model.
@@ -987,6 +986,20 @@ private val SPHERE_INPUTS = listOf(ToolInput.Size(SizeField.RADIUS, RADIUS))
 /** What a code element added starts as: a box sized by a parameter, to change and build on. */
 private const val CODE_START = "val size by param(20.mm)\nval box by volume(box(size, size, size))\n"
 
+/** [primitive]'s command: on a flat face or a point picked it stands there, linked to it; with nothing picked, at the origin. */
+private fun primitiveCommand(primitive: Primitive) = Command(
+    primitive.id,
+    primitive.title,
+    Commands.CREATE,
+    primitive.icon,
+    forSelection = true,
+    available = { it.hasPart() },
+    offeredFor = { it.onPart { session -> session.primitivePicks() != null } },
+    makes = primitive.makes,
+) {
+    it.session.add(primitive.base, primitive.makes, tied = it.session.primitivePlace(primitive.makes))
+}
+
 /** The bodies and volumes a command adds at the origin, each a profile swept along Z. */
 private enum class Primitive(
     val id: String,
@@ -1003,6 +1016,14 @@ private enum class Primitive(
         Icons.Outlined.RadioButtonUnchecked,
         "cylinder",
         ProfileDefinition.Circle(RADIUS),
+        Operation.NewBody,
+    ),
+    PRISM(
+        Commands.ADD_PRISM,
+        "Add prism",
+        Icons.Outlined.Hexagon,
+        "prism",
+        ProfileDefinition.Polygon(RADIUS, FIRST_SIDES.toString()),
         Operation.NewBody,
     ),
     BOX_CUT(

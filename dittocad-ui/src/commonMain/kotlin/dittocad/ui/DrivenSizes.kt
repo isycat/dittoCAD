@@ -32,6 +32,7 @@ import dittocad.model.document.SketchFeature
 import dittocad.model.document.SolidShape
 import dittocad.model.document.SweepFeature
 import dittocad.model.document.sphere
+import dittocad.model.document.withRadius
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.model.evaluation.frameOn
 import dittocad.model.evaluation.makerOf
@@ -53,6 +54,7 @@ enum class SizeField(val label: String, val dimension: Dimension = Dimension.LEN
     THICKNESS("Thickness"),
     PORTION("Portion", Dimension.NONE),
     DIAMETER("Diameter"),
+    SIDES("Sides", Dimension.NONE),
 }
 
 /**
@@ -180,9 +182,7 @@ internal fun drivenSlots(
     val sizes = when (val definition = feature.definition) {
         // What its numbers place, as it is made, stands where its own location and rotation take what it makes.
         is ExtrudeFeature -> extrusionSizes(feature, parameters, bodies, choosing, scope).let { sizes ->
-            if (definition.profile is ProfileDefinition.Rectangle ||
-                definition.profile is ProfileDefinition.Circle
-            ) {
+            if (definition.profile is ProfileDefinition.Drawn) {
                 sizes.map { it.carried(motion) }
             } else {
                 sizes
@@ -287,13 +287,16 @@ private fun extrusionSizes(
     val profile = when (val shape = extrude.profile) {
         is ProfileDefinition.Rectangle -> listOf(shape.width, shape.height)
         is ProfileDefinition.Circle -> listOf(shape.radius)
+        is ProfileDefinition.Polygon -> listOf(shape.radius)
         // A sketch's sizes are its own, edited in the sketch; a face's outline has none. Its distance is the extrusion's.
         is ProfileDefinition.Sketched, is ProfileDefinition.Face, is ProfileDefinition.Frozen ->
             return listOfNotNull(sweptDistance(feature, extrude.distance, parameters, bodies, choosing).takeIf { runs }).each()
     }
     val lengths = (extrude.origin + extrude.distance + profile).associateWith { lengthOf(it, parameters) }
     val known = lengths.mapNotNull { (expression, value) -> value?.let { expression to it } }.toMap()
-    return if (known.size < lengths.size) unturned(emptyList()) else Placing(extrude, known::getValue, choosing, scope).sizes()
+    // A polygon's corners stand where its sides and its angle turn them.
+    val corners = (extrude.profile as? ProfileDefinition.Polygon)?.let { cornersOf(it, parameters) ?: return unturned(emptyList()) }
+    return if (known.size < lengths.size) unturned(emptyList()) else Placing(extrude, known::getValue, choosing, scope, corners).sizes()
 }
 
 /** A ball's radius, from its centre out across the view, where its radius and centre evaluate. */
@@ -398,7 +401,13 @@ private const val WHOLE = 1e-9
 private class Candidate(val from: Vec3, val along: Vec3, val one: Vec3, val other: Vec3)
 
 /** Places an extrusion's sizes: each number's value given by [length], each on what [choosing] chooses for a view. */
-private class Placing(val extrude: ExtrudeFeature, val length: (String) -> Double, val choosing: Choosing, val scope: Transform) {
+private class Placing(
+    val extrude: ExtrudeFeature,
+    val length: (String) -> Double,
+    val choosing: Choosing,
+    val scope: Transform,
+    val corners: Corners? = null,
+) {
     private val onFace = choosing.onFace
     private val label = choosing.label
 
@@ -417,6 +426,7 @@ private class Placing(val extrude: ExtrudeFeature, val length: (String) -> Doubl
     fun sizes(): ByView<List<DrivenSize>> = when (val shape = extrude.profile) {
         is ProfileDefinition.Rectangle -> box(shape, length(shape.width), length(shape.height))
         is ProfileDefinition.Circle -> cylinder(shape, length(shape.radius))
+        is ProfileDefinition.Polygon -> corners?.let { prism(shape, length(shape.radius), it) } ?: unturned(emptyList())
         is ProfileDefinition.Sketched, is ProfileDefinition.Face, is ProfileDefinition.Frozen -> unturned(emptyList())
     }
 
@@ -457,6 +467,26 @@ private class Placing(val extrude: ExtrudeFeature, val length: (String) -> Doubl
                 DrivenSize(SizeField.DISTANCE.label, extrude.distance, Annotation.Span(side, side + sweep, seen, distanceText))
             listOfNotNull(radiusSize, distanceSize.takeIf { runsItsDistance })
         }
+    }
+
+    /**
+     * A prism's radius, from the middle of the cap facing the view to its corner furthest to the view's right, and its
+     * distance along one of its side edges, chosen as a box's are.
+     */
+    private fun prism(shape: ProfileDefinition.Polygon, radius: Double, corners: Corners): ByView<List<DrivenSize>> {
+        fun way(turn: Double) = frame.x * kotlin.math.cos(turn) + frame.y * kotlin.math.sin(turn)
+        val half = kotlin.math.PI / corners.sides
+        val ways = corners.turns.map(::way)
+        val edges = corners.turns.map { turn -> Candidate(start + way(turn) * radius, sweep, way(turn - half), way(turn + half)) }
+        val distance = choosing.size(SizeField.DISTANCE, extrude.distance, edges).takeIf { runsItsDistance }
+        val radiusText = label(shape.radius)
+        val radiusSize = ByView { view ->
+            val cap = if ((out dot view.camera.facing) > 0) start + sweep else start
+            val seen = ways.maxBy { it dot view.camera.right }
+            DrivenSize(SizeField.RADIUS.label, shape.radius, Annotation.Radius(cap, cap + seen * radius, radiusText))
+        }
+        val sizes = listOfNotNull(distance)
+        return ByView { view -> listOf(radiusSize.at(view)) + sizes.mapNotNull { it.at(view) } }
     }
 
     private companion object {
@@ -570,7 +600,9 @@ fun ExtrudeFeature.withSize(field: SizeField, expression: String): ExtrudeFeatur
     SizeField.DISTANCE -> copy(distance = expression)
     SizeField.WIDTH -> copy(profile = (profile as ProfileDefinition.Rectangle).copy(width = expression))
     SizeField.HEIGHT -> copy(profile = (profile as ProfileDefinition.Rectangle).copy(height = expression))
-    SizeField.RADIUS -> copy(profile = (profile as ProfileDefinition.Circle).copy(radius = expression))
-    SizeField.ANGLE, SizeField.SPACING, SizeField.COUNT, SizeField.THICKNESS, SizeField.PORTION, SizeField.DIAMETER,
+    SizeField.RADIUS -> copy(profile = withRadius(profile, expression))
+    SizeField.SIDES -> (profile as? ProfileDefinition.Polygon)?.let { copy(profile = it.copy(sides = expression)) } ?: this
+    SizeField.ANGLE -> (profile as? ProfileDefinition.Polygon)?.let { copy(profile = it.copy(angle = expression)) } ?: this
+    SizeField.SPACING, SizeField.COUNT, SizeField.THICKNESS, SizeField.PORTION, SizeField.DIAMETER,
     -> this
 }

@@ -3,6 +3,7 @@ package dittocad.model.evaluation
 import dittocad.kernel.Tasks
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.boolean.lessTouching
+import dittocad.kernel.boolean.likelyWork
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.Outcome
@@ -138,6 +139,9 @@ object Interference {
         private inner class Worker(val copies: Boolean) {
             val placed = HashMap<PartId, List<Pair<Body, Body>>>()
 
+            /** Where this worker's looks at two meshes write their numbers ([MeshOverlap.Room]). */
+            val room = MeshOverlap.Room()
+
             // Each body as its part has it, and placed where the part stands, its surfaces reading their shapes as one.
             @OptIn(ExperimentalAtomicApi::class)
             fun placedOf(part: PartId): List<Pair<Body, Body>> = placed.getOrPut(part) {
@@ -253,10 +257,10 @@ object Interference {
 
         /** Whether [one] of part [a] and [other] of part [b], as each part has them, may take up the same space. */
         @OptIn(ExperimentalAtomicApi::class)
-        private fun mayMeet(a: PartId, one: Body, b: PartId, other: Body): Boolean {
+        private fun mayMeet(a: PartId, one: Body, b: PartId, other: Body, room: MeshOverlap.Room): Boolean {
             val first = meshes.getValue(a).getValue(one).get() ?: return true
             val second = meshes.getValue(b).getValue(other).get() ?: return true
-            return MeshOverlap.mayOverlap(first, second, near).also { if (!it) apartSoFar.incrementAndFetch() }
+            return MeshOverlap.mayOverlap(first, second, near, room).also { if (!it) apartSoFar.incrementAndFetch() }
         }
 
         /**
@@ -299,6 +303,20 @@ object Interference {
         @OptIn(ExperimentalAtomicApi::class)
         val surely: Int get() = surelySoFar.load()
 
+        /**
+         * How much work asking [pair] is likely to take ([dittocad.kernel.boolean.likelyWork]), read from its parts' own
+         * bodies' kept face trees before any body is placed or intersected: an order to ask pairs in, never an answer.
+         * Only the bodies whose boxes meet are read, and only the pairs of their faces whose boxes meet.
+         */
+        fun likelyWork(pair: Pair<PartId, PartId>): Long {
+            val (a, b) = pair
+            val (atA, atB) = (placements[a] ?: Transform.IDENTITY) to (placements[b] ?: Transform.IDENTITY)
+            return own.getValue(a).sumOf { one ->
+                val box = placedBox(one.bounds, atA)
+                own.getValue(b).filter { placedBox(it.bounds, atB).overlaps(box) }.sumOf { other -> likelyWork(one, atA, other, atB) }
+            }
+        }
+
         /** Where the two parts of [pair] take up the same space thicker than the threshold; null where they do not. */
         fun clashOf(pair: Pair<PartId, PartId>): Clash? = (asked(pair) as? ClashAnswer.Compared)?.clash
 
@@ -328,7 +346,7 @@ object Interference {
             val (a, b) = pair
             val overlap = by.placedOf(a).flatMap { (ownOne, one) ->
                 by.placedOf(b).filter { (ownOther, other) ->
-                    other.bounds.overlaps(one.bounds) && mayMeet(a, ownOne, b, ownOther)
+                    other.bounds.overlaps(one.bounds) && mayMeet(a, ownOne, b, ownOther, by.room)
                 }.mapNotNull { (_, other) ->
                     exactSoFar.incrementAndFetch()
                     when (val met = Booleans.intersect(one, other, split = split, going = going) ?: return ClashAnswer.Dropped) {

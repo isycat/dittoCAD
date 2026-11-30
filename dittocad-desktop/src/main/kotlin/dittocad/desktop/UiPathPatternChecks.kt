@@ -67,13 +67,19 @@ internal fun UiRun.pathPattern(): String {
 
 /** In the open pattern's inspector, Placed: Path clicked, then the Turn with path switch. */
 private fun UiRun.placedAlongPathTurning(session: Session) {
-    settles("Placed: $SPREAD_PATH offered") { boundsOfText(INSPECTOR_PANEL, SPREAD_PATH) != null }
+    // Clicked where it stands once the inspector has settled: the pattern's tool opening as it is made takes buttons out
+    // of the inspector's head, moving what is under it, and a click read from before lands on what moved there.
+    var last: Any? = null
+    settles("Placed: $SPREAD_PATH offered, standing still") {
+        val now = boundsOfText(INSPECTOR_PANEL, SPREAD_PATH)
+        (now != null && now == last).also { last = now }
+    }
     val path = step("Placed: Path") { boundsOfText(INSPECTOR_PANEL, SPREAD_PATH) }
         ?: fail("$name: the pattern offers no Placed: $SPREAD_PATH, its inspector shows ${inspectorTexts()}")
     clickAt(path.center, "Placed: $SPREAD_PATH")
-    step("the wait for a line") {
-        session.view.pickingFace
-    }?.let { fail("$name: placed along the path, the pattern still waits for a line") }
+    if (!settles("the wait for a line ended") { session.view.pickingFace == null }) {
+        fail("$name: placed along the path, the pattern still waits for a line")
+    }
     settles("the $TURN_WITH_PATH switch") { nodesTagged("$SWITCH_FIELD:$TURN_WITH_PATH").isNotEmpty() }
     val turns =
         step(TURN_WITH_PATH) { nodesTagged("$SWITCH_FIELD:$TURN_WITH_PATH").firstOrNull()?.boundsInRoot }

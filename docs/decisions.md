@@ -51,9 +51,9 @@ built on them until then.
 | Question | Recommendation | Reason |
 |---|---|---|
 | Gears | Decided by the owner, below: a Gear is a complex element. | |
-| Loft | A sweep may take two or more profiles, and is called Loft where it does. No new kind. | A loft and a sweep are the same thing in the hierarchy: a swept volume. |
+| Loft | Decided by the owner, 2026-11-30, below: a new element kind. | |
 | Hole | Decided by the owner, below: a Hole is a complex element. | |
-| Dissolve | Dissolving a face is deleting a face, on any volume, shown as one row. Edges and corners are a cut or an extension. No new kind unless those prove unable to hold it. | Both are already visible elements. |
+| Dissolve | Decided by the owner, 2026-11-30, below: an operation. | |
 | Construction | Decided by the owner, below: links are links, and construction is linked by default as everything is. | |
 
 ### Decided by the owner, 2026-11-25
@@ -123,3 +123,19 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
   as there were parts after it (PERF-60). Now each part's colour is the palette's at the number in its id (P1 the
   first colour, as before). A file none of whose parts was ever taken away or reordered looks just as it did. Once one
   is taken away, the others keep their colours instead of all moving along. No stored field: the id is already saved.
+
+## 2026-11-30
+
+### Decided by the owner, 2026-11-30
+
+- **A prism is its own profile.** A regular polygon swept is stored as an extrusion of a `polygon` profile (radius,
+  sides, angle), beside the rectangle and the circle, so Add prism makes one row with its four sizes, as Add cylinder
+  does. Chosen over a sketch and an extrusion of it. Format 142.
+- **A sketch polygon's angle is optional.** Held only where one is typed, so a polygon drawn without one takes a
+  constraint on a side at once.
+- **Loft is a new element kind.** The owner approved it, which replaces the recommendation above to make it a sweep with
+  several profiles. The closed-set test of element kinds and stored feature types changes when it lands, naming this
+  decision.
+- **Dissolve is an operation.** It is something that happens to elements, not something kept: dissolving a face,
+  an edge or a corner changes the elements it acts on (a face deleted, a cut or an extension), and adds no Dissolve
+  element.

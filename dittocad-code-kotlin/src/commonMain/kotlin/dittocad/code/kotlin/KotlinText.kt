@@ -85,6 +85,7 @@ private fun revolutionOf(solid: Solid.Revolution): String {
     val profile = when (val shape = solid.profile) {
         is Profile.Rectangle -> "rectangle(${kotlinOf(shape.width)}, ${kotlinOf(shape.height)})"
         is Profile.Circle -> "circle(${kotlinOf(shape.radius)})"
+        is Profile.Polygon -> "polygon(${polygonArguments(shape)})"
         is Profile.Faced -> error("a script turns a sketch's regions, not a face's")
         is Profile.Sketched -> {
             val about = when {
@@ -109,6 +110,7 @@ private fun extrusionOf(solid: Solid.Extrusion): String {
     val made = when (val profile = solid.profile) {
         is Profile.Rectangle -> "box(${kotlinOf(profile.width)}, ${kotlinOf(profile.height)}, ${kotlinOf(solid.distance)})"
         is Profile.Circle -> "cylinder(${kotlinOf(profile.radius)}, ${kotlinOf(solid.distance)})"
+        is Profile.Polygon -> "prism(${polygonArguments(profile, solid.distance)})"
         is Profile.Faced -> "extrude(${profile.input}, ${kotlinOf(solid.distance)})"
         is Profile.Sketched ->
             "extrude(${(listOf(profile.input, kotlinOf(solid.distance)) + profile.regions.orEmpty().map { "\"$it\"" }).joinToString()})"
@@ -116,6 +118,13 @@ private fun extrusionOf(solid: Solid.Extrusion): String {
     val drawn = if (solid.plane == Plane.XY) made else "$made.on(${solid.plane.name})"
     return if (solid.origin == Point.ORIGIN) drawn else "$drawn.move(${solid.origin.coordinates.joinToString { kotlinOf(it) }})"
 }
+
+/** A polygon's arguments as a script writes them, its radius, sides and [height] where it has one, then its angle unless it is none. */
+private fun polygonArguments(polygon: Profile.Polygon, height: Expression? = null): String = (
+    listOfNotNull(kotlinOf(polygon.radius), kotlinOf(polygon.sides), height?.let(::kotlinOf)) +
+        listOfNotNull(kotlinOf(polygon.angle).takeUnless { (polygon.angle as? Expression.Literal)?.number?.toDouble() == 0.0 })
+    )
+    .joinToString()
 
 /** A gear as a script writes it, `gear(2.mm, 20, 10.mm, helix = 20.deg)`: each size it is not made with as nothing named. */
 private fun gearOf(solid: Solid.Gear): String {

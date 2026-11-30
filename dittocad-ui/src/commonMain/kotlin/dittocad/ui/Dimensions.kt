@@ -21,6 +21,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -172,44 +173,48 @@ fun Dimensions(
             shown.forEachIndexed { index, annotation -> places[index]?.let { drawLabel(annotation.text, it, drawn[index]) } }
         }
     }
+    // Each size is the same box by its key, wherever it stands in the list: one open for typing keeps the keyboard and
+    // what is typed as the sizes beside it come and go while the model is made again.
     driven.forEachIndexed { index, size ->
         val place = places[shown.size + index] ?: return@forEachIndexed
-        val centre by rememberUpdatedState(place.centre)
-        Centred(place.centre) {
-            if (editing == size.key) {
-                SizeEditor(size, check(size), onSet = {
-                    onSet(size, it)
-                }, close = { edit(null) }, remove = { items.remove(size) }, typing, escaped, opened, closed)
-            } else if (passive) {
-                SizeText(
-                    size.annotation.text,
-                    styles[shown.size + index],
-                    linked[index],
-                    Modifier.rotate(place.angle).testTag("$DRIVEN_SIZE:${size.key}").padding(horizontal = 2.dp),
-                )
-            } else {
-                SizeText(
-                    size.annotation.text,
-                    styles[shown.size + index],
-                    linked[index],
-                    Modifier.then(size.move?.let { dragged(size.key, it, camera, width to height) { centre } } ?: Modifier)
-                        .rotate(place.angle).testTag("$DRIVEN_SIZE:${size.key}").pointerHoverIcon(PointerIcon.Hand)
-                        .then(
-                            if (size.stands == null ||
-                                items === SizeItems.NONE
-                            ) {
-                                Modifier
-                            } else {
-                                menuOn(size.key) { items.menu(size, centre) }
-                            },
-                        )
-                        .pointerTarget()
-                        .clickable {
-                            items.pick(size)
-                            edit(size.key)
-                        }
-                        .padding(horizontal = 2.dp),
-                )
+        key(size.key) {
+            val centre by rememberUpdatedState(place.centre)
+            Centred(place.centre) {
+                if (editing == size.key) {
+                    SizeEditor(size, check(size), onSet = {
+                        onSet(size, it)
+                    }, close = { edit(null) }, remove = { items.remove(size) }, typing, escaped, opened, closed)
+                } else if (passive) {
+                    SizeText(
+                        size.annotation.text,
+                        styles[shown.size + index],
+                        linked[index],
+                        Modifier.rotate(place.angle).testTag("$DRIVEN_SIZE:${size.key}").padding(horizontal = 2.dp),
+                    )
+                } else {
+                    SizeText(
+                        size.annotation.text,
+                        styles[shown.size + index],
+                        linked[index],
+                        Modifier.then(size.move?.let { dragged(size.key, it, camera, width to height) { centre } } ?: Modifier)
+                            .rotate(place.angle).testTag("$DRIVEN_SIZE:${size.key}").pointerHoverIcon(PointerIcon.Hand)
+                            .then(
+                                if (size.stands == null ||
+                                    items === SizeItems.NONE
+                                ) {
+                                    Modifier
+                                } else {
+                                    menuOn(size.key) { items.menu(size, centre) }
+                                },
+                            )
+                            .pointerTarget()
+                            .clickable {
+                                items.pick(size)
+                                edit(size.key)
+                            }
+                            .padding(horizontal = 2.dp),
+                    )
+                }
             }
         }
     }

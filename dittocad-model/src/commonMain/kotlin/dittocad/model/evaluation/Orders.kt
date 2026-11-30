@@ -137,6 +137,7 @@ private fun FeatureDefinition.unsized(): FeatureDefinition = when (this) {
         profile = when (profile) {
             is ProfileDefinition.Rectangle -> ProfileDefinition.Rectangle("", "")
             is ProfileDefinition.Circle -> ProfileDefinition.Circle("")
+            is ProfileDefinition.Polygon -> ProfileDefinition.Polygon("", profile.sides, "")
             else -> profile
         },
         distance = "",

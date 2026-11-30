@@ -30,6 +30,7 @@ import dittocad.model.document.Part
 import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.radiusOf
 import dittocad.model.evaluation.OwnMotion
 import dittocad.model.evaluation.SolvedSketch
 import dittocad.model.evaluation.evaluateExpression
@@ -38,8 +39,11 @@ import dittocad.model.evaluation.lifted
 import dittocad.model.evaluation.placement
 import dittocad.model.evaluation.planeOf
 import dittocad.viewport.FaceKey
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.sign
+import kotlin.math.sin
 
 /**
  * A handle on the model that moves one face of a feature: drawn at [at], on the face, and dragged along [direction],
@@ -346,7 +350,7 @@ private fun startOf(numbers: Numbers, sketched: SketchedProfile?, frame: Frame, 
         is ProfileDefinition.Sketched -> if (sketched == null) NO_SKETCH else null
         is ProfileDefinition.Face -> "It starts on the face it follows: move the face to move it"
         is ProfileDefinition.Frozen -> "It starts where its face was when it was unlinked"
-        is ProfileDefinition.Rectangle, is ProfileDefinition.Circle -> if (runsItsDistance) null else NO_DISTANCE
+        is ProfileDefinition.Drawn -> if (runsItsDistance) null else NO_DISTANCE
     }
     if (startsOn != null) return Handle(HandleName.START, middle, -out, abs(distance), Moves.Not(startsOn), start = true)
     val moves = sketched?.let { sketchMoving(it, frame, -out) } ?: numbers.origin(-out)
@@ -411,8 +415,8 @@ private class Numbers(val extrude: ExtrudeFeature, val parameters: Map<String, Q
         SizeField.DISTANCE -> extrude.distance
         SizeField.WIDTH -> (extrude.profile as ProfileDefinition.Rectangle).width
         SizeField.HEIGHT -> (extrude.profile as ProfileDefinition.Rectangle).height
-        SizeField.RADIUS -> (extrude.profile as ProfileDefinition.Circle).radius
-        SizeField.ANGLE, SizeField.SPACING, SizeField.COUNT, SizeField.THICKNESS, SizeField.PORTION, SizeField.DIAMETER,
+        SizeField.RADIUS -> radiusOf(extrude.profile)
+        SizeField.ANGLE, SizeField.SIDES, SizeField.SPACING, SizeField.COUNT, SizeField.THICKNESS, SizeField.PORTION, SizeField.DIAMETER,
         -> null
     }
 }
@@ -447,13 +451,30 @@ private class Profile(
 ) {
     fun handles(profile: ProfileDefinition): List<Handle> = when (profile) {
         is ProfileDefinition.Rectangle -> rectangle(numbers.length(profile.width), numbers.length(profile.height))
-        is ProfileDefinition.Circle -> numbers.length(profile.radius)?.let { radius ->
+        // A polygon's radius, to its corners, is dragged as a circle's is.
+        is ProfileDefinition.Circle, is ProfileDefinition.Polygon -> radiusOf(profile)?.let(numbers::length)?.let { radius ->
             val terms = listOf(numbers.size(SizeField.RADIUS, 1.0))
             val turning = Turning(frame.origin, radius, seen, capSeen)
             val (at, out) = turning.placed(HandleSight.NONE)
-            listOf(numbers.handle(HandleName.RADIUS, at, out, radius, terms, axis = frame.origin to frame.z, turning = turning))
+            listOf(numbers.handle(HandleName.RADIUS, at, out, radius, terms, axis = frame.origin to frame.z, turning = turning)) +
+                ((profile as? ProfileDefinition.Polygon)?.let { sides(it, radius) }.orEmpty())
         }.orEmpty()
         is ProfileDefinition.Sketched, is ProfileDefinition.Face, is ProfileDefinition.Frozen -> emptyList()
+    }
+
+    /**
+     * A prism's walls, each dragged out or in square to itself: every wall moves alike, its radius growing as the wall
+     * goes out, so it stays regular (SK-07); one wall never moves alone.
+     */
+    private fun sides(polygon: ProfileDefinition.Polygon, radius: Double): List<Handle> {
+        val corners = cornersOf(polygon, numbers.parameters) ?: return emptyList()
+        val apothem = radius * cos(PI / corners.sides)
+        val terms = listOf(numbers.size(SizeField.RADIUS, 1 / cos(PI / corners.sides)))
+        return (0 until corners.sides).map { side ->
+            val turn = corners.angle + PI * (2 * side + 1) / corners.sides
+            val out = frame.x * cos(turn) + frame.y * sin(turn)
+            numbers.handle("${HandleName.SIDE} ${side + 1}", frame.origin + out * apothem + halfway, out, apothem, terms)
+        }
     }
 
     private fun rectangle(width: Double?, height: Double?): List<Handle> {
@@ -497,7 +518,7 @@ private fun placementOf(
     is ProfileDefinition.Sketched -> sketches[profile.sketch]?.let { it.frame to lifted(it.frame, it.geometry.middle) }
     is ProfileDefinition.Frozen -> profile.placement()
     is ProfileDefinition.Face -> swept?.placement()
-    is ProfileDefinition.Rectangle, is ProfileDefinition.Circle -> drawnAt(extrude, numbers)
+    is ProfileDefinition.Drawn -> drawnAt(extrude, numbers)
 }
 
 /**
@@ -724,6 +745,9 @@ object HandleName {
     const val WIDTH_START = HandleNames.WIDTH_START
     const val HEIGHT_START = HandleNames.HEIGHT_START
     const val RADIUS = HandleNames.RADIUS
+
+    /** A prism's wall, by its number round from its first corner: it sets the radius, as every wall moves alike. */
+    const val SIDE = "Side"
 
     /** The move handle's arrows, by the coordinate of the origin each sets, named as the inspector names them. */
     val ORIGIN = listOf("Origin x", "Origin y", "Origin z")

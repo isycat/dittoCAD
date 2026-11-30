@@ -4,6 +4,7 @@ import de.fabmax.kool.KoolConfigJvm
 import de.fabmax.kool.createContext
 import de.fabmax.kool.pipeline.BufferedImageData2d
 import de.fabmax.kool.pipeline.backend.wgpu.RenderBackendWgpu4k
+import de.fabmax.kool.pipeline.backend.wgpu.WgpuAhead
 import de.fabmax.kool.platform.swing.SwingWindowSubsystem
 import de.fabmax.kool.util.Uint8Buffer
 import dittocad.viewport.ModelFrame
@@ -17,6 +18,7 @@ import java.awt.Component
 import java.awt.Container
 import java.awt.Frame
 import java.awt.Rectangle
+import java.awt.event.HierarchyEvent
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -31,8 +33,8 @@ import javax.swing.RootPaneContainer
  * On a window the model takes the rectangle it is given and the rest of the surface is left to what the window draws
  * over it: an interface that is see-through where the model is shows the model under it.
  *
- * The one kool context of the JVM is made here, on the surface, the first time a frame is shown while the surface is
- * showing. A JVM that shows its model this way does not use [Offscreen].
+ * The one kool context of the JVM is made here, on the surface, for the warm-up or the first frame shown, whichever
+ * comes first while the surface is showing. A JVM that shows its model this way does not use [Offscreen].
  */
 class SurfaceView(private val surface: Component) {
     private val watch = SlowFrames { driver.waitingSince to frames }
@@ -62,6 +64,10 @@ class SurfaceView(private val surface: Component) {
         // it went, as the warm-up still was when a check closed its window, configured a surface whose window was gone
         // and wgpu's panic ended the process ("Invalid surface", window-edit-fillet-enter, 2026-11-26).
         ((surface as? RootPaneContainer)?.layeredPane ?: surface as? Container)?.add(Going())
+        // The warm-up asked for before the surface showed is drawn as it comes to show, not with the first model frame.
+        surface.addHierarchyListener { event ->
+            if (event.changeFlags and HierarchyEvent.SHOWING_CHANGED.toLong() != 0L && surface.isShowing) thread.execute(::warmIfPending)
+        }
     }
 
     /** A component of no size, never shown, whose being let go says the surface's native window goes next. */
@@ -167,10 +173,10 @@ class SurfaceView(private val surface: Component) {
     /** When the frame being presented was begun on the frames' thread. */
     private var began = 0L
 
-    /** Whether the warm-up was asked for and is not done yet: it is done when the surface first shows. */
-    @Volatile private var warmPending = false
+    /** When the warm-up is drawn: as the surface first shows, and only ahead of the first model frame. */
+    private val warmUpDue = WarmUpDue()
 
-    /** Whether the warm-up has been drawn: every pipeline compiled and every native call linked. */
+    /** Whether the warm-up is behind the surface: drawn, every pipeline compiled and native call linked, or never to be. */
     @Volatile var warmed = false
         private set
 
@@ -186,23 +192,28 @@ class SurfaceView(private val surface: Component) {
 
     /**
      * Draws the warm-up frames of [smoothing] ([warmUpFramesFor]) on the surface in a corner, then nothing: to be called
-     * while nothing of the surface is seen, as the window's start page covers it, so a model's first picture compiles
-     * and links nothing. Done on the frames' own thread as soon as the surface shows, before any frame shown after it.
+     * as the window is made, before anything of the surface is seen, so the GPU's context is made and a model's first
+     * picture compiles and links nothing. Done on the frames' own thread as soon as the surface shows, ahead of any model
+     * frame; never after one ([WarmUpDue]).
      */
     fun warmUp(smoothing: Smoothing = Smoothing.FAST) {
         warmSmoothing = smoothing
-        warmPending = true
-        thread.execute(::warmIfPending)
+        thread.execute {
+            warmUpDue.ask()
+            warmIfPending()
+        }
     }
 
     /** Whether the surface shows, with a size, its window not minimized: whether anything can be presented on it. */
     private fun showing() = !gone && surface.isShowing && surface.width > 0 && surface.height > 0 &&
         (surface as? Frame)?.let { it.extendedState and Frame.ICONIFIED != 0 } != true
 
-    /** Draws the warm-up where it is asked for and the surface shows; else leaves it for the first frame presented. */
+    /** Draws the warm-up where it is due ([WarmUpDue]) and the surface shows; else leaves it until it shows. */
     private fun warmIfPending() {
-        if (!warmPending || !showing()) return
-        warmPending = false
+        if (!warmUpDue.take(showing())) {
+            warmed = warmUpDue.settled
+            return
+        }
         watch.over {
             runBlocking {
                 val model = view ?: start()
@@ -266,7 +277,7 @@ class SurfaceView(private val surface: Component) {
      */
     val standing: String
         get() = "${driver.standing}; ${watch.standing()}; " +
-            "showing ${surface.isShowing} at ${surface.width}x${surface.height}, $tries tries left, warm-up pending $warmPending; " +
+            "showing ${surface.isShowing} at ${surface.width}x${surface.height}, $tries tries left, warm-up behind it $warmed; " +
             "last frame presented ${backend?.isLastFramePresented}, $skipped skipped, $refusals refused (last: $lastRefusal), " +
             "surface $asked"
 
@@ -283,6 +294,8 @@ class SurfaceView(private val surface: Component) {
         return watch.over { presentOn(shown) }.also { presented ->
             if (presented) {
                 tries = TRIES
+                warmUpDue.presented()
+                warmed = warmUpDue.settled
             } else if (tries > 0) {
                 tries--
                 later.schedule(driver::again, AGAIN_MILLIS, TimeUnit.MILLISECONDS)
@@ -627,3 +640,9 @@ class FrameStats private constructor(private val name: String) {
  * [at] on the surface, which a smoothed picture is larger than.
  */
 class SurfacePicture(val at: Rectangle, val width: Int, val height: Int, val pixels: IntArray)
+
+/**
+ * Has wgpu's library loaded, its instance made and the machine's adapters found on a thread of their own, as the app
+ * starts ([WgpuAhead]): the GPU's context on the window, made later, takes them ready.
+ */
+fun startGpuAhead() = WgpuAhead.start()

@@ -75,7 +75,11 @@ fun Script.driving(primitive: String, size: Size): Drive? {
         Size.HEIGHT -> extrusion.distance
         Size.WIDTH -> (extrusion.profile as? Profile.Rectangle)?.width
         Size.DEPTH -> (extrusion.profile as? Profile.Rectangle)?.height
-        Size.RADIUS -> (extrusion.profile as? Profile.Circle)?.radius
+        Size.RADIUS -> when (val profile = extrusion.profile) {
+            is Profile.Circle -> profile.radius
+            is Profile.Polygon -> profile.radius
+            else -> null
+        }
     }?.let(::driving)
 }
 

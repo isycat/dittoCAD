@@ -19,7 +19,10 @@ internal fun <A, B> overlapping(
 ): List<Pair<A, B>> {
     if (first.isEmpty() || second.isEmpty()) return emptyList()
     val keys = Keys()
-    val tests = BoxTree(first.map(boxOfFirst)).overlapping(BoxTree(second.map(boxOfSecond)), margin) { a, b -> keys.add(pairKey(a, b)) }
+    val tests = BoxTree(first.map(boxOfFirst)).overlapping(BoxTree(second.map(boxOfSecond)), margin) { a, b ->
+        keys.add(pairKey(a, b))
+        false
+    }
     work?.let { it.count += tests }
     val sorted = keys.sorted()
     return List(sorted.size) { first[(sorted[it] shr PAIR_SHIFT).toInt()] to second[(sorted[it] and PAIR_MASK).toInt()] }

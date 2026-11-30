@@ -427,6 +427,9 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
         val shows = { panel: Panel -> panel != Panel.INSPECTOR || inspectorShows(workspace, session) }
         val toolOpen = session.openTool() != null
         LaunchedEffect(toolOpen) { if (toolOpen) workspace.panels.unfold(Panel.INSPECTOR) }
+        // What is to take the keys in the inspector is shown, as an open tool's panel is.
+        val focusing = session.view.focusing != null
+        LaunchedEffect(focusing) { if (focusing) workspace.panels.unfold(Panel.INSPECTOR) }
         Row(Modifier.fillMaxSize().padding(PANEL_GAP)) {
             // A panel, the view cube or the action bar carried out of a column is drawn over the other column.
             val carried = area.moving?.let { workspace.panels[it].side } ?: area.anchorSlot?.from
@@ -865,6 +868,7 @@ private val VOID_CREATE = listOf(
     SketchCommands.NEW_SKETCH,
     Commands.ADD_BOX,
     Commands.ADD_CYLINDER,
+    Commands.ADD_PRISM,
     Commands.ADD_SPHERE,
     Commands.ADD_CODE,
     Commands.ADD_PLANE,
@@ -985,7 +989,7 @@ private fun Palette(workspace: Workspace) {
         items + found,
         onDismiss = close,
         placeholder =
-        list?.let { "Search ${it.name}" } ?: "Search commands, elements, features and parameters",
+        list?.let { "Search ${it.name}" } ?: "Search commands, elements and parameters",
         quick = quick,
     )
 }

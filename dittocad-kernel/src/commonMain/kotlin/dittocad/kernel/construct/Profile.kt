@@ -5,6 +5,7 @@ import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.math.Vec2
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.sin
 
 /** One piece of a profile loop, ending at [end]; it starts where the previous piece ended. */
@@ -124,12 +125,23 @@ data class Profile(val outer: ProfileLoop, val holes: List<ProfileLoop> = emptyL
             )
         }
 
+        /**
+         * A regular polygon of [sides] about [centre], its corners on a circle of [radius], the first turned [angle]
+         * radians from the x axis towards the y axis.
+         */
+        fun regularPolygon(radius: Double, sides: Int, angle: Double = 0.0, centre: Vec2 = Vec2(0.0, 0.0)): Profile {
+            require(radius > 0.0) { "a polygon needs a positive radius" }
+            require(sides >= MIN_POLYGON_POINTS) { "a polygon needs at least three sides" }
+            return polygon((0 until sides).map { at -> (angle + TWO_PI * at / sides).let { centre + Vec2(cos(it), sin(it)) * radius } })
+        }
+
         fun circle(radius: Double, centre: Vec2 = Vec2(0.0, 0.0)): Profile {
             require(radius > 0.0) { "a circle needs a positive radius" }
             return Profile(ProfileLoop.Round(centre, radius))
         }
 
-        private const val MIN_POLYGON_POINTS = 3
+        /** The fewest corners, and so sides, a polygon has: a triangle's. */
+        const val MIN_POLYGON_POINTS = 3
     }
 }
 

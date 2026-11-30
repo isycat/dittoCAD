@@ -184,18 +184,19 @@ private fun ExtrudeFeature.extrusionValues(session: Session?, feature: FeatureId
     }
     val profileValues = when (val drawn = profile) {
         is ProfileDefinition.Rectangle -> listOf(
-            choice(PROFILE, Outline.entries, Outline.RECTANGLE, Outline::label) {
-                copy(profile = if (it == Outline.CIRCLE) ProfileDefinition.Circle("(${drawn.width}) / 2") else drawn)
-            },
+            choice(PROFILE, Outline.entries, Outline.RECTANGLE, Outline::label) { copy(profile = it.from(drawn, "(${drawn.width}) / 2")) },
             ToolInput.Size(SizeField.WIDTH, drawn.width),
             ToolInput.Size(SizeField.HEIGHT, drawn.height),
         )
         is ProfileDefinition.Circle -> listOf(
-            choice(PROFILE, Outline.entries, Outline.CIRCLE, Outline::label) {
-                val across = "2 * (${drawn.radius})"
-                copy(profile = if (it == Outline.RECTANGLE) ProfileDefinition.Rectangle(across, across) else drawn)
-            },
+            choice(PROFILE, Outline.entries, Outline.CIRCLE, Outline::label) { copy(profile = it.from(drawn, drawn.radius)) },
             ToolInput.Size(SizeField.RADIUS, drawn.radius),
+        )
+        is ProfileDefinition.Polygon -> listOf(
+            choice(PROFILE, Outline.entries, Outline.POLYGON, Outline::label) { copy(profile = it.from(drawn, drawn.radius)) },
+            ToolInput.Size(SizeField.RADIUS, drawn.radius),
+            ToolInput.Size(SizeField.SIDES, drawn.sides),
+            ToolInput.Size(SizeField.ANGLE, drawn.angle),
         )
         is ProfileDefinition.Sketched -> listOf(sketchRow(drawn))
         // A linked face's outline is its link, listed with the links.
@@ -207,7 +208,7 @@ private fun ExtrudeFeature.extrusionValues(session: Session?, feature: FeatureId
     // Only a rectangle or a circle is placed by a plane and an origin: a sketch's regions and a face's outline lie where
     // they are drawn. One that makes a volume stands by its Location, as everything does; one that makes none, as a cut,
     // by where its profile is drawn, which is its location.
-    val placed = profile is ProfileDefinition.Rectangle || profile is ProfileDefinition.Circle
+    val placed = profile is ProfileDefinition.Drawn
     val makesVolume = feature != null && session?.evaluation?.bodies?.keys?.any { it.creator == feature } == true
     val placing = if (face == null && placed) {
         listOfNotNull(
@@ -609,7 +610,19 @@ private fun runsWord(direction: Direction): String = when (direction) {
 private fun shapeWord(shape: BlendShape) = shape.word.replaceFirstChar(Char::uppercase)
 
 /** The profile an extrusion draws itself. */
-private enum class Outline(val label: String) { RECTANGLE("Rectangle"), CIRCLE("Circle") }
+private enum class Outline(val label: String) {
+    RECTANGLE("Rectangle"),
+    CIRCLE("Circle"),
+    POLYGON("Polygon"),
+    ;
+
+    /** [drawn] drawn as this outline instead, round [radius]: a rectangle as wide as the circle round it, the same one kept. */
+    fun from(drawn: ProfileDefinition, radius: String): ProfileDefinition = when (this) {
+        RECTANGLE -> drawn as? ProfileDefinition.Rectangle ?: "2 * ($radius)".let { ProfileDefinition.Rectangle(it, it) }
+        CIRCLE -> drawn as? ProfileDefinition.Circle ?: ProfileDefinition.Circle(radius)
+        POLYGON -> drawn as? ProfileDefinition.Polygon ?: ProfileDefinition.Polygon(radius, FIRST_SIDES.toString())
+    }
+}
 
 /** How far an extrusion runs: as far as its distance, without end, or up to a plane. */
 private enum class Runs(val label: String) { DISTANCE("Distance"), THROUGH_ALL("Infinite"), UP_TO("Up to") }

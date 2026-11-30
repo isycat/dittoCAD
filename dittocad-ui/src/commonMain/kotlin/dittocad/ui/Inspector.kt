@@ -2,6 +2,7 @@ package dittocad.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -46,6 +48,8 @@ import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.type
@@ -183,6 +187,7 @@ const val DOCUMENT = "Document"
 fun InspectorContent(session: Session) {
     SideEffect { PanelWork.seen("InspectorContent") }
     // What was just made opens the value it is made around here, where the model does not show it.
+    val focusing = session.view.focusing
     val opening = session.view.opening?.takeIf {
         it.onModel == false
     }?.let { opening ->
@@ -191,6 +196,14 @@ fun InspectorContent(session: Session) {
             close = { session.view.opening = null },
             escaped = { if (!session.backOutOfReach() && session.toolOpen) session.cancelTool() },
         )
+    } ?: focusing?.label?.let { InspectorOpening(it, close = { session.view.focusing = null }) }
+    // Nothing of it to type into, the inspector itself takes the keys: its first control, Tab on to the next.
+    val inspector = remember { FocusRequester() }
+    if (focusing != null && focusing.label == null) {
+        LaunchedEffect(focusing) {
+            inspector.requestFocus()
+            session.view.focusing = null
+        }
     }
     // The model answers a pick in the frame it is made; what is said about it here follows in the next. The same picks
     // found again in an edit's result, as at each step of a drag, are said at once, beside that result: a frame later
@@ -203,7 +216,9 @@ fun InspectorContent(session: Session) {
             later.value.let { if (it != now && keyOf(it) == keyOf(now)) now else it }
         }
     }
-    CompositionLocalProvider(LocalOpening provides opening) { Inspected(session, selection) }
+    CompositionLocalProvider(LocalOpening provides opening) {
+        Box(Modifier.focusRequester(inspector).focusGroup()) { Inspected(session, selection) }
+    }
 }
 
 /** What [selection] picks, by name: alike for the same picks found again in another result, whatever objects they are. */
@@ -737,8 +752,8 @@ const val COMBINE_CHILDREN_TAG = "combine-children"
 /** What each of an element's actions says it does. */
 const val ELEMENT_EDIT_TIP = "Open this element to edit what is inside it (or double-click it)"
 const val ELEMENT_UNLINK_TIP = "Cut this element's links: an instance gets a copy of its own, and stops following its source"
-const val FEATURE_UNLINK_TIP = "Cut this feature's links: it keeps what it reads now, where it is, and stops following it"
-const val COPY_UNLINK_TIP = "Unlink a copy into a feature of its own: it stays where it is and stops following the pattern"
+const val FEATURE_UNLINK_TIP = "Cut this element's links: it keeps what it reads now, where it is, and stops following it"
+const val COPY_UNLINK_TIP = "Unlink a copy into an element of its own: it stays where it is and stops following the pattern"
 const val ELEMENT_RELINK_TIP = "Make this element's copies instances again, so an edit of one is an edit of all"
 const val ELEMENT_DELETE_TIP = "Delete this element and everything inside it"
 
@@ -789,11 +804,13 @@ private fun MakeIndependentAction(session: Session, whyNot: String?) = Inspector
 /** What can be done to [feature], small and under its name, before what defines it (report 373). */
 @Composable
 private fun FeatureButtons(session: Session, feature: FeatureId, suppressed: Boolean, failing: Boolean) {
+    // One being made now has nothing yet to suppress or delete: Cancel takes its making back (UX-30).
+    val making = session.operationMaking && session.view.operation == feature
     InspectorButtons {
         // Into the feature's own edit context, as a double click on it goes (report 359).
         if (!failing) {
             opening(session, Selection.Feature(feature))?.let { open -> EditAction(FEATURE_EDIT_TIP, open) }
-            SuppressAction(suppressed) { session.update(feature) { it.copy(suppressed = !suppressed) } }
+            if (!making) SuppressAction(suppressed) { session.update(feature) { it.copy(suppressed = !suppressed) } }
         }
         if (session.part.featureOrNull(feature)?.link != null) MakeIndependentButton(session)
         if (session.selectedIsRead()) ConvertReadButton(session)
@@ -801,7 +818,7 @@ private fun FeatureButtons(session: Session, feature: FeatureId, suppressed: Boo
             val tip = if (session.isLinked(feature)) FEATURE_UNLINK_TIP else COPY_UNLINK_TIP
             UnlinkButton(session, session.linkChoices(feature), tip) { session.unlink(feature) }
         }
-        if (!failing) DeleteButton("Delete this feature") { session.delete(feature) }
+        if (!failing && !making) DeleteButton("Delete this element") { session.delete(feature) }
     }
 }
 
@@ -821,7 +838,7 @@ private fun ConvertReadButton(session: Session) {
 }
 
 /** What a feature's Edit says on pointing at it. */
-private const val FEATURE_EDIT_TIP = "Open this feature to edit it (or double-click it)"
+private const val FEATURE_EDIT_TIP = "Open this element to edit it (or double-click it)"
 
 /**
  * Whether [feature] shows a failure card in the inspector, which has its edit, suppress and delete: it failed, or it is a

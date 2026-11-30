@@ -114,11 +114,11 @@ internal class InstructionCache(private val tolerance: Tolerance) {
             is Solid.Extrusion -> when (val profile = solid.profile) {
                 is Profile.Sketched -> sketched(scope, solid, profile, sketches(profile.input), ::length)
                 is Profile.Faced -> faced(scope, solid, sketches(profile.input), length(solid.distance, "distance"))
-                else -> extrusion(scope, solid, ::length)
+                else -> extrusion(scope, solid, ::length, values)
             }
             is Solid.Revolution -> (solid.profile as? Profile.Sketched)?.let {
                 sketchRevolved(scope, solid, it, sketches(it.input), measure(solid.angle, Dimension.ANGLE, "angle", values))
-            } ?: revolution(scope, solid, ::length) { measure(it, Dimension.ANGLE, "angle", values) }
+            } ?: revolution(scope, solid, ::length, values) { measure(it, Dimension.ANGLE, "angle", values) }
             is Solid.Sphere -> sphere(scope, solid, ::length)
             is Solid.Gear -> gear(scope, solid, ::length) { expression, dimension, what -> measure(expression, dimension, what, values) }
             is Solid.Moved -> part(solid.solid).transformed(
@@ -140,12 +140,14 @@ internal class InstructionCache(private val tolerance: Tolerance) {
         }
     }
 
-    private fun extrusion(scope: String, solid: Solid.Extrusion, length: (Expression, String) -> Double): Body {
-        val profile = when (val shape = solid.profile) {
-            is Profile.Rectangle -> KernelProfile.rectangle(length(shape.width, "width"), length(shape.height, "height"))
-            is Profile.Circle -> KernelProfile.circle(length(shape.radius, "radius"))
-            is Profile.Sketched, is Profile.Faced -> error("a sketch's or a face's regions are swept where they lie")
-        }
+    private fun extrusion(
+        scope: String,
+        solid: Solid.Extrusion,
+        length: (Expression, String) -> Double,
+        values: (String) -> Quantity?,
+    ): Body {
+        val profile = drawn(solid.profile, Vec2(0.0, 0.0), length, values)
+            ?: error("a sketch's or a face's regions are swept where they lie")
         val origin = Vec3(length(solid.origin.x, "x"), length(solid.origin.y, "y"), length(solid.origin.z, "z"))
         val distance = length(solid.distance, "distance")
         val frame = when (solid.plane) {
@@ -282,19 +284,38 @@ internal class InstructionCache(private val tolerance: Tolerance) {
     ): Body = regions.mapIndexed { index, region -> kernel(null, made(region, if (regions.size == 1) name else "$name.r$index")) }
         .let { solids -> unitedApart(solids, tolerance, apart) { sum, next -> kernel("add", Booleans.union(sum, next, tolerance)) } }
 
+    /**
+     * The outline [shape] draws at [at]: a rectangle's corner, a circle's or a polygon's centre there; null for a sketch's
+     * or a face's regions, which are drawn where they lie.
+     */
+    private fun drawn(shape: Profile, at: Vec2, length: (Expression, String) -> Double, values: (String) -> Quantity?): KernelProfile? =
+        when (shape) {
+            is Profile.Rectangle -> KernelProfile.rectangle(length(shape.width, "width"), length(shape.height, "height"), corner = at)
+            is Profile.Circle -> KernelProfile.circle(length(shape.radius, "radius"), centre = at)
+            is Profile.Polygon -> KernelProfile.regularPolygon(
+                length(shape.radius, "radius"),
+                wholeSides(shape.sides, measure(shape.sides, Dimension.NONE, "sides", values)),
+                measure(shape.angle, Dimension.ANGLE, "angle", values),
+                centre = at,
+            )
+            is Profile.Sketched, is Profile.Faced -> null
+        }
+
+    private fun wholeSides(sides: Expression, count: Double): Int =
+        count.takeIf { it == kotlin.math.floor(it) && it >= KernelProfile.MIN_POLYGON_POINTS && it <= Int.MAX_VALUE }?.toInt()
+            ?: throw InstructionFailure("a polygon has a whole number of sides, three or more, not '${sides.toMaths()}'")
+
     /** [solid]'s profile, drawn on the XY plane at its offset, turned about the Y axis. */
     private fun revolution(
         scope: String,
         solid: Solid.Revolution,
         length: (Expression, String) -> Double,
+        values: (String) -> Quantity?,
         angle: (Expression) -> Double,
     ): Body {
         val at = Vec2(length(solid.x, "x"), length(solid.y, "y"))
-        val profile = when (val shape = solid.profile) {
-            is Profile.Rectangle -> KernelProfile.rectangle(length(shape.width, "width"), length(shape.height, "height"), corner = at)
-            is Profile.Circle -> KernelProfile.circle(length(shape.radius, "radius"), centre = at)
-            is Profile.Sketched, is Profile.Faced -> throw InstructionFailure("a script turns a profile it draws, or a sketch's regions")
-        }
+        val profile = drawn(solid.profile, at, length, values)
+            ?: throw InstructionFailure("a script turns a profile it draws, or a sketch's regions")
         val yAxis = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
         return kernel(null, Solids.revolve(profile, Frame.WORLD, yAxis, angle(solid.angle), scope + solid.name, tolerance))
     }

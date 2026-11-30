@@ -39,8 +39,16 @@ fun opening(session: Session, selection: Selection): (() -> Unit)? {
  */
 fun editing(session: Session): (() -> Unit)? {
     val selection = session.view.selection
+    // Several rows open their settings together, never one of them alone (docs/decisions.md, 15).
+    selection.severalRows()?.let { rows -> return { session.focusShared(rows) } }
     return opening(session, selection) ?: firstHandleTap(session) ?: ownerOf(session, selection)?.let { opening(session, it) }
 }
+
+/** The rows of the elements panel picked together, each a thing of its own; null where faces, edges or points are among them. */
+private fun Selection.severalRows(): List<Selection>? = (this as? Selection.Rows)?.rows?.takeIf { rows -> rows.all(::isThingRow) }
+
+private fun isThingRow(row: Selection) =
+    row is Selection.Feature || row is Selection.Element || row is Selection.Body || row is Selection.Part || row is Selection.Assembly
 
 /** As a tap on the first handle the selection shows that drags: its size opened to type. */
 private fun firstHandleTap(session: Session): (() -> Unit)? = handlesShown(session)
@@ -53,7 +61,7 @@ private fun firstHandleTap(session: Session): (() -> Unit)? = handlesShown(sessi
  */
 fun editable(session: Session): Boolean {
     val selection = session.view.selection
-    return selection is Selection.Faces || opening(session, selection) != null ||
+    return selection is Selection.Faces || selection.severalRows() != null || opening(session, selection) != null ||
         ownerOf(session, selection)?.let { opening(session, it) } != null
 }
 

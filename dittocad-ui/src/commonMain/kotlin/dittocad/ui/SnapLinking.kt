@@ -241,7 +241,11 @@ private fun Session.snappedHandleOf(feature: FeatureId?, handles: List<Handle>):
             is Mover.Part -> SnappedHandle(mover.part, HandleOwner.Part, names)
             is Mover.Element -> SnappedHandle(active, HandleOwner.Element(mover.element), names)
             is Mover.Volume -> SnappedHandle(active, HandleOwner.Feature(mover.feature), names)
-            is Mover.Face -> SnappedHandle(active, HandleOwner.Face(mover.face, mover.body), names)
+            // A face's own place pulled along its normal is held along the model's axes that normal runs along.
+            is Mover.Face -> {
+                val held = if (names == listOf(HandleName.DISTANCE)) axesAlong(first.direction) else names
+                SnappedHandle(active, HandleOwner.Face(mover.face, mover.body), held)
+            }
         }
         is Target.FaceMove -> part.faceMoving(first.face, first.body)?.let {
             SnappedHandle(active, HandleOwner.Feature(it), listOf(HandleName.DISTANCE))
@@ -362,3 +366,8 @@ private fun pointOnFace(part: PartId, bodies: Map<BodyId, Body>, target: SnapTar
 // How near, in millimetres, a place on the model is to where it is drawn: a curve's or a curved face's drawing lies
 // within twice the mesh's chord tolerance of it.
 private const val NEAR = Session.CHORD_TOLERANCE * 2
+
+/** The location names of the model's axes [direction] runs along: those it has any part along. */
+private fun axesAlong(direction: Vec3): List<String> = listOf(direction.x, direction.y, direction.z).withIndex()
+    .filter { abs(it.value) > Tolerance.DEFAULT.angular }
+    .map { HandleName.LOCATION[it.index] }

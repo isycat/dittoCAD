@@ -75,7 +75,7 @@ internal fun Session.deleteQuestion(offer: DeleteOffer): Question {
     val count = offer.dependents.size
     val all = offer.features.size + offer.holders.size + count
     return Question(
-        if (count == 1) "1 feature builds on ${offer.named}" else "$count features build on ${offer.named}",
+        if (count == 1) "1 element builds on ${offer.named}" else "$count elements build on ${offer.named}",
         DELETE_QUESTION,
         listOf(
             Answer("Delete &all $all", default = true) { deleteNow(offer.features + offer.dependents, offer.holders) },

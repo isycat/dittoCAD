@@ -9,6 +9,7 @@ import dittocad.kernel.math.Matrix3
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.math.nearest
 import dittocad.kernel.topology.LOOSEST_FIT
 import kotlin.concurrent.Volatile
 import kotlin.math.abs

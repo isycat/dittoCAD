@@ -179,6 +179,12 @@ class SketchMode(private val changed: () -> Unit = {}) {
     /** How many sides the polygon tool draws: as last typed after its size, "20, 8", else [FIRST_SIDES]. */
     var sides: Int by mutableStateOf(FIRST_SIDES)
 
+    /**
+     * The angle typed third after the polygon's size, "20, 8, 15": its first corner held that far round from the sketch's
+     * x axis, for the polygon placed next only. Null, as it is unless typed, leaves the polygon free to turn.
+     */
+    var polygonAngle: String? by mutableStateOf(null)
+
     /** The pattern just made, by its place among the sketch's constraints, while its count and step can be typed. */
     var patterning: Int? by mutableStateOf(null)
 

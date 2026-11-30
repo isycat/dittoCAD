@@ -27,7 +27,9 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SnapLink
 import dittocad.model.document.locationHolderOf
 import dittocad.model.document.partFound
+import dittocad.model.document.radiusOf
 import dittocad.model.document.standsAsMade
+import dittocad.model.document.withRadius
 import dittocad.numbers.Notation
 import kotlin.math.abs
 
@@ -566,13 +568,12 @@ private const val SIDE_ON = 1e-6
 
 /** [extrude] with its circle's radius bringing its side out to [point], [off] beyond it. */
 private fun radiusSolved(extrude: ExtrudeFeature, point: Vec3, off: Double, reached: RunSoFar, writes: Notation): ExtrudeFeature? {
-    val circle = extrude.profile as? ProfileDefinition.Circle ?: return null
-    val radius = reached.heldValue(circle.radius) ?: return null
+    val radius = reached.heldValue(radiusOf(extrude.profile) ?: return null) ?: return null
     val (frame, _) = placementOf(extrude, reached) ?: return null
     val offset = point - frame.origin
     val reaching = (offset - frame.z * (offset dot frame.z)).length + off
     if (reaching <= 0.0) return null
-    return extrude.copy(profile = circle.copy(radius = writes.length(radius + (reaching - radius))))
+    return extrude.copy(profile = withRadius(extrude.profile, writes.length(radius + (reaching - radius))))
 }
 
 /** What [written] comes to as a length where it is a number alone: a parameter or a formula, which a drag sets otherwise, is none. */
@@ -632,7 +633,7 @@ private fun placementOf(extrude: ExtrudeFeature, reached: RunSoFar): Pair<Frame,
         geometry.points.isNotEmpty()
     }
         ?.let { (frame, geometry) -> frame to lifted(frame, geometry.middle) }
-    is ProfileDefinition.Rectangle, is ProfileDefinition.Circle -> drawnAt(extrude, reached)
+    is ProfileDefinition.Drawn -> drawnAt(extrude, reached)
     // A face's outline as the extrusion sweeps it where the run reaches it, as the window places it from the result.
     is ProfileDefinition.Face -> sweptOutlineOf(profile.link, reached.bodies)?.placement()
     is ProfileDefinition.Frozen -> profile.placement()

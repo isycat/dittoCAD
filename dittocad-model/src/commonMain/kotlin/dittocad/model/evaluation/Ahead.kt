@@ -270,7 +270,7 @@ internal object Ahead {
         val definition = step.definition as? ExtrudeFeature ?: return null
         return when (val profile = definition.profile) {
             is ProfileDefinition.Sketched -> made.sketches[profile.sketch]?.frame?.z
-            is ProfileDefinition.Rectangle, is ProfileDefinition.Circle -> frameOn(definition.plane, Vec3.ZERO).z
+            is ProfileDefinition.Drawn -> frameOn(definition.plane, Vec3.ZERO).z
             else -> null
         }
     }

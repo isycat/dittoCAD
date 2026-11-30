@@ -190,15 +190,26 @@ enum class SketchPlane { XY, XZ, YZ }
 /** A closed profile with dimensions as expressions. */
 @Serializable
 sealed interface ProfileDefinition {
+    /** An outline drawn by its own sizes at the extrusion's origin and on its plane: a rectangle, a circle or a polygon. */
+    sealed interface Drawn : ProfileDefinition
+
     /** A rectangle with one corner at the sketch origin. */
     @Serializable
     @SerialName("rectangle")
-    data class Rectangle(val width: String, val height: String) : ProfileDefinition
+    data class Rectangle(val width: String, val height: String) : Drawn
 
     /** A circle centred on the sketch origin. */
     @Serializable
     @SerialName("circle")
-    data class Circle(val radius: String) : ProfileDefinition
+    data class Circle(val radius: String) : Drawn
+
+    /**
+     * A regular polygon of [sides] centred on the sketch origin, its corners on a circle of [radius], the first turned
+     * [angle] from the plane's first axis towards its second.
+     */
+    @Serializable
+    @SerialName("polygon")
+    data class Polygon(val radius: String, val sides: String, val angle: String = "0 deg") : Drawn
 
     /**
      * The regions a sketch feature's closed loops bound, on the sketch's own plane: the extrusion's plane and origin do
@@ -1520,7 +1531,8 @@ data class Document(
         // chamfer's equal. Version 140 a construction plane, line or point that found its own place on the model a plain
         // one held there by links. Version 141 a plane or line frozen from nothing, through typed points or at a typed
         // angle, a plain one. Neither is converted on open: files in the repository are written in the form itself.
-        const val VERSION = 141
+        // Version 142 an extrusion's regular polygon, by its radius, sides and angle.
+        const val VERSION = 142
 
         /** The overlap warning threshold a document has until it is set: every overlap is warned of. */
         const val NO_THRESHOLD = "0 mm"
@@ -1579,3 +1591,17 @@ private fun Map<PartId, Set<PartId>>.relinked(
 
 /** [left], the joints of [from] less those of [parts], which stood at [at] among them, in order. */
 internal class JointsTaken(val from: List<Joint>, val left: List<Joint>, val parts: Set<PartId>, val at: IntArray)
+
+/** The radius [profile] is drawn round, a circle's or a polygon's corners'; null for one drawn otherwise. */
+fun radiusOf(profile: ProfileDefinition): String? = when (profile) {
+    is ProfileDefinition.Circle -> profile.radius
+    is ProfileDefinition.Polygon -> profile.radius
+    else -> null
+}
+
+/** [profile] drawn round [radius], where it is drawn round one; any other as it is. */
+fun withRadius(profile: ProfileDefinition, radius: String): ProfileDefinition = when (profile) {
+    is ProfileDefinition.Circle -> profile.copy(radius = radius)
+    is ProfileDefinition.Polygon -> profile.copy(radius = radius)
+    else -> profile
+}

@@ -71,23 +71,13 @@ private class Keeping(
     fun side(natural: Boolean): Int = quadric.side(natural)
     private val bent = reach * reach * quadric.bend(t + reach) / 2
 
-    /** Its Bézier patches, row by row of pieces along u, each of (degreeU + 1) by (degreeV + 1) points; null where a weight is not above nought. */
+    /**
+     * Its Bézier patches ([BSplineSurface.bezierPatches], read once of the surface's shape) in the quadric's frame; null
+     * where a weight is not above nought.
+     */
     private val grid: List<List<List<List<Homogeneous>>>>? by lazy {
-        with(surface) {
-            val homogeneous = net.mapIndexed { i, row ->
-                row.mapIndexed { j, p ->
-                    val w = weights?.get(i)?.get(j) ?: 1.0
-                    val local = quadric.frame(p)
-                    Homogeneous(local.x * w, local.y * w, local.z * w, w)
-                }
-            }
-            if (homogeneous.any { row -> row.any { it.w <= 0.0 } }) return@lazy null
-            val alongU = homogeneous.first().indices.map { j -> bezierPieces(degreeU, knotsU, homogeneous.map { it[j] }) }
-            alongU.first().indices.map { a ->
-                val rows = (0..degreeU).map { i -> alongU.map { it[a][i] } }
-                val split = rows.map { bezierPieces(degreeV, knotsV, it) }
-                split.first().indices.map { b -> split.map { it[b] } }
-            }
+        surface.bezierPatches?.map { row ->
+            row.map { patch -> patch.map { points -> points.map { it.movedBy(quadric.frame) } } }
         }
     }
 
@@ -112,7 +102,7 @@ private class Keeping(
     fun keeps(side: Int): Boolean {
         val pieces = grid ?: return false
         val form = { within: Double -> quadric.forms(within)?.get(side) }
-        val all = { kept: ((Homogeneous, Homogeneous) -> Double)? -> kept != null && pieces.all { row -> row.all { holds(it, kept) } } }
+        val all = { kept: Form? -> kept != null && pieces.all { row -> row.all { holds(it, kept) } } }
         if (reach <= 0.0) return all(form(t))
         val anyTilt = form(t - reach - bent)
         val tilt = (t / 2 - bent) / reach
@@ -120,7 +110,7 @@ private class Keeping(
             (tilt > 0.0 && all(form(t / 2)) && borders.all { (rim, next) -> rimKeeps(rim, next, anyTilt, tilt) })
     }
 
-    private fun holds(patch: List<List<Homogeneous>>, form: (Homogeneous, Homogeneous) -> Double): Boolean {
+    private fun holds(patch: List<List<Homogeneous>>, form: Form): Boolean {
         if (away(patch.flatten())) return true
         val coefficients = product(patch, form)
         if (coefficients.all { row -> row.all { it >= 0.0 } }) return true
@@ -134,12 +124,7 @@ private class Keeping(
      * Whether the surface carried past [rim], [next] the row within, keeps the side: off it on the kept side by the
      * reach ([far]), or tilted by less than [tilt].
      */
-    private fun rimKeeps(
-        rim: List<Homogeneous>,
-        next: List<Homogeneous>,
-        far: ((Homogeneous, Homogeneous) -> Double)?,
-        tilt: Double,
-    ): Boolean {
+    private fun rimKeeps(rim: List<Homogeneous>, next: List<Homogeneous>, far: Form?, tilt: Double): Boolean {
         if (away(rim + next)) return true
         val off = far?.let { product(listOf(rim), it).first() }
         val turned = turn(rim, next, tilt)
@@ -185,12 +170,12 @@ private class Levels(val frame: (Vec3) -> Vec3, private val radius: Double?, pri
      * and [t], a round one's squared distance from its axis or centre between those of its radius less and more [t].
      * Null where [t] reaches past the axis or centre.
      */
-    fun forms(t: Double): List<(Homogeneous, Homogeneous) -> Double>? {
-        val r = radius ?: return listOf(-1.0, 1.0).map { sign -> { a, b -> sign * (a.z * b.w + a.w * b.z) / 2 + t * a.w * b.w } }
+    fun forms(t: Double): List<Form>? {
+        val r = radius ?: return listOf(-1.0, 1.0).map { sign -> Form { a, b -> sign * (a.z * b.w + a.w * b.z) / 2 + t * a.w * b.w } }
         if (abs(t) >= r) return null
         val (low, high) = (r - t) * (r - t) to (r + t) * (r + t)
         val square = { a: Homogeneous, b: Homogeneous -> a.x * b.x + a.y * b.y + if (ball) a.z * b.z else 0.0 }
-        return listOf({ a, b -> square(a, b) - low * a.w * b.w }, { a, b -> high * a.w * b.w - square(a, b) })
+        return listOf(Form { a, b -> square(a, b) - low * a.w * b.w }, Form { a, b -> high * a.w * b.w - square(a, b) })
     }
 
     /** The gradient of its implicit value at the homogeneous points [c], x·w, y·w, z·w and w, a positive multiple of it. */
@@ -230,7 +215,7 @@ private class Bernstein(val coefficients: DoubleArray) {
         return Bernstein(
             DoubleArray(m + n + 1) { k ->
                 (maxOf(0, k - n)..minOf(m, k)).sumOf { i ->
-                    choose(m, i) * choose(n, k - i) / choose(m + n, k) * coefficients[i] * other.coefficients[k - i]
+                    binomials(m)[i] * binomials(n)[k - i] / binomials(m + n)[k] * coefficients[i] * other.coefficients[k - i]
                 }
             },
         )
@@ -275,18 +260,40 @@ private fun dot(a: List<Bernstein>, b: List<Bernstein>): Bernstein = a.zip(b) { 
  * The Bernstein coefficients of [form] over a Bézier [patch]: the form of a product of two polynomials of degree
  * (p, q) is of degree (2p, 2q), each coefficient a weighted sum of the form of pairs of the patch's points.
  */
-private fun product(patch: List<List<Homogeneous>>, form: (Homogeneous, Homogeneous) -> Double): List<List<Double>> {
+private fun product(patch: List<List<Homogeneous>>, form: Form): List<DoubleArray> {
     val (p, q) = patch.lastIndex to patch.first().lastIndex
-    return (0..2 * p).map { u ->
-        (0..2 * q).map { v ->
-            (maxOf(0, u - p)..minOf(p, u)).sumOf { i ->
-                (maxOf(0, v - q)..minOf(q, v)).sumOf { j ->
-                    val share = choose(p, i) * choose(p, u - i) / choose(2 * p, u) * choose(q, j) * choose(q, v - j) / choose(2 * q, v)
-                    share * form(patch[i][j], patch[u - i][v - j])
-                }
+    val (shareU, shareV) = productShares(p) to productShares(q)
+    return List(2 * p + 1) { u ->
+        val alongU = shareU[u]
+        DoubleArray(2 * q + 1) { v ->
+            val alongV = shareV[v]
+            var sum = 0.0
+            for (i in maxOf(0, u - p)..minOf(p, u)) {
+                val (row, other) = patch[i] to patch[u - i]
+                var across = 0.0
+                for (j in maxOf(0, v - q)..minOf(q, v)) across += alongV[j] * form.at(row[j], other[v - j])
+                sum += alongU[i] * across
             }
+            sum
         }
     }
+}
+
+/**
+ * A form of two homogeneous points, a number: an interface of its own, so asking it boxes no number, as a function's
+ * type does: the collision search of the RC buggy boxed each answer, gigabytes of them.
+ */
+private fun interface Form {
+    fun at(a: Homogeneous, b: Homogeneous): Double
+}
+
+/**
+ * For a product of two polynomials of degree [n] by their Bernstein coefficients, the share of each pair's in each of
+ * the product's: of the k-th, the i-th times the (k − i)-th, n choose i times n choose k − i over 2n choose k.
+ */
+private fun productShares(n: Int): Array<DoubleArray> {
+    val (one, both) = binomials(n) to binomials(2 * n)
+    return Array(2 * n + 1) { k -> DoubleArray(n + 1) { i -> if (k - i in 0..n) one[i] * one[k - i] / both[k] else 0.0 } }
 }
 
 /** The four quarters of a Bézier patch, halved at the middle of its parameters each way by de Casteljau's steps. */
@@ -313,39 +320,68 @@ private fun wide(patch: List<List<Homogeneous>>): Double {
 }
 
 /**
+ * The surface's Bézier patches, row by row of pieces along u, each of (degreeU + 1) by (degreeV + 1) homogeneous points;
+ * null where a weight is not above nought. Read once of its shape ([ShapeRead]): every proof of how it lies about a
+ * quadric reads the same patches, moved into that quadric's frame, and each made them afresh, Boehm's steps one knot at
+ * a time, a sixth of the RC buggy's clash search.
+ */
+internal val BSplineSurface.bezierPatches: List<List<List<List<Homogeneous>>>>?
+    get() = (shapeRead.bezier ?: BezierPatches(madeBezierPatches()).also { shapeRead.bezier = it }).patches
+
+/** A surface's Bézier patches as [ShapeRead] holds them: null where a weight is not above nought. */
+internal class BezierPatches(val patches: List<List<List<List<Homogeneous>>>>?)
+
+private fun BSplineSurface.madeBezierPatches(): List<List<List<List<Homogeneous>>>>? {
+    val homogeneous = net.mapIndexed { i, row ->
+        row.mapIndexed { j, p ->
+            val w = weights?.get(i)?.get(j) ?: 1.0
+            Homogeneous(p.x * w, p.y * w, p.z * w, w)
+        }
+    }
+    if (homogeneous.any { row -> row.any { it.w <= 0.0 } }) return null
+    val alongU = homogeneous.first().indices.map { j -> bezierPieces(degreeU, knotsU, homogeneous.map { it[j] }) }
+    return alongU.first().indices.map { a ->
+        val rows = (0..degreeU).map { i -> alongU.map { it[a][i] } }
+        val split = rows.map { bezierPieces(degreeV, knotsV, it) }
+        split.first().indices.map { b -> split.map { it[b] } }
+    }
+}
+
+/**
  * The Bézier pieces of a B-spline of [degree] over [knots] with [points]: knots inserted until each one inside the
  * span, and each end, is [degree] times over, by Boehm's steps; each piece is the points of one span between knots.
+ * The knots and points are made once and each step changes them where it inserts, never copying them: copied at every
+ * step, the clash search of the RC buggy made gigabytes a second of them.
  */
 private fun bezierPieces(degree: Int, knots: List<Double>, points: List<Homogeneous>): List<List<Homogeneous>> {
     val (start, end) = knots[degree] to knots[knots.size - degree - 1]
-    val (k, pts) = knots.filter { it in start..end }.distinct().fold(knots to points) { (k, pts), t ->
-        (k.count { it == t } until degree).fold(k to pts) { (kk, pp), _ -> inserted(degree, kk, pp, t) }
-    }
+    val k = ArrayList<Double>(knots.size * (degree + 1)).apply { addAll(knots) }
+    val pts = ArrayList<Homogeneous>(points.size * (degree + 1)).apply { addAll(points) }
+    for (t in knots.filter { it in start..end }.distinct()) repeat(degree - k.count { it == t }) { insert(degree, k, pts, t) }
     return k.indices.filter { s -> s >= degree && s < k.size - degree - 1 && k[s] < k[s + 1] }.map { s -> pts.subList(s - degree, s + 1) }
 }
 
-/** [knots] and [points] with [t] inserted once more. */
-private fun inserted(degree: Int, knots: List<Double>, points: List<Homogeneous>, t: Double): Pair<List<Double>, List<Homogeneous>> {
+/**
+ * [knots] and [points] with [t] inserted once more, where it is not yet [degree] times over: the points from the
+ * span's first changed to the last are made from those before them, one more than they were, the rest kept.
+ */
+private fun insert(degree: Int, knots: MutableList<Double>, points: MutableList<Homogeneous>, t: Double) {
     val span = knots.indexOfLast { it <= t }.coerceAtMost(knots.size - degree - 2)
     val many = knots.count { it == t }
-    val made = List(points.size + 1) { i ->
-        when {
-            i <= span - degree -> points[i]
-            i <= span - many -> {
-                val share = (t - knots[i]) / (knots[i + degree] - knots[i])
-                points[i - 1].between(points[i], share)
-            }
-            else -> points[i - 1]
-        }
-    }
-    return knots.subList(0, span + 1) + t + knots.subList(span + 1, knots.size) to made
+    check(many < degree) { "a knot inserted where it is $many times over, of degree $degree" }
+    val (first, last) = span - degree + 1 to span - many
+    val made = (first..last).map { i -> points[i - 1].between(points[i], (t - knots[i]) / (knots[i + degree] - knots[i])) }
+    points.subList(first, last).clear()
+    points.addAll(first, made)
+    knots.add(span + 1, t)
 }
 
-private fun choose(n: Int, k: Int): Double = (1..k).fold(1.0) { product, i -> product * (n - k + i) / i }
-
 /** A point of a rational net as its weight carries it: its coordinates times the weight, and the weight. */
-private class Homogeneous(val x: Double, val y: Double, val z: Double, val w: Double) {
+internal class Homogeneous(val x: Double, val y: Double, val z: Double, val w: Double) {
     val point: Vec3 get() = Vec3(x / w, y / w, z / w)
+
+    /** The point [move] takes this one to, carrying the same weight. */
+    fun movedBy(move: (Vec3) -> Vec3): Homogeneous = move(point).let { Homogeneous(it.x * w, it.y * w, it.z * w, w) }
 
     /** The point halfway from this one to [other]. */
     fun middle(other: Homogeneous) = Homogeneous((x + other.x) / 2, (y + other.y) / 2, (z + other.z) / 2, (w + other.w) / 2)

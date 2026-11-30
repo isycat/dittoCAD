@@ -85,7 +85,10 @@ private fun audit(name: String, step: String, faces: List<String>): List<Deleted
         val millis = (System.nanoTime() - start) / NANOS_IN_MILLI
         val failure = (made as? Outcome.Failed)?.failure
         val refusal = failure?.message
-        val wrong = (made as? Outcome.Done)?.let { wrongWith(body, face, it.value, was) }
+        // A check that stops on a fault of its own says so: the made solid is not known to be whole.
+        val wrong = (made as? Outcome.Done)?.let {
+            runCatching { wrongWith(body, face, it.value, was) }.getOrElse { e -> "checking it stopped: ${e.message}" }
+        }
         val whole = refusal?.let { Heals.wholeOf(body, setOf(face.name)) }
         val goes = GoesWith(whole?.size, (System.nanoTime() - start) / NANOS_IN_MILLI - millis)
         Deleted(name, face, face.name in rounds, Went(refusal, failure?.trace, wrong, millis, cells), goes, beside(body, face))

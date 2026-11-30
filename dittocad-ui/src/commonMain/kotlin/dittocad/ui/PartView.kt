@@ -97,8 +97,13 @@ class PartView(internal val session: Session) {
     var operation: FeatureId?
         get() = operationOpen
         private set(next) {
-            // Opened, it notes where the history stood, for Cancel to take back all done in it.
-            if (next != operationOpen) session.operationFrom = next?.let { session.historyLength }
+            // Opened, it notes where the history stood, for Cancel to take back all done in it. Left, applied or
+            // cancelled, the size it had open for typing on the model closes with it, whatever key or button left it.
+            if (next != operationOpen) {
+                session.operationFrom = next?.let { session.historyLength }
+                session.operationMaking = false
+                editingSizeNow = null
+            }
             operationOpen = next
         }
     private var operationOpen: FeatureId? by mutableStateOf(null)
@@ -752,6 +757,9 @@ class PartView(internal val session: Session) {
     /** The value what was just made is made around, open for typing until it is taken or let go; null while none is. */
     var opening: Opening? by mutableStateOf(null)
 
+    /** What in the inspector is to take the keys, until it has; null while nothing is. */
+    var focusing: InspectorFocus? by mutableStateOf(null)
+
     /** Why what was just made was not kept, said until the next pick (report 308); null while nothing was refused. */
     var refused: Problem? by mutableStateOf(null)
 
@@ -990,6 +998,7 @@ class PartView(internal val session: Session) {
 
     fun select(picked: Selection) = steps.taking {
         opening = null
+        focusing = null
         refused = null
         letGo = emptyList()
         faceRings = false

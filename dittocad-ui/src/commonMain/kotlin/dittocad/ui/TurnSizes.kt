@@ -73,7 +73,7 @@ private fun axisOf(revolve: RevolveFeature, sketches: SketchLookup): Pair<Frame,
             val (origin, x, normal) = listOf(profile.origin, profile.x, profile.normal).map { Vec3(it[0], it[1], it[2]) }
             Frame(origin, x, normal cross x) to axisIn(revolve.axis, null, null)
         }
-        is ProfileDefinition.Rectangle, is ProfileDefinition.Circle, is ProfileDefinition.Face -> null
+        is ProfileDefinition.Drawn, is ProfileDefinition.Face -> null
     } ?: return null
     val (point, direction) = flat ?: return null
     val along = frame.x * direction.x + frame.y * direction.y

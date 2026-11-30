@@ -33,6 +33,9 @@ import dittocad.model.evaluation.Problem
  */
 data class Opening(val feature: FeatureId, val field: SizeField, val onModel: Boolean? = null)
 
+/** What Enter on several rows picked gives the keys to: the inspector's value box [label], or, where null, the inspector. */
+data class InspectorFocus(val label: String?)
+
 /**
  * The value a feature of [definition] is made around, typed first: a fillet's radius, a chamfer's distance, an
  * extrusion's depth, a shell's walls, a draft's or a revolve's angle, a pattern's count, a sweep's portion; null for one
@@ -94,6 +97,7 @@ internal fun Session.openMadeAsTool() {
         view.pickingCurves = curves
     }
     operationFrom = view.madeFrom
+    operationMaking = true
 }
 
 /**

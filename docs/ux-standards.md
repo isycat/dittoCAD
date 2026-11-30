@@ -27,8 +27,12 @@ own, `Model: <name>`, and `tools/check-model-rules.sh` refuses the push without 
   of elements. They are never elements, never rows, and never stored.
 - **Model: attributes.** Things have attributes: location, rotation, scale, material. A rotation always has an axis the
   person picked (an edge, a round face's axis, a construction line, or X, Y or Z through a chosen point), never an
-  implied global one. A face's location and rotation are attributes of the element the face belongs to. A face change
-  that has to fork the solid is an extension and/or cut, a visible element.
+  implied global one. A face's location and rotation are attributes of the element the face belongs to. A face moved,
+  pulled or turned that changes a size the volume already has (a plate's thickness, a wall's place) is not an element:
+  it edits that attribute, adds no element, and whatever reads the face after (a fillet round its edges, a shell) follows
+  it. An extension or cut is a visible element only where it is logically a separate piece: where the change has to
+  fork the solid (one piece of a face a later cut split), or where the user set the boundary, as faces of a composite
+  element extended past what it joins.
 - **Model: links.** A dependency between attributes is a link, made the one way snapping makes it, and stored on the
   attribute it drives: a face linked to another face (parallel, concentric, tangent, at a distance, in its plane), a
   snap and a linked size are all links. There is no second system
@@ -672,6 +676,15 @@ Already built, each held by its test:
   size is drawn and in the inspector where not; what is typed replaces it, Enter takes it, and one Escape there takes
   the tool back, wherever the field is: ToolFocusTest;
 - F2 renames what is selected, Enter opens it, Delete deletes it: StandardKeysTest;
+- Add box, Add cylinder and Add prism stand on what is picked: on one flat face, their own Z out of it and their X
+  along the face's, at the point picked with it or else at the face's centroid; at one point picked alone (a vertex,
+  a construction point, a sketch's point or a round edge's centre), unturned. A box's corner stands there, a
+  cylinder's or a prism's centre. Each is a link (facing, aiming and location), so the solid follows the face and the
+  point; a face or a point picked offers them beside the selection. With nothing picked, at the origin:
+  PrimitivePlacesTest;
+- a sketch polygon's angle is optional: typed third after its size and sides ("20, 8, 15") it holds the first
+  corner that far round from the sketch's x axis, a dimension like any other; untyped, the polygon turns freely, so a
+  side can be held level or parallel at once: SketchWaysTest;
 - while a text field, the palette or anything else has the keyboard, every key it types or edits with is its own, AltGr (Ctrl+Alt) too; only Ctrl+Space, Ctrl+Tab and Ctrl+Shift+Tab reach the keymap past it (report 640): TypedKeysTest;
 - turning, moving or zooming the view never takes the keyboard from a field, the picks or the tool: only a click does (report 644): ConfirmToolTest;
 - whatever a command makes opens as a tool, however the command was started: Enter applies it, Escape takes it back; a tool still waiting for picks says what it waits for (report 658): EveryToolEndsTest. What is made waiting for a pick of its own it can do without, as a pattern made without its line waits for one, is open as its tool all the while: Enter applies it as it stands, Escape takes it back (RepeatCommandTest);
@@ -908,7 +921,10 @@ Already built, each held by its test:
   control says Mixed (a switch's dash, a grey swatch, an empty field). A change sets it on every one in one undo step
   named for how many it changed ("Ignore overlaps on 17 parts"); an instance stands for its source, once. Parameters
   only some of them have are left out, as a value set on all could not reach them. Built from the per-item settings,
-  never by hand for each kind of selection: BatchSettingsTest.
+  never by hand for each kind of selection: BatchSettingsTest. Several features picked share the values typed into a
+  box that all of them are made with, by label and dimension (two extrusions' Distance). Enter with several rows
+  picked opens them together (decision 15): the first shared value box takes the keys; with none, the inspector does;
+  none of them is opened alone (EnterEditsEveryPickTest).
 
 - **Adding keeps the selection's level** (report 625). With parts picked whole, a click with Ctrl or Shift on a face
   adds that face's part, or takes it out where it is picked; faces stay faces only where faces are picked. The face
@@ -1207,26 +1223,26 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 
 | Selection | Offers |
 |---|---|
-| 1 vertex | Frame selection, Line through point, Point at vertex, Create plane from ... |
+| 1 vertex | Frame selection, Line through point, Point at vertex, Create plane from ..., Add box, Add cylinder, Add prism, Cut with a box, Add a box onto it |
 | 2 vertices | Frame selection, Line from 2 points, Point at midpoint, Move point to point, Swap roles, Create plane from ... |
 | 3 vertices | Frame selection, Plane from 3 points, Point at centroid |
 | 4 vertices | Frame selection, Point at centroid |
-| 1 construction point | Delete, Suppress, Frame selection, Lock, Combine, Hide, Isolated view, Line through point, Create plane from ..., Create point from ... |
+| 1 construction point | Delete, Suppress, Frame selection, Lock, Combine, Hide, Isolated view, Line through point, Create plane from ..., Create point from ..., Add box, Add cylinder, Add prism, Cut with a box, Add a box onto it |
 | 2 construction points | Frame selection, Line from 2 points, Point at midpoint, Create plane from ... |
 | 3 construction points | Frame selection, Plane from 3 points, Point at centroid |
 | vertex and construction point | Frame selection, Line from 2 points, Point at midpoint, Create plane from ... |
 | 1 straight edge | Edit, Frame selection, Fillet, Chamfer, Line along edge, Point at midpoint, Plane at angle about line, Point along edge |
 | 2 straight edges meeting | Edit, Frame selection, Fillet, Chamfer, Plane through 2 lines, Create line from ... |
 | 2 straight edges apart, not in one plane | Edit, Frame selection, Fillet, Chamfer, Create plane from ..., Create line from ... |
-| circle edge | Edit, Frame selection, Fillet, Chamfer, Line from circle, Point at centre, Plane of circle, Point along edge |
+| circle edge | Edit, Frame selection, Fillet, Chamfer, Line from circle, Point at centre, Plane of circle, Point along edge, Add box, Add cylinder, Add prism, Cut with a box, Add a box onto it |
 | straight edge and vertex off it | Frame selection, Plane through line and point, Plane normal to line at point, Point at centroid, Line normal to line at point, Line parallel through point |
-| flat face | Edit, Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Cut with this face, Move, Plane on face, Point at centroid, Sketch on it, Extrude, Cut, Sweep, Rotate, Create line from ..., Revolve |
+| flat face | Edit, Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Cut with this face, Move, Plane on face, Point at centroid, Sketch on it, Extrude, Cut, Sweep, Rotate, Create line from ..., Revolve, Add box, Add cylinder, Add prism, Cut with a box, Add a box onto it |
 | 2 flat faces meeting | Edit, Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Rotate face, Make parallel, Swap roles, Line where 2 planes meet, Point at centroid, Cut, Create plane from ..., Extrude, Revolve, Sweep |
 | 2 parallel flat faces | Edit, Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Link distance, Swap roles, Make coincident, Plane midway between 2 planes, Point at centroid, Cut, Create line from ..., Extrude, Revolve, Sweep |
 | 3 flat faces meeting | Edit, Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Point at centroid, Point where 3 planes meet, Cut, Extrude, Revolve, Sweep |
 | cylindrical face | Edit, Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move, Line from cylinder, Point at centre, Cut, Create plane from ... |
 | flat and cylindrical face | Edit, Delete, Frame selection, Hide, Isolated view, Fillet, Chamfer, Shell, Draft, Move face, Rotate face, Make tangent, Swap roles, Point at centroid, Cut |
-| flat face and vertex | Frame selection, Hide, Isolated view, Plane parallel through point, Point at centroid, Line normal to plane at point |
+| flat face and vertex | Frame selection, Hide, Isolated view, Plane parallel through point, Point at centroid, Line normal to plane at point, Add box, Add cylinder, Add prism, Cut with a box, Add a box onto it |
 | construction plane | Delete, Suppress, Frame selection, Lock, Combine, Hide, Isolated view, Sketch on it, Plane offset from plane, Create line from ..., Create point from ... |
 | 2 construction planes meeting | Frame selection, Line where 2 planes meet, Create plane from ..., Create point from ... |
 | 2 parallel construction planes | Frame selection, Plane midway between 2 planes, Create line from ..., Create point from ... |
@@ -1242,9 +1258,9 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | volume and flat face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Cut, Pattern, Mirror |
 | volume and cylindrical face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Pattern |
 | volume and straight edge | Frame selection, Hide, Isolated view, Select the element that made it, Pattern |
-| volume and construction plane | Delete, Suppress, Frame selection, Lock, Combine, Hide, Isolated view, Cut, Mirror |
-| volume and construction line | Delete, Suppress, Frame selection, Lock, Combine, Hide, Isolated view, Pattern |
-| 2 volumes | Delete, Suppress, Frame selection, Lock, Combine, Ungroup, Hide, Isolated view, Cut, Move, Rotate |
+| volume and construction plane | Delete, Suppress, Frame selection, Lock, Edit, Combine, Hide, Isolated view, Cut, Mirror |
+| volume and construction line | Delete, Suppress, Frame selection, Lock, Edit, Combine, Hide, Isolated view, Pattern |
+| 2 volumes | Delete, Suppress, Frame selection, Lock, Edit, Combine, Ungroup, Hide, Isolated view, Cut, Move, Rotate |
 | flat face and straight edge | Edit, Frame selection, Hide, Isolated view, Fillet, Chamfer, Rotate face, Point at centroid, Point where line meets plane, Extrude, Revolve, Sweep |
 | sketch | Delete, Suppress, Frame selection, Lock, Edit, Combine, Extrude, Cut, Revolve, Sweep |
 | element | Delete, Frame selection, Edit, Combine, Ungroup, Lock, Hide, Isolated view, Move, Rotate, Shell, Cut, Set origin, Pattern, Mirror |

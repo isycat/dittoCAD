@@ -7,6 +7,7 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.utf16CodePoint
 import dittocad.code.units.Dimension
+import dittocad.code.units.Quantity
 import dittocad.kernel.math.Vec2
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
@@ -68,10 +69,10 @@ fun Session.untypeSize(): Boolean {
 fun Session.placeTyped(): Boolean {
     val mode = view.sketch
     val feature = mode.feature
-    val typed = mode.typed?.let { sidesTaken(mode, it) }
-    val from = mode.placed.singleOrNull()
     // Each size kept as a field keeps it: a bare number in the length unit shown, a parameter by its name.
     val values = evaluation.parameters.inScope
+    val typed = mode.typed?.let { sidesTaken(mode, it, values) }
+    val from = mode.placed.singleOrNull()
     val sizes = typed?.split(',')?.map { definitionOf(it.trim(), Dimension.LENGTH, values) }.orEmpty()
     val lengths = sizes.map { written ->
         evaluateExpression(written, values).valueOrNull()?.takeIf { it.dimension == Dimension.LENGTH && it.value > 0.0 }?.value
@@ -85,16 +86,29 @@ fun Session.placeTyped(): Boolean {
 }
 
 /**
- * A polygon's size typed with its sides after a comma, "20, 8": the sides taken for [mode]'s polygon, the size left
- * to place it by. Anything else, as typed. A count that is not a whole number of sides is left to fail as a size.
+ * A polygon's size typed with its sides after a comma, "20, 8", and after another its angle, "20, 8, 15": the sides
+ * taken for [mode]'s polygon, the angle for the next one alone, read with [values], the size left to place it by.
+ * Anything else, as typed. A count that is not a whole number of sides, or an angle that is none, is left to fail as a
+ * size.
  */
-private fun sidesTaken(mode: SketchMode, typed: String): String {
+private fun sidesTaken(mode: SketchMode, typed: String, values: Map<String, Quantity>): String {
     val parts = typed.split(',')
     val sides = parts.getOrNull(1)?.trim()?.toIntOrNull()?.takeIf { it in LEAST_SIDES..MOST_SIDES }
-    if (mode.tool != SketchTool.POLYGON || parts.size != 2 || sides == null) return typed
+    if (mode.tool != SketchTool.POLYGON || parts.size !in POLYGON_PARTS || sides == null) return typed
+    val angle = parts.getOrNull(2)?.let { written ->
+        definitionOf(written.trim(), Dimension.ANGLE, values).takeIf {
+            evaluateExpression(it, values).valueOrNull()?.dimension ==
+                Dimension.ANGLE
+        }
+            ?: return typed
+    }
     mode.sides = sides
+    mode.polygonAngle = angle
     return parts.first()
 }
+
+/** A polygon's size, its sides, and its angle where one is typed. */
+private val POLYGON_PARTS = 2..3
 
 /**
  * What [typed] does where it sizes no point the tool places: a pattern just made, or picked, takes its count, and after
@@ -175,11 +189,16 @@ private class Typed(
         mode.drawn()
     }
 
-    // Its corner at the radius typed, the way the pointer is, the construction circle its corners lie on held at it.
+    // Its corner at the radius typed, the way the pointer is or at the angle typed, held there where one is, the
+    // construction circle its corners lie on held at the radius.
     private fun polygon() {
+        val held = mode.polygonAngle
+        mode.polygonAngle = null
+        val turn = held?.let { evaluateExpression(it, session.evaluation.parameters.inScope).valueOrNull()?.value }
+        val corner = turn?.let { from.at + Vec2(kotlin.math.cos(it), kotlin.math.sin(it)) * first.second } ?: at(first.second)
         session.editSketch(feature) { sketch ->
             drawnSo(sketch, mode) { drawing ->
-                drawing.withPolygon(from, Placed.Free(at(first.second)), mode.sides)?.let { (drawn, circle) ->
+                drawing.withPolygon(from, Placed.Free(corner), mode.sides, held.takeIf { turn != null })?.let { (drawn, circle) ->
                     drawn.constrained(SketchConstraint.Radius(circle, first.first))
                 } ?: drawing
             }

@@ -366,6 +366,11 @@ class Session(
             if (past.size > depth + 1) past = past.take(depth + 1)
             return result
         }
+
+        /** Makes every edit since there were [from] to undo one step, as a tool's work applied is. */
+        internal fun since(from: Int) {
+            if (past.size > from + 1) past = past.take(from + 1)
+        }
     }
 
     /** Ends the drag [beginGesture] started: what it changed becomes one edit that can be undone, or part of the open tool. */
@@ -617,6 +622,12 @@ class Session(
      */
     internal var operationFrom: Int? = null
 
+    /**
+     * Whether the operation open in its own context is one being made now, opened as it was made: it has nothing yet to
+     * suppress or delete, Cancel taking its making back (owner, 2026-11-30, UX-30).
+     */
+    internal var operationMaking: Boolean by mutableStateOf(false)
+
     // What was hidden first, so the evaluation of the document lets go of what it no longer has. A handle waiting for a
     // click, and the size it opened, were the document's as it was: they go with it (report 576).
     private fun go(step: Step) {
@@ -831,19 +842,20 @@ class Session(
         val seen = seenNow()
         val evaluating = { engine.evaluate(made, before, drawn, shown, dragging).placedFrom(seen, before) }
         running({ evaluating().also { measurePicked(it.parts.values, picked) } }) { ended ->
-            ended.fold({ placedForNow(it) { placed -> evaluated(next, asked, Result.success(placed), dragging, sketched != null) } }) {
-                evaluated(next, asked, ended, dragging, sketchDrag = sketched != null)
+            ended.fold({ placedForNow(it) { placed -> evaluated(next, asked, Result.success(placed), dragging) } }) {
+                evaluated(next, asked, ended, dragging)
             }
         }
     }
 
     /**
      * The engine's evaluation of [next], asked for as edit [asked] while [dragging] or not, come: shown, unless a later
-     * one stands for it; a step of a drag in an open sketch, [sketchDrag], is shown under the newest step's sketch.
+     * one stands for it; an earlier step of a drag is shown, in an open sketch under the newest step's sketch.
      */
-    private fun evaluated(next: Document, asked: Int, ended: Result<Evaluated>, dragging: Boolean, sketchDrag: Boolean) {
-        // A later step's solid is shown already, or, a sketch drag aside, a later step asks for its own.
-        if (asked <= solidShown || (asked != revision && !sketchDrag)) return
+    private fun evaluated(next: Document, asked: Int, ended: Result<Evaluated>, dragging: Boolean) {
+        // A later step's solid is shown already; a drag's earlier step is shown as it comes, the pointer having always
+        // moved on by then on a large file. An edit that is no drag waits for the latest.
+        if (asked <= solidShown || (asked != revision && !dragging)) return
         val result = ended.getOrElse {
             if (asked == revision) stopped(it)
             release()

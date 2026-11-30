@@ -140,6 +140,35 @@ class WholeFaceTest {
         assertEquals(1, bent.faces.count { it.surface is Torus }, "one face round the tube")
     }
 
+    /** The same half-turn ring cut by planes leaning 15, 30, 45 and 60 degrees from each of the axis planes, off the tube's middle too (KX-01). */
+    @Test
+    fun aRingTurnedPartWayIsCutByLeaningPlanesIntoSoundPieces() {
+        val bent = turned(Profile(ProfileLoop.Round(Vec2(10.0, 0.0), 3.0)), PI, "bent")
+        val whole = PI * 10.0 * PI * 9.0
+        listOf(15.0, 30.0, 45.0, 60.0).forEach { degrees ->
+            val lean = degrees * PI / 180.0
+            listOf(0.0, 1.5).forEach { shift ->
+                listOf(Vec3.X to Vec3.Y, Vec3.Y to Vec3.X).forEach { (about, base) ->
+                    // A slab 30 by 30 by 2, turned by [lean] about [about], its middle a [shift] off the origin.
+                    val turnedX = base * kotlin.math.cos(lean) + (about cross base) * kotlin.math.sin(lean)
+                    val turnedY = about
+                    val z = turnedX cross turnedY
+                    val tool = Solids.box(
+                        Vec3(30.0, 30.0, 2.0),
+                        "slab",
+                        Frame(z * (shift - 1.0) - turnedX * 15.0 - turnedY * 15.0, turnedX, turnedY),
+                    ).orThrow()
+                    val cut = Booleans.subtract(bent, tool).orThrow()
+                    val kept = Booleans.intersect(bent, tool).orThrow()
+                    assertTrue(
+                        abs(checkedProperties(cut).volume + checkedProperties(kept).volume - whole) < 1e-6 * whole,
+                        "$degrees degrees about $about, $shift off: the pieces make the bend",
+                    )
+                }
+            }
+        }
+    }
+
     @Test
     fun aRingTurnedPartWayIsCutAcrossAndAlongIntoSoundPieces() {
         val bent = turned(Profile(ProfileLoop.Round(Vec2(10.0, 0.0), 3.0)), PI, "bent")

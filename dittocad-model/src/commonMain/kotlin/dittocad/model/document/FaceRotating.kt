@@ -4,15 +4,16 @@ import dittocad.model.evaluation.featuresIn
 import dittocad.model.evaluation.word
 
 /**
- * A face's rotation is an attribute of the element the face belongs to, never an element of its own. The feature that
- * holds the rotations of [face]: the one feature that made it, where nothing after it moves or reads the face and
- * [about] is there by then; else the extension or cut of the face alone that moves it last, where nothing after that
- * moves or reads it; else none, and a rotation of it makes one, moved by nothing.
+ * A face's rotation is an attribute of the element the face belongs to, never an element of its own (Model: a face
+ * moved is not an element). The feature that holds the rotations of [face]: the one feature that made it, where nothing
+ * after it moves the face and [about] is there by then; else the extension or cut of the face alone that moves it last;
+ * else none, and a rotation of it makes one, moved by nothing. What only reads the face after its maker, a fillet round
+ * its edges or a shell opening it, follows the face where it is moved: it is no reason for an element of its own.
  */
 fun Part.rotationHolderOf(face: FaceReference, about: RotationAxis?, body: BodyId? = null): Feature? {
     val maker = makerHolding(face, about, body)
-    // What moves or reads the face after what made it: its rotation goes after them, so where it lies now is what turns.
-    val after = features.filter { it.id != maker?.id && (face in it.definition.facesMoved || face in it.definition.facesRead) }
+    // What moves the face after what made it: its rotation goes after them, so where it lies now is what turns.
+    val after = features.filter { it.id != maker?.id && face in it.definition.facesMoved }
     return when {
         maker != null && after.isEmpty() -> maker
         else -> after.lastOrNull()?.takeIf { it.rotatesAlone(face, body) }

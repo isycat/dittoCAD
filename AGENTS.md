@@ -13,8 +13,12 @@ own, `Model: <name>`, and `tools/check-model-rules.sh` refuses the push without 
   of elements. They are never elements, never rows, and never stored.
 - **Model: attributes.** Things have attributes: location, rotation, scale, material. A rotation always has an axis the
   person picked (an edge, a round face's axis, a construction line, or X, Y or Z through a chosen point), never an
-  implied global one. A face's location and rotation are attributes of the element the face belongs to. A face change
-  that has to fork the solid is an extension and/or cut, a visible element.
+  implied global one. A face's location and rotation are attributes of the element the face belongs to. A face moved,
+  pulled or turned that changes a size the volume already has (a plate's thickness, a wall's place) is not an element:
+  it edits that attribute, adds no element, and whatever reads the face after (a fillet round its edges, a shell) follows
+  it. An extension or cut is a visible element only where it is logically a separate piece: where the change has to
+  fork the solid (one piece of a face a later cut split), or where the user set the boundary, as faces of a composite
+  element extended past what it joins.
 - **Model: links.** A dependency between attributes is a link, made the one way snapping makes it, and stored on the
   attribute it drives: a face linked to another face (parallel, concentric, tangent, at a distance, in its plane), a
   snap and a linked size are all links. There is no second system

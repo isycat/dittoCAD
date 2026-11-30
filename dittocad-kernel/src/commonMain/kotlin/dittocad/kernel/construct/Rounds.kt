@@ -483,7 +483,7 @@ object Rounds {
         edit: (Body) -> Outcome<Body>,
     ): Outcome<Body> = outcomeOf {
         val bare = sharp.orFail()
-        rounded(edit(bare.body).orFail(), body, bare.chains, null, tolerance)
+        rounded(edit(bare.body).orFail(), body, bare.chains, null, tolerance, edgesGone = true)
     }
 
     /** A body with the fillets beside some of its faces taken off, and the [chains] that came off, to go back. */
@@ -538,10 +538,13 @@ object Rounds {
         radius: Double?,
         tolerance: Tolerance,
         meetingOnly: Boolean = false,
+        edgesGone: Boolean = false,
     ): Body {
         val fillets by lazy { of(was, tolerance.over(was)).flatMap { it.chain }.toSet() }
         return merged(chains).fold(body) { laid, all ->
             val meeting = { round: Round -> round.pairs().any { (a, b) -> Blends.edgesBetween(laid, a, b).isNotEmpty() } }
+            // A chain every edge of which an edit took away, as a slot's end carried out past the rim, has nothing to round.
+            if (edgesGone && all.none(meeting)) return@fold laid
             val chain = if (meetingOnly) all.filter(meeting).ifEmpty { return@fold laid } else all
             val size = radius ?: chain.first().radius
             // A body read from a file is made as closely as the file says, and what is put back on it is held to no more.
@@ -620,9 +623,13 @@ object Rounds {
                     piece.surface.coincidesWith(face.surface, worked, piece.edges.first().midpoint)
             }.map { it.name } + into(name)
         }
-        val picked = chain.associateWith { round ->
-            round.pairs().flatMap { (a, b) -> Blends.edgesBetween(made, into(a), into(b)) }.ifEmpty {
-                if (chain.size > 1 && round.pairs().any { (a, b) -> across(a, b) }) return@associateWith emptyList()
+        val meeting = chain.associateWith { round -> round.pairs().flatMap { (a, b) -> Blends.edgesBetween(made, into(a), into(b)) } }
+        // A piece of a chain whose faces an edit has parted, as a slot's end carried out past the rim it opened in, goes:
+        // the chain rounds what is left of its edges, as it would have been put on where they now are.
+        val left = meeting.values.any { it.isNotEmpty() }
+        val picked = meeting.mapValues { (round, edges) ->
+            edges.ifEmpty {
+                if (chain.size > 1 && (left || round.pairs().any { (a, b) -> across(a, b) })) return@mapValues emptyList()
                 val beside = (round.sides.first + round.sides.second).toList()
                 fail(
                     FailureKind.UNSUPPORTED_GEOMETRY,

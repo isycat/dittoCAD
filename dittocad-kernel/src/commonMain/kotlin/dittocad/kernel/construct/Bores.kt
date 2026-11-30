@@ -40,10 +40,13 @@ internal object Bores {
 
     /**
      * [body] with the holes across a move of [face] beside it filled, whatever the distance, so one made ready serves
-     * every trial move of the face's range; null where the face is not flat, no hole lies across the move beside it,
+     * every trial move of the face's range and every step of its drag, kept with the body; null where the face is not flat, no hole lies across the move beside it,
      * the holes do not fill, or boring them again does not give the body back, each face under its name.
      */
-    fun filled(body: Body, face: FaceName, tolerance: Tolerance): Filled? {
+    fun filled(body: Body, face: FaceName, tolerance: Tolerance): Filled? =
+        body.filledAmong.of(face to tolerance) { fill(body, face, tolerance) }
+
+    private fun fill(body: Body, face: FaceName, tolerance: Tolerance): Filled? {
         val worked = tolerance.over(body)
         val moved = body.facesCalled(face).singleOrNull()?.takeIf { it.surface is Plane }
         val bores = moved?.let { besides(body, it, worked) }?.takeIf { it.isNotEmpty() } ?: return null

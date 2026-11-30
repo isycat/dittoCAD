@@ -8,6 +8,7 @@ import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.math.nearest
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos

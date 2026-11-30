@@ -36,6 +36,7 @@ private val WORDS: Map<String, List<String>> = mapOf(
     "joint.make" to listOf("Mate", "Constraint", "Assemble", "Hinge", "Slider"),
     "create.box" to listOf("Cube", "Block", "Cuboid"),
     "create.cylinder" to listOf("Rod", "Disc", "Cylinder"),
+    "create.prism" to listOf("Polygon", "Hexagon", "Prism", "Polygon extrusion"),
     "create.sphere" to listOf("Ball"),
     "create.cut-box" to listOf("Box cut", "Subtract box"),
     "create.plane" to listOf("Datum plane", "Reference plane", "Work plane"),

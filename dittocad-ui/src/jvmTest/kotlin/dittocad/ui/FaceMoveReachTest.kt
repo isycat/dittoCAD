@@ -67,22 +67,22 @@ class FaceMoveReachTest {
         assertEquals(emptyList(), wrong)
     }
 
+    /**
+     * The top pulled out, then pushed in past where it began, a chamfer of its edge following it: the block's own top
+     * moved, its place held by the block, never an extension or a cut of its own (Model: a face moved is not an element).
+     */
     @Test
-    fun anExtensionDraggedInPastWhereItBeganBecomesACutThoughAChamferFollowsIt() {
+    fun aTopPulledThenPushedInPastWhereItBeganMovesTheBlocksOwnTopThoughAChamferFollowsIt() {
         val session = block(BlendFeature(listOf(topEdge), "6 mm", BlendShape.CHAMFER))
         val (key, first) = session.topHandle()
         session.dragTo(key, assertNotNull(first.drag(5.0)))
-        val (again, extension) = session.topHandle()
-        assertTrue(assertNotNull(extension.reach).start < -19.0, "in past nothing: ${extension.reach}")
-        session.dragTo(again, assertNotNull(extension.drag(-3.0)))
-        val moves = session.part.features.filter { it.definition is FaceMoveFeature }
-        assertEquals(
-            listOf("cut" to "-3 mm"),
-            moves.map {
-                it.name to (it.definition as FaceMoveFeature).distance
-            },
-            "one element",
-        )
+        val (again, moved) = session.topHandle()
+        assertTrue(assertNotNull(moved.reach).start < -19.0, "in past nothing: ${moved.reach}")
+        session.dragTo(again, assertNotNull(moved.drag(-3.0)))
+        assertEquals(emptyList(), session.part.features.filter { it.definition is FaceMoveFeature }, "no element added")
+        assertEquals(1, session.part.feature(FeatureId("F1")).faceLocations.size, "the block holds its top's place")
+        val high = session.scene.faces.first { it.face.name.value == top }.face.edges.maxOf { it.startVertex.position.z }
+        assertEquals(17.0, high, 1e-6, "pushed 3 mm in")
         assertEquals(emptyList(), session.evaluation.problems)
     }
 }

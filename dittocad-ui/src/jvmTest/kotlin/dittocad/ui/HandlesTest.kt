@@ -376,13 +376,15 @@ class HandlesTest {
     }
 
     @Test
-    fun aCodeVolumesFlatFaceHasAPressPullHandleAndNoHandleThatCannotDrag() = uiTest {
+    fun aCodeVolumesFlatFaceHasAHandleMovingItAndNoHandleThatCannotDrag() = uiTest {
         sample.view.select(sample.scene.faces.first { makerOf(it.face.name) == FeatureId("F2") && it.face.surface is Plane })
         setContent { App(Workspace(sample)) }
         waitForIdle()
-        val shown = assertNotNull(handlesShown(sample), "the code volume's flat face presses and pulls (report 4b)").second
+        val shown = assertNotNull(handlesShown(sample), "the code volume's flat face moves (report 4b)").second
         assertTrue(shown.all { it.drags }, "a handle that cannot drag is never shown (report 65)")
-        onAllNodes(hasTestTag("$DRAG_HANDLE:${HandleName.FACE_MOVE}")).assertCountEquals(1)
+        // The face's own place, held by the code volume: no extension of it (report 166).
+        onAllNodes(hasTestTag("$DRAG_HANDLE:${HandleName.DISTANCE}")).assertCountEquals(1)
+        onAllNodes(hasTestTag("$DRAG_HANDLE:${HandleName.FACE_MOVE}")).assertCountEquals(0)
     }
 
     @Test

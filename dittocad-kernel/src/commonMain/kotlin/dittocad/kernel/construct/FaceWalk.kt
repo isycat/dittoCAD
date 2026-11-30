@@ -7,6 +7,7 @@ import dittocad.kernel.diagnostics.whileWanted
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
+import kotlin.concurrent.Volatile
 
 /**
  * How many moves have been begun, their corners placed, and how many bodies they have built and checked, since the
@@ -68,8 +69,9 @@ object MoveWork {
  * taken to between the first change and the next, the change made there, and on from the body so made, [STAGES] times
  * at most. Where the changes lie is found by halving, to [RESOLUTION], over moves whose corners are placed and whose
  * bodies are not built ([Resurfacing.meetsAsItDid], [Resurfacing.settles]): a body is built only where a change is
- * made. Dropped where [going] says the work is wanted no more, asked before each move begun. A slot's round moves
- * with the slot it rounds where [chain] says so ([FaceMoves.moverOf]).
+ * made. What a walk finds whatever its limit is kept with each body it walks from ([Kept]), so each step of a drag asks
+ * only what its own distance changes. Dropped where [going] says the work is wanted no more, asked before each move
+ * begun. A slot's round moves with the slot it rounds where [chain] says so ([FaceMoves.moverOf]).
  */
 internal class FaceWalk(
     private val body: Body,
@@ -88,20 +90,74 @@ internal class FaceWalk(
     /** One body of the walk, and its face moved on from it. */
     private inner class Step(val at: Body) {
         private val mover by lazy { FaceMoves.moverOf(at, face, sign, tolerance, chain) }
+        private val kept = at.walkAmong.of(Walked(face, sign, tolerance, chain)) { Kept() }
 
         fun moving(by: Double): Resurfacing = Resurfacing(at, mover(by), tolerance, going = going)
 
         /** What [ask] says of the face moved [by]: no where the move is refused, or the kernel stops on a fault of its own in it. */
-        fun asked(by: Double, ask: (Resurfacing) -> Boolean): Boolean {
+        fun asked(by: Double, ask: Ask): Boolean {
             whileWanted(going)
-            return outcomeOf { FaceMoves.refusingFaults(face) { ask(moving(by)) } }.orNull() ?: false
+            return outcomeOf { FaceMoves.refusingFaults(face) { ask.of(moving(by)) } }.orNull() ?: false
         }
 
-        /** The body with the face moved [by], or what refused it. */
-        fun made(by: Double): Outcome<Body> = outcomeOf { FaceMoves.refusingFaults(face) { moving(by).result() } }
+        /** [asked] at a distance the walk asks whatever its limit, worked out once. */
+        fun keptAsked(by: Double, ask: Ask): Boolean = kept.asked(by to ask) { asked(by, ask) }
 
-        /** How far short of [limit] the face goes from here in one move as [ask] asks of it. */
-        fun lastThat(limit: Double, ask: (Resurfacing) -> Boolean): Double = lastThat(limit, at.bounds.size.length) { asked(it, ask) }
+        /** The body with the face moved [by], or what refused it, made once. */
+        fun made(by: Double): Outcome<Body> = kept.made(by) { outcomeOf { FaceMoves.refusingFaults(face) { moving(by).result() } } }
+
+        /**
+         * How far short of [limit], where [ask] does not hold, the face goes from here in one move as [ask] asks of it:
+         * found once for every limit past it, unless the limit itself ended the search ([Found.open]).
+         */
+        fun lastThat(limit: Double, ask: Ask): Double {
+            val scale = at.bounds.size.length
+            val far = limit > scale
+            kept.last(ask, far)?.takeIf { it.value < limit && (!it.open || it.limit == limit) }?.let { return it.value }
+            return lastThat(limit, scale) { asked(it, ask) }.copy(limit = limit).also { kept.found(ask, far, it) }.value
+        }
+    }
+
+    /** What a walk asks of the face moved: whether every change its faces meet settles, or whether they meet as they did. */
+    enum class Ask(val of: (Resurfacing) -> Boolean) {
+        SETTLES(Resurfacing::settles),
+        MEETS(Resurfacing::meetsAsItDid),
+    }
+
+    /** The walks of one face one way from a body, by which what they find is kept with the body. */
+    data class Walked(val face: FaceName, val sign: Double, val tolerance: Tolerance, val chain: Boolean)
+
+    /**
+     * The furthest place an ask held, [value], found up to [limit]: [open] where the limit itself was the first place
+     * it did not hold, so another limit may find another place.
+     */
+    data class Found(val value: Double, val open: Boolean, val limit: Double = 0.0)
+
+    /**
+     * What the walks of a face from one body find whatever their limit: each answer at a distance any limit asks, the
+     * furthest places found, and each body made where the faces change. Two threads may both work one out; either is
+     * the same.
+     */
+    class Kept {
+        @Volatile
+        private var answers: Map<Pair<Double, Ask>, Boolean> = emptyMap()
+
+        @Volatile
+        private var lasts: Map<Pair<Ask, Boolean>, Found> = emptyMap()
+
+        @Volatile
+        private var bodies: Map<Double, Outcome<Body>> = emptyMap()
+
+        internal fun asked(key: Pair<Double, Ask>, ask: () -> Boolean): Boolean =
+            answers[key] ?: ask().also { answers = answers + (key to it) }
+
+        internal fun made(by: Double, make: () -> Outcome<Body>): Outcome<Body> = bodies[by] ?: make().also { bodies = bodies + (by to it) }
+
+        internal fun last(ask: Ask, far: Boolean): Found? = lasts[ask to far]
+
+        internal fun found(ask: Ask, far: Boolean, found: Found) {
+            lasts = lasts + ((ask to far) to found)
+        }
     }
 
     /** As far as the face goes towards [limit], a distance more than nothing. */
@@ -112,17 +168,17 @@ internal class FaceWalk(
 
     private tailrec fun onward(step: Step, done: Double, limit: Double, stages: Int): Stand {
         val left = limit - done
-        if (step.asked(left, Resurfacing::settles)) return Stand(step.at, done, left, arrives = true)
+        if (step.asked(left, Ask.SETTLES)) return Stand(step.at, done, left, arrives = true)
         // A face that does not go the least way, as its faces meet now or through a change made at once, has no stretch
         // to be taken over. One whose faces meet anew as soon as it moves at all, as at a corner of four whose surfaces
         // meet only there, goes as far as that change settles, and is taken half way there to make it.
-        val now = step.asked(RESOLUTION, Resurfacing::meetsAsItDid)
-        if (!now && !step.asked(RESOLUTION, Resurfacing::settles)) return Stand(step.at, done, 0.0, arrives = false)
-        val settled = step.lastThat(left, Resurfacing::settles)
+        val now = step.keptAsked(RESOLUTION, Ask.MEETS)
+        if (!now && !step.keptAsked(RESOLUTION, Ask.SETTLES)) return Stand(step.at, done, 0.0, arrives = false)
+        val settled = step.lastThat(left, Ask.SETTLES)
         val unchanged = when {
             !now -> 0.0
-            step.asked(settled, Resurfacing::meetsAsItDid) -> settled
-            else -> step.lastThat(settled, Resurfacing::meetsAsItDid)
+            step.keptAsked(settled, Ask.MEETS) -> settled
+            else -> step.lastThat(settled, Ask.MEETS)
         }
         val to = (unchanged + settled) / 2
         // Where the first change and the next lie together, the first cannot be made on its own.
@@ -142,15 +198,37 @@ internal class FaceWalk(
         private const val STAGES = 16
 
         /**
-         * The furthest of nothing to [limit], which does not hold, that [holds], to [RESOLUTION]: sought from [scale]
-         * out, doubling, and then by halving between the last that held and the first that did not.
+         * The furthest of nothing to [limit], which does not hold, that [holds], to [RESOLUTION], among places [scale]
+         * halved or doubled and then halving between them: short of [scale], from the last such place short of [limit]
+         * in, halving, until one holds; past it, from [scale] out, doubling, until one does not. Short of [scale], what
+         * is found is the same for every limit past it, and so it is past [scale] unless [limit] ended the search.
          */
-        fun lastThat(limit: Double, scale: Double, holds: (Double) -> Boolean): Double {
+        fun lastThat(limit: Double, scale: Double, holds: (Double) -> Boolean): Found {
+            val (good, bad) = if (limit <= scale) inward(limit, scale, holds) else outward(limit, scale, holds)
+            val found = halved(good, bad, holds)
+            // Twice the last place in that held lies past the limit untried: what holds again past where it did not is
+            // sought short of the limit.
+            if (found >= limit) return Found(halved(good, limit, holds), open = true)
+            return Found(found, open = limit > scale && bad == limit)
+        }
+
+        private fun halved(good: Double, bad: Double, holds: (Double) -> Boolean): Double = generateSequence(good to bad) { (good, bad) ->
+            ((good + bad) / 2).let { if (holds(it)) it to bad else good to it }
+        }.first { (good, bad) -> bad - good <= RESOLUTION }.first
+
+        // The last of [scale] halved short of [limit] that holds, halving in from there, and the one twice it, which does not.
+        private fun inward(limit: Double, scale: Double, holds: (Double) -> Boolean): Pair<Double, Double> {
+            var at = scale
+            while (at >= limit) at /= 2
+            while (at > RESOLUTION && !holds(at)) at /= 2
+            return if (at > RESOLUTION) at to at * 2 else 0.0 to at * 2
+        }
+
+        // The last of [scale] doubled short of [limit] that holds, and the next, or [limit], which does not.
+        private fun outward(limit: Double, scale: Double, holds: (Double) -> Boolean): Pair<Double, Double> {
             val out = generateSequence(scale) { it * 2 }.takeWhile { it < limit }.toList()
             val failed = out.indexOfFirst { !holds(it) }.takeIf { it >= 0 } ?: out.size
-            return generateSequence(out.getOrElse(failed - 1) { 0.0 } to out.getOrElse(failed) { limit }) { (good, bad) ->
-                ((good + bad) / 2).let { if (holds(it)) it to bad else good to it }
-            }.first { (good, bad) -> bad - good <= RESOLUTION }.first
+            return out.getOrElse(failed - 1) { 0.0 } to out.getOrElse(failed) { limit }
         }
     }
 }

@@ -218,7 +218,7 @@ data class Aabb(val min: Vec3, val max: Vec3) {
  * Where a segment from [from] running at [along] enters the slab from [low] to [high], if [entering], else where it
  * leaves it: without bound either way where it runs along the slab.
  */
-private fun slab(from: Double, along: Double, low: Double, high: Double, entering: Boolean): Double = when {
+internal fun slab(from: Double, along: Double, low: Double, high: Double, entering: Boolean): Double = when {
     along == 0.0 -> if (entering) Double.NEGATIVE_INFINITY else Double.POSITIVE_INFINITY
     entering -> minOf((low - from) / along, (high - from) / along)
     else -> maxOf((low - from) / along, (high - from) / along)

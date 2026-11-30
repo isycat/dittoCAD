@@ -134,7 +134,7 @@ fun normalHandleOf(feature: Feature, parameters: Map<String, Quantity>, placed: 
  */
 fun originOf(definition: FeatureDefinition): List<String>? = when (definition) {
     is ExtrudeFeature -> definition.origin.takeIf {
-        definition.profile is ProfileDefinition.Rectangle || definition.profile is ProfileDefinition.Circle
+        definition.profile is ProfileDefinition.Drawn
     }
     is SketchFeature -> definition.sketch.origin.takeIf { definition.sketch.face == null && definition.sketch.on == null }
     // A plane through three points moves by all three, and one on a face by its point in the face's axes: neither has one

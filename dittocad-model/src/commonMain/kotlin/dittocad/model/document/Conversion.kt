@@ -200,6 +200,7 @@ class Conversions(private val scripts: Frontend) {
         val profile = when (val shape = extrusion.profile) {
             is Profile.Rectangle -> ProfileDefinition.Rectangle(shape.width.toMaths(), shape.height.toMaths())
             is Profile.Circle -> ProfileDefinition.Circle(shape.radius.toMaths())
+            is Profile.Polygon -> ProfileDefinition.Polygon(shape.radius.toMaths(), shape.sides.toMaths(), shape.angle.toMaths())
             is Profile.Sketched, is Profile.Faced -> error("a sketch's or a face's extrusion is converted as one")
         }
         return Conversion.Converted(

@@ -13,7 +13,7 @@ import kotlin.test.assertNotNull
 
 /**
  * Any flat face drags along its normal (owner reports 4b, 263 and 281): a face its maker's size moves keeps that size's
- * handle; any other adds a face move of it, and dragging it again changes that face move, as one edit a drag.
+ * handle; any other moves its own place, held by its maker, adding nothing (report 166), as one edit a drag.
  */
 class FaceMoveHandleTest {
     // The block's height set by a parameter of the part: no number of its script moves its top.
@@ -48,28 +48,25 @@ class FaceMoveHandleTest {
     }
 
     @Test
-    fun anyOtherFlatFaceAddsAPressPullAndDraggingItAgainChangesThatOne() {
+    fun anyOtherFlatFaceMovesItsOwnPlaceAndDraggingItAgainChangesThatPlace() {
         val top = topOf(block)
+        val high = top.face.edges.maxOf { it.startVertex.position.z }
         val (key, handle) = handleOf(top)
         assertEquals(null, key, "no feature's size moves it")
-        assertEquals(0.0, handle.length, "a new face move starts from where the face is")
-        assertEquals(HandleName.FACE_MOVE, handle.name, "named so a click on it opens none of the maker's sizes")
+        assertEquals(0.0, handle.length, "the face stands where it was made")
+        assertEquals(HandleName.DISTANCE, handle.name, "the face's own place")
         drag(key, handle, 5.0)
-        val added = faceMoves().single()
-        assertEquals("5 mm", (added.definition as FaceMoveFeature).distance)
+        assertEquals(emptyList(), faceMoves(), "a face moved is no element (report 166)")
         val still = assertIs<Selection.Faces>(sample.view.selection, "the face stays picked as it moves").faces.single()
         assertEquals(top.face.name, still.face.name, "the same face, moved, its name kept: nothing added, nothing cut")
         drag(key, handle, 8.0)
-        assertEquals(listOf("8 mm"), faceMoves().map { (it.definition as FaceMoveFeature).distance }, "the same one, changed")
-        // The moved face, picked again, drags that face move's distance.
+        // The moved face, picked again, drags from where it now stands.
         val (again, pulled) = handleOf(sample.scene.faces.first { it.body == still.body && it.face.name == still.face.name })
         assertEquals(8.0, pulled.length, 1e-9)
         drag(again, pulled, 2.0)
-        assertEquals(listOf("10 mm"), faceMoves().map { (it.definition as FaceMoveFeature).distance }, "no second face move")
-        // The face move selected shows the same handle, on the face it moved.
-        sample.view.select(Selection.Feature(added.id))
-        val (feature, handles) = assertNotNull(handlesShown(sample))
-        assertEquals(added.id, feature)
-        assertEquals(listOf(10.0), handles.filter { it.name == HandleName.DISTANCE }.map { it.length })
+        assertEquals(emptyList(), faceMoves(), "still no element")
+        assertEquals(1, sample.part.feature(block).faceLocations.size, "one place, held by the block")
+        val moved = sample.scene.faces.first { it.body == still.body && it.face.name == still.face.name }
+        assertEquals(high + 10.0, moved.face.edges.maxOf { it.startVertex.position.z }, 1e-9)
     }
 }

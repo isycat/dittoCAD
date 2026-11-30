@@ -10,10 +10,9 @@ import kotlin.test.assertTrue
  * own actions, the void's the view's commands and what can be made.
  */
 class ContextMenuTest {
+    // What is made from nothing. Box, cylinder and prism are left out: on a flat face they stand on it, the face's own.
     private val creates = setOf(
         SketchCommands.NEW_SKETCH,
-        Commands.ADD_BOX,
-        Commands.ADD_CYLINDER,
         Commands.ADD_SPHERE,
         Commands.ADD_PLANE,
         Commands.ADD_LINE,
@@ -52,6 +51,17 @@ class ContextMenuTest {
             val held = menuOf(pick)
             assertTrue(held.isNotEmpty(), "something to do")
             assertTrue((held intersect creates).isEmpty() && (held intersect views).isEmpty(), "only the item's own: $held")
+        }
+    }
+
+    @Test
+    fun aFlatFacesMenuOffersTheSolidsThatStandOnItAndAVolumesDoesNot() {
+        val solids = listOf(Commands.ADD_BOX, Commands.ADD_CYLINDER, Commands.ADD_PRISM)
+        val onFace = menuOf { it.scene.faces.first().let { face -> Selection.Faces(listOf(face)) } }
+        assertTrue(solids.all { it in onFace }, "$onFace")
+        listOf<(Session) -> Selection>({ Selection.Feature(FeatureId("F1")) }, { Selection.Part(it.active) }).forEach { pick ->
+            val held = menuOf(pick)
+            assertTrue(solids.none { it in held }, "$held")
         }
     }
 

@@ -121,7 +121,9 @@ class ToolFocusTest {
             focusedField(field.label).onFirst().performTextInput(typed)
             focusedField(field.label).onFirst().performKeyInput { pressKey(Key.Enter) }
             waitForIdle()
-            val written = leadingValue(session.part.feature(id).definition).orEmpty()
+            // A face move of a face its own volume holds is that face's own place moved once applied (report 166).
+            val written = session.part.featureOrNull(id)?.let { leadingValue(it.definition) }
+                ?: session.part.feature(FeatureId("F1")).faceLocations.single().location.single { !it.startsWith("0") }
             assertTrue(written.startsWith(typed), "${definition::class.simpleName}: typing $typed and Enter wrote $written")
             assertEquals(null, session.openTool(), "${definition::class.simpleName}: Enter in its value closes its tool")
             session.undo()
@@ -136,7 +138,11 @@ class ToolFocusTest {
             focusedField(field.label).onFirst().performKeyInput { pressKey(Key.Enter) }
             waitForIdle()
             assertEquals(null, session.openTool(), "${definition::class.simpleName}: Enter with nothing typed closes its tool")
-            assertTrue(session.part.featureOrNull(kept) != null, "${definition::class.simpleName}: Enter with nothing typed keeps it")
+            val placed = definition is FaceMoveFeature && session.part.feature(FeatureId("F1")).faceLocations.isNotEmpty()
+            assertTrue(
+                session.part.featureOrNull(kept) != null || placed,
+                "${definition::class.simpleName}: Enter with nothing typed keeps it",
+            )
             session.undo()
             session.view.select(Selection.Empty)
             waitForIdle()

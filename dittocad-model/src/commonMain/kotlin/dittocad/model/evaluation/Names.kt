@@ -225,10 +225,10 @@ object Names {
     private val FACE_NAME = Regex("""\b[A-Z]\d+(?:$BETWEEN|(?:/[\w-]+)?(?:\.[\w-]+)+)$SPLITS""")
 
     // A script's primitive as its faces' names stem from it, `box0`, and what builds on one, `pattern1`.
-    private val PRIMITIVE = Regex("""(box|cylinder|revolve|pattern|mirror|cut)\d+|\d+""")
+    private val PRIMITIVE = Regex("""(box|cylinder|prism|revolve|pattern|mirror|cut)\d+|\d+""")
 
     // A primitive by its kind's name, where a script's volume name ends: never a bare number, which a name may hold.
-    private val NAMED_PRIMITIVE = Regex("""(box|cylinder|revolve|pattern|mirror|cut)\d+""")
+    private val NAMED_PRIMITIVE = Regex("""(box|cylinder|prism|revolve|pattern|mirror|cut)\d+""")
 
     // A file's face named after its solid and its place there, counted from 0, as a STEP file's import names it.
     private val FILE_FACE = Regex("""(.+)[. ]face(\d+)(\.half)?""")

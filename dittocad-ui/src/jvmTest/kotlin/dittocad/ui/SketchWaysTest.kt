@@ -130,6 +130,40 @@ class SketchWaysTest {
     }
 
     @Test
+    fun aPolygonsAngleTypedThirdHoldsItsFirstCorner() {
+        typedPolygon("12, 6, 15")
+        val angle = definition().constraints.filterIsInstance<SketchConstraint.Angle>().single()
+        assertEquals("15 deg", angle.value, "held at the angle typed, a dimension like any other")
+        val corners = definition().curves.filterIsInstance<SketchCurve.Line>().filterNot { it.construction }
+            .map { solved().geometry.points.getValue(it.start) }
+        val wanted = Vec2(12 * kotlin.math.cos(Math.toRadians(15.0)), 12 * kotlin.math.sin(Math.toRadians(15.0)))
+        assertTrue(corners.any { it.distanceTo(wanted) < 1e-6 }, "a corner 15 degrees round from x: $corners")
+        assertEquals(emptySet(), solved().conflicting)
+        assertEquals(null, part.view.sketch.polygonAngle, "the next polygon turns freely again")
+    }
+
+    @Test
+    fun aPolygonWithoutAnAngleTakesALevelSideAtOnce() {
+        typedPolygon("12, 6")
+        assertTrue(definition().constraints.none { it is SketchConstraint.Angle }, "no angle held unless typed")
+        val side = definition().curves.filterIsInstance<SketchCurve.Line>().first { !it.construction }
+        part.editSketch(checkNotNull(part.view.sketch.feature)) { it.constrained(SketchConstraint.Horizontal(side.id)) }
+        val (start, end) = solved().geometry.points.let { it.getValue(side.start) to it.getValue(side.end) }
+        assertTrue(abs(start.y - end.y) < 1e-6, "the side held level: $start, $end")
+        assertEquals(emptySet(), solved().conflicting)
+    }
+
+    private fun typedPolygon(typed: String) {
+        part.newSketch()
+        part.view.sketch.use(SketchTool.POLYGON)
+        click(0.0, 0.0)
+        val at = camera.project(Vec3(15.0, 5.0, 0.0), size.first, size.second)!!.pixel.let { Offset(it.x.toFloat(), it.y.toFloat()) }
+        pointer().hover(at)
+        typed.forEach { part.typeSize(it) }
+        assertTrue(part.placeTyped())
+    }
+
+    @Test
     fun theCircleButtonsHoldMenuTakesTheOtherWays() = uiTest {
         part.newSketch()
         setContent { App(workspace) }

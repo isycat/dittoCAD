@@ -36,8 +36,9 @@ internal object Slabs {
         val moved = body.facesCalled(face).singleOrNull()?.takeIf { it.surface is Plane } ?: return null
         val sweep = Sweep(body, moved, distance, tolerance.over(body))
         val prism = Prisms.of(moved, distance, SLAB, tolerance).orNull()?.takeUnless { pieced(body, moved, sweep.tolerance) }
-        val slab = prism?.let { laid(sweep, it) }
-        val walls = slab?.let { wallsOf(sweep, prism, it) } ?: return null
+        val laidSlab = prism?.let { whole -> laid(sweep, whole)?.let { it to listOf(whole) } ?: byLoops(sweep, moved, distance, tolerance) }
+        val (slab, prisms) = laidSlab ?: return null
+        val walls = wallsOf(sweep, prisms, slab) ?: return null
         val joined = if (sweep.out) Booleans.union(body, slab, tolerance) else Booleans.subtract(body, slab, tolerance)
         return joined.orNull()?.let { named(it, face, endOf(sweep.out), sweep.out) }
             ?.takeIf { walled(it, face, walls) && BodyCheck.soundSince(it, listOf(body), sweep.tolerance) }
@@ -80,13 +81,39 @@ internal object Slabs {
     }
 
     /**
-     * [prism], what the [sweep] makes with straight sides, with each side laid on the wall beside the edge it rises from
-     * where that wall does not run on along the move: the prism itself where all of them do; null where a side is not
-     * found or cannot be laid so. A side holds the slab on the wall's side of the wall's surface where it faces as the
-     * wall does, and on its other side where it faces against it, as at the end of a hole the face is moved across.
+     * The slab of [moved], a face of several loops, laid one loop at a time: each loop's prism laid on the walls beside
+     * that loop alone, and those of its holes taken from its outer loop's. A hole's walls that lean out across the
+     * outer wall's, as a slot's drafted ends past a rim, then open the slab's side there instead of crossing it, which
+     * no one laying of the whole can. With the prisms the sides were found on; null where a loop's cannot be laid.
      */
-    private fun laid(sweep: Sweep, prism: Body): Body? {
-        val leaning = sweep.beside.filterNot { (edge, wall) -> wall.surface.runsAlong(sweep.far, sweep.tolerance, edge.midpoint) }
+    private fun byLoops(sweep: Sweep, moved: Face, distance: Double, tolerance: Tolerance): Pair<Body, List<Body>>? {
+        val outer = moved.loops.maxBy { loop -> loop.coedges.map { it.edge.bounds }.reduce(Aabb::union).size.length }
+        val loops = (listOf(outer) + moved.loops.filter { it !== outer }).takeIf { it.size > 1 }.orEmpty()
+        val prisms = loops.mapIndexedNotNull { index, loop ->
+            // A hole's loop runs the other way round the face: alone it bounds the hole's region the right way round.
+            val alone = Face(moved.surface, moved.forward, listOf(if (index == 0) loop else loop.reversed()), moved.name)
+            Prisms.of(alone, distance, if (index == 0) SLAB else "$SLAB$index", tolerance).orNull()
+        }
+        val laid = loops.zip(prisms).mapNotNull { (loop, prism) ->
+            val edges = loop.coedges.mapTo(HashSet()) { it.edge }
+            laid(sweep, prism, sweep.beside.filter { it.first in edges })
+        }
+        if (loops.isEmpty() || laid.size != loops.size) return null
+        val slab = laid.drop(1).fold<Body, Body?>(laid.first()) { made, hole ->
+            made?.let { Booleans.subtract(it, hole, tolerance).orNull() }
+        }
+        return slab?.let { it to prisms }
+    }
+
+    /**
+     * [prism], what the [sweep] makes with straight sides, with each side laid on the wall beside the edge it rises from
+     * where that wall does not run on along the move, the walls [beside] its edges: the prism itself where all of them
+     * do; null where a side is not found or cannot be laid so. A side holds the slab on the wall's side of the wall's
+     * surface where it faces as the wall does, and on its other side where it faces against it, as at the end of a hole
+     * the face is moved across.
+     */
+    private fun laid(sweep: Sweep, prism: Body, beside: List<Pair<Edge, Face>> = sweep.beside): Body? {
+        val leaning = beside.filterNot { (edge, wall) -> wall.surface.runsAlong(sweep.far, sweep.tolerance, edge.midpoint) }
         val onto = leaning.mapNotNull { (edge, wall) ->
             sweep.sideOf(prism, edge)?.let { side ->
                 val held = (wall.normalAt(edge.midpoint) dot side.normalAt(edge.midpoint)) > 0.0
@@ -96,23 +123,24 @@ internal object Slabs {
         return when {
             leaning.isEmpty() -> prism
             onto.size != leaning.size || onto.map { it.first }.toSet().size != onto.size -> null
-            else -> outcomeOf { Resurfacing(prism, OntoWalls(onto.toMap()), sweep.tolerance).result() }.orNull()
+            else -> outcomeOf { Resurfacing(prism, OntoWalls(onto.toMap(), sweep.tolerance), sweep.tolerance).result() }.orNull()
                 ?.takeIf { BodyCheck.findings(it, sweep.tolerance).isEmpty() }
         }
     }
 
     /**
      * The walls beside the face that the [sweep] takes it into, each reaching as far as the [slab]'s far end runs along
-     * the side over that wall, found as it rose from the [prism]; null where one does not. A wall the face moves away
-     * from is made longer by the slab, and is not asked how far it goes.
+     * the side over that wall, found as it rose from one of the [prisms]; null where one does not. A wall the face moves
+     * away from is made longer by the slab, and is not asked how far it goes.
      */
-    private fun wallsOf(sweep: Sweep, prism: Body, slab: Body): Set<FaceName>? {
-        val end = slab.facesCalled(endOf(sweep.out)).singleOrNull() ?: return null
+    private fun wallsOf(sweep: Sweep, prisms: List<Body>, slab: Body): Set<FaceName>? {
+        val end = slab.facesAnswering(endOf(sweep.out)).ifEmpty { return null }.flatMapTo(HashSet()) { it.edges }
         val taken = sweep.beside.filter { (edge, wall) -> into(wall, edge, sweep.shift) }
         return taken.takeIf {
             it.all { (edge, wall) ->
-                val side = sweep.sideOf(prism, edge)?.let { named -> slab.facesCalled(named.name).singleOrNull() } ?: return null
-                reaches(wall, end.edges.filter { it in side.edges }, sweep.tolerance)
+                val rising = prisms.firstNotNullOfOrNull { prism -> sweep.sideOf(prism, edge) }
+                val side = rising?.let { named -> slab.facesCalled(named.name).singleOrNull() } ?: return null
+                reaches(wall, side.edges.filter { it in end }, sweep.tolerance)
             }
         }?.mapTo(HashSet()) { it.second.name }
     }

@@ -5,6 +5,7 @@ import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchPointId
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -84,10 +85,18 @@ private const val NEARLY_IN_LINE = 1e-9
 
 /**
  * A regular polygon of [sides] about [centre] with a corner at [corner] (report 503): its corners on a construction
- * circle round the centre, its sides held equal, so it stays regular as it is sized, turned or moved. Returns the
- * sketch and the circle, which a radius typed holds; null where the corner is on the centre.
+ * circle round the centre, its sides held equal, so it stays regular as it is sized, turned or moved. Where [angle] is
+ * given, the first corner is held that far round from the sketch's x axis: a construction line from the centre to it at
+ * [angle] to a level one from the centre to the circle, a dimension like any other. Without one it turns freely, so a
+ * side can be held level or parallel at once. Returns the sketch and the circle, which a radius typed holds; null where
+ * the corner is on the centre.
  */
-fun SketchDefinition.withPolygon(centre: Placed, corner: Placed, sides: Int): Pair<SketchDefinition, SketchCurveId>? {
+fun SketchDefinition.withPolygon(
+    centre: Placed,
+    corner: Placed,
+    sides: Int,
+    angle: String? = null,
+): Pair<SketchDefinition, SketchCurveId>? {
     val radius = centre.at.distanceTo(corner.at).takeIf { it > 0.0 } ?: return null
     val start = atan2(corner.at.y - centre.at.y, corner.at.x - centre.at.x)
     val (withCentre, middle) = pointAt(centre)
@@ -101,7 +110,29 @@ fun SketchDefinition.withPolygon(centre: Placed, corner: Placed, sides: Int): Pa
         sketch.addingCurve { SketchCurve.Line(it, corners[at], corners[(at + 1) % sides]) }.let { (next, id) -> next to made + id }
     }
     val held = corners.map { SketchConstraint.OnCurve(it, circle) } + lines.zipWithNext { a, b -> SketchConstraint.Equal(a, b) }
-    return held.fold(withSides) { sketch, constraint -> sketch.constrained(constraint) } to circle
+    val polygon = held.fold(withSides) { sketch, constraint -> sketch.constrained(constraint) }
+    return (angle?.let { polygon.turnedHeld(middle, first, circle, centre.at + Vec2(radius, 0.0), it) } ?: polygon) to circle
+}
+
+/**
+ * [this] with the line from [middle] to [corner] held at [angle] to a level line from [middle] to [circle], drawn to
+ * [level], both construction lines.
+ */
+private fun SketchDefinition.turnedHeld(
+    middle: SketchPointId,
+    corner: SketchPointId,
+    circle: SketchCurveId,
+    level: Vec2,
+    angle: String,
+): SketchDefinition {
+    val (withEnd, end) = addingPoint(level.x, level.y)
+    val (withAxis, axis) = withEnd.addingCurve { SketchCurve.Line(it, middle, end, construction = true) }
+    val (withSpoke, spoke) = withAxis.addingCurve { SketchCurve.Line(it, middle, corner, construction = true) }
+    return listOf(
+        SketchConstraint.Horizontal(axis),
+        SketchConstraint.OnCurve(end, circle),
+        SketchConstraint.Angle(axis, spoke, angle),
+    ).fold(withSpoke) { sketch, constraint -> sketch.constrained(constraint) }
 }
 
 /** The corners of a regular polygon of [sides] about [centre] with one at [corner], as the tool previews it. */

@@ -97,7 +97,8 @@ private const val REST_NANOS = 20_000_000_000L
  * for [seconds] seconds, and prints for each how many frames there were, how long the middle one, the slowest 1% and
  * the slowest of all took, and how many took over [LATE_MILLIS] ms: while the file
  * opens; the view turned with the window as it opened, the size of the screen and put back; the view zoomed; the pointer
- * swept over the model; faces clicked; the tab switched to the start page and back; the view turned by dragging. The
+ * swept over the model; faces clicked; the tab switched to the start page and back, and a part entered and left, again once nothing works behind the window;
+ * the view turned by dragging. Each phase prints what it allocated, all threads' and the window's own. The
  * pointer is moved by mouse events posted inside the app, never the system's, and the window is far off every screen
  * and never takes the keyboard. The frames the GPU showed are printed
  * each second, with the longest wait between two (dittocad.frameStats), and for each phase how evenly the model's own
@@ -157,21 +158,38 @@ internal suspend fun orbitCheck(
     val settling = System.nanoTime()
     while (session.workingBehind() && System.nanoTime() - settling < OPEN_NANOS) delay(SETTLE_AFTER_MILLIS)
     orbitStarts(session, target, "with nothing at work behind the window")
+    switching(workspace, session, limit, ", with nothing at work behind the window")
     // Untouched, as a person leaves a file open: what the app keeps of the memory it took once nothing works.
     paced("at rest", REST_NANOS) {}
     watch?.close()
 }
 
 /**
+ * The tab switched to the start page and back, and a part entered and left, each phase's name ending in [after]: once
+ * as a person does it while the file's work goes on, and once with nothing at work, where what a switch allocates is
+ * the switch's alone.
+ */
+private suspend fun switching(workspace: Workspace, session: Session, limit: Long, after: String) {
+    val part = workspace.tabs.firstOrNull { it is Tab.Part && it.session === session }
+    if (part != null) {
+        paced("switching to the start page and back$after", limit) { frame ->
+            if (frame % TAB_FRAMES == 0) workspace.show(if (frame / TAB_FRAMES % 2 == 0) Tab.Start else part)
+        }
+        workspace.show(part)
+    }
+    enteringAPart(session, limit, after)
+}
+
+/**
  * A part of [session]'s document entered and left in turn, as a double click on it and Back do: another part than the
  * one open where a part is open, else the first. Nothing where the document holds no other part to enter.
  */
-private suspend fun enteringAPart(session: Session, limit: Long) {
+private suspend fun enteringAPart(session: Session, limit: Long, after: String) {
     val view = session.view
     val (inPart, active, assembly) = Triple(view.inPart, session.active, view.assembly)
     val entered = session.document.parts.map { it.id }.firstOrNull { !inPart || it != active } ?: return
     val leave = { if (assembly != null) view.enterAssembly(assembly) else view.enterPart(active.takeIf { inPart }) }
-    paced("entering a part and leaving it", limit) { frame ->
+    paced("entering a part and leaving it$after", limit) { frame ->
         if (frame % TAB_FRAMES == 0) if (frame / TAB_FRAMES % 2 == 0) view.enterPart(entered) else leave()
     }
     leave()
@@ -250,14 +268,7 @@ private suspend fun pointerChecks(workspace: Workspace, session: Session, target
         }
     }
     chamferCheck(session, limit, turn)
-    val part = workspace.tabs.firstOrNull { it is Tab.Part && it.session === session }
-    if (part != null) {
-        paced("switching to the start page and back", limit) { frame ->
-            if (frame % TAB_FRAMES == 0) workspace.show(if (frame / TAB_FRAMES % 2 == 0) Tab.Start else part)
-        }
-        workspace.show(part)
-    }
-    enteringAPart(session, limit)
+    switching(workspace, session, limit, "")
     // Pressed on the bare view's middle with nothing picked, so the drag turns the view: on a picked face's handle, a
     // size or a panel, it would drag that instead, and the view would not turn at all.
     session.view.select(Selection.Empty)
@@ -364,6 +375,8 @@ private suspend fun paced(name: String, each: (Int) -> Unit = {}, more: () -> Bo
     var last = System.nanoTime()
     val began = last
     val surfaceBefore = surfaceNow()
+    val allocatedBefore = allocated()
+    val ownBefore = threads.currentThreadAllocatedBytes
     // When the slowest frame ended, by the clock: what a recording of the run is searched at.
     var worst = 0L to java.time.LocalTime.now()
     var told = 0
@@ -408,12 +421,21 @@ private suspend fun paced(name: String, each: (Int) -> Unit = {}, more: () -> Bo
     println(
         "orbit check, $name, the GPU holds ${held.buffers / BYTES_IN_MB} MB of buffers and " +
             "${held.textures / BYTES_IN_MB} MB of textures; " +
-            "the heap is ${heap.totalMemory() / BYTES_IN_MB} MB, ${(heap.totalMemory() - heap.freeMemory()) / BYTES_IN_MB} MB of it in use",
+            "the heap is ${heap.totalMemory() / BYTES_IN_MB} MB, " +
+            "${(heap.totalMemory() - heap.freeMemory()) / BYTES_IN_MB} MB of it in use; " +
+            "${(allocated() - allocatedBefore) / BYTES_IN_MB} MB allocated, " +
+            "${(threads.currentThreadAllocatedBytes - ownBefore) / BYTES_IN_MB} MB of it on the window's thread",
     )
     wgpuHeldSaid()?.let { println("orbit check, $name, wgpu holds $it") }
     HeldGeometry.said()?.let { println("orbit check, $name, the views hold for the GPU: $it") }
     return took.size
 }
+
+/** The threads' allocation counts: what a phase allocated, all threads' and the window's own. */
+private val threads = java.lang.management.ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
+
+/** The bytes every live thread has allocated so far. */
+private fun allocated(): Long = threads.totalThreadAllocatedBytes
 
 /** [pace], of frames presented over [seconds] seconds, in words and milliseconds. */
 internal fun paceSaid(pace: Pace, seconds: Double): String {

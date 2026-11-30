@@ -71,9 +71,9 @@ class PausedIsNoFailureTest {
         setContent {
             MaterialTheme {
                 InspectorButtons {
-                    EditAction("Open this feature to edit it") {}
+                    EditAction("Open this element to edit it") {}
                     SuppressAction(suppressed = false) {}
-                    DeleteButton("Delete this feature") {}
+                    DeleteButton("Delete this element") {}
                 }
             }
         }

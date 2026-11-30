@@ -31,6 +31,7 @@ import com.isycat.compose.ui.rememberTitleBarWindow
 import com.isycat.compose.ui.rememberWindowStateIn
 import dittocad.render.ReadbackImage
 import dittocad.render.SurfaceAsked
+import dittocad.render.startGpuAhead
 import dittocad.ui.APP_NAME
 import dittocad.ui.App
 import dittocad.ui.DesktopFiles
@@ -112,6 +113,8 @@ fun main(args: Array<String>) {
     val launch = Launch.of(args).also { neverCollectOnASchedule() }
     // The driver is set up for Direct3D while the app starts, not by the window's first frame on the window's thread.
     Direct3DStart.start()
+    // So is wgpu: its library, its instance and the adapters it finds, ready for the GPU's context on the window.
+    startGpuAhead()
     darkWindows(java.awt.Color(DittoColorScheme.background.toArgb()))
     if (launch.orbitCheck != null) System.setProperty("dittocad.frameStats", "true")
     runCheck(launch)
@@ -232,8 +235,8 @@ private fun warmUpAndOpen(launch: Launch, workspace: Workspace, engine: EngineTh
 }
 
 /**
- * Once the window's first frame has drawn: the GPU makes ready all a model's first picture and first turns need, while
- * the start page covers the model's place (or before a file named at launch has opened), the opening [card] closes, and
+ * As the window comes to show, the GPU makes ready all a model's first picture and first turns need, while the start page
+ * covers the model's place (or while a file named at launch opens); once its first frame has drawn, the opening [card] closes, and
  * the interface a first pick composes is warmed a frame at a time ([warmUp], an [InterfaceWarmUp]) until a file opens,
  * its model evaluated on the engine's thread: from launch where [warmUp] was made then, else from the first composition.
  */
@@ -248,12 +251,14 @@ internal fun Opened(
     LaunchedEffect(Unit) {
         // The warm-up's model is evaluated on the engine's thread from now, where it was not from launch.
         val warm = warmUp ?: InterfaceWarmUp(workspace.evaluations.warming)
+        // The GPU's context is made and the warm-up drawn on the frames' thread as the window comes to show, beside the
+        // window's first frame and a file opening, not after them: in the smoothing the view draws in alone, those nobody
+        // chose compiling their own when chosen.
+        (drawing as? ModelSurface)?.warmUp(workspace.viewing.smoothing)
         // The first frame has drawn by the time the second one starts.
         withFrameNanos { }
         // The window's own device holds the driver set up from here: the one made ahead goes.
         Direct3DStart.release()
-        // In the smoothing the view draws in alone: those nobody chose compile their own when chosen.
-        (drawing as? ModelSurface)?.warmUp(workspace.viewing.smoothing)
         withFrameNanos { }
         card?.close()
         // And what the window composes for a first pick, a frame of it between the window's own, until a file opens.

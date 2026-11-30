@@ -57,7 +57,6 @@ import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.HandleOwner
-import dittocad.model.document.ImportedFeature
 import dittocad.model.document.PartId
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.locationHolderOf
@@ -1461,21 +1460,27 @@ private fun madeFaceHandles(session: Session, face: FaceKey, of: (FeatureId) -> 
  */
 private fun movedAloneHandles(session: Session, face: FaceKey, mesh: FaceMesh?, on: BodyId?): Pair<FeatureId?, List<Handle>>? {
     val moving = session.part.faceMoving(face.face.name, on)?.let(session.part::feature)
-    // A flat face of a solid read from a file is carried along by its solid, not pressed or pulled, until a face move moves it.
+    // A flat face its own volume holds the place of is carried along by that volume, not pressed or pulled into a row of
+    // its own, until a face move moves it (Model: a face moved is not an element).
     val placed = moving == null && placedBySolid(session, face, on)
     val pressing = faceMoveOf(session, face, mesh, moving, on, pressed = !placed) ?: return null
     val placing = if (placed) placingHandleOf(session, face, on, pressing) else null
     return (moving?.id) to listOf(placing ?: pressing)
 }
 
-/** Whether [face] is a flat face of a solid read from a file, which holds its place ([placingHandleOf]). */
+/**
+ * Whether [face] is a flat face whose own volume holds its place ([placingHandleOf]): pulled, it changes a size that
+ * volume already has. A face of a composite element is not: the composite is a boundary the user set, so a face pulled
+ * past it is an extension of its own.
+ */
 private fun placedBySolid(session: Session, face: FaceKey, on: BodyId?): Boolean = face.face.surface is Plane &&
-    (session.part.locationHolderOf(FaceReference(face.face.name.value), on)?.definition as? ImportedFeature)?.fromFile == true
+    session.part.locationHolderOf(FaceReference(face.face.name.value), on)?.definition.let { it != null && it !is FaceMoveFeature } &&
+    session.faceMoveLevel(face.face.name) == session.part.featureOrNull(makerOf(face.face.name))?.element
 
 /**
- * The handle that carries flat [face] of a solid read from a file along its normal as [pressing], the handle of a new
- * extension or cut of it, would: the solid holds the face's location (Model: attributes), so a plain pull changes the
- * solid's own face and adds nothing (report 470). Its length is how far the face stands from where the file put it,
+ * The handle that carries flat [face] along its normal as [pressing], the handle of a new extension or cut of it, would:
+ * its own volume, a solid read from a file or any other, holds the face's location (Model: attributes), so a plain pull
+ * changes that volume's own face and adds nothing (reports 470, 166). Its length is how far the face stands from where the file put it,
  * so it drags back past there as an extension's does, and is its distance, typed where its handle is tapped. A round
  * face keeps [pressing], which changes its radius; and so does a face the solid cannot hold the place of. Null where
  * neither holds.

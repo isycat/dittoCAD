@@ -357,6 +357,7 @@ private fun renamedAll(solids: List<Solid>, body: String, first: Int): Pair<List
 internal fun primitiveKind(profile: Profile): String = when (profile) {
     is Profile.Rectangle -> "box"
     is Profile.Circle -> "cylinder"
+    is Profile.Polygon -> "prism"
     is Profile.Sketched, is Profile.Faced -> "extrude"
 }
 
@@ -486,7 +487,7 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
         }
 
     override val functions: List<CustomFunctionDefinition> =
-        arithmetic() + products() + solids() + repeats() + gears() + declarations() + maths.functions
+        arithmetic() + products() + solids() + profiles() + repeats() + gears() + declarations() + maths.functions
 
     private fun arithmetic(): List<CustomFunctionDefinition> = ScriptType.measures.flatMap { type ->
         val t = type.written
@@ -574,18 +575,6 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
             },
             operator(s, "plus", s, s) { i, subject, args -> solid(Solid.Union(listOf(solidOf(subject), solidOf(args[0]))), i) },
             operator(s, "minus", s, s) { i, subject, args -> solid(Solid.Subtraction(solidOf(subject), listOf(solidOf(args[0]))), i) },
-            global("rectangle", ScriptType.PROFILE.written, listOf("width" to l, "height" to l)) { i, args ->
-                val (width, height) = lengths(args, "rectangle", "width", "height")
-                profile(Outline(Profile.Rectangle(width.expression, height.expression)), i)
-            },
-            global("circle", ScriptType.PROFILE.written, listOf("radius" to l)) { i, args ->
-                val (radius) = lengths(args, "circle", "radius")
-                profile(Outline(Profile.Circle(radius.expression)), i)
-            },
-            member(ScriptType.PROFILE.written, "at", ScriptType.PROFILE.written, listOf("x" to l, "y" to l)) { i, subject, args ->
-                val (x, y) = lengths(args, "at", "x", "y")
-                profile(outlineOf(subject).copy(x = x.expression, y = y.expression), i)
-            },
             global("revolve", s, listOf("profile" to ScriptType.PROFILE.written, "angle" to a)) { i, args ->
                 val outline = outlineOf(args[0])
                 val angle = measure(args[1]).also { run.role(it, "revolve.angle") }
@@ -599,6 +588,39 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
             },
             global("cut", s, listOf("target" to s, "tools" to s), vararg = true) { i, args ->
                 solid(Solid.Subtraction(solidOf(args[0]), solids(args[1], i)), i)
+            },
+        )
+    }
+
+    /** The profiles a script draws, and the prism swept from a polygon. */
+    private fun profiles(): List<CustomFunctionDefinition> {
+        val (l, a, s) = ScriptType.entries.map { it.written }
+        return listOf(
+            global("prism", s, listOf("radius" to l, "sides" to "Int", "height" to l, "angle" to a), defaults = NO_TURN) { i, args ->
+                val (radius) = lengths(args, "prism", "radius")
+                // Its sides and its angle are read as a polygon's; its height as a length, after its sides.
+                val (_, sides, tall, angle) = args
+                val height = measure(tall).also { run.role(it, "prism.height") }
+                solid(Solid.Extrusion("", polygonOf("prism", radius.expression, sides, angle, i), height.expression), i)
+            },
+            global("rectangle", ScriptType.PROFILE.written, listOf("width" to l, "height" to l)) { i, args ->
+                val (width, height) = lengths(args, "rectangle", "width", "height")
+                profile(Outline(Profile.Rectangle(width.expression, height.expression)), i)
+            },
+            global("circle", ScriptType.PROFILE.written, listOf("radius" to l)) { i, args ->
+                val (radius) = lengths(args, "circle", "radius")
+                profile(Outline(Profile.Circle(radius.expression)), i)
+            },
+            global("polygon", ScriptType.PROFILE.written, listOf("radius" to l, "sides" to "Int", "angle" to a), defaults = NO_TURN) {
+                    i,
+                    args,
+                ->
+                val (radius) = lengths(args, "polygon", "radius")
+                profile(Outline(polygonOf("polygon", radius.expression, args[1], args[2], i)), i)
+            },
+            member(ScriptType.PROFILE.written, "at", ScriptType.PROFILE.written, listOf("x" to l, "y" to l)) { i, subject, args ->
+                val (x, y) = lengths(args, "at", "x", "y")
+                profile(outlineOf(subject).copy(x = x.expression, y = y.expression), i)
             },
         )
     }
@@ -732,6 +754,12 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
             made("rack", rack, Solid.Gear.GearKind.RACK, twice = false),
             made("herringboneRack", herringboneRack, Solid.Gear.GearKind.RACK, twice = true),
         )
+    }
+
+    /** A regular polygon of the call [kind]'s [radius], its [sides] and the [angle] its first corner is turned by, each noting its role. */
+    private fun polygonOf(kind: String, radius: Expression, sides: RuntimeValue, angle: RuntimeValue, i: Interpreter): Profile.Polygon {
+        val count = run.number(sides, i).also { (exact, value) -> run.role(Measure(exact, Quantity.number(value)), "$kind.sides") }.first
+        return Profile.Polygon(radius, count, measure(angle).also { run.role(it, "$kind.angle") }.expression)
     }
 
     /** A gear of [kind] from the call's [args] by name, each noting its role, `gear.<name>`; what a call does not take is nothing. */
@@ -1088,3 +1116,6 @@ internal fun global(
     defaults: Map<String, String> = emptyMap(),
     run: (Interpreter, List<RuntimeValue>) -> RuntimeValue,
 ) = definition(null, name, returns, parameters, vararg = vararg, defaults = defaults) { interpreter, _, args -> run(interpreter, args) }
+
+/** A polygon's first corner along its plane's first axis, unless an angle is given. */
+private val NO_TURN = mapOf("angle" to "0.deg")

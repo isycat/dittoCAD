@@ -50,8 +50,6 @@ caps	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	MO
 caps	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Material.kt	MOST_GLOW	10.0
 caps	dittocad-model/src/commonMain/kotlin/dittocad/model/document/ProjectFolder.kt	LONGEST_NAME	60
 caps	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/BlendsAsFeatures.kt	MOST_PLACES	9
-caps	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/MeshOverlap.kt	MOST_CELLS	256
-caps	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/MeshOverlap.kt	MOST_POINTS	200_000
 caps	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/Sizes.kt	MOST_PLACES	9
 caps	dittocad-numbers/src/commonMain/kotlin/dittocad/numbers/PiNode.kt	GUARD_ALLOWANCE	64
 caps	dittocad-numbers/src/commonMain/kotlin/dittocad/numbers/RationalConversions.kt	MAX_DECIMAL_EXPONENT	10_000
@@ -67,7 +65,6 @@ caps	dittocad-render/src/jvmMain/kotlin/dittocad/render/PresentTimes.kt	CAPACITY
 caps	dittocad-render/src/jvmMain/kotlin/dittocad/render/SurfaceView.kt	MOST_PACKERS	4
 caps	dittocad-render/src/jvmMain/kotlin/dittocad/render/SurfaceView.kt	MOST_TOLD	30
 caps	dittocad-ui/src/commonMain/kotlin/dittocad/ui/BlendSizes.kt	MOST_POINTS	48
-caps	dittocad-ui/src/commonMain/kotlin/dittocad/ui/Clashes.kt	PAIR_BUDGET	50_000L
 caps	dittocad-ui/src/commonMain/kotlin/dittocad/ui/FeatureValues.kt	MOST_VARIANTS	512
 caps	dittocad-ui/src/commonMain/kotlin/dittocad/ui/HandleView.kt	AXES_COUNT	3
 caps	dittocad-ui/src/commonMain/kotlin/dittocad/ui/Handles.kt	AXIS_COUNT	3
@@ -354,7 +351,6 @@ iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/FaceQu
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/RoundTheTube.kt	EDGE_STEPS	64
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/StrayWork.kt	PEAK_STEPS	20
 iterations	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/Ahead.kt	MIN_STEPS	8
-iterations	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/MeshOverlap.kt	MOST_STEPS	64
 iterations	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/Sketches.kt	TRACE_STEPS	24
 iterations	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/Threads.kt	EDGE_STEPS	16
 iterations	dittocad-numbers/src/commonMain/kotlin/dittocad/numbers/Trigonometry.kt	HALVINGS	3
@@ -446,7 +442,6 @@ samples	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/mesh/Tessellator.k
 samples	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/FaceExtent.kt	PIPE_EDGE_SAMPLES	8
 samples	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/FaceExtent.kt	PIPE_SPINE_SAMPLES	32
 samples	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/WholeFaces.kt	EDGE_SAMPLES	16
-samples	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/MeshOverlap.kt	SAMPLES_ACROSS	4.0
 samples	dittocad-ui/src/commonMain/kotlin/dittocad/ui/Between.kt	EDGE_SAMPLES	6
 samples	dittocad-viewport/src/commonMain/kotlin/dittocad/viewport/ModelFrame.kt	MULTISAMPLES	4
 structure	dittocad-constraints/src/commonMain/kotlin/dittocad/constraints/AssemblySolver.kt	AXES	3
@@ -1412,7 +1407,7 @@ thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/WholeF
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/AssemblyHolding.kt	KEPT	4
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	DECIMALS	4
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	PLANE_PLACES	3
-thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	VERSION	141
+thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	VERSION	142
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/DocumentFormat.kt	ADDS	26
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/DocumentFormat.kt	AFTER_COMPOSITES	128
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/DocumentFormat.kt	COMBINE_CHILDREN	71
@@ -1486,10 +1481,8 @@ thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/Locati
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/Locating.kt	PLACES	1_000_000_000L
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/LocationSolving.kt	SAME	1e-9
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/MadeSolving.kt	PARALLEL	1e-9
-thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/MeshOverlap.kt	FOUND	-1
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/MeshOverlap.kt	NUDGE	1.234_567e-7
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/MeshOverlap.kt	NUDGE_Y	0.7_654_321
-thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/MeshOverlap.kt	PER_CELL	8.0
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/PlainStanding.kt	STRAIGHT	1e-12
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/RemadeFromFile.kt	DEGREES_PER_TURN	360.0
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/RemadeFromFile.kt	EXACT_SHARE	1e-12

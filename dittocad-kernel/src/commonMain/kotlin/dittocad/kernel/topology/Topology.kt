@@ -8,7 +8,9 @@ import dittocad.kernel.check.Integrals
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.check.measureOf
 import dittocad.kernel.construct.BallAnew
+import dittocad.kernel.construct.Bores
 import dittocad.kernel.construct.CarriedFace
+import dittocad.kernel.construct.FaceWalk
 import dittocad.kernel.construct.Round
 import dittocad.kernel.construct.RoundWork
 import dittocad.kernel.construct.Rounds
@@ -657,6 +659,12 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     internal val sharpAmong = KeptAmong<Outcome<Rounds.Sharp>>()
 
     /**
+     * The body with the holes beside a face filled ([dittocad.kernel.construct.Bores.filled]), kept with the face and the
+     * tolerance: each step of a drag of a face moves it from the body as it was.
+     */
+    internal val filledAmong = KeptAmong<Bores.Filled?>()
+
+    /**
      * The body with the B-spline walls beside a face run on past their borders, kept with the face, the tolerance and
      * how far they run on ([dittocad.kernel.boolean.withWallsRunOnBeside]): each step of a drag of a face moves it from
      * the body as it was, and the faces run on are the same faces, with all that is worked out of them. One for each
@@ -670,6 +678,13 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
      * after another from the solid as read, and each step of a drag of the last carries the ones before it again.
      */
     internal val shiftedAmong = KeptAmong<Outcome<Body>>()
+
+    /**
+     * What the walks of a face from this body find whatever their limit ([dittocad.kernel.construct.FaceWalk.Kept]), kept
+     * with the face, the way it goes and the tolerance: each step of a drag walks the face from the body as it was, out
+     * or in.
+     */
+    internal val walkAmong = KeptAmong<FaceWalk.Kept>()
 
     val vertices: List<Vertex> by cached {
         known?.vertices ?: edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinct()

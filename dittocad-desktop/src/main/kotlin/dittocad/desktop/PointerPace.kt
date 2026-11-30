@@ -24,7 +24,7 @@ import java.util.concurrent.TimeUnit
  * the frames drawn, beat against them, so one frame took two moves and the next none, and a steady drag turned the view
  * in uneven steps (owner, 2026-11-26). The timer is kept only for a window that draws no frames, two frames late.
  */
-internal class PointerPace(private val frameNanos: Long) : EventQueue() {
+internal class PointerPace(private val frameNanos: Long, private val post: (Runnable) -> Unit = EventQueue::invokeLater) : EventQueue() {
     private var heldMove: MouseEvent? = null
     private var heldWheel: MouseWheelEvent? = null
     private val handing = HandOn(frameNanos)
@@ -45,7 +45,7 @@ internal class PointerPace(private val frameNanos: Long) : EventQueue() {
     /** The frames a second the pointer's events are handed on at most: the fastest screen's. */
     val perSecond: Long get() = NANOS_PER_SECOND / frameNanos
 
-    override fun dispatchEvent(event: AWTEvent) {
+    public override fun dispatchEvent(event: AWTEvent) {
         when {
             event is MouseWheelEvent -> keep(event)
             event is MouseEvent && (event.id == MouseEvent.MOUSE_MOVED || event.id == MouseEvent.MOUSE_DRAGGED) -> keep(event)
@@ -76,7 +76,7 @@ internal class PointerPace(private val frameNanos: Long) : EventQueue() {
             HandOn.At.FRAME -> {
                 kept.trySend(Unit)
                 // For a window that draws no frame: handed on two frames late, as a frame would have.
-                timer.schedule({ EventQueue.invokeLater { handLate(System.nanoTime()) } }, 2 * frameNanos, TimeUnit.NANOSECONDS)
+                timer.schedule({ post { handLate(System.nanoTime()) } }, 2 * frameNanos, TimeUnit.NANOSECONDS)
             }
             HandOn.At.WAITING -> Unit
         }
@@ -84,13 +84,15 @@ internal class PointerPace(private val frameNanos: Long) : EventQueue() {
 
     /**
      * Hands on what is kept as each frame of the window is drawn, from the frame's own clock: called from the window's
-     * composition, it runs as long as the window does.
+     * composition, it runs as long as the window does. The events go as a task of the window's thread of their own,
+     * [post]ed, never from inside this coroutine: handed on here, they re-enter the interface's dispatcher while it runs
+     * its tasks, which breaks its task list and the coroutines in it.
      */
     suspend fun handOnFrames() {
         while (true) {
             kept.receive()
             withFrameNanos { }
-            handFrame(System.nanoTime())
+            post { handFrame(System.nanoTime()) }
         }
     }
 

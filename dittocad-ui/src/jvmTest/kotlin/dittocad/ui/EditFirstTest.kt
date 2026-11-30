@@ -134,16 +134,17 @@ class EditFirstTest {
     }
 
     @Test
-    fun aFaceMovedBeforeDragsTheFaceMoveThatMovedIt() {
+    fun aFaceMovedBeforeDragsItsOwnPlaceAgain() {
         val sample = Session(sampleWithRisingBlock(), SampleModel.TITLE)
-        // The block's top: a parameter of the part sets its height, no handle of the script's moves it, so the first
-        // drag adds one face move.
+        // The block's top: a parameter of the part sets its height, no handle of the script's moves it, so a drag moves
+        // the block's own top, adding nothing (report 166).
         val top = { sample.face("F2") { it.facing(Vec3.Z) } }
+        val rows = sample.part.features.size
         val (first, added) = dragged(sample, top())
-        assertEquals(null to true, first to added)
-        val moved = sample.part.features.last()
-        assertEquals("extension", moved.name)
+        assertEquals(null to false, first to added)
         val (again, grew) = dragged(sample, top())
-        assertEquals(moved.id to false, again to grew, "the same face move, edited")
+        assertEquals(null to false, again to grew, "its place edited again")
+        assertEquals(rows, sample.part.features.size, "no extension or cut added")
+        assertEquals(1, sample.part.feature(FeatureId("F2")).faceLocations.size, "one place, held by the block")
     }
 }

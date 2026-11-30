@@ -50,7 +50,7 @@ internal fun FeatureDefinition.movedBy(by: List<String>): FeatureDefinition =
     placedBy(by).frozenCarried(Transform.translation(Locating.vectorOf(by, Dimension.LENGTH, emptyMap())))
 
 private fun FeatureDefinition.placedBy(by: List<String>): FeatureDefinition = when (this) {
-    is ExtrudeFeature -> if (profile is ProfileDefinition.Rectangle || profile is ProfileDefinition.Circle) {
+    is ExtrudeFeature -> if (profile is ProfileDefinition.Drawn) {
         copy(origin = plus(origin, by))
     } else {
         this

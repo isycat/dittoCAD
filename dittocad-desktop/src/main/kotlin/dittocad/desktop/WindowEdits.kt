@@ -5,6 +5,7 @@ import dittocad.kernel.geometry.Line
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.ProfileDefinition
 import dittocad.ui.Commands
+import dittocad.ui.ModelSurface
 import dittocad.ui.Pickables
 import dittocad.ui.Selection
 import dittocad.ui.Session
@@ -171,13 +172,20 @@ internal fun bugReport(
         session = made
     }
     val box = checkNotNull(session)
+    val surface = workspace.modelDrawing as? ModelSurface
+    val framesBefore = surface?.presented ?: 0
     waitUntil("the box evaluated") { !box.evaluating && box.evaluation.bodies.isNotEmpty() }
+    // The box drawn: a frame presented since it was made, so the window's middle is read with the box in it.
+    surface?.let { drawn -> waitUntil("a frame of the box presented") { drawn.presented > framesBefore } }
     onWindow { target.dispatchEvent(FocusEvent(target, FocusEvent.FOCUS_GAINED)) }
     // Report 1. The window's middle is as light
     // as F12 takes it and once Escape has closed the dialog as before.
     val window = SwingUtilities.getWindowAncestor(target)
+    // Read as the report reads it, the model's own picture over the viewport: Windows' picture of a window off the
+    // screen at times misses the GPU's surface and shows the empty viewport, light, where the report showed the box.
+    val picture = { pictureOf(window) { surface?.picture() } }
     Thread.sleep(SETTLE_MILLIS)
-    val before = steadyLight(window)
+    val before = steadyLight(picture)
     press(target, onWindow, KeyEvent.VK_F12, KeyEvent.CHAR_UNDEFINED)
     waitUntil("the bug report's dialog open") { reporting.draft != null }
     val taken = reporting.draft?.screenshot?.let(::middleLight)
@@ -189,7 +197,7 @@ internal fun bugReport(
     if (!closed) stop("Escape left the bug report's dialog open")
     if (reporting.busy) stop("Escape left a report being written")
     Thread.sleep(SETTLE_MILLIS)
-    val after = pictureOf(window).getOrNull()?.let(::middleLight)
+    val after = picture().getOrNull()?.let(::middleLight)
     if (before != null) {
         taken?.let { if (it < before * LIGHT_KEPT) stop("$BUG_REPORT: the window darkened as F12 took it ($before to $it)") }
         after?.let { if (it < before * LIGHT_KEPT) stop("$BUG_REPORT: the window stayed darker after the dialog closed ($before to $it)") }
@@ -198,16 +206,15 @@ internal fun bugReport(
 }
 
 /**
- * How light [window]'s middle is once two pictures of it a moment apart agree: the new document's box drawn as it stays.
- * One picture half a second after the box was made was at times of the window still lighter (236 or 39, where it stays
- * at 22), and the box drawn as it stays then read as the window darkened (on the PC, 2 of 5 runs, before and after
- * either thread's changes, 2026-11-26). Null where the window gives no picture.
+ * How light the window's middle is once two of its [picture]s a moment apart agree. Read from Windows' picture alone
+ * it was at times of the empty viewport, 236 or 39 where the box drawn reads 22 (on the PC under load, 2026-11-26 and
+ * 2026-11-30): Windows' picture of a window off the screen can miss the GPU's surface. Null where it gives no picture.
  */
-private fun steadyLight(window: java.awt.Window?): Double? {
-    var last = pictureOf(window).getOrNull()?.let(::middleLight) ?: return null
+private fun steadyLight(picture: () -> Result<ImageBitmap>): Double? {
+    var last = picture().getOrNull()?.let(::middleLight) ?: return null
     repeat(STEADY_TRIES) {
         Thread.sleep(STEADY_MILLIS)
-        val now = pictureOf(window).getOrNull()?.let(::middleLight) ?: return last
+        val now = picture().getOrNull()?.let(::middleLight) ?: return last
         if (kotlin.math.abs(now - last) <= STEADY_LIGHT) return now
         last = now
     }

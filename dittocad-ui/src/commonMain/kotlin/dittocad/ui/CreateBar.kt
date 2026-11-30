@@ -90,6 +90,7 @@ private val CREATES =
         SketchCommands.NEW_SPACE_SKETCH,
         Commands.ADD_BOX,
         Commands.ADD_CYLINDER,
+        Commands.ADD_PRISM,
         Commands.ADD_SPHERE,
         Commands.ADD_CODE,
         Commands.ADD_PLANE,

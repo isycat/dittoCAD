@@ -48,7 +48,7 @@ class DeleteDependentsTest {
         val before = session.part
         val question = deleteBlock()
         assertEquals(DELETE_QUESTION, question.tag)
-        assertEquals("1 feature builds on block", question.text)
+        assertEquals("1 element builds on block", question.text)
         assertEquals(listOf("Delete all 2", "Keep them", "Cancel"), question.answers.map { it.label })
         assertTrue(before === session.part, "nothing deleted yet")
         assertTrue(workspace.answerQuestion("Escape"))

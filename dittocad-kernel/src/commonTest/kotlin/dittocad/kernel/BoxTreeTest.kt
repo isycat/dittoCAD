@@ -3,6 +3,7 @@ package dittocad.kernel
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.math.nearest
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals

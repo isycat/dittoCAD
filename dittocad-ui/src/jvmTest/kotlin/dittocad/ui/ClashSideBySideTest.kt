@@ -42,9 +42,6 @@ class ClashSideBySideTest {
         { opened.resultOf(it).evaluation },
         assertNotNull(opened.placing),
         before = null,
-        // No pair over its budget: one that is asked again to its end, and how much work it takes first depends on what
-        // its worker found before, which depends on which worker came free first.
-        budget = Long.MAX_VALUE,
         width = width,
         onOwnThreads = onOwnThreads,
     )

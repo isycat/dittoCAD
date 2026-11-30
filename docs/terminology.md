@@ -21,8 +21,12 @@ own, `Model: <name>`, and `tools/check-model-rules.sh` refuses the push without 
   of elements. They are never elements, never rows, and never stored.
 - **Model: attributes.** Things have attributes: location, rotation, scale, material. A rotation always has an axis the
   person picked (an edge, a round face's axis, a construction line, or X, Y or Z through a chosen point), never an
-  implied global one. A face's location and rotation are attributes of the element the face belongs to. A face change
-  that has to fork the solid is an extension and/or cut, a visible element.
+  implied global one. A face's location and rotation are attributes of the element the face belongs to. A face moved,
+  pulled or turned that changes a size the volume already has (a plate's thickness, a wall's place) is not an element:
+  it edits that attribute, adds no element, and whatever reads the face after (a fillet round its edges, a shell) follows
+  it. An extension or cut is a visible element only where it is logically a separate piece: where the change has to
+  fork the solid (one piece of a face a later cut split), or where the user set the boundary, as faces of a composite
+  element extended past what it joins.
 - **Model: links.** A dependency between attributes is a link, made the one way snapping makes it, and stored on the
   attribute it drives: a face linked to another face (parallel, concentric, tangent, at a distance, in its plane), a
   snap and a linked size are all links. There is no second system
@@ -49,6 +53,10 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
 - **timeline**, **history**, **feature order** for the hierarchy: the hierarchy of elements holds what a person has,
   ordered by dependencies and priority. Never "timeline", "history", "rollback".
 
+- **row** when speaking to the owner or a user: ambiguous between an element and a constraint (owner, 2026-11-30).
+  Say **element** for an element, and **constraint** for a constraint listed in an element's inspector, which can be
+  removed. The word may stay in the code and in these docs for the elements panel's lines.
+
 ## Things in a document
 
 - **document**: one file, holding one or more parts. Never "project", "workspace".
@@ -57,6 +65,10 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   document as one file holds. Never "project" or "repository".
 - **part**: a separately made object in a document, with its own elements; exported on its own. Never "component",
   "body", "model" (the model is everything shown).
+- **prism**: a volume made by sweeping a regular polygon, by its radius to the corners, its sides, its angle and its
+  depth; **Add prism** makes one, as Add box and Add cylinder make theirs. Never "polygon extrusion" on a label. It is
+  regular by its **Regular** constraint, listed in its inspector: while it is there, a wall dragged moves every wall
+  alike; removed, each wall drags on its own (owner, 2026-11-30).
 - **element**: anything listed in the elements panel: a volume, a sketch, a plane, a composite element. What the
   document stores is elements, not history (owner, 2026-11-10). Never "feature" or "operation" in anything a user reads;
   "feature" is the code's name for what defines an element.
@@ -157,7 +169,9 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
 - **revolve**: a profile turned about an axis by an angle.
 - **sweep**: a profile carried along a path.
 - **loft** (to come): a volume through several profiles.
-- **extension**: a face carried outwards where no element's own size can move it; shown and edited as an extension.
+- **extension**: material added as a separate piece: a face carried outwards where it has to fork the solid, or past a
+  boundary the user set (a composite element's face); shown and edited as an extension. A face simply moved changes
+  its own element and is no extension.
   Pushed inwards it is a **cut**. Never "press-pull", "pull", "push" as an element's name (report 283).
 - **fillet**: a rounded edge; **chamfer**: a bevelled edge; **blend** is the code's word for both and never shown.
 - **what stands of a feature**: what a feature selected whole shows in the edit context: its own faces still there, and

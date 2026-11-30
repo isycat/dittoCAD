@@ -14,6 +14,12 @@ sealed interface Profile {
     data class Circle(val radius: Expression) : Profile
 
     /**
+     * A regular polygon of [sides] centred on the plane's origin, its corners on a circle of [radius], the first turned
+     * [angle] from the plane's first axis towards its second.
+     */
+    data class Polygon(val radius: Expression, val sides: Expression, val angle: Expression) : Profile
+
+    /**
      * The regions of the sketch bound to the script's sketch input [input], those [regions] names or all of them, drawn
      * where the sketch lies: an extrusion of them sweeps along the sketch's normal, its plane and origin left as they are.
      */
@@ -222,6 +228,7 @@ val Profile.sizes: List<Expression>
     get() = when (this) {
         is Profile.Rectangle -> listOf(width, height)
         is Profile.Circle -> listOf(radius)
+        is Profile.Polygon -> listOf(radius, sides, angle)
         is Profile.Sketched, is Profile.Faced -> emptyList()
     }
 
@@ -230,7 +237,7 @@ val Profile.outlineInput: String?
     get() = when (this) {
         is Profile.Sketched -> input
         is Profile.Faced -> input
-        is Profile.Rectangle, is Profile.Circle -> null
+        is Profile.Rectangle, is Profile.Circle, is Profile.Polygon -> null
     }
 
 /** The sketch and face inputs whose outlines the instruction and its parts sweep. */

@@ -9,14 +9,11 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Joining
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
-import kotlin.test.assertTrue
 
 /**
  * A search for clashes begun again, as an edit or a part's fillets found as the file opens begins it, asks only what
- * changed: the pairs it was asking of parts unchanged go on to their answers, which the next search takes, and a pair
- * its budget did not suffice for is never given it again. On the RC buggy the search began again 95 times as its parts'
- * fillets were found, and the last one asked nearly every pair anew.
+ * changed: the pairs it was asking of parts unchanged go on to their answers, which the next search takes. On the RC
+ * buggy the search began again 95 times as its parts' fillets were found, and the last one asked nearly every pair anew.
  */
 class ClashRestartTest {
     private fun cube(document: Document, name: String, at: Vec3): Document = document.addingPart(name).let { (more, part) ->
@@ -60,25 +57,5 @@ class ClashRestartTest {
         // Each pair asked twice: told to clash from its meshes, then measured.
         assertEquals(3 * 2, crowded.clashPairsAsked, "the one being asked as the edit came is not asked again")
         assertEquals(3, crowded.clashes().size)
-    }
-
-    /**
-     * A pair whose first budget did not suffice is asked to its end by the next search, after the others, and never
-     * given the budget again: on the RC buggy each search begun again spent it anew on every such pair.
-     */
-    @Test
-    fun aPairOverItsBudgetIsNotGivenItAgainByTheNextSearch() {
-        val opened = Session(three, "over again")
-        val placing = assertNotNull(opened.placing)
-        val evaluationOf = { id: PartId -> opened.resultOf(id).evaluation }
-        val first = Clashing.Search(opened.document, evaluationOf, placing, before = null, budget = 0)
-        repeat(3) { first.step() }
-        assertTrue(first.settling && !first.done, "every pair over its budget, none asked to its end")
-        first.drop()
-        val next = Clashing.Search(opened.document, evaluationOf, placing, before = first.soFar(), budget = 0)
-        while (!next.done) next.step()
-        assertEquals(3, next.asked, "each pair asked once, to its end")
-        assertEquals(3, next.found().clashes.size)
-        assertEquals(emptyList(), next.found().uncompared)
     }
 }
