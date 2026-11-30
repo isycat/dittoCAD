@@ -243,12 +243,12 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
      * Whether [hit] holds for any of the boxes holding [point] within [margin], asked in turn until one does. A node is
      * passed over where [passed] holds for the most its boxes may give: none of them can be a hit.
      */
-    fun any(point: Vec3, margin: Double, passed: (Double) -> Boolean, hit: (Int) -> Boolean): Boolean {
-        fun anyIn(node: Node): Boolean = !passed(node.most) && node.box.contains(point, margin) &&
+    fun any(point: Vec3, margin: Double, passed: ValueTest, hit: IndexTest): Boolean {
+        fun anyIn(node: Node): Boolean = !passed.holds(node.most) && node.box.contains(point, margin) &&
             when (node) {
                 is Leaf -> node.indices.indices.any { k ->
                     val index = node.indices[k]
-                    !passed(ceiling(index)) && holds(node.corners, k, point, margin) && hit(index)
+                    !passed.holds(ceiling(index)) && holds(node.corners, k, point, margin) && hit.of(index)
                 }
                 is Split -> if (node.high.most > node.low.most) anyIn(node.high) || anyIn(node.low) else anyIn(node.low) || anyIn(node.high)
             }
@@ -543,7 +543,12 @@ fun interface IndexGapValue {
  */
 fun BoxTree.nearest(point: Vec3, distance: IndexValue): Int? = nearestByGap(point) { i, _ -> distance.of(i) }
 
-/** What [BoxTree.countMeeting] asks of each box it meets: whether its [index] is counted. */
+/** Whether a value holds, asked of a number with nothing boxed, as a function's type boxes each. */
+fun interface ValueTest {
+    fun holds(value: Double): Boolean
+}
+
+/** What a search asks of each box it meets, by its [index]: whether it is counted, or a hit. */
 fun interface IndexTest {
     fun of(index: Int): Boolean
 }

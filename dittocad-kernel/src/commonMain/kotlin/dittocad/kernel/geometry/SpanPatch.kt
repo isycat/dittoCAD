@@ -144,7 +144,8 @@ internal class SpanPatch(val degreeU: Int, val degreeV: Int, val span: Parameter
      * points' differences there, by de Casteljau's steps, and the quotient's by Leibniz' rule.
      */
     fun derivatives(u: Double, v: Double): Array<Array<Vec3>> {
-        val (du, dv) = (span.toU - span.fromU) to (span.toV - span.fromV)
+        val du = span.toU - span.fromU
+        val dv = span.toV - span.fromV
         val alongU = basis(degreeU, (u - span.fromU) / du, du)
         val alongV = basis(degreeV, (v - span.fromV) / dv, dv)
         // The weighted points' derivatives, (a, b) at (a * 3 + b) * 4, four numbers each: rows along v first, then across u.
@@ -158,22 +159,42 @@ internal class SpanPatch(val degreeU: Int, val degreeV: Int, val span: Parameter
                 for (k in rows.indices) rows[k] += alongV[k / HOMOGENEOUS][j] * weighted[from + k % HOMOGENEOUS]
             }
             for (a in 0..TWO) {
-                val (times, to) = alongU[a][i] to a * (TWO + 1) * HOMOGENEOUS
+                val times = alongU[a][i]
+                val to = a * (TWO + 1) * HOMOGENEOUS
                 for (k in 0 until (TWO + 1 - a) * HOMOGENEOUS) h[to + k] += times * rows[k]
             }
         }
-        // The quotient's by Leibniz' rule, S W = N: each order less the lower orders' products, over W.
-        val n = { a: Int, b: Int -> (a * (TWO + 1) + b) * HOMOGENEOUS }
-        val w = { a: Int, b: Int -> h[n(a, b) + AXES] }
-        val vec = { a: Int, b: Int -> Vec3(h[n(a, b)], h[n(a, b) + 1], h[n(a, b) + 2]) }
-        val weight = w(0, 0)
-        val s = vec(0, 0) / weight
-        val su = (vec(1, 0) - s * w(1, 0)) / weight
-        val sv = (vec(0, 1) - s * w(0, 1)) / weight
-        val suu = (vec(2, 0) - su * (TWO * w(1, 0)) - s * w(2, 0)) / weight
-        val suv = (vec(1, 1) - su * w(0, 1) - sv * w(1, 0) - s * w(1, 1)) / weight
-        val svv = (vec(0, 2) - sv * (TWO * w(0, 1)) - s * w(0, 2)) / weight
-        return arrayOf(arrayOf(s, sv, svv), arrayOf(su, suv), arrayOf(suu))
+        // The quotient's by Leibniz' rule, S W = N: each order less the lower orders' products, over W. Worked a number
+        // at a time, as the points' arithmetic would, but with no point made between: 2.9 GB of the RC buggy's collision search.
+        val weight = h[AXES]
+        val w10 = h[sumAt(1, 0) + AXES]
+        val w01 = h[sumAt(0, 1) + AXES]
+        val w20 = h[sumAt(2, 0) + AXES]
+        val w11 = h[sumAt(1, 1) + AXES]
+        val w02 = h[sumAt(0, 2) + AXES]
+        // S and its derivatives u, v, uu, uv and vv, three numbers each.
+        val atU = AXES
+        val atV = 2 * AXES
+        val atUU = 3 * AXES
+        val atUV = 4 * AXES
+        val atVV = 5 * AXES
+        val out = DoubleArray(atVV + AXES)
+        for (k in 0 until AXES) {
+            val s = h[k] / weight
+            val su = (h[sumAt(1, 0) + k] - s * w10) / weight
+            val sv = (h[sumAt(0, 1) + k] - s * w01) / weight
+            out[k] = s
+            out[atU + k] = su
+            out[atV + k] = sv
+            out[atUU + k] = (h[sumAt(2, 0) + k] - su * (TWO * w10) - s * w20) / weight
+            out[atUV + k] = (h[sumAt(1, 1) + k] - su * w01 - sv * w10 - s * w11) / weight
+            out[atVV + k] = (h[sumAt(0, 2) + k] - sv * (TWO * w01) - s * w02) / weight
+        }
+        return arrayOf(
+            arrayOf(out.point(0), out.point(atV), out.point(atVV)),
+            arrayOf(out.point(atU), out.point(atUV)),
+            arrayOf(out.point(atUU)),
+        )
     }
 
     /** The longest line of the net along u, and along v: each no shorter than the patch's curves that way between its sides. */
@@ -271,14 +292,30 @@ private fun basis(degree: Int, s: Double, width: Double): Array<DoubleArray> {
         val below = byDegree[degree - order]
         val scale = falling(degree, order) / pow(width, order)
         for (i in 0..degree) {
-            out[order][i] = scale * (0..order).sumOf { k ->
-                val at = i - k
-                if (at >= 0 && at < below.size) (if ((order - k) % 2 == 0) 1.0 else -1.0) * choose(order, k) * below[at] else 0.0
-            }
+            out[order][i] = scale * differenced(below, order, i)
         }
     }
     return out
 }
+
+/**
+ * The [order]-th difference of [below] at [i], each lower basis function signed and counted as often as it enters.
+ * Summed in a loop of numbers: a sum over a range boxed each, 1.4 GB of the RC buggy's collision search.
+ */
+private fun differenced(below: DoubleArray, order: Int, i: Int): Double {
+    var sum = 0.0
+    for (k in 0..order) {
+        val at = i - k
+        sum += if (at >= 0 && at < below.size) (if ((order - k) % 2 == 0) 1.0 else -1.0) * choose(order, k) * below[at] else 0.0
+    }
+    return sum
+}
+
+/** Where the (a, b) derivative of the weighted point starts among [SpanPatch.derivatives]' sums, four numbers each. */
+private fun sumAt(a: Int, b: Int) = (a * (TWO + 1) + b) * HOMOGENEOUS
+
+/** The point of three numbers from [from]. */
+private fun DoubleArray.point(from: Int) = Vec3(this[from], this[from + 1], this[from + 2])
 
 /** Each (i, j) from (0, 0) to ([lastI], [lastJ]). */
 private fun grid(lastI: Int, lastJ: Int): List<Pair<Int, Int>> = (0..lastI).flatMap { i -> (0..lastJ).map { i to it } }

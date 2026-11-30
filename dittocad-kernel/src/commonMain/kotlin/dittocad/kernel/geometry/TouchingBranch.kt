@@ -28,11 +28,19 @@ internal class Touch(val first: Surface, val second: Surface, val point: Vec3) {
 
     /** The height of [surface] above the tangent plane at the plane point [at]. */
     fun height(surface: Surface, at: Vec2): Double {
-        val base = point + across * at.x + along * at.y
-        return (0 until HEIGHT_STEPS).fold(0.0) { h, _ ->
-            val p = base + normal * h
-            h - surface.signedDistance(p) / (surface.gradient(p) dot normal)
+        // Worked as numbers, each step's point the one vector made: a search near a touch asks this at every point.
+        val x = point.x + across.x * at.x + along.x * at.y
+        val y = point.y + across.y * at.x + along.y * at.y
+        val z = point.z + across.z * at.x + along.z * at.y
+        val axes = 3
+        val gradient = DoubleArray(axes)
+        var h = 0.0
+        repeat(HEIGHT_STEPS) {
+            val p = Vec3(x + normal.x * h, y + normal.y * h, z + normal.z * h)
+            surface.gradientInto(p, gradient, 0)
+            h -= surface.signedDistance(p) / (gradient[0] * normal.x + gradient[1] * normal.y + gradient[2] * normal.z)
         }
+        return h
     }
 
     /** The slope of [surface]'s height at [at]: its rates along the plane's two axes. */

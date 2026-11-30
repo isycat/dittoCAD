@@ -11,6 +11,7 @@ import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Parabola
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.curveSurfaceContact
@@ -58,7 +59,11 @@ class MeshedBevelGearsTest {
         val others = met.curves.filter { it !in met.touching }
         assertTrue(others.isNotEmpty(), "they meet in a conic besides")
         others.forEach { curve ->
-            val range = 0.0..(curve.period ?: (curve as? IntersectionCurve)?.knots?.last() ?: fail("a conic: $curve"))
+            val range =
+                0.0..(
+                    curve.period ?: (curve as? IntersectionCurve)?.knots?.last() ?: (curve as? Parabola)?.let { 1.0 }
+                        ?: fail("a conic: $curve")
+                    )
             (0..SAMPLES).map { range.start + (range.endInclusive - range.start) * it / SAMPLES }.map(curve::point)
                 .filter { region.contains(it) }
                 .forEach { p ->

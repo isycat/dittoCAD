@@ -10,19 +10,48 @@ import kotlin.math.hypot
  * axis or the core circle.
  */
 internal fun Surface.normalNear(p: Vec3): Vec3? = when (this) {
+    // Worked as numbers, the one vector made the normal itself: each step of a trace asks it, often of a cylinder.
     is Cylinder -> {
-        val offset = p - frame.origin
-        val (along, across) = (offset dot frame.x) to (offset dot frame.y)
+        val x = frame.x
+        val y = frame.y
+        val ox = p.x - frame.origin.x
+        val oy = p.y - frame.origin.y
+        val oz = p.z - frame.origin.z
+        val along = ox * x.x + oy * x.y + oz * x.z
+        val across = ox * y.x + oy * y.y + oz * y.z
         val out = hypot(along, across)
-        if (out > 0.0) (frame.x * along + frame.y * across) / out else null
+        if (out >
+            0.0
+        ) {
+            Vec3((x.x * along + y.x * across) / out, (x.y * along + y.y * across) / out, (x.z * along + y.z * across) / out)
+        } else {
+            null
+        }
     }
     is Torus -> {
-        val offset = p - frame.origin
-        val (along, across) = (offset dot frame.x) to (offset dot frame.y)
+        val x = frame.x
+        val y = frame.y
+        val z = frame.z
+        val ox = p.x - frame.origin.x
+        val oy = p.y - frame.origin.y
+        val oz = p.z - frame.origin.z
+        val along = ox * x.x + oy * x.y + oz * x.z
+        val across = ox * y.x + oy * y.y + oz * y.z
         val out = hypot(along, across)
-        val (beyond, up) = (out - major) to (offset dot frame.z)
+        val beyond = out - major
+        val up = ox * z.x + oy * z.y + oz * z.z
         val off = hypot(beyond, up)
-        if (out > 0.0 && off > 0.0) (frame.x * along + frame.y * across) * (beyond / (out * off)) + frame.z * (up / off) else null
+        if (out > 0.0 && off > 0.0) {
+            val round = beyond / (out * off)
+            val rise = up / off
+            Vec3(
+                (x.x * along + y.x * across) * round + z.x * rise,
+                (x.y * along + y.y * across) * round + z.y * rise,
+                (x.z * along + y.z * across) * round + z.z * rise,
+            )
+        } else {
+            null
+        }
     }
     else -> null
 }

@@ -20,6 +20,8 @@ internal class BernsteinPatch(val p: Int, val q: Int, val parts: Int, val c: Dou
      */
     fun less(shift: Vec3, weight: BernsteinPatch): BernsteinPatch {
         val constant = weight.p == 0 && weight.q == 0
+        // Less nothing it is itself: a weight's derivative where the weight is one throughout, as most surfaces' are.
+        if (constant && weight.c[0] == 0.0) return this
         val own = if (constant) this else elevated(max(p, weight.p), max(q, weight.q))
         val w = if (constant) weight else weight.elevated(own.p, own.q)
         val by = doubleArrayOf(shift.x, shift.y, shift.z)
@@ -97,10 +99,30 @@ internal class BernsteinPatch(val p: Int, val q: Int, val parts: Int, val c: Dou
         return most
     }
 
-    /** The product of its part [k] and [other]'s part [l]: a polynomial of one part, each pair of coefficients by its share. */
-    fun times(k: Int, other: BernsteinPatch, l: Int): BernsteinPatch {
+    /**
+     * The sum over its parts and [other]'s, part by part, of their products: a dot product, a polynomial of one part,
+     * the products added into one array as each is worked, never each made alone and added after.
+     */
+    fun dot(other: BernsteinPatch): BernsteinPatch {
+        val out = DoubleArray((p + other.p + 1) * (q + other.q + 1))
+        for (k in 0 until parts) addTimes(k, other, k, 1.0, out)
+        return BernsteinPatch(p + other.p, q + other.q, 1, out)
+    }
+
+    /** Its part [a] times [other]'s part [b], less its part [b] times [other]'s part [a]: a part of a cross product. */
+    fun crossPart(a: Int, other: BernsteinPatch, b: Int): BernsteinPatch {
+        val out = DoubleArray((p + other.p + 1) * (q + other.q + 1))
+        addTimes(a, other, b, 1.0, out)
+        addTimes(b, other, a, -1.0, out)
+        return BernsteinPatch(p + other.p, q + other.q, 1, out)
+    }
+
+    /**
+     * Adds [scale] times the product of its part [k] and [other]'s part [l] into [out], the product's coefficients: each
+     * pair of coefficients by its share.
+     */
+    private fun addTimes(k: Int, other: BernsteinPatch, l: Int, scale: Double, out: DoubleArray) {
         val (pp, qq) = (p + other.p) to (q + other.q)
-        val out = DoubleArray((pp + 1) * (qq + 1))
         val (mineU, otherU, bothU) = Triple(binomials(p), binomials(other.p), binomials(pp))
         val (mineV, otherV, bothV) = Triple(binomials(q), binomials(other.q), binomials(qq))
         val across = DoubleArray(other.q + 1)
@@ -110,24 +132,12 @@ internal class BernsteinPatch(val p: Int, val q: Int, val parts: Int, val c: Dou
             val alongU = mineU[i] * otherU[a] / bothU[i + a]
             for (b in 0..other.q) across[b] = otherV[b] * other.at(a, b, l)
             for (j in 0..q) {
-                val mine = at(i, j, k) * alongU * mineV[j]
+                val mine = scale * at(i, j, k) * alongU * mineV[j]
                 val row = (i + a) * (qq + 1) + j
                 for (b in 0..other.q) out[row + b] += mine * across[b] / bothV[j + b]
             }
         }
-        return BernsteinPatch(pp, qq, 1, out)
     }
-
-    /** Its sum with [other], of the same degrees and parts, each times [scale]: coefficient by coefficient. */
-    fun plus(other: BernsteinPatch, scale: Double): BernsteinPatch = BernsteinPatch(
-        p,
-        q,
-        parts,
-        DoubleArray(c.size) {
-            c[it] +
-                scale * other.c[it]
-        },
-    )
 
     /** The least of its coefficients, of a polynomial of one part. */
     fun least(): Double = c.fold(Double.POSITIVE_INFINITY) { low, x -> min(low, x) }

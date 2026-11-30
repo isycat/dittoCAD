@@ -57,6 +57,7 @@ internal fun rulingBranches(
     other: Surface,
     about: (Vec3) -> Quadric,
     tolerance: Tolerance,
+    keep: (Vec3) -> Boolean = { true },
 ): SurfaceIntersection.Curves {
     val q1 = cylinder.frame.x * cylinder.radius
     val q2 = cylinder.frame.y * cylinder.radius
@@ -79,7 +80,13 @@ internal fun rulingBranches(
     val at = { theta: Double, sign: Double -> cylinder.point(Vec2(theta, level + height(theta, sign))) }
     val deepest = { theta: Double -> cylinder.point(Vec2(theta, level - beta(theta) / a)) }
     val turns = Turns(discriminant, cylinder.radius, tolerance) { abs(other.signedDistance(deepest(it))) <= tolerance.linear }
-    return turningBranches(Meeting(cylinder, other), Turned(discriminant, turns.touches, turns.crossings, cylinder.radius), at, deepest)
+    return turningBranches(
+        Meeting(cylinder, other),
+        Turned(discriminant, turns.touches, turns.crossings, cylinder.radius),
+        at,
+        deepest,
+        keep,
+    )
 }
 
 /**
@@ -91,13 +98,15 @@ internal class Turned(val positive: Harmonic, val touches: List<Double>, val cro
 /**
  * The branches of [meeting] its lines' turns give: two that go all round where every line crosses twice, a loop
  * between two crossings, and the branches through each touch. [at] is the curve's point on the line at an angle, by
- * the sign of its root; [deepest] the point midway between the two.
+ * the sign of its root; [deepest] the point midway between the two. Only the branches and touches [keep] holds a point
+ * of are had: a cone's quadric holds both nappes, and the cone only the one its radius runs on to.
  */
 internal fun turningBranches(
     meeting: Meeting,
     turned: Turned,
     at: (Double, Double) -> Vec3,
     deepest: (Double) -> Vec3,
+    keep: (Vec3) -> Boolean = { true },
 ): SurfaceIntersection.Curves {
     val (first, other) = meeting.first to meeting.second
     val (discriminant, touchAngles, crossings) = Triple(turned.positive, turned.touches, turned.crossings)
@@ -107,11 +116,11 @@ internal fun turningBranches(
     val lowest = discriminant.minima().minOfOrNull(discriminant::invoke) ?: discriminant(0.0)
     val plain = when {
         crossings.isEmpty() && (lowest <= 0.0 || touchAngles.isNotEmpty()) -> emptyList()
-        crossings.isEmpty() -> listOf(1.0, -1.0).map { sign ->
+        crossings.isEmpty() -> listOf(1.0, -1.0).filter { keep(at(0.0, it)) }.map { sign ->
             IntersectionCurve(first, other, meeting.trace(0.0..TWO_PI, true) { theta -> at(theta, sign) })
         }
         else -> crossings.zip(crossings.drop(1) + (crossings.first() + TWO_PI))
-            .filter { (from, to) -> discriminant((from + to) / 2) > 0.0 && !touched(from, to) }
+            .filter { (from, to) -> discriminant((from + to) / 2) > 0.0 && !touched(from, to) && keep(at((from + to) / 2, 1.0)) }
             .map { (from, to) ->
                 val middle = (from + to) / 2
                 val half = (to - from) / 2
@@ -120,9 +129,10 @@ internal fun turningBranches(
             }
     }
     if (touchAngles.isEmpty()) return SurfaceIntersection.Curves(plain)
-    val touches = touchAngles.map { Touch(first, other, deepest(it)) }
+    val touches = touchAngles.map { Touch(first, other, deepest(it)) }.filter { keep(it.point) }
+    if (touches.isEmpty()) return SurfaceIntersection.Curves(plain)
     val reached = List(REGION_SAMPLES) { TWO_PI * it / REGION_SAMPLES }.filter { discriminant(it) >= 0.0 }
-        .flatMap { listOf(at(it, 1.0), at(it, -1.0)) } + touches.map(Touch::point)
+        .flatMap { listOf(at(it, 1.0), at(it, -1.0)).filter(keep) } + touches.map(Touch::point)
     val box = Aabb.of(reached)
     val margin = Vec3(1.0, 1.0, 1.0) * (box.size.length * REGION_MARGIN + turned.size * REGION_MARGIN)
     val region = Aabb(box.min - margin, box.max + margin)

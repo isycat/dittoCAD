@@ -59,14 +59,16 @@ internal class Numerators(patch: SpanPatch) {
                 d.most()
         }
         val s = { a: Int, b: Int -> atMiddle[a][b] }
-        plain = single?.let { listOf(nu, nv, nu.derivative(true, du), nu.derivative(false, dv), nv.derivative(false, dv)) }
+        // Each second derivative worked once, for the plain form and the polynomials less alike.
+        val (nuu, nuv, nvv) = Triple(nu.derivative(true, du), nu.derivative(false, dv), nv.derivative(false, dv))
+        plain = single?.let { listOf(nu, nv, nuu, nuv, nvv) }
         less = arrayOfNulls(ORDERS)
         less[index(0, 0)] = n
         less[index(1, 0)] = nu.less(s(1, 0), w)
         less[index(0, 1)] = nv.less(s(0, 1), w)
-        less[index(2, 0)] = nu.derivative(true, du).less(s(2, 0), w).less(s(1, 0) * TWO.toDouble(), wu)
-        less[index(1, 1)] = nu.derivative(false, dv).less(s(1, 1), w).less(s(1, 0), wv).less(s(0, 1), wu)
-        less[index(0, 2)] = nv.derivative(false, dv).less(s(0, 2), w).less(s(0, 1) * TWO.toDouble(), wv)
+        less[index(2, 0)] = nuu.less(s(2, 0), w).less(s(1, 0) * TWO.toDouble(), wu)
+        less[index(1, 1)] = nuv.less(s(1, 1), w).less(s(1, 0), wv).less(s(0, 1), wu)
+        less[index(0, 2)] = nvv.less(s(0, 2), w).less(s(0, 1) * TWO.toDouble(), wv)
     }
 
     /**
@@ -93,9 +95,7 @@ internal class Numerators(patch: SpanPatch) {
     fun plainForm(): PlainForm? {
         val (w, polys) = (single ?: return null) to plain!!
         val (nu, nv) = polys[0] to polys[1]
-        val dot = { x: BernsteinPatch, y: BernsteinPatch ->
-            (1 until AXES).fold(x.times(0, y, 0)) { sum, k -> sum.plus(x.times(k, y, k), 1.0) }
-        }
+        val dot = { x: BernsteinPatch, y: BernsteinPatch -> x.dot(y) }
         // How far a polynomial of one part, over W to [power], lies from [middle] anywhere: by its coefficients.
         val from = { poly: BernsteinPatch, power: Int, middle: Double ->
             val scale = (1..power).fold(1.0) { product, _ -> product / w }
@@ -104,7 +104,7 @@ internal class Numerators(patch: SpanPatch) {
         val (su, sv) = atMiddle[1][0] to atMiddle[0][1]
         val first = Triple(from(dot(nu, nu), TWO, su dot su), from(dot(nu, nv), TWO, su dot sv), from(dot(nv, nv), TWO, sv dot sv))
         // S_u × S_v, part by part, times W².
-        val cross = listOf(1 to 2, 2 to 0, 0 to 1).map { (a, b) -> nu.times(a, nv, b).plus(nu.times(b, nv, a), -1.0) }
+        val cross = listOf(1 to 2, 2 to 0, 0 to 1).map { (a, b) -> nu.crossPart(a, nv, b) }
         val c0 = su cross sv
         val (scaled, size) = c0 * (w * w) to c0.length
         var off = 0.0
@@ -134,18 +134,22 @@ internal class Numerators(patch: SpanPatch) {
     private var lengths: DoubleArray? = null
     private var alongLast: Pair<Vec3, DoubleArray>? = null
 
+    private fun most(a: Int, b: Int, along: Vec3?): Double = less[index(a, b)]!!.most(along)
+
+    private fun over(x: Double): Double = x / least * ROUNDED
+
     private fun worked(along: Vec3?): DoubleArray {
+        // Worked by functions of numbers, not lambdas, which boxed each: 0.5 GB of the RC buggy's collision search.
         val out = DoubleArray(ORDERS)
-        val most = { a: Int, b: Int -> less[index(a, b)]!!.most(along) }
-        val over = { x: Double -> x / least * ROUNDED }
-        val reach = over(most(0, 0))
+        val reach = over(most(0, 0, along))
         out[index(0, 0)] = reach
-        out[index(1, 0)] = over(most(1, 0) + weights[index(1, 0)] * reach)
-        out[index(0, 1)] = over(most(0, 1) + weights[index(0, 1)] * reach)
-        val (u, v) = out[index(1, 0)] to out[index(0, 1)]
-        out[index(2, 0)] = over(most(2, 0) + weights[index(2, 0)] * reach + TWO * weights[index(1, 0)] * u)
-        out[index(1, 1)] = over(most(1, 1) + weights[index(1, 1)] * reach + weights[index(1, 0)] * v + weights[index(0, 1)] * u)
-        out[index(0, 2)] = over(most(0, 2) + weights[index(0, 2)] * reach + TWO * weights[index(0, 1)] * v)
+        out[index(1, 0)] = over(most(1, 0, along) + weights[index(1, 0)] * reach)
+        out[index(0, 1)] = over(most(0, 1, along) + weights[index(0, 1)] * reach)
+        val u = out[index(1, 0)]
+        val v = out[index(0, 1)]
+        out[index(2, 0)] = over(most(2, 0, along) + weights[index(2, 0)] * reach + TWO * weights[index(1, 0)] * u)
+        out[index(1, 1)] = over(most(1, 1, along) + weights[index(1, 1)] * reach + weights[index(1, 0)] * v + weights[index(0, 1)] * u)
+        out[index(0, 2)] = over(most(0, 2, along) + weights[index(0, 2)] * reach + TWO * weights[index(0, 1)] * v)
         return out
     }
 }

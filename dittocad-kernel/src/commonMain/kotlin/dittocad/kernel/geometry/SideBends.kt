@@ -1,5 +1,6 @@
 package dittocad.kernel.geometry
 
+import dittocad.kernel.math.ValueTest
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
@@ -19,9 +20,9 @@ internal fun BSplineSurface.carriedBound(p: Vec3, reach: Double, out: () -> Doub
  * Whether [bendAbout] gives a bend that [fits], which holding for a bend holds for any smaller: a B-spline's own
  * spread is asked only for a point too sharp for it ([SurfaceBends.fits]), not for the sharpest within reach.
  */
-internal fun Surface.fitsAbout(p: Vec3, reach: Double, out: () -> Double, fits: (Double) -> Boolean): Boolean {
-    if (this !is BSplineSurface) return fits(bendAbout(p, reach, out))
-    carriedBound(p, reach, out)?.let { return fits(it) }
+internal fun Surface.fitsAbout(p: Vec3, reach: Double, out: () -> Double, fits: ValueTest): Boolean {
+    if (this !is BSplineSurface) return fits.holds(bendAbout(p, reach, out))
+    carriedBound(p, reach, out)?.let { return fits.holds(it) }
     return bends.fits(p, reach, fits)
 }
 

@@ -49,24 +49,26 @@ internal object TriangleGap {
         val a = d1 dot d1
         val e = d2 dot d2
         val f = d2 dot r
-        val (s, t) = when {
-            a == 0.0 && e == 0.0 -> 0.0 to 0.0
-            a == 0.0 -> 0.0 to (f / e).coerceIn(0.0, 1.0)
-            else -> {
-                val c = d1 dot r
-                if (e == 0.0) {
-                    (-c / a).coerceIn(0.0, 1.0) to 0.0
-                } else {
-                    val b = d1 dot d2
-                    val denominator = a * e - b * b
-                    val first = if (denominator != 0.0) ((b * f - c * e) / denominator).coerceIn(0.0, 1.0) else 0.0
-                    val second = (b * first + f) / e
-                    when {
-                        second < 0.0 -> (-c / a).coerceIn(0.0, 1.0) to 0.0
-                        second > 1.0 -> ((b - c) / a).coerceIn(0.0, 1.0) to 1.0
-                        else -> first to second
-                    }
+        // The two parameters kept as numbers, not a pair: a pair boxed each, 0.5 GB of the RC buggy's collision search.
+        var s = 0.0
+        var t = 0.0
+        if (a == 0.0) {
+            if (e != 0.0) t = (f / e).coerceIn(0.0, 1.0)
+        } else {
+            val c = d1 dot r
+            if (e == 0.0) {
+                s = (-c / a).coerceIn(0.0, 1.0)
+            } else {
+                val b = d1 dot d2
+                val denominator = a * e - b * b
+                val first = if (denominator != 0.0) ((b * f - c * e) / denominator).coerceIn(0.0, 1.0) else 0.0
+                val second = (b * first + f) / e
+                s = when {
+                    second < 0.0 -> (-c / a).coerceIn(0.0, 1.0)
+                    second > 1.0 -> ((b - c) / a).coerceIn(0.0, 1.0)
+                    else -> first
                 }
+                t = second.coerceIn(0.0, 1.0)
             }
         }
         val gap = (p1 + d1 * s) - (p2 + d2 * t)

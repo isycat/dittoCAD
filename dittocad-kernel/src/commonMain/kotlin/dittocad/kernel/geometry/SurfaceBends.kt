@@ -4,6 +4,7 @@ import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.LargestOf
+import dittocad.kernel.math.ValueTest
 import dittocad.kernel.math.Vec3
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -43,7 +44,7 @@ internal class SurfaceBends private constructor(private val pieces: SpanPieces, 
      * Whether the bound [bound] takes holds for [fits], which holding for a bound holds for any smaller: a piece whose
      * own bound fits is not halved, and the first too sharp settled piece answers.
      */
-    fun fits(p: Vec3, reach: Double, fits: (Double) -> Boolean): Boolean = (reach + reading.reach).let { near ->
+    fun fits(p: Vec3, reach: Double, fits: ValueTest): Boolean = (reach + reading.reach).let { near ->
         !pieces.tree.any(p, near, { false }) { at ->
             nearest(pieces.hulls[at], p) <= near &&
                 !fitsIn(reading, pieces.root(at), p, reach, fits)
@@ -125,8 +126,8 @@ private fun mostOfHalves(reading: Offset, piece: Piece, p: Vec3, reach: Double, 
  * fits is not halved, nor one no wider than the reach, and of two halves the more sharply bent is asked first, which
  * fails soonest where either does.
  */
-private fun fitsIn(reading: Offset, piece: Piece, p: Vec3, reach: Double, fits: (Double) -> Boolean): Boolean = when {
-    reading.clear(piece, p, reach) || fits(reading.bend(piece)) -> true
+private fun fitsIn(reading: Offset, piece: Piece, p: Vec3, reach: Double, fits: ValueTest): Boolean = when {
+    reading.clear(piece, p, reach) || fits.holds(reading.bend(piece)) -> true
     reading.settled(piece) || piece.size <= reach -> false
     else -> piece.halves().let { halves ->
         val sharper = if (halves[1].found > halves[0].found) 1 else 0

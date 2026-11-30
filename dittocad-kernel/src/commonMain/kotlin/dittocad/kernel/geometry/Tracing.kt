@@ -909,27 +909,38 @@ private class Cover(
 
     /** The cell split across each side at least half as long as its longest, so cells stay near cubes. */
     private fun halves(box: Aabb): List<Aabb> {
+        // Worked in numbers: lists of each corner's boxed parts made 0.3 GB of the RC buggy's collision search.
         val size = box.size
         val longest = size.largestComponent
-        val splits = listOf(size.x, size.y, size.z).map { it >= longest / 2 }
-        return (0 until CORNERS).filter { corner -> (0..2).all { axis -> splits[axis] || (corner shr axis) and 1 == 0 } }.map { corner ->
-            val low = (0..2).map { axis ->
-                val (from, length) = component(box.min, axis) to component(size, axis)
-                if (splits[axis]) from + length / 2 * ((corner shr axis) and 1) else from
-            }
-            val high = (0..2).map { axis ->
-                val length = component(size, axis)
-                low[axis] + if (splits[axis]) length / 2 else length
-            }
-            Aabb(Vec3(low[0], low[1], low[2]), Vec3(high[0], high[1], high[2]))
+        val splitX = size.x >= longest / 2
+        val splitY = size.y >= longest / 2
+        val splitZ = size.z >= longest / 2
+        val out = ArrayList<Aabb>(CORNERS)
+        for (corner in 0 until CORNERS) {
+            val highX = corner and 1 != 0
+            val highY = corner shr 1 and 1 != 0
+            val highZ = corner shr 2 and 1 != 0
+            if (unsplit(highX, splitX) || unsplit(highY, splitY) || unsplit(highZ, splitZ)) continue
+            val lowX = half(box.min.x, size.x, splitX, highX)
+            val lowY = half(box.min.y, size.y, splitY, highY)
+            val lowZ = half(box.min.z, size.z, splitZ, highZ)
+            out += Aabb(
+                Vec3(lowX, lowY, lowZ),
+                Vec3(lowX + across(size.x, splitX), lowY + across(size.y, splitY), lowZ + across(size.z, splitZ)),
+            )
         }
+        return out
     }
 
-    private fun component(v: Vec3, axis: Int) = when (axis) {
-        0 -> v.x
-        1 -> v.y
-        else -> v.z
-    }
+    /** Where a half of a side from [from], [length] long, starts: at its middle where it is [split] and the [high] half. */
+    private fun half(from: Double, length: Double, split: Boolean, high: Boolean) =
+        if (split) from + length / 2 * (if (high) 1 else 0) else from
+
+    /** Whether a [high] half is asked of a side not [split]: it has none. */
+    private fun unsplit(high: Boolean, split: Boolean) = high && !split
+
+    /** How long a half of a side [length] long is across: half as long where it is [split]. */
+    private fun across(length: Double, split: Boolean) = if (split) length / 2 else length
 
     /**
      * The surfaces meet at or beside a point one of them closes to, where it bends without bound: the nearer the
@@ -1134,25 +1145,44 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
         val (outA, outB) = a.beyond(here) to b.beyond(here)
         val shortest = if (maxOf(outA, outB) > reach * OFF_SURFACE) margin * NEAR_JUMP else 0.0
         // Past a border the halvings end on the shortest step itself: a seed out there is followed where that step is
-        // proven ([ends]), and the halvings alone stop short of it by up to half again.
-        val halvings = generateSequence(reach * FIRST_STEP) { it / 2 }.take(MAX_HALVINGS).takeWhile { it > shortest }
-        return (if (shortest > 0.0) halvings + shortest else halvings).filter { length ->
-            TracingWork.stepLengths++
-            shortEnough(here, length, sine, outA to outB)
-        }.firstNotNullOfOrNull { length ->
-            // A projection that lands back where the walk stands, as onto a crease it cannot pass, is no step.
-            // Each step goes on from the parameters the last had, along the sheet of each surface the walk is on.
-            meeting.projectionOnSheets(here + heading * length, heading, from)?.takeIf {
-                ((it.point - here) dot heading) > 0.0
-            }?.let { next ->
-                meeting.pieceCurvature(from, next)?.takeIf {
-                    (meeting.tangentAt(next.point, heading) dot heading) > TURN_LIMIT
-                }?.let { next to it }
+        // proven ([ends]), and the halvings alone stop short of it by up to half again. Tried in a loop of numbers: a
+        // sequence of lengths boxed each, 0.7 GB of the RC buggy's collision search.
+        val out = outA to outB
+        var length = reach * FIRST_STEP
+        var halvings = 0
+        var last = false
+        while (true) {
+            if (halvings >= MAX_HALVINGS || length <= shortest) {
+                if (shortest <= 0.0 || last) break
+                length = shortest
+                last = true
             }
-        } ?: if (shortest > 0.0 || creased(here, heading)) {
+            TracingWork.stepLengths++
+            val proven = if (shortEnough(here, length, sine, out)) proven(from, heading, length) else null
+            if (proven != null) return proven
+            length /= 2
+            halvings++
+        }
+        return if (shortest > 0.0 || creased(here, heading)) {
             null
         } else {
             meeting.lost(here, Message.of("no step along it from there, however short, was proven"))
+        }
+    }
+
+    /**
+     * The step of [length] from [from] along [heading], with its bend, where it is proven: a projection that lands back
+     * where the walk stands, as onto a crease it cannot pass, is no step. Each step goes on from the parameters the last
+     * had, along the sheet of each surface the walk is on.
+     */
+    private fun proven(from: OnSheets, heading: Vec3, length: Double): Pair<OnSheets, Double>? {
+        val here = from.point
+        return meeting.projectionOnSheets(here + heading * length, heading, from)?.takeIf {
+            ((it.point - here) dot heading) > 0.0
+        }?.let { next ->
+            meeting.pieceCurvature(from, next)?.takeIf {
+                (meeting.tangentAt(next.point, heading) dot heading) > TURN_LIMIT
+            }?.let { next to it }
         }
     }
 

@@ -35,15 +35,31 @@ internal object Slabs {
     /**
      * [body] with [face] moved [distance] along its outward normal, the face under its own name, in pieces where what
      * it met parts it; null where the face is not flat, a wall it is taken into ends short of where the face is taken
-     * along it, the slab cannot be laid on its walls, or no whole solid is left.
+     * along it, the slab cannot be laid on its walls, or no whole solid is left. Refused where the walls close over all
+     * of the face before it gets there ([closedOver]).
      */
     fun moved(body: Body, face: FaceName, distance: Double, tolerance: Tolerance): Body? {
         val moved = body.facesCalled(face).singleOrNull()?.takeIf { it.surface is Plane } ?: return null
         val sweep = Sweep(body, moved, distance, tolerance.over(body))
         val prism = Prisms.of(moved, distance, SLAB, tolerance).orNull()?.takeUnless { pieced(body, moved, sweep.tolerance) }
         val laidSlab = prism?.let { whole -> laid(sweep, whole)?.let { it to listOf(whole) } ?: byLoops(sweep, moved, distance, tolerance) }
+        if (laidSlab != null && sweep.out && laidSlab.first.facesAnswering(endOf(true)).isEmpty()) closedOver(moved, distance)
         return laidSlab?.let { (slab, prisms) -> joined(sweep, face, slab, prisms, sweep.beside) }
     }
+
+    /**
+     * Refuses [face] moved out [distance], where the walls beside it, leaning in over it, as a plate's drafted slots and
+     * bore widening on up, have closed over all of it before it gets there: the slab it sweeps has no end left.
+     */
+    private fun closedOver(face: Face, distance: Double): Nothing = fail(
+        FailureKind.INVALID_INPUT,
+        Message.say(
+            "moved out {}, the walls beside the face lean in and close over all of it before it gets there: none of the face is left",
+            Message.Size.Length(distance),
+        ),
+        faces = listOf(face.name),
+        fix = Message.say("move it out less far"),
+    )
 
     /**
      * [body] with flat [face] pushed in [distance] past where walls beside it end, as no other way of moving it builds

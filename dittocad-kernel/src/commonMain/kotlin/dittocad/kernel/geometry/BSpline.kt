@@ -938,32 +938,79 @@ data class BSplineCurve(val degree: Int, val knots: List<Double>, val points: Li
      * goes the other way, the curve turns at the knot between. Only the other pieces are searched between their samples.
      */
     private fun extremesAlong(axis: Vec3): List<Double> {
-        val rises = HashMap<Int, Double>()
-        val rise = OfNumber { t -> derivative(t) dot axis }
-        val riseAt = { sample: Int -> rises.getOrPut(sample) { rise(basis.samples[sample]) } }
-        val heights = points.takeIf { weights == null }?.map { it dot axis }
-        val trends = basis.pieces.map { span -> heights?.let { trend((span - degree until span).map { at -> it[at + 1] - it[at] }) } }
-        return basis.pieces.indices.flatMap { piece ->
+        // Kept as numbers: a map of boxed rises, its pairs and lists, made 0.75 GB of the RC buggy's collision search.
+        val samples = basis.samples
+        val rises = Rises(samples, OfNumber { t -> derivative(t) dot axis })
+        val heights = points.takeIf { weights == null }?.let { all -> DoubleArray(all.size) { all[it] dot axis } }
+        val pieces = basis.pieces
+        val trends = DoubleArray(pieces.size) { piece ->
+            if (heights ==
+                null
+            ) {
+                Double.NaN
+            } else {
+                trend(heights, pieces[piece] - degree, pieces[piece])
+            }
+        }
+        val found = ArrayList<Double>()
+        for (piece in pieces.indices) {
             val (first, next) = basis.endsOf(piece)
-            val trend = trends[piece] ?: return@flatMap (first until next).mapNotNull { at ->
-                val (ra, rb) = riseAt(at) to riseAt(at + 1)
+            val trend = trends[piece]
+            val after = when {
+                !trend.isNaN() && piece == pieces.lastIndex -> 0.0
+                !trend.isNaN() && trends[piece + 1].isNaN() -> rises.at(next)
+                else -> trends.getOrElse(piece + 1) { 0.0 }
+            }
+            when {
+                trend.isNaN() -> rises.turnsWithin(first, next, from, found)
+                trend * after < 0.0 -> found += samples[next]
+            }
+        }
+        return found
+    }
+
+    /** The rise along an axis at each of [samples], worked once each when first asked, NaN until then. */
+    private class Rises(private val samples: List<Double>, private val rise: OfNumber) {
+        private val known = DoubleArray(samples.size) { Double.NaN }
+
+        fun at(sample: Int): Double {
+            if (known[sample].isNaN()) known[sample] = rise(samples[sample])
+            return known[sample]
+        }
+
+        /** Adds to [found] where the rise turns between samples [first] and [next]: at a sample where it is level, past [from]. */
+        fun turnsWithin(first: Int, next: Int, from: Double, found: MutableList<Double>) {
+            for (sample in first until next) {
+                val ra = at(sample)
+                val rb = at(sample + 1)
                 when {
-                    ra == 0.0 -> basis.samples[at].takeIf { it > from }
-                    (ra < 0.0) != (rb < 0.0) && rb != 0.0 -> monotoneRoot(rise, basis.samples[at], basis.samples[at + 1], ra, rb)
-                    else -> null
+                    ra == 0.0 -> if (samples[sample] > from) found += samples[sample]
+                    (ra < 0.0) != (rb < 0.0) && rb != 0.0 -> found += monotoneRoot(rise, samples[sample], samples[sample + 1], ra, rb)
                 }
             }
-            val after = if (piece == basis.pieces.lastIndex) 0.0 else trends[piece + 1] ?: riseAt(next)
-            listOfNotNull(basis.samples[next].takeIf { trend * after < 0.0 })
         }
     }
 
-    /** Which way steps that are all [rises] go: 1.0 where every one rises, -1.0 where every one falls, 0.0 where all are level, else null. */
-    private fun trend(rises: List<Double>): Double? = when {
-        rises.all { it > 0.0 } -> 1.0
-        rises.all { it < 0.0 } -> -1.0
-        rises.all { it == 0.0 } -> 0.0
-        else -> null
+    /**
+     * Which way the steps between [heights] from [first] up to [last] go: 1.0 where every one rises, -1.0 where every
+     * one falls, 0.0 where all are level, else NaN.
+     */
+    private fun trend(heights: DoubleArray, first: Int, last: Int): Double {
+        var rising = true
+        var falling = true
+        var level = true
+        for (at in first until last) {
+            val step = heights[at + 1] - heights[at]
+            rising = rising && step > 0.0
+            falling = falling && step < 0.0
+            level = level && step == 0.0
+        }
+        return when {
+            rising -> 1.0
+            falling -> -1.0
+            level -> 0.0
+            else -> Double.NaN
+        }
     }
 
     override fun coincidesWith(other: Curve, tolerance: Tolerance): Boolean = other == this

@@ -8,6 +8,7 @@ import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
@@ -18,6 +19,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 private const val RADIUS = 20.0
@@ -51,6 +53,23 @@ class CrowdedRoundsMoveTest {
             val names = moved.faces.map { it.name.value.substringBefore('#') }.toSet()
             assertTrue(rounds.all { it in names }, "pulled $by: rounds left off: ${rounds.filterNot { it in names }}")
         }
+    }
+
+    /**
+     * Pulled far, the slots' drafted ends meet the disc's wall along its lines, by formula, where they were searched for
+     * in cells and, pulled metres on the Wabeco plate, ran out of them. Pulled on past where the hole widening up reaches
+     * the disc's wall, 146.6 up, nothing of the top is left, and the move is refused saying so.
+     */
+    @Test
+    fun aTopPulledFarIsBuiltUntilTheDraftedWallsCloseOverIt() {
+        val body = slotted(HIGH)
+        val top = tops(body, HIGH).single().name
+        val by = 120.0
+        val moved = Shells.moveFace(body, top, by).orThrow()
+        assertEquals(emptyList(), BodyCheck.findings(moved).map { it.message }, "pulled $by: the check")
+        assertNear(slotted(HIGH + by).properties.volume, moved.properties.volume, 1e-9, "pulled $by, beside one built so:")
+        val refused = assertIs<Outcome.Failed>(Shells.moveFace(body, top, 160.0))
+        assertTrue(refused.failure.message.startsWith("moved out 160 mm, the walls"), refused.failure.message)
     }
 
     /** The top faces of [body], [high] up. */

@@ -202,12 +202,19 @@ internal object FaceMoves {
 
     /**
      * [refused], and what stood in the way with the fillets beside the face off too, where that route was [around] and
-     * said something else: either may be what keeps the face from going.
+     * said something else: either may be what keeps the face from going. Where one says the move asked for cannot be
+     * and the other only that a way of making it is not built, the first alone is the reason.
      */
     private fun withBoth(refused: Outcome<Body>, around: Outcome<Body>?): Outcome<Body> {
         val first = (refused as? Outcome.Failed)?.failure
         val second = (around as? Outcome.Failed)?.failure?.takeIf { it.said != first?.said }
+        // What the face asked for cannot be, as walls closing over it, is the reason, beside a way of moving it not built.
+        val given = { failure: Failure? -> failure?.kind == FailureKind.INVALID_INPUT }
         return if (first == null || second == null) {
+            refused
+        } else if (given(second) && !given(first)) {
+            Outcome.Failed(second)
+        } else if (given(first) && !given(second)) {
             refused
         } else {
             Outcome.Failed(

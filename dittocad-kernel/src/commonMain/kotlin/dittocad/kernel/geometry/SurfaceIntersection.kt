@@ -166,8 +166,9 @@ private fun worked(asked: Meet, going: () -> Boolean, wanted: Wanted?): SurfaceI
         a is Sphere && b is Cylinder -> cylinderSphere(b, a, tolerance)
         a is Cylinder && b is Sphere -> cylinderSphere(a, b, tolerance)
         a is Pipe && b is Pipe && apart(a, b, tolerance) -> NO_CURVES
-        else -> pipeTouching(a, b, tolerance, region) ?: aboutOneAxis(a, b, tolerance)
-            ?: alongATouchingLine(a, b, tolerance, region, going) ?: traced(a, b, tolerance, region, going, past, wanted)
+        else -> pipeTouching(a, b, tolerance, region) ?: byFormula(a, b, tolerance)
+            ?: alongATouchingLine(a, b, tolerance, region, going)
+            ?: traced(a, b, tolerance, region, going, past, wanted)
     }
 }
 
@@ -233,6 +234,35 @@ private fun aboutATorusAxis(a: Surface, b: Surface, tolerance: Tolerance): Surfa
     a is Torus && b is Torus && sharesAxis(a, b, tolerance) && !a.coincidesWith(b, tolerance, a.frame.origin) -> torusTorus(a, b, tolerance)
     else -> null
 }
+
+/**
+ * Where a cylinder meets a cone about another axis, along the cylinder's lines ([rulingBranches]): each crosses the
+ * cone's quadric in a proper quadratic unless it runs along the cone's sides, `1 − (1 + slope²)·cos²` of the angle between
+ * the axes nought. The quadric holds both nappes, and only the branches on the one the cone's radius runs on to are had;
+ * a branch keeps to its nappe unless it runs through the apex. Null for any other pair, where a line runs along the
+ * sides or the cylinder holds the apex, and where a branch cannot be followed: the region is then searched.
+ */
+private fun cylinderCone(a: Surface, b: Surface, tolerance: Tolerance): SurfaceIntersection? = when {
+    a is Cylinder && b is Cone -> cylinderCone(a, b, tolerance)
+    a is Cone && b is Cylinder -> cylinderCone(b, a, tolerance)
+    else -> null
+}
+
+private fun cylinderCone(cylinder: Cylinder, cone: Cone, tolerance: Tolerance): SurfaceIntersection? {
+    val along = cylinder.frame.z dot cone.frame.z
+    val apex = cone.frame.origin - cone.frame.z * (cone.radius / cone.slope)
+    val followed = abs(cone.slope) > tolerance.angular && abs(1.0 - (1.0 + cone.slope * cone.slope) * along * along) > tolerance.angular &&
+        abs(cylinder.signedDistance(apex)) > tolerance.linear
+    val onNappe = { p: Vec3 -> cone.radius + cone.slope * ((p - cone.frame.origin) dot cone.frame.z) > 0.0 }
+    return if (followed) outcomeOf { rulingBranches(cylinder, cone, cone::quadric, tolerance, onNappe) }.orNull() else null
+}
+
+/**
+ * Where two surfaces meet in closed form or along a formula followed: about one axis ([aboutOneAxis]), or a cylinder and
+ * a cone along the cylinder's lines ([cylinderCone]). Null for any other pair.
+ */
+private fun byFormula(a: Surface, b: Surface, tolerance: Tolerance): SurfaceIntersection? =
+    aboutOneAxis(a, b, tolerance) ?: cylinderCone(a, b, tolerance)
 
 /** Where a cone meets a cylinder or a cone about its own axis, in closed form; null for any other pair. */
 private fun aboutAConesAxis(a: Surface, b: Surface, tolerance: Tolerance): SurfaceIntersection? = when {
@@ -402,7 +432,8 @@ private fun withPlane(
     is Cone -> when {
         square(plane, other.frame.z, tolerance) -> planeCone(plane, other, tolerance)
         throughApex(plane, other, tolerance) -> apexLines(plane, other, tolerance)
-        else -> coneEllipse(plane, other, tolerance) ?: traced(plane, other, tolerance, region, going, past, wanted)
+        else -> coneEllipse(plane, other, tolerance) ?: region?.let { coneParabola(plane, other, tolerance, it) }
+            ?: traced(plane, other, tolerance, region, going, past, wanted)
     }
     is Pipe -> pipeClear(plane, other, tolerance) ?: pipeOnSurface(plane, other, tolerance, region)
         ?: traced(plane, other, tolerance, region, going, past, wanted)
@@ -1066,6 +1097,37 @@ private fun coneEllipse(plane: Plane, cone: Cone, tolerance: Tolerance): Surface
     if (f <= tolerance.linear * tolerance.linear || (t * c + u * a) * cone.slope <= 0.0) return NO_CURVES
     val centre = apex + n * t + across * u
     return SurfaceIntersection.Curves(listOf(Ellipse(Frame(centre, across, along), sqrt(f / steep), sqrt(f))))
+}
+
+/**
+ * A plane slanted to a cone's axis as steeply as its sides, clear of its apex, cuts it in a parabola, as a top drafted
+ * as much as a slot's end beside it pulled far: with [coneEllipse]'s u, v, k, a, c and t, `u = (v² + g) / 2b`, with
+ * `b = k·a·c·t` and `g = t²·(1 − k·c²)`, where the plane's `1 − k·a²` is nought. As near nought as the angles are known,
+ * what is left of it moves the curve no further than the tolerance across [region]: none of its points there lies
+ * farther than its farthest corner from the apex's foot on the plane. Laid from v = −w to w, the two ends' tangents
+ * meeting at v = 0. Null where the plane is steeper or shallower than that, or cuts the nappe the cone does not run on to.
+ */
+private fun coneParabola(plane: Plane, cone: Cone, tolerance: Tolerance, region: Aabb): SurfaceIntersection? {
+    if (abs(cone.slope) <= tolerance.angular) return null
+    val apex = cone.frame.origin - cone.frame.z * (cone.radius / cone.slope)
+    val n = plane.frame.z
+    val (lean, c) = (cone.frame.z - n * (cone.frame.z dot n)) to (cone.frame.z dot n)
+    val a = lean.length
+    val k = 1.0 + cone.slope * cone.slope
+    val steep = 1.0 - k * a * a
+    val t = -plane.signedDistance(apex)
+    val b = k * a * c * t
+    val g = t * t * (1.0 - k * c * c)
+    val foot = apex + n * t
+    val reach = region.corners.maxOf { it.distanceTo(foot) }
+    // u reaches as far as the region does where v² + g = 2·b·u; v itself no further than the region.
+    val wide = minOf(reach, sqrt(maxOf(2.0 * abs(b) * reach - g, 0.0))) + tolerance.linear
+    val u = { v: Double -> (v * v + g) / (2.0 * b) }
+    val near = abs(steep) <= tolerance.angular && b != 0.0 && abs(steep) * u(wide) * u(wide) <= tolerance.linear * 2.0 * abs(b)
+    if (!near || a <= tolerance.angular || (t * c + u(0.0) * a) * cone.slope <= 0.0) return null
+    val (across, along) = lean.normalized().let { it to (n cross it) }
+    val point = { uu: Double, v: Double -> foot + across * uu + along * v }
+    return SurfaceIntersection.Curves(listOf(Parabola(point(u(wide), -wide), point(u(wide) - wide * wide / b, 0.0), point(u(wide), wide))))
 }
 
 /** A plane square to a cone's axis cuts it in a circle. */

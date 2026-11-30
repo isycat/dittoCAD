@@ -50,7 +50,7 @@ private class Keeping(
     private val quadric: Levels,
     private val t: Double,
     private val reach: Double,
-    near: Aabb?,
+    private val near: Aabb?,
 ) {
     /** Where the surface is asked after, in the quadric's frame: a piece of it whose points all lie outside keeps anything. */
     private val within = near?.let { box ->
@@ -75,25 +75,43 @@ private class Keeping(
      * Its Bézier patches ([BSplineSurface.bezierPatches], read once of the surface's shape) in the quadric's frame; null
      * where a weight is not above nought.
      */
-    private val grid: List<List<List<List<Homogeneous>>>>? by lazy {
-        surface.bezierPatches?.map { row ->
-            row.map { patch -> patch.map { points -> points.map { it.movedBy(quadric.frame) } } }
-        }
-    }
+    private val read = surface.bezierRead
+    private val grid: List<List<List<List<Homogeneous>>>>? = read.patches
+
+    /**
+     * Each patch moved into the quadric's frame, the first time a proof asks of it: one whose box lies clear of where
+     * the surface is asked after keeps anything and is never moved. Moved whole up front, point by point, every proof
+     * about a part's quadric moved every patch of a large surface, gigabytes of points in the RC buggy's search.
+     */
+    private val moved = grid?.map { row -> arrayOfNulls<List<List<Homogeneous>>>(row.size) }
+
+    private fun moved(i: Int, j: Int): List<List<Homogeneous>> = moved!![i][j] ?: grid!![i][j].map { points ->
+        points.map { it.movedBy(quadric.frame) }
+    }.also { moved[i][j] = it }
+
+    /** Whether patch [i], [j] lies clear of where the surface is asked after, by its box where it is. */
+    private fun clear(i: Int, j: Int): Boolean = near != null && read.hulls?.get(i)?.get(j)?.overlaps(near) == false
 
     /** Each border of the surface, piece by piece: its points and those of the row next within. */
     private val borders: List<Pair<List<Homogeneous>, List<Homogeneous>>> by lazy {
         val pieces = grid ?: return@lazy emptyList()
+        val (last, lastAcross) = pieces.lastIndex to pieces.first().lastIndex
         val acrossU = if (surface.periodU != null) {
             emptyList()
         } else {
-            pieces.first().map { it[0] to it[1] } + pieces.last().map { it[it.lastIndex] to it[it.lastIndex - 1] }
+            pieces.first().indices.map { j -> moved(0, j).let { it[0] to it[1] } } +
+                pieces.last().indices.map { j -> moved(last, j).let { it[it.lastIndex] to it[it.lastIndex - 1] } }
         }
         val acrossV = if (surface.periodV != null) {
             emptyList()
         } else {
-            pieces.map { it.first() }.map { patch -> patch.map { it[0] } to patch.map { it[1] } } +
-                pieces.map { it.last() }.map { patch -> patch.map { it[it.lastIndex] } to patch.map { it[it.lastIndex - 1] } }
+            pieces.indices.map { i -> moved(i, 0).let { patch -> patch.map { it[0] } to patch.map { it[1] } } } +
+                pieces.indices.map { i ->
+                    moved(i, lastAcross).let { patch ->
+                        patch.map { it[it.lastIndex] } to
+                            patch.map { it[it.lastIndex - 1] }
+                    }
+                }
         }
         // A border closed to a point is no border: what runs past it runs past those that meet there.
         (acrossU + acrossV).filter { (rim, _) -> wide(listOf(rim)) > 0.0 }
@@ -102,7 +120,9 @@ private class Keeping(
     fun keeps(side: Int): Boolean {
         val pieces = grid ?: return false
         val form = { within: Double -> quadric.forms(within)?.get(side) }
-        val all = { kept: Form? -> kept != null && pieces.all { row -> row.all { holds(it, kept) } } }
+        val all = { kept: Form? ->
+            kept != null && pieces.indices.all { i -> pieces[i].indices.all { j -> clear(i, j) || holds(moved(i, j), kept) } }
+        }
         if (reach <= 0.0) return all(form(t))
         val anyTilt = form(t - reach - bent)
         val tilt = (t / 2 - bent) / reach
@@ -326,10 +346,23 @@ private fun wide(patch: List<List<Homogeneous>>): Double {
  * a time, a sixth of the RC buggy's collision search.
  */
 internal val BSplineSurface.bezierPatches: List<List<List<List<Homogeneous>>>>?
-    get() = (shapeRead.bezier ?: BezierPatches(madeBezierPatches()).also { shapeRead.bezier = it }).patches
+    get() = bezierRead.patches
 
-/** A surface's Bézier patches as [ShapeRead] holds them: null where a weight is not above nought. */
-internal class BezierPatches(val patches: List<List<List<List<Homogeneous>>>>?)
+/** The surface's Bézier patches as [ShapeRead] holds them, read once of its shape. */
+internal val BSplineSurface.bezierRead: BezierPatches
+    get() = shapeRead.bezier ?: BezierPatches(madeBezierPatches()).also { shapeRead.bezier = it }
+
+/** A surface's Bézier patches as [ShapeRead] holds them: null where a weight is not above nought; and each one's box, which it lies within. */
+internal class BezierPatches(val patches: List<List<List<List<Homogeneous>>>>?) {
+    val hulls: List<List<Aabb>>? by lazy {
+        patches?.map { row ->
+            row.map { patch ->
+                val first = patch.first().first().point
+                patch.fold(Aabb(first, first)) { box, points -> points.fold(box) { inner, point -> inner.including(point.point) } }
+            }
+        }
+    }
+}
 
 private fun BSplineSurface.madeBezierPatches(): List<List<List<List<Homogeneous>>>>? {
     val homogeneous = net.mapIndexed { i, row ->
