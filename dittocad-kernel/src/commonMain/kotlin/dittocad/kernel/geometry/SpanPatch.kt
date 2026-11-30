@@ -131,8 +131,19 @@ internal class SpanPatch(val degreeU: Int, val degreeV: Int, val span: Parameter
 
     /** The least box holding the patch's points: its surface lies within their hull, its weights being positive. */
     fun hull(): Aabb {
-        val corners = (0 until weighted.size / HOMOGENEOUS).map { pointAt(it) }
-        return corners.drop(1).fold(Aabb(corners.first(), corners.first())) { box, p -> box.including(p) }
+        // Each point's quotient as [pointAt] works it, the least and most kept as numbers: a box made for each point
+        // made 1.9 GB of the RC buggy's collision search.
+        val least = DoubleArray(AXES) { Double.POSITIVE_INFINITY }
+        val most = DoubleArray(AXES) { Double.NEGATIVE_INFINITY }
+        for (k in 0 until weighted.size / HOMOGENEOUS) {
+            val w = weighted[k * HOMOGENEOUS + AXES]
+            for (c in 0 until AXES) {
+                val x = weighted[k * HOMOGENEOUS + c] / w
+                least[c] = min(least[c], x)
+                most[c] = max(most[c], x)
+            }
+        }
+        return Aabb(Vec3(least[0], least[1], least[2]), Vec3(most[0], most[1], most[2]))
     }
 
     private fun pointAt(k: Int): Vec3 = weighted[k * HOMOGENEOUS + AXES].let { w ->

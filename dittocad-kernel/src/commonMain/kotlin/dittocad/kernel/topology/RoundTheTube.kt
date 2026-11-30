@@ -25,18 +25,51 @@ import kotlin.math.hypot
 internal fun goesRoundTheTube(face: Face): Boolean {
     val torus = face.surface as? Torus ?: return false
     if (face.loops.isEmpty() || torus.major <= torus.minor) return false
-    val drawn = face.loops.map { loop -> unwrapped(torus, loop.coedges.flatMap { use -> samples(use).dropLast(1) }) }
-    if (drawn.any { abs(it.last().y - it.first().y) > PI }) return true
     // Round neither way: a hole where the face lies on its right, as drawn with the face facing the way the torus does.
     val sign = if (face.forward) 1.0 else -1.0
-    return drawn.all { abs(it.last().x - it.first().x) < PI && sign * it.zipWithNext { a, b -> a cross b }.sum() < 0.0 }
+    var holes = true
+    for (loop in face.loops) {
+        val drawn = Unwrapped(torus)
+        for (use in loop.coedges) for (step in 0 until EDGE_STEPS) drawn.add(sampleOf(use, step))
+        drawn.close()
+        if (abs(drawn.last.y - drawn.first.y) > PI) return true
+        holes = holes && abs(drawn.last.x - drawn.first.x) < PI && sign * drawn.turned < 0.0
+    }
+    return holes
 }
 
-/** [points] on [torus] in its parameters, each step between them taken the short way round, the first again at the end. */
-private fun unwrapped(torus: Torus, points: List<Vec3>): List<Vec2> {
-    val laid = (points + points.first()).map(torus::parameters)
-    return laid.drop(1).runningFold(laid.first()) { previous, uv ->
-        Vec2(wrapped(uv.x, previous.x - PI, TWO_PI), wrapped(uv.y, previous.y - PI, TWO_PI))
+/**
+ * Points on [torus] drawn in its parameters as they are added, each step between them taken the short way round, the
+ * first again at the end ([close]), and what the steps sweep round the origin as they go: as lists of them worked it,
+ * number for number, with no list made (1.9 GB of the RC buggy's collision search).
+ */
+private class Unwrapped(private val torus: Torus) {
+    var first: Vec2 = Vec2(0.0, 0.0)
+        private set
+    var last: Vec2 = Vec2(0.0, 0.0)
+        private set
+
+    /** The sum of each step's ends crossed, in turn. */
+    var turned = 0.0
+        private set
+
+    private var start: Vec3? = null
+
+    fun add(point: Vec3) {
+        val uv = torus.parameters(point)
+        if (start == null) {
+            start = point
+            first = uv
+            last = uv
+            return
+        }
+        val next = Vec2(wrapped(uv.x, last.x - PI, TWO_PI), wrapped(uv.y, last.y - PI, TWO_PI))
+        turned += last cross next
+        last = next
+    }
+
+    fun close() {
+        start?.let { add(it) }
     }
 }
 
@@ -156,10 +189,9 @@ private fun arcsWithin(circle: Circle, marks: List<Pair<Vertex, Boolean>>): List
     }
 }
 
-/** Points along [use], the way it runs, its ends among them. */
-private fun samples(use: Coedge): List<Vec3> = (0..EDGE_STEPS).map {
-    use.edge.curve.point(use.startParameter + (use.endParameter - use.startParameter) * it / EDGE_STEPS)
-}
+/** The point [step] of [EDGE_STEPS] along [use], the way it runs, from its start. */
+private fun sampleOf(use: Coedge, step: Int): Vec3 =
+    use.edge.curve.point(use.startParameter + (use.endParameter - use.startParameter) * step / EDGE_STEPS)
 
 /** Into how many steps an edge is looked at along. */
 private const val EDGE_STEPS = 64

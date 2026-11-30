@@ -157,7 +157,8 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
     fun where(near: (Aabb) -> Boolean): List<Int> = found(near)
 
     /** The indices, in increasing order, of the boxes meeting [box] within [margin]. */
-    fun overlapping(box: Aabb, margin: Double): List<Int> = found({ it.overlaps(box, margin) })
+    fun overlapping(box: Aabb, margin: Double): List<Int> =
+        found({ it.overlaps(box, margin) }) { corners, k -> overlaps(corners, k * CORNER_NUMBERS, box, margin) }
 
     /** The indices, in increasing order, of the boxes the segment from [origin] along unit [direction] for [length] passes within [margin] of. */
     fun meeting(origin: Vec3, direction: Vec3, length: Double, margin: Double): List<Int> =
@@ -447,6 +448,14 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
             point.z <= corners[at + MOST + 2] + margin
     }
 
+    /** Whether the box whose corners start at [at] in [corners] meets [box] within [margin]: as [Aabb.overlaps], number for number. */
+    private fun overlaps(corners: DoubleArray, at: Int, box: Aabb, margin: Double): Boolean = corners[at] <= box.max.x + margin &&
+        box.min.x <= corners[at + MOST] + margin &&
+        corners[at + 1] <= box.max.y + margin &&
+        box.min.y <= corners[at + MOST + 1] + margin &&
+        corners[at + 2] <= box.max.z + margin &&
+        box.min.z <= corners[at + MOST + 2] + margin
+
     /** The box [k] of a leaf's [corners]. */
     private fun boxAt(corners: DoubleArray, k: Int): Aabb = (k * CORNER_NUMBERS).let { at ->
         Aabb(Vec3(corners[at], corners[at + 1], corners[at + 2]), Vec3(corners[at + MOST], corners[at + MOST + 1], corners[at + MOST + 2]))
@@ -492,17 +501,19 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
         return hits.sorted()
     }
 
-    /** Indices gathered with no number boxed. */
+    /** Indices gathered with no number boxed, their array made at the first: most searches find none (0.9 GB of the RC buggy's collision search). */
     private class Hits {
-        private var indices = IntArray(FIRST_HITS)
+        private var indices: IntArray? = null
         private var count = 0
 
         fun add(index: Int) {
-            if (count == indices.size) indices = indices.copyOf(count * 2)
-            indices[count++] = index
+            var kept = indices ?: IntArray(FIRST_HITS)
+            if (count == kept.size) kept = kept.copyOf(count * 2)
+            kept[count++] = index
+            indices = kept
         }
 
-        fun sorted(): List<Int> = indices.copyOf(count).also { it.sort() }.asList()
+        fun sorted(): List<Int> = indices?.copyOf(count)?.also { it.sort() }?.asList() ?: emptyList()
     }
 
     private companion object {
