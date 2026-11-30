@@ -32,11 +32,11 @@ class ShapeForgottenJvmTest {
         kept.bends.bound(at, REACH)
         assertNotNull(gone.shapeRead.bends, "read once")
         val keptBends = kept.shapeRead.bends
-        ShapeReads.forgetAllBut(setOf(kept.shapeRead))
+        AtRest.forgetAllBut(setOf<Forgettable>(kept.shapeRead))
         assertNull(gone.shapeRead.bends, "what nothing keeps is let go")
         assertSame(keptBends, kept.shapeRead.bends, "what is kept stays as read")
         assertEquals(before, gone.bends.bound(at, REACH), "read again, the same")
-        ShapeReads.forgetAllBut(emptySet<ShapeRead>())
+        AtRest.forgetAllBut(emptySet<Forgettable>())
         assertNull(gone.shapeRead.bends, "read again and let go again: it was listed again as it was read")
         assertNull(kept.shapeRead.bends, "kept before, listed still, and let go once no longer kept")
     }

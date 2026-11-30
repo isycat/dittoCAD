@@ -3,19 +3,20 @@ package dittocad.desktop
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
-import dittocad.model.document.ModelPlace
+import dittocad.model.document.Anchor
+import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchFeature
-import dittocad.model.document.SpaceConstraint
+import dittocad.model.document.sketchLinksOf
+import dittocad.model.document.sketchPoint
 import dittocad.ui.SketchCommands
-import dittocad.ui.SketchItem
 import dittocad.ui.newSketch
 
 internal const val SPACE_SKETCH_CHECK = "space-sketch"
 
 /**
  * `space-sketch` (M3, drawing in 3D): a new document's box, a new sketch and its 3D button, the box's top clicked at its
- * middle and then low on a side in view: one line between two points, each held on the face it was clicked on,
- * and the inspector says 4 free. The line picked and Length clicked in the inspector: 3 free.
+ * middle and then low on a side in view: one line between two free points, off the sketch's plane, each linked to the
+ * spot on the face it was clicked on by an ordinary link, and the inspector says the sketch is fully defined.
  */
 internal fun UiRun.spaceSketch(): String {
     val (session, box) = boxDocument()
@@ -23,8 +24,7 @@ internal fun UiRun.spaceSketch(): String {
     val sketch = step("the sketch open") { session.view.sketch.feature } ?: fail("$name: a new sketch opened no sketch")
     if (!step("3D") { workspace.runCommand(SketchCommands.DRAW_3D) }) fail("$name: 3D is not offered in the open sketch")
     settles("the view turned to show depth") { session.view.turning == null }
-    fun space() = step("the sketch's 3D lines") { (session.part.feature(sketch).definition as SketchFeature).sketch.space }
-        ?: fail("$name: clicks drawing in 3D drew no 3D lines")
+    fun drawn() = step("the sketch") { (session.part.feature(sketch).definition as SketchFeature).sketch }
     val (top, side) = step("the middles of the box's top and of a side in view") {
         val body = bodyOf(session, box)
         val maker = box.creator.value
@@ -41,30 +41,23 @@ internal fun UiRun.spaceSketch(): String {
         val pixel = pixelOf(session, at) ?: fail("$name: $what is out of view")
         clickAt(pixel, what)
     }
-    if (!settles("the line drawn") { (session.part.feature(sketch).definition as SketchFeature).sketch.space?.lines?.size == 1 }) {
-        fail("$name: two clicks on the box drew ${space().points.size} points and ${space().lines.size} lines")
+    if (!settles("the line drawn") { drawn().curves.filterIsInstance<SketchCurve.Line>().size == 1 }) {
+        fail("$name: two clicks on the box drew ${drawn().points.size} points and ${drawn().curves.size} curves")
     }
-    val held = step("what holds the points") {
-        space().constraints.filterIsInstance<SpaceConstraint.On>().filter { it.place is ModelPlace.Face }.map { it.point }.toSet()
+    val free = step("the free points") { drawn().points.filter { it.free }.map { it.id }.toSet() }
+    if (free.size != 2) fail("$name: the points clicked on the box are not both off the sketch's plane: ${drawn().points}")
+    val linked = step("what links the points") {
+        session.document.sketchLinksOf(session.active, sketch).filter {
+            it.to is Anchor.OnFace
+        }.mapNotNull { it.handle.sketchPoint }.toSet()
     }
-    if (held !=
-        space().points.map { it.id }.toSet()
-    ) {
-        fail(
-            "$name: the points at ${space().points} (clicked at $top and $side) are not each held on their face: ${space().constraints}",
-        )
+    if (linked != free) {
+        fail("$name: the points at ${drawn().points} (clicked at $top and $side) are not each linked to their face: $linked")
     }
-    if (!settles("4 free said", INSPECTOR_WAIT_SECONDS) { FOUR_FREE in inspectorTexts() }) {
-        fail("$name: the sketch's inspector says ${inspectorTexts()}, not $FOUR_FREE")
+    if (!settles("fully defined said", INSPECTOR_WAIT_SECONDS) { DEFINED in inspectorTexts() }) {
+        fail("$name: the sketch's inspector says ${inspectorTexts()}, not $DEFINED")
     }
-    step("picking the line") { session.view.sketch.pick(SketchItem.Curve(space().lines.single().id), adding = false) }
-    if (!settles("Length offered") { boundsOfText(INSPECTOR_PANEL, LENGTH) != null }) {
-        fail("$name: the line picked is offered no $LENGTH: ${inspectorTexts()}")
-    }
-    clickAt(checkNotNull(step(LENGTH) { boundsOfText(INSPECTOR_PANEL, LENGTH) }).center, LENGTH)
-    if (!settles("3 free said") { THREE_FREE in inspectorTexts() }) fail("$name: its length held, the inspector says ${inspectorTexts()}")
-    return "a line drawn in 3D clicked from a box's top to a side, each point held on its face, said $FOUR_FREE; its " +
-        "$LENGTH held, $THREE_FREE"
+    return "a line drawn in 3D clicked from a box's top to a side, its two free points each linked to its face; $DEFINED"
 }
 
 /** The middle of [face]'s corners. */
@@ -73,6 +66,4 @@ private fun middleOf(face: Face): Vec3 {
     return corners.fold(Vec3.ZERO) { sum, corner -> sum + corner } * (1.0 / corners.size)
 }
 
-private const val FOUR_FREE = "4 free"
-private const val THREE_FREE = "3 free"
-private const val LENGTH = "Length"
+private const val DEFINED = "Fully defined"

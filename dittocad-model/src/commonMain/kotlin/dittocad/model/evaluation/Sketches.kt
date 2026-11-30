@@ -9,6 +9,7 @@ import dittocad.constraints.SketchRelation
 import dittocad.constraints.SketchSolution
 import dittocad.constraints.SketchSolver
 import dittocad.constraints.SketchSystem
+import dittocad.constraints.pointsReadBy
 import dittocad.kernel.construct.Drawn
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
@@ -32,7 +33,6 @@ import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchPointId
-import dittocad.model.document.spaceValueOf
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -49,13 +49,30 @@ class SketchGeometry(
     val splines: Map<SketchCurveId, BSplineCurve> = emptyMap(),
     val texts: Map<String, TextPlace> = emptyMap(),
     val wholes: Map<SketchCurveId, BSplineCurve> = emptyMap(),
+    /** Each free point's height off the plane, as solved; a flat point has none. */
+    val heights: Map<SketchPointId, Double> = emptyMap(),
 ) {
+    /** Point [id] in the sketch's own axes, a free one at its height; null where the sketch has no such point. */
+    fun at(id: SketchPointId): Vec3? = points[id]?.let { Vec3(it.x, it.y, heights[id] ?: 0.0) }
+
     /** The middle of its points, in its plane: sizes are set off away from it, and an extrusion of it is sized from it. */
     val middle: Vec2 get() = points.values.fold(Vec2(0.0, 0.0)) { sum, point -> sum + point } * (1.0 / points.size)
 }
 
 /** [point] of a sketch drawn in [frame], in model space. */
 fun lifted(frame: Frame, point: Vec2): Vec3 = frame.toWorld(Vec3(point.x, point.y, 0.0))
+
+/**
+ * What the sketch's links hold, in its own axes, as the evaluation finds them among the bodies: each linked point where
+ * its link puts it, and each linked line's way. A flat point is held where its place is seen square onto the plane.
+ */
+data class SketchHolds(val points: Map<SketchPointId, Vec3> = emptyMap(), val ways: Map<SketchCurveId, Vec3> = emptyMap()) {
+    val isEmpty: Boolean get() = points.isEmpty() && ways.isEmpty()
+
+    companion object {
+        val NONE = SketchHolds()
+    }
+}
 
 /**
  * How far a solved sketch is from fully defined: the ways it can still move, and the points and curves that can; and
@@ -153,6 +170,16 @@ fun offsetOf(sketch: SketchDefinition, parameters: Map<String, Quantity>): Vec3 
     return Vec3(origin[0], origin[1], origin[2])
 }
 
+/** Each text of [sketch] where its anchor solved, at its height and turn (report 509). */
+private fun textPlaces(sketch: SketchDefinition, points: Map<SketchPointId, Vec2>, parameters: Map<String, Quantity>) =
+    sketch.texts.associate { text ->
+        text.id to TextPlace(
+            points.getValue(text.anchor),
+            length(text.height, "text ${text.id}'s height", parameters),
+            angle(text.angle, "text ${text.id}'s angle", parameters),
+        )
+    }
+
 /**
  * Solves [sketch] with [parameters]' values: every size evaluated from its expression, every point solved from where it
  * is, and each curve that uses an edge of the model where [used], by the index of the constraint, says the edge lies;
@@ -166,12 +193,14 @@ fun solveSketch(
     memory: RegionMemory? = null,
     solver: SketchSolver = SketchSolver(),
     parts: SketchPartSolves? = null,
+    holds: SketchHolds = SketchHolds.NONE,
 ): SketchSolve {
     // Shape by shape where it can be, so a step that moves one shape sets up and solves that one alone.
-    if (used.isEmpty()) parts?.solve(sketch, parameters, memory)?.let { return it }
-    val setup = Setup(sketch, parameters, used)
+    if (used.isEmpty() && holds.isEmpty) parts?.solve(sketch, parameters, memory)?.let { return it }
+    val setup = Setup(sketch, parameters, used, holds)
     val solution = solver.solve(setup.system())
     val points = (listOf(SketchPointId.ORIGIN) + sketch.points.map { it.id }).zip(solution.points).toMap()
+    val heights = solution.heights.mapKeys { (index, _) -> setup.pointIds[index] }
     val radii = setup.circular.keys.associateWith { solution.radii[setup.circular.getValue(it)] }
     val ownerOf = { relation: Int -> setup.owners[relation] }
     val anchors = setup.traces.mapValues { (id, _) -> points.getValue((sketch.curvesById.getValue(id) as EquationCurve).anchor) }
@@ -183,15 +212,8 @@ fun solveSketch(
     val shapes = setup.splineShapes(points)
     val splines = drawnSplines + shapes
     val traces = equationTraces + shapes.mapValues { (_, shape) -> traceOf(shape) }
-    // Each text where its anchor solved, at its height and turn (report 509).
-    val texts = sketch.texts.associate { text ->
-        text.id to TextPlace(
-            points.getValue(text.anchor),
-            length(text.height, "text ${text.id}'s height", parameters),
-            angle(text.angle, "text ${text.id}'s angle", parameters),
-        )
-    }
-    val geometry = SketchGeometry(points, radii, traces, splines, texts, setup.wholeShapes(points))
+    val geometry =
+        SketchGeometry(points, radii, traces, splines, textPlaces(sketch, points, parameters), setup.wholeShapes(points), heights)
     // Constraints met only by drawing a line down to nothing, as level and upright on one line, cannot all hold.
     val collapsing = (solution as? SketchSolution.Solved)?.let { collapsingConstraints(sketch, points) }.orEmpty()
     return when {
@@ -308,8 +330,7 @@ private const val OFFSET_FIT = 1e-6
 fun namesIn(sketch: SketchDefinition): Set<String> =
     ((if (sketch.face == null && sketch.on == null) sketch.origin else emptyList()) + sketch.constraints.mapNotNull(::valueOf))
         .flatMap(::namesIn)
-        .toSet() + sketch.curves.flatMap(SketchCurve::namesRead) + sketch.texts.flatMap { it.expressions }.flatMap(::namesIn) +
-        sketch.space?.constraints.orEmpty().mapNotNull(::spaceValueOf).flatMap(::namesIn)
+        .toSet() + sketch.curves.flatMap(SketchCurve::namesRead) + sketch.texts.flatMap { it.expressions }.flatMap(::namesIn)
 
 private fun valueOf(constraint: SketchConstraint): String? = when (constraint) {
     is SketchConstraint.Distance -> constraint.value
@@ -347,6 +368,7 @@ private class Setup(
     private val sketch: SketchDefinition,
     private val parameters: Map<String, Quantity>,
     private val used: Map<Int, UsedPlace>,
+    private val holds: SketchHolds = SketchHolds.NONE,
 ) {
     val pointIds: List<SketchPointId> = listOf(SketchPointId.ORIGIN) + sketch.points.map { it.id }
 
@@ -372,6 +394,13 @@ private class Setup(
         listOf(Vec2(0.0, 0.0)) + sketch.points.map { ends[it.id] ?: Vec2(it.x, it.y) }
     }
     private val pointIndex = pointIds.withIndex().associate { (index, id) -> id to index }
+
+    /** Each free point's height, by index: how far off the plane it is drawn. */
+    private val heights: Map<Int, Double> =
+        sketch.points.mapNotNull { point -> point.z?.let { pointIndex.getValue(point.id) to it } }.toMap()
+
+    /** Point [index] where it is drawn, in the sketch's axes. */
+    private fun drawn3(index: Int) = Vec3(drawn[index].x, drawn[index].y, heights[index] ?: 0.0)
     private val curves = sketch.curves.associateBy { it.id }
 
     /** The circles and arcs, by the index of their radius. */
@@ -468,9 +497,52 @@ private class Setup(
     private val heldOnEdges = HashSet<Int>()
 
     private val built: List<Pair<SketchRelation, Int?>> =
-        arcEnds() + equationEnds() + splineEnds() + sketch.constraints.flatMapIndexed { index, constraint ->
-            relationsOf(constraint, index).map { it to index }
-        }
+        (
+            arcEnds() + equationEnds() + splineEnds() + sketch.constraints.flatMapIndexed { index, constraint ->
+                relationsOf(constraint, index).map { it to index }
+            }
+            ).onEach { (relation, index) -> requireFlat(relation, index) } + held()
+
+    /**
+     * What the sketch's links hold: each linked point where its place is, a free one there in space, a flat one where the
+     * place is seen square onto the plane; each linked line along its way, a flat one along the way as the plane sees it.
+     */
+    private fun held(): List<Pair<SketchRelation, Int?>> = holds.points.mapNotNull { (id, at) ->
+        val point = pointIndex[id] ?: return@mapNotNull null
+        (if (point in heights) SketchRelation.PinnedAt(point, at) else SketchRelation.Pinned(point, Vec2(at.x, at.y))) to null
+    } + holds.ways.mapNotNull { (id, way) ->
+        val line = curves[id] as? SketchCurve.Line ?: return@mapNotNull null
+        val (a, b) = pointIndex[line.start] to pointIndex[line.end]
+        if (a == null || b == null) return@mapNotNull null
+        val seen = if (a in heights || b in heights) way else Vec3(way.x, way.y, 0.0)
+        // A way square to the plane has nothing along it: a flat line is held along no way then.
+        seen.takeIf { it.length > Tolerance.DEFAULT.angular }?.let { SketchRelation.AlongWay(a, b, it.normalized()) to null }
+    }
+
+    /** Whether [relation] means the same in space as on the plane, so it holds free points too. */
+    private fun holdsInSpace(relation: SketchRelation): Boolean = when (relation) {
+        is SketchRelation.Coincident, is SketchRelation.Distance, is SketchRelation.EqualLength, is SketchRelation.Parallel,
+        is SketchRelation.Perpendicular, is SketchRelation.Angle, is SketchRelation.OnLine, is SketchRelation.Square,
+        is SketchRelation.PinnedAt,
+        -> true
+        else -> false
+    }
+
+    /**
+     * A relation that holds things within the plane, given a free point, holds it only as far as it is seen on the plane,
+     * which is no relation of space: the sketch says so, naming the constraint, rather than solving it so (decision 3).
+     */
+    private fun requireFlat(relation: SketchRelation, constraint: Int?) {
+        if (holdsInSpace(relation)) return
+        val off = pointsReadBy(relation).firstOrNull { it in heights } ?: return
+        val what = constraint?.let { "constraint #${it + 1}" } ?: "a circle, an arc or a curve"
+        throw SketchSetupFailure(
+            Problem(
+                "$what holds things on the sketch's plane, and point ${pointIds[off]} is off it",
+                remedy = "delete the constraint, or draw the point on the plane",
+            ),
+        )
+    }
 
     /** The constraint each relation came from, by relation index: null for an arc's own. */
     val owners: List<Int?> = built.map { it.second }
@@ -480,6 +552,7 @@ private class Setup(
         sketch.curves.filterIsInstance<SketchCurve.Round>().map(SketchCurve.Round::radius),
         setOf(0),
         built.map { it.first },
+        heights,
     )
 
     /**
@@ -581,7 +654,9 @@ private class Setup(
         is SketchConstraint.Tangent, is SketchConstraint.RoundsTouching, is SketchConstraint.Concentric, is SketchConstraint.PointGap,
         is SketchConstraint.CurveGap,
         -> betweenCurves(constraint, index)
-        is SketchConstraint.Fixed -> point(constraint.point, index).let { listOf(SketchRelation.Pinned(it, drawn[it])) }
+        is SketchConstraint.Fixed -> point(constraint.point, index).let {
+            listOf(if (it in heights) SketchRelation.PinnedAt(it, drawn3(it)) else SketchRelation.Pinned(it, drawn[it]))
+        }
         is SketchConstraint.Distance -> listOf(
             SketchRelation.Distance(point(constraint.a, index), point(constraint.b, index), size(constraint.value, index)),
         )
@@ -860,8 +935,10 @@ private fun regionsOf(
     val places = corners.map(points::getValue)
     // A point held on a curve is a corner of it: the curve is drawn in pieces between the corners on it.
     val held = sketch.constraints.filterIsInstance<SketchConstraint.OnCurve>().groupBy({ it.curve }, { cornerOf(it.point) })
-    // Construction curves guide the drawing and bound nothing.
-    val pieces = sketch.curves.filterNot { it.construction }
+    // Construction curves guide the drawing and bound nothing, nor does a curve with a point off the plane: a region is
+    // flat by what its curves are, never by free points happening to line up (decision 3).
+    val free = sketch.points.filter { it.free }.mapTo(HashSet()) { it.id }
+    val pieces = sketch.curves.filterNot { curve -> curve.construction || curve.points.any { it in free } }
         .map { curve -> Split(curve, held[curve.id].orEmpty().distinct(), cornerOf, geometry, places) }
     // A circle with one corner on it is split there and across from there, at a corner of its own.
     val across = pieces.mapNotNull { it.across }

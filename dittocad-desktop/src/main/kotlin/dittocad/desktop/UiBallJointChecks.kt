@@ -36,7 +36,7 @@ internal fun UiRun.ballJoint(): String {
         session.view.camera = session.view.camera.turnedTo(StandardView.ISOMETRIC.direction)
         session.view.frame()
     }
-    if (!settles("the balls drawn") { drawn(frame("the frame of the balls")) }) fail("$name: the balls are not drawn")
+    if (!settles("the balls drawn") { drawn(pictured("the frame of the balls")) }) fail("$name: the balls are not drawn")
     step("both balls picked") {
         session.view.select(ball(session, PartId("P1")))
         session.view.select(ball(session, SOCKET), adding = true)

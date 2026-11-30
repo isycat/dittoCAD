@@ -116,6 +116,8 @@ private class Rename(private val from: String, private val to: String, private v
     fun parameter(parameter: Parameter, named: Boolean) = parameter.copy(
         name = if (named && parameter.name == from) to else parameter.name,
         expression = maths(parameter.expression),
+        min = parameter.min?.let(::maths),
+        max = parameter.max?.let(::maths),
     )
 
     fun part(part: Part) = part.copy(
@@ -219,18 +221,7 @@ private class Rename(private val from: String, private val to: String, private v
         curves = sketch.curves.map { curve -> curve.renamed(from, to) ?: curve.also { unreadable += "curve ${it.id}" } },
         constraints = sketch.constraints.map(::constraint),
         texts = sketch.texts.map { it.copy(height = maths(it.height), angle = maths(it.angle)) },
-        space = sketch.space?.let { space -> space.copy(constraints = space.constraints.map(::spaceConstraint)) },
     )
-
-    private fun spaceConstraint(constraint: SpaceConstraint): SpaceConstraint = when (constraint) {
-        is SpaceConstraint.Distance -> constraint.copy(value = maths(constraint.value))
-        is SpaceConstraint.Length -> constraint.copy(value = maths(constraint.value))
-        is SpaceConstraint.Angle -> constraint.copy(value = maths(constraint.value))
-        is SpaceConstraint.On -> constraint.copy(value = constraint.value?.let(::maths))
-        is SpaceConstraint.Coincident, is SpaceConstraint.Along, is SpaceConstraint.Parallel, is SpaceConstraint.Perpendicular,
-        is SpaceConstraint.AlongFace, is SpaceConstraint.Fixed,
-        -> constraint
-    }
 
     private fun constraint(constraint: SketchConstraint): SketchConstraint = when (constraint) {
         is SketchConstraint.Distance -> constraint.copy(value = maths(constraint.value))

@@ -100,8 +100,15 @@ internal class ChainCut(
         }
         runs.fold(emptyList()) { made, run ->
             val period = run.piece.path.period
+            // A whole closed edge runs the whole way round: its span's ends are one place, a turn apart, and wrapping
+            // what lies between them leaves the turn or nothing, as the last bit of rounding falls.
+            val whole = period != null && pieces.size == 1 && run.piece.edge.isClosed
             val to = period?.let {
-                if (run.forward) run.from + wrapped(run.to - run.from, 0.0, it) else run.from - wrapped(run.from - run.to, 0.0, it)
+                when {
+                    whole -> run.from + if (run.forward) it else -it
+                    run.forward -> run.from + wrapped(run.to - run.from, 0.0, it)
+                    else -> run.from - wrapped(run.from - run.to, 0.0, it)
+                }
             } ?: run.to
             val swapped = made.lastOrNull()?.let { last ->
                 val there = sides(last, last.to).first

@@ -36,7 +36,7 @@ fun Document.withAssemblyParameterDrivable(assembly: AssemblyId, name: String, d
 fun Document.removingAssemblyParameter(assembly: AssemblyId, name: String): Document =
     updatingAssemblyParameters(assembly) { list -> list.filterNot { it.name == name } }
 
-private fun Document.updatingAssemblyParameters(assembly: AssemblyId, change: (List<Parameter>) -> List<Parameter>): Document =
+internal fun Document.updatingAssemblyParameters(assembly: AssemblyId, change: (List<Parameter>) -> List<Parameter>): Document =
     copy(assemblies = assemblies.map { if (it.id == assembly) it.copy(parameters = change(it.parameters)) else it })
 
 /** The part with its own parameter [name] [drivable], or locked. */

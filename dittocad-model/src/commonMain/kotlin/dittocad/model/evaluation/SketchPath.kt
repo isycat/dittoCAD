@@ -4,11 +4,15 @@ import dittocad.kernel.construct.PathPiece
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.SweepPath
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.PathReference
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
+import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchPointId
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.atan2
@@ -235,4 +239,41 @@ internal fun sweepPath(path: SketchPath, drawn: Frame, profile: Frame, region: P
     }.let(profile::place)
     val nearest = path.crossings(height, linear).minByOrNull { drawn.place(path.at(it).first).distanceTo(near) } ?: return null
     return path.from(nearest, linear).swept(drawn)
+}
+
+/**
+ * The path [along]'s lines of [sketch] make through the points [at] puts in model space, free ones at their heights, for
+ * a profile on [profile]: end to end from an end on the profile's plane, within [linear]. Null where one is not a line,
+ * one it names the sketch lacks, or they do not meet end to end from such an end; only straight lines leave the plane yet.
+ */
+internal fun freePathOf(
+    sketch: SketchDefinition,
+    along: PathReference.Curves,
+    profile: Frame,
+    linear: Double = Tolerance.DEFAULT.linear,
+    at: (SketchPointId) -> Vec3?,
+): SweepPath? {
+    val lines = along.curves.mapNotNull { sketch.curvesById[it] as? SketchCurve.Line }.takeIf { it.size == along.curves.size }
+    val onPlane = { id: SketchPointId -> at(id)?.let { abs((it - profile.origin) dot profile.z) <= linear } == true }
+    val places = lines?.let { chainOf(it, onPlane) }?.map(at)?.takeIf { places -> places.none { it == null } }?.filterNotNull()
+        ?: return null
+    return SweepPath(places.first(), places.drop(1).map { PathPiece.LineTo(it) })
+}
+
+/**
+ * The points [lines] pass through end to end, from an end of theirs, one no other of them shares, that is [onPlane]; null
+ * where none is, or they do not meet end to end from there.
+ */
+private fun chainOf(lines: List<SketchCurve.Line>, onPlane: (SketchPointId) -> Boolean): List<SketchPointId>? {
+    val ends = lines.flatMap { listOf(it.start, it.end) }.groupingBy { it }.eachCount().filterValues { it == 1 }.keys
+    var from = ends.firstOrNull(onPlane) ?: return null
+    val left = lines.toMutableList()
+    val chain = arrayListOf(from)
+    while (left.isNotEmpty()) {
+        val next = left.firstOrNull { it.start == from || it.end == from } ?: return null
+        left.remove(next)
+        from = if (next.start == from) next.end else next.start
+        chain += from
+    }
+    return chain
 }

@@ -26,6 +26,7 @@ import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SnapLink
 import dittocad.model.document.locationHolderOf
+import dittocad.model.document.ofSketch
 import dittocad.model.document.partFound
 import dittocad.model.document.radiusOf
 import dittocad.model.document.standsAsMade
@@ -45,13 +46,22 @@ class Solving(
     val anew: Map<FeatureId, Feature> = emptyMap(),
     /** The parameters the links may set or read as numbers, and those set in an earlier run. */
     val settable: Settable = Settable.NONE,
+    /** The links holding each sketch's points and lines, which its solve holds as it is solved among the bodies. */
+    val sketched: Map<FeatureId, List<SnapLink>> = emptyMap(),
 ) {
     /** Whether these solve nothing: no link holds a feature or an element, and nothing is placed or made anew. */
     val inert: Boolean get() = links.isEmpty() && elements.isEmpty() && placed.isEmpty() && anew.isEmpty()
 
     /** These but those holding [features] and [elements], which stand as they are written. */
-    fun without(features: Set<FeatureId>, elements: Set<ElementId> = emptySet()): Solving =
-        Solving(links - features, writes, this.elements - elements, placed - elements, anew - features, settable.without(features))
+    fun without(features: Set<FeatureId>, elements: Set<ElementId> = emptySet()): Solving = Solving(
+        links - features,
+        writes,
+        this.elements - elements,
+        placed - elements,
+        anew - features,
+        settable.without(features),
+        sketched,
+    )
 
     /** These, with [elements] placed, or [features] made anew, as their links put them, or the parameters [setting] says set. */
     fun placing(elements: List<Element>, features: List<Feature>, setting: Pair<FeatureId, Map<String, String>>? = null): Solving = Solving(
@@ -61,11 +71,12 @@ class Solving(
         placed + elements.associateBy { it.id },
         anew + features.associateBy { it.id },
         setting?.let { (by, values) -> settable.setting(by, values) } ?: settable,
+        sketched,
     )
 
     /** These, for [part], each feature reading the parameter names [namesOf] gives: which parameter is which feature's own. */
     fun reading(part: Part, namesOf: (Feature) -> Set<String>): Solving =
-        if (links.isEmpty()) this else Solving(links, writes, elements, placed, anew, settable.readBy(part, namesOf))
+        if (links.isEmpty()) this else Solving(links, writes, elements, placed, anew, settable.readBy(part, namesOf), sketched)
 
     /**
      * [part] with the elements and the features these placed or made anew in an earlier run standing as they put them,
@@ -86,7 +97,8 @@ class Solving(
 
         /** The links of [document] holding features and elements of part [part] to places on it, written by [writes]. */
         fun of(document: Document, part: PartId, writes: Notation): Solving {
-            val within = document.snapLinks.filter { it.handle.part == part && it.to.part == part }
+            val (sketched, within) = document.snapLinks.filter { it.handle.part == part && it.to.part == part }
+                .partition { it.handle.ofSketch }
             val held = document.partFound(part)
             return Solving(
                 within.mapNotNull { link ->
@@ -101,6 +113,7 @@ class Solving(
                 within.mapNotNull { link -> (link.handle.of as? HandleOwner.Element)?.let { it.element to link } }
                     .groupBy({ it.first }, { it.second }),
                 settable = if (within.isEmpty() || held == null) Settable.NONE else Settable.of(document, held),
+                sketched = sketched.groupBy { (it.handle.of as HandleOwner.Feature).feature },
             )
         }
     }

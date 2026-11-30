@@ -210,6 +210,9 @@ class SketchMode(private val changed: () -> Unit = {}) {
     /** In 3D, the axis tapped to hold the next segment along, until it is placed or the axis is tapped again. */
     var spaceLock: dittocad.model.document.Axis? by mutableStateOf(null)
 
+    /** In 3D, the round edge the pointer was last on, whose centre it then snaps to, as the pointer comes near it. */
+    var spaceRound: dittocad.viewport.EdgeKey? = null
+
     /** In 3D, where the pointer was last over the view, so a lock tapped shows at once where the point would go. */
     var spacePointer: androidx.compose.ui.geometry.Offset? by mutableStateOf(null)
 
@@ -307,6 +310,7 @@ class SketchMode(private val changed: () -> Unit = {}) {
         chainedFrom = null
         spaceAim = null
         spaceLock = null
+        spaceRound = null
         // Only lines are drawn in 3D: another drawing tool draws on the sketch's plane.
         if (next.places && next != SketchTool.LINE) threeD = false
         typed = null

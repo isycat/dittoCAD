@@ -20,6 +20,24 @@ class HeapRestTest {
         assertFalse(worthHandingBack(committed = 1_000 * mb, held = 700 * mb))
     }
 
+    /**
+     * A collision search's end: the heap held 3.1 of 4.4 GB after its last collection, most of it garbage the collector
+     * had not yet taken, and nothing was handed back; the collections at rest took it to 1.36 GB, the heap left at 4.4
+     * (the RC buggy on the PC, 2026-11-30). While what the heap holds still falls, the rest waits for it to settle.
+     */
+    @Test
+    fun aRestWaitsWhileWhatTheHeapHoldsStillFalls() {
+        assertEquals(RestStep.WAIT, restStep(committed = 4_432 * mb, held = 3_112 * mb, heldBefore = null))
+        assertEquals(RestStep.WAIT, restStep(committed = 4_432 * mb, held = 3_036 * mb, heldBefore = 3_112 * mb))
+        assertEquals(RestStep.COLLECT, restStep(committed = 4_432 * mb, held = 1_358 * mb, heldBefore = 1_552 * mb))
+    }
+
+    @Test
+    fun aRestEndsOnceWhatTheHeapHoldsNoLongerFalls() {
+        assertEquals(RestStep.DONE, restStep(committed = 1_000 * mb, held = 700 * mb, heldBefore = 700 * mb))
+        assertEquals(RestStep.DONE, restStep(committed = 1_000 * mb, held = 720 * mb, heldBefore = 700 * mb))
+    }
+
     @Test
     fun aSmallHeapIsKeptHoweverLittleItHolds() {
         assertFalse(worthHandingBack(committed = 200 * mb, held = 10 * mb))

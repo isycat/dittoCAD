@@ -157,7 +157,7 @@ internal fun UiRun.assemblyInstance(): String {
             session.document.parts.filter { it.assembly == copy }.map { it.link }
     }
     if (links != (null to listOf(null))) fail("$name: made independent, it and its part are linked to $links")
-    if (!drawn(frame("the frame of both assemblies"))) fail("$name: the assemblies are not drawn")
+    if (!drawn(pictured("the frame of both assemblies"))) fail("$name: the assemblies are not drawn")
     return "an assembly added from the plus, holding a part, copied as an instance holding an instance of its part; " +
         "made independent, both unlinked"
 }

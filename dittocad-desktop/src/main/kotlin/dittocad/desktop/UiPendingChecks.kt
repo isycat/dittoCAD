@@ -152,7 +152,7 @@ internal fun UiRun.twoCodeBlocks(): String {
     if (problems.isNotEmpty()) fail("$name: the code blocks: ${problems.joinToString("; ")}")
     val volumes = step("the blocks' volumes") { session.evaluation.bodies.keys.count { it.creator in blocks } }
     if (volumes != 2) fail("$name: the two code blocks made $volumes volumes")
-    if (!drawn(frame("the frame of both blocks"))) fail("$name: the model is not drawn after the changes")
+    if (!drawn(pictured("the frame of both blocks"))) fail("$name: the model is not drawn after the changes")
     return "two code blocks, the first picked, the second changed $CODE_CHANGES times: each made, nothing refused"
 }
 
@@ -257,7 +257,7 @@ internal fun UiRun.compositeOneSolid(): String {
         "$volumes volumes, not one solid".takeIf { volumes != 1 },
     )
     if (wrong.isNotEmpty()) fail("$name: a fillet where the L's pieces meet: ${wrong.joinToString("; ")}")
-    if (!drawn(frame("the frame of the filleted L"))) fail("$name: the filleted L is not drawn")
+    if (!drawn(pictured("the frame of the filleted L"))) fail("$name: the filleted L is not drawn")
     return "an L of two pieces in a composite, one solid; the edge where they meet filleted after the composite, one solid still"
 }
 
@@ -330,6 +330,6 @@ private fun UiRun.newDocumentWith(named: String, definition: ExtrudeFeature): Se
     }
     settled(session, "$named made").takeIf { it.isNotEmpty() }?.let { fail("$name: $named made: ${it.joinToString("; ")}") }
     step("framing $named") { session.view.frame() }
-    if (!settles("$named drawn") { drawn(frame("the frame of $named")) }) fail("$name: $named is not drawn")
+    if (!settles("$named drawn") { drawn(pictured("the frame of $named")) }) fail("$name: $named is not drawn")
     return session
 }

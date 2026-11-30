@@ -1,11 +1,15 @@
 package dittocad.kernel.topology
 
+import dittocad.kernel.geometry.AtRest
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.Forgettable
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.sharingShapeWith
 import dittocad.kernel.geometry.unshared
 import dittocad.kernel.math.Transform
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
 
 /**
@@ -82,7 +86,39 @@ fun Body.unsearched(): Body {
 }
 
 /** A surface or curve moved as it is first read, by whichever thread reads it first. */
-private fun <T> moving(move: () -> T): Lazy<T> = lazy(LazyThreadSafetyMode.PUBLICATION, move)
+private fun <T : Any> moving(move: () -> T): Lazy<T> = Moving(move)
+
+/**
+ * A surface or curve moved as it is first read, by whichever thread reads it first (two at once move it alike, and
+ * either is kept), and listed to be let go at rest ([AtRest]): moved again, the same, when next read. The RC buggy's
+ * parts placed in their assembly held about 150 MB of moved surfaces and curves at rest, read by its collision search.
+ */
+internal class Moving<T : Any>(private val move: () -> T) :
+    Lazy<T>,
+    Forgettable {
+    @Volatile
+    private var known: T? = null
+
+    override val value: T get() = known ?: move().also {
+        known = it
+        AtRest.list(this)
+    }
+
+    override fun isInitialized(): Boolean = known != null
+
+    override fun forget() {
+        known = null
+    }
+}
+
+/** What [AtRest] keeps of this body: its moved surfaces and curves, and what its surfaces read of their shapes. */
+internal fun Body.heldAtRest(into: MutableSet<Forgettable>) {
+    for (face in faces) {
+        (face.surfaceHeld as? Forgettable)?.let(into::add)
+        if (face.surfaceKnown) (face.surface as? BSplineSurface)?.let { into += it.shapeRead }
+    }
+    for (edge in edges) (edge.curveHeld as? Forgettable)?.let(into::add)
+}
 
 /** The body with every face renamed by [rename], as when a feature takes ownership of a body another made. */
 fun Body.renamed(rename: (FaceName) -> FaceName): Body = Body(

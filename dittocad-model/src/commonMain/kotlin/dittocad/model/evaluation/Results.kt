@@ -21,6 +21,7 @@ import dittocad.model.document.ElementId
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Material
+import dittocad.model.document.Parameter
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SnapLink
@@ -268,8 +269,6 @@ class Evaluation(
      * another order, until an evaluation that is not passing puts every step in its place.
      */
     val inOrder: Boolean = true,
-    /** Each sketch drawn in space as solved against the model's faces, edges and axes, by the feature it is. */
-    val spaceSketches: Map<FeatureId, SolvedSpaceSketch> = emptyMap(),
     /**
      * By composite element, the volumes its Combine children made of several: each exists only once the element is
      * made, so what acts on one comes after the element, as on one normal solid. Each is kept under the first of their
@@ -297,7 +296,7 @@ class Evaluation(
     } else {
         Evaluation(
             order, bodies, parameters, outcomes, tools, problems + more, elementBodies, sketches, scripts, featureBodies, datums,
-            scriptHandles, derived, frames, reads, materials, givenColours, faceMakers, placed, orders, inOrder, spaceSketches, joins,
+            scriptHandles, derived, frames, reads, materials, givenColours, faceMakers, placed, orders, inOrder, joins,
             links, acted,
         )
     }
@@ -308,14 +307,14 @@ class Evaluation(
     } else {
         Evaluation(
             order, bodies, parameters, outcomes, tools, problems, elementBodies, sketches, scripts, featureBodies, datums,
-            scriptHandles, derived, frames, reads, materials, givenColours, faceMakers, placed, orders, inOrder, spaceSketches, joins,
+            scriptHandles, derived, frames, reads, materials, givenColours, faceMakers, placed, orders, inOrder, joins,
             LinksSolved(links.features, links.held.mapTo(HashSet()) { written[it] ?: it }, links.elements, links.parameters), acted,
         )
     }
 
     /**
      * This evaluation moved by [transform], as a mirror image of a part shows it: its bodies, each element's, each
-     * feature's and each operation's volume, its sketches, in the plane and in space, and its construction geometry. A
+     * feature's and each operation's volume, its sketches, and its construction geometry. A
      * sketch keeps its own coordinates in its plane moved so, which a reflection turns over.
      */
     fun movedBy(transform: Transform): Evaluation {
@@ -323,27 +322,21 @@ class Evaluation(
         val movedSketches = sketches.mapValues { (_, sketch) ->
             with(sketch) { SolvedSketch(frame.transformed(transform), geometry, freedom, redundant, conflicting, regions, unsettled) }
         }
-        val movedInSpace = spaceSketches.mapValues { (_, sketch) ->
-            with(sketch) {
-                SolvedSpaceSketch(points.mapValues { transform.point(it.value) }, freedom, free, redundant, conflicting, problems)
-            }
-        }
         return Evaluation(
             order, bodies.moved(), parameters, outcomes, tools.mapValues { it.value.transformed(transform) }, problems,
             elementBodies.mapValues { it.value.moved() }, movedSketches, scripts, featureBodies.mapValues { it.value.moved() },
             datums.mapValues { it.value.transformedBy(transform) }, scriptHandles, derived, frames, reads, materials, givenColours,
-            faceMakers, placed, orders, inOrder, movedInSpace, joins, links, acted,
+            faceMakers, placed, orders, inOrder, joins, links, acted,
         )
     }
 
     /**
-     * This evaluation with the sketches [sketched] solved, in the plane and in space, over its own: as a drag in an open
+     * This evaluation with the sketches [sketched] solved over its own: as a drag in an open
      * sketch shows it, the sketch solved anew and the volumes it is swept into as they were until the drag ends.
      */
     fun withSketchesOf(sketched: Evaluation): Evaluation = Evaluation(
         order, bodies, parameters, outcomes, tools, problems, elementBodies, sketches + sketched.sketches, scripts, featureBodies,
         datums, scriptHandles, derived, frames, reads, materials, givenColours, faceMakers, placed, orders, inOrder = false,
-        spaceSketches = spaceSketches + sketched.spaceSketches,
         joins = joins,
         links = links,
         acted = acted,
@@ -355,7 +348,7 @@ class Evaluation(
      */
     fun owns(feature: FeatureId, name: String, part: Part): Boolean = part.parameters.any { it.name == name } &&
         reads.all { (other, names) -> other == feature || name !in names } &&
-        part.parameters.none { it.name != name && name in namesOf(it.expression) }
+        part.parameters.none { it.name != name && it.reads(name) }
 
     /** Where the scope [element] stands in the part, which what it places by its own numbers is placed from; null for the part. */
     fun frameOf(element: ElementId?): Transform = frames[element] ?: Transform.IDENTITY
@@ -382,6 +375,10 @@ class Evaluation(
  * top. Dragging it rewrites [control], the literal the parameter is declared with, when it is declared with one.
  */
 data class ScriptHandle(val parameter: String, val role: ParameterRole, val control: ControlId?, val point: Vec3, val direction: Vec3)
+
+/** Whether this parameter's expression, min or max reads parameter [name]; nothing made to ask it. */
+internal fun Parameter.reads(name: String): Boolean =
+    name in namesOf(expression) || min?.let { name in namesOf(it) } == true || max?.let { name in namesOf(it) } == true
 
 /** The parameter names [expression] reads. */
 internal fun namesOf(expression: String): Set<String> = parseMaths(expression).valueOrNull()?.readNames().orEmpty()

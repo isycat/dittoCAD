@@ -434,10 +434,10 @@ private class BooleanOperation(
 
     /**
      * Whether [other]'s boundary passes through [piece], which was not cut there: points of its edges lie inside
-     * [other] and points of them outside.
+     * [other] and points of them outside. A point no ray places says nothing, so the refusal this goes into is said.
      */
     private fun passesThrough(piece: Face, other: Body): Boolean =
-        piece.edges.flatMap { it.samples(STRADDLE_STEPS) }.map { other.locate(it, tolerance) }
+        piece.edges.flatMap { it.samples(STRADDLE_STEPS) }.mapNotNull { outcomeOf { other.locate(it, tolerance) }.orNull() }
             .let { Containment.INSIDE in it && Containment.OUTSIDE in it }
 
     private fun unparted(beside: List<Face>, along: List<Face>, arrangement: Arrangement, whole: Body, other: Body): Nothing {

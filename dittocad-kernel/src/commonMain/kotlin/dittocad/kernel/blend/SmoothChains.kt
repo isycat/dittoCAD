@@ -1,10 +1,14 @@
 package dittocad.kernel.blend
 
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.locate
 
 /**
  * The chains of edges that run on smoothly into each other, each holding an edge whose section changes as it goes
@@ -79,16 +83,33 @@ internal fun varyingStations(wedge: Wedge, on: Vec3): List<Pair<Vec3, Vec3>>? = 
 /**
  * Whether each blend along a curved edge whose section changes ([Wedge.varying]) has its cut end where another's
  * takes over: its edge is closed, or runs on smoothly at each end into another chosen edge that is straight or
- * of the same kind, whose cut ends on the same plane. A free end would need the section carried on past the
- * edge into whatever lies there, which is not built.
+ * of the same kind, whose cut ends on the same plane, or [runsOut] of the body there, where its cut is carried on
+ * into the open.
  */
-internal fun varyingFit(wedges: List<Wedge>): Boolean = wedges.filter { it.varying != null }.all { wedge ->
-    wedge.edge.isClosed || listOf(wedge.edge.startVertex, wedge.edge.endVertex).all { end ->
-        wedges.any { other ->
-            other !== wedge && !other.concave && (other.edge.curve is Line || other.varying != null) &&
-                runOnAt(wedge.edge, other.edge, end)
+internal fun varyingFit(wedges: List<Wedge>, runsOut: (Wedge, Vertex) -> Boolean): Boolean =
+    wedges.filter { it.varying != null }.all { wedge ->
+        wedge.edge.isClosed || listOf(wedge.edge.startVertex, wedge.edge.endVertex).all { end ->
+            runsOut(wedge, end) || wedges.any { other ->
+                other !== wedge && !other.concave && (other.edge.curve is Line || other.varying != null) &&
+                    runOnAt(wedge.edge, other.edge, end)
+            }
         }
     }
+
+/**
+ * Whether [wedge]'s edge runs out of [body] at [end]: carried on past there the way it goes, by the blend's size, it
+ * lies outside, as a drafted slot's end does where the slot breaks out through the rim of the part, and no edge of its
+ * faces runs on smoothly from it there, as a rounded corner's would. Its blend's cut is carried on with it into the
+ * open, where it takes nothing, and the blend ends where the face it ran out through cuts it off.
+ */
+internal fun runsOut(body: Body, wedge: Wedge, end: Vertex, tolerance: Tolerance): Boolean {
+    val edge = wedge.edge
+    if (edge.isClosed) return false
+    val beside = (wedge.first.edges + wedge.second.edges).filter { it !== edge && (it.startVertex === end || it.endVertex === end) }
+    if (beside.any { runOnAt(edge, it, end) }) return false
+    val last = end === edge.endVertex
+    val way = edge.curve.derivative(if (last) edge.end else edge.start).normalized() * if (last) 1.0 else -1.0
+    return body.locate(end.position + way * wedge.size, tolerance) == Containment.OUTSIDE
 }
 
 /** Whether [one] and [other] meet at [end] and run on smoothly into each other there. */

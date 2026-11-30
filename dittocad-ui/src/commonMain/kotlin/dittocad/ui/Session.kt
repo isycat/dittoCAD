@@ -14,7 +14,7 @@ import dittocad.drawing.SheetLayout
 import dittocad.exchange.sheet.SheetPicture
 import dittocad.kernel.check.areaMoments
 import dittocad.kernel.diagnostics.Outcome
-import dittocad.kernel.geometry.ShapeReads
+import dittocad.kernel.geometry.AtRest
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
@@ -874,10 +874,11 @@ class Session(
      * dragging its faces reads it.
      */
     private fun atRest() {
-        val open = resultOf(active)
-        val kept = open.scene.own.map { it.body } + open.evaluation.bodies.values + open.evaluation.tools.values +
-            open.evaluation.featureBodies.values.flatMap { it.values }
-        ShapeReads.forgetAllBut(kept)
+        AtRest.forgetAllBut {
+            val open = resultOf(active)
+            open.scene.own.map { it.body } + open.evaluation.bodies.values + open.evaluation.tools.values +
+                open.evaluation.featureBodies.values.flatMap { it.values }
+        }
         handBackAtRest()
     }
 

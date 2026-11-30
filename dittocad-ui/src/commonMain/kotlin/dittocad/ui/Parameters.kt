@@ -104,6 +104,8 @@ private fun ParameterRow(
     }
     // Why the name being typed over it cannot be taken, shown under the row while it is renamed.
     var renameProblem by remember { mutableStateOf<String?>(null) }
+    // Its least and most values, opened from its name as an accordion (owner, 2026-11-30).
+    var ranged by remember(parameter.name) { mutableStateOf(false) }
     Column(Modifier.hoverable(pointer).testTag("$PARAMETER_ROW:${parameter.name}")) {
         NumberField(
             parameter.name,
@@ -116,7 +118,8 @@ private fun ParameterRow(
             ),
             { session.setParameter(scope, parameter.name, it) },
             Modifier.focusRequester(focus),
-            name = { place -> ParameterName(session, scope, parameter, place) { renameProblem = it } },
+            name = { place -> ParameterName(session, scope, parameter, place, { ranged = !ranged }) { renameProblem = it } },
+            slider = session.parameterSlider(scope, parameter, values),
             action = {
                 // Their room is kept while they are hidden, so the field never changes size as the pointer comes and goes.
                 if (!isNumber(parameter.expression)) {
@@ -131,6 +134,7 @@ private fun ParameterRow(
                 ParameterLock(session, scope, parameter)
             },
         )
+        if (ranged) ParameterRange(session, scope, parameter, values, exact)
         renameProblem?.let {
             Text(
                 it,
@@ -327,11 +331,18 @@ private fun isNumber(expression: String): Boolean = parseMaths(expression).value
 /**
  * A parameter's name, with its own menu on the right button, as everything named has (owner report 278): Rename, which
  * turns the name into a field holding it selected, checked as it is typed, taken by Enter or by leaving it, and put
- * back by Escape; Resolve, where its value is an expression; and Remove. A double click on the name renames it as
+ * back by Escape; Resolve, where its value is an expression; and Remove. A click on the name opens or closes its min and max ([toggle]); a double click on it renames it as
  * Rename does (report 348). Why a typed name cannot be taken goes to [problem] as it is typed, null while it can.
  */
 @Composable
-private fun ParameterName(session: Session, scope: ParameterScope, parameter: Parameter, modifier: Modifier, problem: (String?) -> Unit) {
+private fun ParameterName(
+    session: Session,
+    scope: ParameterScope,
+    parameter: Parameter,
+    modifier: Modifier,
+    toggle: () -> Unit,
+    problem: (String?) -> Unit,
+) {
     var menu by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     if (renaming) {
@@ -352,9 +363,12 @@ private fun ParameterName(session: Session, scope: ParameterScope, parameter: Pa
             if (lastPress[0]?.let { at - it <= viewConfiguration.doubleTapTimeoutMillis } == true) {
                 step.consume()
                 lastPress[0] = null
+                // The first click of the two opened or closed its min and max: a double click only renames.
+                toggle()
                 renaming = true
             } else {
                 lastPress[0] = at
+                toggle()
             }
         }
     }

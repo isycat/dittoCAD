@@ -178,6 +178,11 @@ const val PART = "Part"
 /** What the inspector is titled with nothing selected while the document is looked at as a whole. */
 const val DOCUMENT = "Document"
 
+/** What drawing in 3D does, said while nothing is drawn yet. */
+private const val DRAWING_3D =
+    "Click corners, edges and faces of the model, or points of the sketch, to draw lines from point to point. Near X, Y or " +
+        "Z from the last point the line runs along it; tap X, Y or Z to hold it there, and type a length."
+
 /**
  * The inspector: what is selected, or with nothing selected the part. A feature shows its definition, every number in
  * the one number field, the volumes it acts on, and what failed; a face shows the feature that
@@ -262,16 +267,10 @@ private fun Inspected(session: Session, selection: Selection) {
         // In an open sketch, how defined it is stays at the top, its list open as its items are picked from it; under it
         // what is picked, in place of the sketch itself.
         session.view.sketch.feature?.let { open ->
-            // Drawing in 3D, or with 3D lines or points picked: how defined they are, what can hold what is picked, and
-            // their constraints.
-            val space = spaceOf(session, open)
-            val picks3d = session.view.sketch.picked.let { picks -> picks.isNotEmpty() && picks.all { isInSpace(space, it) } }
-            if (session.view.sketch.threeD || picks3d) {
-                SpaceSketchInspector(session, open)
-                return@HintedColumn
-            }
             session.evaluation.sketches[open]?.let { SketchFreedom(session, it) }
             val picks = session.view.sketch.picked
+            // Drawing in 3D with nothing picked: what a click does there.
+            if (session.view.sketch.threeD && picks.isEmpty()) Caption(DRAWING_3D)
             val drawn = sketchOf(session, open)
             if (drawn != null && picks.isNotEmpty()) {
                 SketchPicksInspector(session, open, drawn, picks)

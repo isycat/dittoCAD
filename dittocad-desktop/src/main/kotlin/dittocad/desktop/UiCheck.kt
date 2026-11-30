@@ -185,7 +185,7 @@ fun uiCheck(picture: String, files: List<String>, edits: List<String> = emptyLis
         val drawing = ModelDrawing(gpu::drawMade)
         files.forEachIndexed { at, file ->
             // An edit that reads what is worked out behind the engine, as the collision search, runs with the engine on its own thread.
-            val run = UiRun(worker, drawing, file, behind = edits.any { it in BEHIND_EDITS })
+            val run = UiRun(worker, drawing, file, behind = edits.any { it in BEHIND_EDITS }, standingIn = gpu::standingIn)
             val numbered = File(picture).numbered(at, files.size)
             // With edits named (--ui-edit), each file is opened and those edits made on it: see UiEdits.kt.
             if (edits.isEmpty()) run.check(numbered) else run.edited(numbered, edits)
@@ -218,6 +218,8 @@ internal class UiRun(
     drawing: ModelDrawing,
     val file: String,
     behind: Boolean = false,
+    /** Whether the model's picture drawn last stood in for the one the window asked for, still being made. */
+    internal val standingIn: () -> Boolean = { false },
 ) {
     val name = File(file).name
     val workspace = Workspace(
@@ -862,6 +864,20 @@ private fun middle() = (UI_HEIGHT / QUARTER until UI_HEIGHT - UI_HEIGHT / QUARTE
 internal const val QUARTER = 4
 
 internal const val PERCENT = 100
+
+/**
+ * A frame of the window drawn once the model's picture it asks for is made: frames until the picture drawn is the
+ * window's own, not the one made before standing in for it, within [SHOW_SECONDS]. Read once an edit is evaluated,
+ * a single frame drew the picture from before the edit (the assemblies' instance, 2026-11-30).
+ */
+internal fun UiRun.pictured(what: String): Image {
+    val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(SHOW_SECONDS)
+    while (true) {
+        val image = frame(what)
+        if (!standingIn() || System.nanoTime() > until) return image
+        Thread.sleep(FRAME_NANOS / NANOS_PER_MILLI)
+    }
+}
 
 private fun covered(image: Image): Double {
     val pixels = pixelsOf(image)

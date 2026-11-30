@@ -49,7 +49,8 @@ fun SketchOverlay(session: Session, camera: () -> Camera, width: Int, height: In
     SideEffect { PanelWork.seen("SketchOverlay") }
     val mode = session.view.sketch
     val feature = mode.feature ?: return
-    val sketch = sketchOf(session, feature) ?: return
+    // Its flat points and curves: those off its plane are drawn in 3D (SpaceSketchOverlay).
+    val sketch = sketchOf(session, feature)?.flat() ?: return
     val solved = session.evaluation.sketches[feature] ?: return
     val colors = MaterialTheme.colorScheme
     val palette =
@@ -66,7 +67,7 @@ fun SketchOverlay(session: Session, camera: () -> Camera, width: Int, height: In
             val there = { point: Vec2 ->
                 camera().project(lifted(otherSolved.frame, point), width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
             }
-            other.curves.forEach { curve ->
+            other.flat().curves.forEach { curve ->
                 polyline(
                     curvePoints(curve, otherSolved).mapNotNull(there),
                     palette.defined.copy(alpha = FADED),
@@ -429,7 +430,9 @@ private fun annotationOf(constraint: SketchConstraint, sketch: SketchDefinition,
         is SketchConstraint.VerticalDistance -> -frame.x
         else -> aside(frame, a, b, solved.geometry.middle)
     }
-    return Annotation.Span(lift(a), lift(b), away, text, label = label)
+    // A distance between points spans them where they are in the model, a free one off the plane at its height.
+    val ends = (constraint as? SketchConstraint.Distance)?.let { inModel(solved, it.a) to inModel(solved, it.b) } ?: (lift(a) to lift(b))
+    return Annotation.Span(ends.first, ends.second, away, text, label = label)
 }
 
 /** The side a distance from [a] to [b] is set off to, in model space: square to it, away from [middle]. */
@@ -519,7 +522,9 @@ class SketchPointer(
 
     private val mode = session.view.sketch
     private val solved: SolvedSketch? get() = session.evaluation.sketches[feature]
-    private val sketch: SketchDefinition? get() = sketchOf(session, feature)
+
+    // Its flat points and curves: those off its plane are picked in 3D ([space]).
+    private val sketch: SketchDefinition? get() = sketchOf(session, feature)?.flat()
 
     private fun onPlane(at: Offset): Vec2? = solved?.let {
         onPlane(camera, it.frame, Vec2(at.x.toDouble(), at.y.toDouble()), size.first, size.second)
@@ -533,7 +538,8 @@ class SketchPointer(
     private fun pointAt(at: Offset, except: Set<SketchPointId> = emptySet()): SketchPointId? {
         val solved = solved ?: return null
         val near = nearOnPlane(at)
-        return solved.geometry.points.entries.filter { it.key !in except && (near == null || near.holds(it.value)) }
+        val free = freePointsOf(sketchOf(session, feature))
+        return solved.geometry.points.entries.filter { it.key !in except && it.key !in free && (near == null || near.holds(it.value)) }
             .mapNotNull { (id, point) -> screen(point)?.let { id to (it - at).getDistance() } }
             .filter { it.second <= reach }
             .minByOrNull { it.second }?.first
@@ -1189,3 +1195,13 @@ private const val AXIS_REACH = 10_000.0
 
 // The tools a click picks with rather than places a point: what is under it is what they act on.
 private val PICKING = setOf(SketchTool.SELECT, SketchTool.OFFSET, SketchTool.USE_EDGE)
+
+/**
+ * [this] sketch's flat part, on its plane: without its free points and the curves through them, which are drawn and
+ * picked in 3D. Its constraints stay, by their places, as they are named.
+ */
+fun SketchDefinition.flat(): SketchDefinition {
+    if (!hasFreePoints) return this
+    val free = freePointsOf(this)
+    return copy(points = points.filter { it.id !in free }, curves = curves.filter { curve -> curve.points.none { it in free } })
+}

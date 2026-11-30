@@ -99,10 +99,7 @@ fun Session.pickCurve(curve: SketchCurveKey, adding: Boolean, joined: Boolean) {
 /** Picks [curve] for [feature]'s path, as [pickCurve] does for the field waiting. */
 fun Session.pickCurve(feature: FeatureId, curve: SketchCurveKey, adding: Boolean, joined: Boolean) {
     val now = (pathOf(feature) as? PathReference.Curves)?.takeIf { it.sketch == curve.sketch }?.curves.orEmpty()
-    val space = spaceOf(this, curve.sketch)
-    val chain = if (joined && space != null && curve.curve in space.linesById) {
-        spaceChain(space, curve.curve)
-    } else if (joined) {
+    val chain = if (joined) {
         sketchOf(this, curve.sketch)?.let { sketch ->
             connected(sketch, SketchItem.Curve(curve.curve)).filterIsInstance<SketchItem.Curve>().map { it.id }
                 .filter { id -> sketch.curvesById[id]?.construction == false }
@@ -134,20 +131,6 @@ fun Session.pickEdge(feature: FeatureId, edge: EdgeReference, adding: Boolean) {
         else -> now + edge
     }
     if (next.isNotEmpty()) settingPath(feature, PathReference.Edges(next))
-}
-
-/** The lines of [space] joined end to end with [line], it among them: those that meet it, those that meet them, and on. */
-private fun spaceChain(space: dittocad.model.document.SpaceSketch, line: SketchCurveId): List<SketchCurveId> {
-    val lines = space.lines.filterNot { it.construction }
-    val found = mutableListOf(line)
-    var grew = true
-    while (grew) {
-        val ends = lines.filter { it.id in found }.flatMap { listOf(it.start, it.end) }.toSet()
-        val more = lines.filter { it.id !in found && (it.start in ends || it.end in ends) }.map { it.id }
-        found += more
-        grew = more.isNotEmpty()
-    }
-    return found
 }
 
 /**

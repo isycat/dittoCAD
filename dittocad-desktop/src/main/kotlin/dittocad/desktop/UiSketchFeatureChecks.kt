@@ -117,7 +117,7 @@ internal fun UiRun.revolveSketch(): String {
     } ?: fail("$name: the revolve made no volume")
     val wanted = PI * (OUTER * OUTER - INNER * INNER) * HEIGHT
     if (abs(volume - wanted) > wanted * SHARE_CLOSE) fail("$name: the ring is $volume mm³, not $wanted")
-    if (!drawn(frame("the frame of the ring"))) fail("$name: the ring is not drawn")
+    if (!drawn(pictured("the frame of the ring"))) fail("$name: the ring is not drawn")
     return "a rectangle sketched on XZ revolved about its upright axis: a ring of ${"%.1f".format(volume)} mm³"
 }
 

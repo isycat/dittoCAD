@@ -175,11 +175,13 @@ internal fun Session.settledSketch(feature: FeatureId, definition: SketchDefinit
         definition
     } else {
         definition.copy(
-            points = definition.points.map { point -> geometry.points[point.id]?.let { point.copy(x = it.x, y = it.y) } ?: point },
+            points = definition.points.map { point ->
+                geometry.points[point.id]?.let { point.copy(x = it.x, y = it.y, z = geometry.heights[point.id] ?: point.z) } ?: point
+            },
             curves = definition.curves.map { curve -> geometry.radii[curve.id]?.let { curve.withRadius(it) } ?: curve },
         )
     }
-    return settled.spaceSettled(evaluation.spaceSketches[feature]?.points)
+    return settled
 }
 
 /**

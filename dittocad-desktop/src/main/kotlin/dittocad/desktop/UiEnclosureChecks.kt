@@ -66,7 +66,7 @@ internal fun UiRun.enclosure(): String {
     ) {
         fail("$name: mirrored, the volumes are ${session.evaluation.bodies.size} and the image is $image mm³, not $patterned")
     }
-    if (!drawn(frame("the frame of the enclosures"))) fail("$name: the enclosures are not drawn")
+    if (!drawn(pictured("the frame of the enclosures"))) fail("$name: the enclosures are not drawn")
     return "a box drafted, shelled open at the top, its floor holed and the hole patterned, then mirrored: " +
         "${"%.0f".format(patterned)} mm³ each, nothing wrong"
 }

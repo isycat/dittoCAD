@@ -18,11 +18,11 @@ class SketchNames(private val sketch: SketchDefinition, private val solved: Solv
     /** A curve, as "Line 37.821 mm", "Circle R 5 mm" or "Arc R 4 mm". */
     fun curve(id: SketchCurveId): String {
         val curve = sketch.curvesById[id] ?: return "A curve no longer there"
-        val points = solved?.geometry?.points.orEmpty()
+        // A line's length in space: a free one's ends are off the plane at their heights.
+        val at = { point: SketchPointId -> solved?.geometry?.at(point) }
         val named = when (curve) {
             is SketchCurve.Line ->
-                "Line" +
-                    points[curve.start]?.let { a -> points[curve.end]?.let { b -> " ${length(a.distanceTo(b))}" } }.orEmpty()
+                "Line" + at(curve.start)?.let { a -> at(curve.end)?.let { b -> " ${length(a.distanceTo(b))}" } }.orEmpty()
             is SketchCurve.Circle -> "Circle" + radius(id)
             is SketchCurve.Arc -> "Arc" + radius(id)
             is EquationCurve -> equationName(curve)

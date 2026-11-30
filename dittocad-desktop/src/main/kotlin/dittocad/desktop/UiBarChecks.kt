@@ -107,7 +107,7 @@ internal fun UiRun.patternParts(session: Session): String {
         session.view.pickingForParts?.let { fail("$name: Pattern parts waits for a click ($it) though an edge was picked") }
     }
     val (pattern, row) = rowMade(session, before, direction)
-    if (!drawn(frame("the frame of the copies"))) fail("$name: the model is not drawn after Pattern parts")
+    if (!drawn(pictured("the frame of the copies"))) fail("$name: the model is not drawn after Pattern parts")
     val other = partName(session, session.view.drawing.partOf(edge.body))
     return "picked a face of ${partName(session, part)} and a straight edge of $other, " +
         "Pattern parts made ${pattern.copies.size} copies ${row.spacing} apart along the edge at once, each drawn"

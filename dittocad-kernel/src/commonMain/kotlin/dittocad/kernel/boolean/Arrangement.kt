@@ -1143,7 +1143,8 @@ internal fun pieceName(of: FaceName, cutters: List<FaceName>): FaceName =
 
 /** Whether two faces lie on one surface over both their extents. */
 internal fun coincident(a: Face, b: Face, tolerance: Tolerance): Boolean {
-    val at = a.edges.first().startVertex.position
+    // A face with no edges, as a whole ball, is all of its surface: the other's edges say whether they share it.
+    val at = (a.edges.firstOrNull() ?: b.edges.firstOrNull())?.startVertex?.position ?: a.surface.point(Vec2(0.0, 0.0))
     if (!a.surface.coincidesWith(b.surface, tolerance, at)) return false
     val aPoints = a.edges.flatMap { listOf(it.startVertex.position, it.midpoint) }
     val bPoints = b.edges.flatMap { listOf(it.startVertex.position, it.midpoint) }

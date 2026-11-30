@@ -1,6 +1,7 @@
 package dittocad.ui
 
 import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
@@ -28,8 +29,12 @@ private fun linesOf(angle: SketchConstraint.Angle, sketch: SketchDefinition): Pa
 }
 
 /** Where the lines of [angle] meet, as solved; null where they are parallel or not there. */
-internal fun angleVertex(angle: SketchConstraint.Angle, sketch: SketchDefinition, solved: SolvedSketch): Vec2? =
-    linesOf(angle, sketch)?.let { (a, b) -> armsOf(a, b, solved) }?.vertex
+internal fun angleVertex(angle: SketchConstraint.Angle, sketch: SketchDefinition, solved: SolvedSketch): Vec2? {
+    val (a, b) = linesOf(angle, sketch) ?: return null
+    if (listOf(a.start, a.end, b.start, b.end).none { sketch.pointsById[it]?.free == true }) return armsOf(a, b, solved)?.vertex
+    // Between lines in space, where they meet there, seen square onto the plane: a size dragged is put off from it so.
+    return spaceVertex(a, b, solved)?.let { solved.frame.toLocal(it) }?.let { Vec2(it.x, it.y) }
+}
 
 /**
  * An angle between two lines, reading [text]: an arc from where their lines meet, between their arms, reaching
@@ -38,6 +43,7 @@ internal fun angleVertex(angle: SketchConstraint.Angle, sketch: SketchDefinition
  */
 internal fun angleOf(angle: SketchConstraint.Angle, sketch: SketchDefinition, solved: SolvedSketch, text: String): Annotation? {
     val (a, b) = linesOf(angle, sketch) ?: return null
+    if (listOf(a.start, a.end, b.start, b.end).any { sketch.pointsById[it]?.free == true }) return spaceAngleOf(angle, a, b, solved, text)
     val ends = (endsOf(a, solved) ?: return null).toList() + (endsOf(b, solved) ?: return null).toList()
     val arms = angleArms(ends[0], ends[1], ends[2], ends[3]) ?: return null
     val frame = solved.frame
@@ -55,6 +61,55 @@ internal fun angleOf(angle: SketchConstraint.Angle, sketch: SketchDefinition, so
             Annotation.Angle(at, first, second, put?.length ?: (far * ARC_REACH), text, put?.let { lifted(frame, vertex + it) })
         }
     }
+}
+
+/**
+ * An angle between lines [a] and [b] of which either has a point off the plane, drawn in space where they are, as on the
+ * plane: from where they meet, or, where they pass without meeting, halfway between where they come nearest; between
+ * parallel lines, its text halfway between their middles.
+ */
+private fun spaceAngleOf(
+    angle: SketchConstraint.Angle,
+    a: SketchCurve.Line,
+    b: SketchCurve.Line,
+    solved: SolvedSketch,
+    text: String,
+): Annotation? {
+    val frame = solved.frame
+    val ends = spaceEnds(a, b, solved) ?: return null
+    val (a0, a1, b0, b1) = ends
+    val vertex = spaceVertex(a, b, solved)
+    if (vertex == null) return Annotation.Note(ends.reduce(Vec3::plus) * (1.0 / ends.size), text)
+    fun arm(from: Vec3, to: Vec3) = (if (to.distanceTo(vertex) >= from.distanceTo(vertex)) to - from else from - to).normalized()
+    val far = minOf(maxOf(a0.distanceTo(vertex), a1.distanceTo(vertex)), maxOf(b0.distanceTo(vertex), b1.distanceTo(vertex)))
+    val put = angle.shownAt?.let { frame.toWorld(Vec3(it.x, it.y, 0.0)) - frame.origin }?.takeIf { it.length > 0.0 }
+    return Annotation.Angle(vertex, arm(a0, a1), arm(b0, b1), put?.length ?: (far * ARC_REACH), text, put?.let { vertex + it })
+}
+
+/** The ends of lines [a] and [b] in the model, a free end off the plane at its height; null where one is not there. */
+private fun spaceEnds(a: SketchCurve.Line, b: SketchCurve.Line, solved: SolvedSketch): List<Vec3>? =
+    listOf(a.start, a.end, b.start, b.end).mapNotNull { id -> solved.geometry.at(id)?.let(solved.frame::toWorld) }.takeIf {
+        it.size ==
+            LINE_ENDS
+    }
+
+/** Where lines [a] and [b] meet in the model, or come nearest; null where they run parallel. */
+private fun spaceVertex(a: SketchCurve.Line, b: SketchCurve.Line, solved: SolvedSketch): Vec3? {
+    val (a0, a1, b0, b1) = spaceEnds(a, b, solved) ?: return null
+    val (v, w) = (a1 - a0) to (b1 - b0)
+    val across = v cross w
+    return if (across.length <= SPACE_PARALLEL * v.length * w.length) null else nearestMeeting(a0, v, b0, w, across)
+}
+
+/**
+ * Where the line through [a0] along [v] and the line through [b0] along [w] meet, or, where they pass without meeting,
+ * halfway between where they come nearest; [across] is [v] cross [w], not nought.
+ */
+private fun nearestMeeting(a0: Vec3, v: Vec3, b0: Vec3, w: Vec3, across: Vec3): Vec3 {
+    val square = across dot across
+    val onA = a0 + v * ((((b0 - a0) cross w) dot across) / square)
+    val onB = b0 + w * ((((b0 - a0) cross v) dot across) / square)
+    return (onA + onB) * MIDWAY
 }
 
 /**
@@ -81,3 +136,11 @@ internal fun patternAngleOf(pattern: SketchConstraint.CircularPattern, solved: S
 
 // An angle's arc reaches this share of the way from where its lines meet to the nearer of their far ends.
 private const val ARC_REACH = 0.4
+
+// Lines whose ways' cross product is this small a share of their lengths' product are parallel.
+private const val SPACE_PARALLEL = 1e-12
+
+// A line has two ends; two lines, four.
+private const val LINE_ENDS = 4
+
+private const val MIDWAY = 0.5

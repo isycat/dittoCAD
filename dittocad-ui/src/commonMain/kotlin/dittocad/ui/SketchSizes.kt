@@ -137,10 +137,8 @@ private fun heldAs(line: SketchCurveId, sketch: SketchDefinition): Held? = sketc
     }
 }
 
-private fun lengthOf(line: SketchCurve.Line, solved: SolvedSketch): Double? {
-    val points = solved.geometry.points
-    return points[line.start]?.let { a -> points[line.end]?.let { b -> a.distanceTo(b) } }
-}
+private fun lengthOf(line: SketchCurve.Line, solved: SolvedSketch): Double? =
+    solved.geometry.at(line.start)?.let { a -> solved.geometry.at(line.end)?.let { b -> a.distanceTo(b) } }
 
 /**
  * What [line] measures, where no dimension holds its length: shown where it was dragged to, from the middle of the
@@ -154,9 +152,10 @@ private fun measuredLength(line: SketchCurve.Line, sketch: SketchDefinition, sol
     val frame = solved.frame
     val middle = (a + b) * MIDDLE
     val at = sketch.measuredAt.firstOrNull { it.curve == line.id }?.to
+    // Its ends in the model: a free end off the plane at its height, so a line in 3D shows its size beside itself.
     val annotation = Annotation.Span(
-        lifted(frame, a),
-        lifted(frame, b),
+        inModel(solved, line.start),
+        inModel(solved, line.end),
         aside(frame, a, b, solved.geometry.middle),
         Units.onModel.length(length),
         label = at?.let { lifted(frame, middle + Vec2(it.x, it.y)) },
@@ -345,3 +344,7 @@ private const val MIDDLE = 0.5
 
 // Two lengths this close, relative to their size, are one length: the solver's own tolerance is far finer.
 private const val SAME = 1e-9
+
+/** Point [id] of [solved] in the model: a flat one on its plane, a free one off it at its height. */
+internal fun inModel(solved: SolvedSketch, id: SketchPointId): dittocad.kernel.math.Vec3 =
+    solved.frame.toWorld(checkNotNull(solved.geometry.at(id)))

@@ -193,7 +193,7 @@ internal fun UiRun.faceDragUndo(): String {
         session.view.camera = session.view.camera.turnedTo(StandardView.ISOMETRIC.direction)
         session.view.frame()
     }
-    if (!settles("the cylinder drawn") { drawn(frame("the frame of the cylinder")) }) fail("$name: the cylinder is not drawn")
+    if (!settles("the cylinder drawn") { drawn(pictured("the frame of the cylinder")) }) fail("$name: the cylinder is not drawn")
     fun height() = step("how high it stands") { session.view.drawing.scene.bodies.maxOf { b -> b.body.vertices.maxOf { it.position.z } } }
     val before = height()
     val at = pixelOf(session, Vec3(0.0, 0.0, before)) ?: fail("$name: the cylinder's top is out of view")

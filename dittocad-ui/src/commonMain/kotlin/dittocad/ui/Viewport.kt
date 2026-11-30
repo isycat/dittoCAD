@@ -492,7 +492,7 @@ private class Picture(
         val ray = aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second)
         val face = { aim.picking.hitAt(ray)?.let { (key, depth) -> ModelHit.OnFace(ray.origin + ray.direction * depth, key) } }
         return when (val pick = pickAt(at)) {
-            is Pick.OnVertex -> ModelHit.OnVertex(pick.key.vertex.position)
+            is Pick.OnVertex -> ModelHit.OnVertex(pick.key.vertex.position, pick.key.body)
             is Pick.OnEdge -> nearestOnEdge(pick.key.edge, ray)?.let { ModelHit.OnEdge(it, pick.key) } ?: face()
             is Pick.OnFace -> face()
             is Pick.OnDatum, null -> null

@@ -213,6 +213,8 @@ class FieldLook(
     val atEnd: Boolean = false,
     /** Whether it holds several lines: its text then starts at its top, however tall it is, never in its middle. */
     val lines: Boolean = false,
+    /** Where its value runs between a least and a most: the slider dragged inside the box. */
+    val slider: InBoxSlider? = null,
 ) {
     @Composable
     fun style(): TextStyle = MaterialTheme.typography.bodyMedium.copy(
@@ -336,6 +338,7 @@ fun NumberField(
     name: (@Composable (Modifier) -> Unit)? = null,
     placeholder: String? = null,
     onEntered: () -> Unit = {},
+    slider: InBoxSlider? = null,
 ) {
     val edit = rememberValueEdit(definition, definition, check, onCommit, takesUnchanged)
     edit.onEntered = onEntered
@@ -364,7 +367,13 @@ fun NumberField(
             ValueBox(
                 edit,
                 place.focusRequester(focus).testTag("$NUMBER_FIELD:$label"),
-                FieldLook(invalid = result is FieldCheck.Invalid, trailing = evaluated, placeholder = placeholder, end = action),
+                FieldLook(
+                    invalid = result is FieldCheck.Invalid,
+                    trailing = evaluated,
+                    placeholder = placeholder,
+                    end = action,
+                    slider = slider,
+                ),
             )
         }
         (result as? FieldCheck.Invalid)?.let {

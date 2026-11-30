@@ -62,6 +62,14 @@ class ReadbackImage {
     /** Whether a frame is being drawn off the calling thread; guarded by this. */
     private var drawing = false
 
+    /**
+     * Whether the image [drawMade] drew last was another frame's standing in for the one asked, or nothing where none
+     * could: the frame asked is still being made. What is drawn is that frame's own once this is false.
+     */
+    @Volatile
+    var standingIn = false
+        private set
+
     /** Draws [frame] at the canvas's origin, one canvas pixel to a pixel of the frame, on the calling thread. */
     fun draw(canvas: Canvas, frame: ModelFrame) {
         canvas.drawImage(imageOf(frame), 0f, 0f)
@@ -74,7 +82,8 @@ class ReadbackImage {
      */
     fun drawMade(canvas: Canvas, frame: ModelFrame, ready: () -> Unit) {
         val image = synchronized(this) {
-            if (kept.lastOrNull()?.drawn != FrameKey(frame)) {
+            standingIn = kept.lastOrNull()?.drawn != FrameKey(frame)
+            if (standingIn) {
                 waiting = frame to ready
                 asked++
                 if (!drawing) {

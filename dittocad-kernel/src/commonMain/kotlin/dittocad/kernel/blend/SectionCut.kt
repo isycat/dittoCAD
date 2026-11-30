@@ -105,12 +105,13 @@ internal class SectionCut private constructor(
     }
 
     /**
-     * How far the cut of straight [piece] runs on past [end] where its chain ends there: none where the edge ends in a
-     * face ([endsInFace]) or is a curved one's; else, as a straight edge's own cut does, across the rest of the part of
-     * the body it lies on, and on into the open by the blend's size, or halfway to the next part where that is nearer.
+     * How far the cut of [piece] runs on past [end] where its chain ends there: a curved edge's by the blend's size
+     * where it runs out of the body there ([runsOut]), else none; none where a straight edge ends in a face
+     * ([endsInFace]); else, as a straight edge's own cut does, across the rest of the part of the body it lies on, and
+     * on into the open by the blend's size, or halfway to the next part where that is nearer.
      */
     private fun pastEnd(piece: Wedge, end: Vertex): Double {
-        val line = piece.edge.curve as? Line ?: return 0.0
+        val line = piece.edge.curve as? Line ?: return if (runsOut(body, piece, end, tolerance)) piece.size else 0.0
         if (endsInFace(piece, end)) return 0.0
         val other = if (piece.edge.startVertex === end) piece.edge.endVertex else piece.edge.startVertex
         val sign = if (((end.position - other.position) dot line.direction) > 0.0) 1.0 else -1.0
@@ -990,7 +991,7 @@ internal class SectionCut private constructor(
             val convex = made.filterNot { it.concave }
             val fits = section !is Section.Round || (!section.varies && cornersFit(convex, around, tolerance))
             val applies = made.isNotEmpty() && made.size == wedges.size && fits && fillsFit(made, around, tolerance) &&
-                varyingFit(made)
+                varyingFit(made) { wedge, end -> runsOut(body, wedge, end, tolerance) }
             return if (applies) SectionCut(body, made, (section as? Section.Round)?.radius, name, tolerance) else null
         }
 

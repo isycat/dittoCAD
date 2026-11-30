@@ -3,15 +3,19 @@ package dittocad.ui
 import androidx.compose.ui.geometry.Offset
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
+import dittocad.model.document.Anchor
 import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureId
-import dittocad.model.document.ModelPlace
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
-import dittocad.model.document.SketchPoint
-import dittocad.model.document.SpaceConstraint
+import dittocad.model.document.SketchConstraint
+import dittocad.model.document.SketchCurve
+import dittocad.model.document.SketchPlane
+import dittocad.model.document.SketchPointId
+import dittocad.model.document.sketchLinksOf
+import dittocad.model.document.sketchWay
 import dittocad.viewport.Camera
 import dittocad.viewport.FaceKey
 import kotlin.math.PI
@@ -90,19 +94,17 @@ class SketchIn3DTest {
         val aim = checkNotNull(part.view.sketch.spaceAim) { "where the next point lands shows before the click" }
         assertEquals("Along Z", aim.on.words)
         pointer(sketch).click(pixel(Vec3(30.0, 0.0, 15.0)), adding = false)
-        val space = checkNotNull(spaceOf(part, sketch))
-        val line = space.lines.single()
+        val line = lineOf(sketch)
         assertEquals(corner, line.start, "joined to the plane's point, not a copy of it")
-        assertEquals(listOf<SpaceConstraint>(SpaceConstraint.Along(line.id, ModelPlace.OfAxis(Axis.Z))), space.constraints)
-        // The plane's point moved, the line's foot goes with it and the line stays upright.
-        part.editSketch(sketch) { drawn ->
-            drawn.copy(points = drawn.points.map { if (it.id == corner) SketchPoint(it.id, 35.0, 0.0) else it })
-        }
-        val solved = part.evaluation.spaceSketches.getValue(sketch)
-        assertTrue(near(solved.points.getValue(line.start), Vec3(35.0, 0.0, 0.0)), "${solved.points}")
-        val end = solved.points.getValue(line.end)
+        assertEquals(listOf(line.id to SketchPlane.XY), ways(sketch), "linked along Z")
+        // The plane's point moved by a size set on it, the line's foot goes with it and the line stays upright. Where a
+        // point lies is only where solving starts, so the move is a size, as a person sets it, not an edit of that place.
+        part.editSketch(sketch) { it.constrained(SketchConstraint.HorizontalDistance(SketchPointId.ORIGIN, checkNotNull(corner), "35 mm")) }
+        val points = pointsInModel(part.evaluation.sketches[sketch])
+        assertTrue(near(points.getValue(line.start), Vec3(35.0, 0.0, 0.0)), "$points")
+        val end = points.getValue(line.end)
         assertTrue(abs(end.x - 35.0) < 1e-6 && abs(end.y) < 1e-6 && end.z > 0.0, "still upright: $end")
-        assertTrue(solved.problems.isEmpty(), "${solved.problems}")
+        assertTrue(part.evaluation.problems.isEmpty(), "${part.evaluation.problems}")
     }
 
     @Test
@@ -110,8 +112,10 @@ class SketchIn3DTest {
         val sketch = part.sketchIn3D()
         // The first point, in empty space, goes on the sketch's plane.
         pointer(sketch).click(pixel(Vec3(30.0, 5.0, 0.0)), adding = false)
-        val start = checkNotNull(part.evaluation.spaceSketches[sketch]).points.getValue(checkNotNull(part.view.sketch.chainedFrom))
+        val first = checkNotNull(part.view.sketch.chainedFrom)
+        val start = pointsInModel(part.evaluation.sketches[sketch]).getValue(first)
         assertTrue(abs(start.z) < 1e-6, "on the sketch's plane: $start")
+        assertTrue(checkNotNull(sketchOf(part, sketch)).points.single { it.id == first }.z == null, "a flat point, as drawn on the plane")
         val off = pixel(Vec3(45.0, 25.0, 12.0))
         pointer(sketch).hover(off)
         assertTrue(part.typeSize('z'))
@@ -120,12 +124,11 @@ class SketchIn3DTest {
         assertEquals("Along Z", part.view.sketch.spaceAim?.on?.words, "the lock holds wherever the pointer is")
         "25".forEach { assertTrue(part.typeSize(it)) }
         assertTrue(part.placeTyped())
-        val space = checkNotNull(spaceOf(part, sketch))
-        val line = space.lines.single()
-        assertTrue(SpaceConstraint.Along(line.id, ModelPlace.OfAxis(Axis.Z)) in space.constraints)
-        assertIs<SpaceConstraint.Length>(space.constraints.last())
-        val solved = part.evaluation.spaceSketches.getValue(sketch)
-        val rise = solved.points.getValue(line.end) - solved.points.getValue(line.start)
+        val line = lineOf(sketch)
+        assertEquals(listOf(line.id to SketchPlane.XY), ways(sketch), "linked along Z")
+        assertIs<SketchConstraint.Distance>(checkNotNull(sketchOf(part, sketch)).constraints.last())
+        val points = pointsInModel(part.evaluation.sketches[sketch])
+        val rise = points.getValue(line.end) - points.getValue(line.start)
         assertTrue(near(rise, Vec3(0.0, 0.0, 25.0)), "25 up Z: $rise")
         assertNull(part.view.sketch.spaceLock, "the lock holds one segment")
     }
@@ -137,7 +140,7 @@ class SketchIn3DTest {
         var model: ModelHit? = ModelHit.OnFace(onTop, FaceKey("F1", top))
         pointer(sketch) { model }.hover(pixel(onTop))
         assertEquals("On face", part.view.sketch.spaceAim?.on?.words)
-        model = ModelHit.OnVertex(onTop)
+        model = ModelHit.OnVertex(onTop, "F1")
         pointer(sketch) { model }.hover(pixel(onTop))
         assertEquals("On corner", part.view.sketch.spaceAim?.on?.words)
     }
@@ -166,15 +169,23 @@ class SketchIn3DTest {
         pointer(sketch).hover(empty)
         assertEquals(SpaceSnap.Free, part.view.sketch.spaceAim?.on, "shown as landing on nothing before the click")
         pointer(sketch).click(empty, adding = false)
-        val space = checkNotNull(spaceOf(part, sketch))
-        assertTrue(space.lines.isEmpty() && space.points.size == 1, "nothing placed: $space")
+        val drawn = checkNotNull(sketchOf(part, sketch))
+        assertTrue(drawn.curves.isEmpty() && drawn.points.size == 1, "nothing placed: $drawn")
         assertEquals(NOTHING_GIVES_DEPTH, part.view.announced?.name, "and says what to do")
         // A length typed gives it: that far toward the pointer.
         "20".forEach { assertTrue(part.typeSize(it)) }
         assertTrue(part.placeTyped())
-        val line = checkNotNull(spaceOf(part, sketch)).lines.single()
-        assertIs<SpaceConstraint.Length>(checkNotNull(spaceOf(part, sketch)).constraints.last())
-        val solved = part.evaluation.spaceSketches.getValue(sketch)
-        assertTrue(abs(solved.points.getValue(line.start).distanceTo(solved.points.getValue(line.end)) - 20.0) < 1e-6)
+        val line = lineOf(sketch)
+        assertIs<SketchConstraint.Distance>(checkNotNull(sketchOf(part, sketch)).constraints.last())
+        val points = pointsInModel(part.evaluation.sketches[sketch])
+        assertTrue(abs(points.getValue(line.start).distanceTo(points.getValue(line.end)) - 20.0) < 1e-6)
+    }
+
+    private fun lineOf(sketch: FeatureId): SketchCurve.Line =
+        checkNotNull(sketchOf(part, sketch)).curves.filterIsInstance<SketchCurve.Line>().single()
+
+    // The sketch's lines linked along a way, each with the principal plane whose normal it runs along.
+    private fun ways(sketch: FeatureId) = part.document.sketchLinksOf(part.active, sketch).mapNotNull { link ->
+        link.handle.sketchWay?.let { line -> (link.to as? Anchor.OnPlane)?.let { line to it.plane } }
     }
 }

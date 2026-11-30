@@ -164,6 +164,9 @@ class Edge internal constructor(
     /** Whether its curve is worked out: given, or read since its body was moved. */
     internal val curveKnown: Boolean get() = made.isInitialized()
 
+    /** What holds its curve: given, or moved as it is first read ([Moving]). */
+    internal val curveHeld: Lazy<Curve> get() = made
+
     val isClosed: Boolean get() = startVertex === endVertex
 
     val midpoint: Vec3 get() = curve.point((start + end) / 2)
@@ -430,6 +433,9 @@ class Face internal constructor(
 
     /** Whether its surface is worked out: given, or read since its body was moved. */
     internal val surfaceKnown: Boolean get() = made.isInitialized()
+
+    /** What holds its surface: given, or moved as it is first read ([Moving]). */
+    internal val surfaceHeld: Lazy<Surface> get() = made
 
     /** Every name this face answers to: those it is given, and its own, whoever made it. */
     val origins: Set<FaceName> = if (name in origins) origins else origins + name

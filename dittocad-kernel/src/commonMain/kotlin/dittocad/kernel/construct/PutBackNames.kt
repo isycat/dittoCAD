@@ -30,8 +30,23 @@ internal class PutBackNames(
     fun nearest(names: List<FaceName>?, face: Face): FaceName? =
         names.orEmpty().filter { it !in taken }.minByOrNull { places.getValue(it).distanceTo(face.bounds.center) }?.also(taken::add)
 
-    /** The name of [face], a new blend face between the faces named [sides]; null where none of the chain rounded them. */
-    fun of(face: Face, sides: Set<String>): FaceName? = nearest(exact[sides], face) ?: nearest(throughGone[sides], face)
+    /**
+     * The name of [face], a new blend face between the faces named [sides]; null where none of the chain rounded them.
+     * Where an edit has parted a fillet into more faces than it was, as a slot run through to a hole parts the hole's,
+     * each further piece is named as a piece of the nearest of those fillets.
+     */
+    fun of(face: Face, sides: Set<String>): FaceName? =
+        nearest(exact[sides], face) ?: nearest(throughGone[sides], face) ?: pieceOf(exact[sides] ?: throughGone[sides], face)
+
+    private val parts = HashMap<FaceName, Int>()
+
+    /** [face] named as a further piece of the nearest of [names], which it is one more of. */
+    private fun pieceOf(names: List<FaceName>?, face: Face): FaceName? =
+        names.orEmpty().minByOrNull { places.getValue(it).distanceTo(face.bounds.center) }?.let { base ->
+            val index = parts.getOrPut(base) { 0 } + 1
+            parts[base] = index
+            FaceName("${base.value}#$index")
+        }
 
     /** The name each face of [whole] had in [was], by the names of the faces it rounds: a ball's, those its fillets round. */
     private fun namesBy(pieces: (FaceName) -> List<FaceName>): Map<Set<String>, List<FaceName>> {

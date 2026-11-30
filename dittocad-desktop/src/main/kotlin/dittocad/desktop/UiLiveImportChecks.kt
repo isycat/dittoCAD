@@ -211,7 +211,7 @@ private fun UiRun.backToTheRunsModel(before: dittocad.ui.Tab) {
         workspace.show(before)
     }
     val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(IMPORT_SECONDS)
-    while (!drawn(frame("the run's model drawn in front again"))) {
+    while (!drawn(pictured("the run's model drawn in front again"))) {
         if (System.nanoTime() > until) fail("$name: the run's model is not drawn again once the documents opened are closed")
         Thread.sleep(REDRAW_MILLIS)
     }

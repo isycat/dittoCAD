@@ -165,7 +165,7 @@ internal fun UiRun.edited(picture: File, edits: List<String>) {
     }
     framedWhole()
     // The model's picture is drawn off the window's thread, a few frames after the view is framed on a large model.
-    if (!settles("the model drawn after the edits", EDIT_SECONDS) { drawn(frame("the frame after the edits")) }) {
+    if (!settles("the model drawn after the edits", EDIT_SECONDS) { drawn(pictured("the frame after the edits")) }) {
         fail("$name: the model is not drawn after the edits (${seenNow()})")
     }
     val last = frame("the frame after the edits")
@@ -341,7 +341,7 @@ private fun UiRun.valid(session: Session, before: Before, what: String, made: Fe
             fail("$name: $what left ${missing.size} of ${solid.faces.size} faces unmeshed: ${missing.take(SAID).map { it.name.value }}")
         }
     }
-    if (!drawn(frame("the frame after $what"))) fail("$name: the model is not drawn after $what")
+    if (!drawn(pictured("the frame after $what"))) fail("$name: the model is not drawn after $what")
 }
 
 /** How many findings or faces a failure names. */

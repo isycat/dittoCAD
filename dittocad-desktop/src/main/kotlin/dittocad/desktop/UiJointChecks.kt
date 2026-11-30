@@ -66,7 +66,7 @@ internal fun UiRun.plateAndPin(): Session {
         session.view.frame()
     }
     if (!settles("the plate and pin drawn") {
-            drawn(frame("the frame of the plate and pin"))
+            drawn(pictured("the frame of the plate and pin"))
         }
     ) {
         fail("$name: the plate and pin are not drawn")

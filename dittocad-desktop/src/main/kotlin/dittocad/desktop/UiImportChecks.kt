@@ -54,7 +54,7 @@ internal fun UiRun.splitCircle(): String {
     // The run's model is drawn again before the edit is done: the frame after the edits is its. Each frame is a step of
     // its own, never made within another step, which would wait on the one worker that runs it.
     val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(SPLIT_OPEN_SECONDS)
-    while (!drawn(frame("the run's model drawn in front again"))) {
+    while (!drawn(pictured("the run's model drawn in front again"))) {
         if (System.nanoTime() > until) fail("$name: the run's model is not drawn again once the head's file is closed")
         Thread.sleep(REDRAW_MILLIS)
     }

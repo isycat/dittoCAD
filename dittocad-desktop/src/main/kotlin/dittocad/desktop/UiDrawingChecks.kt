@@ -42,7 +42,7 @@ internal fun UiRun.drawingViews(): String {
     }
     val problems = step("the drawing's problems") { session.drawn(id)?.drawn?.problems.orEmpty() }
     if (problems.isNotEmpty()) fail("$name: the drawing says $problems")
-    if (!drawn(frame("the frame of the drawing"))) fail("$name: the drawing's tab shows nothing")
+    if (!drawn(pictured("the frame of the drawing"))) fail("$name: the drawing's tab shows nothing")
     ctrlHeld = true
     key(KeyEvent.VK_Z, what = "Ctrl+Z in the drawing's tab")
     ctrlHeld = false

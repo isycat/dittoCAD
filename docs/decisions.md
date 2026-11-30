@@ -139,3 +139,26 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
 - **Dissolve is an operation.** It is something that happens to elements, not something kept: dissolving a face,
   an edge or a corner changes the elements it acts on (a face deleted, a cut or an extension), and adds no Dissolve
   element.
+- **One sketch, one list (3D sketch, decision 3).** Taken as the Fable thread recommended, on the owner's word to take
+  its recommendation (write-up in the project's decisions folder, sketch-line-storage). A sketch keeps one list each
+  of points, curves and constraints. A point is flat, on the sketch's plane (two numbers), or free, off it (three, in
+  the sketch's axes); curves carry no mark. A sketch is 2D exactly when it has no free points. A point changes between
+  flat and free only by something the person does on purpose. One solver solves both. The old 3D constraint kinds fold
+  into the existing constraints and ordinary links. Files are written once in the new form, with no conversion code.
+  Format 144.
+- **A sketch's points and lines are held to the model by ordinary links (decisions 4 and 5).** A point's link holds it
+  at its place's point: a corner, a spot along an edge (an edge's middle is the spot half way), a round edge's centre,
+  a spot on a face, a plane's point. A line's link holds it along its place's way: an axis, a plane's normal, a straight
+  edge. No new kind of link place.
+
+### Decided by the 3D sketch thread, reversible; the owner's to reverse
+
+- **Constraints that mean "in the plane" hold flat points only.** Horizontal, vertical, tangent, symmetric, midpoint,
+  on a circle and the other plane-only kinds keep their plane meaning. One that reads a free point says which
+  constraint and which point, and how to fix it: delete the constraint, or draw the point on the plane. Coincident,
+  distance, equal length, parallel, perpendicular, angle, on a line, square and fixed mean the same in space and hold
+  free points too.
+- **Arcs, circles and splines stay on the plane until arcs and splines in space are built** (decision 8, next). A loop
+  through a free point bounds no region.
+- **A flat point linked to a place off its plane is held where that place is seen square onto the plane**, so it never
+  leaves the plane; a flat line linked to a way off the plane runs along that way seen square onto the plane.

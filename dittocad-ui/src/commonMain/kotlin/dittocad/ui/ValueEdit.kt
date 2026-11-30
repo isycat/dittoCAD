@@ -225,7 +225,7 @@ internal fun ValueBox(edit: ValueEdit, modifier: Modifier, look: FieldLook) {
                 nameAt(next.text, next.selection.start)?.let(goTo)
             }
         },
-        modifier.valueWidth(edit.focused).onGloballyPositioned {
+        modifier.valueWidth(edit.focused).inBoxSlider(look.slider, edit.focused).onGloballyPositioned {
             box = it
         }.then(keys).then(ctrlClicks).then(click.watching()).onFocusChanged { state ->
             if (edit.focused && !state.isFocused) {

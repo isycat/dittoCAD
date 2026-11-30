@@ -73,6 +73,7 @@ import dittocad.model.evaluation.unlinking
 import dittocad.viewport.FaceKey
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.acos
 import kotlin.math.sin
 
 /** The commands that make, draw and constrain sketches. */
@@ -515,7 +516,7 @@ object SketchCommands {
     fun constraintFor(kind: ConstraintKind, part: Session, feature: FeatureId): SketchConstraint? {
         val sketch = sketchOf(part, feature) ?: return null
         val solved = part.evaluation.sketches[feature] ?: return null
-        return kind.of(Picks(part.view.sketch.picked, sketch), solved)
+        return kind.on(Picks(part.view.sketch.picked, sketch), solved)
     }
 }
 
@@ -529,6 +530,11 @@ class Picks(items: List<SketchItem>, sketch: SketchDefinition) {
     // Splines, which a point can be held on and nothing else asks for.
     val splines = curves.filterIsInstance<SketchCurve.Spline>()
     val count = items.size
+
+    /** Whether any point picked, or any point of a curve picked, is free, off the sketch's plane. */
+    val free: Boolean = sketch.points.filter { it.free }.mapTo(HashSet()) { it.id }.let { off ->
+        points.any { it in off } || curves.any { curve -> curve.points.any { it in off } }
+    }
 
     /** The one line of the sketch that ends at [point], or null where none or several do. */
     val lineEndingAt: (SketchPointId) -> SketchCurve.Line? = { point ->
@@ -556,15 +562,18 @@ class Need(val points: Int = 0, val lines: Int = 0, val rounds: Int = 0, val cur
         (picks.lines.size - lines).coerceAtLeast(0) + (picks.rounds.size - rounds).coerceAtLeast(0) + picks.splines.size <= curves
 }
 
-/** The constraints a sketch's picks can take, each with what it needs picked. */
-enum class ConstraintKind(val title: String, val icon: ImageVector, val needs: List<Need>) {
+/**
+ * The constraints a sketch's picks can take, each with what it needs picked; [inSpace] where it means the same off the
+ * sketch's plane, so free points and lines can take it too (decision of 2026-11-30: the others hold flat points only).
+ */
+enum class ConstraintKind(val title: String, val icon: ImageVector, val needs: List<Need>, val inSpace: Boolean = false) {
     HORIZONTAL("Level", Icons.Outlined.HorizontalRule, listOf(Need(lines = 1))) {
         override fun of(picks: Picks, solved: SolvedSketch) = picks.oneLine()?.let { SketchConstraint.Horizontal(it.id) }
     },
     VERTICAL("Upright", Icons.Outlined.Height, listOf(Need(lines = 1))) {
         override fun of(picks: Picks, solved: SolvedSketch) = picks.oneLine()?.let { SketchConstraint.Vertical(it.id) }
     },
-    PARALLEL("Parallel", Icons.Outlined.Pause, listOf(Need(lines = 2))) {
+    PARALLEL("Parallel", Icons.Outlined.Pause, listOf(Need(lines = 2)), inSpace = true) {
         override fun of(picks: Picks, solved: SolvedSketch) = picks.twoLines()?.let { (a, b) -> SketchConstraint.Parallel(a.id, b.id) }
     },
     COLLINEAR("In line", Icons.Outlined.LinearScale, listOf(Need(lines = 2))) {
@@ -579,10 +588,10 @@ enum class ConstraintKind(val title: String, val icon: ImageVector, val needs: L
             null
         }
     },
-    PERPENDICULAR("Perpendicular", Icons.Outlined.SquareFoot, listOf(Need(lines = 2))) {
+    PERPENDICULAR("Perpendicular", Icons.Outlined.SquareFoot, listOf(Need(lines = 2)), inSpace = true) {
         override fun of(picks: Picks, solved: SolvedSketch) = picks.twoLines()?.let { (a, b) -> SketchConstraint.Perpendicular(a.id, b.id) }
     },
-    EQUAL("Equal", Icons.Outlined.DragHandle, listOf(Need(lines = 2), Need(rounds = 2))) {
+    EQUAL("Equal", Icons.Outlined.DragHandle, listOf(Need(lines = 2), Need(rounds = 2)), inSpace = true) {
         override fun of(picks: Picks, solved: SolvedSketch): SketchConstraint? = when {
             picks.count != 2 -> null
             picks.lines.size == 2 -> SketchConstraint.Equal(picks.lines[0].id, picks.lines[1].id)
@@ -590,7 +599,7 @@ enum class ConstraintKind(val title: String, val icon: ImageVector, val needs: L
             else -> null
         }
     },
-    COINCIDENT("Coincident", Icons.Outlined.Adjust, listOf(Need(points = 2), Need(points = 1, curves = 1))) {
+    COINCIDENT("Coincident", Icons.Outlined.Adjust, listOf(Need(points = 2), Need(points = 1, curves = 1)), inSpace = true) {
         override fun of(picks: Picks, solved: SolvedSketch): SketchConstraint? = when {
             picks.count != 2 -> null
             picks.points.size == 2 -> SketchConstraint.Coincident(picks.points[0], picks.points[1])
@@ -619,9 +628,9 @@ enum class ConstraintKind(val title: String, val icon: ImageVector, val needs: L
             ?.takeIf { (a, b) -> a.centre != b.centre }
             ?.let { (a, b) -> SketchConstraint.Concentric(a.id, b.id) }
     },
-    ON_CURVE("On the curve", Icons.Outlined.Commit, listOf(Need(points = 1, curves = 1))) {
+    ON_CURVE("On the curve", Icons.Outlined.Commit, listOf(Need(points = 1, curves = 1)), inSpace = true) {
         override fun of(picks: Picks, solved: SolvedSketch): SketchConstraint? {
-            val curve = (picks.lines + picks.rounds + picks.splines).singleOrNull()
+            val curve = (if (picks.free) picks.lines else picks.lines + picks.rounds + picks.splines).singleOrNull()
             return if (picks.count == 2 && picks.points.size == 1 &&
                 curve != null
             ) {
@@ -638,7 +647,7 @@ enum class ConstraintKind(val title: String, val icon: ImageVector, val needs: L
             null
         }
     },
-    FIXED("Fixed", Icons.Outlined.PushPin, listOf(Need(points = 1))) {
+    FIXED("Fixed", Icons.Outlined.PushPin, listOf(Need(points = 1)), inSpace = true) {
         override fun of(picks: Picks, solved: SolvedSketch) =
             picks.points.singleOrNull()?.takeIf { picks.count == 1 }?.let { SketchConstraint.Fixed(it) }
     },
@@ -646,8 +655,10 @@ enum class ConstraintKind(val title: String, val icon: ImageVector, val needs: L
         "Dimension",
         Icons.Outlined.Straighten,
         listOf(Need(lines = 1), Need(rounds = 1), Need(points = 2), Need(points = 1, curves = 1), Need(curves = 2)),
+        inSpace = true,
     ) {
         override fun of(picks: Picks, solved: SolvedSketch): SketchConstraint? = when {
+            picks.free -> inSpace(picks, solved)
             picks.count == 1 && picks.lines.size == 1 -> picks.lines[0].let { distance(it.start, it.end, solved) }
             picks.count == 1 && picks.rounds.size == 1 -> picks.rounds[0].let { round ->
                 solved.geometry.radii[round.id]?.let { SketchConstraint.Radius(round.id, startingSize(it)) }
@@ -669,6 +680,9 @@ enum class ConstraintKind(val title: String, val icon: ImageVector, val needs: L
     /** The constraint of this kind on [picks], or null when they are not what it needs. */
     abstract fun of(picks: Picks, solved: SolvedSketch): SketchConstraint?
 
+    /** [of], where [picks] can take it: one that holds things on the plane takes no free point or line. */
+    fun on(picks: Picks, solved: SolvedSketch): SketchConstraint? = if (picks.free && !inSpace) null else of(picks, solved)
+
     /** What it takes, in words, each choice of [needs] in turn. */
     fun wants(): String = needs.joinToString(", or ") { it.describe() }
 
@@ -677,7 +691,7 @@ enum class ConstraintKind(val title: String, val icon: ImageVector, val needs: L
 
     /** Whether [items] picked in [sketch] make a constraint of this kind or are a start on one. */
     fun accepts(items: List<SketchItem>, sketch: SketchDefinition, solved: SolvedSketch): Boolean =
-        Picks(items, sketch).let { picks -> wantsMore(picks) || of(picks, solved) != null }
+        Picks(items, sketch).let { picks -> (inSpace || !picks.free) && (wantsMore(picks) || on(picks, solved) != null) }
 }
 
 private val NUMBERS = listOf("no", "one", "two", "three", "four")
@@ -742,14 +756,30 @@ private fun centresApart(a: SketchCurve, b: SketchCurve, solved: SolvedSketch): 
 
 /** A distance from [a] to [b] that starts at how far apart they are now. */
 private fun distance(a: SketchPointId, b: SketchPointId, solved: SolvedSketch): SketchConstraint? {
-    val from = solved.geometry.points[a]
-    val to = solved.geometry.points[b]
+    val from = solved.geometry.at(a)
+    val to = solved.geometry.at(b)
     return if (from == null || to == null) null else SketchConstraint.Distance(a, b, startingSize(from.distanceTo(to)))
 }
 
 /** The angle between lines [a] and [b] that starts at the angle between their arms now; none between parallel lines. */
 private fun angle(a: SketchCurve.Line, b: SketchCurve.Line, solved: SolvedSketch): SketchConstraint? =
     armsOf(a, b, solved)?.takeIf { it.vertex != null }?.let { SketchConstraint.Angle(a.id, b.id, startingAngle(it.between)) }
+
+/**
+ * A size on picks off the sketch's plane, in space: two points' distance apart, a line's length, or two lines' angle
+ * from one way to the other.
+ */
+private fun inSpace(picks: Picks, solved: SolvedSketch): SketchConstraint? = when {
+    picks.count == 1 && picks.lines.size == 1 -> picks.lines[0].let { distance(it.start, it.end, solved) }
+    picks.count == 2 && picks.points.size == 2 -> distance(picks.points[0], picks.points[1], solved)
+    picks.count == 2 && picks.lines.size == 2 -> picks.lines.let { (a, b) ->
+        val way = { line: SketchCurve.Line -> solved.geometry.at(line.start)?.let { s -> solved.geometry.at(line.end)?.minus(s) } }
+        val (u, v) = (way(a) ?: return null) to (way(b) ?: return null)
+        val turn = acos(((u dot v) / (u.length * v.length)).coerceIn(-1.0, 1.0))
+        SketchConstraint.Angle(a.id, b.id, startingAngle(turn))
+    }
+    else -> null
+}
 
 private fun Picks.twoLines(): Pair<SketchCurve.Line, SketchCurve.Line>? = lines.takeIf {
     count == 2 && it.size == 2

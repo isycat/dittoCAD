@@ -16,23 +16,30 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dittocad.kernel.geometry.Circle
-import dittocad.kernel.geometry.Line
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.Anchor
 import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
 import dittocad.model.document.FeatureId
-import dittocad.model.document.ModelPlace
+import dittocad.model.document.SketchConstraint
+import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
+import dittocad.model.document.SketchPlane
 import dittocad.model.document.SketchPointId
-import dittocad.model.document.SpaceConstraint
-import dittocad.model.document.SpacePoint
-import dittocad.model.document.SpaceSketch
-import dittocad.model.document.addingSpaceLine
-import dittocad.model.document.addingSpacePoint
-import dittocad.model.document.spaceConstrained
-import dittocad.model.evaluation.linkTo
-import dittocad.model.evaluation.planePointsOf
-import dittocad.model.evaluation.usedEdgeOf
+import dittocad.model.document.SnapLink
+import dittocad.model.document.SnappedHandle
+import dittocad.model.document.sketchLinksOf
+import dittocad.model.document.sketchPoint
+import dittocad.model.document.sketchPointHandle
+import dittocad.model.document.sketchWayHandle
+import dittocad.model.evaluation.SolvedSketch
+import dittocad.model.evaluation.centreAt
+import dittocad.model.evaluation.cornerAt
+import dittocad.model.evaluation.edgePointOn
+import dittocad.model.evaluation.facePointAt
+import dittocad.model.evaluation.faces
+import dittocad.model.evaluation.point
 import dittocad.viewport.Camera
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
@@ -48,8 +55,14 @@ sealed interface ModelHit {
     /** On the edge [key], at [at]. */
     class OnEdge(override val at: Vec3, val key: EdgeKey) : ModelHit
 
-    /** At a vertex, at [at]. */
-    class OnVertex(override val at: Vec3) : ModelHit
+    /** At a vertex of body [body], at [at]. */
+    class OnVertex(override val at: Vec3, val body: String) : ModelHit
+
+    /** At the middle of the edge [key], at [at]. */
+    class AtMiddle(override val at: Vec3, val key: EdgeKey) : ModelHit
+
+    /** At the centre of the round edge [key], at [at]. */
+    class AtCentre(override val at: Vec3, val key: EdgeKey) : ModelHit
 }
 
 /** What a 3D line's next point lands on, as the pointer shows it before the click. */
@@ -62,16 +75,18 @@ sealed interface SpaceSnap {
         override val words = "On point"
     }
 
-    /** On the model: held to the face or edge, or fixed at the corner. */
+    /** On the model: linked to the spot on the face or edge, or to the corner. */
     class OnModel(val hit: ModelHit) : SpaceSnap {
         override val words = when (hit) {
             is ModelHit.OnFace -> "On face"
             is ModelHit.OnEdge -> "On edge"
             is ModelHit.OnVertex -> "On corner"
+            is ModelHit.AtMiddle -> "Edge middle"
+            is ModelHit.AtCentre -> "Centre"
         }
     }
 
-    /** Along [axis] from the line's last point: the line is held along it. */
+    /** Along [axis] from the line's last point: the line is linked along it. */
     class Along(val axis: Axis) : SpaceSnap {
         override val words = "Along ${axis.name}"
     }
@@ -93,16 +108,34 @@ sealed interface SpaceSnap {
 /** Where the Line tool in 3D would put its next point: [at], landing on [on]. */
 class SpaceAim(val at: Vec3, val on: SpaceSnap)
 
-/** A drag in 3D: from where it was pressed, [from], the points it moves and where each started. */
-class SpaceDrag(val from: Vec3, val starts: Map<SketchPointId, Vec3>, val normal: Vec3)
+/**
+ * A drag in 3D: from where it was pressed, [from], the points it moves and where each started; and the links of those
+ * linked to a spot on a face or along an edge, [sliding], which move the spot with the point so it slides along them.
+ */
+class SpaceDrag(
+    val from: Vec3,
+    val starts: Map<SketchPointId, Vec3>,
+    val normal: Vec3,
+    val sliding: Map<SketchPointId, SnapLink> = emptyMap(),
+)
 
-/** The 3D lines of sketch [feature], where it has any. */
-fun spaceOf(session: Session, feature: FeatureId?): SpaceSketch? = sketchOf(session, feature)?.space
+/** Where every point of [solved] is in the model: flat ones on its plane, free ones off it at their heights. */
+fun pointsInModel(solved: SolvedSketch?): Map<SketchPointId, Vec3> =
+    solved?.geometry?.points?.keys?.associateWith { solved.frame.toWorld(checkNotNull(solved.geometry.at(it))) }.orEmpty()
 
-/** Whether [item] is one of [space]'s own points or lines, not of its sketch's plane. */
-fun isInSpace(space: SpaceSketch?, item: SketchItem): Boolean = space != null && when (item) {
-    is SketchItem.Point -> item.id in space.pointIds
-    is SketchItem.Curve -> item.id in space.linesById
+/** [sketch]'s free points, off its plane. */
+fun freePointsOf(sketch: SketchDefinition?): Set<SketchPointId> = sketch?.points?.filter { it.free }?.mapTo(HashSet()) { it.id }.orEmpty()
+
+/** [sketch]'s lines with a free end, which run off its plane and are drawn and picked in 3D. */
+fun freeLinesOf(sketch: SketchDefinition?): List<SketchCurve.Line> {
+    val free = freePointsOf(sketch)
+    return sketch?.curves?.filterIsInstance<SketchCurve.Line>()?.filter { it.start in free || it.end in free }.orEmpty()
+}
+
+/** Whether [item] of [sketch] is off its plane: a free point, or a line with a free end. */
+fun isFree(sketch: SketchDefinition?, item: SketchItem): Boolean = when (item) {
+    is SketchItem.Point -> item.id in freePointsOf(sketch)
+    is SketchItem.Curve -> freeLinesOf(sketch).any { it.id == item.id }
     else -> false
 }
 
@@ -121,16 +154,14 @@ class SpacePointer(
     private val hit: (Offset) -> ModelHit?,
 ) {
     private val mode get() = session.view.sketch
-    private val solved get() = session.evaluation.spaceSketches[feature]
-
-    // The sketch's plane points where they lie in space, for a 3D line to start or end on.
-    private val planePoints get() = planePointsOf(session.evaluation.sketches[feature])
+    private val solved get() = session.evaluation.sketches[feature]
+    private val sketch get() = sketchOf(session, feature)
 
     private fun screen(at: Vec3): Offset? =
         cameraOf().project(at, size.first, size.second)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
 
-    /** Where every point of the sketch is in space: its 3D points, and its plane's. */
-    private fun everyPoint(): Map<SketchPointId, Vec3> = planePoints + solved?.points.orEmpty()
+    /** Where every point of the sketch is in the model: its free points, and its flat ones. */
+    private fun everyPoint(): Map<SketchPointId, Vec3> = pointsInModel(solved)
 
     /**
      * The point of the sketch, 3D or on its plane, within reach of [at], the nearest; but not one the model under the
@@ -144,23 +175,23 @@ class SpacePointer(
             .filter { it.third <= reach }.minByOrNull { it.third }?.let { it.first to it.second }
     }
 
-    /** The 3D point within reach of [at], the nearest. */
+    /** The free point within reach of [at], the nearest. */
     private fun pointAt(at: Offset): SketchPointId? {
-        val own = spaceOf(session, feature)?.points?.map { it.id }?.toSet().orEmpty()
-        return solved?.points?.filterKeys { it in own }
-            ?.mapNotNull { (id, point) -> screen(point)?.let { id to (it - at).getDistance() } }
-            ?.filter { it.second <= reach }?.minByOrNull { it.second }?.first
+        val free = freePointsOf(sketch)
+        return everyPoint().filterKeys { it in free }
+            .mapNotNull { (id, point) -> screen(point)?.let { id to (it - at).getDistance() } }
+            .filter { it.second <= reach }.minByOrNull { it.second }?.first
     }
 
-    /** The 3D point or line under [at]: a point first, as it is the smaller target. */
+    /** The free point or line under [at]: a point first, as it is the smaller target. */
     fun itemAt(at: Offset): SketchItem? {
         pointAt(at)?.let { return SketchItem.Point(it) }
-        val points = solved?.points ?: return null
-        return spaceOf(session, feature)?.lines?.mapNotNull { line ->
+        val points = everyPoint()
+        return freeLinesOf(sketch).mapNotNull { line ->
             val a = points[line.start]?.let(::screen) ?: return@mapNotNull null
             val b = points[line.end]?.let(::screen) ?: return@mapNotNull null
             line.id to spanDistance(at, a, b)
-        }?.filter { it.second <= reach }?.minByOrNull { it.second }?.let { SketchItem.Curve(it.first) }
+        }.filter { it.second <= reach }.minByOrNull { it.second }?.let { SketchItem.Curve(it.first) }
     }
 
     /** The pointer at [at]: with the Line tool, where its next point would go; else what a click would pick. */
@@ -181,11 +212,37 @@ class SpacePointer(
         val locked = mode.spaceLock?.let { axis -> from?.let { alongAxis(at, it, setOf(axis), Float.POSITIVE_INFINITY) } }
         return locked
             ?: anyPointAt(at, model)?.let { (id, point) -> SpaceAim(point, SpaceSnap.OnPoint(id)) }
-            ?: model?.takeIf { it !is ModelHit.OnFace }?.let { SpaceAim(it.at, SpaceSnap.OnModel(it)) }
-            ?: from?.let { alongAxis(at, it, Axis.entries.toSet(), reach) }
-            ?: model?.let { SpaceAim(it.at, SpaceSnap.OnModel(it)) }
+            ?: edgePlaceAt(at, model)?.let { SpaceAim(it.at, SpaceSnap.OnModel(it)) }
+            ?: aimOnModel(at, model, from)
             ?: inSpace(at, from)
     }
+
+    /** On a corner or an edge of the model under the pointer, else along X, Y or Z from [from], else on a face. */
+    private fun aimOnModel(at: Offset, model: ModelHit?, from: Vec3?): SpaceAim? =
+        model?.takeIf { it !is ModelHit.OnFace }?.let { SpaceAim(it.at, SpaceSnap.OnModel(it)) }
+            ?: from?.let { alongAxis(at, it, Axis.entries.toSet(), reach) }
+            ?: model?.let { SpaceAim(it.at, SpaceSnap.OnModel(it)) }
+
+    /**
+     * The middle of the edge the pointer is on, [model], where the pointer at [at] is within reach of it; or the centre
+     * of the round edge it was last on, where it is within reach of that. Being on a round edge marks it for its centre.
+     */
+    private fun edgePlaceAt(at: Offset, model: ModelHit?): ModelHit? {
+        val edge = (model as? ModelHit.OnEdge)?.key
+        if (edge != null && edge.edge.curve is Circle) mode.spaceRound = edge
+        return edge?.let { middleNear(at, it) } ?: mode.spaceRound?.let { centreNear(at, it) }
+    }
+
+    /** The middle of [edge], where the pointer at [at] is within reach of it. */
+    private fun middleNear(at: Offset, edge: EdgeKey): ModelHit? =
+        edge.edge.let { it.curve.point((it.start + it.end) / 2) }.takeIf { withinReach(it, at) }?.let { ModelHit.AtMiddle(it, edge) }
+
+    /** The centre of round edge [round], where the pointer at [at] is within reach of it. */
+    private fun centreNear(at: Offset, round: EdgeKey): ModelHit? =
+        (round.edge.curve as? Circle)?.frame?.origin?.takeIf { withinReach(it, at) }?.let { ModelHit.AtCentre(it, round) }
+
+    /** Whether [point] is seen within reach of the pointer at [at]. */
+    private fun withinReach(point: Vec3, at: Offset): Boolean = screen(point)?.let { (it - at).getDistance() <= reach } == true
 
     /** Where the pointer at [at] meets the plane through [from] facing the view, or with no [from] the sketch's plane. */
     private fun inSpace(at: Offset, from: Vec3?): SpaceAim? = if (from != null) {
@@ -222,25 +279,30 @@ class SpacePointer(
     }
 
     /**
-     * A press at [at] that starts a drag with the selection tool: on a 3D point that can still move, or a 3D line whose
-     * ends can, which then moves on the plane through where it was pressed, square to the view.
+     * A press at [at] that starts a drag with the selection tool: on a free point that can still move, or a free line
+     * whose free ends can, which then moves on the plane through where it was pressed, square to the view.
      */
     fun grab(at: Offset): Boolean {
         val solved = solved ?: return false
         if (mode.tool != SketchTool.SELECT) return false
-        val own = spaceOf(session, feature)?.points?.map { it.id }?.toSet().orEmpty()
+        val free = freePointsOf(sketch)
+        // A point linked to a spot on a face or along an edge slides along it, its link following, as it is dragged.
+        val sliding = session.document.sketchLinksOf(session.active, feature)
+            .filter { it.to is Anchor.OnFace || it.to is Anchor.OnEdge }
+            .mapNotNull { link -> link.handle.sketchPoint?.let { it to link } }.toMap()
         val moved = when (val item = itemAt(at)) {
             is SketchItem.Point -> listOf(item.id)
-            is SketchItem.Curve -> spaceOf(session, feature)?.linesById?.get(item.id)?.let { listOf(it.start, it.end) }
+            is SketchItem.Curve -> freeLinesOf(sketch).firstOrNull { it.id == item.id }?.let { listOf(it.start, it.end) }
             else -> null
-        }?.filter { it in solved.free && it in own }.orEmpty()
-        val starts = moved.mapNotNull { id -> solved.points[id]?.let { id to it } }.toMap()
+        }?.filter { (it in solved.freedom.points || it in sliding) && it in free }.orEmpty()
+        val points = everyPoint()
+        val starts = moved.mapNotNull { id -> points[id]?.let { id to it } }.toMap()
         val first = starts.values.firstOrNull() ?: return false
         // On a face, it slides over the face's own plane there, so it goes where the pointer does; else square to the view.
         val normal = (hit(at) as? ModelHit.OnFace)?.takeIf { it.at.distanceTo(first) < ON_FACE }?.let { it.key.face.normalAt(it.at) }
             ?: cameraOf().facing
         val pressed = onPlane(at, first, normal) ?: return false
-        mode.spaceDragged = SpaceDrag(pressed, starts, normal)
+        mode.spaceDragged = SpaceDrag(pressed, starts, normal, sliding.filterKeys { it in starts })
         session.beginGesture()
         return true
     }
@@ -249,16 +311,31 @@ class SpacePointer(
     fun dragTo(at: Offset) {
         val drag = mode.spaceDragged ?: return
         val by = onPlane(at, drag.from, drag.normal)?.minus(drag.from) ?: return
-        session.editSketch(feature) { sketch ->
-            val space = sketch.space ?: return@editSketch sketch
-            sketch.copy(
-                space = space.copy(
-                    points = space.points.map { point ->
-                        drag.starts[point.id]?.let { (it + by).let { to -> SpacePoint(point.id, to.x, to.y, to.z) } } ?: point
-                    },
-                ),
-            )
+        val frame = solved?.frame ?: return
+        val bodies = session.evaluation.bodies
+        // Each linked point's spot moved to where the pointer puts it on its face or edge, and the point with it.
+        val slid = drag.sliding.mapNotNull { (id, link) ->
+            val wanted = drag.starts[id]?.plus(by) ?: return@mapNotNull null
+            session.slidTo(link.to, wanted, bodies)?.let { anchor -> Triple(id, link, anchor) }
         }
+        val placed = drag.starts.mapValues { (id, start) ->
+            slid.firstOrNull { it.first == id }?.third?.point(bodies) ?: (start + by)
+        }
+        // By the point the link holds, not the link itself: from the second step on the document holds the last step's.
+        val moved = slid.associate { (_, link, anchor) -> link.handle to anchor }
+        val drawn = (session.part.featureOrNull(feature)?.definition as? SketchFeature)?.sketch ?: return
+        val settled = session.settledSketch(feature, drawn)
+        val next = settled.copy(
+            points = settled.points.map { point ->
+                placed[point.id]?.let(frame::toLocal)?.let { to -> point.copy(x = to.x, y = to.y, z = to.z) } ?: point
+            },
+        )
+        session.changeDocument(
+            session.document.updatingPart(session.active) {
+                it.updating(feature) { current -> current.copy(definition = SketchFeature(next)) }
+            }
+                .let { document -> document.copy(snapLinks = document.snapLinks.map { it.slidTo(moved) }) },
+        )
     }
 
     /** Lets the drag go: all it moved is one edit. */
@@ -287,56 +364,118 @@ class SpacePointer(
     }
 }
 
-/** [sketch] with the point [aim] lands on: one of its own, or a new one held to what of the model it is on. */
-private fun Session.placedAt(sketch: SketchDefinition, aim: SpaceAim): Pair<SketchDefinition, SketchPointId> {
-    (aim.on as? SpaceSnap.OnPoint)?.let { return sketch to it.id }
-    val (withPoint, point) = sketch.addingSpacePoint(aim.at.x, aim.at.y, aim.at.z)
-    val held = when (val model = (aim.on as? SpaceSnap.OnModel)?.hit) {
-        is ModelHit.OnFace -> SpaceConstraint.On(point, ModelPlace.Face(linkTo(BodyId(model.key.body), model.key.face.name)))
-        // A straight or round edge holds it along itself; a free-form one cannot, so it is fixed where it was clicked.
-        is ModelHit.OnEdge -> if (model.key.edge.curve is Line || model.key.edge.curve is Circle) {
-            usedEdgeOf(BodyId(model.key.body), model.key.edge, evaluation.bodies)
-                ?.let { SpaceConstraint.On(point, ModelPlace.Edge(it)) }
-        } else {
-            SpaceConstraint.Fixed(point)
-        }
-        is ModelHit.OnVertex -> SpaceConstraint.Fixed(point)
-        null -> null
+/**
+ * The place of the model [hit] is on, as a link holds a point there: the corner, the spot along the edge, the spot on the
+ * face; null where none names it, as an edge between other than two faces.
+ */
+private fun Session.anchorOf(hit: ModelHit): Anchor? {
+    val bodies = evaluation.bodies
+    return when (hit) {
+        is ModelHit.OnVertex -> cornerAt(active, BodyId(hit.body), hit.at, bodies)
+        is ModelHit.OnEdge -> edgePointOn(active, BodyId(hit.key.body), hit.key.edge, hit.at, bodies)
+        is ModelHit.OnFace -> facePointAt(active, BodyId(hit.key.body), hit.key.face, hit.at, bodies)
+        // An edge's middle is the spot half way along it, wherever it moves (decision 5).
+        is ModelHit.AtMiddle -> edgePointOn(active, BodyId(hit.key.body), hit.key.edge, hit.at, bodies)?.copy(along = HALF_WAY)
+        is ModelHit.AtCentre -> centreAt(active, BodyId(hit.key.body), hit.at, bodies)
     }
-    return (held?.let(withPoint::spaceConstrained) ?: withPoint) to point
 }
 
 /**
- * Places the 3D line's next point in sketch [feature] where [aim] lands, joined to the last point, and goes on from it;
- * with [length] typed, at that length from the last point toward where [aim] lands, held at it. A line along an axis
- * is held along it.
+ * [place], a spot on a face or along an edge, moved to the spot of the same face or edge nearest [wanted]; null where
+ * the face or edge is not there.
+ */
+private fun Session.slidTo(place: Anchor, wanted: Vec3, bodies: Map<BodyId, dittocad.kernel.topology.Body>): Anchor? = when (place) {
+    is Anchor.OnFace -> place.face.faces(bodies).firstOrNull()?.surface?.parameters(wanted)?.let { place.copy(at = listOf(it.x, it.y)) }
+    is Anchor.OnEdge -> {
+        val (a, b) = place.faces.takeIf { it.size == 2 }?.map { it.faces(bodies) } ?: return null
+        val other = b.flatMapTo(HashSet()) { it.edges }
+        val edge = a.flatMap { it.edges }.filter { it in other }.minByOrNull { it.distanceTo(wanted) }
+        edge?.let { edgePointOn(active, place.faces.first().body, it, wanted, bodies) }
+    }
+    else -> null
+}
+
+/** This link with its spot on a face or along an edge where [moved] puts the point it holds; else as it is. */
+private fun SnapLink.slidTo(moved: Map<SnappedHandle, Anchor>): SnapLink =
+    moved[handle]?.takeIf { to is Anchor.OnFace || to is Anchor.OnEdge }?.let { copy(to = it) } ?: this
+
+/** The principal plane square to [axis], whose normal a line held along the axis runs along. */
+private fun squareTo(axis: Axis): SketchPlane = when (axis) {
+    Axis.X -> SketchPlane.YZ
+    Axis.Y -> SketchPlane.XZ
+    Axis.Z -> SketchPlane.XY
+}
+
+/**
+ * Places the next point of the line drawn in 3D in sketch [feature] where [aim] lands, joined to the last point, and goes
+ * on from it; with [length] typed, at that length from the last point toward where [aim] lands, its distance held. A
+ * point on the sketch's plane is flat; any other is free, at its height off the plane. A point on the model is linked to
+ * the corner, the spot along the edge or the spot on the face it is on, and a line along X, Y or Z linked along it, as
+ * every link is (decisions 4 and 5); where no place names it, it is fixed where it was clicked.
  */
 fun Session.placeInSpace(feature: FeatureId, aim: SpaceAim, length: Pair<String, Double>? = null) {
     val mode = view.sketch
+    val solved = evaluation.sketches[feature] ?: return
     val from = mode.chainedFrom
-    val start = from?.let { evaluation.spaceSketches[feature]?.points?.get(it) ?: planePointsOf(evaluation.sketches[feature])[it] }
-    // A length typed puts the point that far along, on nothing but the line; with no line yet it places nothing.
-    val landing = if (length == null) {
-        // Never a depth guessed: a point lands only where something gives it one.
-        if (aim.on == SpaceSnap.Free) return view.announce(NOTHING_GIVES_DEPTH)
-        aim
-    } else {
-        val way = start?.let { aim.at - it }?.takeIf { it.length > 0.0 }?.normalized() ?: return
-        SpaceAim(start + way * length.second, (aim.on as? SpaceSnap.Along) ?: SpaceSnap.Free)
+    val landing = landingOf(aim, from?.let { pointsInModel(solved)[it] }, length)
+    val drawn = (part.featureOrNull(feature)?.definition as? SketchFeature)?.sketch
+    if (landing == null || drawn == null) return
+    var sketch = settledSketch(feature, drawn)
+    val links = mutableListOf<SnapLink>()
+    val point = (landing.on as? SpaceSnap.OnPoint)?.id ?: withLandedPoint(feature, sketch, solved, landing, links).let { (landed, added) ->
+        sketch = landed
+        added
     }
-    var placed: SketchPointId? = null
-    editSketch(feature) { sketch ->
-        val (withPoint, point) = placedAt(sketch, landing)
-        placed = point
-        if (from == null || from == point) return@editSketch withPoint
-        val (withLine, line) = withPoint.addingSpaceLine(from, point)
-        val axis = (landing.on as? SpaceSnap.Along)?.axis
-        val along = axis?.let { withLine.spaceConstrained(SpaceConstraint.Along(line, ModelPlace.OfAxis(it))) } ?: withLine
-        length?.let { along.spaceConstrained(SpaceConstraint.Length(line, it.first)) } ?: along
+    if (from != null && from != point) {
+        val (withLine, line) = sketch.addingCurve { SketchCurve.Line(it, from, point) }
+        sketch = withLine
+        (landing.on as? SpaceSnap.Along)?.axis?.let { axis ->
+            links += SnapLink(sketchWayHandle(active, feature, line), Anchor.OnPlane(active, squareTo(axis), listOf(0.0, 0.0, 0.0)))
+        }
+        length?.let { sketch = sketch.constrained(SketchConstraint.Distance(from, point, it.first)) }
     }
-    mode.chainedFrom = placed
+    val next = sketch
+    changeDocument(
+        document.updatingPart(active) { it.updating(feature) { current -> current.copy(definition = SketchFeature(next)) } }
+            .let { it.copy(snapLinks = it.snapLinks + links) },
+    )
+    mode.chainedFrom = point
     mode.spaceAim = null
     mode.spaceLock = null
+}
+
+/**
+ * Where the next point lands: where [aim] does, or, with [length] typed, that far from [start] toward it, on nothing but
+ * the line. Null where it lands nowhere: a length with no line yet, or a click on nothing, which says what to do, as a
+ * depth is never guessed.
+ */
+private fun Session.landingOf(aim: SpaceAim, start: Vec3?, length: Pair<String, Double>?): SpaceAim? {
+    if (length != null) {
+        val way = start?.let { aim.at - it }?.takeIf { it.length > 0.0 }?.normalized() ?: return null
+        return SpaceAim(start + way * length.second, (aim.on as? SpaceSnap.Along) ?: SpaceSnap.Free)
+    }
+    if (aim.on == SpaceSnap.Free) view.announce(NOTHING_GIVES_DEPTH)
+    return aim.takeIf { it.on != SpaceSnap.Free }
+}
+
+/**
+ * [sketch] with a new point where [landing] lands, flat on the plane or free at its height, and the point's id. A point on
+ * the model is linked to the place it is on, the link added to [links]; where no place names it, it is fixed there.
+ */
+private fun Session.withLandedPoint(
+    feature: FeatureId,
+    sketch: SketchDefinition,
+    solved: SolvedSketch,
+    landing: SpaceAim,
+    links: MutableList<SnapLink>,
+): Pair<SketchDefinition, SketchPointId> {
+    val local = solved.frame.toLocal(landing.at)
+    val (withPoint, added) = sketch.addingPoint(local.x, local.y, local.z.takeIf { landing.on != SpaceSnap.OnPlane })
+    val hit = (landing.on as? SpaceSnap.OnModel)?.hit ?: return withPoint to added
+    val anchor = anchorOf(hit)
+    if (anchor == null) return withPoint.constrained(SketchConstraint.Fixed(added)) to added
+    links += SnapLink(sketchPointHandle(active, feature, added), anchor)
+    return withPoint to added
 }
 
 /** Whether a length can be typed for the 3D line being drawn in [session]: once it has a point to go on from. */
@@ -385,17 +524,6 @@ private fun spanDistance(point: Offset, a: Offset, b: Offset): Float {
     return (point - (a + along * t)).getDistance()
 }
 
-/** [this] sketch with its 3D points where [points] says they were solved: as a drag or an edit leaves them. */
-fun SketchDefinition.spaceSettled(points: Map<SketchPointId, Vec3>?): SketchDefinition {
-    val space = space ?: return this
-    if (points == null) return this
-    return copy(
-        space = space.copy(
-            points = space.points.map { point -> points[point.id]?.let { SpacePoint(point.id, it.x, it.y, it.z) } ?: point },
-        ),
-    )
-}
-
 /** The colour X, Y or Z is drawn in, everywhere. */
 private fun colourOf(axis: Axis): Color = when (axis) {
     Axis.X -> X_AXIS
@@ -413,34 +541,37 @@ private fun colourOf(axis: Axis): Color = when (axis) {
 fun SpaceSketchOverlay(session: Session, camera: () -> Camera, width: Int, height: Int) {
     val feature = session.view.sketch.feature ?: return
     val mode = session.view.sketch
-    val space = spaceOf(session, feature)
-    val solved = session.evaluation.spaceSketches[feature]
-    if (space == null && !mode.threeD) return
+    val sketch = sketchOf(session, feature)
+    val lines = freeLinesOf(sketch)
+    val free = freePointsOf(sketch)
+    if (free.isEmpty() && !mode.threeD) return
+    val solved = session.evaluation.sketches[feature]
     val colors = MaterialTheme.colorScheme
     val measurer = rememberTextMeasurer()
-    val planePoints = planePointsOf(session.evaluation.sketches[feature])
+    val points = pointsInModel(solved)
     Canvas(Modifier.fillMaxSize()) {
         val screen = { at: Vec3 -> camera().project(at, width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) } }
-        if (space != null && solved != null) {
+        if (solved != null) {
             val conflicting = solved.conflicting.isNotEmpty()
-            space.lines.forEach { line ->
-                val a = solved.points[line.start]?.let(screen) ?: return@forEach
-                val b = solved.points[line.end]?.let(screen) ?: return@forEach
+            val moving = solved.freedom.points
+            lines.forEach { line ->
+                val a = points[line.start]?.let(screen) ?: return@forEach
+                val b = points[line.end]?.let(screen) ?: return@forEach
                 val item = SketchItem.Curve(line.id)
                 val colour = when {
                     item in mode.picked -> Picked
                     conflicting -> colors.error
-                    line.start in solved.free || line.end in solved.free -> colors.primary
+                    line.start in moving || line.end in moving -> colors.primary
                     else -> colors.onSurface
                 }
                 drawLine(colour, a, b, (if (item == mode.hovered || item in mode.picked) SPACE_BOLD else SPACE_STROKE).toPx())
             }
-            space.points.forEach { point ->
-                val centre = solved.points[point.id]?.let(screen) ?: return@forEach
-                val item = SketchItem.Point(point.id)
+            free.forEach { id ->
+                val centre = points[id]?.let(screen) ?: return@forEach
+                val item = SketchItem.Point(id)
                 val colour = when {
                     item in mode.picked -> Picked
-                    point.id in solved.free -> colors.primary
+                    id in moving -> colors.primary
                     else -> colors.onSurface
                 }
                 drawCircle(colour, (if (item == mode.hovered) SPACE_DOT_HOVERED else SPACE_DOT).toPx(), centre)
@@ -451,7 +582,7 @@ fun SpaceSketchOverlay(session: Session, camera: () -> Camera, width: Int, heigh
         val banner = measurer.measure(IN_3D, TextStyle(color = colors.primary, fontSize = LABEL_SIZE))
         drawOutlinedText(banner, Offset((size.width - banner.size.width) / 2f, BANNER_TOP.toPx()))
         val aim = mode.spaceAim ?: return@Canvas
-        val from = mode.chainedFrom?.let { solved?.points?.get(it) ?: planePoints[it] }
+        val from = mode.chainedFrom?.let { points[it] }
         val landing = screen(aim.at) ?: return@Canvas
         val snap = aim.on
         val guide = if (snap is SpaceSnap.Along) colourOf(snap.axis) else colors.primary
@@ -505,6 +636,21 @@ private fun DrawScope.landingMark(snap: SpaceSnap, at: Offset, colour: Color) {
                 style = stroke,
             )
             is ModelHit.OnFace -> drawCircle(colour, r, at)
+            // A triangle at an edge's middle; a ring round a dot at a round edge's centre.
+            is ModelHit.AtMiddle -> drawPath(
+                Path().apply {
+                    moveTo(at.x, at.y - r)
+                    lineTo(at.x + r, at.y + r)
+                    lineTo(at.x - r, at.y + r)
+                    close()
+                },
+                colour,
+                style = stroke,
+            )
+            is ModelHit.AtCentre -> {
+                drawCircle(colour, r, at, style = stroke)
+                drawCircle(colour, SPACE_DOT.toPx() / 2, at)
+            }
         }
         is SpaceSnap.Along, SpaceSnap.OnPlane -> drawCircle(colour, SPACE_DOT.toPx(), at)
         // A cross: nothing there to land on.
@@ -530,4 +676,5 @@ internal const val NOTHING_GIVES_DEPTH = "Nothing here gives the point a depth: 
 
 private const val IN_3D = "Drawing in 3D · 3 to draw on the sketch's plane"
 private const val DASH_ON = 8f
+private const val HALF_WAY = 0.5
 private const val GUIDE_ALPHA = 0.5f

@@ -175,7 +175,7 @@ internal fun UiRun.boxDocument(element: String? = null): Pair<Session, BodyId> {
         session.view.frame()
     }
     val until = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(TURN_SECONDS)
-    while (!drawn(frame("the frame of the box"))) {
+    while (!drawn(pictured("the frame of the box"))) {
         if (System.nanoTime() > until) fail("$name: the box is not drawn within ${TURN_SECONDS}s")
         Thread.sleep(FRAME_MILLIS)
     }

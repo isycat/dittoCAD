@@ -6,9 +6,9 @@ import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
+import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.SolvedSketch
-import dittocad.model.evaluation.SolvedSpaceSketch
 import dittocad.model.evaluation.lifted
 import dittocad.viewport.Camera
 import dittocad.viewport.Projector
@@ -24,7 +24,6 @@ import kotlin.math.max
 internal class PathCurves private constructor(
     private val features: List<Feature>,
     private val sketches: Map<FeatureId, SolvedSketch>,
-    private val spaces: Map<FeatureId, SolvedSpaceSketch>,
     private val drawn: List<Drawn>,
 ) {
     /** Sketch [id]'s curves: found from [definition] as solved to [solved], each with its points, and a tree of their boxes. */
@@ -32,7 +31,6 @@ internal class PathCurves private constructor(
         val id: FeatureId,
         val definition: SketchFeature,
         val solved: SolvedSketch?,
-        val inSpace: SolvedSpaceSketch?,
         val curves: List<Pair<SketchCurveKey, List<Vec3>>>,
     ) {
         val boxes: List<Aabb?> = curves.map { (_, points) -> points.takeIf { it.isNotEmpty() }?.let(Aabb::of) }
@@ -47,9 +45,9 @@ internal class PathCurves private constructor(
     private val boxed: List<Int> = drawn.indices.filter { drawn[it].box != null }
     private val tree = BoxTree(boxed.map { checkNotNull(drawn[it].box) })
 
-    /** Whether these were found from [features] and the sketches solved as [sketches] and [spaces] say. */
-    private fun isOf(features: List<Feature>, sketches: Map<FeatureId, SolvedSketch>, spaces: Map<FeatureId, SolvedSpaceSketch>) =
-        features === this.features && sketches === this.sketches && spaces === this.spaces
+    /** Whether these were found from [features] and the sketches solved as [sketches] says. */
+    private fun isOf(features: List<Feature>, sketches: Map<FeatureId, SolvedSketch>) =
+        features === this.features && sketches === this.sketches
 
     /** Every curve, each as the points it runs through, in the order of the sketches and their curves. */
     val all: List<Pair<SketchCurveKey, List<Vec3>>> get() = drawn.flatMap { it.curves }
@@ -81,48 +79,34 @@ internal class PathCurves private constructor(
             private set
 
         /**
-         * The curves of [features], solved as [sketches] and [spaces] say: [before] where it was found from those very
+         * The curves of [features], solved as [sketches] says: [before] where it was found from those very
          * ones, else found again, each sketch [before] found from the same definition solved the same carried on.
          */
-        fun of(
-            features: List<Feature>,
-            sketches: Map<FeatureId, SolvedSketch>,
-            spaces: Map<FeatureId, SolvedSpaceSketch>,
-            before: PathCurves?,
-        ): PathCurves {
-            if (before != null && before.isOf(features, sketches, spaces)) return before
+        fun of(features: List<Feature>, sketches: Map<FeatureId, SolvedSketch>, before: PathCurves?): PathCurves {
+            if (before != null && before.isOf(features, sketches)) return before
             val kept = before?.drawn?.associateBy { it.id }.orEmpty()
             val drawn = features.filter { !it.suppressed && it.definition is SketchFeature }.mapNotNull { feature ->
                 val definition = feature.definition as SketchFeature
-                val plane = sketches[feature.id]
-                val space = spaces[feature.id]
-                if (plane == null && space == null) return@mapNotNull null
-                kept[feature.id]?.takeIf { it.definition === definition && it.solved === plane && it.inSpace === space }
-                    ?: Drawn(feature.id, definition, plane, space, curvesOf(feature.id, definition, plane, space))
+                val solved = sketches[feature.id] ?: return@mapNotNull null
+                kept[feature.id]?.takeIf { it.definition === definition && it.solved === solved }
+                    ?: Drawn(feature.id, definition, solved, curvesOf(feature.id, definition, solved))
             }
-            return PathCurves(features, sketches, spaces, drawn)
+            return PathCurves(features, sketches, drawn)
         }
 
-        // The curves of sketch [id], [definition] solved as [plane] and [space], each with the points it runs through in the model.
-        private fun curvesOf(
-            id: FeatureId,
-            definition: SketchFeature,
-            plane: SolvedSketch?,
-            space: SolvedSpaceSketch?,
-        ): List<Pair<SketchCurveKey, List<Vec3>>> {
+        // The curves of sketch [id], [definition] solved as [solved], each with the points it runs through in the model:
+        // a line with a free end from point to point in space, as solved.
+        private fun curvesOf(id: FeatureId, definition: SketchFeature, solved: SolvedSketch): List<Pair<SketchCurveKey, List<Vec3>>> {
             val sketch = definition.sketch
-            val flat = plane?.let { solved ->
-                sketch.curves.filterNot { it.construction }.map { curve ->
-                    SketchCurveKey(id, curve.id) to curvePoints(curve, solved).map { lifted(solved.frame, it) }
+            val free = sketch.points.filter { it.free }.mapTo(HashSet()) { it.id }
+            return sketch.curves.filterNot { it.construction }.map { curve ->
+                val points = if (curve is SketchCurve.Line && (curve.start in free || curve.end in free)) {
+                    listOfNotNull(curve.start, curve.end).mapNotNull { solved.geometry.at(it)?.let(solved.frame::toWorld) }
+                } else {
+                    curvePoints(curve, solved).map { lifted(solved.frame, it) }
                 }
-            }.orEmpty()
-            // Its 3D lines, from point to point as solved.
-            val lines = space?.let { solved ->
-                sketch.space?.lines.orEmpty().filterNot { it.construction }.map { line ->
-                    SketchCurveKey(id, line.id) to listOfNotNull(solved.points[line.start], solved.points[line.end])
-                }
-            }.orEmpty()
-            return flat + lines
+                SketchCurveKey(id, curve.id) to points
+            }
         }
 
         /**
@@ -156,4 +140,4 @@ private fun distanceToSegment(point: Offset, a: Offset, b: Offset): Float {
 
 /** The curves of every sketch of the part edited that can be a path, kept from the last time they were asked for. */
 internal fun Session.pathCurves(): PathCurves =
-    PathCurves.of(part.features, evaluation.sketches, evaluation.spaceSketches, keptPathCurves).also { keptPathCurves = it }
+    PathCurves.of(part.features, evaluation.sketches, keptPathCurves).also { keptPathCurves = it }

@@ -34,11 +34,17 @@ value class SketchCurveId(val value: String) {
 }
 
 /**
- * A point of a sketch where it was last placed or solved, in millimetres in the sketch's plane: where solving starts,
+ * A point of a sketch where it was last placed or solved, in millimetres in the sketch's own axes: where solving starts,
  * so a sketch solves to the shape nearest what was drawn. Its place is the solver's to change, not a size the user set.
+ * A flat point, drawn on the sketch's plane, has no [z]: nothing can lift it off. A free point, drawn in 3D, has one,
+ * how far off the plane it is; it is held on anything else by links. Only a deliberate act of the person turns one into
+ * the other, never solving or dragging (owner, decision 3, 2026-11-30).
  */
 @Serializable
-data class SketchPoint(val id: SketchPointId, val x: Double, val y: Double)
+data class SketchPoint(val id: SketchPointId, val x: Double, val y: Double, val z: Double? = null) {
+    /** Whether it is free, off the sketch's plane, rather than flat on it. */
+    val free: Boolean get() = z != null
+}
 
 /**
  * A curve of a sketch, by the points it is drawn through. A [construction] curve guides the drawing, constrained and
@@ -391,8 +397,6 @@ data class SketchDefinition(
     val fixed: FixedPlane? = null,
     val measuredAt: List<MeasuredAt> = emptyList(),
     val texts: List<SketchText> = emptyList(),
-    /** Set for a sketch drawn in space: its points, lines and constraints there, its plane and all else unused. */
-    val space: SpaceSketch? = null,
 ) {
     /** The points by id, found once a sketch; the first of an id. */
     val pointsById: Map<SketchPointId, SketchPoint> by lazy { points.asReversed().associateBy { it.id } }
@@ -409,11 +413,14 @@ data class SketchDefinition(
         return copy(texts = texts + SketchText(id, anchor, text, height), nextId = nextId + 1) to id
     }
 
-    /** A new point at ([x], [y]); returns the sketch and the point's id. */
-    fun addingPoint(x: Double, y: Double): Pair<SketchDefinition, SketchPointId> {
+    /** A new point at ([x], [y]), or, given a height [z], a free point that far off the plane; returns the sketch and the point's id. */
+    fun addingPoint(x: Double, y: Double, z: Double? = null): Pair<SketchDefinition, SketchPointId> {
         val id = SketchPointId("P$nextId")
-        return copy(points = points + SketchPoint(id, x, y), nextId = nextId + 1) to id
+        return copy(points = points + SketchPoint(id, x, y, z), nextId = nextId + 1) to id
     }
+
+    /** Whether any point is free, off the plane: a 3D sketch rather than a 2D one, by what it holds, never by a switch. */
+    val hasFreePoints: Boolean get() = points.any { it.free }
 
     /** [curve], made with a new id; returns the sketch and the id. */
     fun addingCurve(curve: (SketchCurveId) -> SketchCurve): Pair<SketchDefinition, SketchCurveId> {

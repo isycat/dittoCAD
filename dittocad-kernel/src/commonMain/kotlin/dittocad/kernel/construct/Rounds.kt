@@ -541,7 +541,8 @@ object Rounds {
         edgesGone: Boolean = false,
     ): Body {
         val fillets by lazy { of(was, tolerance.over(was)).flatMap { it.chain }.toSet() }
-        return merged(chains).fold(body) { laid, all ->
+        val groups = merged(chains).let { if (edgesGone) crowded(it, body) else it }
+        return groups.fold(body) { laid, all ->
             val meeting = { round: Round -> round.pairs().any { (a, b) -> Blends.edgesBetween(laid, a, b).isNotEmpty() } }
             // A chain every edge of which an edit took away, as a slot's end carried out past the rim, has nothing to round.
             if (edgesGone && all.none(meeting)) return@fold laid
@@ -594,6 +595,31 @@ object Rounds {
     }
 
     /**
+     * [groups] with those of one radius whose edges an edit brought nearer each other than their fillets are wide taken
+     * as one: as a slot's end carried up past a hole's rim, or on into it, the two fillets each reaching over the other's
+     * edge or ending on it. Put back one after the other, the later found the earlier's face where its edge had run on,
+     * and could neither roll over it nor end there; put back together, each is cut from the edges as they lie, and the
+     * fillets meet where they cross, as fillets made together do.
+     */
+    private fun crowded(groups: List<List<Round>>, body: Body): List<List<Round>> {
+        val edges = groups.map { group -> group.flatMap { it.pairs() }.flatMap { (a, b) -> Blends.edgesBetween(body, a, b) }.distinct() }
+        // Each edge's ends and middle, against the nearest point of every edge of the other group: either way round.
+        val points = edges.map { group -> group.flatMap { listOf(it.startVertex.position, it.midpoint, it.endVertex.position) } }
+        val apart = { i: Int, j: Int -> points[i].minOf { p -> edges[j].minOf { it.distanceTo(p) } } }
+        val near = { i: Int, j: Int ->
+            val reach = 2.0 * groups[i].first().radius
+            groups[i].first().radius == groups[j].first().radius && edges[i].isNotEmpty() && edges[j].isNotEmpty() &&
+                edges[i].any { one -> edges[j].any { other -> one.bounds.overlaps(other.bounds, reach) } } &&
+                minOf(apart(i, j), apart(j, i)) < reach
+        }
+        val joined = groups.indices.fold(emptyList<List<Int>>()) { made, i ->
+            val (with, others) = made.partition { group -> group.any { near(it, i) } }
+            others + listOf(with.flatten() + i)
+        }
+        return joined.map { group -> group.flatMap { groups[it] } }
+    }
+
+    /**
      * [body] with [chain] put back by blending the edges between the faces its fillets round, named as in [was]. Pieces
      * of one surface the fillets parted, as a flat face a raised strip's rounded foot runs across, are one face while
      * they are off ([joinedInto]): the edges between that face and the others are rounded, and each piece the fillets
@@ -616,13 +642,7 @@ object Rounds {
         val worked = tolerance.over(was)
         // A face parted while the fillets were off, a piece of it made one with another face on its surface, is
         // looked for in every piece, where the fillet stood.
-        val onSurface = { name: FaceName ->
-            val piece = was.faceCalled(name)
-            made.faces.filter { face ->
-                piece != null && face.forward == piece.forward &&
-                    piece.surface.coincidesWith(face.surface, worked, piece.edges.first().midpoint)
-            }.map { it.name } + into(name)
-        }
+        val onSurface = { name: FaceName -> piecesOf(made, was, name, worked) + into(name) }
         val meeting = chain.associateWith { round -> round.pairs().flatMap { (a, b) -> Blends.edgesBetween(made, into(a), into(b)) } }
         // A piece of a chain whose faces an edit has parted, as a slot's end carried out past the rim it opened in, goes:
         // the chain rounds what is left of its edges, as it would have been put on where they now are.
@@ -655,11 +675,33 @@ object Rounds {
                     // Of the pieces of one fillet, each new face is the one that lay nearest where it lies.
                     else -> names.of(face, sidesNamed(face.name.value.removePrefix("$name[")))
                 }
-                Face(face.surface, face.forward, face.loops, named ?: face.name)
+                face.namedSo(named)
             },
             filleted.motion,
         )
     }
+
+    /**
+     * The faces of [made] that are pieces of [name], a face of [was]: on its surface, or come of it, as a face moved and
+     * cut into pieces by the move is, on another surface now, as a top pulled up till slots part it.
+     */
+    private fun piecesOf(made: Body, was: Body, name: FaceName, worked: Tolerance): List<FaceName> {
+        val piece = was.faceCalled(name)
+        return made.faces.filter { face ->
+            name in face.origins || (
+                piece != null && face.forward == piece.forward &&
+                    piece.surface.coincidesWith(face.surface, worked, piece.edges.first().midpoint)
+                )
+        }.map { it.name }
+    }
+
+    /**
+     * [this] under [named], or its own name where that is null. A face that keeps its name keeps what it came of too: a
+     * piece a move cut a face into still answers to that face, for the fillets put back after this one to find their
+     * edges on it.
+     */
+    private fun Face.namedSo(named: FaceName?): Face =
+        Face(surface, forward, loops, named ?: name, if (named == null || named == name) origins else emptySet())
 
     /**
      * The edges of [made] that part two fillets of [chain] where they ran on into each other: once a face beside them

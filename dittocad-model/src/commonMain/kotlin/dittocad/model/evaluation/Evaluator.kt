@@ -105,6 +105,8 @@ import dittocad.model.document.expressions
 import dittocad.model.document.instruction
 import dittocad.model.document.parametersAbove
 import dittocad.model.document.radiusOf
+import dittocad.model.document.sketchPoint
+import dittocad.model.document.sketchWay
 import dittocad.model.document.standsIn
 import dittocad.model.document.withLinksMade
 import dittocad.numbers.Message
@@ -525,7 +527,6 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             orders.placedOf(part, end),
             orders.taken(),
             end.inOrder,
-            spaceSketchesOf(run.sketches.keys.map(part::feature), scope.inScope, end.bodies, placed),
             end.joins,
             run.solver.heldAmong(end.bodies, end.outcomes, part),
             end.acted,
@@ -806,8 +807,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             /** The faces each edge the curves of [sketch] use lies between. */
             fun facesOf(sketch: FeatureId): List<FaceLink> = drawnOf(sketch)?.constraints.orEmpty()
                 .filterIsInstance<SketchConstraint.UsesEdge>()
-                .flatMap { listOf(FaceLink(it.edge.body, it.edge.edge.first.value), FaceLink(it.edge.body, it.edge.edge.second.value)) } +
-                drawnOf(sketch)?.space?.let(::spaceFacesOf).orEmpty()
+                .flatMap { listOf(FaceLink(it.edge.body, it.edge.edge.first.value), FaceLink(it.edge.body, it.edge.edge.second.value)) }
 
             /** The sketch [sketch] defines, as drawn. */
             private fun drawnOf(sketch: FeatureId): SketchDefinition? = (part.featureOrNull(sketch)?.definition as? SketchFeature)?.sketch
@@ -828,12 +828,32 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             fun solveOf(sketch: FeatureId, bodies: Map<BodyId, Body>): SketchSolve? {
                 val computed = sketches[sketch] ?: return null
                 val solve = computed.solve ?: return null
-                val used = usedOf(sketch, bodies)?.takeIf { it.places.isNotEmpty() } ?: return solve
-                val key = "${computed.key}|used ${used.places}"
+                val used = usedOf(sketch, bodies)?.places.orEmpty()
+                val holds = holdsOf(sketch, bodies)
+                if (used.isEmpty() && holds.isEmpty) return solve
+                val key = "${computed.key}|used $used|held $holds"
                 usedKeys += key
                 return usedSolves.remembered(key) {
-                    drawnOf(sketch)?.let { runCatching { solveSketch(it, parameters, used.places) }.getOrNull() }
+                    drawnOf(sketch)?.let { runCatching { solveSketch(it, parameters, used, holds = holds) }.getOrNull() }
                 }
+            }
+
+            /**
+             * Where the links holding the points and lines of [sketch] put them among [bodies], in the sketch's own axes:
+             * none where it has none, or no plane; a link whose place is not there holds nothing, and says so as a link does.
+             */
+            fun holdsOf(sketch: FeatureId, bodies: Map<BodyId, Body>): SketchHolds {
+                val links = solving.sketched[sketch]?.takeIf { it.isNotEmpty() } ?: return SketchHolds.NONE
+                val frame = frameOf(sketch, bodies) ?: return SketchHolds.NONE
+                val points = links.mapNotNull { link ->
+                    link.handle.sketchPoint?.let { point -> link.to.point(bodies, datums)?.let { point to frame.toLocal(it) } }
+                }.toMap()
+                val ways = links.mapNotNull { link ->
+                    link.handle.sketchWay?.let { line ->
+                        link.to.facingWay(bodies, datums)?.let { way -> line to frame.toLocal(frame.origin + way) }
+                    }
+                }.toMap()
+                return SketchHolds(points, ways)
             }
         }
 
@@ -2085,7 +2105,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         private fun sweep(definition: SweepFeature): Computed {
             val (regions, frame) = regionsIn(definition.profile, "a sweep carries", "carry")
             val whole = sweptPath(definition.path, frame, linkable, tolerance.linear) { curves ->
-                run.spacePath(curves, frame, linkable, tolerance.linear)
+                run.freePath(curves, frame, linkable, tolerance.linear)
                     ?: sweepPathOf(curves, frame, regions.first(), run, linkable)
             }
             val made =
@@ -3815,17 +3835,23 @@ private fun Ledger.replayOnto(target: Ledger) {
 }
 
 /**
- * The path the 3D lines [curves] picks make among [bodies] for a profile on [frame], within [linear]; null where any
- * curve it picks is not a 3D line.
+ * The path the lines [curves] picks make among [bodies] for a profile on [frame], within [linear], where any of them
+ * leaves the sketch's plane: end to end from an end on the profile's plane, through each point where it is solved, free
+ * points at their heights. Null where every point of them is flat, for the sketch's own path to make.
  */
-private fun PartEvaluator.Run.spacePath(
-    curves: PathReference.Curves,
-    frame: Frame,
-    bodies: Map<BodyId, Body>,
-    linear: Double,
-): SweepPath? {
-    val space = (part.featureOrNull(curves.sketch)?.definition as? SketchFeature)?.sketch?.space
-        ?.takeIf { space -> curves.curves.all { it in space.linesById } } ?: return null
-    val plane = uses.solveOf(curves.sketch, bodies)?.let { solve -> frameOf(curves.sketch, bodies)?.let(solve::on) }
-    return spacePathOf(space, curves, frame, solveSpaceSketch(space, parameters, bodies, planePointsOf(plane)).points, linear)
+private fun PartEvaluator.Run.freePath(curves: PathReference.Curves, frame: Frame, bodies: Map<BodyId, Body>, linear: Double): SweepPath? {
+    val drawn = (part.featureOrNull(curves.sketch)?.definition as? SketchFeature)?.sketch
+    val leaving = drawn?.let { sketch ->
+        curves.curves.mapNotNull { sketch.curvesById[it] }.any { curve -> curve.points.any { sketch.pointsById[it]?.free == true } }
+    } == true
+    val geometry = if (leaving) uses.solveOf(curves.sketch, bodies)?.geometry else null
+    val plane = geometry?.let { frameOf(curves.sketch, bodies) }
+    if (drawn == null || geometry == null || plane == null) return null
+    return freePathOf(drawn, curves, frame, linear) { point -> geometry.at(point)?.let(plane::toWorld) }
+        ?: throw FeatureFailure(
+            Problem(
+                "the lines it runs along do not meet end to end in one path from the profile's plane",
+                remedy = "run it along straight lines that meet end to end, one end on the plane its profile is drawn on",
+            ),
+        )
 }

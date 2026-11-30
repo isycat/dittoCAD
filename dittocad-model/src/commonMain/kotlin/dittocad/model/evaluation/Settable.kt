@@ -52,7 +52,7 @@ class Settable(
         val reads = part.features.map { it.id to namesOf(it) }
         val owned = own.mapNotNull { name ->
             reads.filter { (_, names) -> name in names }.singleOrNull()?.first?.takeIf {
-                part.parameters.none { other -> other.name != name && name in namesOf(other.expression) }
+                part.parameters.none { other -> other.name != name && other.reads(name) }
             }?.let { name to it }
         }
         return Settable(drivable, owned.toMap(), set)

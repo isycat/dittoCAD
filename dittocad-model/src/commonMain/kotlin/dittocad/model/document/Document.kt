@@ -181,7 +181,15 @@ value class BodyId(val value: String) : Comparable<BodyId> {
  * or a sketch being solved, may change it too. An attribute of the parameter (Model: attributes).
  */
 @Serializable
-data class Parameter(val name: String, val expression: String, val drivable: Boolean = false)
+data class Parameter(
+    val name: String,
+    val expression: String,
+    val drivable: Boolean = false,
+    /** The least it is given to be, typed as any value is; with [max] too, its value is dragged between them (owner, 2026-11-30). */
+    val min: String? = null,
+    /** The most it is given to be, typed as any value is. */
+    val max: String? = null,
+)
 
 /** The named construction planes an extrusion can be drawn on. */
 @Serializable
@@ -1537,8 +1545,10 @@ data class Document(
         // chamfer's equal. Version 140 a construction plane, line or point that found its own place on the model a plain
         // one held there by links. Version 141 a plane or line frozen from nothing, through typed points or at a typed
         // angle, a plain one. Neither is converted on open: files in the repository are written in the form itself.
-        // Version 142 an extrusion's regular polygon, by its radius, sides and angle.
-        const val VERSION = 143
+        // Version 142 an extrusion's regular polygon, by its radius, sides and angle. Version 143 a polygon no longer held
+        // regular, its walls' lengths. Version 144 a sketch's points flat or free, in one list; its points and lines held to
+        // the model by ordinary links; no space block. Version 145 a parameter's optional min and max.
+        const val VERSION = 145
 
         /** The overlap warning threshold a document has until it is set: every overlap is warned of. */
         const val NO_THRESHOLD = "0 mm"

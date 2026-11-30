@@ -49,12 +49,52 @@ internal actual fun handBackAtRest() {
     val now = System.nanoTime()
     if (now - lastAsked < LEAST_GAP_NANOS) return
     lastAsked = now
+    val rest = ++rests
     handOff {
         val memory = ManagementFactory.getMemoryMXBean()
-        val held = ManagementFactory.getMemoryPoolMXBeans().sumOf { pool -> pool.collectionUsage?.used ?: 0L }
-        // The platform's own way to ask for one: with the option above it starts a concurrent cycle, never a stop.
-        if (worthHandingBack(memory.heapMemoryUsage.committed, held)) fittedClose { memory.gc() }
+        var before: Long? = null
+        // Looked at again each time the collector may have taken more, while no other rest has begun since.
+        while (rest == rests) {
+            val held = ManagementFactory.getMemoryPoolMXBeans().sumOf { pool -> pool.collectionUsage?.used ?: 0L }
+            when (restStep(memory.heapMemoryUsage.committed, held, before)) {
+                // The platform's own way to ask for one: with the option above it starts a concurrent cycle, never a stop.
+                RestStep.COLLECT -> return@handOff fittedClose { memory.gc() }
+                RestStep.DONE -> return@handOff
+                RestStep.WAIT -> Thread.sleep(lookAgainMillis)
+            }
+            before = held
+        }
     }
+}
+
+/**
+ * How long a rest waits before it looks at the heap again: long enough for a collection to have come, the periodic one
+ * at rest (`G1PeriodicGCInterval`) twice over, or the least gap between asks where there is none.
+ */
+private val lookAgainMillis: Long = 2 * maxOf(
+    LEAST_GAP_NANOS / NANOS_IN_MILLI,
+    runCatching {
+        ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean::class.java).getVMOption("G1PeriodicGCInterval").value.toLong()
+    }.getOrDefault(0L),
+)
+
+/** How many rests have begun: one that began after another ends the other's waiting. */
+@Volatile private var rests = 0
+
+private const val NANOS_IN_MILLI = 1_000_000L
+
+/** What a rest does next, the heap looked at once more. */
+internal enum class RestStep { COLLECT, WAIT, DONE }
+
+/**
+ * What a rest does with a heap of [committed] bytes holding [held] after its last collection, [heldBefore] when it
+ * looked last: hands back what is worth it ([worthHandingBack]); else waits while what it holds still falls, as the
+ * collector goes on taking what a finished piece of work left, and is done once it no longer does.
+ */
+internal fun restStep(committed: Long, held: Long, heldBefore: Long?): RestStep = when {
+    worthHandingBack(committed, held) -> RestStep.COLLECT
+    heldBefore == null || held < heldBefore -> RestStep.WAIT
+    else -> RestStep.DONE
 }
 
 /**

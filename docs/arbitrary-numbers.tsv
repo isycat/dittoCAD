@@ -2,7 +2,6 @@ kind	file	name	value
 caps	dittocad-code-kotlin/src/commonMain/kotlin/dittocad/code/kotlin/KotlinSuggestions.kt	DEPTH	32
 caps	dittocad-code/src/commonMain/kotlin/dittocad/code/ExactQuantity.kt	MAX_POWER	1024.0
 caps	dittocad-code/src/commonMain/kotlin/dittocad/code/Solid.kt	MAX_COUNT	1000
-caps	dittocad-constraints/src/commonMain/kotlin/dittocad/constraints/SpaceSketchSolver.kt	MAX_DAMPING	1e12
 caps	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/f3d/F3dDesign.kt	MAX_DEPTH	64
 caps	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/f3d/F3dDesign.kt	MAX_IDS	10_000_000
 caps	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/f3d/F3dDesign.kt	MAX_NAMESPACE	40
@@ -245,7 +244,6 @@ format	dittocad-numbers/src/commonMain/kotlin/dittocad/numbers/BigIntFunctions.k
 format	dittocad-numbers/src/commonMain/kotlin/dittocad/numbers/Decimals.kt	MAX_EXACT_POWER	22
 iterations	dittocad-constraints/src/commonMain/kotlin/dittocad/constraints/AssemblySolver.kt	MAX_ITERATIONS	200
 iterations	dittocad-constraints/src/commonMain/kotlin/dittocad/constraints/SketchSolver.kt	STEPS_PER_UNKNOWN	25
-iterations	dittocad-constraints/src/commonMain/kotlin/dittocad/constraints/SpaceSketchSolver.kt	STEPS_PER_UNKNOWN	25
 iterations	dittocad-drawing/src/commonMain/kotlin/dittocad/drawing/Outline.kt	MOST_STEPS	32
 iterations	dittocad-drawing/src/commonMain/kotlin/dittocad/drawing/Projection.kt	MOST_HALVINGS	64
 iterations	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/step/SurfaceFit.kt	HALVINGS	60
@@ -445,7 +443,6 @@ samples	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/WholeFace
 samples	dittocad-ui/src/commonMain/kotlin/dittocad/ui/Between.kt	EDGE_SAMPLES	6
 samples	dittocad-viewport/src/commonMain/kotlin/dittocad/viewport/ModelFrame.kt	MULTISAMPLES	4
 structure	dittocad-constraints/src/commonMain/kotlin/dittocad/constraints/AssemblySolver.kt	AXES	3
-structure	dittocad-constraints/src/commonMain/kotlin/dittocad/constraints/SpaceSketchSolver.kt	AXES	3
 structure	dittocad-drawing/src/commonMain/kotlin/dittocad/drawing/Clipping.kt	HALF	0.5
 structure	dittocad-drawing/src/commonMain/kotlin/dittocad/drawing/DrawingEvaluator.kt	HALF	0.5
 structure	dittocad-drawing/src/commonMain/kotlin/dittocad/drawing/Projection.kt	CORNERS	3
@@ -570,12 +567,6 @@ thresholds	dittocad-constraints/src/commonMain/kotlin/dittocad/constraints/Sketc
 thresholds	dittocad-constraints/src/commonMain/kotlin/dittocad/constraints/SketchSolver.kt	MIN_DAMPING	1e-12
 thresholds	dittocad-constraints/src/commonMain/kotlin/dittocad/constraints/SketchSolver.kt	ONE_WAY	1e-8
 thresholds	dittocad-constraints/src/commonMain/kotlin/dittocad/constraints/SketchSolver.kt	STEP_FLOOR	1e-15
-thresholds	dittocad-constraints/src/commonMain/kotlin/dittocad/constraints/SpaceSketchSolver.kt	DAMPING_DOWN	3.0
-thresholds	dittocad-constraints/src/commonMain/kotlin/dittocad/constraints/SpaceSketchSolver.kt	DAMPING_UP	4.0
-thresholds	dittocad-constraints/src/commonMain/kotlin/dittocad/constraints/SpaceSketchSolver.kt	FREE	1e-6
-thresholds	dittocad-constraints/src/commonMain/kotlin/dittocad/constraints/SpaceSketchSolver.kt	INITIAL_DAMPING	1e-3
-thresholds	dittocad-constraints/src/commonMain/kotlin/dittocad/constraints/SpaceSketchSolver.kt	MIN_DAMPING	1e-12
-thresholds	dittocad-constraints/src/commonMain/kotlin/dittocad/constraints/SpaceSketchSolver.kt	STEP_FLOOR	1e-15
 thresholds	dittocad-drawing/src/commonMain/kotlin/dittocad/drawing/Clipping.kt	TURNS_BACK	2
 thresholds	dittocad-drawing/src/commonMain/kotlin/dittocad/drawing/Crossings.kt	FLAT	1e-12
 thresholds	dittocad-drawing/src/commonMain/kotlin/dittocad/drawing/Crossings.kt	INDEX_BITS	32
@@ -1407,7 +1398,7 @@ thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/WholeF
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/AssemblyHolding.kt	KEPT	4
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	DECIMALS	4
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	PLANE_PLACES	3
-thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	VERSION	143
+thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	VERSION	145
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/DocumentFormat.kt	ADDS	26
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/DocumentFormat.kt	AFTER_COMPOSITES	128
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/DocumentFormat.kt	COMBINE_CHILDREN	71

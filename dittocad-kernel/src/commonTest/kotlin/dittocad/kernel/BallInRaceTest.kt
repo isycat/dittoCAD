@@ -1,7 +1,9 @@
 package dittocad.kernel
 
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Frame
@@ -50,4 +52,13 @@ class BallInRaceTest {
 
     @Test
     fun ballsTurnedAcrossTheTrack() = assertEquals(emptyList(), insideOut(bearing { Frame(it, Vec3.Z, Vec3.Z.cross(it).normalized()) }))
+
+    /** A ring's flat side dragged: the balls, each a face with no edges, are passed over, never asked for an edge. */
+    @Test
+    fun aRingsSideMovesBesideItsBalls() {
+        val body = bearing { Frame(it, Vec3.X, Vec3.Y) }
+        val top = body.faces.single { face -> (face.surface as? Plane)?.let { face.normalAt(face.edges.first().midpoint).z > 0.5 } == true }
+        val moved = Shells.shiftFace(body, top.name, Vec3(0.0, 0.0, 0.5)).orThrow()
+        assertEquals(body.faces.size, moved.faces.size, "the same faces")
+    }
 }
