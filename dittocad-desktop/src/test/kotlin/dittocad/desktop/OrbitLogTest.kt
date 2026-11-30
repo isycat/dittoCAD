@@ -11,7 +11,7 @@ class OrbitLogTest {
         repeat(drags) {
             log.pressed()
             log.leftDeadZone()
-            log.moved(orbit = it % 2 == 0, behind = "clashes")
+            log.moved(orbit = it % 2 == 0, behind = "collisions")
         }
         val until = System.nanoTime() + LIMIT_NANOS
         while (log.written < 1 && System.nanoTime() < until) Thread.sleep(WAIT_MILLIS)
@@ -28,7 +28,7 @@ class OrbitLogTest {
             val line = written.single()
             val format = Regex(
                 """\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)? orbit press>zone \d+ ms, zone>moved \d+ ms, moved>shown not shown, """ +
-                    """behind clashes, gc \d+ for \d+ ms, 0 not logged""",
+                    """behind collisions, gc \d+ for \d+ ms, 0 not logged""",
             )
             assertTrue(format.matches(line), line)
         } finally {

@@ -167,7 +167,7 @@ internal class PieceFans(
         val dz = numbers[k + AT + 2] - p.z
         val far = sqrt(dx * dx + dy * dy + dz * dz) - numbers[k + REACH_AT]
         if (nx.isNaN() || far >= enough) return far
-        // Asked of tens of millions of points by a clash search: worked out in numbers alone.
+        // Asked of tens of millions of points by a collision search: worked out in numbers alone.
         val ny = numbers[k + NORMAL + 1]
         val nz = numbers[k + NORMAL + 2]
         val x = p.x - numbers[k + AT]

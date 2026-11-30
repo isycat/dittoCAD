@@ -68,12 +68,16 @@ sealed interface ToolInput {
         val choose: (String) -> FeatureDefinition?,
     ) : ToolInput
 
-    /** On or off, [on] now, [tip] saying what on does; turning it makes the definition [set] gives. */
+    /**
+     * On or off, [on] now, [tip] saying what on does; turning it makes the definition [set] gives. One that is a
+     * [constraint] the element holds is listed as one, removed rather than switched off.
+     */
     data class OnOff(
         override val name: String,
         override val about: String,
         val on: Boolean,
         val tip: String,
+        val constraint: Boolean = false,
         val set: (Boolean) -> FeatureDefinition,
     ) : ToolInput
 

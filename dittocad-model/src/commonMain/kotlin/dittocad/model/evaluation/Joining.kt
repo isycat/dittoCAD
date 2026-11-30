@@ -40,7 +40,7 @@ data class Joined(
     /** The joints, by their place among the document's, that the others already hold: they hold, and change nothing. */
     val redundant: Set<Int> = emptySet(),
 ) {
-    /** The pieces the joints were placed in, each on its own, to place again only those of parts placed anew; null where they clash. */
+    /** The pieces the joints were placed in, each on its own, to place again only those of parts placed anew; null where they collide. */
     internal var pieces: JointPieces? = null
 
     /** How many parts' places this placing set: every part's where all were placed, else those of the pieces placed again. */
@@ -83,7 +83,7 @@ object Joining {
      * [document]'s parts placed so its joints hold, starting from where they are placed now: each part's faces are its
      * bodies' as [bodiesOf] gives them, in its own coordinates, and a size is written with [parameters]. A joint that
      * cannot be made, a face gone or of the wrong kind, says why and holds nothing; where the joints cannot all hold
-     * together, those that clash say so and the parts stay where they are.
+     * together, those that collide say so and the parts stay where they are.
      */
     fun placed(
         document: Document,
@@ -111,9 +111,9 @@ object Joining {
                 relations.filter { it.second in placement.redundant }.map { it.first }.toSet(),
             )
             is Placement.Conflict -> {
-                val clashing = relations.filter { it.second in placement.conflicting }.map { it.first }
-                val names = clashing.map { document.joints[it].name }
-                clashing.forEach { index ->
+                val colliding = relations.filter { it.second in placement.conflicting }.map { it.first }
+                val names = colliding.map { document.joints[it].name }
+                colliding.forEach { index ->
                     val others = names.filter { it != document.joints[index].name }.ifEmpty { listOf("the others") }
                     problems[index] = Problem(
                         "${document.joints[index].name} cannot hold together with ${wordList(others)}: " +

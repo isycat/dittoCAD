@@ -396,7 +396,7 @@ class WindowContentTest {
     }
 
     @Test
-    fun anInfiniteExtentAndAnAddingTypeNeverClash() = uiTest {
+    fun anInfiniteExtentAndAnAddingTypeNeverCollide() = uiTest {
         val workspace = workspace()
         val session = checkNotNull(workspace.front)
         val plate = dittocad.model.document.FeatureId("F1")
@@ -523,7 +523,7 @@ class WindowContentTest {
     }
 
     @Test
-    fun keysAreReboundByPressingThemAndAClashIsShownBeforeItIsMade() = uiTest {
+    fun keysAreReboundByPressingThemAndACollisionIsShownBeforeItIsMade() = uiTest {
         val workspace = workspace()
         setContent { App(workspace) }
         workspace.openSettings()
@@ -551,7 +551,7 @@ class WindowContentTest {
         onNodeWithTag(KEY_RECORDER).performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.T) } }
         waitForIdle()
         onNodeWithText("Ctrl+T runs New tab.").assertExists()
-        assertEquals("G", workspace.keymap.keysFor(Commands.FRAME_ALL), "nothing changes until the clash is settled")
+        assertEquals("G", workspace.keymap.keysFor(Commands.FRAME_ALL), "nothing changes until the collision is settled")
         onNodeWithText("Use for Frame all").performClick()
         assertEquals("Ctrl+T", workspace.keymap.keysFor(Commands.FRAME_ALL))
         assertEquals(null, workspace.keymap.keysFor(Commands.NEW_TAB))

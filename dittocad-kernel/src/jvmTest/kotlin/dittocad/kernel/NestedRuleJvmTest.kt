@@ -23,7 +23,7 @@ private const val HEIGHT = 11.0
 /**
  * Mass properties summed by nested rules: a Kronrod rule reads every point of the Gauss rule it extends, so checking
  * that a piece has converged costs no point twice. The overlap of a thread with a bored block, whose faces meet along
- * traced curves on a B-spline flank, is the clash search's commonest measure.
+ * traced curves on a B-spline flank, is the collision search's commonest measure.
  */
 class NestedRuleJvmTest {
     private fun overlap(): Body {

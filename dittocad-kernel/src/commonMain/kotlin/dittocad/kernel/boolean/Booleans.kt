@@ -57,8 +57,8 @@ object Booleans {
      * [intersect] for as long as [going] says the result is still wanted, asked before each pair of faces is met and
      * through each trace of two surfaces: null where it was dropped on the way, as a search nobody waits on is. A fault
      * of the kernel's own on the way is a failure said of the pair, never one that stops whatever asks pair after pair, as
-     * the clash search of an assembly does. [going] is asked too by every deep search on the way that asks whether it
-     * is still wanted, as a nearest point's on a spline, so what it counts is the work done: the clash
+     * the collision search of an assembly does. [going] is asked too by every deep search on the way that asks whether it
+     * is still wanted, as a nearest point's on a spline, so what it counts is the work done: the collision
      * search's budget for a pair stopped a pair seconds late where the work went on such searches, and none asked.
      * The traces of surfaces met are shared out among [split]'s pieces, each on its own copies of the surfaces: the
      * result is the one worked out one after another. [going] is then asked from each piece's thread at once.
@@ -276,7 +276,7 @@ private class BooleanOperation(
      * other all over, no edge of it is cut and no corner of it met, and nothing of the other runs along it. None where
      * every face is near, and none where none is: a solid within the other, clear of all its faces, makes a void.
      * A pin cut into a file's part of five hundred faces arranged all five hundred, met by none of them but a few, and
-     * two parts of hundreds of faces each that clash where they touch were intersected whole.
+     * two parts of hundreds of faces each that collide where they touch were intersected whole.
      */
     private fun farFaces(solid: Body, other: Body): Set<Face> {
         val margin = FAR_MARGIN * maxOf(tolerance.linear, target.fit, tool.fit)

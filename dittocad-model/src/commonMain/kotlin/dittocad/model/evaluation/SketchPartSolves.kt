@@ -41,7 +41,7 @@ class SketchPartSolves {
 
     /** [sketch] solved part by part with [parameters], its regions found with [memory]; null where it is not solved so. */
     fun solve(sketch: SketchDefinition, parameters: Map<String, Quantity>, memory: RegionMemory?): SketchSolve? {
-        if (sketch.texts.isNotEmpty() || sketch.space != null) return null
+        if (sketch.texts.isNotEmpty()) return null
         val parts = structureOf(sketch).parts ?: return null
         // A part that cannot be set up is the whole sketch's to say, each constraint by its number in the whole.
         val solves = try {

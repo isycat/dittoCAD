@@ -235,16 +235,21 @@ private fun extrudeChange(before: ExtrudeFeature, after: ExtrudeFeature, name: S
     else -> "Change $name"
 }
 
+private fun polygonChange(before: ProfileDefinition.Polygon, after: ProfileDefinition.Polygon, name: String): String = when {
+    before.radius != after.radius -> "Set Radius of $name to ${after.radius}"
+    before.sides != after.sides -> "Set Sides of $name to ${after.sides}"
+    before.angle != after.angle -> "Set Angle of $name to ${after.angle}"
+    before.regular != after.regular -> if (after.regular) "Make $name regular" else "Remove the Regular constraint of $name"
+    else -> after.walls.indices.firstOrNull { before.walls[it] != after.walls[it] }
+        ?.let { "Move wall ${it + 1} of $name to ${after.walls[it]}" } ?: "Change $name"
+}
+
 private fun profileChange(before: ProfileDefinition, after: ProfileDefinition, name: String): String = when {
     before is ProfileDefinition.Rectangle && after is ProfileDefinition.Rectangle && before.width != after.width ->
         "Set Width of $name to ${after.width}"
     before is ProfileDefinition.Rectangle && after is ProfileDefinition.Rectangle -> "Set Height of $name to ${after.height}"
     before is ProfileDefinition.Circle && after is ProfileDefinition.Circle -> "Set Radius of $name to ${after.radius}"
-    before is ProfileDefinition.Polygon && after is ProfileDefinition.Polygon && before.radius != after.radius ->
-        "Set Radius of $name to ${after.radius}"
-    before is ProfileDefinition.Polygon && after is ProfileDefinition.Polygon && before.sides != after.sides ->
-        "Set Sides of $name to ${after.sides}"
-    before is ProfileDefinition.Polygon && after is ProfileDefinition.Polygon -> "Set Angle of $name to ${after.angle}"
+    before is ProfileDefinition.Polygon && after is ProfileDefinition.Polygon -> polygonChange(before, after, name)
     after is ProfileDefinition.Circle -> "Make $name round"
     after is ProfileDefinition.Polygon -> "Make $name a polygon"
     after is ProfileDefinition.Rectangle -> "Make $name a rectangle"

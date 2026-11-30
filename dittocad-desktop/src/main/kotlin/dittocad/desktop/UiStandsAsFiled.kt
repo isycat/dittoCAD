@@ -8,7 +8,7 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.transformed
 import dittocad.ui.Session
-import dittocad.ui.clashing
+import dittocad.ui.colliding
 import dittocad.ui.viewFrame
 import java.io.File
 
@@ -27,7 +27,7 @@ private object SideBySide : Tasks {
 
 /**
  * `stands-as-filed`: the file opened by the run, an assembly looked at whole, is drawn where the file places it, and the
- * view opens upright. The model is drawn from where the view stands ([viewFrame]): each body the window draws (clash
+ * view opens upright. The model is drawn from where the view stands ([viewFrame]): each body the window draws (collision
  * bodies left out), carried by that frame into the world, is matched one to one to a solid [StepImport] reads from the
  * whole file, in world coordinates, whose bounding box lies within [FILED_NEAR] of its own, and the union of the boxes
  * lies within [FILED_NEAR] of the union of the file's. The camera's turn is the view frame's turn undone, so the world's
@@ -46,7 +46,7 @@ internal fun UiRun.standsAsFiled(session: Session): String {
     if (!turn.isNear(upright)) fail("$name: the view opens turned $turn, not upright, $upright")
     fun drawn(): List<Aabb> {
         val frame = session.viewFrame()
-        return session.view.drawing.scene.bodies.filterNot { clashing(it.id) }.map { it.body.transformed(frame).bounds }
+        return session.view.drawing.scene.bodies.filterNot { colliding(it.id) }.map { it.body.transformed(frame).bounds }
     }
     if (!settles("every solid of the file drawn", ALL_DRAWN_SECONDS) { drawn().size >= filed.size }) {
         fail("$name: ${step("counting") { drawn().size }} bodies drawn of the file's ${filed.size}")

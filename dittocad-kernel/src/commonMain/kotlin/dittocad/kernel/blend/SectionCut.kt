@@ -393,12 +393,6 @@ internal class SectionCut private constructor(
             ring(pieces.first()).let { ring -> pieces.singleOrNull()?.let { endedAtLines(ring, it) } ?: ring }
         }
         val gap = { i: Int, j: Int -> gapBetween(rims[i].first(), rings[i], rims[j].first(), rings[j]) }
-        if (radius != null) {
-            rims.indices.forEach { i ->
-                val j = (i + 1 until rims.size).firstOrNull { gap(i, it) == Gap.THROUGH }
-                if (j != null) overlapping(rims[i].first(), rings[i], rims[j].first(), rings[j])
-            }
-        }
         // Each rim goes into the first pass whose rims it lies apart from, every one.
         val passes = rims.indices.fold(emptyList<List<Int>>()) { passes, rim ->
             val at = passes.indexOfFirst { pass -> pass.all { gap(it, rim) == Gap.APART } }
@@ -435,34 +429,6 @@ internal class SectionCut private constructor(
             room >= -tolerance.linear -> Gap.TOUCHING
             else -> Gap.THROUGH
         }
-    }
-
-    /**
-     * Two fillets that pass through each other, round rims about parallel axes, meet in a curve of two tori that has
-     * no formula here yet: followed step by step it takes minutes. It is refused at once, from the rims' own circles,
-     * saying which and how large a radius keeps them apart; fillets about axes that are not parallel are cut one
-     * after the other as before, and so are fillets about one axis, as round both rims of a hole whose wall is lower
-     * than the two together: those meet in a circle about it.
-     */
-    private fun overlapping(a: Wedge, ringOfA: Body, b: Wedge, ringOfB: Body) {
-        val (first, second) = (a.edge.curve as Circle).frame to (b.edge.curve as Circle).frame
-        if ((first.z cross second.z).length > tolerance.angular) return
-        val reach = { ring: Body -> ring.edges.mapNotNull { (it.curve as? Circle)?.radius }.max() }
-        val apart = ((second.origin - first.origin) cross first.z).length
-        if (apart <= tolerance.linear) return
-        val room = (apart - (reach(ringOfA) - a.size) - (reach(ringOfB) - b.size)) / 2
-        fail(
-            FailureKind.UNSUPPORTED_GEOMETRY,
-            Message.say(
-                "the fillets between ${a.first.name} and ${a.second.name} and between ${b.first.name} and ${b.second.name} " +
-                    "run into each other: fillets of neighbouring edges that overlap are not built yet",
-            ),
-            at = listOf((a.edge.midpoint + b.edge.midpoint) * HALF),
-            faces = listOf(a.first.name, a.second.name, b.first.name, b.second.name).distinct(),
-            fix = Message.say("use a radius of {} at most, at which they meet", Message.Size.Length(room)).takeIf {
-                room > tolerance.linear
-            },
-        )
     }
 
     /**

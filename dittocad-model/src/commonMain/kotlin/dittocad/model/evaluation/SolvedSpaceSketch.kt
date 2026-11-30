@@ -142,12 +142,21 @@ private class SpaceSetupFailure(val problem: Problem) : Exception(problem.messag
  * Solves [space] with [parameters]' values against what of the model it holds to among [bodies]: a constraint whose
  * face or edge is not there, or not of a shape it can hold to, is left out and said why.
  */
-fun solveSpaceSketch(space: SpaceSketch, parameters: Map<String, Quantity>, bodies: Map<BodyId, Body>): SolvedSpaceSketch {
-    val ids = space.points.map { it.id }
-    val setup = SpaceSetup(space, parameters, bodies)
+fun solveSpaceSketch(
+    space: SpaceSketch,
+    parameters: Map<String, Quantity>,
+    bodies: Map<BodyId, Body>,
+    plane: Map<SketchPointId, Vec3> = emptyMap(),
+): SolvedSpaceSketch {
+    // A point of the sketch's plane that a line or constraint in space names is where the plane puts it, held there.
+    val own = space.points.map { it.id }.toSet()
+    val borrowed = namedPoints(space).filter { it !in own }.mapNotNull { id -> plane[id]?.let { id to it } }
+    val ids = space.points.map { it.id } + borrowed.map { it.first }
+    val setup = SpaceSetup(space, parameters, bodies, ids)
     val (relations, owners, problems) = setup.all()
-    val drawn = space.points.map { Vec3(it.x, it.y, it.z) }
-    val fixed = space.constraints.filterIsInstance<SpaceConstraint.Fixed>().mapNotNull { setup.index[it.point] }.toSet()
+    val drawn = space.points.map { Vec3(it.x, it.y, it.z) } + borrowed.map { it.second }
+    val fixed = space.constraints.filterIsInstance<SpaceConstraint.Fixed>().mapNotNull { setup.index[it.point] }.toSet() +
+        (space.points.size until ids.size)
     val ownerOf = { relation: Int -> owners[relation] }
     val named = { relations: Collection<Int> -> relations.distinct().sorted().joinToString { "#${it + 1}" } }
     return when (val solution = SpaceSketchSolver().solve(SpaceSystem(drawn, fixed, relations))) {
@@ -195,8 +204,9 @@ private class SpaceSetup(
     private val space: SpaceSketch,
     private val parameters: Map<String, Quantity>,
     private val bodies: Map<BodyId, Body>,
+    ids: List<SketchPointId>,
 ) {
-    val index = space.points.withIndex().associate { (at, point) -> point.id to at }
+    val index = ids.withIndex().associate { (at, id) -> id to at }
     private val lines = space.lines.associate { it.id to (it.start to it.end) }
 
     /** Every relation, the constraint each came from, and the problems of those left out. */
@@ -294,13 +304,32 @@ private fun on(point: Int, found: Found, off: Double?): List<SpaceRelation> = wh
     is Found.Ring -> listOf(SpaceRelation.OnTorus(point, found.centre, found.axis, found.major, found.minor))
 }
 
-/** Of [sketches], each 3D sketch solved among [bodies]. */
+/** The points [space]'s lines and constraints name: its own, and any of its sketch's plane. */
+private fun namedPoints(space: SpaceSketch): Set<SketchPointId> =
+    space.lines.flatMap { listOf(it.start, it.end) }.toSet() + space.constraints.flatMap { constraint ->
+        when (constraint) {
+            is SpaceConstraint.Coincident -> listOf(constraint.a, constraint.b)
+            is SpaceConstraint.Distance -> listOf(constraint.a, constraint.b)
+            is SpaceConstraint.On -> listOf(constraint.point)
+            is SpaceConstraint.Fixed -> listOf(constraint.point)
+            else -> emptyList()
+        }
+    }
+
+/** The points of [solved]'s plane where they lie in space. */
+fun planePointsOf(solved: SolvedSketch?): Map<SketchPointId, Vec3> =
+    solved?.geometry?.points?.mapValues { lifted(solved.frame, it.value) }.orEmpty()
+
+/** Of [sketches], the 3D lines of each solved among [bodies], from where [planes] puts the points of its plane. */
 internal fun spaceSketchesOf(
     sketches: List<Feature>,
     parameters: Map<String, Quantity>,
     bodies: Map<BodyId, Body>,
+    planes: Map<FeatureId, SolvedSketch>,
 ): Map<FeatureId, SolvedSpaceSketch> = sketches.mapNotNull { feature ->
-    ((feature.definition as? SketchFeature)?.sketch?.space)?.let { feature.id to solveSpaceSketch(it, parameters, bodies) }
+    ((feature.definition as? SketchFeature)?.sketch?.space)?.let {
+        feature.id to solveSpaceSketch(it, parameters, bodies, planePointsOf(planes[feature.id]))
+    }
 }.toMap()
 
 /** The faces [space] holds to, and those its edges lie between: what must be made before it is solved. */

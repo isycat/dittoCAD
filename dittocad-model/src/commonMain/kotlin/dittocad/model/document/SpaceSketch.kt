@@ -16,6 +16,9 @@ data class SpaceSketch(
 ) {
     /** The lines by id, found once a sketch; the first of an id. */
     val linesById: Map<SketchCurveId, SpaceLine> by lazy { lines.asReversed().associateBy { it.id } }
+
+    /** The points' ids, found once a sketch. */
+    val pointIds: Set<SketchPointId> by lazy { points.mapTo(HashSet()) { it.id } }
 }
 
 /** A point of a sketch in space, where it was last drawn or solved, in millimetres. */

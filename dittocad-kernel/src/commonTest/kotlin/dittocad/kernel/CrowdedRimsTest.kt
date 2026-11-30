@@ -95,17 +95,28 @@ class CrowdedRimsTest {
     }
 
     /**
-     * Fillets of neighbouring rims that pass through each other meet in a curve of two tori that has no formula here
-     * yet, and followed step by step it took minutes: they are refused before anything is cut, with the size to stay
-     * within.
+     * Fillets of neighbouring rims that pass through each other, 1.5 mm on rims 2 mm apart, are cut as the chamfers
+     * are: two Booleans, each rim's ring made from the plate as it was, so the two fillets meet in a ridge where their
+     * tori cross and neither eats into the other; what is left is the plate less each rim's fillet, counted once where
+     * two of them share it. They were refused, the curve the tori meet in once taking minutes to follow.
      */
     @Test
-    fun filletsOfRimsThatRunIntoEachOtherAreRefusedBeforeAnyBoolean() {
-        val body = plate(10)
-        val runs = BooleanWork.runs
-        val failure = assertIs<Outcome.Failed>(Blends.fillet(body, body.edges.filter { it.curve is Circle }, 1.5, "f")).failure
-        assertTrue(failure.fix != null && failure.at.isNotEmpty(), "$failure")
-        assertTrue(BooleanWork.runs == runs, "${BooleanWork.runs - runs} Booleans: $failure")
+    fun filletsOfRimsThatRunIntoEachOtherAreCutInTwoBooleansHoweverMany() {
+        val work = listOf(10, 20, 40).map { holes ->
+            val body = plate(holes)
+            val rims = body.edges.filter { it.curve is Circle }
+            val (runs, pairs) = BooleanWork.runs to BooleanWork.pairs
+            val made = Blends.fillet(body, rims, 1.5, "f")
+            val done = Work(BooleanWork.runs - runs, BooleanWork.pairs - pairs)
+            val blended = assertIs<Outcome.Done<Body>>(made, "$holes holes: $made").value
+            val volume = checkedProperties(blended).volume
+            val (whole, apart) = checkedProperties(body).volume to rims.size * filleted(1.5)
+            assertTrue(volume > whole - apart && volume < whole - 0.9 * apart, "$holes holes: $volume of $whole less $apart")
+            done
+        }
+        val said = "fillet 1.5: " + work.map { "${it.booleans} Booleans, ${it.pairs} pairs" }
+        assertTrue(work.all { it.booleans <= 2 }, said)
+        assertTrue(work[2].pairs <= 5 * work[0].pairs, said)
     }
 
     /**

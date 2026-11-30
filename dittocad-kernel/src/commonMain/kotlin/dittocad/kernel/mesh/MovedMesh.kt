@@ -74,7 +74,7 @@ private class MovedPoints(private val source: List<Vec3>, private val move: Tran
 
 /**
  * This mesh of [source] as the mesh of [body], whose faces and edges are [source]'s in the same order, unmoved: the
- * same points, on [body]'s own faces and edges. A body kept long after it is meshed, as a clash's overlap is, is
+ * same points, on [body]'s own faces and edges. A body kept long after it is meshed, as a collision's overlap is, is
  * meshed on a copy of itself ([dittocad.kernel.topology.unsearched]), so what meshing searched and kept stays with
  * the copy, and is let go with it.
  */

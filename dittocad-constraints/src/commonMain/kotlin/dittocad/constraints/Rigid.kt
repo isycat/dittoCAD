@@ -51,7 +51,7 @@ internal class Rigid(
         /**
          * [assembly] with the parts its fixed relations hold together taken as one, each set's root a part grounded in it
          * where it has one; null where a set's fixed relations, or the places of the parts grounded in it, disagree, for
-         * the solver to say which clash.
+         * the solver to say which collide.
          */
         fun of(assembly: Assembly, tolerance: Double): Rigid? {
             val fixed = assembly.relations.filterIsInstance<Relation.Fixed>()

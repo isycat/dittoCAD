@@ -153,7 +153,7 @@ internal class Arrangement(
     /**
      * Where each edge crosses the searched faces its box meets, worked out ahead as [ahead] is: the parameters along
      * the edge, taken as [crossings] comes to the pair. A cowling's thread edges crossing its coupler's thread faces
-     * took a seventh of their clash.
+     * took a seventh of their collision.
      */
     private val contacts: Map<Pair<Edge, Face>, Result<List<Double>>> = run {
         if (!split.sideBySide || split.width < 2) return@run emptyMap()
@@ -291,7 +291,7 @@ internal class Arrangement(
         if (asks.size < 2) return kept
         // A pair whose surfaces' meeting is not found fails the arrangement as it is come to: the pairs after it are
         // never asked. Worked out ahead regardless, a face of the buggy whose meetings are not built met fifty faces at
-        // six million basis evaluations each, half again the whole clash search's work at width 1.
+        // six million basis evaluations each, half again the whole collision search's work at width 1.
         val found = sharedOut(asks, { it.meeting is SurfaceIntersection.Unsupported }) { ask, own ->
             val (a, b) = own.surfaceOf(ask.face) to own.surfaceOf(ask.other)
             val asked = ask.on(a, b)
@@ -686,7 +686,7 @@ internal class Arrangement(
     /**
      * What the meeting of [face] and [other] is followed from ([Follow]), or null where either face is not seen whole
      * over its surface's parameters. Each face is seen so once, kept in [seen]: a face meets many of the other solid's,
-     * as a tyre's each meet a few of its rim's, and was seen again for each, the most of the rim's clash with its tyre.
+     * as a tyre's each meet a few of its rim's, and was seen again for each, the most of the rim's collision with its tyre.
      */
     private fun followOf(face: Face, other: Face, stops: List<Vec3>, seen: MutableMap<Face, Sided>): Follow? {
         val sides = listOf(face, other).map { seen.getOrPut(it) { Sided(sideOf(it)) }.side ?: return null }
@@ -971,7 +971,7 @@ internal class Arrangement(
      * the edge all along, as where the far side of a flange level with the edge meets the face, passes it by. Only a
      * slide further than [heldAt] may hold the curve further, and the furthest that comes by holds it: they are asked
      * furthest first, and none after the first that comes by. Every slide asked, each in turns of nearest points along
-     * two curves, was a seventh of a clash search among a printhead's parts.
+     * two curves, was a seventh of a collision search among a printhead's parts.
      */
     private fun heldFrom(vertex: Vertex, curve: Curve, near: Vec3): Double {
         val held = heldAt(vertex)

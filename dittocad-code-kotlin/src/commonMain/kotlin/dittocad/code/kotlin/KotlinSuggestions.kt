@@ -519,8 +519,8 @@ internal object KotlinNavigation {
         val target = read.wordAt(caret)?.let(read::bindingOf) ?: return null
         val uses = read.code.indices.filter { read.code[it].text == target.name && read.isName(it) && read.bindingOf(it) === target }
             .map { Span(read.code[it].start, read.code[it].end) } + read.templateUses(target)
-        val clashes = read.declared.any { it !== target && it.name == name && overlaps(it.scope, target.scope) }
-        return if (clashes) {
+        val collisions = read.declared.any { it !== target && it.name == name && overlaps(it.scope, target.scope) }
+        return if (collisions) {
             null
         } else {
             uses.sortedByDescending {
@@ -536,8 +536,8 @@ internal object KotlinNavigation {
         val uses = read.code.indices.filter {
             read.code[it].text == from && read.isName(it) && read.code.getOrNull(it + 1)?.text != "(" && read.bindingOf(it) == null
         }.map { Span(read.code[it].start, read.code[it].end) } + read.templateUses(from, null)
-        val clashes = uses.any { read.bindingAt(it.start, to, call = false) != null }
-        return if (clashes) {
+        val collisions = uses.any { read.bindingAt(it.start, to, call = false) != null }
+        return if (collisions) {
             null
         } else {
             uses.sortedByDescending {

@@ -26,14 +26,14 @@ private const val BLOCK_BEGUN = 54L
 /** How many more moves a block ten times the size may begin: three halvings and a little, for ten times as far to look. */
 private const val LARGER_BEGUN = 8L
 
-/** The same for a face that runs into its body before its faces stop meeting, sought among the points the body turns at. */
-private const val RUN_INTO_BUILT = 12L
+/** The same for a face that runs through its body before its faces stop meeting, sought among the points the body turns at: 13. */
+private const val RUN_INTO_BUILT = 16L
 
 private const val SLANT = 0.4
 
-/** The same for a floor stopped [JUST_PAST] the least move by a rim of radius [RIM]: halving down from afar took 19 and 36. */
+/** The same for a floor whose way meets a rim of radius [RIM] [JUST_PAST] the least move: 23 begun, halving from afar took 36. */
 private const val NEAR_BUILT = 12L
-private const val NEAR_BEGUN = 22L
+private const val NEAR_BEGUN = 28L
 private const val JUST_PAST = 0.0015
 private const val RIM = 10.0
 
@@ -82,24 +82,24 @@ class MoveRangeWorkTest {
     }
 
     /**
-     * A floor raised runs into the low side of a slanted rim above it though its faces would meet on beyond: where it
-     * stops is sought among the points the body turns at, in a dozen bodies.
+     * A floor raised past the low side of a slanted rim above it goes on, cut there, to the rim's high side, where
+     * nothing is left: where it stops is sought among the points the body turns at, in a dozen bodies.
      */
     @Test
-    fun aFaceThatRunsIntoItsBodyIsFoundAmongThePointsTheBodyTurnsAt() {
+    fun aFaceThatRunsThroughItsBodyIsFoundAmongThePointsTheBodyTurnsAt() {
         val slant = box(40.0, 40.0, 20.0, Vec3(-20.0, -20.0, 0.0), "cut")
             .transformed(Transform.translation(Vec3(0.0, 0.0, 15.0)) after Transform.rotation(Vec3.X, SLANT))
         val slanted = Booleans.subtract(cylinder(10.0, 20.0), slant).orThrow()
         val (range, built, _) = counted { Shells.moveRange(slanted, FaceName("cylinder.bottom")) }
-        val low = 15.0 - 10.0 * tan(SLANT)
-        assertTrue(abs(range.start + low) <= 2e-3, "up as far as the rim's low side at $low: $range")
+        val high = 15.0 + 10.0 * tan(SLANT)
+        assertTrue(abs(range.start + high) <= 2e-3, "up as far as the rim's high side at $high: $range")
         assertTrue(built <= RUN_INTO_BUILT, "the range built $built bodies")
     }
 
     /**
-     * A floor that runs into the low side of a slanted rim just past the least move is stopped there in a move or two,
-     * not by halving down from as far as its faces meet (owner report 402: a chamfer of Wabeco's base that went 1.6 µm
-     * was halved down to from 1.7 m, each move out there taking seconds).
+     * A floor whose way runs past the low side of a slanted rim just past the least move is found going on to the
+     * rim's high side in a few moves, not by halving down from as far as its faces meet (owner report 402: a chamfer of
+     * Wabeco's base that went 1.6 µm was halved down to from 1.7 m, each move out there taking seconds).
      */
     @Test
     fun aFaceStoppedJustPastTheLeastMoveIsFoundNearby() {
@@ -107,7 +107,7 @@ class MoveRangeWorkTest {
             .transformed(Transform.translation(Vec3(0.0, 0.0, RIM * tan(SLANT) + JUST_PAST)) after Transform.rotation(Vec3.X, SLANT))
         val slanted = Booleans.subtract(cylinder(RIM, 20.0), slant).orThrow()
         val (range, built, begun) = counted { Shells.moveRange(slanted, FaceName("cylinder.bottom")) }
-        assertTrue(abs(range.start + JUST_PAST) <= 1e-4, "up as far as the rim: $range")
+        assertTrue(abs(range.start + 2.0 * RIM * tan(SLANT) + JUST_PAST) <= 1e-3, "up as far as the rim's high side: $range")
         assertTrue(built <= NEAR_BUILT, "the range built $built bodies")
         assertTrue(begun <= NEAR_BEGUN, "the range began $begun moves")
     }

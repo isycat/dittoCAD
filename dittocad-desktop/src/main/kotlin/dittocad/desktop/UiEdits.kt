@@ -117,7 +117,7 @@ private fun UiRun.framedWhole() {
  * - `move-face`: a box's top clicked, M: the move tool on the face; its arrow along Z dragged, Enter: the top stands
  *   higher, the box's own face location, nothing added ([moveFace]).
  * - `face-sizes`: a box made in a new document, its side towards the viewer clicked: its sizes drawn ([faceSizes]).
- * - `assembly-reports`: on an assembly with clashes, instances and assemblies, what the window shows for reports 618–625
+ * - `assembly-reports`: on an assembly with collisions, instances and assemblies, what the window shows for reports 618–625
  *   and 639: the warnings, the inspector's marks, links and shared settings, and Ctrl on a face adding a part ([assemblyReports]).
  * - `suppress-several`: two boxes in a new document suppressed and unsuppressed together, one step each ([suppressSeveral]).
  * - `part-drag`: a part not picked dragged, Escape mid-drag, dragged again and undone ([partDrag]).
@@ -392,7 +392,7 @@ private val OWN_MODEL_CHECKS: Map<String, UiRun.() -> String> = mapOf(
     JOINT_OFFER_CHECK to UiRun::jointOffer,
     HINGE_CHECK to UiRun::hinge,
     BALL_JOINT_CHECK to UiRun::ballJoint,
-    CLASH_WARNING_CHECK to UiRun::clashWarning,
+    COLLISION_WARNING_CHECK to UiRun::collisionWarning,
     PART_INSTANCE_CHECK to UiRun::partInstance,
     ASSEMBLY_INSTANCE_CHECK to UiRun::assemblyInstance,
     REBIND_KEY_CHECK to UiRun::rebindKey,

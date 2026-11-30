@@ -198,7 +198,25 @@ class SketchMode(private val changed: () -> Unit = {}) {
     var arcRadius: String? by mutableStateOf(null)
     var hovered: SketchItem? by mutableStateOf(null)
 
-    /** In a sketch in space, the point the line being drawn goes on from: the last clicked, until the line ends. */
+    /**
+     * Whether the Line tool draws in 3D: its points leave the sketch's plane for the model's corners, edges and faces,
+     * the sketch's own points, X, Y or Z from the last point, or space.
+     */
+    var threeD: Boolean by mutableStateOf(false)
+
+    /** In 3D, where the Line tool would put its next point, as the pointer shows it before the click. */
+    var spaceAim: SpaceAim? by mutableStateOf(null)
+
+    /** In 3D, the axis tapped to hold the next segment along, until it is placed or the axis is tapped again. */
+    var spaceLock: dittocad.model.document.Axis? by mutableStateOf(null)
+
+    /** In 3D, where the pointer was last over the view, so a lock tapped shows at once where the point would go. */
+    var spacePointer: androidx.compose.ui.geometry.Offset? by mutableStateOf(null)
+
+    /** The view as it was before Look at plane turned it square to the sketch's plane, to go back to; null otherwise. */
+    var lookedFrom: dittocad.viewport.Camera? by mutableStateOf(null)
+
+    /** In 3D, the point the line being drawn goes on from: the last clicked, until the line ends. */
     var chainedFrom: SketchPointId? by mutableStateOf(null)
 
     /** In a sketch in space, the drag under way, if any. */
@@ -262,6 +280,8 @@ class SketchMode(private val changed: () -> Unit = {}) {
         use(SketchTool.SELECT)
         picked = emptyList()
         construction = false
+        threeD = false
+        lookedFrom = null
     }
 
     /**
@@ -285,6 +305,10 @@ class SketchMode(private val changed: () -> Unit = {}) {
         arming = null
         placed = listOfNotNull(chained)
         chainedFrom = null
+        spaceAim = null
+        spaceLock = null
+        // Only lines are drawn in 3D: another drawing tool draws on the sketch's plane.
+        if (next.places && next != SketchTool.LINE) threeD = false
         typed = null
         arcRadius = null
         hovered = null
@@ -385,3 +409,10 @@ private const val GRAZING = 1e-9
 
 // The tools whose chains go on into each other's.
 private val CHAINING = setOf(SketchTool.LINE, SketchTool.TANGENT_ARC)
+
+/** 3D drawing on, with the Line tool, or off, back to the sketch's plane. */
+fun SketchMode.toggleThreeD() {
+    val on = !threeD
+    use(if (on) SketchTool.LINE else SketchTool.SELECT)
+    threeD = on
+}

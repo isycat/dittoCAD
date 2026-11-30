@@ -3,7 +3,7 @@ package dittocad.kernel.geometry
 /**
  * The pieces a seed search of a B-spline surface weighed ([BSplineSurface] nearestSeed), in the order it weighed them:
  * each piece, how far the point lies outside its box, its cover, how far its nearest of the spread lies (or no nearer
- * than the ceiling it was weighed to) and that ceiling. Kept as numbers in one array a thread reuses: a clash search
+ * than the ceiling it was weighed to) and that ceiling. Kept as numbers in one array a thread reuses: a collision search
  * weighs tens of millions.
  */
 internal class SeedsWeighed {

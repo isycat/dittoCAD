@@ -63,7 +63,7 @@ internal fun Surface.joined(p: Vec3, q: Vec3): Boolean = splineBase?.let { it.jo
  * the surfaces cross. Its steps follow each spline's sheet from [beside] ([Sheet]), and a point they settle on is
  * taken where it lies on each surface as its nearest over the whole spread says: else, past a border where the
  * nearest jumps between a thread's turns, they are taken again over the whole spread. Each step searching each
- * spline's whole spread was a tenth of MiniSB's clash search.
+ * spline's whole spread was a tenth of MiniSB's collision search.
  */
 internal fun Meeting.projection(near: Vec3, direction: Vec3, beside: Vec3 = near, from: Vec2? = null): Vec3? {
     val drawnOn = drawn?.second
@@ -341,7 +341,7 @@ internal class Meeting(val first: Surface, val second: Surface) {
      * The point of the curve nearest [near], by Newton's method with least-norm steps, or null where it does not settle.
      * Each step's point is found on a spline surface from the last step's ([Sheet]): Newton's method follows one sheet of
      * each distance from where it starts, and searching each surface's whole spread again at every step, as each step
-     * of every knot of every trace did, was most of the clash search's work on the RC buggy.
+     * of every knot of every trace did, was most of the collision search's work on the RC buggy.
      */
     fun nearest(near: Vec3): Vec3? {
         val (a, b) = Sheet(first, near) to Sheet(second, near)

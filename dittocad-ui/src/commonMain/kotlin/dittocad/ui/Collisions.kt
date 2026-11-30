@@ -12,8 +12,8 @@ import dittocad.kernel.topology.transformed
 import dittocad.kernel.topology.unsearched
 import dittocad.model.document.Document
 import dittocad.model.document.PartId
-import dittocad.model.evaluation.Clash
-import dittocad.model.evaluation.ClashAnswer
+import dittocad.model.evaluation.Collision
+import dittocad.model.evaluation.CollisionAnswer
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Interference
 import dittocad.model.evaluation.PartBoxes
@@ -25,10 +25,10 @@ import kotlin.concurrent.Volatile
 /**
  * Where the document's parts, placed, take up the same space, as the last evaluation found it, but for the parts whose
  * overlaps are ignored ([ignoresOverlaps]); none while a drag is under way, nor where the document has one part. Never
- * found here: the kernel's intersections run behind the engine ([Clashing]), never on the interface thread nor in
+ * found here: the kernel's intersections run behind the engine ([Colliding]), never on the interface thread nor in
  * composition. Each is a warning ([warnings]), never written on the model (owner report 573).
  */
-internal fun Session.clashes(): List<Clash> = if (gesturing ||
+internal fun Session.collisions(): List<Collision> = if (gesturing ||
     document.parts.size < 2
 ) {
     emptyList()
@@ -36,21 +36,21 @@ internal fun Session.clashes(): List<Clash> = if (gesturing ||
     // As last found, of the parts the document still has: a search finds them for a document a part since deleted
     // was in, until the next one ends.
     val parts = document.partsById
-    clashing?.clashes.orEmpty().filter { it.a in parts && it.b in parts }.filterNot { ignoresOverlaps(it.a) || ignoresOverlaps(it.b) }
+    colliding?.collisions.orEmpty().filter { it.a in parts && it.b in parts }.filterNot { ignoresOverlaps(it.a) || ignoresOverlaps(it.b) }
 }
 
 /**
- * Where the two parts of the overlap picked clash, a warning or one no thicker than the threshold, as the view draws it
+ * Where the two parts of the overlap picked collision, a warning or one no thicker than the threshold, as the view draws it
  * from the part being edited: see-through, in the colour of a cut, and only while its two parts are picked whole; no
- * other clash is drawn (owner report 573).
+ * other collision is drawn (owner report 573).
  */
-internal fun Session.clashBodies(): List<SceneBody> {
+internal fun Session.collisionBodies(): List<SceneBody> {
     if (gesturing || document.parts.size < 2) return emptyList()
-    val clash = pickedClash() ?: return emptyList()
-    val picked = clashing?.let { it.clashes + it.thinner }.orEmpty().indexOf(clash).takeIf { it >= 0 } ?: return emptyList()
+    val collision = pickedCollision() ?: return emptyList()
+    val picked = colliding?.let { it.collisions + it.thinner }.orEmpty().indexOf(collision).takeIf { it >= 0 } ?: return emptyList()
     val seen = viewFrame().inverse()
-    return clashing?.overlapOf(clash).orEmpty().mapIndexed { piece, drawn ->
-        SceneBody("$CLASH$picked.$piece", drawn.body, drawn.mesh, drawn.color)
+    return colliding?.overlapOf(collision).orEmpty().mapIndexed { piece, drawn ->
+        SceneBody("$COLLISION$picked.$piece", drawn.body, drawn.mesh, drawn.color)
     }
         .map { shown ->
             if (seen == Transform.IDENTITY) {
@@ -64,84 +64,85 @@ internal fun Session.clashBodies(): List<SceneBody> {
 }
 
 /**
- * Finishes here the search for clashes the last evaluation left, where nothing runs beside the engine to do it
- * ([Evaluations.hasBesides]): as a test asks for the clashes it checks.
+ * Finishes here the search for collisions the last evaluation left, where nothing runs beside the engine to do it
+ * ([Evaluations.hasBesides]): as a test asks for the collisions it checks.
  */
-internal fun Session.searchClashes() {
-    val search = clashSearch ?: return
+internal fun Session.searchCollisions() {
+    val search = collisionSearch ?: return
     while (!search.done) search.step()
-    clashSearch = null
-    clashPairsAsked += search.asked
-    clashPartsHeld += search.partsHeld
-    clashing = search.found()
+    collisionSearch = null
+    collisionPairsAsked += search.asked
+    collisionPartsHeld += search.partsHeld
+    colliding = search.found()
 }
 
 /**
- * Drops the search for clashes under way, if any, for [next], which starts from what it answered: its pairs being
+ * Drops the search for collisions under way, if any, for [next], which starts from what it answered: its pairs being
  * asked of parts [next] has as they were go on to their answers, which [next] takes, and the rest stop. What it asked
  * is counted.
  */
-internal fun Session.dropClashSearch(next: Clashing.Search?) {
-    val search = clashSearch ?: return
-    clashSearch = null
+internal fun Session.dropCollisionSearch(next: Colliding.Search?) {
+    val search = collisionSearch ?: return
+    collisionSearch = null
     search.drop(next)
-    clashPairsAsked += search.asked
-    clashPartsHeld += search.partsHeld
+    collisionPairsAsked += search.asked
+    collisionPartsHeld += search.partsHeld
 }
 
-/** Whether the body [body] of the scene is where parts clash, drawn and never picked. */
-fun clashing(body: String): Boolean = body.startsWith(CLASH)
+/** Whether the body [body] of the scene is where parts collide, drawn and never picked. */
+fun colliding(body: String): Boolean = body.startsWith(COLLISION)
 
 /** The overlap between the two parts picked whole, a warning or one no thicker than the threshold; null where none. */
-internal fun Session.pickedClash(): Clash? = partsToJoin()?.let { (a, b) ->
-    (clashes() + thinnerOverlaps()).firstOrNull { setOf(it.a, it.b) == setOf(a, b) }
+internal fun Session.pickedCollision(): Collision? = partsToJoin()?.let { (a, b) ->
+    (collisions() + thinnerOverlaps()).firstOrNull { setOf(it.a, it.b) == setOf(a, b) }
 }
 
-/** Picks the two parts of [clash] whole, so its overlap is drawn, and frames them. */
-internal fun Session.showClash(clash: Clash) {
-    view.select(Selection.Rows(listOf(Selection.Part(clash.a), Selection.Part(clash.b))))
+/** Picks the two parts of [collision] whole, so its overlap is drawn, and frames them. */
+internal fun Session.showCollision(collision: Collision) {
+    view.select(Selection.Rows(listOf(Selection.Part(collision.a), Selection.Part(collision.b))))
     view.frameSelection()
 }
 
-/** [clash] in words: its two parts and how much space they share. */
-internal fun Session.clashInWords(clash: Clash): String = "${document.part(clash.a).name} and ${document.part(clash.b).name} overlap" +
-    if (clash.volume.isNaN()) "" else " by ${Units.shown.volume(clash.volume)}"
+/** [collision] in words: its two parts and how much space they share. */
+internal fun Session.collisionInWords(collision: Collision): String =
+    "${document.part(collision.a).name} and ${document.part(collision.b).name} overlap" +
+        if (collision.volume.isNaN()) "" else " by ${Units.shown.volume(collision.volume)}"
 
-/** The clashes of [part] in words, each with the other part and how much space they share. */
-internal fun Session.clashesOf(part: PartId?): List<String> =
-    clashes().filter { part == null || it.a == part || it.b == part }.map { clashInWords(it) }
+/** The collisions of [part] in words, each with the other part and how much space they share. */
+internal fun Session.collisionsOf(part: PartId?): List<String> =
+    collisions().filter { part == null || it.a == part || it.b == part }.map { collisionInWords(it) }
 
 /**
- * Where the parts clash, found once an evaluation ends, behind the engine, and meshed there ([Search]): the [clashes],
+ * Where the parts collide, found once an evaluation ends, behind the engine, and meshed there ([Search]): the [collisions],
  * each one's overlap as drawn ([overlapOf]), and the pairs [uncompared]. Each pair's answer is kept with
  * what it read, the two parts as made (each evaluation the same object while a part is unchanged) and where they stand:
  * a later search asks only the pairs of a part that changed or moved, and the parts' boxes that do not meet are never
  * compared.
  */
-internal class Clashing private constructor(
+internal class Colliding private constructor(
     private val kept: Map<Pair<PartId, PartId>, Kept>,
     val uncompared: List<Uncompared>,
     // The parts' boxes the pairs were found by: a later search holds only the parts made anew or moved against them.
     private val boxes: PartBoxes,
 ) {
-    val clashes: List<Clash> = kept.mapNotNull { (pair, kept) ->
+    val collisions: List<Collision> = kept.mapNotNull { (pair, kept) ->
         when (val answer = kept.answer) {
-            is ClashAnswer.Compared -> answer.clash
-            // Surely a clash, how much not yet measured: said to overlap, its volume and overlap to come.
-            ClashAnswer.Overlapping -> Clash(pair.first, pair.second, Double.NaN, emptyList(), Double.NaN)
+            is CollisionAnswer.Compared -> answer.collision
+            // Surely a collision, how much not yet measured: said to overlap, its volume and overlap to come.
+            CollisionAnswer.Overlapping -> Collision(pair.first, pair.second, Double.NaN, emptyList(), Double.NaN)
             else -> null
         }
     }
 
     /** Where parts overlap no thicker than the document's overlap warning threshold: not warned of, but counted. */
-    val thinner: List<Clash> = kept.values.mapNotNull { (it.answer as? ClashAnswer.Compared)?.thinner }
+    val thinner: List<Collision> = kept.values.mapNotNull { (it.answer as? CollisionAnswer.Compared)?.thinner }
 
     /**
-     * [clash]'s overlap meshed, as the search drew it: the very same list while its pair's answer stands, however many
+     * [collision]'s overlap meshed, as the search drew it: the very same list while its pair's answer stands, however many
      * searches since, so what the view draws of it is made again only where it changed.
      */
-    fun overlapOf(clash: Clash): List<SceneBody> = kept.values.firstOrNull { kept ->
-        (kept.answer as? ClashAnswer.Compared)?.let { it.clash == clash || it.thinner == clash } == true
+    fun overlapOf(collision: Collision): List<SceneBody> = kept.values.firstOrNull { kept ->
+        (kept.answer as? CollisionAnswer.Compared)?.let { it.collision == collision || it.thinner == collision } == true
     }?.drawn.orEmpty()
 
     // Whether [pairs] are the very answers kept here, and no other.
@@ -153,7 +154,7 @@ internal class Clashing private constructor(
         val made: Pair<Evaluation, Evaluation>,
         val at: Pair<Transform, Transform>,
         val threshold: String,
-        val answer: ClashAnswer,
+        val answer: CollisionAnswer,
         val drawn: List<SceneBody>,
     ) {
         fun reads(parts: Pair<Evaluation, Evaluation>, placed: Pair<Transform, Transform>, over: String): Boolean =
@@ -161,7 +162,7 @@ internal class Clashing private constructor(
     }
 
     /**
-     * A search for where [document]'s parts clash, its parts made as [evaluationOf] gives them and placed as [placing]
+     * A search for where [document]'s parts collide, its parts made as [evaluationOf] gives them and placed as [placing]
      * says, [before] what was last found, or [previous] the search it was dropped for ([drop]): a pair answered of the
      * same two parts as made, standing where they stood, is not asked again, and one [previous] was asking goes on to
      * its answer, taken here. On the RC buggy the search began again each time a part's fillets were found as it opened,
@@ -182,7 +183,7 @@ internal class Clashing private constructor(
         document: Document,
         evaluationOf: (PartId) -> Evaluation,
         placing: JointPlacing,
-        private val before: Clashing?,
+        private val before: Colliding?,
         private val meshOf: (PartId, Body) -> BodyMesh? = { _, _ -> null },
         meshTolerance: Double = 0.0,
         private val width: Int = 1,
@@ -205,7 +206,7 @@ internal class Clashing private constructor(
          * the engine, never on the window's thread, where the RC buggy's took a gigabyte as its result came in.
          */
         private class Asking(
-            val from: Clashing?,
+            val from: Colliding?,
             val candidates: Interference.Candidates,
             val answers: MutableMap<Pair<PartId, PartId>, Kept>,
         ) {
@@ -217,8 +218,8 @@ internal class Clashing private constructor(
                     .map { it.first },
             )
 
-            // The pairs surely clashing, how much still to be measured: once every pair has its answer.
-            val measure = ArrayDeque(candidates.pairs.filter { answers[it]?.answer == ClashAnswer.Overlapping })
+            // The pairs surely colliding, how much still to be measured: once every pair has its answer.
+            val measure = ArrayDeque(candidates.pairs.filter { answers[it]?.answer == CollisionAnswer.Overlapping })
 
             // How many pairs left to ask each part is in: at none, what was placed of it is let go.
             val pending = HashMap<PartId, Int>().also { counts ->
@@ -307,14 +308,14 @@ internal class Clashing private constructor(
         internal var partsTallied = 0
             private set
 
-        /** How many pairs this search has asked the kernel about, a clash's measure counted again: work, counted. */
+        /** How many pairs this search has asked the kernel about, a collision's measure counted again: work, counted. */
         var asked = 0
             private set
 
         /** Whether every pair has its answer, or the search was dropped. */
         val done: Boolean get() = !wanted || (ask.isEmpty() && measure.isEmpty() && inFlight.isEmpty())
 
-        /** Whether every pair has its yes or no, and only clashes' measures are left: what is found so far is worth showing. */
+        /** Whether every pair has its yes or no, and only collisions' measures are left: what is found so far is worth showing. */
         val settling: Boolean get() = ask.isEmpty() && inFlight.values.none { it.second == ASK }
 
         /**
@@ -342,7 +343,7 @@ internal class Clashing private constructor(
          * What this search answered, dropped, once the pairs it was still asking have their answers: asked by the search
          * it was dropped for, at its first step, on the thread its steps ran on, so no step of this one runs meanwhile.
          */
-        private fun settled(): Clashing? {
+        private fun settled(): Colliding? {
             if (!begun) return previous?.settled() ?: before
             while (inFlight.isNotEmpty()) taken(started.next())
             return soFar()
@@ -377,7 +378,7 @@ internal class Clashing private constructor(
             asking.letGo[worker] = asking.gone.size
         }
 
-        /** Which pairs to ask next: a pair's yes or no first; a clash's measure once every pair has its answer. */
+        /** Which pairs to ask next: a pair's yes or no first; a collision's measure once every pair has its answer. */
         private fun nextStage(): Int = if (ask.isNotEmpty()) ASK else MEASURE
 
         private fun queueOf(stage: Int): ArrayDeque<Pair<PartId, PartId>> = if (stage == ASK) ask else measure
@@ -391,22 +392,26 @@ internal class Clashing private constructor(
             asked++
             val shared = onOwnThreads && queueOf(stage).size < width
             val pieces = if (shared) alongsides.getOrPut(worker) { alongside(worker, split) } else Tasks.ONE_BY_ONE
-            // Whether they clash first, from their meshes where those show it surely; how much once every pair is answered.
+            // Whether they collide first, from their meshes where those show it surely; how much once every pair is answered.
             val settling = stage != MEASURE
             started.start(worker) { candidates.asked(pair, worker, pieces, settling) { going(pair) } }
         }
 
         /** Takes [came], a worker's answer, and gives the worker: an answer had is kept, the search dropped or not. */
-        private fun taken(came: Pair<Int, ClashAnswer>): Int {
+        private fun taken(came: Pair<Int, CollisionAnswer>): Int {
             val (worker, answer) = came
             val (pair, stage) = checkNotNull(inFlight.remove(worker))
             // Stopped: what was asked is let go.
-            if (answer == ClashAnswer.Dropped) return worker
-            if (answer == ClashAnswer.Overlapping && wanted) measure += pair
+            if (answer == CollisionAnswer.Dropped) return worker
+            if (answer == CollisionAnswer.Overlapping && wanted) measure += pair
             answers[pair] = Kept(madeOf(pair), placedOf(pair), threshold, answer, drawn(answer))
             goneOver++
-            if (answer != ClashAnswer.Overlapping) ended(pair)
-            if (((answer as? ClashAnswer.Compared)?.clash != null && stage != MEASURE) || answer == ClashAnswer.Overlapping) clashesFound++
+            if (answer != CollisionAnswer.Overlapping) ended(pair)
+            if (((answer as? CollisionAnswer.Compared)?.collision != null && stage != MEASURE) ||
+                answer == CollisionAnswer.Overlapping
+            ) {
+                collisionsFound++
+            }
             return worker
         }
 
@@ -424,81 +429,81 @@ internal class Clashing private constructor(
 
         // The pairs being asked, by the worker asking each, with its stage; and how their answers come.
         private val inFlight = HashMap<Int, Pair<Pair<PartId, PartId>, Int>>()
-        private val started = Started<ClashAnswer>(aside = width > 1 && onOwnThreads)
+        private val started = Started<CollisionAnswer>(aside = width > 1 && onOwnThreads)
         private val alongsides = HashMap<Int, Tasks>()
 
-        private fun drawn(answer: ClashAnswer): List<SceneBody> {
-            val compared = answer as? ClashAnswer.Compared ?: return emptyList()
+        private fun drawn(answer: CollisionAnswer): List<SceneBody> {
+            val compared = answer as? CollisionAnswer.Compared ?: return emptyList()
             // Each overlap meshed on a copy of itself: what meshing searched and kept on its surfaces is let go with the
             // copy, and the overlap kept for as long as its pair's answer stands holds nothing of it.
-            return listOfNotNull(compared.clash, compared.thinner).flatMap { it.overlap }.mapNotNull { body ->
+            return listOfNotNull(compared.collision, compared.thinner).flatMap { it.overlap }.mapNotNull { body ->
                 val meshed = body.unsearched()
                 (Tessellator(Session.CHORD_TOLERANCE).mesh(meshed) as? Outcome.Done)?.value?.let { mesh ->
-                    SceneBody(CLASH, body, mesh.onto(body, meshed), CLASH_COLOUR)
+                    SceneBody(COLLISION, body, mesh.onto(body, meshed), COLLISION_COLOUR)
                 }
             }
         }
 
         /** What is found so far, the pairs still to be asked said to be so; what it began from itself where nothing it found has changed. */
-        fun found(): Clashing = foundOf(answers)
+        fun found(): Colliding = foundOf(answers)
 
         /**
-         * What to show now, [shown] being what is shown: what is found, where its clashes differ from those shown or all
-         * is asked; else null, and nothing is drawn anew. A clash shows as soon as it is found, never only once every
+         * What to show now, [shown] being what is shown: what is found, where its collisions differ from those shown or all
+         * is asked; else null, and nothing is drawn anew. A collision shows as soon as it is found, never only once every
          * pair has been asked once: on the RC buggy that was most of a minute after opening.
          */
-        fun toShow(shown: Clashing?): Clashing? {
-            // Nothing found to show since [shown] was last looked at: an answer with no clash changes no clash shown, and
+        fun toShow(shown: Colliding?): Colliding? {
+            // Nothing found to show since [shown] was last looked at: an answer with no collision changes no collision shown, and
             // all that is found is not made anew for each pair asked, every pair's answer looked over each time (the RC
             // buggy's, on the window's thread, after each of its pairs).
-            if (!done && shown === comparedWith && clashesFound == comparedAt) return null
-            return found().takeIf { done || it.clashes != shown?.clashes }.also {
+            if (!done && shown === comparedWith && collisionsFound == comparedAt) return null
+            return found().takeIf { done || it.collisions != shown?.collisions }.also {
                 comparedWith = it ?: shown
-                comparedAt = clashesFound
+                comparedAt = collisionsFound
             }
         }
 
-        // How many clashes the pairs asked have found, and what was shown and how many were found when it was last looked at.
+        // How many collisions the pairs asked have found, and what was shown and how many were found when it was last looked at.
         @Volatile
-        private var clashesFound = 0
-        private var comparedWith: Clashing? = null
+        private var collisionsFound = 0
+        private var comparedWith: Colliding? = null
         private var comparedAt = -1
 
         /**
          * [found], asked from any thread, as the last answer left it: what a later search starts from, so a pair this one
          * answered before it was dropped is not asked again. An edit made while the search ran once dropped every pair
-         * answered since the clashes were last shown, and steady edits kept the search from ever finishing. Before its
+         * answered since the collisions were last shown, and steady edits kept the search from ever finishing. Before its
          * pairs are found, what it began from.
          */
-        fun soFar(): Clashing? = if (begun) foundOf(answers) else previous?.soFar() ?: before
+        fun soFar(): Colliding? = if (begun) foundOf(answers) else previous?.soFar() ?: before
 
         /** How many times what is found was made from every pair's answer: work, counted. */
         internal var looked = 0
             private set
 
-        private fun foundOf(answers: Map<Pair<PartId, PartId>, Kept>): Clashing {
+        private fun foundOf(answers: Map<Pair<PartId, PartId>, Kept>): Colliding {
             looked++
             val pairs = candidates.pairs.filter { it in answers }.associateWith { answers.getValue(it) }
             asking.from?.takeIf { pairs.size == candidates.pairs.size && it.holds(pairs) }?.let { return it }
             val uncompared = candidates.pairs.mapNotNull { pair ->
                 when (val answer = answers[pair]?.answer) {
                     null -> Uncompared(pair.first, pair.second, null)
-                    is ClashAnswer.Refused -> Uncompared(pair.first, pair.second, answer.failure)
+                    is CollisionAnswer.Refused -> Uncompared(pair.first, pair.second, answer.failure)
                     else -> null
                 }
             }
-            return Clashing(pairs, uncompared, candidates.boxes)
+            return Colliding(pairs, uncompared, candidates.boxes)
         }
     }
 
     private companion object {
-        // Which pairs a pair being asked is of: asked for its yes or no, or a clash being measured.
+        // Which pairs a pair being asked is of: asked for its yes or no, or a collision being measured.
         const val ASK = 0
         const val MEASURE = 1
     }
 }
 
-internal const val CLASH = "clash:"
+internal const val COLLISION = "collision:"
 
 // An overlap is a warning, drawn in the warning colour, never a failure's red (owner report 618).
-internal val CLASH_COLOUR = WarningColour.toRgb()
+internal val COLLISION_COLOUR = WarningColour.toRgb()

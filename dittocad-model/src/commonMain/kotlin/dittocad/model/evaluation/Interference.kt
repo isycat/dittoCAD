@@ -30,28 +30,28 @@ import kotlin.concurrent.atomics.incrementAndFetch
  * Parts [a] and [b] taking up the same space, [volume] cubic millimetres of it, where [overlap] is, in the document, its
  * thickest piece [thickness] millimetres thick on average.
  */
-data class Clash(val a: PartId, val b: PartId, val volume: Double, val overlap: List<Body>, val thickness: Double = 0.0)
+data class Collision(val a: PartId, val b: PartId, val volume: Double, val overlap: List<Body>, val thickness: Double = 0.0)
 
-/** What asking whether two parts clash came to: never a guess where they were not compared to the end. */
-sealed interface ClashAnswer {
+/** What asking whether two parts collide came to: never a guess where they were not compared to the end. */
+sealed interface CollisionAnswer {
     /**
-     * Compared to the end: [clash] where the two take up the same space thicker than the document's overlap warning
+     * Compared to the end: [collision] where the two take up the same space thicker than the document's overlap warning
      * threshold, null where they do not; where a screw of one is in a tapped hole of the other, each [threaded] band
-     * where its thread engages, which is no clash; and where they overlap no thicker than the threshold, [thinner].
+     * where its thread engages, which is no collision; and where they overlap no thicker than the threshold, [thinner].
      */
-    data class Compared(val clash: Clash?, val threaded: List<Body> = emptyList(), val thinner: Clash? = null) : ClashAnswer
+    data class Compared(val collision: Collision?, val threaded: List<Body> = emptyList(), val thinner: Collision? = null) : CollisionAnswer
 
     /** Not compared: whoever asked wanted the answer no more before it was had. */
-    data object Dropped : ClashAnswer
+    data object Dropped : CollisionAnswer
 
     /**
-     * Taking up the same space for sure, as their meshes show, how much not yet worked out: a clash at any threshold of
+     * Taking up the same space for sure, as their meshes show, how much not yet worked out: a collision at any threshold of
      * nothing, its overlap measured once asked to its end ([Candidates.asked], settling not).
      */
-    data object Overlapping : ClashAnswer
+    data object Overlapping : CollisionAnswer
 
     /** Not compared: the kernel could not intersect two of their bodies, as [failure] says. */
-    data class Refused(val failure: Failure) : ClashAnswer
+    data class Refused(val failure: Failure) : CollisionAnswer
 }
 
 /** Where a document's parts, placed, take up the same space. */
@@ -67,13 +67,13 @@ object Interference {
         bodiesOf: (PartId) -> Collection<Body>,
         placements: Map<PartId, Transform>,
         threshold: Real = Real.ZERO,
-    ): List<Clash> = candidates(document, bodiesOf, placements, threshold = threshold).let { found ->
-        found.pairs.mapNotNull { found.clashOf(it) }
+    ): List<Collision> = candidates(document, bodiesOf, placements, threshold = threshold).let { found ->
+        found.pairs.mapNotNull { found.collisionOf(it) }
     }
 
     /**
      * [document]'s parts placed as [placements] says, their bodies as [bodiesOf] gives them, and the pairs of them whose
-     * boxes meet: the only pairs that may clash, each to be asked on its own ([Candidates.clashOf]), so a search of many
+     * boxes meet: the only pairs that may collide, each to be asked on its own ([Candidates.collisionOf]), so a search of many
      * parts can be stopped or let other work go first between any two pairs. Where [before] found them, each part made
      * as [madeOf] says, only the parts made anew or moved since are held against the others ([PartBoxes]); where the
      * parts' evaluations come from [made], edited from what [before]'s came from, only the parts that edit changed are
@@ -264,11 +264,11 @@ object Interference {
         }
 
         /**
-         * Whether the two parts of [pair] surely take up the same space, where any overlap is a clash (a threshold of
+         * Whether the two parts of [pair] surely take up the same space, where any overlap is a collision (a threshold of
          * nothing): a point their meshes show likely within both that the kernel proves inside both solids
          * ([MeshOverlap.provenDeep], [provenInside]), and no screw's cylinder of either on one axis with a threaded hole's
-         * of the other, whose engagement is no clash and only the overlap itself tells ([Threads.mayEngage]). The RC buggy's search
-         * spent nine tenths of its time making the overlap of parts its meshes already showed clashed.
+         * of the other, whose engagement is no collision and only the overlap itself tells ([Threads.mayEngage]). The RC buggy's search
+         * spent nine tenths of its time making the overlap of parts its meshes already showed collided.
          */
         private fun surelyOverlapping(pair: Pair<PartId, PartId>, by: Worker): Boolean {
             if (meshTolerance <= 0.0 || threshold.compare(Real.ZERO) != Order.Equal) return false
@@ -318,7 +318,7 @@ object Interference {
         }
 
         /** Where the two parts of [pair] take up the same space thicker than the threshold; null where they do not. */
-        fun clashOf(pair: Pair<PartId, PartId>): Clash? = (asked(pair) as? ClashAnswer.Compared)?.clash
+        fun collisionOf(pair: Pair<PartId, PartId>): Collision? = (asked(pair) as? CollisionAnswer.Compared)?.collision
 
         /**
          * Whether the two parts of [pair] take up the same space by more than [least] cubic millimetres, for as long as
@@ -335,51 +335,51 @@ object Interference {
             split: Tasks = Tasks.ONE_BY_ONE,
             settling: Boolean = false,
             going: () -> Boolean = { true },
-        ): ClashAnswer = workers[worker].let { by ->
+        ): CollisionAnswer = workers[worker].let { by ->
             by.holdingOnly(pair)
-            if (settling && surelyOverlapping(pair, by)) ClashAnswer.Overlapping else compared(pair, by, split, going)
+            if (settling && surelyOverlapping(pair, by)) CollisionAnswer.Overlapping else compared(pair, by, split, going)
         }
 
         /** Whether the two parts of [pair] take up the same space, and how much, as [asked] works it out to its end. */
         @OptIn(ExperimentalAtomicApi::class)
-        private fun compared(pair: Pair<PartId, PartId>, by: Worker, split: Tasks, going: () -> Boolean): ClashAnswer {
+        private fun compared(pair: Pair<PartId, PartId>, by: Worker, split: Tasks, going: () -> Boolean): CollisionAnswer {
             val (a, b) = pair
             val overlap = by.placedOf(a).flatMap { (ownOne, one) ->
                 by.placedOf(b).filter { (ownOther, other) ->
                     other.bounds.overlaps(one.bounds) && mayMeet(a, ownOne, b, ownOther, by.room)
                 }.mapNotNull { (_, other) ->
                     exactSoFar.incrementAndFetch()
-                    when (val met = Booleans.intersect(one, other, split = split, going = going) ?: return ClashAnswer.Dropped) {
+                    when (val met = Booleans.intersect(one, other, split = split, going = going) ?: return CollisionAnswer.Dropped) {
                         is Outcome.Done -> met.value.lessTouching(one, other).takeIf { !it.isEmpty }
-                        is Outcome.Failed -> return ClashAnswer.Refused(met.failure)
+                        is Outcome.Failed -> return CollisionAnswer.Refused(met.failure)
                     }
                 }
             }
             // What is in both is an overlap however thin (owner), but for what lies within the accuracy the file holds the
             // two to, which is where they touch (decisions, 2026-11-26).
             // A screw's thread in its tapped hole, the band between the screw at its nominal size and the hole at the
-            // thread's minor size, is no clash (owner report 572).
+            // thread's minor size, is no collision (owner report 572).
             val pieces = overlap.map { it to MassProperties.of(it) }.filter { (_, mass) -> mass.volume > 0.0 }
             val threads = ArrayList<Body>()
-            // A piece that is a thread engaged and nothing more is no clash; one about a thread and more is what is left of
+            // A piece that is a thread engaged and nothing more is no collision; one about a thread and more is what is left of
             // it without the band the thread engages in, if anything.
-            val clashing = pieces.mapNotNull { (piece, mass) ->
+            val colliding = pieces.mapNotNull { (piece, mass) ->
                 if (Threads.engaged(piece, mass)) return@mapNotNull null.also { threads += piece }
                 val rest = Threads.withoutThread(piece) ?: return@mapNotNull piece to mass
                 threads += piece
                 rest.takeIf { !it.isEmpty }?.let { it to MassProperties.of(it) }?.takeIf { (_, left) -> left.volume > 0.0 }
             }
             // Thicker than the threshold, compared exactly with the threshold as written: a warning; else counted apart.
-            val (above, below) = clashing.partition { (_, mass) -> Real.of(thickness(mass)).compare(threshold) == Order.Greater }
+            val (above, below) = colliding.partition { (_, mass) -> Real.of(thickness(mass)).compare(threshold) == Order.Greater }
             // Kept on copies of their surfaces with nothing found on them: an answer is kept as long as its two parts stand
             // unchanged, and on the searched surfaces it held all that the search found there, every pair's, for good.
-            return ClashAnswer.Compared(clashOf(a, b, above), threads.map(Body::unsearched), clashOf(a, b, below))
+            return CollisionAnswer.Compared(collisionOf(a, b, above), threads.map(Body::unsearched), collisionOf(a, b, below))
         }
 
-        private fun clashOf(a: PartId, b: PartId, pieces: List<Pair<Body, MassProperties>>): Clash? = pieces.takeIf {
+        private fun collisionOf(a: PartId, b: PartId, pieces: List<Pair<Body, MassProperties>>): Collision? = pieces.takeIf {
             it.isNotEmpty()
         }?.let {
-            Clash(
+            Collision(
                 a,
                 b,
                 it.sumOf { (_, mass) -> mass.volume },

@@ -7,7 +7,7 @@ import dittocad.model.document.Document
 import dittocad.model.document.PartId
 
 /**
- * Each part's box where it stands, and the pairs of parts whose boxes meet: the only pairs that may clash. Found again
+ * Each part's box where it stands, and the pairs of parts whose boxes meet: the only pairs that may collide. Found again
  * for an edit only where the edit reached (change isolation): a part made as it was, standing where it stood, keeps its
  * box and every pair it was in, and only a part made anew or moved is held against the others' boxes.
  */

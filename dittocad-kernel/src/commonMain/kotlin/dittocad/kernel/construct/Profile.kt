@@ -3,6 +3,7 @@ package dittocad.kernel.construct
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.math.Vec2
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -127,12 +128,39 @@ data class Profile(val outer: ProfileLoop, val holes: List<ProfileLoop> = emptyL
 
         /**
          * A regular polygon of [sides] about [centre], its corners on a circle of [radius], the first turned [angle]
-         * radians from the x axis towards the y axis.
+         * radians from the x axis towards the y axis. Given [walls], one for each side, each wall stands that much
+         * further out than the regular polygon's, square to itself, the first between the first two corners: its
+         * corners turn as a regular polygon's do, its sides as long as the walls make them.
          */
-        fun regularPolygon(radius: Double, sides: Int, angle: Double = 0.0, centre: Vec2 = Vec2(0.0, 0.0)): Profile {
+        fun regularPolygon(
+            radius: Double,
+            sides: Int,
+            angle: Double = 0.0,
+            centre: Vec2 = Vec2(0.0, 0.0),
+            walls: List<Double> = emptyList(),
+        ): Profile {
             require(radius > 0.0) { "a polygon needs a positive radius" }
             require(sides >= MIN_POLYGON_POINTS) { "a polygon needs at least three sides" }
-            return polygon((0 until sides).map { at -> (angle + TWO_PI * at / sides).let { centre + Vec2(cos(it), sin(it)) * radius } })
+            if (walls.isEmpty()) {
+                return polygon((0 until sides).map { at -> (angle + TWO_PI * at / sides).let { centre + Vec2(cos(it), sin(it)) * radius } })
+            }
+            require(walls.size == sides) { "a polygon has as many walls as sides" }
+            val out = (0 until sides).map { wall -> (angle + PI * (2 * wall + 1) / sides).let { Vec2(cos(it), sin(it)) } }
+            val apart = (0 until sides).map { wall -> radius * cos(PI / sides) + walls[wall] }
+            // Each corner where the wall before it meets the wall after it; the walls are never parallel, a turn apart.
+            val turn = sin(TWO_PI / sides)
+            val corners = (0 until sides).map { corner ->
+                val before = (corner + sides - 1) % sides
+                val (a, b) = out[before] to out[corner]
+                val (da, db) = apart[before] to apart[corner]
+                centre + Vec2((da * b.y - db * a.y) / turn, (a.x * db - b.x * da) / turn)
+            }
+            for (wall in 0 until sides) {
+                val along = Vec2(-out[wall].y, out[wall].x)
+                val length = (corners[(wall + 1) % sides] - corners[wall]).dot(along)
+                require(length > 0.0) { "a wall of the polygon is moved past where its neighbours meet" }
+            }
+            return polygon(corners)
         }
 
         fun circle(radius: Double, centre: Vec2 = Vec2(0.0, 0.0)): Profile {

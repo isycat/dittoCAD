@@ -23,7 +23,7 @@ internal fun Session.offerJoint(part: PartId, snapped: Joint? = null) {
         view.jointOffer = inferredOnAxis(it.copy(name = freeName(JOINT, document.joints.map { joint -> joint.name })))
         return
     }
-    val faces = view.shown.faces.filterNot { it.body.startsWith(CLASH) }
+    val faces = view.shown.faces.filterNot { it.body.startsWith(COLLISION) }
     val drawing = view.drawing
     val picked = view.selection
     val (mine, theirs) = faces.partition { drawing.partOf(it.body) == part }

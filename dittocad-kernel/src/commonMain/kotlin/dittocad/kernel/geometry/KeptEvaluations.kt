@@ -5,7 +5,7 @@ import kotlin.math.sqrt
 
 /**
  * A surface's last evaluation on each thread: the parameters and the nine numbers ([Framed]) they gave, rewritten in
- * place. A new one for every evaluation was a tenth of what a clash search left behind it (MiniSB, 2026-11-24). Each is
+ * place. A new one for every evaluation was a tenth of what a collision search left behind it (MiniSB, 2026-11-24). Each is
  * written and read only by the thread that made it ([evaluatingThread]); another thread asking makes its own.
  */
 internal class KeptEvaluations {

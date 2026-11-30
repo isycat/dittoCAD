@@ -8,20 +8,23 @@ import dittocad.model.document.SketchFeature
 import dittocad.model.document.SpaceConstraint
 import dittocad.ui.SketchCommands
 import dittocad.ui.SketchItem
+import dittocad.ui.newSketch
 
 internal const val SPACE_SKETCH_CHECK = "space-sketch"
 
 /**
- * `space-sketch` (M3, 3D sketches): a new document's box, New 3D sketch run, the box's top clicked at its middle and then
- * the middle of a side in view: one line between two points, each held on the face it was clicked on, and the inspector
- * says 4 free. The line picked and Length clicked in the inspector: 3 free.
+ * `space-sketch` (M3, drawing in 3D): a new document's box, a new sketch and its 3D button, the box's top clicked at its
+ * middle and then low on a side in view: one line between two points, each held on the face it was clicked on,
+ * and the inspector says 4 free. The line picked and Length clicked in the inspector: 3 free.
  */
 internal fun UiRun.spaceSketch(): String {
     val (session, box) = boxDocument()
-    if (!step("New 3D sketch") { workspace.runCommand(SketchCommands.NEW_SPACE_SKETCH) }) fail("$name: New 3D sketch is not offered")
-    val sketch = step("the sketch open") { session.view.sketch.feature } ?: fail("$name: New 3D sketch opened no sketch")
-    fun space() = step("the sketch in space") { (session.part.feature(sketch).definition as SketchFeature).sketch.space }
-        ?: fail("$name: New 3D sketch made a sketch not in space")
+    step("a new sketch") { session.newSketch() }
+    val sketch = step("the sketch open") { session.view.sketch.feature } ?: fail("$name: a new sketch opened no sketch")
+    if (!step("3D") { workspace.runCommand(SketchCommands.DRAW_3D) }) fail("$name: 3D is not offered in the open sketch")
+    settles("the view turned to show depth") { session.view.turning == null }
+    fun space() = step("the sketch's 3D lines") { (session.part.feature(sketch).definition as SketchFeature).sketch.space }
+        ?: fail("$name: clicks drawing in 3D drew no 3D lines")
     val (top, side) = step("the middles of the box's top and of a side in view") {
         val body = bodyOf(session, box)
         val maker = box.creator.value
@@ -29,13 +32,16 @@ internal fun UiRun.spaceSketch(): String {
         val top = checkNotNull(body.faceOfName(FaceName("$maker.top")))
         val side = body.faces.filter { it.name.value.startsWith("$maker.side") }
             .minBy { it.normalAt(middleOf(it)) dot facing }
-        middleOf(top) to middleOf(side)
+        // Halfway down from the side's middle to its foot: well inside the face, clear of the top's edge as the view
+        // turned for 3D shows it.
+        val low = side.edges.flatMap { listOf(it.startVertex.position.z, it.endVertex.position.z) }.min()
+        middleOf(top) to middleOf(side).let { Vec3(it.x, it.y, (it.z + low) / 2) }
     }
     listOf("the top's middle" to top, "the side's middle" to side).forEach { (what, at) ->
         val pixel = pixelOf(session, at) ?: fail("$name: $what is out of view")
         clickAt(pixel, what)
     }
-    if (!settles("the line drawn") { space().lines.size == 1 }) {
+    if (!settles("the line drawn") { (session.part.feature(sketch).definition as SketchFeature).sketch.space?.lines?.size == 1 }) {
         fail("$name: two clicks on the box drew ${space().points.size} points and ${space().lines.size} lines")
     }
     val held = step("what holds the points") {
@@ -57,7 +63,7 @@ internal fun UiRun.spaceSketch(): String {
     }
     clickAt(checkNotNull(step(LENGTH) { boundsOfText(INSPECTOR_PANEL, LENGTH) }).center, LENGTH)
     if (!settles("3 free said") { THREE_FREE in inspectorTexts() }) fail("$name: its length held, the inspector says ${inspectorTexts()}")
-    return "a 3D sketch's line clicked from a box's top to a side, each point held on its face, said $FOUR_FREE; its " +
+    return "a line drawn in 3D clicked from a box's top to a side, each point held on its face, said $FOUR_FREE; its " +
         "$LENGTH held, $THREE_FREE"
 }
 

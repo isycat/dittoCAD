@@ -1,6 +1,7 @@
 package dittocad.ui
 
 import dittocad.code.units.Dimension
+import dittocad.code.units.Quantity
 import dittocad.kernel.construct.ExtrusionRoles
 import dittocad.model.document.Across
 import dittocad.model.document.Axis
@@ -197,6 +198,7 @@ private fun ExtrudeFeature.extrusionValues(session: Session?, feature: FeatureId
             ToolInput.Size(SizeField.RADIUS, drawn.radius),
             ToolInput.Size(SizeField.SIDES, drawn.sides),
             ToolInput.Size(SizeField.ANGLE, drawn.angle),
+            regularity(drawn, session?.evaluation?.parameters?.inScope.orEmpty()),
         )
         is ProfileDefinition.Sketched -> listOf(sketchRow(drawn))
         // A linked face's outline is its link, listed with the links.
@@ -219,6 +221,21 @@ private fun ExtrudeFeature.extrusionValues(session: Session?, feature: FeatureId
         emptyList()
     }
     return listOf(type) + profileValues + extentValues + placing + listOfNotNull(targetsValue())
+}
+
+/**
+ * Whether [polygon] is held regular, a constraint its inspector lists (owner, 2026-11-30): removed, each wall stands
+ * where it is and moves alone; held again, the walls are regular once more.
+ */
+private fun ExtrudeFeature.regularity(polygon: ProfileDefinition.Polygon, parameters: Map<String, Quantity>) = ToolInput.OnOff(
+    "regular",
+    "Regular",
+    polygon.regular,
+    "Holds every wall the same distance from its middle, so dragging one moves them all.",
+    constraint = true,
+) { held ->
+    val sides = cornersOf(polygon, parameters)?.sides ?: 0
+    copy(profile = polygon.copy(walls = if (held) emptyList() else List(sides) { "0 mm" }))
 }
 
 /** How far an extrusion runs: as far as its distance, without end, or up to a plane or a face picked on the model. */

@@ -11,17 +11,17 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * A search for clashes begun again, as an edit or a part's fillets found as the file opens begins it, asks only what
+ * A search for collisions begun again, as an edit or a part's fillets found as the file opens begins it, asks only what
  * changed: the pairs it was asking of parts unchanged go on to their answers, which the next search takes. On the RC
  * buggy the search began again 95 times as its parts' fillets were found, and the last one asked nearly every pair anew.
  */
-class ClashRestartTest {
+class CollisionRestartTest {
     private fun cube(document: Document, name: String, at: Vec3): Document = document.addingPart(name).let { (more, part) ->
         more.updatingPart(part) { it.adding("cube", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")).first }
             .let { Joining.placing(it, mapOf(part to Transform.translation(at))) }
     }
 
-    // Three 10 mm cubes, each half into the others: three pairs, each a clash.
+    // Three 10 mm cubes, each half into the others: three pairs, each a collision.
     private val three = Document().updatingPart(PartId("P1")) {
         it.adding("cube", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")).first
     }.let { cube(it, "Other", Vec3(5.0, 0.0, 0.0)) }.let { cube(it, "Third", Vec3(0.0, 5.0, 0.0)) }
@@ -50,12 +50,12 @@ class ClashRestartTest {
         // Counted where the pairs are given out, on this thread: the two asked side by side each run on a thread of
         // their own, and the second may still be running as the first answer is taken.
         behind.waiting.removeFirst()()
-        assertEquals(2, crowded.clashSearch?.asked, "two pairs asked side by side, one answer taken")
+        assertEquals(2, crowded.collisionSearch?.asked, "two pairs asked side by side, one answer taken")
         // A fourth cube far from the three: what they are and where they stand is as it was.
         crowded.changeDocument(cube(crowded.document, "Far", Vec3(100.0, 0.0, 0.0)))
         while (behind.waiting.isNotEmpty()) behind.waiting.removeFirst()()
-        // Each pair asked twice: told to clash from its meshes, then measured.
-        assertEquals(3 * 2, crowded.clashPairsAsked, "the one being asked as the edit came is not asked again")
-        assertEquals(3, crowded.clashes().size)
+        // Each pair asked twice: told to collide from its meshes, then measured.
+        assertEquals(3 * 2, crowded.collisionPairsAsked, "the one being asked as the edit came is not asked again")
+        assertEquals(3, crowded.collisions().size)
     }
 }

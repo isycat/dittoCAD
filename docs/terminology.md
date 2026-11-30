@@ -100,8 +100,12 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
 - **tool volume**: the volume a cut, add or intersection uses on the volumes it changes; drawn see-through.
 - **derived volume**, **piece**: one of the volumes a volume falls into when a cutting plane or a cut divides it; it
   follows its source's edits and takes its own on top. Never "split body", "copy".
-- **sketch**: a flat drawing on a plane or face, of curves, points, dimensions and constraints. A sketch may hold
-  sketches.
+- **sketch**: a drawing on a plane or face, of curves, points, dimensions and constraints, which may also have lines
+  drawn off its plane in 3D. A sketch may hold sketches. Only to tell the two apart: a **2D sketch** is flat, all on
+  its plane; a **3D sketch** has lines off it. Both are the one sketch element, and drawing on the plane or in 3D is
+  the sketch's mode at the time, never mixed up.
+- **3D** (in a sketch): drawing the sketch's lines off its plane, about the model: **3D** on the sketch's bar. Never
+  "space sketch", "3D mode"; never a "3D sketch" tool or element of its own.
 - **drawing**: a sheet of views of a part, with dimensions, kept in the document and made again from the part as it
   is; exported as PDF, DXF or SVG. Never "drawing file", "layout", "blueprint"; a sketch is never called a drawing.
 - **view**: one picture of the part on a drawing's sheet, seen along one direction. A **base view** looks along the
@@ -277,8 +281,9 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   the same space ("A and B overlap by 12 mm³"); a screw in its tapped hole is its **thread engaged**, not an overlap.
   **Ignore overlaps**, on a part or an assembly (every part in it), stops its overlaps being warned of (a press fit,
   a spring). The document's **overlap warning threshold** is the thickness, as typed and read exactly, an overlap must be
-  thicker than to be warned of: 0 mm, every overlap, until it is set. Never "interference",
-  "collision", "clash" in a label.
+  thicker than to be warned of: 0 mm, every overlap, until it is set. Never "interference" in a label. Where the
+  search for overlaps, or one it finds, is named (code, docs, logs), it is a **collision** and the **collision
+  search**; never "clash".
 - **paused**: a feature that does nothing for now because a face it acts on is gone; its row says "paused: side 2 of
   "plate" is gone". A warning, never a problem or a failure.
 - **hold menu**: the menu a long press opens: on the model, over everything that can be picked there; on a tool's

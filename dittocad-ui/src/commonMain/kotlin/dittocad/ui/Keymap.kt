@@ -261,6 +261,8 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
             SketchCommands.toolCommand(SketchTool.TRIM) to "T",
             SketchCommands.toolCommand(SketchTool.USE_EDGE) to "U",
             SketchCommands.CONSTRUCTION to "X",
+            SketchCommands.DRAW_3D to "3",
+            SketchCommands.LOOK_AT_PLANE to "Ctrl+8",
             SketchCommands.constraintCommand(ConstraintKind.DIMENSION) to "D",
             SketchCommands.LINEAR_PATTERN to "P",
             SketchCommands.CIRCULAR_PATTERN to "Shift+P",

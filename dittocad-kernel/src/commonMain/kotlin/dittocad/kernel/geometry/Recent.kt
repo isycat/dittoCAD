@@ -38,7 +38,7 @@ private val lately = perThread { ArrayList<Recent<*, *>>() }
 
 /**
  * Lets go of all the calling thread kept of what it was asked lately: for a thread whose work is done for good, which
- * would otherwise keep it as long as it lives, idle or not. Four curves a clash search's worker traced, of near three
+ * would otherwise keep it as long as it lives, idle or not. Four curves a collision search's worker traced, of near three
  * million knots each, were held so through the buggy's rest, over a gigabyte.
  */
 fun forgetLately() = lately.get().forEach { it.forget() }

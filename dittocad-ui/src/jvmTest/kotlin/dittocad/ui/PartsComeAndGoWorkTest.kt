@@ -20,10 +20,10 @@ import kotlin.test.assertTrue
 
 /**
  * A part added or taken away costs what that part does, whatever else the document holds (change isolation): the
- * evaluation, the joints' placing, the parts' boxes a drag goes down and those the clash search goes down are carried
+ * evaluation, the joints' placing, the parts' boxes a drag goes down and those the collision search goes down are carried
  * on with that part put in or taken out, never found again from every part. The same add and the same removal among 40
  * parts and among 400, counted: parts evaluated, parts looked at and boxed for a drag, parts held against the others for
- * clashes. What each finds is what a session opened on the document as it then is finds, and an instance whose source
+ * collisions. What each finds is what a session opened on the document as it then is finds, and an instance whose source
  * is taken away still holds what it held.
  */
 class PartsComeAndGoWorkTest {
@@ -53,31 +53,31 @@ class PartsComeAndGoWorkTest {
             .instancingPart(PartId("P5"), "Instance", Transform.translation(Vec3(0.0, APART / 2, 0.0))).first
     }
 
-    /** A session on [document] at rest: evaluated, its clashes found and a drag's boxes asked for once. */
+    /** A session on [document] at rest: evaluated, its collisions found and a drag's boxes asked for once. */
     private fun opened(document: Document): Session = Session(document, "parts").also {
         it.view.enterPart(null)
-        it.searchClashes()
+        it.searchCollisions()
         it.placedBoxes()
     }
 
     /** What [change] costs a session opened on [document], and the session after it. */
     private fun changed(document: Document, change: Session.() -> Unit): Pair<Work, Session> {
         val session = opened(document)
-        val (evaluated, held, goneOver) = Triple(session.partsEvaluated, session.clashPartsHeld, session.partsGoneOver)
+        val (evaluated, held, goneOver) = Triple(session.partsEvaluated, session.collisionPartsHeld, session.partsGoneOver)
         session.change()
-        session.searchClashes()
+        session.searchCollisions()
         val boxes = session.placedBoxes()
         val work = Work(
             session.partsEvaluated - evaluated,
             boxes.partsLookedAt,
             boxes.partsBoxed,
-            session.clashPartsHeld - held,
+            session.collisionPartsHeld - held,
             session.partsGoneOver - goneOver,
         )
         return work to session
     }
 
-    /** [session] finds what a session opened on its document finds: the parts' results, places, clashes and boxes. */
+    /** [session] finds what a session opened on its document finds: the parts' results, places, collisions and boxes. */
     private fun assertAsOpened(session: Session, what: String) {
         val fresh = opened(session.document)
         assertEquals(fresh.document.parts.map { it.id }, session.document.parts.map { it.id }, "$what: the parts")
@@ -90,7 +90,7 @@ class PartsComeAndGoWorkTest {
         }
         val placements = { opened: Session -> opened.evaluated.placing?.joined?.placements }
         assertEquals(placements(fresh), placements(session), "$what: where the parts stand")
-        assertEquals(fresh.clashes().map { it.a to it.b }, session.clashes().map { it.a to it.b }, "$what: the clashes")
+        assertEquals(fresh.collisions().map { it.a to it.b }, session.collisions().map { it.a to it.b }, "$what: the collisions")
         val everywhere = Aabb(Vec3(-FAR, -FAR, -FAR), Vec3(FAR * 3, FAR * 3, FAR))
         assertEquals(near(fresh, everywhere), near(session, everywhere), "$what: the parts' boxes a drag goes down")
     }
@@ -184,7 +184,7 @@ class PartsComeAndGoWorkTest {
         assertTrue(many.first.evaluated == 0 && many.first.lookedAt <= 1, "nothing made, only the part taken away looked at: ${many.first}")
     }
 
-    /** Work behind the engine, run as the window would between frames: a clash search tells how it goes. */
+    /** Work behind the engine, run as the window would between frames: a collision search tells how it goes. */
     private class Behind : Evaluations {
         val waiting = ArrayDeque<() -> Unit>()
 
@@ -202,16 +202,16 @@ class PartsComeAndGoWorkTest {
     }
 
     @Test
-    fun aClashSearchBehindTheEngineTellsWhatItAsksOfFewPartsAndMany() {
+    fun aCollisionSearchBehindTheEngineTellsWhatItAsksOfFewPartsAndMany() {
         // What the search an added part begins goes over to tell its bodies not meshed yet: the parts its pairs read.
         val tallied = { count: Int ->
             val behind = Behind()
             val session = Session(document(count), "told", evaluations = behind).also { it.view.enterPart(null) }
             behind.drain()
-            val before = session.clashPartsTallied
+            val before = session.collisionPartsTallied
             session.addPart()
             behind.drain()
-            session.clashPartsTallied - before
+            session.collisionPartsTallied - before
         }
         assertEquals(tallied(FEW), tallied(MANY), "parts gone over to tell of a search among $FEW parts and among $MANY")
     }

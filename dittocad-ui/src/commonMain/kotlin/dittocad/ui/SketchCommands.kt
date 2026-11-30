@@ -10,6 +10,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Commit
 import androidx.compose.material.icons.outlined.Compare
 import androidx.compose.material.icons.outlined.ContentCut
+import androidx.compose.material.icons.outlined.CropFree
 import androidx.compose.material.icons.outlined.CropSquare
 import androidx.compose.material.icons.outlined.DonutLarge
 import androidx.compose.material.icons.outlined.DragHandle
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.material.icons.outlined.TripOrigin
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material.icons.outlined.VerticalAlignCenter
+import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material.icons.outlined.ViewWeek
 import androidx.compose.ui.graphics.vector.ImageVector
 import dittocad.kernel.geometry.Plane
@@ -76,7 +78,6 @@ import kotlin.math.sin
 /** The commands that make, draw and constrain sketches. */
 object SketchCommands {
     const val NEW_SKETCH = "sketch.new"
-    const val NEW_SPACE_SKETCH = "sketch.new-3d"
     const val SKETCH_ON = "sketch.on"
     const val EXTRUDE = "sketch.extrude"
     const val CUT = "sketch.cut"
@@ -90,6 +91,8 @@ object SketchCommands {
     const val FLIP_OFFSET = "sketch.flip-offset"
     const val UNLINK_CURVES = "sketch.unlink-curves"
     const val CONSTRUCTION = "sketch.construction"
+    const val DRAW_3D = "sketch.3d"
+    const val LOOK_AT_PLANE = "sketch.look-at-plane"
     const val SPLIT = "sketch.split"
     const val SPLIT_BY_REGION = "sketch.split-by-region"
     const val IMPORT_DXF = "sketch.import-dxf"
@@ -248,6 +251,7 @@ object SketchCommands {
         part.sweepSketch(sketch, sweep)
     }
 
+    private const val DRAWING_ON_PLANE = "Drawing on the sketch's plane"
     private const val PICK_SKETCH = "Pick a sketch"
     private const val PICK_SKETCH_OR_FACE = "Pick a sketch or a flat face"
 
@@ -263,10 +267,6 @@ object SketchCommands {
         Command(NEW_SKETCH, "New sketch", CREATE, Icons.Outlined.Draw, available = { it.placingAllowed() }) {
             val part = checkNotNull(it.front)
             part.sketchPlaceOfSelection()?.invoke() ?: part.view.sketch.place(!part.view.sketch.placing)
-        },
-        // A sketch drawn in space about the model, its points held to the faces, edges and corners clicked.
-        Command(NEW_SPACE_SKETCH, "New 3D sketch", CREATE, Icons.Outlined.Timeline, available = { it.placingAllowed() }) {
-            checkNotNull(it.front).newSpaceSketch()
         },
         Command(SKETCH_ON, "Sketch on it", CREATE, Icons.Outlined.Draw, forSelection = true, available = {
             it.placingAllowed() && it.front?.sketchPlaceOfSelection() != null
@@ -351,6 +351,30 @@ object SketchCommands {
             val part = checkNotNull(workspace.front)
             val feature = (part.view.selection as Selection.Feature).id
             part.splitByRegions(feature)
+        },
+        // Lines drawn off the sketch's plane, about the model, or back on the plane. Looking straight at the plane, the
+        // view turns so depth can be seen; back on the plane, it turns to look straight at the sketch's own plane again,
+        // whichever way that plane lies.
+        Command(DRAW_3D, "3D", SKETCH, Icons.Outlined.ViewInAr, available = { it.openSketch() != null }) { workspace ->
+            val (part, sketch) = checkNotNull(workspace.openSketch())
+            part.view.sketch.toggleThreeD()
+            if (part.view.sketch.threeD) {
+                // Also while the view is still turning, as it does to a sketch just opened, or it would end flat on.
+                val flatOn = part.view.camera.turnedToFace || part.view.turning != null
+                // The banner over the view says so for as long as it lasts; a heads-up as well would say it twice.
+                if (flatOn) workspace.runCommand(Commands.viewCommand(StandardView.ISOMETRIC))
+            } else {
+                part.evaluation.sketches[sketch]?.frame?.let {
+                    part.view.turningRight = it.x
+                    part.view.turning = it.z
+                }
+                part.view.announce(DRAWING_ON_PLANE)
+            }
+        },
+        // Square to the sketch's own plane, whichever way it lies; again, back to the view as it was.
+        Command(LOOK_AT_PLANE, "Look at plane", SKETCH, Icons.Outlined.CropFree, available = { it.openSketch() != null }) { workspace ->
+            val (part, sketch) = checkNotNull(workspace.openSketch())
+            part.lookAtPlane(sketch)
         },
         // The curves picked made construction curves, or back; with none picked, construction drawing on or off.
         Command(CONSTRUCTION, "Construction", SKETCH, Icons.Outlined.LineStyle, available = { it.openSketch() != null }) { workspace ->

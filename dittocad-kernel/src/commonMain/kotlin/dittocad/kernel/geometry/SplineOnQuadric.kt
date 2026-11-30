@@ -323,7 +323,7 @@ private fun wide(patch: List<List<Homogeneous>>): Double {
  * The surface's Bézier patches, row by row of pieces along u, each of (degreeU + 1) by (degreeV + 1) homogeneous points;
  * null where a weight is not above nought. Read once of its shape ([ShapeRead]): every proof of how it lies about a
  * quadric reads the same patches, moved into that quadric's frame, and each made them afresh, Boehm's steps one knot at
- * a time, a sixth of the RC buggy's clash search.
+ * a time, a sixth of the RC buggy's collision search.
  */
 internal val BSplineSurface.bezierPatches: List<List<List<List<Homogeneous>>>>?
     get() = (shapeRead.bezier ?: BezierPatches(madeBezierPatches()).also { shapeRead.bezier = it }).patches
@@ -351,7 +351,7 @@ private fun BSplineSurface.madeBezierPatches(): List<List<List<List<Homogeneous>
  * The Bézier pieces of a B-spline of [degree] over [knots] with [points]: knots inserted until each one inside the
  * span, and each end, is [degree] times over, by Boehm's steps; each piece is the points of one span between knots.
  * The knots and points are made once and each step changes them where it inserts, never copying them: copied at every
- * step, the clash search of the RC buggy made gigabytes a second of them.
+ * step, the collision search of the RC buggy made gigabytes a second of them.
  */
 private fun bezierPieces(degree: Int, knots: List<Double>, points: List<Homogeneous>): List<List<Homogeneous>> {
     val (start, end) = knots[degree] to knots[knots.size - degree - 1]

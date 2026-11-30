@@ -25,7 +25,7 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** Parts placed into each other's space: warned of, and drawn in the warning colour where they overlap, out of the pointer's reach. */
-class ClashTest {
+class CollisionTest {
     private val p2 = PartId("P2")
 
     // Two 10 mm cubes, the second placed half into the first.
@@ -35,14 +35,14 @@ class ClashTest {
         two.updatingPart(other) { it.adding("cube", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")).first }
     }.let { Joining.placing(it, mapOf(p2 to Transform.translation(Vec3(5.0, 0.0, 0.0)))) }
 
-    // Tests evaluate on their own thread, with nothing beside it: the clashes are searched for when asked.
-    private val session = Session(document, "clashing").also {
+    // Tests evaluate on their own thread, with nothing beside it: the collisions are searched for when asked.
+    private val session = Session(document, "colliding").also {
         it.view.enterPart(null)
-        it.searchClashes()
+        it.searchCollisions()
     }
 
     /**
-     * Opening a document waits for no clash: where nothing runs beside the engine, as in the browser or a check that
+     * Opening a document waits for no collision: where nothing runs beside the engine, as in the browser or a check that
      * evaluates as it asks, the search is left until asked, and the opening runs no intersection of two parts. Wabeco,
      * opened as 58 parts, waited minutes on its touching parts' intersections, one of them 65 s.
      */
@@ -51,14 +51,14 @@ class ClashTest {
         val before = Booleans.runs
         val opened = Session(document, "opened")
         assertEquals(before, Booleans.runs, "no Boolean run to open the document")
-        assertEquals(emptyList(), opened.clashes(), "none found yet")
-        opened.searchClashes()
-        assertEquals(1, opened.clashes().size, "found when asked")
+        assertEquals(emptyList(), opened.collisions(), "none found yet")
+        opened.searchCollisions()
+        assertEquals(1, opened.collisions().size, "found when asked")
     }
 
     /**
-     * A part deleted before the search for clashes runs again: the warnings, the clashes and the pairs not compared are
-     * of the parts the document still has. A warning of the clash found before named the deleted part and failed the
+     * A part deleted before the search for collisions runs again: the warnings, the collisions and the pairs not compared are
+     * of the parts the document still has. A warning of the collision found before named the deleted part and failed the
      * window's composition, which froze the window ("no part P10", deleting assemblies in Support Wabeco).
      */
     @Test
@@ -69,60 +69,60 @@ class ClashTest {
         }
         val crowded = Session(three, "crowded").also {
             it.view.enterPart(null)
-            it.searchClashes()
+            it.searchCollisions()
         }
-        assertEquals(3, crowded.clashes().size, "found before the delete")
-        // As in the window, the clashes found before stand until the search behind the engine ends again.
-        val found = crowded.clashing
+        assertEquals(3, crowded.collisions().size, "found before the delete")
+        // As in the window, the collisions found before stand until the search behind the engine ends again.
+        val found = crowded.colliding
         crowded.changeDocument(crowded.document.removingPart(p2))
-        crowded.clashing = found
-        assertTrue(crowded.clashes().none { p2 in setOf(it.a, it.b) }, "none of a part deleted")
+        crowded.colliding = found
+        assertTrue(crowded.collisions().none { p2 in setOf(it.a, it.b) }, "none of a part deleted")
         assertTrue(crowded.uncompared().none { p2 in setOf(it.a, it.b) }, "no pair of a part deleted")
         assertTrue(crowded.warnings().none { "Other" in it.words }, "no warning of a part deleted: ${crowded.warnings().map { it.words }}")
     }
 
     @Test
-    fun aClashPickedFromTheWarningsPicksItsTwoPartsFramesThemAndDrawsItsOverlapAlone() {
-        // A third cube placed half into the first the other way: three pairs clash.
+    fun aCollisionPickedFromTheWarningsPicksItsTwoPartsFramesThemAndDrawsItsOverlapAlone() {
+        // A third cube placed half into the first the other way: three pairs collision.
         val three = document.addingPart("Third").let { (more, third) ->
             more.updatingPart(third) { it.adding("cube", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")).first }
                 .let { Joining.placing(it, mapOf(third to Transform.translation(Vec3(0.0, 5.0, 0.0)))) }
         }
         val crowded = Session(three, "crowded").also {
             it.view.enterPart(null)
-            it.searchClashes()
+            it.searchCollisions()
         }
-        assertEquals(3, crowded.clashes().size)
-        assertEquals(emptyList(), crowded.clashBodies(), "no overlap drawn while no warning is picked")
-        val first = crowded.clashes().single { setOf(it.a, it.b) == setOf(PartId("P1"), p2) }
-        val warning = crowded.warnings().single { it.words == crowded.clashInWords(first) }
-        assertEquals(crowded.clashInWords(first), "Part 1 and Other overlap by ${Units.shown.volume(500.0)}")
+        assertEquals(3, crowded.collisions().size)
+        assertEquals(emptyList(), crowded.collisionBodies(), "no overlap drawn while no warning is picked")
+        val first = crowded.collisions().single { setOf(it.a, it.b) == setOf(PartId("P1"), p2) }
+        val warning = crowded.warnings().single { it.words == crowded.collisionInWords(first) }
+        assertEquals(crowded.collisionInWords(first), "Part 1 and Other overlap by ${Units.shown.volume(500.0)}")
         val before = crowded.view.camera
         assertNotNull(warning.pick).invoke()
-        assertEquals(first, crowded.pickedClash())
+        assertEquals(first, crowded.pickedCollision())
         assertTrue(crowded.view.camera != before, "framed")
-        val drawn = crowded.clashBodies()
+        val drawn = crowded.collisionBodies()
         assertTrue(
             drawn.isNotEmpty() && drawn.all {
-                it.id.startsWith("$CLASH${crowded.clashing?.clashes?.indexOf(first)}.")
+                it.id.startsWith("$COLLISION${crowded.colliding?.collisions?.indexOf(first)}.")
             },
             "its overlap alone",
         )
     }
 
     @Test
-    fun cubesPlacedHalfIntoEachOtherClashAndTheOverlapIsDrawnOnlyPickedAndNeverPicked() {
-        assertEquals(listOf("Part 1 and Other overlap by ${Units.shown.volume(500.0)}"), session.clashesOf(p2))
-        assertTrue(session.view.shown.faces.none { clashing(it.body) }, "not drawn while not picked")
-        session.showClash(session.clashes().single())
-        val overlap = session.view.shown.faces.filter { clashing(it.body) }
+    fun cubesPlacedHalfIntoEachOtherCollideAndTheOverlapIsDrawnOnlyPickedAndNeverPicked() {
+        assertEquals(listOf("Part 1 and Other overlap by ${Units.shown.volume(500.0)}"), session.collisionsOf(p2))
+        assertTrue(session.view.shown.faces.none { colliding(it.body) }, "not drawn while not picked")
+        session.showCollision(session.collisions().single())
+        val overlap = session.view.shown.faces.filter { colliding(it.body) }
         assertTrue(overlap.isNotEmpty(), "drawn once picked")
         assertTrue(overlap.none { session.view.reaches(it) }, "not picked")
         assertFalse(session.view.inPart)
     }
 
     /**
-     * The kernel's intersections run on the evaluation's worker alone: drawing the parts whole, their clashes said and
+     * The kernel's intersections run on the evaluation's worker alone: drawing the parts whole, their collisions said and
      * drawn, hovering and asking what can move run no Boolean (Wabeco, opened as parts, froze the window in them).
      */
     @OptIn(ExperimentalTestApi::class)
@@ -137,14 +137,14 @@ class ClashTest {
             view.performMouseInput { moveTo(centre + Offset(it * STEP, 0f)) }
             mainClock.advanceTimeByFrame()
             session.view.shown
-            session.clashesOf(null)
+            session.collisionsOf(null)
         }
         waitForIdle()
-        assertEquals(1, session.clashes().size, "the clash found as the parts were made")
+        assertEquals(1, session.collisions().size, "the collision found as the parts were made")
         assertEquals(before, Booleans.runs, "no Boolean run as the window drew, hovered and asked")
     }
 
-    // A third cube placed half into the first the other way: three pairs clash.
+    // A third cube placed half into the first the other way: three pairs collision.
     private val three = document.addingPart("Third").let { (more, third) ->
         more.updatingPart(third) { it.adding("cube", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")).first }
             .let { Joining.placing(it, mapOf(third to Transform.translation(Vec3(0.0, 5.0, 0.0)))) }
@@ -160,28 +160,28 @@ class ClashTest {
     fun onlyThePairsOfWhatChangedAreAskedAgainAndTurningTheViewAsksNone() {
         val crowded = Session(three, "crowded").also {
             it.view.enterPart(null)
-            it.searchClashes()
+            it.searchCollisions()
         }
         val third = crowded.document.parts.last().id
-        assertEquals(3, crowded.clashes().size)
-        val found = crowded.clashing
+        assertEquals(3, crowded.collisions().size)
+        val found = crowded.colliding
         val settled = Booleans.runs
 
         crowded.view.turning = Vec3(1.0, 1.0, 0.0)
         crowded.view.shown
-        assertNull(crowded.clashSearch, "no search left by a view turned")
+        assertNull(crowded.collisionSearch, "no search left by a view turned")
         assertEquals(settled, Booleans.runs, "turning the view runs no Boolean")
-        assertSame(found, crowded.clashing)
+        assertSame(found, crowded.colliding)
 
         crowded.changeDocument(Joining.placing(crowded.document, mapOf(third to Transform.translation(Vec3(0.0, 6.0, 0.0)))))
-        crowded.searchClashes()
+        crowded.searchCollisions()
         assertEquals(settled + 2, Booleans.runs, "the moved part's two pairs, and not the pair that stood")
-        assertEquals(3, crowded.clashes().size)
+        assertEquals(3, crowded.collisions().size)
 
         crowded.changeDocument(Joining.placing(crowded.document, mapOf(third to Transform.translation(Vec3(0.0, 60.0, 0.0)))))
-        assertNull(crowded.clashSearch, "moved clear, no pair is left to ask")
+        assertNull(crowded.collisionSearch, "moved clear, no pair is left to ask")
         assertEquals(settled + 2, Booleans.runs)
-        assertEquals(listOf("Part 1 and Other overlap by ${Units.shown.volume(500.0)}"), crowded.clashesOf(null))
+        assertEquals(listOf("Part 1 and Other overlap by ${Units.shown.volume(500.0)}"), crowded.collisionsOf(null))
     }
 
     /**
@@ -204,12 +204,12 @@ class ClashTest {
         val cubes = PartId("P1") to p2
         assertEquals(3, likely.size)
         assertTrue(likely.all { (pair, work) -> pair == cubes || work > likely.getValue(cubes) }, "the cubes' pair the least: $likely")
-        val search = Clashing.Search(opened.document, evaluationOf, placing, before = null)
+        val search = Colliding.Search(opened.document, evaluationOf, placing, before = null)
         search.step()
-        assertEquals(listOf(cubes), search.found().clashes.map { it.a to it.b }, "the cubes' pair answered first")
+        assertEquals(listOf(cubes), search.found().collisions.map { it.a to it.b }, "the cubes' pair answered first")
         while (!search.done) search.step()
         assertEquals(3, search.asked, "each pair asked once")
-        assertEquals(3, search.found().clashes.size)
+        assertEquals(3, search.found().collisions.size)
         assertEquals(emptyList(), search.found().uncompared)
     }
 
@@ -220,52 +220,52 @@ class ClashTest {
     @Test
     fun aSearchFindsItsPairsAtItsFirstStepNotWhereItIsMade() {
         val opened = Session(three, "behind")
-        val search = Clashing.Search(opened.document, { opened.resultOf(it).evaluation }, assertNotNull(opened.placing), before = null)
+        val search = Colliding.Search(opened.document, { opened.resultOf(it).evaluation }, assertNotNull(opened.placing), before = null)
         assertFalse(search.begun, "nothing found where it is made")
         assertNull(search.soFar(), "and what it began from handed on")
         search.step()
         assertTrue(search.begun, "its pairs found at its first step")
-        val dropped = Clashing.Search(opened.document, { opened.resultOf(it).evaluation }, assertNotNull(opened.placing), before = null)
+        val dropped = Colliding.Search(opened.document, { opened.resultOf(it).evaluation }, assertNotNull(opened.placing), before = null)
         dropped.drop()
         dropped.step()
         assertFalse(dropped.begun, "nor ever, dropped first")
     }
 
-    /** A clash shows as soon as its pair is answered, before the other pairs are asked; a pair answered clear shows nothing anew. */
+    /** A collision shows as soon as its pair is answered, before the other pairs are asked; a pair answered clear shows nothing anew. */
     @Test
-    fun aClashShowsAsSoonAsItIsFound() {
+    fun aCollisionShowsAsSoonAsItIsFound() {
         val opened = Session(three, "at once")
-        val search = Clashing.Search(opened.document, { opened.resultOf(it).evaluation }, assertNotNull(opened.placing), before = null)
+        val search = Colliding.Search(opened.document, { opened.resultOf(it).evaluation }, assertNotNull(opened.placing), before = null)
         search.step()
         assertTrue(!search.settling, "two pairs still to ask")
-        val first = assertNotNull(search.toShow(null), "the first clash, shown at once")
-        assertEquals(1, first.clashes.size)
+        val first = assertNotNull(search.toShow(null), "the first collision, shown at once")
+        assertEquals(1, first.collisions.size)
         assertNull(search.toShow(first), "nothing new to show for what is shown")
         // Asked again with no pair answered since, it looks over no pair's answer: the window asks after each pair.
         val looked = search.looked
         repeat(3) { assertNull(search.toShow(first), "still nothing new") }
         assertEquals(looked, search.looked, "nothing found since: what is found is not made again")
         search.step()
-        assertEquals(2, assertNotNull(search.toShow(first), "the second clash, shown once found").clashes.size)
+        assertEquals(2, assertNotNull(search.toShow(first), "the second collision, shown once found").collisions.size)
     }
 
     /** A search dropped stops, the pair it is in the middle of included, and a later one stands for it. */
     @Test
     fun aSearchDroppedAsksNoMore() {
         val opened = Session(three, "dropped")
-        val search = Clashing.Search(opened.document, { opened.resultOf(it).evaluation }, assertNotNull(opened.placing), before = null)
+        val search = Colliding.Search(opened.document, { opened.resultOf(it).evaluation }, assertNotNull(opened.placing), before = null)
         search.step()
         search.drop()
         assertTrue(search.done)
         val before = Booleans.runs
         search.step()
         assertEquals(before, Booleans.runs, "no pair asked once dropped")
-        assertEquals(1, search.found().clashes.size, "what was found before it was dropped")
+        assertEquals(1, search.found().collisions.size, "what was found before it was dropped")
     }
 
     /**
      * An edit made while the search runs drops it, but not what it found: the next search starts from the pairs it had
-     * answered, of parts unchanged and standing where they stood. Before, it started from the clashes last shown, so
+     * answered, of parts unchanged and standing where they stood. Before, it started from the collisions last shown, so
      * every pair answered since was asked again, and edits made faster than the search finished kept it from finishing.
      */
     @Test
@@ -276,35 +276,35 @@ class ClashTest {
         behind.waiting.removeFirst()()
         assertEquals(
             1,
-            crowded.clashPairsAsked + (crowded.clashSearch?.asked ?: 0),
+            crowded.collisionPairsAsked + (crowded.collisionSearch?.asked ?: 0),
             "one pair answered",
         )
-        val answered = crowded.clashes().single().let { setOf(it.a, it.b) }
+        val answered = crowded.collisions().single().let { setOf(it.a, it.b) }
         // The part of no pair answered is moved: the edit leaves the pair answered be.
         val third = crowded.document.parts.single { it.id !in answered }.id
         val at = assertNotNull(crowded.placing).joined.placements[third] ?: Transform.IDENTITY
         crowded.changeDocument(Joining.placing(crowded.document, mapOf(third to (Transform.translation(Vec3(0.0, 1.0, 0.0)) after at))))
         while (behind.waiting.isNotEmpty()) behind.waiting.removeFirst()()
-        // Each clash is told from the meshes, then measured: the pair told before the edit is only measured.
-        assertEquals(1 + 2 + 3, crowded.clashPairsAsked, "the moved part's two pairs, and not the pair answered before the edit")
-        assertEquals(start + 3, Booleans.runs, "each clash measured once")
-        assertEquals(3, crowded.clashes().size)
+        // Each collision is told from the meshes, then measured: the pair told before the edit is only measured.
+        assertEquals(1 + 2 + 3, crowded.collisionPairsAsked, "the moved part's two pairs, and not the pair answered before the edit")
+        assertEquals(start + 3, Booleans.runs, "each collision measured once")
+        assertEquals(3, crowded.collisions().size)
     }
 
-    /** The clashes a drag keeps while it goes on are found again once it ends: parts dragged apart clash no longer. */
+    /** The collisions a drag keeps while it goes on are found again once it ends: parts dragged apart collision no longer. */
     @Test
-    fun clashesAreFoundAgainOnceADragEnds() {
+    fun collisionsAreFoundAgainOnceADragEnds() {
         val drag = { to: Double ->
             session.beginGesture()
             session.changeDocument(Joining.placing(session.document, mapOf(p2 to Transform.translation(Vec3(to, 0.0, 0.0)))))
-            assertEquals(emptyList(), session.clashes(), "none said while the drag goes on")
+            assertEquals(emptyList(), session.collisions(), "none said while the drag goes on")
             session.endGesture()
-            session.searchClashes()
+            session.searchCollisions()
         }
         drag(20.0)
-        assertEquals(emptyList(), session.clashes(), "dragged clear")
+        assertEquals(emptyList(), session.collisions(), "dragged clear")
         drag(5.0)
-        assertEquals(listOf("Part 1 and Other overlap by ${Units.shown.volume(500.0)}"), session.clashesOf(p2), "dragged back")
+        assertEquals(listOf("Part 1 and Other overlap by ${Units.shown.volume(500.0)}"), session.collisionsOf(p2), "dragged back")
     }
 
     private companion object {
@@ -312,10 +312,10 @@ class ClashTest {
         const val STEP = 9f
     }
 
-    /** A clash is a warning, never written on the model: with nothing picked, its part picked, or its two parts (owner report 573). */
+    /** A collision is a warning, never written on the model: with nothing picked, its part picked, or its two parts (owner report 573). */
     @Test
-    fun aClashIsNeverWrittenOnTheModel() {
-        val words = session.clashInWords(session.clashes().single())
+    fun aCollisionIsNeverWrittenOnTheModel() {
+        val words = session.collisionInWords(session.collisions().single())
         listOf(
             Selection.Empty,
             Selection.Part(p2),
@@ -333,7 +333,7 @@ class ClashTest {
     }
 
     /**
-     * A part whose overlaps are meant, a press fit or a spring, is set to have them ignored: its clashes are warned of no
+     * A part whose overlaps are meant, a press fit or a spring, is set to have them ignored: its collisions are warned of no
      * more, but counted at the warnings' foot; the setting is one step to undo and is kept in the file, and an instance
      * follows its source.
      */
@@ -341,14 +341,14 @@ class ClashTest {
     fun aPartWithItsOverlapsIgnoredIsWarnedOfNoMore() {
         session.ignoreOverlaps(p2, true)
         assertEquals(emptyList(), session.warnings())
-        assertEquals(1, session.ignoredClashes())
+        assertEquals(1, session.ignoredCollisions())
         assertEquals("Ignore overlaps of Other", session.undoSteps.first())
         val reopened = Session(DocumentFormat.decode(DocumentFormat.encode(session.document)), "reopened").also {
             it.view.enterPart(null)
-            it.searchClashes()
+            it.searchCollisions()
         }
         assertTrue(reopened.document.part(p2).ignoreOverlaps, "kept in the file")
-        assertEquals(emptyList(), reopened.clashes())
+        assertEquals(emptyList(), reopened.collisions())
         session.undo()
         assertEquals(1, session.warnings().size, "undone, warned of again")
         // An instance of the part follows it.
@@ -373,7 +373,7 @@ class ClashTest {
 
     /**
      * A search going on behind the engine makes no drawing anew: on Support Wabeco each pair asked made the view's
-     * drawing again, frame after frame, while its heavy pairs ran. Only the overlap of the clash picked is drawn, made
+     * drawing again, frame after frame, while its heavy pairs ran. Only the overlap of the collision picked is drawn, made
      * again where it changed.
      */
     @Test
@@ -388,11 +388,11 @@ class ClashTest {
             assertSame(first, crowded.view.drawing, "step $steps made the drawing anew")
         }
         assertTrue(steps >= 3, "each pair asked a step at a time")
-        assertEquals(3, crowded.clashes().size)
-        // Its overlap drawn once a clash is picked, and the same drawing while nothing changes.
-        crowded.showClash(crowded.clashes().first())
+        assertEquals(3, crowded.collisions().size)
+        // Its overlap drawn once a collision is picked, and the same drawing while nothing changes.
+        crowded.showCollision(crowded.collisions().first())
         val picked = crowded.view.drawing
-        assertTrue(picked !== first && picked.scene.bodies.any { clashing(it.id) })
+        assertTrue(picked !== first && picked.scene.bodies.any { colliding(it.id) })
         assertSame(picked, crowded.view.drawing)
     }
 
@@ -404,14 +404,14 @@ class ClashTest {
     fun anOverlapNoThickerThanTheThresholdIsNoWarningButIsCounted() {
         assertEquals(1, session.warnings().size, "at 0 mm, every overlap")
         session.setOverlapThreshold("2.6 mm")
-        session.searchClashes()
+        session.searchCollisions()
         assertEquals(emptyList(), session.warnings().map { it.words })
-        assertEquals(1, session.thinnerClashes())
+        assertEquals(1, session.thinnerCollisions())
         assertEquals("Set overlap warning threshold to 2.6 mm", session.undoSteps.first())
         session.undo()
-        session.searchClashes()
+        session.searchCollisions()
         assertEquals(1, session.warnings().size, "undone")
-        assertEquals(0, session.thinnerClashes())
+        assertEquals(0, session.thinnerCollisions())
     }
 
     /**
@@ -421,18 +421,18 @@ class ClashTest {
     @Test
     fun anOverlapNoThickerThanTheThresholdIsListedByItsPartsAndPicked() {
         session.setOverlapThreshold("2.6 mm")
-        session.searchClashes()
+        session.searchCollisions()
         val thinner = session.thinnerOverlaps().single()
         val row = session.thinnerRows().single()
         assertEquals("Part 1 and Other overlap by ${Units.shown.volume(500.0)}", row.words)
-        assertEquals(emptyList(), session.clashBodies(), "nothing drawn before it is picked")
+        assertEquals(emptyList(), session.collisionBodies(), "nothing drawn before it is picked")
         // Panned off the two parts, which the view frames as it opens, so framing them shows.
         session.view.camera = session.view.camera.panned(400.0, 0.0, 800)
         val before = session.view.camera
         assertNotNull(row.pick).invoke()
-        assertEquals(thinner, session.pickedClash())
+        assertEquals(thinner, session.pickedCollision())
         assertTrue(session.view.camera != before, "framed")
-        assertTrue(session.clashBodies().isNotEmpty(), "its overlap drawn")
+        assertTrue(session.collisionBodies().isNotEmpty(), "its overlap drawn")
     }
 
     /**
@@ -444,13 +444,13 @@ class ClashTest {
         val (outer, outerId) = session.document.addingAssembly("Outer", null)
         val (inner, innerId) = outer.addingAssembly("Inner", outerId)
         session.changeDocument(inner.updatingPart(p2) { it.copy(assembly = innerId) })
-        session.searchClashes()
+        session.searchCollisions()
         assertEquals(1, session.warnings().size)
         session.ignoreOverlaps(outerId, true)
-        session.searchClashes()
+        session.searchCollisions()
         assertEquals(emptyList(), session.warnings().map { it.words })
         assertEquals(outerId, session.ignoringAssemblyOf(p2))
-        assertEquals(1, session.ignoredClashes())
+        assertEquals(1, session.ignoredCollisions())
         assertEquals("Ignore overlaps of Outer", session.undoSteps.first())
         val read = DocumentFormat.decode(DocumentFormat.encode(session.document))
         assertTrue(read.assemblies.single { it.id == outerId }.ignoreOverlaps, "kept in the file")

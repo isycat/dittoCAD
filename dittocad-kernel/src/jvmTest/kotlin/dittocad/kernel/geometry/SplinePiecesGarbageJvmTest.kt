@@ -9,7 +9,7 @@ import kotlin.test.assertTrue
 
 /**
  * Proving a B-spline lies on a plane cuts it into Bézier pieces by inserting knots. Each insertion copied every knot
- * and point the spline had, so a spline of many knots made garbage in the square of them: on the RC buggy the clash
+ * and point the spline had, so a spline of many knots made garbage in the square of them: on the RC buggy the collision
  * search made more than half of its 2 to 4 GB a second there. Counted in the bytes left for each piece, never timed.
  */
 @Alone

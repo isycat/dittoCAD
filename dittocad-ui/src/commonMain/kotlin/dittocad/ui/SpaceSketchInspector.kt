@@ -118,8 +118,9 @@ private fun placeText(place: ModelPlace): String = when (place) {
  */
 @Composable
 fun SpaceSketchInspector(session: Session, feature: FeatureId) {
-    val space = spaceOf(session, feature) ?: return
-    val solved = session.evaluation.spaceSketches[feature] ?: return
+    val space = spaceOf(session, feature)
+    val solved = session.evaluation.spaceSketches[feature]
+    if (space == null || solved == null || space.points.isEmpty()) return Caption(DRAWING_3D)
     val colors = MaterialTheme.colorScheme
     Text(
         spaceFreedomText(solved),
@@ -161,8 +162,10 @@ fun SpaceSketchInspector(session: Session, feature: FeatureId) {
             })
         }
     }
-    if (space.constraints.isEmpty() && space.points.isEmpty()) {
-        Caption("Click on faces, edges and corners of the model, or in space, to draw lines from point to point")
-    }
     if (solved.redundant.isNotEmpty()) Caption(repeatsText(solved.redundant.size))
 }
+
+/** What drawing in 3D does, said while nothing is drawn yet. */
+private const val DRAWING_3D =
+    "Click corners, edges and faces of the model, or points of the sketch, to draw lines from point to point. Near X, Y or " +
+        "Z from the last point the line runs along it; tap X, Y or Z to hold it there, and type a length."

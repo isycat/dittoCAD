@@ -47,19 +47,21 @@ internal class Warning(val words: String, val pick: (() -> Unit)? = null) {
 }
 
 /**
- * The document's warnings, largest overlap first: where parts clash (but those whose overlaps are ignored), and the pairs
+ * The document's warnings, largest overlap first: where parts collide (but those whose overlaps are ignored), and the pairs
  * of parts not compared, still or because the kernel could not, and the features paused on a face gone. Warnings are never written on the model; they wait
  * behind the warning sign at the view's foot (report 573).
  */
 internal fun Session.warnings(): List<Warning> =
-    clashes().sortedByDescending { it.volume }.map { clash -> Warning(clashInWords(clash)) { showClash(clash) } } +
+    collisions().sortedByDescending { it.volume }.map { collision -> Warning(collisionInWords(collision)) { showCollision(collision) } } +
         listOfNotNull(stillComparing()?.let(::Warning)) + notCompared().map(::Warning) + pausedWarnings()
 
 /**
  * The overlaps no thicker than the document's overlap warning threshold, largest first, each named by its two parts as a
  * warning is, and picked as one is: no warnings, so not counted on the sign, but listed under their count at its foot.
  */
-internal fun Session.thinnerRows(): List<Warning> = thinnerOverlaps().map { clash -> Warning(clashInWords(clash)) { showClash(clash) } }
+internal fun Session.thinnerRows(): List<Warning> = thinnerOverlaps().map { collision ->
+    Warning(collisionInWords(collision)) { showCollision(collision) }
+}
 
 /**
  * The warning sign and how many warnings there are, at the left of the view's foot beside the status, only where there
@@ -71,7 +73,7 @@ internal fun Session.thinnerRows(): List<Warning> = thinnerOverlaps().map { clas
 internal fun WarningsSign(session: Session) {
     val warnings = session.warnings()
     if (warnings.isEmpty()) return
-    val ignored = session.ignoredClashes()
+    val ignored = session.ignoredCollisions()
     val thinner = session.thinnerOverlaps()
     var open by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme

@@ -10,7 +10,7 @@ import kotlin.test.Test
 import kotlin.test.assertTrue
 
 /**
- * A clash search asks a B-spline surface for its point and its normal at one set of parameters after another. Each
+ * A collision search asks a B-spline surface for its point and its normal at one set of parameters after another. Each
  * evaluation was kept as an object holding three new vectors, the normal crossed and scaled two more and its
  * derivatives handed out in a pair: a tenth of what the search left behind it. Each now leaves only what it hands out.
  */

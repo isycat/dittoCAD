@@ -18,7 +18,7 @@ fun Body.transformed(transform: Transform): Body = transformed(transform, null)
 /**
  * The body moved by [transform] as [transformed] moves it, each of its surfaces reading what it reads once of its shape
  * ([sharingShapeWith]) as the surface of the same face of [like] does: [like] is this body moved the same way, or this
- * body itself where [transform] moves nothing. The clash search's workers each search a body of a part on their own
+ * body itself where [transform] moves nothing. The collision search's workers each search a body of a part on their own
  * copy, and each copy read the same bends again, a tenth of all the search's garbage on MiniSB.
  */
 fun Body.transformedAlike(transform: Transform, like: Body): Body {
@@ -54,8 +54,8 @@ private fun Body.transformed(transform: Transform, like: Body?): Body {
 /**
  * The same solid on copies of its surfaces and curves with nothing found on them yet ([unshared]): the same faces,
  * edges and vertices, in the same order, that hold nothing a search of this body or of what it was made from kept. A
- * result kept long after the work that made it, as a clash's overlap is, otherwise holds on to every nearest-point
- * search, bend table and box tree that work built on the surfaces it shares with its operands (the RC buggy's clash
+ * result kept long after the work that made it, as a collision's overlap is, otherwise holds on to every nearest-point
+ * search, bend table and box tree that work built on the surfaces it shares with its operands (the RC buggy's collision
  * search, 2026-11-24). An edge traced where two faces meet runs on those faces' copies, as it ran on the faces.
  */
 fun Body.unsearched(): Body {

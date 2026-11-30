@@ -23,7 +23,7 @@ class SpaceSketchClicksTest {
     @Test
     fun aClickOnTheModelHoldsThePointToTheFaceUnderIt() = uiTest {
         val session = Session(Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("60 mm", "40 mm"), "20 mm")).first, "block")
-        val sketch = session.newSpaceSketch()
+        val sketch = session.sketchIn3D()
         setContent { Viewport(session, menu = {}, opens = { _, _ -> }, modifier = Modifier.size(640.dp, 480.dp).fillMaxSize()) }
         waitForIdle()
         // The block fills the middle of the view, which looks at it whole.

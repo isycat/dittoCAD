@@ -14,7 +14,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * Change isolation for the clash search: the pairs of parts whose boxes meet are found again only for the parts an edit
+ * Change isolation for the collision search: the pairs of parts whose boxes meet are found again only for the parts an edit
  * made anew or moved, and come to the pairs found from nothing.
  */
 class PartBoxesTest {

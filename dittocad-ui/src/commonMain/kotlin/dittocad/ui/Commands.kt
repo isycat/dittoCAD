@@ -913,7 +913,11 @@ private fun back(session: Session) {
         sketch.patterning != null -> sketch.patterning = null
         sketch.sizing != null -> sketch.sizing = null
         sketch.feature != null && sketch.placed.isNotEmpty() -> sketch.placed = emptyList()
-        sketch.feature != null && sketch.chainedFrom != null -> sketch.chainedFrom = null
+        sketch.feature != null && sketch.chainedFrom != null -> {
+            sketch.chainedFrom = null
+            sketch.spaceLock = null
+            sketch.spaceAim = null
+        }
         // A constraint waiting for its picks stops waiting, and lets go of those it had.
         sketch.feature != null && sketch.arming != null -> {
             sketch.arm(null)

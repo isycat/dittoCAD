@@ -23,7 +23,7 @@ import kotlin.test.assertEquals
 
 /**
  * An edit of some parts carries every other part's result on from the edit before, and what the window places and the
- * clash search boxes of them (PERF-28): what it shows is what evaluating the same document afresh shows.
+ * collision search boxes of them (PERF-28): what it shows is what evaluating the same document afresh shows.
  */
 class CarriedEvaluationTest {
     private fun block(size: String, height: String) = ExtrudeFeature(ProfileDefinition.Rectangle(size, size), height)
@@ -46,16 +46,16 @@ class CarriedEvaluationTest {
 
     private fun opened(document: Document) = Session(document, "carried").also {
         it.view.enterPart(null)
-        it.searchClashes()
+        it.searchCollisions()
     }
 
     private fun Double.rounded() = round(this * ROUNDING) / ROUNDING
 
-    /** What the session shows of its parts: each one's volumes' extents, where the window places them, the clashes and the frame. */
+    /** What the session shows of its parts: each one's volumes' extents, where the window places them, the collisions and the frame. */
     private fun Session.shows(): List<Any?> = listOf(
         evaluated.parts.mapValues { (_, result) -> result.evaluation.bodies.values.map { it.bounds.toString() } },
         evaluated.placedAhead.mapValues { (_, placed) -> placed.at to placed.bodies.map { it.body.bounds.toString() } },
-        clashes().map { Triple(it.a, it.b, it.volume.rounded()) },
+        collisions().map { Triple(it.a, it.b, it.volume.rounded()) },
         evaluated.framing?.second?.value.toString(),
         evaluated.parts.mapValues { (_, result) -> result.evaluation.datums.toString() },
     )
@@ -72,7 +72,7 @@ class CarriedEvaluationTest {
         listOf("P3" to "14 mm", "P3" to "9 mm", "P1" to "30 mm", "P5" to "2 mm", "P3" to "10 mm").forEach { (part, height) ->
             val evaluated = session.partsEvaluated
             session.editing(part, height)
-            session.searchClashes()
+            session.searchCollisions()
             assertEquals(evaluated + 1, session.partsEvaluated, "$part at $height: the part edited alone evaluated")
             val afresh = opened(session.document).shows()
             val shown = session.shows()
@@ -94,7 +94,7 @@ class CarriedEvaluationTest {
                     it.updating(FeatureId("F1")) { feature -> feature.copy(definition = block("4 mm", "10 mm")) }
                 },
         )
-        session.searchClashes()
+        session.searchCollisions()
         assertEquals(evaluated + 2, session.partsEvaluated, "the two parts edited alone evaluated")
         assertEquals(opened(session.document).shows(), session.shows())
     }
@@ -149,7 +149,7 @@ class CarriedEvaluationTest {
             val before = session.evaluated
             val evaluated = session.partsEvaluated
             session.editing(part, "${12 + k} mm")
-            session.searchClashes()
+            session.searchCollisions()
             assertEquals(reached, session.evaluated.partsChangedSince(before), "$part edited: the parts it reaches alone gone through")
             val evaluates = reached.count { it != copy }
             assertEquals(evaluated + evaluates, session.partsEvaluated, "$part edited: the parts it reaches alone evaluated")
@@ -184,21 +184,21 @@ class CarriedEvaluationTest {
             session.beginGesture()
             DRAGS.forEach { to ->
                 session.dragTo(handlesShown(session)?.first, checkNotNull(handle.drag(to)))
-                // The clashes found before a drag are kept through it, and found again as it ends.
-                assertShownAsAfresh(session, "$part's top dragged $to mm", clashes = false)
+                // The collisions found before a drag are kept through it, and found again as it ends.
+                assertShownAsAfresh(session, "$part's top dragged $to mm", collisions = false)
             }
             session.endGesture()
-            session.searchClashes()
-            assertShownAsAfresh(session, "$part's top dragged and let go", clashes = true)
+            session.searchCollisions()
+            assertShownAsAfresh(session, "$part's top dragged and let go", collisions = true)
         }
     }
 
-    // Each part's volumes and points as the document evaluated afresh makes them, and the clashes where [clashes]: where
+    // Each part's volumes and points as the document evaluated afresh makes them, and the collisions where [collisions]: where
     // the window places the parts and frames them depends on the part being edited, which a session opened afresh is not in.
-    private fun assertShownAsAfresh(session: Session, what: String, clashes: Boolean) {
+    private fun assertShownAsAfresh(session: Session, what: String, collisions: Boolean) {
         val afresh = opened(session.document).shows()
         val shown = session.shows()
-        (listOf(RESULTS, DATUMS) + listOfNotNull(CLASHES.takeIf { clashes })).forEach {
+        (listOf(RESULTS, DATUMS) + listOfNotNull(COLLISIONS.takeIf { collisions })).forEach {
             assertEquals(afresh[it], shown[it], "$what, what is shown ${it + 1}: as the document evaluated afresh")
         }
     }
@@ -210,9 +210,9 @@ class CarriedEvaluationTest {
         // How far up a face's normal points for it to count as a top.
         const val NORMAL_UP = 0.99
 
-        // Where among what [shows] lists stand each part's volumes, the clashes and each part's points.
+        // Where among what [shows] lists stand each part's volumes, the collisions and each part's points.
         const val RESULTS = 0
-        const val CLASHES = 2
+        const val COLLISIONS = 2
         const val DATUMS = 4
         val DRAGS = listOf(2.0, 5.0, 3.0)
     }

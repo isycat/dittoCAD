@@ -27,7 +27,7 @@ private val asker = Executors.newSingleThreadExecutor { work -> Thread(work, "di
 
 /**
  * [ask] run on a thread of its own, the caller never waiting on it: a collection asked for, even one beside the app,
- * holds the thread that asks till its cycle ends, and the window's thread asked as each clash search ended, 370 to
+ * holds the thread that asks till its cycle ends, and the window's thread asked as each collision search ended, 370 to
  * 780 ms each time, every 5 s while searches ran (the RC buggy on the PC, 2026-11-26). Asks while one is waiting to
  * begin come to that one.
  */

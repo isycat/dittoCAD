@@ -22,5 +22,5 @@ object OrbitStarts {
 
 /** What works behind the window of [session] now, as a view drag starts: what its log names; "nothing" where none. */
 internal fun behindOf(session: Session): String =
-    listOfNotNull("evaluating".takeIf { session.evaluating }, "clashes".takeIf { session.clashSearch != null })
+    listOfNotNull("evaluating".takeIf { session.evaluating }, "collisions".takeIf { session.collisionSearch != null })
         .joinToString("+").ifEmpty { "nothing" }

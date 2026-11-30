@@ -333,7 +333,7 @@ internal class Basis(val degree: Int, knots: List<Double>) {
 /**
  * The functions kept at a parameter ([Basis.fill]) by the thread that is their [owner]: rewritten in place by it, read
  * only by it, and taken for another's by any other thread, which keeps its own. A copy made each time a parameter was
- * asked twice running was a tenth of what a clash search left behind it.
+ * asked twice running was a tenth of what a collision search left behind it.
  */
 private class KeptFunctions(val owner: Any) {
     var t = Double.NaN
@@ -410,7 +410,7 @@ private fun leastBeside(p: Vec3, at: Vec3, lower: Vec3?, higher: Vec3?, axis: Ve
 /**
  * [leastBeside] of the neighbours [take]n, about [at] and its unit [axis], worked out in numbers alone: asked of
  * thousands of points a second by a search for the nearest point, which made a list and a vector for each step of it:
- * most of the clash search's garbage.
+ * most of the collision search's garbage.
  */
 private class NearBeside(private val at: Vec3, private val axis: Vec3) {
     private var any = false
@@ -634,7 +634,7 @@ private fun bend(low: Double, high: Double, lower: Vec3?, at: Vec3, higher: Vec3
  */
 private fun headed(point: Vec3, slope: Vec3, turn: Vec3, p: Vec3, reach: Double): Double {
     // Worked out number by number: asked of every point of the spread near a point sought, its vectors were a tenth of
-    // what a clash search left behind it.
+    // what a collision search left behind it.
     var x = 0.0
     repeat(MODEL_STEPS) {
         val tx = slope.x + turn.x * x
@@ -1376,16 +1376,15 @@ data class BSplineSurface(
     internal val edgeFit: Double get() = maxOf(LOOSEST_FIT, fileAccuracy)
 
     /** How sharply each open side of the surface bends along itself ([SideBends.read]). */
-    internal val sideBends: SideBends by lazy {
-        shapeRead.sideBends ?: SideBends.read(this, basisU.samples, basisV.samples, closedU).also { shapeRead.sideBends = it }
-    }
+    internal val sideBends: SideBends
+        get() = shapeRead.sideBends ?: SideBends.read(this, basisU.samples, basisV.samples, closedU).also { shapeRead.sideBends = it }
 
     /** How sharply the surface bends, proven piece by piece of its knot spans, and the points its net closes to ([SurfaceBends.of]). */
-    internal val bends: SurfaceBends by lazy { shapeRead.bends ?: SurfaceBends.of(this).also { shapeRead.bends = it } }
+    internal val bends: SurfaceBends get() = shapeRead.bends ?: SurfaceBends.of(this).also { shapeRead.bends = it }
 
     /**
      * [distanceHessian]'s form along [along], `aᵀ H a`, worked number by number: a point's every step onto a curve two
-     * surfaces meet in asks it of both, and the matrices, pairs and lists each made were most of the garbage a clash
+     * surfaces meet in asks it of both, and the matrices, pairs and lists each made were most of the garbage a collision
      * search's traces left. Past a side, where [hessian] measures the bend, that measure's form.
      */
     internal fun distanceBendAlong(p: Vec3, along: Vec3): Double {
@@ -1484,11 +1483,10 @@ data class BSplineSurface(
      * The surface at its spread of parameters and what is laid out round them ([SpreadShape]), read once of its shape
      * and shared with its copies ([shapeRead]), evaluated on a copy of its own that no search is made on.
      */
-    private val spread: SpreadShape by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        shapeRead.spread ?: copy().let { clean ->
+    private val spread: SpreadShape
+        get() = shapeRead.spread ?: copy().let { clean ->
             SpreadShape(basisU, basisV) { uv -> clean.evaluated(uv, beforeU = false, beforeV = false) }
         }.also { shapeRead.spread = it }
-    }
 
     /** The surface at the [i]-th of its spread of parameters along u and the [j]-th along v, kept once worked out. */
     private fun spreadAt(i: Int, j: Int): Value = spread.valueAt(i, j)
@@ -2127,8 +2125,8 @@ data class BSplineSurface(
      * The surface's pieces each in a box, in a tree: a piece lies within the hull of the control points that draw it,
      * their weights positive, so what passes none of the boxes passes clear of the surface.
      */
-    private val pieceTree: BoxTree by lazy {
-        shapeRead.pieceTree ?: BoxTree(
+    private val pieceTree: BoxTree
+        get() = shapeRead.pieceTree ?: BoxTree(
             basisU.pieces.flatMap { i ->
                 basisV.pieces.map { j ->
                     val points = (i - degreeU..i).flatMap { net[it].subList(j - degreeV, j + 1) }
@@ -2136,7 +2134,6 @@ data class BSplineSurface(
                 }
             },
         ).also { shapeRead.pieceTree = it }
-    }
 
     /**
      * The pieces the segment from [origin] along unit [direction] for [length] may come within [margin] of, each by
@@ -2298,7 +2295,7 @@ private class Model(val owner: Any) {
      * Where Newton's steps towards [p] on the model head in [MODEL_STEPS] steps, each no longer than [reachU] along u
      * and [reachV] along v: the least squares of each step on the flat model, with its bend added where the sum still
      * has a least value, worked out in numbers alone. A search for a nearest point models hundreds of thousands of these
-     * a second, and making a matrix, a step and a point for each was most of the clash search's garbage.
+     * a second, and making a matrix, a step and a point for each was most of the collision search's garbage.
      */
     fun steps(p: Vec3, reachU: Double, reachV: Double) {
         val uux = bends[0]
@@ -2637,7 +2634,7 @@ private class Models {
 
 /**
  * A surface's search state ([Stepping]) on each thread, begun afresh for each search: one made for every search was
- * a fortieth of what a clash search left behind it. Each is written and read only by the thread that made it.
+ * a fortieth of what a collision search left behind it. Each is written and read only by the thread that made it.
  */
 
 private class Steppings {

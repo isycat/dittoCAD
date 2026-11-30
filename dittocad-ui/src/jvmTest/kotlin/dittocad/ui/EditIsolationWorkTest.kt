@@ -17,9 +17,9 @@ import kotlin.test.assertTrue
 
 /**
  * Change isolation (README principles): an edit of one thing costs what it would if the rest of the document did not
- * exist. The same edit is made in a small document and a large one, evaluated, meshed and searched for clashes on one
+ * exist. The same edit is made in a small document and a large one, evaluated, meshed and searched for collisions on one
  * thread, and the work it does is counted in both: parts evaluated, bodies meshed, Booleans run,
- * pairs of parts asked whether they clash, and the bytes all of it allocates. Counted, never timed.
+ * pairs of parts asked whether they collide, and the bytes all of it allocates. Counted, never timed.
  *
  * The session shares its work out side by side (a body's faces are meshed so), on the pool the asking thread works in.
  * Asked from the common pool's caller, the asking thread works out only what the pool's threads leave it, more or fewer
@@ -60,7 +60,7 @@ class EditIsolationWorkTest {
         return threads.getThreadAllocatedBytes(Thread.currentThread().threadId())
     }
 
-    private fun Session.counted() = Work(partsEvaluated, bodiesMeshed, Booleans.runs, clashPairsAsked, allocated())
+    private fun Session.counted() = Work(partsEvaluated, bodiesMeshed, Booleans.runs, collisionPairsAsked, allocated())
 
     private operator fun Work.minus(by: Work) =
         Work(parts - by.parts, meshed - by.meshed, booleans - by.booleans, asked - by.asked, bytes - by.bytes)
@@ -79,10 +79,10 @@ class EditIsolationWorkTest {
     private fun perEdit(document: Document, edit: (Document, Int) -> Document): Work = alone {
         val session = Session(document, "isolated")
         session.view.enterPart(null)
-        session.searchClashes()
+        session.searchCollisions()
         val step = { k: Int ->
             session.changeDocument(edit(session.document, k))
-            session.searchClashes()
+            session.searchCollisions()
         }
         repeat(WARM_UP) { step(it) }
         val before = session.counted()
@@ -140,7 +140,7 @@ class EditIsolationWorkTest {
         repeat(WARM_SESSIONS) { perEdit(partsDocument(FEW), edit) }
         val (few, many, more) = counted(partsDocument(FEW), partsDocument(MANY_PARTS), partsDocument(MORE_PARTS), edit)
         assertEquals(1, few.parts, "the edited part alone evaluated")
-        // Each clashes: told so from the meshes, then measured.
+        // Each collisions: told so from the meshes, then measured.
         assertEquals(4 * 2, few.asked, "the edited part's four neighbours asked again, no other pair")
         assertIsolated("parts", few, many, more, MORE_PARTS - MANY_PARTS)
     }
@@ -189,7 +189,7 @@ class EditIsolationWorkTest {
         const val EDITS = 12
         const val HEIGHTS = 3
 
-        // Sessions of edits among few parts made before the parts are counted, so the clashing pairs' intersections are
+        // Sessions of edits among few parts made before the parts are counted, so the colliding pairs' intersections are
         // compiled as far as they will be.
         const val WARM_SESSIONS = 10
     }

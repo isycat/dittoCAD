@@ -23,9 +23,9 @@
     # 'rotate-volume' and 'turn-face-twice' (UiTurnChecks.kt), 'rotate-face-about-edge' and 'rotate-about-pivot'
     # (UiPivotChecks.kt), 'move-element-with-rotated-face' (UiElementChecks.kt), 'suppress-several'
     # (UiReportChecks.kt) build their own model and run on every deploy unasked. 'assembly-reports' (UiReportChecks.kt)
-    # reads an assembly with clashes, instances and assemblies (the RC buggy): its warnings, the inspector's marks and
+    # reads an assembly with collisions, instances and assemblies (the RC buggy): its warnings, the inspector's marks and
     # links, Ctrl on a face adding a part. It opens the file on its own, the engine behind, and waits up to 5 minutes for
-    # the clash search's first warnings. 'stands-as-filed' (UiStandsAsFiled.kt) opens an assembly looked at whole and
+    # the collision search's first warnings. 'stands-as-filed' (UiStandsAsFiled.kt) opens an assembly looked at whole and
     # checks every solid is drawn where the file places it and the view opens upright; give each assembly its own entry.
     # @{ File = '<step file>'; Edits = @('ball-cut', 'sketch-bar', 'pattern-parts') }
     # @{ File = '<assembly step file>'; Edits = @('assembly-reports', 'delete-linked') }

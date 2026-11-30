@@ -25,7 +25,7 @@ import kotlin.test.assertTrue
  * A face's volume, area and moments are summed over many points of its surface, each point's derivatives crossed and
  * weighed, and its edges' points are found on it and on their curves. Every point made a pair, the evaluation's three
  * vectors and five more for the products and the integrals that held them, and every step of a search boxed the ends
- * of its stretch: a clash search's volumes left a fifth of its garbage behind them.
+ * of its stretch: a collision search's volumes left a fifth of its garbage behind them.
  */
 @Alone
 class MeasureGarbageJvmTest {

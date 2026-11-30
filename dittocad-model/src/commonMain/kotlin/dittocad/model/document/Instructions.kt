@@ -39,6 +39,7 @@ fun ExtrudeFeature.instruction(name: String): Checked<Solid.Extrusion>? {
                 maths(shape.radius, "radius"),
                 maths(shape.sides, "sides"),
                 maths(shape.angle, "angle"),
+                shape.walls.map { maths(it, "wall") },
             )
             is ProfileDefinition.Sketched, is ProfileDefinition.Face, is ProfileDefinition.Frozen ->
                 error("a sketch's regions and a face's have no instruction")
@@ -64,7 +65,7 @@ val ExtrudeFeature.expressions: List<String>
     get() = listOf(distance) + when (val shape = profile) {
         is ProfileDefinition.Rectangle -> origin + listOf(shape.width, shape.height)
         is ProfileDefinition.Circle -> origin + listOf(shape.radius)
-        is ProfileDefinition.Polygon -> origin + listOf(shape.radius, shape.sides, shape.angle)
+        is ProfileDefinition.Polygon -> origin + listOf(shape.radius, shape.sides, shape.angle) + shape.walls
         is ProfileDefinition.Sketched, is ProfileDefinition.Face, is ProfileDefinition.Frozen -> emptyList()
     }
 

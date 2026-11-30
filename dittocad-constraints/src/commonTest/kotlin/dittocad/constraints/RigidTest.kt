@@ -66,8 +66,8 @@ class RigidTest {
 
     @Test
     fun fixedRelationsThatDisagreeAreStillNamed() {
-        val clash = Relation.Fixed(origin(2), origin(3), Transform.translation(Vec3(1.0, 0.0, 0.0)))
-        val placed = assertIs<Placement.Conflict>(AssemblySolver().place(heldFast(3).let { it.copy(relations = it.relations + clash) }))
+        val collision = Relation.Fixed(origin(2), origin(3), Transform.translation(Vec3(1.0, 0.0, 0.0)))
+        val placed = assertIs<Placement.Conflict>(AssemblySolver().place(heldFast(3).let { it.copy(relations = it.relations + collision) }))
         assertTrue(placed.conflicting.isNotEmpty())
     }
 

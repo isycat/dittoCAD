@@ -119,12 +119,17 @@ private fun extrusionOf(solid: Solid.Extrusion): String {
     return if (solid.origin == Point.ORIGIN) drawn else "$drawn.move(${solid.origin.coordinates.joinToString { kotlinOf(it) }})"
 }
 
-/** A polygon's arguments as a script writes them, its radius, sides and [height] where it has one, then its angle unless it is none. */
-private fun polygonArguments(polygon: Profile.Polygon, height: Expression? = null): String = (
-    listOfNotNull(kotlinOf(polygon.radius), kotlinOf(polygon.sides), height?.let(::kotlinOf)) +
-        listOfNotNull(kotlinOf(polygon.angle).takeUnless { (polygon.angle as? Expression.Literal)?.number?.toDouble() == 0.0 })
-    )
-    .joinToString()
+/**
+ * A polygon's arguments as a script writes them, its radius, sides and [height] where it has one, then its angle unless
+ * it is none, then each of its walls where it is no longer regular, the angle written before them.
+ */
+private fun polygonArguments(polygon: Profile.Polygon, height: Expression? = null): String {
+    val unturned = (polygon.angle as? Expression.Literal)?.number?.toDouble() == 0.0 && polygon.walls.isEmpty()
+    return (
+        listOfNotNull(kotlinOf(polygon.radius), kotlinOf(polygon.sides), height?.let(::kotlinOf)) +
+            listOfNotNull(kotlinOf(polygon.angle).takeUnless { unturned }) + polygon.walls.map(::kotlinOf)
+        ).joinToString()
+}
 
 /** A gear as a script writes it, `gear(2.mm, 20, 10.mm, helix = 20.deg)`: each size it is not made with as nothing named. */
 private fun gearOf(solid: Solid.Gear): String {

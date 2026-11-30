@@ -14,7 +14,7 @@ import kotlin.test.assertTrue
  * A ball rolled along a curve where two surfaces meet sweeps a tube round it, and every point a trace across that tube
  * steps to is found on the curve: Newton's steps along it, each asking how both surfaces bend there. Each step made a
  * matrix for each surface's bend, vectors for every sum, pairs for its state and its numbers boxed; on the buggy that
- * was most of a clash search's garbage, near a gigabyte a second, and the pauses it brought reached the views' frames.
+ * was most of a collision search's garbage, near a gigabyte a second, and the pauses it brought reached the views' frames.
  * The bends are now numbers, the surfaces' gradients found once a step, and the steps loops: a fifth of that is left.
  */
 @Alone

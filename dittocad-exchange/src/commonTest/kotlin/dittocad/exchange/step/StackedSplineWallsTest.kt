@@ -18,7 +18,7 @@ private const val CLOSE = 1e-6
 
 /**
  * Round shims stacked on one axle, as the RC buggy's: the file writes each one's wall as two rational B-spline halves
- * of one tall wall, from the lowest shim's bottom to the highest's top, each shim's faces a band of it. The clash search
+ * of one tall wall, from the lowest shim's bottom to the highest's top, each shim's faces a band of it. The collision search
  * could not intersect two of them ("two surfaces meet in too intricate a curve"): a B-spline face was boxed as its whole
  * surface, so shims far apart were met, and two walls of one surface were traced as if they crossed.
  */

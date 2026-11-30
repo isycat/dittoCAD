@@ -83,18 +83,22 @@ class FaceMoveTest {
     }
 
     /**
-     * A floor raised goes as far as the low side of a slanted rim above it and no further. Past there the floor's rim
-     * and the slanted one cross on the wall between them, though neither has a corner to pass another.
+     * A floor raised goes on past the low side of a slanted rim above it, the rim then ending where the floor meets it,
+     * as the body cut there would (report 166), until it reaches the rim's high side and nothing is left.
      */
     @Test
-    fun aFloorRaisedGoesNoFurtherThanTheLowSideOfASlantedRimAboveIt() {
+    fun aFloorRaisedPastTheLowSideOfASlantedRimAboveItIsTheBodyCutThere() {
         val slant = box(40.0, 40.0, 20.0, Vec3(-20.0, -20.0, 0.0), "cut")
             .transformed(Transform.translation(Vec3(0.0, 0.0, 15.0)) after Transform.rotation(Vec3.X, SLANT))
         val slanted = Booleans.subtract(cylinder(10.0, 20.0), slant).orThrow()
         val range = Shells.moveRange(slanted, FaceName("cylinder.bottom"))
-        val low = 15.0 - 10.0 * tan(SLANT)
-        assertTrue(abs(range.start + low) <= 2e-3, "up as far as the rim's low side at $low: $range")
+        val (low, high) = 15.0 - 10.0 * tan(SLANT) to 15.0 + 10.0 * tan(SLANT)
+        assertTrue(abs(range.start + high) <= 2e-3, "up as far as the rim's high side at $high: $range")
         assertEquals(Double.POSITIVE_INFINITY, range.endInclusive, "and down without end")
+        val raised = (low + high) / 2.0
+        val cut = Booleans.subtract(slanted, box(40.0, 40.0, raised, Vec3(-20.0, -20.0, 0.0), "below")).orThrow()
+        val moved = Shells.moveFace(slanted, FaceName("cylinder.bottom"), -raised).orThrow()
+        assertNear(checkedProperties(cut).volume, checkedProperties(moved).volume, 1e-9, "raised past the low side, the body cut there")
     }
 
     @Test

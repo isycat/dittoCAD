@@ -525,7 +525,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             orders.placedOf(part, end),
             orders.taken(),
             end.inOrder,
-            spaceSketchesOf(run.sketches.keys.map(part::feature), scope.inScope, end.bodies),
+            spaceSketchesOf(run.sketches.keys.map(part::feature), scope.inScope, end.bodies, placed),
             end.joins,
             run.solver.heldAmong(end.bodies, end.outcomes, part),
             end.acted,
@@ -2085,8 +2085,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         private fun sweep(definition: SweepFeature): Computed {
             val (regions, frame) = regionsIn(definition.profile, "a sweep carries", "carry")
             val whole = sweptPath(definition.path, frame, linkable, tolerance.linear) { curves ->
-                val space = (run.part.featureOrNull(curves.sketch)?.definition as? SketchFeature)?.sketch?.space
-                space?.let { spacePathOf(it, curves, frame, solveSpaceSketch(it, parameters, linkable).points, tolerance.linear) }
+                run.spacePath(curves, frame, linkable, tolerance.linear)
                     ?: sweepPathOf(curves, frame, regions.first(), run, linkable)
             }
             val made =
@@ -3366,7 +3365,7 @@ private fun scopeOf(part: Part, shared: List<Parameter>): Scope {
     val (ofDocument, documentProblems) = parameterValues(shared, ParameterScope.DOCUMENT)
     val own = part.parameters.mapTo(HashSet()) { it.name }
     val (inScope, partProblems) = parameterValues(part.parameters, ParameterScope.PART, ofDocument - own)
-    val clashes = shared.filter { it.name in own }.map {
+    val collisions = shared.filter { it.name in own }.map {
         Problem(
             "${it.name} is also a parameter of the document; this part uses its own value",
             parameter = it.name,
@@ -3376,7 +3375,7 @@ private fun scopeOf(part: Part, shared: List<Parameter>): Scope {
     }
     val ofDocumentExactly = exactValues(shared, ofDocument.keys, emptyMap())
     val exact = exactValues(part.parameters, inScope.keys, ofDocumentExactly - own)
-    return Scope(inScope, ofDocument, documentProblems + clashes + partProblems, exact)
+    return Scope(inScope, ofDocument, documentProblems + collisions + partProblems, exact)
 }
 
 /**
@@ -3813,4 +3812,20 @@ private fun Ledger.replayOnto(target: Ledger) {
         (mine as? CarriedMap<Any?, Any>)?.replayOnto(theirs as MutableMap<Any?, Any>)
     }
     (used as? CarriedSet)?.addedInto(target.used)
+}
+
+/**
+ * The path the 3D lines [curves] picks make among [bodies] for a profile on [frame], within [linear]; null where any
+ * curve it picks is not a 3D line.
+ */
+private fun PartEvaluator.Run.spacePath(
+    curves: PathReference.Curves,
+    frame: Frame,
+    bodies: Map<BodyId, Body>,
+    linear: Double,
+): SweepPath? {
+    val space = (part.featureOrNull(curves.sketch)?.definition as? SketchFeature)?.sketch?.space
+        ?.takeIf { space -> curves.curves.all { it in space.linesById } } ?: return null
+    val plane = uses.solveOf(curves.sketch, bodies)?.let { solve -> frameOf(curves.sketch, bodies)?.let(solve::on) }
+    return spacePathOf(space, curves, frame, solveSpaceSketch(space, parameters, bodies, planePointsOf(plane)).points, linear)
 }

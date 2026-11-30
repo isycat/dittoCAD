@@ -15,11 +15,13 @@ import androidx.compose.material.icons.automirrored.outlined.CallSplit
 import androidx.compose.material.icons.outlined.Autorenew
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCut
+import androidx.compose.material.icons.outlined.CropFree
 import androidx.compose.material.icons.outlined.FilterNone
 import androidx.compose.material.icons.outlined.Flip
 import androidx.compose.material.icons.outlined.LineStyle
 import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.material.icons.outlined.Upload
+import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -78,6 +80,12 @@ fun RowScope.SketchActions(workspace: Workspace, session: Session) {
     ConstraintKind.entries.forEach { kind ->
         val command = SketchCommands.constraintCommand(kind)
         ToolButton(kind.icon, kind.title + keysOf(workspace, command), lit = mode.arming == kind) { workspace.runCommand(command) }
+    }
+    ToolButton(Icons.Outlined.ViewInAr, "3D: draw lines off the plane" + keysOf(workspace, SketchCommands.DRAW_3D), lit = mode.threeD) {
+        workspace.runCommand(SketchCommands.DRAW_3D)
+    }
+    ToolButton(Icons.Outlined.CropFree, "Look at plane" + keysOf(workspace, SketchCommands.LOOK_AT_PLANE), lit = mode.lookedFrom != null) {
+        workspace.runCommand(SketchCommands.LOOK_AT_PLANE)
     }
     ToolButton(Icons.Outlined.LineStyle, "Construction" + keysOf(workspace, SketchCommands.CONSTRUCTION), lit = mode.construction) {
         workspace.runCommand(SketchCommands.CONSTRUCTION)

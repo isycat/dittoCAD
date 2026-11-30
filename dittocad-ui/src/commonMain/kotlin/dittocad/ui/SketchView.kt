@@ -49,7 +49,7 @@ fun SketchOverlay(session: Session, camera: () -> Camera, width: Int, height: In
     SideEffect { PanelWork.seen("SketchOverlay") }
     val mode = session.view.sketch
     val feature = mode.feature ?: return
-    val sketch = sketchOf(session, feature)?.takeIf { it.space == null } ?: return
+    val sketch = sketchOf(session, feature) ?: return
     val solved = session.evaluation.sketches[feature] ?: return
     val colors = MaterialTheme.colorScheme
     val palette =
@@ -511,9 +511,8 @@ class SketchPointer(
     ) :
         this(session, feature, { camera }, size, reach, hit)
 
-    // In a sketch in space, the pointer that places and picks there, which every press and move goes to.
-    private val space: SpacePointer? =
-        spaceOf(session, feature)?.let { SpacePointer(session, feature, cameraOf, size, reach, hit) }
+    // The pointer in 3D: it draws the Line tool's points off the plane, and picks and drags the 3D points and lines.
+    private val space = SpacePointer(session, feature, cameraOf, size, reach, hit)
 
     // The view as it is when the pointer asks: made with the viewport, it is not made again as the view turns.
     private val camera: Camera get() = cameraOf()
@@ -541,7 +540,10 @@ class SketchPointer(
     }
 
     /** The point, curve, text or region under [at]: a point first, as it is the smaller target, a region last. */
-    fun itemAt(at: Offset): SketchItem? = space?.itemAt(at) ?: planeItemAt(at).takeIf { space == null }
+    fun itemAt(at: Offset): SketchItem? = space.itemAt(at) ?: planeItemAt(at)
+
+    // Whether a click places a 3D line's next point: the Line tool, drawing in 3D.
+    private val drawsInSpace get() = mode.threeD && mode.tool == SketchTool.LINE
 
     private fun planeItemAt(at: Offset): SketchItem? {
         pointAt(at)?.let { return SketchItem.Point(it) }
@@ -617,7 +619,8 @@ class SketchPointer(
     } ?: Placed.Free(point)
 
     fun hover(at: Offset) {
-        space?.let { return it.hover(at) }
+        if (drawsInSpace) return space.hover(at)
+        mode.spaceAim = null
         mode.pointer = (pointAt(at)?.let { solved?.geometry?.points?.get(it) }) ?: onPlane(at)
         mode.hovered = mode.arming?.let { armedAt(it, at) } ?: itemAt(at).takeIf { mode.arming == null }
         mode.trimming = if (mode.tool == SketchTool.TRIM) trimAt(at) else null
@@ -628,7 +631,7 @@ class SketchPointer(
     }
 
     /** A click at [at]: it picks with the selection tool, and places the next point of the curve any other tool draws. */
-    fun click(at: Offset, adding: Boolean) = space?.click(at, adding) ?: planeClick(at, adding)
+    fun click(at: Offset, adding: Boolean) = if (drawsInSpace) space.click(at, adding) else planeClick(at, adding)
 
     private fun planeClick(at: Offset, adding: Boolean) {
         // A size waiting to be typed waits no more once anything else is clicked.
@@ -927,7 +930,11 @@ class SketchPointer(
      * A press at [at] that starts a drag: the sketch takes it with the selection tool when it lands on a point, or on a
      * curve, that can still move; a curve moves all its points together.
      */
-    fun grab(at: Offset): Boolean = space?.grab(at) ?: planeGrab(at)
+    fun grab(at: Offset): Boolean = when {
+        drawsInSpace -> false
+        mode.tool == SketchTool.SELECT && space.itemAt(at) != null -> space.grab(at)
+        else -> planeGrab(at)
+    }
 
     private fun planeGrab(at: Offset): Boolean {
         val solved = solved ?: return false
@@ -1015,7 +1022,7 @@ class SketchPointer(
     }
 
     /** Moves the dragged points as far as the pointer has come; the sketch solves from there, its constraints holding. */
-    fun dragTo(at: Offset) = space?.dragTo(at) ?: planeDragTo(at)
+    fun dragTo(at: Offset) = if (mode.spaceDragged != null) space.dragTo(at) else planeDragTo(at)
 
     private fun planeDragTo(at: Offset) {
         val sweep = mode.sweeping
@@ -1063,7 +1070,7 @@ class SketchPointer(
      * Lets the drag go: all it moved is one edit; a point let go on a point stays on it, halfway along a line stays
      * there, and on a curve stays on it.
      */
-    fun drop() = space?.drop() ?: planeDrop()
+    fun drop() = if (mode.spaceDragged != null) space.drop() else planeDrop()
 
     private fun planeDrop() {
         mode.sweeping?.let { return sweepDone(it) }

@@ -31,7 +31,8 @@ internal class PathCurves private constructor(
     private class Drawn(
         val id: FeatureId,
         val definition: SketchFeature,
-        val solved: Any,
+        val solved: SolvedSketch?,
+        val inSpace: SolvedSpaceSketch?,
         val curves: List<Pair<SketchCurveKey, List<Vec3>>>,
     ) {
         val boxes: List<Aabb?> = curves.map { (_, points) -> points.takeIf { it.isNotEmpty() }?.let(Aabb::of) }
@@ -93,27 +94,35 @@ internal class PathCurves private constructor(
             val kept = before?.drawn?.associateBy { it.id }.orEmpty()
             val drawn = features.filter { !it.suppressed && it.definition is SketchFeature }.mapNotNull { feature ->
                 val definition = feature.definition as SketchFeature
-                val solved: Any = (if (definition.sketch.space != null) spaces[feature.id] else sketches[feature.id])
-                    ?: return@mapNotNull null
-                kept[feature.id]?.takeIf { it.definition === definition && it.solved === solved }
-                    ?: Drawn(feature.id, definition, solved, curvesOf(feature.id, definition, solved))
+                val plane = sketches[feature.id]
+                val space = spaces[feature.id]
+                if (plane == null && space == null) return@mapNotNull null
+                kept[feature.id]?.takeIf { it.definition === definition && it.solved === plane && it.inSpace === space }
+                    ?: Drawn(feature.id, definition, plane, space, curvesOf(feature.id, definition, plane, space))
             }
             return PathCurves(features, sketches, spaces, drawn)
         }
 
-        // The curves of sketch [id], [definition] solved as [solved], each with the points it runs through in the model.
-        private fun curvesOf(id: FeatureId, definition: SketchFeature, solved: Any): List<Pair<SketchCurveKey, List<Vec3>>> {
+        // The curves of sketch [id], [definition] solved as [plane] and [space], each with the points it runs through in the model.
+        private fun curvesOf(
+            id: FeatureId,
+            definition: SketchFeature,
+            plane: SolvedSketch?,
+            space: SolvedSpaceSketch?,
+        ): List<Pair<SketchCurveKey, List<Vec3>>> {
             val sketch = definition.sketch
-            return when (solved) {
-                // A sketch in space: its lines, from point to point as solved.
-                is SolvedSpaceSketch -> checkNotNull(sketch.space).lines.filterNot { it.construction }.map { line ->
-                    SketchCurveKey(id, line.id) to listOfNotNull(solved.points[line.start], solved.points[line.end])
-                }
-                is SolvedSketch -> sketch.curves.filterNot { it.construction }.map { curve ->
+            val flat = plane?.let { solved ->
+                sketch.curves.filterNot { it.construction }.map { curve ->
                     SketchCurveKey(id, curve.id) to curvePoints(curve, solved).map { lifted(solved.frame, it) }
                 }
-                else -> emptyList()
-            }
+            }.orEmpty()
+            // Its 3D lines, from point to point as solved.
+            val lines = space?.let { solved ->
+                sketch.space?.lines.orEmpty().filterNot { it.construction }.map { line ->
+                    SketchCurveKey(id, line.id) to listOfNotNull(solved.points[line.start], solved.points[line.end])
+                }
+            }.orEmpty()
+            return flat + lines
         }
 
         /**

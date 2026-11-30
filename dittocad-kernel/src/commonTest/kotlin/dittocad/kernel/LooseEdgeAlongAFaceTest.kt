@@ -20,7 +20,7 @@ import kotlin.test.assertSame
  * A file's edges that lie off where they should, met by a face level with the edge (the M10 coupler's thread, its top
  * edge half a micron off the thread's face and its side ending a third of a micron along the top edge from its corner, under the
  * collet body's flange level with the coupler's top). The cut where the flange meets the thread ran beside the top edge
- * and stopped where the side's curve ends, not at the corner: a sliver between, and the clash refused.
+ * and stopped where the side's curve ends, not at the corner: a sliver between, and the collision refused.
  */
 class LooseEdgeAlongAFaceTest {
     /** A side whose curve ends beside its corner is crossed there at the corner: it is not split beside it. */

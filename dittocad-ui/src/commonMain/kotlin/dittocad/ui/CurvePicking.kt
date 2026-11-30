@@ -100,7 +100,7 @@ fun Session.pickCurve(curve: SketchCurveKey, adding: Boolean, joined: Boolean) {
 fun Session.pickCurve(feature: FeatureId, curve: SketchCurveKey, adding: Boolean, joined: Boolean) {
     val now = (pathOf(feature) as? PathReference.Curves)?.takeIf { it.sketch == curve.sketch }?.curves.orEmpty()
     val space = spaceOf(this, curve.sketch)
-    val chain = if (joined && space != null) {
+    val chain = if (joined && space != null && curve.curve in space.linesById) {
         spaceChain(space, curve.curve)
     } else if (joined) {
         sketchOf(this, curve.sketch)?.let { sketch ->

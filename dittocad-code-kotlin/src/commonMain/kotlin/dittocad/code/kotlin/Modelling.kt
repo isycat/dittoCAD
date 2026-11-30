@@ -596,12 +596,23 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
     private fun profiles(): List<CustomFunctionDefinition> {
         val (l, a, s) = ScriptType.entries.map { it.written }
         return listOf(
-            global("prism", s, listOf("radius" to l, "sides" to "Int", "height" to l, "angle" to a), defaults = NO_TURN) { i, args ->
+            // A prism's walls, after its angle, each how far that wall stands out from a regular prism's: none while regular.
+            global(
+                "prism",
+                s,
+                listOf("radius" to l, "sides" to "Int", "height" to l, "angle" to a, "walls" to l),
+                vararg = true,
+                defaults = NO_TURN,
+            ) {
+                    i,
+                    args,
+                ->
                 val (radius) = lengths(args, "prism", "radius")
                 // Its sides and its angle are read as a polygon's; its height as a length, after its sides.
                 val (_, sides, tall, angle) = args
                 val height = measure(tall).also { run.role(it, "prism.height") }
-                solid(Solid.Extrusion("", polygonOf("prism", radius.expression, sides, angle, i), height.expression), i)
+                val polygon = polygonOf("prism", radius.expression, sides, angle, i).copy(walls = walls(args.last()))
+                solid(Solid.Extrusion("", polygon, height.expression), i)
             },
             global("rectangle", ScriptType.PROFILE.written, listOf("width" to l, "height" to l)) { i, args ->
                 val (width, height) = lengths(args, "rectangle", "width", "height")
@@ -611,12 +622,15 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
                 val (radius) = lengths(args, "circle", "radius")
                 profile(Outline(Profile.Circle(radius.expression)), i)
             },
-            global("polygon", ScriptType.PROFILE.written, listOf("radius" to l, "sides" to "Int", "angle" to a), defaults = NO_TURN) {
-                    i,
-                    args,
-                ->
+            global(
+                "polygon",
+                ScriptType.PROFILE.written,
+                listOf("radius" to l, "sides" to "Int", "angle" to a, "walls" to l),
+                vararg = true,
+                defaults = NO_TURN,
+            ) { i, args ->
                 val (radius) = lengths(args, "polygon", "radius")
-                profile(Outline(polygonOf("polygon", radius.expression, args[1], args[2], i)), i)
+                profile(Outline(polygonOf("polygon", radius.expression, args[1], args[2], i).copy(walls = walls(args.last()))), i)
             },
             member(ScriptType.PROFILE.written, "at", ScriptType.PROFILE.written, listOf("x" to l, "y" to l)) { i, subject, args ->
                 val (x, y) = lengths(args, "at", "x", "y")
@@ -754,6 +768,11 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
             made("rack", rack, Solid.Gear.GearKind.RACK, twice = false),
             made("herringboneRack", herringboneRack, Solid.Gear.GearKind.RACK, twice = true),
         )
+    }
+
+    /** How far each wall of a polygon stands out from a regular one's, a call's trailing lengths, each noting its role. */
+    private fun walls(list: RuntimeValue): List<Expression> = ((list as KotlinValueHolder<*>).value as List<*>).map {
+        measure(it as RuntimeValue).also { m -> run.role(m, "walls.offset") }.expression
     }
 
     /** A regular polygon of the call [kind]'s [radius], its [sides] and the [angle] its first corner is turned by, each noting its role. */

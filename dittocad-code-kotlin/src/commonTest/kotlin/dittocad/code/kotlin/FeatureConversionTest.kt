@@ -78,9 +78,9 @@ class FeatureConversionTest {
         val visual = converted(scripted, id)
         assertEquals("12 mm", visual.parameters.single { it.name == "size" }.expression)
         assertEquals(ExtrudeFeature(ProfileDefinition.Rectangle("size", "size"), "5 mm"), visual.feature(id).definition)
-        val clashing = scripted.withParameter("size", "3 mm")
-        val values = Evaluator(scripts = scripts).evaluate(clashing).parameters.inScope
-        assertIs<FeatureConversion.Refused>(clashing.converting(id, scripts, values))
+        val colliding = scripted.withParameter("size", "3 mm")
+        val values = Evaluator(scripts = scripts).evaluate(colliding).parameters.inScope
+        assertIs<FeatureConversion.Refused>(colliding.converting(id, scripts, values))
     }
 
     @Test
@@ -99,6 +99,22 @@ class FeatureConversionTest {
         val hexagon = 6 * kotlin.math.sqrt(3.0) / 4 * 100 * 8
         assertNear(hexagon, volumeOf(prism))
         assertNear(hexagon, volumeOf(code))
+        assertEquals(prism, converted(code))
+    }
+
+    @Test
+    fun aPrismNoLongerRegularConvertsToCodeAndBackWithItsWalls() {
+        val walls = listOf("1 mm") + List(5) { "0 mm" }
+        val prism = Part().adding("nut", ExtrudeFeature(ProfileDefinition.Polygon("10 mm", "6", "15 deg", walls), "8 mm")).first
+        val code = converted(prism)
+        assertEquals(
+            CodeFeature("val nut by volume(prism(10.mm, 6, 8.mm, 15.deg, 1.mm, 0.mm, 0.mm, 0.mm, 0.mm, 0.mm))\n"),
+            code.feature(plate).definition,
+        )
+        // One wall 1 mm out: a strip as long as the side, less the two corners where its neighbours close in.
+        val grown = (6 * kotlin.math.sqrt(3.0) / 4 * 100 + 10 - 1 / kotlin.math.sqrt(3.0)) * 8
+        assertNear(grown, volumeOf(prism))
+        assertNear(grown, volumeOf(code))
         assertEquals(prism, converted(code))
     }
 

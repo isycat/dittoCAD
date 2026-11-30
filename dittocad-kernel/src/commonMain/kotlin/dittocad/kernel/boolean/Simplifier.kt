@@ -270,7 +270,7 @@ internal class Simplifier(
      * One edge running from where [first] starts to where [second] ends, along [first]'s curve; none where that curve
      * does not run so: a curve that coincides with [second]'s but ends short of it, as one B-spline beside a longer one
      * does, reads both far ends at its own end, and an edge between them would run backwards (the RC buggy's damper and
-     * its spring seat, intersected, so stopped the clash search of the whole assembly).
+     * its spring seat, intersected, so stopped the collision search of the whole assembly).
      */
     private fun joinedEdge(first: Coedge, second: Coedge): Edge? {
         val start = first.startVertex

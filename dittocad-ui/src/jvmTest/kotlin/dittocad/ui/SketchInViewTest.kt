@@ -1,14 +1,15 @@
 package dittocad.ui
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performSemanticsAction
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.FeatureId
@@ -48,7 +49,9 @@ class SketchInViewTest {
     }
 
     private fun ComposeUiTest.button(title: String) {
-        onNodeWithContentDescription(title, substring = true).performClick()
+        // The bar scrolls along where it is wider than the window, its ends under the arrows that say so: pressed as the
+        // button itself, wherever the bar is scrolled.
+        onNodeWithContentDescription(title, substring = true).performSemanticsAction(SemanticsActions.OnClick)
         waitForIdle()
     }
 

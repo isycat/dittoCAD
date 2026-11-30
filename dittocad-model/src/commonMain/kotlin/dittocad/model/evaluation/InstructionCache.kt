@@ -297,6 +297,7 @@ internal class InstructionCache(private val tolerance: Tolerance) {
                 wholeSides(shape.sides, measure(shape.sides, Dimension.NONE, "sides", values)),
                 measure(shape.angle, Dimension.ANGLE, "angle", values),
                 centre = at,
+                walls = shape.walls.map { length(it, "wall") },
             )
             is Profile.Sketched, is Profile.Faced -> null
         }

@@ -241,9 +241,9 @@ class PartView(internal val session: Session) {
             session.joined().placements,
             session.gesturing,
             peeksUnder,
-            // The overlap of the clash picked, the one drawn (owner report 573): the same list while its pair's answer
+            // The overlap of the collision picked, the one drawn (owner report 573): the same list while its pair's answer
             // stands, so a search going on draws nothing anew (Wabeco: a drawing a step while its pairs were asked).
-            session.pickedClash()?.takeUnless { inPart }?.let { session.clashing?.overlapOf(it) },
+            session.pickedCollision()?.takeUnless { inPart }?.let { session.colliding?.overlapOf(it) },
         )
         lastDrawing?.takeIf { it.first == made }?.second ?: drawingOf(tool).also { lastDrawing = made to it }
     }
@@ -326,12 +326,12 @@ class PartView(internal val session: Session) {
         val others = othersNow(OthersKept.Source(parts, seenAs, session.evaluated, placements))
         val after = others.bodies
         val aside = others.asideOf(seenAs)
-        // With the document looked at whole, a tool stands where its part does, and where parts clash is drawn see-through
+        // With the document looked at whole, a tool stands where its part does, and where parts collide is drawn see-through
         // in red over them.
         val shownTools = if (inPart) {
             tools
         } else {
-            tools.map { if (placedOwn == Transform.IDENTITY) it else it.movedBy(placedOwn) } + session.clashBodies()
+            tools.map { if (placedOwn == Transform.IDENTITY) it else it.movedBy(placedOwn) } + session.collisionBodies()
         }
         // The other parts' volumes drawn after the part's own as found for the drawing before, where nothing is hidden and
         // no tool shown: a step of one part's edit finds where its own volumes' faces stand alone.
@@ -520,11 +520,11 @@ class PartView(internal val session: Session) {
      * the session or the view per face.
      */
     internal fun reacher(): PicksReach {
-        // Where parts clash is drawn to be seen, not picked; in an assembly, only its own parts are.
+        // Where parts collide is drawn to be seen, not picked; in an assembly, only its own parts are.
         if (!inPart) {
             val within = assembly?.let { id -> session.document.partsWithin(id).mapTo(HashSet()) { it.id } }
             val drawing = drawing
-            return PicksReach.ofBodies { body -> !clashing(body) && (within == null || drawing.partOf(body) in within) }
+            return PicksReach.ofBodies { body -> !colliding(body) && (within == null || drawing.partOf(body) in within) }
         }
         val (drawing, part, editing) = Triple(drawing, session.part, editing)
         // A context reaches every body its feature could take where it is, for a click to add it or take it away

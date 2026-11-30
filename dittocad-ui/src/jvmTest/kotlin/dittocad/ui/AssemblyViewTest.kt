@@ -42,7 +42,7 @@ class AssemblyViewTest {
         assertTrue(!session.view.inPart, "an assembly opens looked at whole, every part's faces to pick")
         val (made, instances) = document.parts.partition { it.link == null }
         made.forEach { assertEquals(Transform.IDENTITY, session.seenFromActive(it.id), "${it.name} stands where it is made") }
-        val drawn = session.view.drawing.scene.bodies.filterNot { clashing(it.id) }.map { it.body }
+        val drawn = session.view.drawing.scene.bodies.filterNot { colliding(it.id) }.map { it.body }
         assertEquals(3, drawn.size, "the base, the block and its instance")
         val bodies = made.flatMap { part -> session.resultOf(part.id).scene.bodies.map { it.body } }
         assertTrue(bodies.all { body -> drawn.any { it === body } }, "each part drawn as made, none moved")
@@ -57,7 +57,7 @@ class AssemblyViewTest {
     @Test
     fun anAssemblyOpensFramedWhole() {
         val session = Session(checkNotNull(assemblyOf(StepSplit.of(text, "stand"), "stand.step")), "stand")
-        val drawn = session.view.drawing.scene.bodies.filterNot { clashing(it.id) }.map { it.body.bounds }.reduce(Aabb::union)
+        val drawn = session.view.drawing.scene.bodies.filterNot { colliding(it.id) }.map { it.body.bounds }.reduce(Aabb::union)
         assertEquals(Camera.framing(drawn).target, session.view.camera.target, "framed about everything drawn")
         assertEquals(Camera.framing(drawn).distance, session.view.camera.distance, 1e-9)
     }

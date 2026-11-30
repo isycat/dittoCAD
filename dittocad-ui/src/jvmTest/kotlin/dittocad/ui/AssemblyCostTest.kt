@@ -46,7 +46,7 @@ class AssemblyCostTest {
         assertEquals(2 * products, session.document.parts.size, "a part per use, the second an instance")
         assertEquals(products, session.filesRead, "each product read once")
         assertEquals(products, session.bodiesMeshed, "and meshed once")
-        assertEquals(2 * products, session.view.drawing.scene.bodies.count { !clashing(it.id) }, "every use drawn")
+        assertEquals(2 * products, session.view.drawing.scene.bodies.count { !colliding(it.id) }, "every use drawn")
     }
 
     @Test

@@ -12,7 +12,7 @@ import kotlin.test.assertTrue
 
 /**
  * Where a wavy spline edge passes to and fro through a spline sheet, as a thread's edge through the other part's thread
- * in a clash search: each turn of its distance between two crossings is placed by golden section, a search of the
+ * in a collision search: each turn of its distance between two crossings is placed by golden section, a search of the
  * sheet's spread at every step, and it went on to sixty steps, far past where the distance found changes by a share of
  * the tolerance. A turn that already lies past the sheet by more than the tolerance is placed no further: which side it
  * lies on is all a crossing is told by.

@@ -25,11 +25,11 @@ internal fun pointerRateCheck(layer: SkiaLayer, session: Session, middle: Pair<I
     val camera = onWindow { session.view.camera }
     // Once first, uncounted, so neither is the first the app makes cold.
     motion(layer, session, middle, BASE_RATE, pace)
-    // Both made while nothing came from behind: a clash found, or an evaluation done, during one motion and not the other
+    // Both made while nothing came from behind: a collision found, or an evaluation done, during one motion and not the other
     // recomposed the interface for it, and Support Wabeco's faster motion counted 13% more compositions than its slower
-    // as the clash search went on (2026-11-19). Made again where something came, as the search may run for minutes.
+    // as the collision search went on (2026-11-19). Made again where something came, as the search may run for minutes.
     // What works behind let finish first, as far as it does in [SETTLE_MOST]: a search that goes on longer still leaves
-    // pairs quiet between its clashes.
+    // pairs quiet between its collisions.
     val settling = System.nanoTime()
     while (onWindow { session.workingBehind() } && System.nanoTime() - settling < SETTLE_MOST) Thread.sleep(LOOK_MILLIS)
     var came = emptyList<String>()

@@ -185,7 +185,7 @@ class PartClickWhileOpeningTest {
             event.eventType.name == ALLOCATIONS && event.thread?.javaThreadId in threads
         }.sortedBy { it.startTime }
         // A thread's first sample weighs all it made since it began, the file read before the recording started included:
-        // the test's thread's first weighed a gigabyte, its read, and was shown as the clash search's work (2026-11-19).
+        // the test's thread's first weighed a gigabyte, its read, and was shown as the collision search's work (2026-11-19).
         val firsts = windows.distinctBy { it.thread?.javaThreadId }.toSet()
         windows.filter { event ->
             event !in firsts && !event.startTime.isBefore(span.first) && !event.startTime.isAfter(span.second) &&

@@ -87,7 +87,7 @@ enum class SettingsSection(val title: String, val icon: ImageVector) {
 /**
  * The settings, in a tab of their own, a page for each major section down a rail at their left: General, how views and
  * code volumes work and the panels' places, which can be put back; and Shortcuts, every command and the keys that
- * run it, changed by pressing new ones, with a clash with another command's keys shown as it is made.
+ * run it, changed by pressing new ones, with a collision with another command's keys shown as it is made.
  */
 @Composable
 fun SettingsPage(workspace: Workspace, modifier: Modifier = Modifier) {
@@ -248,7 +248,7 @@ private fun ModellingSettings(workspace: Workspace) {
 }
 
 /**
- * The keys of every command [query] finds, under the scheme they are kept in: each changed by pressing new ones, a clash
+ * The keys of every command [query] finds, under the scheme they are kept in: each changed by pressing new ones, a collision
  * with another command's keys shown as it is made.
  */
 @Composable
@@ -334,9 +334,9 @@ private fun KeysContent(workspace: Workspace, query: String) {
                     onScope = { scoped(command.id, it) },
                     change = ::change,
                 )
-                conflict?.takeIf { it.command == command.id }?.let { clash ->
-                    ConflictRow(workspace, clash, onUse = {
-                        change(clash.use)
+                conflict?.takeIf { it.command == command.id }?.let { collision ->
+                    ConflictRow(workspace, collision, onUse = {
+                        change(collision.use)
                         conflict = null
                     }, onCancel = { conflict = null })
                 }

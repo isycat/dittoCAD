@@ -22,7 +22,7 @@ import kotlin.test.assertTrue
 
 /**
  * A part's drag begins for what changed since the last drag began, whatever else the document holds (PERF-60): the
- * other parts' boxes the snapping and the clash lookups go down are kept from drag to drag, the part moved by the last
+ * other parts' boxes the snapping and the collision lookups go down are kept from drag to drag, the part moved by the last
  * drag alone boxed again, and nothing of any other part is read. The same second drag among 40 parts and among 1,000,
  * counted on one thread: parts boxed, and the bytes its press and first step allocate. Counted, never timed.
  */
@@ -84,7 +84,7 @@ class DragStartWorkTest {
             val first = drag(it)
             assertTrue(!first.blocked, "the first drag went")
             session.endGesture()
-            session.searchClashes()
+            session.searchCollisions()
         }
         // Each drag counted is its press and first step alone, its letting go not; their average.
         var bytes = 0L
@@ -99,7 +99,7 @@ class DragStartWorkTest {
             assertTrue(!counted.blocked, "the drag counted went")
             next = counted
             session.endGesture()
-            session.searchClashes()
+            session.searchCollisions()
         }
         val boxes = assertNotNull(session.keptBoxes)
         Work(boxes.partsBoxed, boxes.partsLookedAt, assertNotNull(next?.dragging).jointsRelated, bytes / COUNTED)

@@ -319,7 +319,7 @@ private fun notesFound(session: Session, own: FaceSizesFound): Notes = when (val
     }.orEmpty().let { Notes { _, _ -> it } }
     // A part picked whole, the document looked at whole, says how it can still move, over its middle.
     is Selection.Part -> (session.freedomShown(picked.id) + session.partDragSnapShown()).let { Notes { _, _ -> it } }
-    // Two parts picked whole show the least clearance between them. A clash is a warning, its overlap drawn, never
+    // Two parts picked whole show the least clearance between them. A collision is a warning, its overlap drawn, never
     // written on the model (owner report 573).
     is Selection.Rows -> session.partClearanceShown().let { Notes { _, _ -> it } }
     Selection.Empty -> Notes { _, _ -> emptyList() }

@@ -427,7 +427,7 @@ class JoinTest {
     private fun offersAsEveryPair(where: Vec3, turned: Boolean): Boolean {
         val at = Transform.translation(where) after (if (turned) Transform.rotation(Vec3.X, PI / 2) else Transform.IDENTITY)
         session.changeDocument(Joining.placing(session.document, mapOf(p2 to at)))
-        val faces = session.view.shown.faces.filterNot { it.body.startsWith(CLASH) }
+        val faces = session.view.shown.faces.filterNot { it.body.startsWith(COLLISION) }
         val (mine, theirs) = faces.partition { session.view.drawing.partOf(it.body) == p2 }
         val every = mine.flatMap { one -> theirs.mapNotNull { other -> everyPairFit(other, one)?.let { Triple(other, one, it) } } }
             .minByOrNull { it.third.second }

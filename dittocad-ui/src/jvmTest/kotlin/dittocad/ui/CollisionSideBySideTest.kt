@@ -14,11 +14,11 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * A clash search asking several pairs of parts side by side, each on bodies of its own: every answer, and the work
+ * A collision search asking several pairs of parts side by side, each on bodies of its own: every answer, and the work
  * counted, as the same search asking one pair at a time finds them.
  */
-class ClashSideBySideTest {
-    // A row of rods and blocks, each into the next, some turned about the row: ten pairs whose boxes meet, most clashing.
+class CollisionSideBySideTest {
+    // A row of rods and blocks, each into the next, some turned about the row: ten pairs whose boxes meet, most colliding.
     private val document: Document = (0 until PARTS).fold(Document() to emptyList<PartId>()) { (made, ids), k ->
         val profile = if (k % 2 == 0) ProfileDefinition.Circle("4 mm") else ProfileDefinition.Rectangle("8 mm", "8 mm")
         val (next, id) = if (k == 0) made to PartId("P1") else made.addingPart("Part $k")
@@ -37,7 +37,7 @@ class ClashSideBySideTest {
 
     private val opened = Session(document, "side by side")
 
-    private fun search(width: Int, onOwnThreads: Boolean): Clashing.Search = Clashing.Search(
+    private fun search(width: Int, onOwnThreads: Boolean): Colliding.Search = Colliding.Search(
         opened.document,
         { opened.resultOf(it).evaluation },
         assertNotNull(opened.placing),
@@ -46,20 +46,20 @@ class ClashSideBySideTest {
         onOwnThreads = onOwnThreads,
     )
 
-    private fun searched(width: Int, onOwnThreads: Boolean): Clashing.Search =
+    private fun searched(width: Int, onOwnThreads: Boolean): Colliding.Search =
         search(width, onOwnThreads).also { search -> while (!search.done) search.step() }
 
     /**
-     * Asked three at a time on threads of their own, the pairs come to the clashes, the very volumes, and the pairs not
+     * Asked three at a time on threads of their own, the pairs come to the collisions, the very volumes, and the pairs not
      * compared one at a time finds, having intersected as many pairs of bodies and asked as many pairs.
      */
     @Test
     fun pairsAskedSideBySideAnswerAsPairsAskedOneByOne() {
         val alone = searched(1, onOwnThreads = false)
         val sideBySide = searched(WIDTH, onOwnThreads = true)
-        val clashes = { search: Clashing.Search -> search.found().clashes.map { Triple(it.a, it.b, it.volume) } }
-        assertTrue(clashes(alone).size >= PARTS - 1, "the rods and blocks clash, each with the next: ${clashes(alone)}")
-        assertEquals(clashes(alone), clashes(sideBySide), "the same clashes, of the very same volumes")
+        val collisions = { search: Colliding.Search -> search.found().collisions.map { Triple(it.a, it.b, it.volume) } }
+        assertTrue(collisions(alone).size >= PARTS - 1, "the rods and blocks collide, each with the next: ${collisions(alone)}")
+        assertEquals(collisions(alone), collisions(sideBySide), "the same collisions, of the very same volumes")
         assertEquals(alone.found().uncompared, sideBySide.found().uncompared, "the same pairs not compared")
         assertEquals(alone.exact, sideBySide.exact, "as many pairs of bodies intersected")
         assertEquals(alone.apart, sideBySide.apart, "as many found apart by their meshes")

@@ -36,15 +36,15 @@ class WarningSurfaceTest {
             .let { Joining.placing(it, mapOf(p2 to Transform.translation(Vec3(5.0, 0.0, 0.0)))) }
         return Session(document, "overlapping").also {
             it.view.enterPart(null)
-            it.searchClashes()
+            it.searchCollisions()
         }
     }
 
     @Test
     fun anOverlapIsDrawnInTheWarningColourNeverTheErrorRed() {
         val session = session()
-        session.showClash(session.clashes().single())
-        val drawn = session.clashBodies()
+        session.showCollision(session.collisions().single())
+        val drawn = session.collisionBodies()
         assertTrue(drawn.isNotEmpty())
         assertTrue(drawn.all { it.color == WarningColour.toRgb() })
         assertNotEquals(WarningColour, DittoColorScheme.error)
@@ -62,16 +62,16 @@ class WarningSurfaceTest {
         waitForIdle()
         onNodeWithTag(WARNINGS).assertTextEquals("1")
         session.setOverlapThreshold("2.6 mm")
-        session.searchClashes()
+        session.searchCollisions()
         waitForIdle()
-        assertEquals(1, session.thinnerClashes())
+        assertEquals(1, session.thinnerCollisions())
         assertEquals(0, session.warnings().size)
         assertEquals(emptyList(), onAllNodesWithTag(WARNINGS).fetchSemanticsNodes(), "no sign for no warnings")
         session.setOverlapThreshold("0 mm")
         session.ignoreOverlaps(p2, true)
-        session.searchClashes()
+        session.searchCollisions()
         waitForIdle()
-        assertEquals(1, session.ignoredClashes())
+        assertEquals(1, session.ignoredCollisions())
         assertEquals(emptyList(), onAllNodesWithTag(WARNINGS).fetchSemanticsNodes(), "nor for overlaps ignored alone")
     }
 
@@ -104,7 +104,7 @@ class WarningSurfaceTest {
     @Test
     fun partsPickedAreListedAsLinksThatPickThem() = uiTest {
         val session = session()
-        session.showClash(session.clashes().single())
+        session.showCollision(session.collisions().single())
         setContent { App(Workspace(session)) }
         waitForIdle()
         assertEquals("2 parts", inspectorTitle(session, session.view.selection))

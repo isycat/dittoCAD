@@ -30,6 +30,7 @@ import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
 import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.PlaneReference
+import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveFeature
 import dittocad.model.document.RotationAxis
 import dittocad.model.document.ShellFeature
@@ -174,6 +175,14 @@ private fun Session.withChange(part: Part, feature: FeatureId?, target: Target, 
     else -> part.updating(checkNotNull(feature)) { current -> current.made(current.definition.withNumber(target, expression)) }
 }
 
+/** [this] prism with wall [index] standing [expression] out from a regular one's; anything else stays as it is. */
+private fun FeatureDefinition.withWall(index: Int, expression: String): FeatureDefinition {
+    val prism = this as? ExtrudeFeature ?: return this
+    val polygon = prism.profile as? ProfileDefinition.Polygon ?: return this
+    if (index !in polygon.walls.indices) return this
+    return prism.copy(profile = polygon.copy(walls = polygon.walls.mapIndexed { at, wall -> if (at == index) expression else wall }))
+}
+
 /** [this] definition with its size [field] written as [expression]; one without that size stays as it is. */
 private fun FeatureDefinition.withVolumeSize(field: SizeField, expression: String): FeatureDefinition = when (this) {
     is ExtrudeFeature -> withSize(field, expression)
@@ -201,6 +210,7 @@ internal fun FeatureDefinition.withNumber(target: Target, expression: String): F
     return when (target) {
         is Target.Size -> withVolumeSize(target.field, expression)
         is Target.Origin -> withOrigin(target.axis, expression)
+        is Target.Wall -> withWall(target.index, expression)
         is Target.Point -> when (this) {
             is ConstructionFeature -> (datum as? Datum.ThroughPoints)?.let { through ->
                 copy(

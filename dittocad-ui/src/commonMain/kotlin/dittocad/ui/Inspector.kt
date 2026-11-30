@@ -262,8 +262,11 @@ private fun Inspected(session: Session, selection: Selection) {
         // In an open sketch, how defined it is stays at the top, its list open as its items are picked from it; under it
         // what is picked, in place of the sketch itself.
         session.view.sketch.feature?.let { open ->
-            // A sketch in space: how defined it is, what can hold what is picked, and its constraints.
-            if (spaceOf(session, open) != null) {
+            // Drawing in 3D, or with 3D lines or points picked: how defined they are, what can hold what is picked, and
+            // their constraints.
+            val space = spaceOf(session, open)
+            val picks3d = session.view.sketch.picked.let { picks -> picks.isNotEmpty() && picks.all { isInSpace(space, it) } }
+            if (session.view.sketch.threeD || picks3d) {
                 SpaceSketchInspector(session, open)
                 return@HintedColumn
             }
@@ -340,7 +343,7 @@ private fun Selected(session: Session, selection: Selection) {
             // What every one of them holds, set on all of them at once (owner report 623).
             SharedSettings(session, selection.rows)
             session.partClearanceText()?.let { ReadOnlyRow("Clearance", it) }
-            session.pickedClash()?.let {
+            session.pickedCollision()?.let {
                 ReadOnlyRow("Overlap", if (it.volume.isNaN()) "being measured" else "${Units.written.length(it.volume)}³")
             }
         }

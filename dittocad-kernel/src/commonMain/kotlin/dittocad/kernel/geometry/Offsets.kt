@@ -84,7 +84,7 @@ internal fun Surface.hessian(p: Vec3): Matrix3 = when (this) {
 /**
  * [hessian]'s form along [along], `aᵀ H a`: how sharply the offset of the surface through [p] bends along it, times its
  * length squared. Worked as numbers where the surface's kind lets it be: a point's every step onto a curve two surfaces
- * meet in asks it of both, and the matrices each made were most of the garbage a clash search's traces left.
+ * meet in asks it of both, and the matrices each made were most of the garbage a collision search's traces left.
  */
 internal fun Surface.bendAlong(p: Vec3, along: Vec3): Double = when (this) {
     is Plane -> 0.0
@@ -255,7 +255,7 @@ private fun Surface.pastSides(
         pastU && pastV -> Matrix3.ZERO
         // Measured on the sheet of the distance [p]'s nearest is on: each point measured is searched for from that
         // nearest, not over the whole surface again (six searches of a spline wall's whole spread for each bend, which
-        // held a core for over 50 s in the RC buggy's clash search), and a sheet beside it never mixed in.
+        // held a core for over 50 s in the RC buggy's collision search), and a sheet beside it never mixed in.
         else -> measuredHessian(p) { at -> gradient(at, uv) }
     }
 }

@@ -147,10 +147,10 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         val sketching = session.view.sketch.feature
         val part = session.part
         val inPart = session.view.inPart
-        // While a sketch on a plane is open the part is its backdrop: faded, and out of the pointer's reach; so are the
-        // other parts while one is edited. A sketch in space is drawn on the model, its points held to the faces, edges and
-        // corners clicked, so the model stays in reach.
-        val inSpace = sketching != null && spaceOf(session, sketching) != null
+        // While a sketch is open the part is its backdrop: faded, and out of the pointer's reach; so are the other parts
+        // while one is edited. Drawing in 3D, its points are held to the faces, edges and corners clicked, so the model
+        // stays in reach.
+        val inSpace = sketching != null && session.view.sketch.threeD
         val reach = if (sketching == null || inSpace) session.view.reacher() else PicksReach.ofBodies { false }
         val failed = session.failedFaces()
         val lineWidth = with(density) { EDGE_WIDTH.toPx().toDouble() }
@@ -167,7 +167,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         val blackLevel = session.view.blackLevel
         val drawnAs = listOf(lineWidth, sheetColours, tangentEdges, blackLevel)
         val look =
-            remember(painted, picked, whole, pointed, colors, editing, sketching, part, inPart, failed, drawnAs) {
+            remember(painted, picked, whole, pointed, colors, editing, sketching, inSpace, part, inPart, failed, drawnAs) {
                 val highlights = Highlights(picked, pointed, failed, whole)
                 val marks = marksOf(painted, highlights, reach, colors, session.view.seesThrough(), session.view.marksKept)
                 Look(marks, EDGES, lineWidth, sheetColours, tangentEdges, blackLevel)
@@ -193,6 +193,8 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
                 SketchPointer(session, it, cameraNow, width to height, reachPx) { at -> current.modelHit(at) }
             },
         )
+        // A lock tapped shows at once where the next point would go, without waiting for the pointer to move.
+        LaunchedEffect(session.view.sketch.spaceLock) { session.view.sketch.spacePointer?.let { sketchPointer?.hover(it) } }
         val home = LocalHome.current
         val motion = LocalMotion.current
         val actions =
@@ -1309,7 +1311,7 @@ private fun Handle.naming(feature: FeatureId): Handle? {
 
 /** [this] number named as [feature]'s where it is a number of the feature it is set on; itself where it names its own; null where it cannot be named. */
 private fun Target.of(feature: FeatureId): Target? = when (this) {
-    is Target.Size, is Target.Origin, is Target.Point, is Target.SketchSize, is Target.SketchPoint, is Target.SketchRadius,
+    is Target.Size, is Target.Origin, is Target.Wall, is Target.Point, is Target.SketchSize, is Target.SketchPoint, is Target.SketchRadius,
     is Target.Half,
     -> Target.Of(feature, this)
     is Target.Control -> Target.Of(feature, this)

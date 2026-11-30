@@ -184,7 +184,8 @@ internal object FaceMoves {
 
     /**
      * [face] moved by the slab it sweeps, where its walls run on along the move ([Slabs]), or past the holes it cuts
-     * into, filled for the move and bored again ([Bores]); else what was [refused].
+     * into, filled for the move and bored again ([Bores]), or pushed in past where its walls end ([Slabs.pushedPast]);
+     * else what was [refused].
      */
     private fun otherwise(move: Move, ready: Ready, refused: Outcome<Body>): Body = with(move) {
         Slabs.moved(body, face, distance, tolerance)
@@ -192,6 +193,7 @@ internal object FaceMoves {
             ?: Bores.moved(body, ready.filled { Bores.filled(body, face, tolerance) }, tolerance) { filled ->
                 outcomeOf { moved(filled, face, distance, tolerance, ready.within, going) }.orNull()
             }
+            ?: Slabs.pushedPast(body, face, distance, tolerance)
             ?: refused.orFail()
     }
 

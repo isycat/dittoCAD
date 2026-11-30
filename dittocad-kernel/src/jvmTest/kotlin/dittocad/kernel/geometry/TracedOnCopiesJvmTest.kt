@@ -14,7 +14,7 @@ import kotlin.test.assertTrue
 /**
  * A curve traced on another thread's copies of two surfaces and put back on the surfaces themselves is the curve traced
  * on those, point for point to the last bit: which of the pieces a Boolean's traces are shared out among traces a
- * meeting changes run to run, and a clash search's volumes moved in their last digits as it did.
+ * meeting changes run to run, and a collision search's volumes moved in their last digits as it did.
  */
 class TracedOnCopiesJvmTest {
     private fun <T> onAFreshThread(work: () -> T): T = Executors.newSingleThreadExecutor().let { thread ->

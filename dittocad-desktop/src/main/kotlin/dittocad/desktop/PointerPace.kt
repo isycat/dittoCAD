@@ -71,7 +71,7 @@ internal class PointerPace(private val frameNanos: Long, private val post: (Runn
             heldMove = event
         }
         val now = System.nanoTime()
-        when (handing.kept(now)) {
+        when (handing.kept(now, TimeUnit.MILLISECONDS.toNanos(event.`when`))) {
             HandOn.At.NOW -> handKept().also { handing.handed(now) }
             HandOn.At.FRAME -> {
                 kept.trySend(Unit)
@@ -91,7 +91,7 @@ internal class PointerPace(private val frameNanos: Long, private val post: (Runn
     suspend fun handOnFrames() {
         while (true) {
             kept.receive()
-            withFrameNanos { }
+            withFrameNanos { handing.drawn() }
             post { handFrame(System.nanoTime()) }
         }
     }
@@ -157,26 +157,47 @@ private fun added(first: MouseWheelEvent, then: MouseWheelEvent) = MouseWheelEve
 
 /**
  * When a pointer move kept is handed on: at once after the pointer rested a frame or more, else with the next frame
- * drawn; a window that draws none hands it on two frames late. The window's thread alone asks it.
+ * drawn; a window that draws none hands it on two frames late. The pointer rests by the times its events were made,
+ * never by when the window's thread came free for them: a thread behind a flood of events comes free between frames, and
+ * handing on then gave smoke-model's portable check 794 hand-ons in 359 frames (2026-11-30). The window's thread alone
+ * asks it.
  */
 internal class HandOn(private val frameNanos: Long) {
     enum class At { NOW, FRAME, WAITING }
 
     private var last = Long.MIN_VALUE / 2
+    private var lastCame = Long.MIN_VALUE / 2
     private var waiting = false
+    private var drawn = 0L
+    private var drawnWhenKept = 0L
 
-    /** A move or a wheel turn kept at [now]: whether it goes at once, waits for the next frame, or waits already. */
-    fun kept(now: Long): At = when {
-        waiting -> At.WAITING
-        now - last >= frameNanos -> At.NOW
-        else -> At.FRAME.also { waiting = true }
+    /**
+     * A move or a wheel turn made at [came] kept at [now]: whether it goes at once, waits for the next frame, or waits
+     * already.
+     */
+    fun kept(now: Long, came: Long): At {
+        val rested = came - lastCame >= frameNanos
+        lastCame = came
+        return when {
+            waiting -> At.WAITING
+            rested && now - last >= frameNanos -> At.NOW
+            else -> At.FRAME.also {
+                waiting = true
+                drawnWhenKept = drawn
+            }
+        }
+    }
+
+    /** A frame was drawn for what is kept: it goes with that frame, never with the timer. */
+    fun drawn() {
+        drawn++
     }
 
     /** A frame is drawn: whether what is kept goes now. */
     fun frame(): Boolean = waiting
 
     /** The timer for a window that draws no frame came at [now]: whether what is kept goes now. */
-    fun late(now: Long): Boolean = waiting && now - last >= 2 * frameNanos
+    fun late(now: Long): Boolean = waiting && drawn == drawnWhenKept && now - last >= 2 * frameNanos
 
     /** What was kept went at [now]. */
     fun handed(now: Long) {

@@ -2,8 +2,9 @@
 # installed one, never the deploy's own image while a deploy may use it). The app runs the orbit check (its window off
 # every screen, never focused, driven by events posted inside the app) with the installed app's options, plus native
 # memory tracking. Every -Every seconds it writes one line: the heap's size and use, the process's private and working
-# set bytes, and the orbit check's phase; every -HistogramEvery samples a live class histogram (after a full
-# collection) and the native memory summary go to files beside the log. The run is ended after -Limit seconds.
+# set bytes, the working set it alone holds (Task Manager's Memory column, as other apps are compared by) and the orbit
+# check's phase; every -HistogramEvery samples a live class histogram (after a full collection) and the native memory
+# summary go to files beside the log. The run is ended after -Limit seconds.
 # Each line also has the native memory the JVM tracks and the process's private bytes beyond it and the heap: what the GPU
 # driver, wgpu and other native libraries hold. -Jvm adds options to the app's, as a run with -Jvm '-XX:SoftMaxHeapSize=2g'.
 # -FullJdk runs the image's jar on the settings' RuntimeJdk rather than the image's own runtime, which leaves out modules
@@ -42,7 +43,7 @@ $p = Start-Process $java -ArgumentList $args_ -PassThru -WindowStyle Hidden -Red
 $null = $p.Handle
 $started = Get-Date
 $samples = Join-Path $out 'samples.txt'
-"seconds heapMB usedMB privateMB workingMB nmtMB untrackedMB phase" | Set-Content $samples
+"seconds heapMB usedMB privateMB workingMB ownMB nmtMB untrackedMB phase" | Set-Content $samples
 $k = 0
 while (-not $p.HasExited -and ((Get-Date) - $started).TotalSeconds -lt $Limit) {
     Start-Sleep -Seconds $Every
@@ -55,7 +56,9 @@ while (-not $p.HasExited -and ((Get-Date) - $started).TotalSeconds -lt $Limit) {
     $phase = (Select-String -Path $log -Pattern '^orbit check' -ErrorAction SilentlyContinue | Select-Object -Last 1).Line
     $s = [int]((Get-Date) - $started).TotalSeconds
     $private = [long]($p.PrivateMemorySize64 / 1MB)
-    "$s $([long]$total) $([long]$used) $private $([long]($p.WorkingSet64 / 1MB)) $([long]$nmtMB) $($private - [long]$nmtMB) $phase" | Add-Content $samples
+    # The working set the process alone holds: what Task Manager's Memory column shows, as other apps are measured by.
+    $own = [long]((Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "IDProcess=$($p.Id)").WorkingSetPrivate / 1MB)
+    "$s $([long]$total) $([long]$used) $private $([long]($p.WorkingSet64 / 1MB)) $own $([long]$nmtMB) $($private - [long]$nmtMB) $phase" | Add-Content $samples
     if ($k % $HistogramEvery -eq 0) {
         & $jcmd $p.Id GC.class_histogram 2>$null | Select-Object -First 60 | Set-Content (Join-Path $out "histogram-$s.txt")
         & $jcmd $p.Id VM.native_memory summary 2>$null | Set-Content (Join-Path $out "native-$s.txt")

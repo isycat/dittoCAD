@@ -5,6 +5,7 @@ import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.FaceName
+import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.ModelPlace
@@ -39,7 +40,7 @@ class SpaceSketchViewTest {
 
     @Test
     fun aLineFromTheTopFaceOutIntoSpace() {
-        val sketch = part.newSpaceSketch()
+        val sketch = part.sketchIn3D()
         assertEquals(SketchTool.LINE, part.view.sketch.tool)
         val onTop = Vec3(3.0, 2.0, 10.0)
         var model: ModelHit? = ModelHit.OnFace(onTop, FaceKey("F1", top))
@@ -50,8 +51,10 @@ class SpaceSketchViewTest {
         val space = checkNotNull(spaceOf(part, sketch))
         assertEquals(2, space.points.size)
         assertEquals(1, space.lines.size, "the two clicks joined")
-        val held = assertIs<SpaceConstraint.On>(space.constraints.single())
+        val held = assertIs<SpaceConstraint.On>(space.constraints.first())
         assertIs<ModelPlace.Face>(held.place)
+        // Straight up from the face, the line ran along Z and is held so.
+        assertEquals(SpaceConstraint.Along(space.lines.single().id, ModelPlace.OfAxis(Axis.Z)), space.constraints[1])
         val solved = part.evaluation.spaceSketches.getValue(sketch)
         assertTrue(abs(solved.points.getValue(held.point).z - 10.0) < 1e-6, "on the top face")
         assertTrue(solved.problems.isEmpty(), "${solved.problems}")
@@ -68,7 +71,7 @@ class SpaceSketchViewTest {
     @Test
     fun aPointOnAFreeFormEdgeIsFixedWhereItWasClicked() {
         // An edge neither straight nor round cannot hold a point along itself: the point is fixed, and nothing fails.
-        val sketch = part.newSpaceSketch()
+        val sketch = part.sketchIn3D()
         val straight = top.loops.first().coedges.first().edge
         val (from, to) = straight.startVertex.position to straight.endVertex.position
         val bent = BSplineCurve(2, listOf(0.0, 0.0, 0.0, 1.0, 1.0, 1.0), listOf(from, (from + to) * 0.5 + Vec3(0.0, 0.0, 1.0), to))
@@ -82,13 +85,16 @@ class SpaceSketchViewTest {
     }
 
     @Test
-    fun aPickedLineIsHeldAlongZAndSizedFromTheInspectorsOffers() {
-        val sketch = part.newSpaceSketch()
+    fun aPickedLineIsHeldAlongZFromTheInspectorsOffers() {
+        val sketch = part.sketchIn3D()
         var model: ModelHit? = ModelHit.OnFace(Vec3(3.0, 2.0, 10.0), FaceKey("F1", top))
         val pointer = { SketchPointer(part, sketch, camera, size, reach = 8f) { model } }
         pointer().click(pixel(Vec3(3.0, 2.0, 10.0)), adding = false)
         model = null
-        pointer().click(pixel(Vec3(5.0, 1.0, 25.0)), adding = false)
+        // Out in space, its depth given by a length typed.
+        pointer().hover(pixel(Vec3(14.0, 1.0, 25.0)))
+        "20".forEach { assertTrue(part.typeSize(it)) }
+        assertTrue(part.placeTyped())
         val line = checkNotNull(spaceOf(part, sketch)).lines.single().id
         val before = part.evaluation.spaceSketches.getValue(sketch).freedom
         fun offer(title: String) = spaceOffers(
@@ -97,9 +103,8 @@ class SpaceSketchViewTest {
             listOf(SketchItem.Curve(line)),
         ).first { it.title == title }.constraint
         part.editSketch(sketch) { it.spaceConstrained(offer("Along Z")) }
-        part.editSketch(sketch) { it.spaceConstrained(offer("Length")) }
         val solved = part.evaluation.spaceSketches.getValue(sketch)
-        assertEquals(before - 3, solved.freedom, "up Z takes two ways, its length one")
+        assertEquals(before - 2, solved.freedom, "up Z takes two ways; its length was typed")
         val (a, b) = checkNotNull(spaceOf(part, sketch)).lines.single().let {
             solved.points.getValue(it.start) to
                 solved.points.getValue(it.end)
@@ -110,15 +115,19 @@ class SpaceSketchViewTest {
 
     @Test
     fun aPointOnTheTopFaceIsDraggedAboutItLiveAndUndoneAsOne() {
-        val sketch = part.newSpaceSketch()
+        val sketch = part.sketchIn3D()
         var model: ModelHit? = ModelHit.OnFace(Vec3(3.0, 2.0, 10.0), FaceKey("F1", top))
         val pointer = { SketchPointer(part, sketch, camera, size, reach = 8f) { model } }
         pointer().click(pixel(Vec3(3.0, 2.0, 10.0)), adding = false)
+        // Off every axis through the foot, so nothing holds the line's direction, and on the top's plane too, so the
+        // foot moves alone.
+        model = ModelHit.OnFace(Vec3(15.0, 14.0, 10.0), FaceKey("F1", top))
+        pointer().click(pixel(Vec3(15.0, 14.0, 10.0)), adding = false)
         model = null
-        pointer().click(pixel(Vec3(3.0, 2.0, 30.0)), adding = false)
+        assertTrue(checkNotNull(spaceOf(part, sketch)).constraints.none { it is SpaceConstraint.Along }, "held along no axis")
         workspace.runKeys("Escape")
         part.view.sketch.use(SketchTool.SELECT)
-        val foot = assertIs<SpaceConstraint.On>(checkNotNull(spaceOf(part, sketch)).constraints.single()).point
+        val foot = checkNotNull(spaceOf(part, sketch)).constraints.filterIsInstance<SpaceConstraint.On>().first().point
         val before = checkNotNull(spaceOf(part, sketch))
         model = ModelHit.OnFace(Vec3(3.0, 2.0, 10.0), FaceKey("F1", top))
         assertTrue(pointer().grab(pixel(Vec3(3.0, 2.0, 10.0))), "the foot can move, so it is grabbed")
@@ -133,4 +142,11 @@ class SpaceSketchViewTest {
         val back = part.evaluation.spaceSketches.getValue(sketch).points.getValue(foot)
         assertTrue(abs(back.x - 3.0) < 1e-6, "one undo puts it back: $back")
     }
+}
+
+/** A new sketch on the XY plane, open, drawing in 3D with the Line tool, as the sketch's 3D button leaves it. */
+internal fun Session.sketchIn3D(): dittocad.model.document.FeatureId {
+    newSketch()
+    view.sketch.toggleThreeD()
+    return checkNotNull(view.sketch.feature)
 }

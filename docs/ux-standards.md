@@ -504,25 +504,39 @@ Held by SelectionGroupTest.
   as round, so a change to them, or to the step, moves every copy; the step shows and is edited as a dimension, and a
   pattern picked takes a new count typed. A copy deleted leaves the others where they stand (SketchPatternFlowTest,
   SketchPatternTest).
-- **A 3D sketch is drawn about the model, not on a plane.** New 3D sketch opens one with the Line tool, and the
-  view stays where it is. Each click places a point and joins it to the last. A point clicked on a face stays on it,
-  whether the face is flat, a cylinder, a cone, a sphere or a torus. A point on a straight edge stays on the edge's line, a point on a
-  round edge stays on its circle, and a point on a corner or on a free-form edge is fixed there. A point clicked in space goes on the plane through the last point that faces the view.
-  Escape ends the line. The inspector says how defined the sketch is, offers what the picks can be held by (Fix,
-  Coincident, Distance, Along X/Y/Z, Length, Parallel, Perpendicular, Angle) and lists every constraint with Delete
-  A constraint that cannot be set up is left out and says its own reason: the face or edge it holds to not there
-  now, there but not of a shape it holds to (an edge neither straight nor round), or a size that does not evaluate. A piece that does not settle names its
-  constraints and leaves its points where they were drawn, and the pieces apart from it are solved (SpaceSketchViewTest, SpaceSketchTest, SpaceSketchSolverTest).
+- **Drawing in 3D is a mode of the one sketch, not a sketch of its own.** In any open sketch, 3D (key 3) takes the
+  Line tool and draws off the sketch's plane; looking straight at the plane, the view turns so depth can be seen, and
+  the model stays in reach. There are two states, on the plane and in 3D: only 3D changes it, never a snap, a drag or
+  an orbit, and while in 3D the view says "Drawing in 3D" at its top the whole time. 3D off turns the view square to
+  the sketch's own plane, whichever way it lies. Look at plane (Ctrl+8) turns it so at any time, and again goes back to
+  the view it had. Before each click the next segment shows dashed from the last point to where it would
+  land, with its length, and a mark saying what holds it there: a ring and "On point" on a point of the sketch, its
+  plane's points included; a square and "On corner" on the model's corner, fixed there; a diamond and "On edge" on an
+  edge, held on its line or circle (fixed on a free-form one); a dot and "On face" on a face of any shape, held on it.
+  Near X, Y or Z through the last point the segment runs along it, the axis drawn through the point in its colour and
+  "Along X" said, and is held so. X, Y or Z tapped holds the next segment along that axis wherever the pointer is,
+  tapped again lets go; a length typed and Enter places it that far toward where the pointer aims, held at it. A first
+  point in empty space goes on the sketch's plane. A later click with nothing to give its point a depth (no point,
+  model, axis or length) places nothing: the mark is a cross saying "Type a length, or tap X, Y or Z", and the click
+  says what to do. A depth is never guessed. A
+  point of the sketch hidden behind the model under the pointer is not snapped through it. A 3D line joined to a point
+  of the plane follows that point. Escape ends the line; another drawing tool draws on the plane again. The inspector
+  says how defined the 3D lines are, offers what the picks can be held by (Fix, Coincident, Distance, Along X/Y/Z,
+  Length, Parallel, Perpendicular, Angle) and lists every constraint with Delete. A constraint that cannot be set up is
+  left out and says its own reason: the face or edge it holds to not there now, there but not of a shape it holds to,
+  or a size that does not evaluate. A piece that does not settle names its constraints and leaves its points where
+  they were drawn, and the pieces apart from it are solved (SketchIn3DTest, SpaceSketchViewTest, SpaceSketchTest,
+  SpaceSketchSolverTest).
 - **A drag in an open sketch keeps up with the pointer, however large the sketch.** Each step solves only the shapes
   it moves and finds the sketch's regions once, at once, without holding the frame for anything the sketch makes:
   only the part of the drawing it moves is cut and walked again, every other part kept (LargeSketchWorkTest). The
   extrudes and sweeps of the sketch follow live: made from the newest step each time the engine is free, one at a time,
   the steps it had not started dropped (LargeSketchDragTest, EngineThreadTest, LargeSketchWorkTest, SketchSolverTest,
   RegionsTest).
-- **A 3D sketch's points drag with the solver live.** With the selection tool, dragging a free point, or a line by its
+- **A sketch's 3D points drag with the solver live.** With the selection tool, dragging a free point, or a line by its
   free ends, moves it on the face it sits on, or else on the plane through it that faces the view; its constraints
   hold all the way, and the whole drag is one undo (SpaceSketchViewTest).
-- **A sweep can run along a 3D sketch.** Its path picks the sketch's lines like any sketch's curves, and runs them end
+- **A sweep can run along a sketch's 3D lines.** Its path picks them like any sketch's curves, and runs them end
   to end from the end on the profile's plane, turning out of any one plane (SpaceSketchTest).
 - **Leaving a field** for anywhere else confirms it, as Enter does (RenameTest).
 - **Ctrl+Z** and **Ctrl+Y** undo and redo, one step per user action, each step named in the undo list by the same
@@ -814,7 +828,7 @@ Already built, each held by its test:
   inspector, or in an assembly with it on, is warned of no more, and the list's foot counts what it does not say. The
   document's **Overlap warning threshold** (0 mm until set, kept as typed and compared exactly, no tolerance anywhere)
   leaves out overlaps no thicker than it: they are counted at the foot and listed there by their two parts, each picked
-  as a warning is: ClashTest, InterferenceTest. A failure is not a
+  as a warning is: CollisionTest, InterferenceTest. A failure is not a
   warning: it is a problem, marked on the model where it is (Failures).
 
 - **Inherited values are a mark, never a sentence** (report 621). A control whose value comes from elsewhere (an

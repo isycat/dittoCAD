@@ -95,7 +95,7 @@ internal fun Session.selectedConversion(): FeatureConversion? {
     }
 }
 
-/** What whether a feature converts depends on: the feature, the names its parameters must not clash with, the values it reads. */
+/** What whether a feature converts depends on: the feature, the names its parameters must not collide with, the values it reads. */
 internal data class ConversionAsked(val feature: Feature, val names: List<String>, val values: Map<String, Quantity>)
 
 /**

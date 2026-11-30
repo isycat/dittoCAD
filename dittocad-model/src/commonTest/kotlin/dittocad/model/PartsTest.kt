@@ -77,16 +77,16 @@ class PartsTest {
     @Test
     fun aPartsOwnParameterNamedAsOneOfTheDocumentsAppliesInsideItAndIsReported() {
         val (document, lid) = twoParts
-        val clashing = document.updatingPart(lid) { it.withParameter("thickness", "2 mm") }
-        assertEquals(setOf("thickness"), clashing.clashes(lid))
-        assertEquals(emptySet(), clashing.clashes(first))
-        val cover = Evaluator().evaluate(clashing, lid)
-        val clash = cover.problems.single()
-        assertEquals("thickness", clash.parameter)
-        assertEquals(ParameterScope.PART, clash.parameterScope)
-        assertEquals("rename one of them", clash.remedy)
+        val colliding = document.updatingPart(lid) { it.withParameter("thickness", "2 mm") }
+        assertEquals(setOf("thickness"), colliding.collisions(lid))
+        assertEquals(emptySet(), colliding.collisions(first))
+        val cover = Evaluator().evaluate(colliding, lid)
+        val collision = cover.problems.single()
+        assertEquals("thickness", collision.parameter)
+        assertEquals(ParameterScope.PART, collision.parameterScope)
+        assertEquals("rename one of them", collision.remedy)
         assertNear(10.0 * 10.0 * 2.0, volume(cover), "the lid's own 2 mm, its width read from it too")
-        assertNear(30.0 * 10.0 * 4.0, volume(Evaluator().evaluate(clashing, first)), "the base still reads the document's")
+        assertNear(30.0 * 10.0 * 4.0, volume(Evaluator().evaluate(colliding, first)), "the base still reads the document's")
         val broken = Evaluator().evaluate(document.updatingPart(lid) { it.withParameter("thickness", "nowhere * 2") }, lid)
         assertTrue("thickness" !in broken.parameters.inScope, "a part's own parameter without a value never takes the document's")
         assertIs<FeatureOutcome.Failed>(broken.outcomes[FeatureId("F1")])

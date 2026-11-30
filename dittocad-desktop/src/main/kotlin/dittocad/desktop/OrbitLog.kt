@@ -26,7 +26,7 @@ private const val ORBITS_BEFORE = "orbit-starts.previous.log"
  * A line: `2026-11-25T21:05:03.123 orbit press>zone 42 ms, zone>moved 1 ms, moved>shown 7.0 ms, behind nothing,
  * gc 0 for 0 ms, 0 not logged`: the time of the press; from the press to leaving the dead zone; from there to the first
  * step that moved the view; from that step to the first frame begun after it reaching the screen ("not shown" where
- * none did in [waitMillis]); what worked behind the window as it moved (evaluating, clashes); the garbage collections
+ * none did in [waitMillis]); what worked behind the window as it moved (evaluating, collisions); the garbage collections
  * from the press to the line, and how long they took; how many drags since the line before went unlogged.
  */
 internal class OrbitLog(

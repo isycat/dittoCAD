@@ -279,7 +279,7 @@ private fun Face.integrand(at: ParametersAt): Integrand = FaceIntegrand(this, at
 /**
  * The divergence theorem with the fields `p / 3` for volume and `x² / 2`, `y² / 2`, `z² / 2` for the moment, at the
  * parameters [at] gives on [face]'s surface. Worked out number by number into the point a rule sums ([AtPoint]): a
- * face is summed at thousands of points, and the vectors and integrals each made were a fifth of a clash search's garbage.
+ * face is summed at thousands of points, and the vectors and integrals each made were a fifth of a collision search's garbage.
  */
 private class FaceIntegrand(private val face: Face, private val at: ParametersAt) : Integrand {
     private val frame = DoubleArray(Framed.SIZE)
@@ -562,8 +562,8 @@ private const val BRIDGED = ON_SURFACE
  * The parameters on [surface] of the points an edge is summed at, each searched for first from those of the nearest of
  * the last [FEET_KEPT] found ([parametersBeside]). A rule asks its points in pairs either side of its middle, so the
  * last point found lay half a piece away, and on a file's B-spline a search from there took more evaluations than one
- * from its whole spread: each point of a clash's overlap along a spline face searched that whole spread, 6 in 100
- * of MiniSB's clash search.
+ * from its whole spread: each point of a collision's overlap along a spline face searched that whole spread, 6 in 100
+ * of MiniSB's collision search.
  */
 private class Feet(private val surface: Surface) {
     private val kept = ArrayDeque<Pair<Vec3, Vec2>>()
@@ -1446,7 +1446,7 @@ private class ParametersAt private constructor(private val runsU: Boolean, priva
 /**
  * A sum of integrals added to in place, a rule's nodes one pair after another: every number as [Integrals.plus] and
  * [Integrals.times] work it out, in the same order, so the same sum to the last bit, without the three sums and their
- * six vectors each pair of nodes made on the way, a third of what a clash search's volumes left behind them.
+ * six vectors each pair of nodes made on the way, a third of what a collision search's volumes left behind them.
  */
 private class Adding {
     private var volume = 0.0

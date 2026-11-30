@@ -23,7 +23,7 @@ import kotlin.test.fail
 /**
  * A file places its parts no closer than its writer made each: a set screw seated in a ball's hole, the ball's face
  * round the hole dipping into it by less than the file's accuracy, shares a sliver with the ball there. What that
- * accuracy takes for touching touches: the sliver is no clash (an RC buggy's stabiliser balls and their set screws).
+ * accuracy takes for touching touches: the sliver is no collision (an RC buggy's stabiliser balls and their set screws).
  */
 class SeatedWithinFitTest {
     @Test

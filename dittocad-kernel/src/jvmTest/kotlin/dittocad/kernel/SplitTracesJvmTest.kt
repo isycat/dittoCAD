@@ -20,7 +20,7 @@ private const val HEIGHT = 11.0
 
 /**
  * A Boolean whose surfaces' traces are shared out among pieces side by side, each on its own copies of the surfaces,
- * is the Boolean worked out one pair after another, number for number: the slowest pair of a printhead's clash search,
+ * is the Boolean worked out one pair after another, number for number: the slowest pair of a printhead's collision search,
  * a cowling's thread in its coupler's, spent 20 of its 27 seconds in 44 traces one after another.
  */
 class SplitTracesJvmTest {
@@ -128,7 +128,7 @@ class SplitTracesJvmTest {
     /**
      * Edges crossing searched faces, worked out ahead side by side as the Boolean is made: a slot through a thread's
      * flanks, whose sides' edges cross each turn. The first piece reads the cells the Boolean keeps, which were not yet
-     * made then (Support Wabeco's clash search, 2026-11-25: a NullPointerException, and the window stopped answering).
+     * made then (Support Wabeco's collision search, 2026-11-25: a NullPointerException, and the window stopped answering).
      */
     @Test
     fun edgesCrossingSearchedFacesAreWorkedOutSideBySide() {

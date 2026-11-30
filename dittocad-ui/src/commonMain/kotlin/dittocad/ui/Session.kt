@@ -14,6 +14,7 @@ import dittocad.drawing.SheetLayout
 import dittocad.exchange.sheet.SheetPicture
 import dittocad.kernel.check.areaMoments
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.geometry.ShapeReads
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
@@ -136,14 +137,14 @@ class Session(
     /** How many parts evaluations went over to find which an edit reaches, every part where it was not found so: work, counted. */
     internal var partsGoneOver = 0
 
-    /** How many pairs of parts searches for clashes asked the kernel about, each search's once it ends: work, counted. */
-    internal var clashPairsAsked = 0
+    /** How many pairs of parts searches for collisions asked the kernel about, each search's once it ends: work, counted. */
+    internal var collisionPairsAsked = 0
 
-    /** How many parts searches for clashes held against the others' boxes to find their pairs, each search's once it ends. */
-    internal var clashPartsHeld = 0
+    /** How many parts searches for collisions held against the others' boxes to find their pairs, each search's once it ends. */
+    internal var collisionPartsHeld = 0
 
-    /** How many parts searches for clashes went over to tell how many of their bodies have no mesh yet: work, counted. */
-    internal var clashPartsTallied = 0
+    /** How many parts searches for collisions went over to tell how many of their bodies have no mesh yet: work, counted. */
+    internal var collisionPartsTallied = 0
 
     /** How many steps of drags in an open sketch were solved on the UI thread, ahead of the engine. */
     internal var sketchSteps = 0
@@ -224,11 +225,11 @@ class Session(
      */
     internal val lastGoodScene: Scene? get() = lastGood[active]?.takeIf { it !== resultOf(active) }?.scene
 
-    /** Where the parts clash, as last found beside the engine; null before it is, or with one part. */
-    internal var clashing: Clashing? by mutableStateOf(null)
+    /** Where the parts collide, as last found beside the engine; null before it is, or with one part. */
+    internal var colliding: Colliding? by mutableStateOf(null)
 
-    /** The search for clashes under way or left for [searchClashes], if any: a later one stands for it. */
-    internal var clashSearch: Clashing.Search? = null
+    /** The search for collisions under way or left for [searchCollisions], if any: a later one stands for it. */
+    internal var collisionSearch: Colliding.Search? = null
 
     /** What evaluating [part] found. */
     val evaluation: Evaluation get() = resultOf(active).evaluation
@@ -434,10 +435,10 @@ class Session(
         }
     }
 
-    // Whether the document as it is was last evaluated as a step of a drag: cuts may be out of their order, clashes as before it.
+    // Whether the document as it is was last evaluated as a step of a drag: cuts may be out of their order, collisions as before it.
     private var passing = false
 
-    /** Evaluates the document again where a step of a drag evaluated it last: every cut in its place, the clashes found. */
+    /** Evaluates the document again where a step of a drag evaluated it last: every cut in its place, the collisions found. */
     private fun settle() {
         if (passing) show(document)
     }
@@ -529,7 +530,7 @@ class Session(
         lastGoodFrom = result.parts
         // What fails as the document opens is where edits are measured from: none of it is new.
         newFailures.seen(opened, failedOf(result))
-        findClashes(opened)
+        findCollisions(opened)
         evaluating = false
         loading = null
         // An assembly, parts held by joints, opens looked at whole, every part's faces to pick, as other systems open one.
@@ -867,6 +868,19 @@ class Session(
         if (!followsLinks(result)) shown(solved, asked, result, dragging)
     }
 
+    /**
+     * Once nothing works behind the document: what the searches read of the shapes of parts not open is let go, read
+     * again when a search next needs it, and the memory the work left unused is handed back. The open part's stays, as
+     * dragging its faces reads it.
+     */
+    private fun atRest() {
+        val open = resultOf(active)
+        val kept = open.scene.own.map { it.body } + open.evaluation.bodies.values + open.evaluation.tools.values +
+            open.evaluation.featureBodies.values.flatMap { it.values }
+        ShapeReads.forgetAllBut(kept)
+        handBackAtRest()
+    }
+
     /** Shows [result], the engine's evaluation of [next] asked for as edit [asked] while [dragging] or not. */
     private fun shown(next: Document, asked: Int, result: Evaluated, dragging: Boolean) {
         follows = 0
@@ -878,11 +892,11 @@ class Session(
         lastGoodFrom = result.parts
         if (asked != revision) return
         newFailures.seen(next, failedOf(result))
-        // A drag's steps keep the clashes found before it; its end is evaluated again, and found then.
-        if (!dragging) findClashes(next)
+        // A drag's steps keep the collisions found before it; its end is evaluated again, and found then.
+        if (!dragging) findCollisions(next)
         evaluating = false
         stopping = null
-        if (!dragging && clashSearch == null) handBackAtRest()
+        if (!dragging && collisionSearch == null) atRest()
         if (refusedMaking()) return
         view.follow()
         release()
@@ -968,52 +982,52 @@ class Session(
     internal val placing: JointPlacing? get() = evaluated.placing
 
     /**
-     * Finds where [made]'s parts clash, as the last evaluation made them, behind the engine ([Evaluations.runBehind]),
-     * one pair of parts at a time ([Clashing.Search]): never on the interface thread, never holding up an evaluation,
+     * Finds where [made]'s parts collide, as the last evaluation made them, behind the engine ([Evaluations.runBehind]),
+     * one pair of parts at a time ([Colliding.Search]): never on the interface thread, never holding up an evaluation,
      * an opening, a pick or what the window asks aside, however long the kernel's intersections take. It runs once for
      * each change of the model and then stops: a pair of two parts unchanged, standing where they stood, keeps the
      * answer it had, so an edit asks only the pairs of what it changed, and turning the view, hovering and picking ask
      * none. A later search drops this one, the pair it is in the middle of included. Where nothing runs beside the
-     * engine ([Evaluations.hasBesides]), the search waits for [searchClashes]: an opening never waits for it.
+     * engine ([Evaluations.hasBesides]), the search waits for [searchCollisions]: an opening never waits for it.
      */
-    private fun findClashes(made: Document) {
+    private fun findCollisions(made: Document) {
         val placing = evaluated.placing.takeIf { made.parts.size > 1 }
         if (placing == null) {
-            dropClashSearch(null)
-            if (made.parts.size < 2) clashing = null
+            dropCollisionSearch(null)
+            if (made.parts.size < 2) colliding = null
             return
         }
         val parts = evaluated.parts
         // The meshes the view draws: a pair whose meshes only touch is never intersected exactly (report 572).
         val meshOf = { id: PartId, body: Body -> parts[id]?.meshes?.byBody?.get(body)?.first }
-        // From the search under way, if any, which it is dropped for; else the clashes last found.
+        // From the search under way, if any, which it is dropped for; else the collisions last found.
         val evaluationOf = { id: PartId -> parts[id]?.evaluation ?: unevaluated.evaluation }
-        val search = Clashing.Search(
-            made, evaluationOf, placing, clashing.takeIf { clashSearch == null }, meshOf = meshOf, meshTolerance = CHORD_TOLERANCE,
-            width = evaluations.behindWidth, onOwnThreads = true, madeFrom = parts, previous = clashSearch,
+        val search = Colliding.Search(
+            made, evaluationOf, placing, colliding.takeIf { collisionSearch == null }, meshOf = meshOf, meshTolerance = CHORD_TOLERANCE,
+            width = evaluations.behindWidth, onOwnThreads = true, madeFrom = parts, previous = collisionSearch,
         )
-        dropClashSearch(search)
-        clashSearch = search
+        dropCollisionSearch(search)
+        collisionSearch = search
         // Where nothing runs beside the engine, the pairs are found here, and asked once something asks for them.
         if (!evaluations.hasBesides && search.done) {
-            clashSearch = null
-            clashPartsHeld += search.partsHeld
-            clashing = search.found()
+            collisionSearch = null
+            collisionPartsHeld += search.partsHeld
+            colliding = search.found()
         }
         if (!evaluations.hasBesides) return
-        val told = ClashSearchTold()
+        val told = CollisionSearchTold()
 
-        // One pair behind after another while it is the search wanted, each clash shown as soon as it is found.
-        fun searchOn(asked: Clashing.Search) {
-            if (clashSearch !== asked) return
-            asked.toShow(clashing)?.let { clashing = it }
-            told.after(asked, clashing?.clashes?.size ?: 0)
+        // One pair behind after another while it is the search wanted, each collision shown as soon as it is found.
+        fun searchOn(asked: Colliding.Search) {
+            if (collisionSearch !== asked) return
+            asked.toShow(colliding)?.let { colliding = it }
+            told.after(asked, colliding?.collisions?.size ?: 0)
             if (asked.done) {
-                clashSearch = null
-                clashPairsAsked += asked.asked
-                clashPartsHeld += asked.partsHeld
-                clashPartsTallied += asked.partsTallied
-                if (!evaluating) handBackAtRest()
+                collisionSearch = null
+                collisionPairsAsked += asked.asked
+                collisionPartsHeld += asked.partsHeld
+                collisionPartsTallied += asked.partsTallied
+                if (!evaluating) atRest()
             } else {
                 evaluations.runBehind(asked::step, ::searchOn)
             }

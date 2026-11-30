@@ -216,6 +216,9 @@ sealed interface Target {
     /** Coordinate [axis], 0 to 2, of an extrusion's origin. */
     data class Origin(val axis: Int) : Target
 
+    /** How far wall [index] of a prism no longer regular stands out from a regular one's. */
+    data class Wall(val index: Int) : Target
+
     /** Coordinate [axis], 0 to 2, of point [point] of a construction plane through three points. */
     data class Point(val point: Int, val axis: Int) : Target
 
@@ -385,6 +388,9 @@ private class Numbers(val extrude: ExtrudeFeature, val parameters: Map<String, Q
     /** [field]'s number, growing by [perMillimetre] as the handle moves out. */
     fun size(field: SizeField, perMillimetre: Double): Term? = expressionOf(field)?.let { term(Target.Size(field), it, perMillimetre) }
 
+    /** How far wall [index] of a prism stands out, [expression], growing as its handle moves out. */
+    fun wall(index: Int, expression: String): Term? = term(Target.Wall(index), expression, 1.0)
+
     /** The origin's coordinates, in its scope's own, that move with a side moving out along [out]. */
     fun origin(out: Vec3): List<Term?> {
         val own = scope.inverse().direction(out)
@@ -469,11 +475,15 @@ private class Profile(
     private fun sides(polygon: ProfileDefinition.Polygon, radius: Double): List<Handle> {
         val corners = cornersOf(polygon, numbers.parameters) ?: return emptyList()
         val apothem = radius * cos(PI / corners.sides)
-        val terms = listOf(numbers.size(SizeField.RADIUS, 1 / cos(PI / corners.sides)))
+        // A regular prism's walls all move with its radius; once its Regular constraint is removed, each moves alone.
+        val walls = polygon.walls.map { numbers.length(it) ?: return emptyList() }.takeIf { it.size == corners.sides }
+        val regular = listOf(numbers.size(SizeField.RADIUS, 1 / cos(PI / corners.sides)))
         return (0 until corners.sides).map { side ->
             val turn = corners.angle + PI * (2 * side + 1) / corners.sides
             val out = frame.x * cos(turn) + frame.y * sin(turn)
-            numbers.handle("${HandleName.SIDE} ${side + 1}", frame.origin + out * apothem + halfway, out, apothem, terms)
+            val apart = apothem + (walls?.get(side) ?: 0.0)
+            val terms = if (walls == null) regular else listOf(numbers.wall(side, polygon.walls[side]))
+            numbers.handle("${HandleName.SIDE} ${side + 1}", frame.origin + out * apart + halfway, out, apart, terms)
         }
     }
 

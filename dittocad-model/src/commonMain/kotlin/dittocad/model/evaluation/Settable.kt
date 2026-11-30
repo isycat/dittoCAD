@@ -107,7 +107,7 @@ private fun settableNumbersOf(feature: Feature): List<String> = when (val made =
     is ExtrudeFeature -> listOf(made.distance) + made.origin + when (val profile = made.profile) {
         is ProfileDefinition.Rectangle -> listOf(profile.width, profile.height)
         is ProfileDefinition.Circle -> listOf(profile.radius)
-        is ProfileDefinition.Polygon -> listOf(profile.radius, profile.sides, profile.angle)
+        is ProfileDefinition.Polygon -> listOf(profile.radius, profile.sides, profile.angle) + profile.walls
         else -> emptyList()
     }
     is FaceMoveFeature -> listOf(made.distance)
@@ -122,7 +122,7 @@ private fun withSettableNumbers(feature: Feature, rest: List<String>): Feature {
             val profile = when (val drawn = made.profile) {
                 is ProfileDefinition.Rectangle -> drawn.copy(width = sizes[0], height = sizes[1])
                 is ProfileDefinition.Circle -> drawn.copy(radius = sizes[0])
-                is ProfileDefinition.Polygon -> drawn.copy(radius = sizes[0], sides = sizes[1], angle = sizes[2])
+                is ProfileDefinition.Polygon -> drawn.copy(radius = sizes[0], sides = sizes[1], angle = sizes[2], walls = sizes.drop(3))
                 else -> drawn
             }
             made.copy(distance = rest[0], origin = rest.subList(1, 1 + made.origin.size), profile = profile)

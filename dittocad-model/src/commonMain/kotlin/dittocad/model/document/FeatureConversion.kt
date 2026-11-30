@@ -35,12 +35,12 @@ fun Part.converting(feature: FeatureId, scripts: Frontend, values: Map<String, Q
         is Conversion.NotConvertible -> return FeatureConversion.Refused(conversion.reason)
         is Conversion.Converted -> conversion
     }
-    val clash = converted.parameters.firstOrNull { added -> parameters.any { it.name == added.name } }
+    val collision = converted.parameters.firstOrNull { added -> parameters.any { it.name == added.name } }
     val code = converted.definition as? CodeFeature ?: original.definition as CodeFeature
     val volume = scripts.structureOf(code.source, values).valueOrNull()?.declarations?.bodies?.singleOrNull()
     val made = volume?.solid?.let { solid -> (solid.extrusions.map { it.name } + solid.revolutions.map { it.name }).singleOrNull() }
     return when {
-        clash != null -> FeatureConversion.Refused("the part already has a parameter named ${clash.name}")
+        collision != null -> FeatureConversion.Refused("the part already has a parameter named ${collision.name}")
         volume == null || made == null -> FeatureConversion.Refused("the script does not run as one volume")
         else -> FeatureConversion.Done {
             withConverted(feature, converted, CodeNames(feature, "${feature.value}/${volume.name}", "${feature.value}/$made"))

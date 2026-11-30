@@ -89,7 +89,7 @@ class JointTest {
     }
 
     @Test
-    fun jointsThatCannotHoldTogetherEachNameTheOthersTheyClashWith() {
+    fun jointsThatCannotHoldTogetherEachNameTheOthersTheyCollideWith() {
         val start = document()
         val (top, bottom) = PartFace(p1, FaceReference("F1.top")) to PartFace(p2, FaceReference("F1.bottom"))
         val joints = listOf(

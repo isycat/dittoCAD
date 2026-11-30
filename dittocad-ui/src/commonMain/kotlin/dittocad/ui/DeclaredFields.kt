@@ -96,7 +96,11 @@ internal fun DeclaredFields(session: Session, feature: FeatureId, values: List<T
                     input.picks != null -> session.pickOnModel(feature, input.picks)
                 }
             }
-            is ToolInput.OnOff -> TippedSwitch(input.about, input.tip, input.on) { session.setDefinition(feature, input.set(it)) }
+            is ToolInput.OnOff -> if (input.constraint) {
+                HeldConstraint(input) { session.setDefinition(feature, input.set(it)) }
+            } else {
+                TippedSwitch(input.about, input.tip, input.on) { session.setDefinition(feature, input.set(it)) }
+            }
             is ToolInput.Point -> XyzField(input.about, input.coordinates, expressionCheck(scope, Dimension.LENGTH)) { index, written ->
                 session.setDefinition(feature, input.place(input.coordinates.mapIndexed { at, old -> if (at == index) written else old }))
             }

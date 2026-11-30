@@ -182,6 +182,36 @@ class PrimitivePlacesTest {
     }
 
     @Test
+    fun withItsRegularConstraintRemovedAPrismsWallDragsAloneAndHeldAgainItIsRegular() {
+        val prism = made(Commands.ADD_PRISM)
+        val definition = session.part.feature(prism).definition
+        val regular = assertIs<ToolInput.OnOff>(definition.values(session, prism, null).orEmpty().single { it.name == "regular" })
+        assertTrue(regular.on && regular.constraint, "a new prism is held regular, a constraint its inspector lists")
+        session.setDefinition(prism, regular.set(false))
+        val loose = assertIs<ProfileDefinition.Polygon>(assertIs<ExtrudeFeature>(session.part.feature(prism).definition).profile)
+        assertEquals(List(6) { "0 mm" }, loose.walls, "each wall where it stood")
+        val wall = session.scene.faces.first { key ->
+            key.body == BodyId.of(prism).value && (key.face.surface as? Plane)?.frame?.let { abs(it.z.z) < NEAR } == true
+        }
+        session.view.select(Selection.Faces(listOf(wall)))
+        val (owner, handles) = checkNotNull(handlesShown(session)) { "a wall has a handle" }
+        val handle = handles.single()
+        val features = session.part.features.size
+        session.dragTo(owner, checkNotNull(handle.drag(handle.length + 3.0)))
+        assertEquals(features, session.part.features.size, "nothing added")
+        val moved = assertIs<ProfileDefinition.Polygon>(assertIs<ExtrudeFeature>(session.part.feature(prism).definition).profile)
+        assertEquals(loose.radius, moved.radius, "its radius as it was")
+        assertEquals(1, moved.walls.count { checkNotNull(lengthOf(it, emptyMap())) != 0.0 }, "one wall moved, the rest where they were")
+        assertEquals(3.0, moved.walls.maxOf { checkNotNull(lengthOf(it, emptyMap())) }, 1e-3, "that wall 3 mm further out")
+        val held = assertIs<ToolInput.OnOff>(
+            session.part.feature(prism).definition.values(session, prism, null).orEmpty().single { it.name == "regular" },
+        )
+        session.setDefinition(prism, held.set(true))
+        val again = assertIs<ProfileDefinition.Polygon>(assertIs<ExtrudeFeature>(session.part.feature(prism).definition).profile)
+        assertTrue(again.regular, "held again, regular once more")
+    }
+
+    @Test
     fun aSolidBeingMadeHasNothingToSuppressOrDeleteUntilItIsMade() {
         assertTrue(workspace.runCommand(Commands.ADD_PRISM))
         val prism = session.part.features.last().id

@@ -27,7 +27,7 @@ class HeapRestTest {
 
     /**
      * The collection is asked for on a thread of its own, the caller never waiting on it: the window's thread asked as
-     * each clash search ended and stood 370 to 780 ms in it (the RC buggy on the PC, 2026-11-26). Asks while one waits
+     * each collision search ended and stood 370 to 780 ms in it (the RC buggy on the PC, 2026-11-26). Asks while one waits
      * to begin come to that one.
      */
     @Test

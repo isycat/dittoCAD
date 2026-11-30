@@ -205,11 +205,17 @@ sealed interface ProfileDefinition {
 
     /**
      * A regular polygon of [sides] centred on the sketch origin, its corners on a circle of [radius], the first turned
-     * [angle] from the plane's first axis towards its second.
+     * [angle] from the plane's first axis towards its second. Regular while [walls] is empty, by its Regular
+     * constraint (owner, 2026-11-30); that removed, [walls] holds how far each wall stands out past where the regular
+     * polygon's does, one a side, the first between the first two corners.
      */
     @Serializable
     @SerialName("polygon")
-    data class Polygon(val radius: String, val sides: String, val angle: String = "0 deg") : Drawn
+    data class Polygon(val radius: String, val sides: String, val angle: String = "0 deg", val walls: List<String> = emptyList()) :
+        Drawn {
+        /** Whether it is held regular, its Regular constraint there. */
+        val regular: Boolean get() = walls.isEmpty()
+    }
 
     /**
      * The regions a sketch feature's closed loops bound, on the sketch's own plane: the extrusion's plane and origin do
@@ -1086,8 +1092,8 @@ private fun Part.lastPriority(scope: ElementId?): Int =
 
 /**
  * A document: an assembly of [parts], each evaluated on its own, and the [parameters] every part's expressions can read.
- * A part's own parameter of the same name as one of the document's is a clash: inside that part its own value applies,
- * and evaluating the part reports the clash.
+ * A part's own parameter of the same name as one of the document's is a collision: inside that part its own value applies,
+ * and evaluating the part reports the collision.
  */
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
@@ -1432,7 +1438,7 @@ data class Document(
     fun withParameter(name: String, expression: String): Document = copy(parameters = parameters.setting(name, expression))
 
     /** The names [part] gives its own parameters that the document gives one too. */
-    fun clashes(part: PartId): Set<String> = part(part).parameters.map { it.name }.toSet() intersect parameters.map { it.name }.toSet()
+    fun collisions(part: PartId): Set<String> = part(part).parameters.map { it.name }.toSet() intersect parameters.map { it.name }.toSet()
 
     companion object {
         const val FORMAT = "dittocad"
@@ -1532,7 +1538,7 @@ data class Document(
         // one held there by links. Version 141 a plane or line frozen from nothing, through typed points or at a typed
         // angle, a plain one. Neither is converted on open: files in the repository are written in the form itself.
         // Version 142 an extrusion's regular polygon, by its radius, sides and angle.
-        const val VERSION = 142
+        const val VERSION = 143
 
         /** The overlap warning threshold a document has until it is set: every overlap is warned of. */
         const val NO_THRESHOLD = "0 mm"

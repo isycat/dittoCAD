@@ -14,7 +14,7 @@ import kotlin.test.assertTrue
 /**
  * An intersection asked for as long as it is wanted asks whether it is with every search for a nearest point of a
  * spline on the way, not only before each pair of faces and through each trace: what the asks count is the work done.
- * The clash search's budget for a pair counted only the latter, and the stand-in's pairs went on seconds past it
+ * The collision search's budget for a pair counted only the latter, and the stand-in's pairs went on seconds past it
  * (2026-11-19). Counted, never timed.
  */
 class IntersectionWorkCountedTest {

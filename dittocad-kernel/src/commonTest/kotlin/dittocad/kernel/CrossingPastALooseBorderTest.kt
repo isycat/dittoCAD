@@ -42,7 +42,7 @@ private const val AS_THE_PEG = 1e-6
  * below the top by up to [DROP] (a collet's bottom resting on a cowling, the collet's thread edge in the bottom loose by
  * 87 nanometres). The tool's bottom edges lie in the top and cross the front's plane above that edge, nearer than it
  * strays: they leave the top there. Taken as passing the front by, they were not split, the top was cut by edges running
- * out past it, and the clash check was refused.
+ * out past it, and the collision check was refused.
  */
 class CrossingPastALooseBorderTest {
     /** The tool's bottom, lying on the top, is parted where the top ends: at the front, where each of its side edges crosses it. */

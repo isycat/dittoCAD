@@ -83,7 +83,7 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
   cached geometry, never by walking its pieces. This holds for every geometry check and all work, not one feature. A
   walk of a whole collection is a defect to fix, not a cost to accept.
 - **Scoping is performance only.** It never changes behaviour or the dependency model: the same results, the same
-  snaps, the same clashes. It cuts unrelated work only, and always includes everything the dependency graph says depends
+  snaps, the same collisions. It cuts unrelated work only, and always includes everything the dependency graph says depends
   on the change: links and dependents in other parts and at other levels (a dragged face moves its linked element).
   Each scoping change ships a test that the results are identical to the unscoped ones and that a linked element still
   follows.

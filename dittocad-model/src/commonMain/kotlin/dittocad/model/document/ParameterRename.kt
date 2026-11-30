@@ -186,6 +186,7 @@ private class Rename(private val from: String, private val to: String, private v
             radius = maths(profile.radius),
             sides = maths(profile.sides),
             angle = maths(profile.angle),
+            walls = profile.walls.map(::maths),
         )
         is ProfileDefinition.Sketched, is ProfileDefinition.Face, is ProfileDefinition.Frozen -> profile
     }

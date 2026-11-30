@@ -13,7 +13,7 @@ private const val PIECES = 6
 
 /**
  * A copy of a B-spline surface that a thread traces on ([unshared]) is the same surface: how sharply it bends, read over
- * thousands of its points, is the surface's and read once. Each pair of solids over its budget in a clash search shares
+ * thousands of its points, is the surface's and read once. Each pair of solids over its budget in a collision search shares
  * its traces among four threads, each on copies of the faces' surfaces made for that pair, and every copy read its
  * bends again: on MiniSB, three times as much work as the traces it took over, a third more for the whole search.
  */

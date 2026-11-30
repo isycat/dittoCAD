@@ -26,7 +26,7 @@ interface Evaluations {
 
     /**
      * Runs [work] behind everything else, and hands its result to [done] on the UI thread: work nobody asked for and
-     * nobody waits on, as the search for clashes, which may take the kernel minutes. It holds up neither an evaluation
+     * nobody waits on, as the search for collisions, which may take the kernel minutes. It holds up neither an evaluation
      * nor what the window asks aside ([runAside]).
      */
     fun <T : Any> runBehind(work: () -> T, done: (T) -> Unit) = runAside(work, done)
@@ -34,21 +34,21 @@ interface Evaluations {
     /**
      * Runs [work] behind everything else as [runBehind] does, but beside it, on a thread of its own where there are
      * threads: what an opening finds of the file behind the engine, as its fillets, one solid after another. Each is
-     * then never held up by a step of the search for clashes, nor holds one up: sharing a thread, the RC buggy's search
+     * then never held up by a step of the search for collisions, nor holds one up: sharing a thread, the RC buggy's search
      * answered one pair for each solid looked at, 38 pairs in four minutes.
      */
     fun <T : Any> runOpeningBehind(work: () -> T, done: (T) -> Unit) = runBehind(work, done)
 
     /**
      * Whether [runAside] runs beside the engine, on a thread of its own. Where it does not, it runs on the caller's
-     * thread, and work nobody asked for and nobody waits on, as the search for clashes, is not started there: it would
+     * thread, and work nobody asked for and nobody waits on, as the search for collisions, is not started there: it would
      * hold up whatever started it.
      */
     val hasBesides: Boolean get() = false
 
     /**
      * How many pieces of work behind everything else ([runBehind]) may run side by side, each on a thread of its own
-     * ([Started]): how many pairs a search for clashes asks at once. One where nothing runs beside the caller.
+     * ([Started]): how many pairs a search for collisions asks at once. One where nothing runs beside the caller.
      */
     val behindWidth: Int get() = 1
 

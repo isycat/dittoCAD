@@ -7,7 +7,7 @@ import dittocad.kernel.math.Vec2
  * each point's neighbours lie ([Beside]), the parts of the surface beside each ([SpreadFans]), the boxes of its
  * pieces' rows and columns ([SpreadRows]) and how far a piece's points lie from the spread ([PieceCovers]). All of it
  * is the shape alone, worked out by whichever thread asks first, the same numbers whichever: a surface and its copies
- * share one ([ShapeRead]). Each of a clash search's workers searched its own copy of each surface, and each laid all
+ * share one ([ShapeRead]). Each of a collision search's workers searched its own copy of each surface, and each laid all
  * of this out again.
  */
 internal class SpreadShape(basisU: Basis, basisV: Basis, private val evaluate: (Vec2) -> BSplineSurface.Value) {

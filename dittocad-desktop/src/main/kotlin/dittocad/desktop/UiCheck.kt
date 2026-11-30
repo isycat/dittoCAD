@@ -184,7 +184,7 @@ fun uiCheck(picture: String, files: List<String>, edits: List<String> = emptyLis
         val gpu = ReadbackImage()
         val drawing = ModelDrawing(gpu::drawMade)
         files.forEachIndexed { at, file ->
-            // An edit that reads what is worked out behind the engine, as the clash search, runs with the engine on its own thread.
+            // An edit that reads what is worked out behind the engine, as the collision search, runs with the engine on its own thread.
             val run = UiRun(worker, drawing, file, behind = edits.any { it in BEHIND_EDITS })
             val numbered = File(picture).numbered(at, files.size)
             // With edits named (--ui-edit), each file is opened and those edits made on it: see UiEdits.kt.

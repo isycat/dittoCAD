@@ -12,7 +12,7 @@ import kotlin.test.assertTrue
 
 /**
  * A worker's thread lives as long as the app, idle between pieces of work: it keeps nothing of a piece after, where the
- * curves a clash search's worker traced were held through the buggy's rest, over a gigabyte.
+ * curves a collision search's worker traced were held through the buggy's rest, over a gigabyte.
  */
 class WorkerForgetsTest {
     @Test

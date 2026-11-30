@@ -32,7 +32,7 @@ class BooleanTest {
 
     /**
      * An intersection nobody waits on stops where it is told it is wanted no more, asked as each pair of faces is met:
-     * no outcome then, and never a failure. A search for where parts clash drops a pair so (Wabeco's bore against its
+     * no outcome then, and never a failure. A search for where parts collide drops a pair so (Wabeco's bore against its
      * thread ran 45 s with no way to stop it). The work is counted on a second asking: what the first works out of
      * the boxes' planes is kept for any that ask again, and an asking dropped half way through the first's work was
      * let finish where the rest had already been done, as on Wasm after other tests.

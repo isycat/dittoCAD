@@ -70,7 +70,7 @@ class AssemblyStandsAsFiledTest {
     private fun standsAsFiled(session: Session) {
         // Drawn from where the view stands: in the world, as the file stands it, once carried by where that is.
         val frame = session.viewFrame()
-        val drawn = session.view.drawing.scene.bodies.filterNot { clashing(it.id) }.map { body ->
+        val drawn = session.view.drawing.scene.bodies.filterNot { colliding(it.id) }.map { body ->
             Aabb.of(body.body.bounds.corners.map(frame::point))
         }
         assertTrue(drawn.size == filed.size, "${drawn.size} bodies drawn of the file's ${filed.size}")

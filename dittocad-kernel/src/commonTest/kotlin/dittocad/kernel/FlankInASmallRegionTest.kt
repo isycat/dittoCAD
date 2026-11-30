@@ -18,7 +18,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
- * A screw's flank and its nut's, many turns long, met only where a clash search's overlap of two parts lies: a little
+ * A screw's flank and its nut's, many turns long, met only where a collision search's overlap of two parts lies: a little
  * of one turn. Each patch of the screw's flank, every turn of it, was asked how far the nut's lies from its middle, a
  * search of the nut's spread each, before it was dropped as lying out of the region. A patch further out of the region
  * than any of its reach is held to bend to is dropped without asking, and the screw is asked once at a corner that

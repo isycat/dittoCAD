@@ -11,7 +11,7 @@ import dittocad.model.document.Document
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
-import dittocad.model.evaluation.ClashAnswer
+import dittocad.model.evaluation.CollisionAnswer
 import dittocad.model.evaluation.Interference
 import dittocad.model.evaluation.Joining
 import java.lang.management.ManagementFactory
@@ -29,12 +29,12 @@ import kotlin.test.assertTrue
 private const val TRIANGLE_BYTES = 5L
 
 /**
- * A clash search keeps an answer for as long as its two parts stand unchanged, and the RC buggy's grew the live heap
+ * A collision search keeps an answer for as long as its two parts stand unchanged, and the RC buggy's grew the live heap
  * from 0.7 to 7.8 GB as it went: what it keeps holds nothing its searches found, and looking at a pair's meshes makes
  * next to no garbage.
  */
 @Alone
-class ClashGarbageTest {
+class CollisionGarbageTest {
     // A block and a rod run half into it, standing where each was drawn, and a rod beside it, apart, whose box meets
     // the block's box only at a corner.
     private fun document(rodAt: Vec3): Document {
@@ -46,27 +46,27 @@ class ClashGarbageTest {
     }
 
     /**
-     * A clash's overlap, and a thread engaged, are kept on surfaces and curves of their own: none of the parts' own,
+     * A collision's overlap, and a thread engaged, are kept on surfaces and curves of their own: none of the parts' own,
      * which every search of the two parts searched and keeps what it found on, the same solid by its volume all the same.
      */
     @Test
-    fun aClashKeepsNoSurfaceOrCurveItsSearchSearched() {
-        val opened = Session(document(Vec3(5.0, 5.0, 0.0)), "clash kept")
-        val search = Clashing.Search(opened.document, { opened.resultOf(it).evaluation }, assertNotNull(opened.placing), before = null)
+    fun aCollisionKeepsNoSurfaceOrCurveItsSearchSearched() {
+        val opened = Session(document(Vec3(5.0, 5.0, 0.0)), "collision kept")
+        val search = Colliding.Search(opened.document, { opened.resultOf(it).evaluation }, assertNotNull(opened.placing), before = null)
         while (!search.done) search.step()
-        val clash = search.found().clashes.single()
+        val collision = search.found().collisions.single()
         val parts = opened.document.parts.flatMap { opened.resultOf(it.id).evaluation.bodies.values }
         val searched = parts.flatMap { body -> body.faces.map { it.surface } }.toSet()
         val traced = parts.flatMap { body -> body.edges.map { it.curve } }.toSet()
-        clash.overlap.forEach { piece ->
+        collision.overlap.forEach { piece ->
             val surfaces = piece.faces.map { it.surface } + piece.edges.mapNotNull { it.curve as? IntersectionCurve }
                 .flatMap { listOf(it.first, it.second) }
             assertTrue(surfaces.none { surface -> searched.any { it === surface } }, "the overlap is on no surface of the parts'")
             assertTrue(piece.edges.none { edge -> traced.any { it === edge.curve } }, "and on no curve of theirs")
         }
-        assertEquals(clash.volume, clash.overlap.sumOf { MassProperties.of(it).volume }, clash.volume * 1e-12, "the same solid")
-        val drawn = search.found().overlapOf(clash)
-        assertTrue(drawn.map { it.body }.zip(clash.overlap).all { (shown, kept) -> shown === kept }, "drawn as kept")
+        assertEquals(collision.volume, collision.overlap.sumOf { MassProperties.of(it).volume }, collision.volume * 1e-12, "the same solid")
+        val drawn = search.found().overlapOf(collision)
+        assertTrue(drawn.map { it.body }.zip(collision.overlap).all { (shown, kept) -> shown === kept }, "drawn as kept")
         assertTrue(
             drawn.all { shown ->
                 shown.mesh.faces.all { mesh -> shown.body.faces.any { it === mesh.face } }
@@ -95,7 +95,7 @@ class ClashGarbageTest {
             meshTolerance = 0.001,
         )
         val pair = candidates.pairs.single()
-        repeat(WARM) { assertEquals(ClashAnswer.Compared(null), candidates.asked(pair)) }
+        repeat(WARM) { assertEquals(CollisionAnswer.Compared(null), candidates.asked(pair)) }
         val triangles = meshes.values.sumOf { mesh -> mesh.faces.sumOf { it.triangles.size / 3 } }
         val before = allocated()
         repeat(ASKED) { candidates.asked(pair) }

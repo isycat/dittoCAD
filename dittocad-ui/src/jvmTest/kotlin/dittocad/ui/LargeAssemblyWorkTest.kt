@@ -259,9 +259,9 @@ class LargeAssemblyWorkTest {
         /**
          * Frames until the window and everything behind it is quiet, [QUIET_FRAMES] frames on end where [ready] says so
          * too: nothing handed over untaken, no evaluation under way, and no work behind the engine (the search for
-         * clashes, fillets found in a file's solids) running or waiting. Every phase waits for that work alike, so a
+         * collisions, fillets found in a file's solids) running or waiting. Every phase waits for that work alike, so a
          * search that starts late counts in the phase that started it, never in whichever phase it happened to fall
-         * (PERF-36: one commit's opening settled after 2.6 to 8.2 s as the clash search fell in it or not). Says how long
+         * (PERF-36: one commit's opening settled after 2.6 to 8.2 s as the collision search fell in it or not). Says how long
          * after [start] it settled.
          */
         fun settled(start: Long = System.nanoTime(), ready: () -> Boolean = { true }): String {
@@ -422,7 +422,7 @@ class LargeAssemblyWorkTest {
 
 /**
  * The engine's work behind everything else ([Evaluations.runBehind]) on a thread of its own at the least priority, as
- * the app's, with whether any of it is running or waiting to: the search for clashes and for a file's fillets.
+ * the app's, with whether any of it is running or waiting to: the search for collisions and for a file's fillets.
  */
 private class Watched : Executor {
     private val on = Executors.newSingleThreadExecutor {

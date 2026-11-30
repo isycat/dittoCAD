@@ -13,14 +13,14 @@ import dittocad.ui.WARNING_ROW
 import dittocad.ui.frame
 import dittocad.ui.open
 
-internal const val CLASH_WARNING_CHECK = "clash-warning"
+internal const val COLLISION_WARNING_CHECK = "collision-warning"
 
 /**
- * `clash-warning` (milestone M6, interference): two parts, the first and Block, whose boxes overlap, looked at whole. The
+ * `collision-warning` (milestone M6, interference): two parts, the first and Block, whose boxes overlap, looked at whole. The
  * warning sign shows; a click lists the overlap by the two parts' names, and a click on it picks both parts. Ignore
  * overlaps switched on for Block: the sign goes, the overlap no longer warned of.
  */
-internal fun UiRun.clashWarning(): String {
+internal fun UiRun.collisionWarning(): String {
     val session = step("two parts overlapping") {
         val document = Document().updatingPart(PartId("P1")) { part ->
             part.adding("base", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "10 mm")).first
@@ -72,5 +72,5 @@ private const val BLOCK = "Block"
 private val BLOCK_ID = PartId("P2")
 private const val SIGN_SECONDS = 60L
 
-/** The edits that need the engine running behind the window, as the app has it: the clash search runs only there. */
-internal val BEHIND_EDITS = setOf(ASSEMBLY_REPORTS, CLASH_WARNING_CHECK)
+/** The edits that need the engine running behind the window, as the app has it: the collision search runs only there. */
+internal val BEHIND_EDITS = setOf(ASSEMBLY_REPORTS, COLLISION_WARNING_CHECK)

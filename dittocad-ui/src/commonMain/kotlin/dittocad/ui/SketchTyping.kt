@@ -9,6 +9,7 @@ import androidx.compose.ui.input.key.utf16CodePoint
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.kernel.math.Vec2
+import dittocad.model.document.Axis
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
@@ -22,7 +23,7 @@ import dittocad.model.evaluation.evaluateExpression
 fun typesSize(session: Session): Boolean {
     val mode = session.view.sketch
     val waiting = mode.offsetting != null || mode.sizing != null || session.patternTyped() != null
-    return mode.feature != null && ((mode.tool.types && mode.placed.size == 1) || waiting)
+    return mode.feature != null && ((mode.tool.types && mode.placed.size == 1) || waiting || typesInSpace(session))
 }
 
 /**
@@ -44,8 +45,11 @@ fun typedSize(session: Session, event: KeyEvent): Boolean {
 fun Session.typeSize(char: Char): Boolean {
     val mode = view.sketch
     val typed = mode.typed
+    // Drawing in 3D, X, Y or Z tapped before any size holds the next segment along that axis.
+    val axis = Axis.entries.firstOrNull { it.name.equals(char.toString(), ignoreCase = true) }
     return when {
         !typesSize(this) -> false.also { mode.typed = null }
+        typed == null && axis != null && typesInSpace(this) -> true.also { lockInSpace(axis) }
         typed == null && (char.isDigit() || char == '.') -> true.also { mode.typed = char.toString() }
         typed != null && !char.isISOControl() -> true.also { mode.typed = typed + char }
         else -> false
@@ -78,7 +82,8 @@ fun Session.placeTyped(): Boolean {
         evaluateExpression(written, values).valueOrNull()?.takeIf { it.dimension == Dimension.LENGTH && it.value > 0.0 }?.value
     }
     val known = lengths.filterNotNull().takeIf { it.isNotEmpty() && it.size == lengths.size }
-    if (feature != null) typedApart(feature, typed.orEmpty(), sizes, known)?.let { return it }
+    val apart = feature?.let { typedApart(it, typed.orEmpty(), sizes, known) ?: typedInSpace(it, sizes.zip(known.orEmpty())) }
+    apart?.let { return it }
     if (feature == null || from == null || known == null) return false
     mode.typed = null
     Typed(this, feature, from, sizes.zip(known)).place(mode.tool)
@@ -105,6 +110,20 @@ private fun sidesTaken(mode: SketchMode, typed: String, values: Map<String, Quan
     mode.sides = sides
     mode.polygonAngle = angle
     return parts.first()
+}
+
+/**
+ * The 3D line's next segment placed at the one length typed, toward where the pointer aims; false, typing on, where
+ * what is typed is not one length or the pointer aims nowhere yet; null where no 3D line is being drawn.
+ */
+private fun Session.typedInSpace(feature: dittocad.model.document.FeatureId, sizes: List<Pair<String, Double>>): Boolean? {
+    if (!typesInSpace(this)) return null
+    val mode = view.sketch
+    val length = sizes.singleOrNull() ?: return false
+    val aim = mode.spaceAim ?: return false
+    mode.typed = null
+    placeInSpace(feature, aim, length)
+    return true
 }
 
 /** A polygon's size, its sides, and its angle where one is typed. */

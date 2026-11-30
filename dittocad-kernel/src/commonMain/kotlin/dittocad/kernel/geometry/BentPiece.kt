@@ -60,7 +60,10 @@ internal class Offset(private val piecing: Piecing, val distance: Double) {
      * as at its far one. An offset that reaches a centre of its curvature between the points found, or bends within the
      * precision at all of them, is settled too: its bound then says how it bends as nearly as any halving would.
      */
-    fun settled(piece: Piece): Boolean = piece.fixed || piece.settled(distance) { worked(it) }
+    fun settled(piece: Piece): Boolean = piece.fixed || piece.settled(distance, work)
+
+    /** [worked], made once: a lambda made at each piece asked about was about 1.8 GB in 40 s of the RC buggy's collision search. */
+    private val work: (Piece) -> Boolean = ::worked
 
     private fun worked(piece: Piece): Boolean {
         val seen = piece.seen ?: return false

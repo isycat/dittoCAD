@@ -24,7 +24,7 @@ import kotlin.test.assertTrue
 
 /**
  * The parts' boxes a drag looks up, kept from one drag to the next: found again only for the parts placed otherwise or
- * made anew since, and in every way the boxes found from nothing, so what snapping and the clash lookups find near a
+ * made anew since, and in every way the boxes found from nothing, so what snapping and the collision lookups find near a
  * part is the same (scoping is performance only).
  */
 class PlacedPartBoxesTest {
@@ -87,9 +87,11 @@ class PlacedPartBoxesTest {
                 "what the part dragged may snap to after drag $drag",
             )
             val everyPart = parts.mapTo(HashSet()) { it.id }
-            val (clashKept, clashFresh) = listOf(kept, fresh).map { Collider(document, bodiesOf, meshes, it).pairs(document, everyPart) }
-            assertEquals(clashFresh, clashKept, "the parts in each other's space after drag $drag")
-            assertEquals(clashFresh, Collider(document, bodiesOf, meshes).pairs(document, everyPart), "as a collider found them alone")
+            val (collisionKept, collisionFresh) = listOf(kept, fresh).map {
+                Collider(document, bodiesOf, meshes, it).pairs(document, everyPart)
+            }
+            assertEquals(collisionFresh, collisionKept, "the parts in each other's space after drag $drag")
+            assertEquals(collisionFresh, Collider(document, bodiesOf, meshes).pairs(document, everyPart), "as a collider found them alone")
         }
         assertTrue(whole <= DRAGS / 3, "every part looked at in $whole of $DRAGS drags")
     }

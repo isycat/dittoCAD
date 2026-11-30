@@ -47,5 +47,5 @@ internal object SideBySide : Tasks {
  */
 internal val featureTraces: Tasks by lazy { alongside(FEATURE_TRACES, PROCESSORS) }
 
-// The worker the engine's own steps share their traces as: the clash search's workers count up from 0.
+// The worker the engine's own steps share their traces as: the collision search's workers count up from 0.
 private const val FEATURE_TRACES = -1

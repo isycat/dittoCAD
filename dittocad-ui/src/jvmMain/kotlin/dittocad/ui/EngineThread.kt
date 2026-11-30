@@ -112,8 +112,8 @@ class EngineThread(
         /** The name of the thread that works out what the window asks about the model beside the engine. */
         const val BESIDES = "dittoCAD measures"
 
-        /** The name of the thread that works out what nobody waits on, as where parts clash. */
-        const val BEHIND = "dittoCAD clashes"
+        /** The name of the thread that works out what nobody waits on, as where parts collide. */
+        const val BEHIND = "dittoCAD collisions"
 
         /** The name of the thread that finds behind the engine what a file opened holds, as its fillets. */
         const val OPENING = "dittoCAD opening"

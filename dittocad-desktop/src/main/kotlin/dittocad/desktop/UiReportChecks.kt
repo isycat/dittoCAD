@@ -43,14 +43,14 @@ internal const val ASSEMBLY_REPORTS = "assembly-reports"
 internal const val SUPPRESS_SEVERAL = "suppress-several"
 internal const val DELETE_SEVERAL = "delete-several"
 
-/** How long the clash search of an assembly may take to show its first warnings. */
+/** How long the collision search of an assembly may take to show its first warnings. */
 private const val WARNINGS_SECONDS = 300L
 
 /** How long the inspector may take to show what a pick shows. */
 private const val INSPECTOR_SECONDS = 30L
 
 /**
- * `assembly-reports`: on an assembly with clashes, instances and assemblies (the RC buggy), the window as reports
+ * `assembly-reports`: on an assembly with collisions, instances and assemblies (the RC buggy), the window as reports
  * 618–625 and 639 left it, each read from what the window shows: the warning sign and its list's rows (618, 619); a
  * part picked has its freedom as a mark beside its name (622) and the document's overlap warning threshold with the
  * document's settings (639); an instance picked has the inherited-value mark (621); two parts picked are listed as
@@ -63,7 +63,7 @@ internal fun UiRun.assemblyReports(session: Session): String {
         session.view.select(Selection.Empty)
     }
     if (!settles("the warning sign", WARNINGS_SECONDS) { nodesTagged(WARNINGS).isNotEmpty() }) {
-        fail("$name: no warning sign within ${WARNINGS_SECONDS}s, though its parts clash")
+        fail("$name: no warning sign within ${WARNINGS_SECONDS}s, though its parts collide")
     }
     val sign = step("the warning sign") { nodesTagged(WARNINGS).first().boundsInRoot }
     clickAt(sign.center, "the warning sign")
@@ -75,9 +75,9 @@ internal fun UiRun.assemblyReports(session: Session): String {
         nodesTagged(WARNING_ROW).count { it.config.getOrNull(SemanticsProperties.TestTag) == WARNING_ROW }
     }
     clickAt(sign.center, "the warning sign again, to close its list")
-    // What follows reads the window once nothing works behind it: the search for clashes ending, not the clock, says so.
-    if (!settles("the search for clashes ends", WARNINGS_SECONDS) { !session.workingBehind() }) {
-        fail("$name: the search for clashes did not end within ${WARNINGS_SECONDS}s")
+    // What follows reads the window once nothing works behind it: the search for collisions ending, not the clock, says so.
+    if (!settles("the search for collisions ends", WARNINGS_SECONDS) { !session.workingBehind() }) {
+        fail("$name: the search for collisions did not end within ${WARNINGS_SECONDS}s")
     }
     val parts = step("the document's parts") { session.document.parts }
     val own = parts.first { it.link == null }

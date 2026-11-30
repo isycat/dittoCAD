@@ -46,7 +46,7 @@ internal class JointPieces private constructor(
     /**
      * The placing [previous] of a document carried on to [document], that document with only the parts [moved] placed
      * elsewhere, added or taken away: the pieces holding them solved again where the parts now stand, every other
-     * placement, freedom and motion as [previous] has it. Null where a piece then clashes, or the document's joints are
+     * placement, freedom and motion as [previous] has it. Null where a piece then collisions, or the document's joints are
      * not those placed, when every joint is placed again.
      */
     fun placedAgain(document: Document, made: Made, previous: Joined, moved: Set<PartId>): Joined? {
@@ -93,7 +93,7 @@ internal class JointPieces private constructor(
      * other joints still relate and solved again, every other piece as [previous] placed it, never renumbered. Where the
      * part held fast for the others goes, or is left joined to none, the first part joined after it is held instead, as
      * placing them all holds it, and its piece solved again so. Null where the joints left are not those or a piece then
-     * clashes, when every joint is placed again.
+     * collisions, when every joint is placed again.
      */
     fun placedWithout(document: Document, made: Made, previous: Joined, gone: Set<PartId>): Joined? {
         val taken = takenIn(document, gone) ?: return null
@@ -243,7 +243,7 @@ internal class JointPieces private constructor(
         /**
          * [document]'s parts placed as [Joining.placed] places them, starting from [start], its joints' [relations] by
          * their place among them, the parts [grounded] held, [problems] those its joints were made with: piece by piece,
-         * kept so. Null where a piece clashes, when the whole is placed at once to say which joints clash.
+         * kept so. Null where a piece collisions, when the whole is placed at once to say which joints collision.
          */
         fun placed(
             document: Document,
@@ -276,7 +276,7 @@ internal class JointPieces private constructor(
 
         /**
          * The piece of [parts] placed, standing as [start] or [document] has them, its [relations] holding, [held] held
-         * fast where it is among them; null where they clash.
+         * fast where it is among them; null where they collide.
          */
         private fun solved(
             document: Document,

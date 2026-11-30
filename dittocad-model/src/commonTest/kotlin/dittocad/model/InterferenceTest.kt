@@ -8,7 +8,7 @@ import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
-import dittocad.model.evaluation.ClashAnswer
+import dittocad.model.evaluation.CollisionAnswer
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.Interference
 import dittocad.model.evaluation.overlapThresholdOf
@@ -20,7 +20,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-/** Parts placed into each other's space are found to clash, by how much; parts only touching are not. */
+/** Parts placed into each other's space are found to collide, by how much; parts only touching are not. */
 class InterferenceTest {
     private val p1 = PartId("P1")
     private val p2 = PartId("P2")
@@ -33,20 +33,20 @@ class InterferenceTest {
             two.updatingPart(other) { it.adding("cube", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")).first }
         }
 
-    private fun clashes(by: Vec3) =
+    private fun collisions(by: Vec3) =
         Interference.of(document, { Evaluator().evaluate(document.part(it)).bodies.values }, mapOf(p2 to Transform.translation(by)))
 
     @Test
-    fun aCubeMovedHalfIntoAnotherClashesByWhatTheyShare() {
-        val clash = clashes(Vec3(5.0, 0.0, 0.0)).single()
-        assertEquals(p1 to p2, clash.a to clash.b)
-        assertEquals(500.0, clash.volume, 1e-6)
+    fun aCubeMovedHalfIntoAnotherCollidesByWhatTheyShare() {
+        val collision = collisions(Vec3(5.0, 0.0, 0.0)).single()
+        assertEquals(p1 to p2, collision.a to collision.b)
+        assertEquals(500.0, collision.volume, 1e-6)
     }
 
     @Test
-    fun cubesFaceToFaceOrApartDoNotClash() {
-        assertEquals(emptyList(), clashes(Vec3(10.0, 0.0, 0.0)))
-        assertEquals(emptyList(), clashes(Vec3(30.0, 0.0, 0.0)))
+    fun cubesFaceToFaceOrApartDoNotCollide() {
+        assertEquals(emptyList(), collisions(Vec3(10.0, 0.0, 0.0)))
+        assertEquals(emptyList(), collisions(Vec3(30.0, 0.0, 0.0)))
     }
 
     /**
@@ -56,8 +56,8 @@ class InterferenceTest {
      */
     @Test
     fun everyOverlapCountsHoweverThinUnlessTheThresholdIsAbove() {
-        assertEquals(1, clashes(Vec3(9.999, 0.0, 0.0)).size, "a micron into it, at no threshold")
-        assertEquals(50.0, clashes(Vec3(9.5, 0.0, 0.0)).single().volume, 1e-6)
+        assertEquals(1, collisions(Vec3(9.999, 0.0, 0.0)).size, "a micron into it, at no threshold")
+        assertEquals(50.0, collisions(Vec3(9.5, 0.0, 0.0)).single().volume, 1e-6)
         val seated = Document().updatingPart(p1) { part ->
             part.adding("housing", ExtrudeFeature(ProfileDefinition.Rectangle("20 mm", "20 mm"), "10 mm")).first.adding(
                 "bore",
@@ -79,8 +79,8 @@ class InterferenceTest {
         val bodies = { part: PartId -> Evaluator().evaluate(seated.part(part)).bodies.values }
         assertEquals(1, Interference.of(seated, bodies, emptyMap()).size, "a pin a few microns into its bore, at no threshold")
         val above = Interference.candidates(seated, bodies, emptyMap(), threshold = exactly("0.01 mm"))
-        val answer = above.asked(above.pairs.single()) as ClashAnswer.Compared
-        assertEquals(null, answer.clash, "not warned of under a threshold of 0.01 mm")
+        val answer = above.asked(above.pairs.single()) as CollisionAnswer.Compared
+        assertEquals(null, answer.collision, "not warned of under a threshold of 0.01 mm")
         assertTrue((answer.thinner?.thickness ?: 0.0) in 0.0..0.01, "but counted as thinner: ${answer.thinner?.thickness}")
     }
 
@@ -95,13 +95,13 @@ class InterferenceTest {
         val at = mapOf(p2 to Transform.translation(Vec3(5.0, 0.0, 0.0)))
         val asked = { threshold: String ->
             Interference.candidates(document, bodies, at, threshold = exactly(threshold)).let {
-                it.asked(it.pairs.single()) as ClashAnswer.Compared
+                it.asked(it.pairs.single()) as CollisionAnswer.Compared
             }
         }
-        assertEquals(2.5, asked("0 mm").clash?.thickness ?: 0.0, 1e-9)
-        assertEquals(null, asked("2.5001 mm").clash)
+        assertEquals(2.5, asked("0 mm").collision?.thickness ?: 0.0, 1e-9)
+        assertEquals(null, asked("2.5001 mm").collision)
         assertEquals(500.0, asked("2.5001 mm").thinner?.volume ?: 0.0, 1e-6)
-        assertEquals(500.0, asked("2.4999 mm").clash?.volume ?: 0.0, 1e-6)
+        assertEquals(500.0, asked("2.4999 mm").collision?.volume ?: 0.0, 1e-6)
     }
 
     /** The threshold is kept as typed, and read back exactly, through a file. */
@@ -125,7 +125,7 @@ class InterferenceTest {
         val meeting = Interference.candidates(document, bodies, mapOf(p2 to Transform.translation(Vec3(5.0, 0.0, 0.0))))
         assertEquals(listOf(p1 to p2), meeting.pairs)
         assertEquals(0, meeting.bodiesPlaced, "nor until the pair is asked")
-        meeting.clashOf(meeting.pairs.single())
+        meeting.collisionOf(meeting.pairs.single())
         assertEquals(2, meeting.bodiesPlaced)
     }
 
@@ -134,9 +134,9 @@ class InterferenceTest {
     fun aPairDroppedOnTheWayIsNotSaidToBeClear() {
         val bodies = { part: PartId -> Evaluator().evaluate(document.part(part)).bodies.values }
         val meeting = Interference.candidates(document, bodies, mapOf(p2 to Transform.translation(Vec3(5.0, 0.0, 0.0))))
-        assertEquals(ClashAnswer.Dropped, meeting.asked(meeting.pairs.single()) { false })
-        val compared = meeting.asked(meeting.pairs.single()) as ClashAnswer.Compared
-        assertEquals(500.0, compared.clash?.volume ?: 0.0, 1e-6)
+        assertEquals(CollisionAnswer.Dropped, meeting.asked(meeting.pairs.single()) { false })
+        val compared = meeting.asked(meeting.pairs.single()) as CollisionAnswer.Compared
+        assertEquals(500.0, compared.collision?.volume ?: 0.0, 1e-6)
     }
 
     /**
@@ -166,32 +166,36 @@ class InterferenceTest {
         }
     }
 
-    private fun answer(document: Document): ClashAnswer.Compared {
+    private fun answer(document: Document): CollisionAnswer.Compared {
         val found = Interference.candidates(document, { Evaluator().evaluate(document.part(it)).bodies.values }, emptyMap())
-        return found.asked(found.pairs.single()) as ClashAnswer.Compared
+        return found.asked(found.pairs.single()) as CollisionAnswer.Compared
     }
 
     @Test
-    fun aScrewInItsTappedHoleIsItsThreadEngagedNotAClash() {
+    fun aScrewInItsTappedHoleIsItsThreadEngagedNotACollision() {
         val m3 = answer(screwed("1.5 mm"))
-        assertEquals(null, m3.clash, "an M3 screw in a hole at its minor diameter")
+        assertEquals(null, m3.collision, "an M3 screw in a hole at its minor diameter")
         assertEquals(1, m3.threaded.size)
         // An M6 ball stud in its hole at 4.917 mm, the owner's Lengőkar_gömb.
-        assertEquals(null, answer(screwed("3 mm", hole = "2.4585 mm")).clash)
+        assertEquals(null, answer(screwed("3 mm", hole = "2.4585 mm")).collision)
     }
 
     @Test
-    fun aScrewPastItsHoleOrNotAThreadClashes() {
+    fun aScrewPastItsHoleOrNotAThreadCollides() {
         // The hole 6 mm deep, the screw 9: it runs 3 mm through solid housing, as the RC buggy's M3x40 screws do through
         // Difi ház_1 between the two lengths of their holes.
-        // Only the 3 mm past the hole is a clash: along the hole, the thread is engaged.
+        // Only the 3 mm past the hole is a collision: along the hole, the thread is engaged.
         val past = answer(screwed("1.5 mm", long = "9 mm"))
-        assertEquals(kotlin.math.PI * 1.5 * 1.5 * 3.0, past.clash?.volume ?: 0.0, 1e-3)
+        assertEquals(kotlin.math.PI * 1.5 * 1.5 * 3.0, past.collision?.volume ?: 0.0, 1e-3)
         assertEquals(1, past.threaded.size)
         // A 3 mm pin in a 2 mm hole is no thread: no M3 thread is that deep.
-        assertEquals(kotlin.math.PI * (1.5 * 1.5 - 1.0 * 1.0) * 6.0, answer(screwed("1.5 mm", hole = "1.0 mm")).clash?.volume ?: 0.0, 1e-3)
+        assertEquals(
+            kotlin.math.PI * (1.5 * 1.5 - 1.0 * 1.0) * 6.0,
+            answer(screwed("1.5 mm", hole = "1.0 mm")).collision?.volume ?: 0.0,
+            1e-3,
+        )
         // A 3.6 mm shank in an M3 thread's hole is no screw of that thread.
-        assertEquals(true, answer(screwed("1.8 mm")).clash != null)
+        assertEquals(true, answer(screwed("1.8 mm")).collision != null)
     }
 
     /**
@@ -210,9 +214,9 @@ class InterferenceTest {
             .toMap() + (ids.last() to Transform.translation(Vec3(0.0, 5.0, 0.0)))
         val made = ids.associateWith { Evaluator().evaluate(row.part(it)).bodies.values.toList() }
         val found = Interference.candidates(row, { made.getValue(it) }, placements, meshOf(), exactly("0.1 mm"), meshTolerance = 0.02)
-        val clashes = found.pairs.mapNotNull { found.clashOf(it) }
-        assertEquals(listOf(ids.first() to ids.last()), clashes.map { it.a to it.b })
-        assertEquals(500.0, clashes.single().volume, 1e-6)
+        val collisions = found.pairs.mapNotNull { found.collisionOf(it) }
+        assertEquals(listOf(ids.first() to ids.last()), collisions.map { it.a to it.b })
+        assertEquals(500.0, collisions.single().volume, 1e-6)
         assertEquals(found.pairs.size, found.exact, "every pair whose meshes touch is intersected exactly")
         assertEquals(0, found.apart)
     }
@@ -257,8 +261,8 @@ class InterferenceTest {
             exactly("1 mm"),
             meshTolerance = 0.02,
         )
-        val answer = found.asked(found.pairs.single()) as ClashAnswer.Compared
-        assertEquals(null, answer.clash, "no warning")
+        val answer = found.asked(found.pairs.single()) as CollisionAnswer.Compared
+        assertEquals(null, answer.collision, "no warning")
         assertEquals(10.0, assertNotNull(answer.thinner).volume, 1e-6)
     }
 
@@ -276,7 +280,7 @@ class InterferenceTest {
         val turned = Transform.translation(Vec3(11.0, 11.0, 0.0)) after Transform.rotation(Vec3.Z, kotlin.math.PI / 4, centre)
         val found = Interference.candidates(pair, { made.getValue(it) }, mapOf(p2 to turned), meshOf(), meshTolerance = 0.02)
         assertEquals(1, found.pairs.size, "their boxes meet")
-        assertEquals(null, found.clashOf(found.pairs.single()))
+        assertEquals(null, found.collisionOf(found.pairs.single()))
         assertEquals(0, found.exact)
         assertEquals(1, found.apart)
     }
@@ -291,10 +295,10 @@ class InterferenceTest {
 
     /**
      * At no threshold, every overlap is wanted however thin, so parts whose meshes touch are intersected exactly: they
-     * are none the less no clash, as touching is no overlap.
+     * are none the less no collision, as touching is no overlap.
      */
     @Test
-    fun atNoThresholdTouchingPartsAreIntersectedExactlyAndAreNoClash() {
+    fun atNoThresholdTouchingPartsAreIntersectedExactlyAndAreNoCollision() {
         val cube = ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")
         val pair = Document().updatingPart(p1) { it.adding("cube", cube).first }
             .addingPart("Cube").let { (next, id) -> next.updatingPart(id) { it.adding("cube", cube).first } }
@@ -305,7 +309,7 @@ class InterferenceTest {
         val touching = Interference.candidates(pair, {
             made.getValue(it)
         }, mapOf(p2 to Transform.translation(Vec3(10.0, 0.0, 0.0))), meshOf, meshTolerance = 0.02)
-        assertEquals(null, touching.clashOf(touching.pairs.single()))
+        assertEquals(null, touching.collisionOf(touching.pairs.single()))
         assertEquals(1, touching.exact, "asked exactly, at no threshold")
     }
 }

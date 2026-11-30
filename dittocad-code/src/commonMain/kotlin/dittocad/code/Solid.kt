@@ -15,9 +15,11 @@ sealed interface Profile {
 
     /**
      * A regular polygon of [sides] centred on the plane's origin, its corners on a circle of [radius], the first turned
-     * [angle] from the plane's first axis towards its second.
+     * [angle] from the plane's first axis towards its second; given [walls], one a side, each wall stands that much
+     * further out than the regular polygon's.
      */
-    data class Polygon(val radius: Expression, val sides: Expression, val angle: Expression) : Profile
+    data class Polygon(val radius: Expression, val sides: Expression, val angle: Expression, val walls: List<Expression> = emptyList()) :
+        Profile
 
     /**
      * The regions of the sketch bound to the script's sketch input [input], those [regions] names or all of them, drawn
@@ -228,7 +230,7 @@ val Profile.sizes: List<Expression>
     get() = when (this) {
         is Profile.Rectangle -> listOf(width, height)
         is Profile.Circle -> listOf(radius)
-        is Profile.Polygon -> listOf(radius, sides, angle)
+        is Profile.Polygon -> listOf(radius, sides, angle) + walls
         is Profile.Sketched, is Profile.Faced -> emptyList()
     }
 

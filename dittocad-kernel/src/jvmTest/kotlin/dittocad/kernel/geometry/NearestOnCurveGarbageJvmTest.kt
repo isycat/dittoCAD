@@ -9,7 +9,7 @@ import kotlin.test.Test
 import kotlin.test.assertTrue
 
 /**
- * An edge's points are found on its curve again and again as a clash search measures the faces it bounds. A point off
+ * An edge's points are found on its curve again and again as a collision search measures the faces it bounds. A point off
  * the curve searched each of the curve's spread near it for where a step from it heads: a pair, a triple and a list for
  * each, a vector for every step of that, and its numbers boxed. Each search now leaves a fifth of that.
  */

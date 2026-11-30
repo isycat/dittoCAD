@@ -17,7 +17,7 @@ import kotlin.test.assertTrue
 /**
  * The bend of the distance from a spline wall at a point past its side is measured on the sheet of that point's nearest:
  * the six points measured about it are searched for from that nearest, not over the whole wall again. Each of the six
- * weighing the whole wall held a core for over 50 s in the RC buggy's clash search.
+ * weighing the whole wall held a core for over 50 s in the RC buggy's collision search.
  */
 class BSplineBesideTest {
     /** A wavy patch of whole numbers, [PIECES] pieces each way: a wall's spline face as a file holds it. */
@@ -45,7 +45,7 @@ class BSplineBesideTest {
     /**
      * A point brought onto where two spline walls cross, by Newton's method, finds each step's point on each wall from the
      * last step's: each wall's whole spread is searched once, for the first point, however many steps it takes. Every step
-     * searched both walls whole, the most of the RC buggy's clash search.
+     * searched both walls whole, the most of the RC buggy's collision search.
      */
     @Test
     fun aPointBroughtOntoWhereTwoWallsCrossSearchesEachWallWholeOnce() {
@@ -62,7 +62,7 @@ class BSplineBesideTest {
     /**
      * A point of where two spline walls cross, sought in a plane a step on from one known, as a walk along their curve
      * seeks its next: Newton's steps follow each wall from where the known point lies on it, and each wall's whole
-     * spread is searched once at most. Every step searched both walls whole, a tenth of MiniSB's clash search.
+     * spread is searched once at most. Every step searched both walls whole, a tenth of MiniSB's collision search.
      */
     @Test
     fun aPointSoughtInAPlaneBesideOneKnownSearchesEachWallWholeOnce() {

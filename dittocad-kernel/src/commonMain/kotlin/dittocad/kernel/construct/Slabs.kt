@@ -3,11 +3,15 @@ package dittocad.kernel.construct
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.boolean.coincident
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.runsAlong
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Containment
@@ -16,6 +20,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.over
+import dittocad.numbers.Message
 import kotlin.math.abs
 
 /**
@@ -37,15 +42,104 @@ internal object Slabs {
         val sweep = Sweep(body, moved, distance, tolerance.over(body))
         val prism = Prisms.of(moved, distance, SLAB, tolerance).orNull()?.takeUnless { pieced(body, moved, sweep.tolerance) }
         val laidSlab = prism?.let { whole -> laid(sweep, whole)?.let { it to listOf(whole) } ?: byLoops(sweep, moved, distance, tolerance) }
-        val (slab, prisms) = laidSlab ?: return null
-        val walls = wallsOf(sweep, prisms, slab) ?: return null
-        val joined = if (sweep.out) Booleans.union(body, slab, tolerance) else Booleans.subtract(body, slab, tolerance)
-        return joined.orNull()?.let { named(it, face, endOf(sweep.out), sweep.out) }
-            ?.takeIf { walled(it, face, walls) && BodyCheck.soundSince(it, listOf(body), sweep.tolerance) }
+        return laidSlab?.let { (slab, prisms) -> joined(sweep, face, slab, prisms, sweep.beside) }
+    }
+
+    /**
+     * [body] with flat [face] pushed in [distance] past where walls beside it end, as no other way of moving it builds
+     * ([pastHoles], [pastWalls]); null where it goes out, or neither builds it. A face with a fillet or a chamfer beside
+     * it, as a countersink, is not: those go with the face and keep their size, and are no walls to end.
+     */
+    fun pushedPast(body: Body, face: FaceName, distance: Double, tolerance: Tolerance): Body? {
+        val moved = body.facesCalled(face).singleOrNull()?.takeIf { it.surface is Plane && distance < 0.0 } ?: return null
+        val sweep = Sweep(body, moved, distance, tolerance.over(body))
+        val carried = Rounds.withSwept(body, sweep.tolerance).any { face in it.sides.first || face in it.sides.second } ||
+            sweep.beside.any { (_, wall) -> ChamferMoves.chamferOf(body, wall.name, sweep.tolerance) != null }
+        return if (carried) null else pastHoles(sweep, moved, distance, tolerance) ?: pastWalls(sweep, moved, distance)
+    }
+
+    /**
+     * [moved], a flat face the whole body lies behind, nothing else of it in the face's plane, as a plate's top, pushed
+     * in past where its walls end, outer ones too, as the top of a table pushed down past its rim to where its legs
+     * stand: everything of the body between where the face lay and where it is pushed to is cut away, every wall left
+     * ending where the face now meets it, as the body cut there would be. Null where some of the body stands out in
+     * front of the face's plane, or no solid is left.
+     */
+    private fun pastWalls(sweep: Sweep, moved: Face, distance: Double): Body? {
+        val normal = moved.normalAt(moved.edges.first().midpoint)
+        val at = moved.edges.first().midpoint
+        val bounds = sweep.body.bounds
+        val corners = listOf(bounds.min.x, bounds.max.x).flatMap { x ->
+            listOf(bounds.min.y, bounds.max.y).flatMap { y -> listOf(bounds.min.z, bounds.max.z).map { z -> Vec3(x, y, z) } }
+        }
+        if (corners.any { ((it - at) dot normal) > sweep.tolerance.linear }) return null
+        // Only the face itself lies in its plane: another piece there, as of a face a hole splits, is not pushed with it.
+        val own = moved.edges.flatMapTo(HashSet()) { listOf(it.startVertex, it.endVertex) }
+        if (sweep.body.vertices.any { it !in own && ((it.position - at) dot normal) > -sweep.tolerance.linear }) return null
+        val deep = corners.maxOf { (at - it) dot normal }
+        if (-distance >= deep - sweep.tolerance.linear) {
+            fail(
+                FailureKind.INVALID_INPUT,
+                Message.say(
+                    "pushed in {}, the face goes right through the solid, which is {} deep there: nothing of it is left",
+                    Message.Size.Length(-distance),
+                    Message.Size.Length(deep),
+                ),
+                faces = listOf(moved.name),
+                fix = Message.say("push it in less than {}", Message.Size.Length(deep)),
+            )
+        }
+        val middle = (bounds.min + bounds.max) / 2.0
+        val across = bounds.size.length * 2.0 + abs(distance)
+        val frame = Frame.fromZ(middle - normal * ((middle - at) dot normal) + normal * distance, normal)
+        val slab = Solids.extrude(
+            Profile.rectangle(across, across, Vec2(-across / 2.0, -across / 2.0)),
+            frame,
+            -distance,
+            SLAB,
+            sweep.tolerance,
+        )
+        return slab.orNull()?.let { Booleans.subtract(sweep.body, it, sweep.tolerance).orNull() }
+            ?.let { named(it, moved.name, endOf(false), false) }
+            ?.takeIf { it.faces.isNotEmpty() && BodyCheck.soundSince(it, listOf(sweep.body), sweep.tolerance) }
+    }
+
+    /**
+     * [body] with [slab] added where the [sweep] goes out and cut where it goes in, the end of the slab named [face]; null
+     * where a wall [beside] the face the sweep is taken into ends short of the slab's end, or no whole solid is left.
+     */
+    private fun joined(sweep: Sweep, face: FaceName, slab: Body, prisms: List<Body>, beside: List<Pair<Edge, Face>>): Body? {
+        val walls = wallsOf(sweep, prisms, slab, beside) ?: return null
+        val made = if (sweep.out) {
+            Booleans.union(
+                sweep.body,
+                slab,
+                sweep.tolerance,
+            )
+        } else {
+            Booleans.subtract(sweep.body, slab, sweep.tolerance)
+        }
+        return made.orNull()?.let { named(it, face, endOf(sweep.out), sweep.out) }
+            ?.takeIf { walled(it, face, walls) && BodyCheck.soundSince(it, listOf(sweep.body), sweep.tolerance) }
+    }
+
+    /**
+     * [moved] pushed in past where the walls of its holes end, as a plate's top pushed below the floor of a counterbore
+     * in it: all that its outer loop's slab, laid on the walls beside that loop, holds is cut, the holes' walls left to
+     * end where the face now meets them and those it has passed taken away with what they bounded, as the plate cut
+     * there would be. Null where the face has no holes or that slab cannot be laid or cut.
+     */
+    private fun pastHoles(sweep: Sweep, moved: Face, distance: Double, tolerance: Tolerance): Body? {
+        if (moved.loops.size < 2) return null
+        val outer = moved.loops.maxBy { loop -> loop.coedges.map { it.edge.bounds }.reduce(Aabb::union).size.length }
+        val edges = outer.coedges.mapTo(HashSet()) { it.edge }
+        val beside = sweep.beside.filter { it.first in edges }
+        val prism = Prisms.of(Face(moved.surface, moved.forward, listOf(outer), moved.name), distance, SLAB, tolerance).orNull()
+        return prism?.let { laid(sweep, it, beside) }?.let { slab -> joined(sweep, moved.name, slab, listOf(prism), beside) }
     }
 
     /** [moved], a flat face of [body], swept [distance] along its outward normal: out of the body or into it. */
-    private class Sweep(body: Body, moved: Face, distance: Double, val tolerance: Tolerance) {
+    private class Sweep(val body: Body, moved: Face, distance: Double, val tolerance: Tolerance) {
         val out = distance > 0.0
         private val normal = moved.normalAt(moved.edges.first().midpoint)
         val shift = normal * distance
@@ -129,13 +223,13 @@ internal object Slabs {
     }
 
     /**
-     * The walls beside the face that the [sweep] takes it into, each reaching as far as the [slab]'s far end runs along
+     * The walls [beside] the face that the [sweep] takes it into, each reaching as far as the [slab]'s far end runs along
      * the side over that wall, found as it rose from one of the [prisms]; null where one does not. A wall the face moves
      * away from is made longer by the slab, and is not asked how far it goes.
      */
-    private fun wallsOf(sweep: Sweep, prisms: List<Body>, slab: Body): Set<FaceName>? {
+    private fun wallsOf(sweep: Sweep, prisms: List<Body>, slab: Body, beside: List<Pair<Edge, Face>>): Set<FaceName>? {
         val end = slab.facesAnswering(endOf(sweep.out)).ifEmpty { return null }.flatMapTo(HashSet()) { it.edges }
-        val taken = sweep.beside.filter { (edge, wall) -> into(wall, edge, sweep.shift) }
+        val taken = beside.filter { (edge, wall) -> into(wall, edge, sweep.shift) }
         return taken.takeIf {
             it.all { (edge, wall) ->
                 val rising = prisms.firstNotNullOfOrNull { prism -> sweep.sideOf(prism, edge) }

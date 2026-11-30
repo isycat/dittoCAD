@@ -45,7 +45,7 @@ class FarFacesCutTest {
     }
 
     /**
-     * Two plates of many holes that overlap at their ends, as two parts of an assembly that clash where they touch,
+     * Two plates of many holes that overlap at their ends, as two parts of an assembly that collide where they touch,
      * are intersected and joined with the faces of each that the other's box comes near arranged, the same few however
      * many holes either has; the rest of each solid's faces are carried over or left out as they are.
      */

@@ -25,7 +25,7 @@ internal object Threads {
      * of the piece within the screw (the hole's mouth however the face it opens in lies, a drill point's cone, the
      * screw's chamfered tip, a fillet, the side of a part the screw comes out of), and no fuller than the band between
      * the two cylinders along the length it spans. A screw run through solid material past its hole overlaps by more than that band, and is a
-     * clash; so is a pin in a hole no thread has.
+     * collision; so is a pin in a hole no thread has.
      */
     fun engaged(piece: Body, mass: MassProperties): Boolean {
         val cylinders = piece.faces.mapNotNull { face -> (face.surface as? Cylinder)?.let { it to face.forward } }
@@ -43,7 +43,7 @@ internal object Threads {
 
     /**
      * Whether a screw's cylinder of [one] or [other] and a hole's cylinder of the other lie on one axis at the outer and
-     * minor diameters of a standard thread: where they do, what is in both may be the thread's engagement, no clash, and
+     * minor diameters of a standard thread: where they do, what is in both may be the thread's engagement, no collision, and
      * only the overlap itself tells ([engaged]).
      */
     fun mayEngage(one: Body, other: Body): Boolean {
@@ -73,7 +73,7 @@ internal object Threads {
             }?.let { (hole, _, _) -> screw to hole }
         } ?: return null
         // The band runs along each length of the hole's wall in the piece, and no further: past the hole, the screw is in
-        // solid material, and all of it there is a clash.
+        // solid material, and all of it there is a collision.
         val walls = cylinders.filter { (wall, outward, _) ->
             !outward && abs(wall.radius - hole.radius) <= SIZE &&
                 coaxial(wall.frame, hole.frame)
