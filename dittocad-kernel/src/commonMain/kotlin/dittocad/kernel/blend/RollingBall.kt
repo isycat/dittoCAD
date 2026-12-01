@@ -58,7 +58,16 @@ internal class RollingBall(
     private val middle = edge.curve.point((edge.start + edge.end) / 2)
     private val travel = edge.curve.derivative((edge.start + edge.end) / 2).normalized()
     private val intoFirst = first.normalAt(middle) cross travel
-    private val intoSecond = travel cross second.normalAt(middle)
+    private val intoSecond = (travel cross second.normalAt(middle)).also { into ->
+        if ((intoFirst + into).length <= tolerance.angular) {
+            fail(
+                FailureKind.INVALID_INPUT,
+                "${first.name} and ${second.name} run on smoothly into each other at this edge: no ball rolls between them",
+                listOf(middle),
+                listOf(first.name, second.name),
+            )
+        }
+    }
 
     val convex: Boolean = (intoFirst dot second.normalAt(middle)) < 0.0
 

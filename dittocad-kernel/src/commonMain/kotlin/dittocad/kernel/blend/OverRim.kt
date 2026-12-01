@@ -439,10 +439,7 @@ internal class OverRims private constructor(
                 contact.parameter(p).let { t -> contact.period?.let { middle + wrapped(t - middle, -it / 2, it) } ?: t }
             }
             val (from, to) = near(edge.startVertex.position) to near(edge.endVertex.position)
-            val past = { t: Double ->
-                val p = contact.point(t)
-                beyond.surface.signedDistance(p) * (if (beyond.forward) 1.0 else -1.0) > tolerance.linear
-            }
+            val past = { t: Double -> pastRim(edge, over.rim, beyond, contact.point(t), tolerance) }
             val atRim = { t: Double -> over.rim.parameterOf(contact.point(t)).let { it > over.rim.start && it < over.rim.end } }
             // The contact faces the rim where some of it, from its middle or an end, lies square to a point inside the rim.
             val whole = listOf(Reach(edge, over, null, null)).takeIf { past(middle) && listOf(from, middle, to).any(atRim) }.orEmpty()
@@ -463,6 +460,22 @@ internal class OverRims private constructor(
                     past,
                 )
             }
+        }
+
+        /**
+         * Whether [p], a point of the ball's contact on the wall along [edge], lies past [rim] itself, not only past the face
+         * [beyond] it, which reaches on along the wall where the rim does not: the way across the wall from the edge to the
+         * contact passes the face beyond at the rim, or near it.
+         */
+        private fun pastRim(edge: Edge, rim: Edge, beyond: Face, p: Vec3, tolerance: Tolerance): Boolean {
+            val outward = { at: Vec3 -> beyond.surface.signedDistance(at) * (if (beyond.forward) 1.0 else -1.0) }
+            val q = edge.curve.point(edge.parameterOf(p))
+            val (onEdge, onContact) = outward(q) to outward(p)
+            if (onContact <= tolerance.linear || onEdge >= onContact) return false
+            // Where the rim ends short of the edge's end, the way from the edge's end crosses the face beyond just past
+            // the rim's end: within the way's own length of the rim, it is the rim's.
+            val across = q + (p - q) * (onEdge / (onEdge - onContact))
+            return rim.distanceTo(across) <= p.distanceTo(q)
         }
 
         /**
