@@ -19,7 +19,8 @@ import kotlin.test.assertTrue
  * Change isolation (README principles): an edit of one thing costs what it would if the rest of the document did not
  * exist. The same edit is made in a small document and a large one, evaluated, meshed and searched for collisions on one
  * thread, and the work it does is counted in both: parts evaluated, bodies meshed, Booleans run,
- * pairs of parts asked whether they collide, and the bytes all of it allocates. Counted, never timed.
+ * pairs of parts asked whether they collide, and the bytes all of it allocates around the intersections those pairs ask
+ * ([Booleans.intersecting]), the same few pairs however large the document. Counted, never timed.
  *
  * The session shares its work out side by side (a body's faces are meshed so), on the pool the asking thread works in.
  * Asked from the common pool's caller, the asking thread works out only what the pool's threads leave it, more or fewer
@@ -60,7 +61,17 @@ class EditIsolationWorkTest {
         return threads.getThreadAllocatedBytes(Thread.currentThread().threadId())
     }
 
-    private fun Session.counted() = Work(partsEvaluated, bodiesMeshed, Booleans.runs, collisionPairsAsked, allocated())
+    // What the intersections the collision search asks allocated, on this thread: the same pairs whatever the document's
+    // size, their bytes vary by thousands from run to run as the JIT compiles them, more than a byte for each part.
+    private var inIntersections = 0L
+    private var intersectionBegan = 0L
+
+    private val intersecting = { begins: Boolean ->
+        if (begins) intersectionBegan = allocated() else inIntersections += allocated() - intersectionBegan
+    }
+
+    // The bytes an edit allocates around the intersections it asks, what the rest of the document could cost it.
+    private fun Session.counted() = Work(partsEvaluated, bodiesMeshed, Booleans.runs, collisionPairsAsked, allocated() - inIntersections)
 
     private operator fun Work.minus(by: Work) =
         Work(parts - by.parts, meshed - by.meshed, booleans - by.booleans, asked - by.asked, bytes - by.bytes)
@@ -68,9 +79,11 @@ class EditIsolationWorkTest {
     /** [work] done wholly on the one thread of a pool of its own, every piece shared out by the way on that thread too. */
     private fun <T> alone(work: () -> T): T {
         val pool = ForkJoinPool(1)
+        Booleans.intersecting = intersecting
         try {
             return pool.submit(Callable(work)).get()
         } finally {
+            Booleans.intersecting = null
             pool.shutdown()
         }
     }
@@ -85,6 +98,9 @@ class EditIsolationWorkTest {
             session.searchCollisions()
         }
         repeat(WARM_UP) { step(it) }
+        // What nothing holds any more collected before the edits are counted: what is listed weakly ([dittocad.kernel.geometry.AtRest])
+        // is swept the same each run, never as a collection happened to come.
+        ManagementFactory.getMemoryMXBean().gc()
         val before = session.counted()
         repeat(EDITS) { step(WARM_UP + it) }
         val spent = session.counted() - before
@@ -103,30 +119,30 @@ class EditIsolationWorkTest {
      * The same work counted among [few], [many] and [more], and not a byte more for each of the [extra] more there are
      * among [more] than among [many]: what the rest of the document costs an edit stays the same however much of it there
      * is, and so is nothing. The code is compiled further from one session to the next, and an edit allocates less
-     * each time as it is: [many] is counted before [more] and after it, and [more] held against the two together.
+     * each time as it is, by thousands of bytes in all: each is counted in turns with the other, and the least of each
+     * held against the other's, what each costs once compiled as far as it will be.
      */
-    private fun assertIsolated(what: String, few: Work, many: Pair<Work, Work>, more: Work, extra: Int) {
-        val perExtra = (more.bytes - (many.first.bytes + many.second.bytes) / 2.0) / extra
+    private fun assertIsolated(what: String, few: Work, many: List<Work>, more: List<Work>, extra: Int) {
+        val perExtra = (more.minOf { it.bytes } - many.minOf { it.bytes }).toDouble() / extra
         println("$what: an edit among few $few, among many $many, among more $more, $perExtra bytes for each one more")
-        for (counted in listOf(many.first, many.second, more)) {
+        for (counted in many + more) {
             assertEquals(few.copy(bytes = 0), counted.copy(bytes = 0), "$what: the same work counted among few and many")
         }
         assertTrue(perExtra < 1.0, "$what: each one more costs an edit $perExtra bytes")
     }
 
-    // An edit's work among [many] counted before and after it is among [more], then among [few]; [more] edited once
-    // before any is counted, so the code they run is compiled as far as it will be.
+    // An edit's work among [many] and among [more] counted in turns, [TURNS] times each, then among [few]; each edited
+    // once before any is counted, so the code they run is compiled as far as it will be.
     private fun counted(
         few: Document,
         many: Document,
         more: Document,
         edit: (Document, Int) -> Document,
-    ): Triple<Work, Pair<Work, Work>, Work> {
+    ): Triple<Work, List<Work>, List<Work>> {
+        perEdit(many, edit)
         perEdit(more, edit)
-        val before = perEdit(many, edit)
-        val among = perEdit(more, edit)
-        val after = perEdit(many, edit)
-        return Triple(perEdit(few, edit), before to after, among)
+        val turns = List(TURNS) { perEdit(many, edit) to perEdit(more, edit) }
+        return Triple(perEdit(few, edit), turns.map { it.first }, turns.map { it.second })
     }
 
     @Test
@@ -186,6 +202,10 @@ class EditIsolationWorkTest {
         const val MANY_PARTS = 1_000
         const val ROW = 20
         const val WARM_UP = 6
+
+        // Turns of an edit among many and among more, the least of each counted: as many as the code takes to be compiled
+        // as far as it will be, its bytes no longer falling.
+        const val TURNS = 3
         const val EDITS = 12
         const val HEIGHTS = 3
 

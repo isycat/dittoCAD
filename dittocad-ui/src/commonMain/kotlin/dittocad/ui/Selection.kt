@@ -13,6 +13,7 @@ import dittocad.kernel.geometry.SetbackPatch
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.AssemblyId
@@ -48,6 +49,9 @@ import dittocad.viewport.FaceKey
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
 import dittocad.viewport.VertexKey
+import dittocad.viewport.drawnBox
+import dittocad.viewport.drawnPosition
+import dittocad.viewport.placementOf
 
 /**
  * What the user has picked: faces, edges or vertices in the viewport, a part as a whole, or a body, a feature or an
@@ -130,7 +134,7 @@ private fun highlightedFacesOf(session: Session, selection: Selection): List<Fac
         is Selection.Feature -> session.part.featureOrNull(selection.id)?.definition?.changesInPlace().orEmpty().let { changed ->
             // What it made found by its index, read once a mesh; only a feature that changes faces in place asks them all.
             if (changed.isEmpty()) {
-                MadeFaces.of(session.view.shown).standing(setOf(selection.id)).map { it.key }
+                MadeFaces.of(session.view.shown).standing(setOf(selection.id)).map { it.key } + heldBy(session, setOf(selection.id))
             } else {
                 // Another part's faces share this one's names and makers' ids: none of them is this feature's.
                 // Only the part's own bodies' faces named, never the other parts' (all a large file's, at each step of a drag).
@@ -140,7 +144,7 @@ private fun highlightedFacesOf(session: Session, selection: Selection): List<Fac
         is Selection.Element -> session.part.within(selection.id).let { inside ->
             // The features made within it, found once: each face asks of its own maker, never of every feature.
             val makers = session.part.features.filter { it.element in inside }.mapTo(HashSet()) { it.id }
-            MadeFaces.of(session.view.shown).standing(makers).map { it.key }
+            MadeFaces.of(session.view.shown).standing(makers).map { it.key } + heldBy(session, makers)
         }
         is Selection.Part -> facesOfParts(shown, session.view.drawing, setOf(selection.id))
         is Selection.Assembly -> facesOfParts(
@@ -189,17 +193,20 @@ private fun pickedBoundsOf(session: Session, selection: Selection): Aabb? {
     val scene = session.view.shown
     val faces = highlightedFaces(session, selection).mapNotNull { key ->
         val mesh = scene.body(key.body)?.mesh ?: return@mapNotNull null
-        mesh.faceIndex[key.face]?.let { mesh.faces[it].positions }?.takeIf { it.isNotEmpty() }?.let(::boundsOf)
+        mesh.faceIndex[key.face]?.let { mesh.faces[it].positions }?.takeIf { it.isNotEmpty() }
+            ?.let { boundsOf(it, scene.placementOf(key.body)) }
     }
-    val vertices = picks.vertices.map { Aabb(it.vertex.position, it.vertex.position) }
-    return (picks.edges.map { it.edge.bounds } + vertices + faces).reduceOrNull(Aabb::union)
+    // Each where it is drawn: a part placed among others draws its solid's own volume and mesh moved.
+    val vertices = picks.vertices.map { scene.drawnPosition(it).let { at -> Aabb(at, at) } }
+    return (picks.edges.map { scene.drawnBox(it.body, it.edge.bounds) } + vertices + faces).reduceOrNull(Aabb::union)
 }
 
-/** The box about [points], in one pass over them. */
-private fun boundsOf(points: List<Vec3>): Aabb {
+/** The box about [points], each carried by [placed] where there is one, in one pass over them. */
+private fun boundsOf(points: List<Vec3>, placed: Transform?): Aabb {
     var (lowX, lowY, lowZ) = Triple(Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY)
     var (highX, highY, highZ) = Triple(Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY)
-    for (point in points) {
+    for (own in points) {
+        val point = placed?.point(own) ?: own
         lowX = minOf(lowX, point.x)
         lowY = minOf(lowY, point.y)
         lowZ = minOf(lowZ, point.z)

@@ -316,7 +316,10 @@ internal object RoundReading {
     /**
      * Whether [face], read as [round], is instead the wall between two smaller fillets that round its edges: each of its
      * sides is a fillet of a smaller radius that has [face] for a side of its own. A wall rounded along both its edges
-     * runs smoothly into a fillet along each, as a fillet does into its sides, and is told from one by that.
+     * runs smoothly into a fillet along each, as a fillet does into its sides, and is told from one by that. A side
+     * that runs smoothly into [face] but not into the face across it, as a gear's root rounding a file wrote a few
+     * degrees off its flank, is still a smaller round of [face]'s edge: the narrow root between two such is the gear's
+     * root circle, not a fillet of them.
      */
     private fun wallBetween(seen: Seen, face: Face, round: Round): Boolean {
         val beside = face.edges.flatMap { seen.neighbours[it].orEmpty() }.filter { it !== face }.distinct()
@@ -325,11 +328,16 @@ internal object RoundReading {
                 roundIn(seen, side, setOf(side))?.let {
                     it.radius < round.radius &&
                         (face.name in it.sides.first || face.name in it.sides.second)
-                } ==
-                    true
+                } ?: smallerAlong(face, side, round.radius)
             }
         }
         return rounding(round.sides.first) && rounding(round.sides.second)
+    }
+
+    /** Whether [side] is a cylinder or a torus of a radius under [radius] running smoothly into [face] along each edge they share. */
+    private fun smallerAlong(face: Face, side: Face, radius: Double): Boolean {
+        val shared = face.edges.filter { it in side.edges }
+        return (radiusOf(side.surface) ?: return false) < radius && shared.isNotEmpty() && shared.all { smooth(face, side, it) }
     }
 
     /** [face] as a fillet of the faces [chain] it runs on into: rails on the faces outside it alone. */

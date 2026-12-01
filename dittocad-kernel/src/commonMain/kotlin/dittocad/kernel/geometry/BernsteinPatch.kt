@@ -100,6 +100,22 @@ internal class BernsteinPatch(val p: Int, val q: Int, val parts: Int, val c: Dou
     }
 
     /**
+     * The most [less] would give, of [shift] and a weight of one part and no degree, [weight], come to ([most]): the
+     * same numbers worked as they are read, never made.
+     */
+    fun mostLess(shift: Vec3, weight: Double, along: Vec3? = null): Double {
+        var most = 0.0
+        for (k in 0 until c.size / parts) {
+            val x = c[k * parts] - shift.x * weight
+            val y = c[k * parts + 1] - shift.y * weight
+            val z = c[k * parts + 2] - shift.z * weight
+            val size = if (along == null) sqrt(x * x + y * y + z * z) else abs(x * along.x + y * along.y + z * along.z)
+            most = max(most, size)
+        }
+        return most
+    }
+
+    /**
      * The sum over its parts and [other]'s, part by part, of their products: a dot product, a polynomial of one part,
      * the products added into one array as each is worked, never each made alone and added after.
      */
@@ -107,6 +123,26 @@ internal class BernsteinPatch(val p: Int, val q: Int, val parts: Int, val c: Dou
         val out = DoubleArray((p + other.p + 1) * (q + other.q + 1))
         for (k in 0 until parts) addTimes(k, other, k, 1.0, out)
         return BernsteinPatch(p + other.p, q + other.q, 1, out)
+    }
+
+    /** [dot]'s coefficients worked into the first of [out], as many as it has, which it gives: no array made. */
+    fun dotInto(other: BernsteinPatch, out: DoubleArray): Int {
+        val size = (p + other.p + 1) * (q + other.q + 1)
+        out.fill(0.0, 0, size)
+        for (k in 0 until parts) addTimes(k, other, k, 1.0, out)
+        return size
+    }
+
+    /**
+     * [dotInto] with a polynomial whose parts are [others]' one each, all of the same degrees: the parts never put
+     * together into one polynomial made for it.
+     */
+    fun dotInto(others: List<BernsteinPatch>, out: DoubleArray): Int {
+        val (op, oq) = others[0].p to others[0].q
+        val size = (p + op + 1) * (q + oq + 1)
+        out.fill(0.0, 0, size)
+        for (k in 0 until parts) addTimes(k, others[k], 0, 1.0, out)
+        return size
     }
 
     /** Its part [a] times [other]'s part [b], less its part [b] times [other]'s part [a]: a part of a cross product. */
@@ -131,17 +167,16 @@ internal class BernsteinPatch(val p: Int, val q: Int, val parts: Int, val c: Dou
         val mineV = binomials(q)
         val otherV = binomials(other.q)
         val bothV = binomials(qq)
-        val across = DoubleArray(other.q + 1)
-        // Each pair of rows, this one's i-th and the other's a-th, adds into the product's (i + a)-th.
+        // Each pair of rows, this one's i-th and the other's a-th, adds into the product's (i + a)-th. The other's row
+        // times its shares worked again for each of this row's, never kept in an array made for each product.
         for (rows in 0 until (p + 1) * (other.p + 1)) {
             val i = rows / (other.p + 1)
             val a = rows % (other.p + 1)
             val alongU = mineU[i] * otherU[a] / bothU[i + a]
-            for (b in 0..other.q) across[b] = otherV[b] * other.at(a, b, l)
             for (j in 0..q) {
                 val mine = scale * at(i, j, k) * alongU * mineV[j]
                 val row = (i + a) * (qq + 1) + j
-                for (b in 0..other.q) out[row + b] += mine * across[b] / bothV[j + b]
+                for (b in 0..other.q) out[row + b] += mine * (otherV[b] * other.at(a, b, l)) / bothV[j + b]
             }
         }
     }

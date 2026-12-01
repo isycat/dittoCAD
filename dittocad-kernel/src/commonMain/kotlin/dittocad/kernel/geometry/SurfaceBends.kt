@@ -6,6 +6,7 @@ import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.LargestOf
 import dittocad.kernel.math.ValueTest
 import dittocad.kernel.math.Vec3
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
@@ -79,7 +80,7 @@ internal class SurfaceBends private constructor(private val pieces: SpanPieces, 
     companion object {
         /** The bends of [surface], proven, span by span. */
         fun of(surface: BSplineSurface): SurfaceBends {
-            val spans = surface.spanPatches()
+            val spans = surface.spans
             val closings = ArrayList<Vec3>()
             spans.forEach {
                 it.closingPoints().forEach { point ->
@@ -153,7 +154,7 @@ private fun fitsIn(reading: Offset, piece: Piece, p: Vec3, reach: Double, fits: 
 /** The settled pieces read so far, each with its angle off a direction within m of any of [directions]; null once one has no such bound. */
 private class AlongFound(private val directions: List<Vec3>, val wanted: Double) {
     private val pieces = ArrayList<Along>()
-    private val offs = ArrayList<Double>()
+    private var offs = DoubleArray(pieces.size)
     private var none = false
 
     val bend: BendAlong? get() = if (none) {
@@ -161,7 +162,7 @@ private class AlongFound(private val directions: List<Vec3>, val wanted: Double)
     } else if (pieces.isEmpty()) {
         BendAlong.Flat
     } else {
-        BendAlong.Pieces(pieces, offs.toDoubleArray())
+        BendAlong.Pieces(pieces, if (offs.size == pieces.size) offs else offs.copyOf(pieces.size))
     }
 
     /** Takes [along] in; false where it is none, and nothing more need be read. */
@@ -170,8 +171,11 @@ private class AlongFound(private val directions: List<Vec3>, val wanted: Double)
             none = true
             return false
         }
+        if (offs.size == pieces.size) offs = offs.copyOf(maxOf(1, 2 * pieces.size))
+        var off = Double.NEGATIVE_INFINITY
+        for (i in directions.indices) off = max(off, along.off(directions[i]))
+        offs[pieces.size] = off
         pieces.add(along)
-        offs.add(directions.maxOf(along::off))
         return true
     }
 }

@@ -82,6 +82,11 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
   kept index before anything exact is asked; by the edit context the user is in; and a composite is asked through its
   cached geometry, never by walking its pieces. This holds for every geometry check and all work, not one feature. A
   walk of a whole collection is a defect to fix, not a cost to accept.
+- **No duplicated geometry.** Nothing copies a solid's geometry, mesh, trees, bounds or curve data per part, per
+  placement, per pair or per step. An instance, a placed part and a moved body reference their solid's one copy plus a
+  transform, and whatever reads them (view, picking, snapping, collisions, export) reads that copy through the
+  transform. A composite element's geometry is computed once, cached, and read by every instance and every reader. A
+  fix for a copy ships a test that counts the copies made and asserts none.
 - **Scoping is performance only.** It never changes behaviour or the dependency model: the same results, the same
   snaps, the same collisions. It cuts unrelated work only, and always includes everything the dependency graph says depends
   on the change: links and dependents in other parts and at other levels (a dragged face moves its linked element).

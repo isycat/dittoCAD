@@ -9,6 +9,7 @@ import dittocad.render.Pace
 import dittocad.render.PresentTimes
 import dittocad.render.SurfaceAsked
 import dittocad.render.wgpuHeldSaid
+import dittocad.render.wgpuMemorySaid
 import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.ui.Tab
@@ -427,9 +428,17 @@ private suspend fun paced(name: String, each: (Int) -> Unit = {}, more: () -> Bo
             "${(threads.currentThreadAllocatedBytes - ownBefore) / BYTES_IN_MB} MB of it on the window's thread",
     )
     wgpuHeldSaid()?.let { println("orbit check, $name, wgpu holds $it") }
+    wgpuMemorySaid()?.let { println("orbit check, $name, wgpu's own GPU memory: $it") }
+    buffersSaid(name)
     HeldGeometry.said()?.let { println("orbit check, $name, the views hold for the GPU: $it") }
     return took.size
 }
+
+/** What the JVM holds outside its heap for buffers handed to native code, kool's vertex data among it, said for [name]. */
+private fun buffersSaid(name: String) =
+    java.lang.management.ManagementFactory.getPlatformMXBeans(java.lang.management.BufferPoolMXBean::class.java).forEach { pool ->
+        println("orbit check, $name, ${pool.count} ${pool.name} buffers hold ${pool.memoryUsed / BYTES_IN_MB} MB")
+    }
 
 /** The threads' allocation counts: what a phase allocated, all threads' and the window's own. */
 private val threads = java.lang.management.ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean

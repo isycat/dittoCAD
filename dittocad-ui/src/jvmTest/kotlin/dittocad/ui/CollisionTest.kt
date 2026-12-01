@@ -333,16 +333,17 @@ class CollisionTest {
     }
 
     /**
-     * A part whose overlaps are meant, a press fit or a spring, is set to have them ignored: its collisions are warned of no
-     * more, but counted at the warnings' foot; the setting is one step to undo and is kept in the file, and an instance
-     * follows its source.
+     * A part whose overlaps are meant, a press fit or a spring, is left out of the check for overlaps: none of its pairs
+     * is looked for, so it costs nothing, and none is warned of; the setting is one step to undo and is kept in the file,
+     * and an instance follows its source.
      */
     @Test
-    fun aPartWithItsOverlapsIgnoredIsWarnedOfNoMore() {
+    fun aPartLeftOutOfTheOverlapCheckIsNeverLookedFor() {
         session.ignoreOverlaps(p2, true)
+        session.searchCollisions()
         assertEquals(emptyList(), session.warnings())
-        assertEquals(1, session.ignoredCollisions())
-        assertEquals("Ignore overlaps of Other", session.undoSteps.first())
+        assertTrue(session.colliding?.collisions.orEmpty().none { p2 == it.a || p2 == it.b }, "never looked for")
+        assertEquals("Skip overlaps of Other", session.undoSteps.first())
         val reopened = Session(DocumentFormat.decode(DocumentFormat.encode(session.document)), "reopened").also {
             it.view.enterPart(null)
             it.searchCollisions()
@@ -350,12 +351,36 @@ class CollisionTest {
         assertTrue(reopened.document.part(p2).ignoreOverlaps, "kept in the file")
         assertEquals(emptyList(), reopened.collisions())
         session.undo()
-        assertEquals(1, session.warnings().size, "undone, warned of again")
+        session.searchCollisions()
+        assertEquals(1, session.warnings().size, "undone, looked for and warned of again")
         // An instance of the part follows it.
         session.instancePart(p2)
         val instance = session.document.parts.single { it.link?.source == p2 }.id
         session.ignoreOverlaps(p2, true)
         assertTrue(session.ignoresOverlaps(instance))
+    }
+
+    /**
+     * The check for overlaps switched off in the settings, or on the document, looks for none and warns of none; on
+     * again, it looks again. The document's switch is one step to undo and is kept in the file (owner, 2026-12-01).
+     */
+    @Test
+    fun theOverlapCheckSwitchedOffLooksForNone() {
+        assertEquals(1, session.warnings().size, "warned of while on")
+        session.checksCollisions = false
+        assertEquals(null, session.colliding, "off in the settings: none looked for")
+        assertEquals(emptyList(), session.warnings())
+        session.checksCollisions = true
+        session.searchCollisions()
+        assertEquals(1, session.warnings().size, "on again, looked for again")
+        session.checkOverlaps(false)
+        session.searchCollisions()
+        assertEquals(null, session.colliding, "off on the document: none looked for")
+        assertEquals("Skip overlap check", session.undoSteps.first())
+        assertTrue(DocumentFormat.decode(DocumentFormat.encode(session.document)).ignoreOverlaps, "kept in the file")
+        session.undo()
+        session.searchCollisions()
+        assertEquals(1, session.warnings().size, "undone, looked for again")
     }
 
     /** Work behind the engine, kept to be run a step at a time as the window would between frames. */
@@ -436,7 +461,7 @@ class CollisionTest {
     }
 
     /**
-     * An assembly with Ignore overlaps on ignores the overlaps of every part in it, at any depth (owner report 624),
+     * An assembly with Skip overlap check on leaves out the overlaps of every part in it, at any depth (owner report 624),
      * one step to undo, and kept through a file.
      */
     @Test
@@ -450,11 +475,12 @@ class CollisionTest {
         session.searchCollisions()
         assertEquals(emptyList(), session.warnings().map { it.words })
         assertEquals(outerId, session.ignoringAssemblyOf(p2))
-        assertEquals(1, session.ignoredCollisions())
-        assertEquals("Ignore overlaps of Outer", session.undoSteps.first())
+        assertTrue(session.colliding?.collisions.orEmpty().none { p2 == it.a || p2 == it.b }, "never looked for")
+        assertEquals("Skip overlaps of Outer", session.undoSteps.first())
         val read = DocumentFormat.decode(DocumentFormat.encode(session.document))
         assertTrue(read.assemblies.single { it.id == outerId }.ignoreOverlaps, "kept in the file")
         session.undo()
+        session.searchCollisions()
         assertEquals(1, session.warnings().size, "undone")
     }
 }

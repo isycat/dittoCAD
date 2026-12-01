@@ -38,6 +38,14 @@ object Booleans {
     /** How many Booleans have run, of any kind, anywhere: for a check that none runs where none may. */
     val runs: Long get() = BooleanWork.runs
 
+    /**
+     * Told on the thread that asks, where set, as each [intersect] asked whether it is still wanted begins (true) and
+     * ends (false): so that a check counts the work around a collision search's intersections apart from theirs, which
+     * is the same however large the document, and theirs, whose bytes vary from run to run as the JIT compiles them.
+     */
+    @kotlin.concurrent.Volatile
+    var intersecting: ((Boolean) -> Unit)? = null
+
     fun union(target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT) = apply(BooleanKind.UNION, target, tool, tolerance)
 
     fun subtract(target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT) =
@@ -69,14 +77,21 @@ object Booleans {
         tolerance: Tolerance = Tolerance.DEFAULT,
         split: Tasks = ambientTraces() ?: Tasks.ONE_BY_ONE,
         going: () -> Boolean,
-    ): Outcome<Body>? = unlessDropped {
-        wanting(going) {
-            outcomeOf {
-                refusingFaults(emptyList(), INTERSECTION_STOPPED) {
-                    val within = tolerance.meeting(target, tool)
-                    BooleanOperation(BooleanKind.INTERSECTION, target, tool, within, tolerance, going = going, split = split).run()
+    ): Outcome<Body>? = intersecting.let { told ->
+        told?.invoke(true)
+        try {
+            unlessDropped {
+                wanting(going) {
+                    outcomeOf {
+                        refusingFaults(emptyList(), INTERSECTION_STOPPED) {
+                            val within = tolerance.meeting(target, tool)
+                            BooleanOperation(BooleanKind.INTERSECTION, target, tool, within, tolerance, going = going, split = split).run()
+                        }
+                    }
                 }
             }
+        } finally {
+            told?.invoke(false)
         }
     }
 

@@ -167,10 +167,10 @@ internal class SpanPatch(val degreeU: Int, val degreeV: Int, val span: Parameter
             // Each (b, c) at b * 4 + c, one number of the b-th derivative along v.
             for (j in 0 until across) {
                 val from = (i * across + j) * HOMOGENEOUS
-                for (k in rows.indices) rows[k] += alongV[k / HOMOGENEOUS][j] * weighted[from + k % HOMOGENEOUS]
+                for (k in rows.indices) rows[k] += alongV[k / HOMOGENEOUS * (degreeV + 1) + j] * weighted[from + k % HOMOGENEOUS]
             }
             for (a in 0..TWO) {
-                val times = alongU[a][i]
+                val times = alongU[a * (degreeU + 1) + i]
                 val to = a * (TWO + 1) * HOMOGENEOUS
                 for (k in 0 until (TWO + 1 - a) * HOMOGENEOUS) h[to + k] += times * rows[k]
             }
@@ -285,39 +285,43 @@ private fun orders(highest: Int): List<Pair<Int, Int>> = (0..highest).flatMap { 
 
 /**
  * Bernstein's polynomials of [degree] at [s] of a span [width] wide, and their first and second derivatives along the
- * span: [k][i] the k-th of the i-th, by Cox–de Boor's steps over the lower degrees.
+ * span: the k-th of the i-th at k (degree + 1) + i, by Cox–de Boor's steps over the lower degrees. Each degree's a row
+ * of one array, not an array each: 4.2 GB of the RC buggy's collision search.
  */
-private fun basis(degree: Int, s: Double, width: Double): Array<DoubleArray> {
-    val byDegree = Array(degree + 1) { DoubleArray(it + 1) }
-    byDegree[0][0] = 1.0
+private fun basis(degree: Int, s: Double, width: Double): DoubleArray {
+    val n = degree + 1
+    // The d-th degree's i-th at d n + i.
+    val byDegree = DoubleArray(n * n)
+    byDegree[0] = 1.0
     for (d in 1..degree) {
         for (i in 0..d) {
-            byDegree[d][i] =
-                (if (i < d) (1.0 - s) * byDegree[d - 1][i] else 0.0) + (if (i > 0) s * byDegree[d - 1][i - 1] else 0.0)
+            byDegree[d * n + i] =
+                (if (i < d) (1.0 - s) * byDegree[(d - 1) * n + i] else 0.0) + (if (i > 0) s * byDegree[(d - 1) * n + i - 1] else 0.0)
         }
     }
-    val out = Array(TWO + 1) { DoubleArray(degree + 1) }
-    byDegree[degree].copyInto(out[0])
+    val out = DoubleArray((TWO + 1) * n)
+    byDegree.copyInto(out, 0, degree * n, degree * n + n)
     // B'_i = n (B_{i−1} − B_i) of the degree below, and B''_i likewise of those, each over the width.
     for (order in 1..min(TWO, degree)) {
-        val below = byDegree[degree - order]
+        val below = degree - order
         val scale = falling(degree, order) / pow(width, order)
         for (i in 0..degree) {
-            out[order][i] = scale * differenced(below, order, i)
+            out[order * n + i] = scale * differenced(byDegree, below * n, below + 1, order, i)
         }
     }
     return out
 }
 
 /**
- * The [order]-th difference of [below] at [i], each lower basis function signed and counted as often as it enters.
- * Summed in a loop of numbers: a sum over a range boxed each, 1.4 GB of the RC buggy's collision search.
+ * The [order]-th difference at [i] of the [size] numbers from [from] of [numbers], a lower degree's basis functions,
+ * each signed and counted as often as it enters. Summed in a loop of numbers: a sum over a range boxed each, 1.4 GB of
+ * the RC buggy's collision search.
  */
-private fun differenced(below: DoubleArray, order: Int, i: Int): Double {
+private fun differenced(numbers: DoubleArray, from: Int, size: Int, order: Int, i: Int): Double {
     var sum = 0.0
     for (k in 0..order) {
         val at = i - k
-        sum += if (at >= 0 && at < below.size) (if ((order - k) % 2 == 0) 1.0 else -1.0) * choose(order, k) * below[at] else 0.0
+        sum += if (at >= 0 && at < size) (if ((order - k) % 2 == 0) 1.0 else -1.0) * choose(order, k) * numbers[from + at] else 0.0
     }
     return sum
 }
@@ -349,8 +353,18 @@ private fun splitLine(work: DoubleArray, degree: Int, first: (Int, Int) -> Unit,
     }
 }
 
+/** This surface's knot spans' patches ([spanPatches]), made once for it and every copy of it ([ShapeRead]). */
+internal val BSplineSurface.spans: List<SpanPatch>
+    get() = shapeRead.spans ?: spanPatches().also { shapeRead.spans = it }
+
+/** How many surfaces' knot spans were made into patches: counted work. */
+internal object SpanPatchWork {
+    var made = 0L
+}
+
 /** This surface's knot spans, each a rational Bézier patch, row by row along u: every span of nonzero length once. */
 internal fun BSplineSurface.spanPatches(): List<SpanPatch> {
+    SpanPatchWork.made++
     val clamped = clamped()
     val weightedNet = clamped.net.indices.map { i ->
         clamped.net[i].indices.map { j ->
@@ -482,8 +496,8 @@ internal fun SpanPatch.reachAlong(axis: Vec3): Pair<Double, Double> {
  */
 internal fun BSplineSurface.highestAlong(axis: Vec3, within: Double): Vec3 {
     val middle = { patch: SpanPatch -> patch.point(patch.span.middleU, patch.span.middleV) }
-    var best = spanPatches().map(middle).maxBy { it dot axis }
-    val open = spanPatches().mapTo(ArrayList()) { it to it.reachAlong(axis).second }
+    var best = spans.map(middle).maxBy { it dot axis }
+    val open = spans.mapTo(ArrayList()) { it to it.reachAlong(axis).second }
     while (open.isNotEmpty()) {
         val top = open.indices.maxBy { open[it].second }
         val (patch, reach) = open.removeAt(top)

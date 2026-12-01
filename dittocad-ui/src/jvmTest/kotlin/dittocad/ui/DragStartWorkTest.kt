@@ -75,7 +75,7 @@ class DragStartWorkTest {
         session.view.select(Selection.Part(part))
         val drag = { k: Int ->
             val face = session.view.shown.faces.first { session.view.drawing.partOf(it.body) == part }
-            val from = faceMiddle(face) + Vec3(0.0, 0.0, ABOVE)
+            val from = session.drawnMiddle(face) + Vec3(0.0, 0.0, ABOVE)
             val drag = assertNotNull(session.partDragAt(Pick.OnFace(face), Ray(from, -Vec3.Z), Vec3.Z))
             session.dragPart(drag, Ray(from + Vec3(0.0, -1.0 - k, 0.0), -Vec3.Z))
             drag
@@ -91,7 +91,7 @@ class DragStartWorkTest {
         var next: PartDrag? = null
         repeat(COUNTED) {
             val face = session.view.shown.faces.first { session.view.drawing.partOf(it.body) == part }
-            val from = faceMiddle(face) + Vec3(0.0, 0.0, ABOVE)
+            val from = session.drawnMiddle(face) + Vec3(0.0, 0.0, ABOVE)
             val before = allocated()
             val counted = assertNotNull(session.partDragAt(Pick.OnFace(face), Ray(from, -Vec3.Z), Vec3.Z))
             session.dragPart(counted, Ray(from + Vec3(0.0, -1.0, 0.0), -Vec3.Z))

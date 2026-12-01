@@ -46,7 +46,8 @@ internal fun UiRun.standsAsFiled(session: Session): String {
     if (!turn.isNear(upright)) fail("$name: the view opens turned $turn, not upright, $upright")
     fun drawn(): List<Aabb> {
         val frame = session.viewFrame()
-        return session.view.drawing.scene.bodies.filterNot { colliding(it.id) }.map { it.body.transformed(frame).bounds }
+        return session.view.drawing.scene.bodies.filterNot { colliding(it.id) }
+            .map { drawn -> drawn.body.transformed(drawn.placement?.let(frame::after) ?: frame).bounds }
     }
     if (!settles("every solid of the file drawn", ALL_DRAWN_SECONDS) { drawn().size >= filed.size }) {
         fail("$name: ${step("counting") { drawn().size }} bodies drawn of the file's ${filed.size}")

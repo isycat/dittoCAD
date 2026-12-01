@@ -103,20 +103,20 @@ internal sealed class BendAlong {
     class Pieces(private val pieces: List<Along>, private val offs: DoubleArray) : BendAlong() {
         // Counted loops, where a range's minOf or maxOf made an iterator each call (PERF-38).
         override fun low(m: Double): Double {
-            var least = pieces[0].low(offs[0] + m)
-            for (i in 1 until pieces.size) least = minOf(least, pieces[i].low(offs[i] + m))
+            var least = pieces[0].let { it.low(it.tilt(offs[0] + m)) }
+            for (i in 1 until pieces.size) least = minOf(least, pieces[i].let { it.low(it.tilt(offs[i] + m)) })
             return least
         }
 
         override fun high(m: Double): Double {
-            var most = pieces[0].high(offs[0] + m)
-            for (i in 1 until pieces.size) most = maxOf(most, pieces[i].high(offs[i] + m))
+            var most = pieces[0].let { it.high(it.tilt(offs[0] + m)) }
+            for (i in 1 until pieces.size) most = maxOf(most, pieces[i].let { it.high(it.tilt(offs[i] + m)) })
             return most
         }
 
         override fun turning(m: Double): Double {
-            var most = pieces[0].turning(offs[0] + m)
-            for (i in 1 until pieces.size) most = maxOf(most, pieces[i].turning(offs[i] + m))
+            var most = pieces[0].let { it.turning(it.tilt(offs[0] + m)) }
+            for (i in 1 until pieces.size) most = maxOf(most, pieces[i].let { it.turning(it.tilt(offs[i] + m)) })
             return most
         }
     }

@@ -133,7 +133,7 @@ private fun alone(closed: List<Vec3>, curves: List<IntersectionCurve>): List<Vec
 internal class NearlyLinear(val value: Double, val normal: Vec3, val stray: Double)
 
 /** The share of the region a cell is of, at least: one smaller that still shows no crossing is left as it is. */
-private const val SMALLEST_CELL = 1e-7
+internal const val SMALLEST_CELL = 1e-7
 
 /** How many of the smallest cells off the other surface a patch may lie, all of it, and be level with it. */
 private const val LEVEL_WITH = 16.0
@@ -258,6 +258,10 @@ private const val SAME_TOUCH = 1e-9
  */
 object TracingWork {
     var cells: Long = 0L
+        internal set
+
+    /** How many meetings were followed through points known on the curve, with no search of their region ([meetingThrough]). */
+    var followedThrough: Long = 0L
         internal set
 
     /** How many stretches of traced curves were searched for their extremes along an axis ([IntersectionCurve.extremes]). */
@@ -1329,4 +1333,4 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
 internal const val PAST_BORDER = 0.02
 
 /** The shortest step taken past a border, against how far past it a curve is followed: a walk ends this near a jump. */
-private const val NEAR_JUMP = 1.0 / 64
+internal const val NEAR_JUMP = 1.0 / 64

@@ -8,7 +8,9 @@ import dittocad.viewport.Annotation
 import dittocad.viewport.Nearest
 import dittocad.viewport.Reach
 import dittocad.viewport.Scene
+import dittocad.viewport.drawnAt
 import dittocad.viewport.nearestBetween
+import dittocad.viewport.placementOf
 import kotlin.math.abs
 
 /**
@@ -68,9 +70,10 @@ private object LastLeast {
 }
 
 private fun reachOf(scene: Scene, pick: Pick, datums: Map<FeatureId, DatumGeometry>): Reach? = when (pick) {
-    is Pick.OnFace -> Reach.OfFace(pick.key.face, scene.meshOf(pick.key))
-    is Pick.OnEdge -> Reach.OfEdge(pick.key.edge)
-    is Pick.OnVertex -> Reach.Point(pick.key.vertex.position)
+    // A face, an edge or a corner of a placed volume, read through where it is placed.
+    is Pick.OnFace -> Reach.placed(Reach.OfFace(pick.key.face, scene.meshOf(pick.key)), scene.placementOf(pick.key.body))
+    is Pick.OnEdge -> Reach.placed(Reach.OfEdge(pick.key.edge), scene.placementOf(pick.key.body))
+    is Pick.OnVertex -> Reach.Point(scene.drawnAt(pick.key.body, pick.key.vertex.position))
     is Pick.OnDatum -> when (val datum = datums[pick.feature]) {
         is DatumGeometry.Point -> Reach.Point(datum.at)
         is DatumGeometry.Line -> Reach.OfLine(datum.origin, datum.direction, datum.ray)

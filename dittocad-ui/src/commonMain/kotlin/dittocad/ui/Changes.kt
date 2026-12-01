@@ -31,6 +31,7 @@ fun changeBetween(before: Document, after: Document): String = partsChange(befor
 /** A change to the document's own settings: its overlap warning threshold, an assembly's overlaps ignored. */
 private fun settingsChange(before: Document, after: Document): String? {
     if (before.overlapThreshold != after.overlapThreshold) return "Set overlap warning threshold to ${after.overlapThreshold}"
+    if (before.ignoreOverlaps != after.ignoreOverlaps) return if (after.ignoreOverlaps) "Skip overlap check" else "Check for overlaps"
     val flipped = after.assemblies.filter { now ->
         before.assembliesById[now.id]?.let {
             it.ignoreOverlaps !=
@@ -38,10 +39,10 @@ private fun settingsChange(before: Document, after: Document): String? {
         } ==
             true
     }
-    return flipped.singleOrNull()?.let { "${if (it.ignoreOverlaps) "Ignore" else "Count"} overlaps of ${it.name}" }
+    return flipped.singleOrNull()?.let { "${if (it.ignoreOverlaps) "Skip" else "Check"} overlaps of ${it.name}" }
         ?: flipped.takeIf {
             it.isNotEmpty()
-        }?.let { "${if (it.first().ignoreOverlaps) "Ignore" else "Count"} overlaps of ${it.size} assemblies" }
+        }?.let { "${if (it.first().ignoreOverlaps) "Skip" else "Check"} overlaps of ${it.size} assemblies" }
 }
 
 private fun partsChange(before: Document, after: Document): String? {
@@ -61,7 +62,7 @@ private fun partsChange(before: Document, after: Document): String? {
 }
 
 /**
- * What one edit did to each of several parts alike, as a setting set on several picked at once: "Ignore overlaps on 17
+ * What one edit did to each of several parts alike, as a setting set on several picked at once: "Skip overlaps on 17
  * parts", "Set material of 3 parts", "Set width on 4 parts"; null where they changed in different ways.
  */
 private fun sameChange(changed: List<Pair<Part, Part>>): String? {
@@ -70,7 +71,7 @@ private fun sameChange(changed: List<Pair<Part, Part>>): String? {
         changed.all { (old, new) -> old.copy(ignoreOverlaps = new.ignoreOverlaps) == new } ->
             changed.map {
                 it.second.ignoreOverlaps
-            }.distinct().singleOrNull()?.let { "${if (it) "Ignore" else "Count"} overlaps on $count parts" }
+            }.distinct().singleOrNull()?.let { "${if (it) "Skip" else "Check"} overlaps on $count parts" }
         changed.all { (old, new) -> old.copy(features = new.features) == new && materialsOnly(old, new) } -> "Set material of $count parts"
         changed.all { (old, new) -> old.copy(parameters = new.parameters) == new } ->
             changed.flatMap { (old, new) -> new.parameters.filter { it !in old.parameters }.map { it.name } }.distinct().singleOrNull()
@@ -83,7 +84,7 @@ private fun partChange(before: Part, after: Part): String? = orderChange(before,
     unlinkedIn(before, after) != null -> "Unlink ${unlinkedIn(before, after)}"
     before.name != after.name -> "Rename ${before.name} to ${after.name}"
     materialsOnly(before, after) -> materialChange(before, after)
-    before.ignoreOverlaps != after.ignoreOverlaps -> "${if (after.ignoreOverlaps) "Ignore" else "Count"} overlaps of ${after.name}"
+    before.ignoreOverlaps != after.ignoreOverlaps -> "${if (after.ignoreOverlaps) "Skip" else "Check"} overlaps of ${after.name}"
     before.parameters != after.parameters -> parametersChange(before.parameters, after.parameters, "parameter")
     before.elements != after.elements && before.features == after.features -> elementsChange(before.elements, after.elements)
     else -> featuresChange(before, after)

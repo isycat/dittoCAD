@@ -10,9 +10,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * A moved mesh, once read, keeps its points as their numbers, no more than three of them a point: kept as vectors they
- * took 44 bytes a point for their 24 of numbers, 1.9 million points of the RC buggy's placed parts at rest (2026-12-01).
- * What is read of them is what the points moved one by one are, number for number.
+ * A moved mesh keeps nothing of its points once read: each number is worked out as it is read, and what reads them
+ * keeps what it needs. Kept, the moved numbers of the RC buggy's placed parts held 41 MB at rest (2026-12-01). What is
+ * read of them is what the points moved one by one are, number for number.
  */
 class MovedPointsHeldJvmTest {
     private val rod = Solids.cylinder(RADIUS, HEIGHT, "rod").orThrow()
@@ -21,19 +21,15 @@ class MovedPointsHeldJvmTest {
     private val moved = mesh.movedTo(rod.transformed(move), rod, move)
 
     @Test
-    fun aMovedMeshReadKeepsThreeNumbersAPoint() {
+    fun aMovedMeshReadKeepsNothing() {
         val at = moved.faces.indices.maxBy { moved.faces[it].positions.size }
         val (face, source) = moved.faces[at] to mesh.faces[at]
-        val points = face.positions.size
-        assertTrue(points > 1, "a face meshed")
+        assertTrue(face.positions.size > 1, "a face meshed")
         val apart = listOf(source.positions, source.normals, move)
-        // What a moved list holds besides its points: itself, read nowhere yet.
         val unread = retainedBytes(face.positions, apart) + retainedBytes(face.normals, apart)
         face.positions.forEach { it }
         face.normals.forEach { it }
-        val held = retainedBytes(face.positions, apart) + retainedBytes(face.normals, apart) - unread
-        val numbers = 2L * points * AXES * Double.SIZE_BYTES
-        assertTrue(held <= numbers + 2 * ARRAY_HEADER, "$held bytes kept for $points points and normals, $numbers of them numbers")
+        assertEquals(unread, retainedBytes(face.positions, apart) + retainedBytes(face.normals, apart), "bytes kept once read")
     }
 
     @Test
@@ -50,7 +46,5 @@ class MovedPointsHeldJvmTest {
         const val HEIGHT = 20.0
         const val CHORD = 0.01
         const val TURN = 0.7
-        const val AXES = 3
-        const val ARRAY_HEADER = 16L
     }
 }

@@ -2,12 +2,14 @@ package dittocad.kernel.geometry
 
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.asin
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.ulp
 
@@ -118,12 +120,21 @@ private fun offsetBy(distance: Double, bend: Double): Double =
  */
 internal class Piece(
     private val piecing: Piecing,
-    private val patch: SpanPatch,
-    private val rest: SpanPatch?,
+    patch: SpanPatch,
+    rest: SpanPatch?,
     private val pole: Double,
     private val closings: List<ClosingSide>,
     known: DoubleArray? = null,
+    private val parent: Piece? = null,
+    private val high: Boolean = false,
 ) {
+    /**
+     * Its patch and rest, until its halves are made: a half's are then made again from its [parent]'s, the same numbers,
+     * where asked, which few are. Kept by every piece, a search's pieces held their patches twice over (2026-12-01).
+     */
+    @kotlin.concurrent.Volatile
+    private var held: Patches? = Patches(patch, rest)
+
     /** Bounds on its points' principal curvatures, signed along the surface's normal: none where none holds. */
     val curvatures: Curvatures?
 
@@ -147,7 +158,7 @@ internal class Piece(
         val touches = left != null && (own.span.fromV == pole || own.span.toV == pole)
         // A piece of a patch turned u for v, about a side across u that closes, has the other normal.
         val turned = closings.size == 1 && closings.single().acrossU
-        val plain = if (closings.size > 1 || touches) null else plainBend(own)
+        val plain = if (closings.size > 1 || touches) null else plainBend(own) { patches().patch }
         val factored = if (left == null || touches) null else factoredBend(own, left, pole)
         val both = if (plain != null && factored != null) plain.within(factored) else plain ?: factored
         curvatures = if (turned) both?.flipped() else both
@@ -178,9 +189,33 @@ internal class Piece(
         lastSettled?.takeIf { it.distance == distance }?.answer ?: work(this).also { lastSettled = Settled(distance, it) }
 
     /** Its two halves, made the first time they are asked for: by whichever thread asks first, each the same. */
-    fun halves(): Array<Piece> = halves ?: made().also { halves = it }
+    fun halves(): Array<Piece> = halves ?: made().also {
+        halves = it
+        if (parent != null) held = null
+    }
+
+    /** Its patch and rest: those it holds, or made again from its parent's as they were made. */
+    private fun patches(): Patches = held ?: parent!!.let { above ->
+        above.halvesOf(above.patches()).let { if (high) it.second else it.first }
+    }
+
+    /** Whether it is halved along u: towards a side that closes along v, across it already no wider than its distance off it. */
+    private fun alongU(of: Patches): Boolean {
+        val touches = of.rest != null && (of.patch.span.fromV == pole || of.patch.span.toV == pole)
+        return !touches && longerAlongU(of.patch)
+    }
+
+    /** Its halves' patches and rests, low and high, of its own, [of]. */
+    private fun halvesOf(of: Patches): Pair<Patches, Patches> {
+        val alongU = alongU(of)
+        val (low, high) = of.patch.halved(alongU)
+        val (restLow, restHigh) = of.rest?.halved(alongU) ?: (null to null)
+        return Patches(low, restLow) to Patches(high, restHigh)
+    }
 
     private fun made(): Array<Piece> {
+        val own = patches()
+        val patch = own.patch
         if (closings.size > 1) {
             // Halved across the sides that close, each half keeps those it still has.
             val alongU = when {
@@ -194,17 +229,17 @@ internal class Piece(
                 piecing.open(high, closings.filter { it.acrossU != alongU || it.atEnd }),
             )
         }
-        // Towards a side that closes the halving is along v: across it the piece is already no wider than its distance off it.
-        val touches = rest != null && (patch.span.fromV == pole || patch.span.toV == pole)
-        val alongU = !touches && longerAlongU(patch)
-        val (low, high) = patch.halved(alongU)
-        val (restLow, restHigh) = rest?.halved(alongU) ?: (null to null)
+        val alongU = alongU(own)
+        val (low, high) = halvesOf(own)
         return arrayOf(
-            Piece(piecing, low, restLow, pole, closings, kept(seen, alongU, false)),
-            Piece(piecing, high, restHigh, pole, closings, kept(seen, alongU, true)),
+            Piece(piecing, low.patch, low.rest, pole, closings, kept(seen, alongU, false), this, false),
+            Piece(piecing, high.patch, high.rest, pole, closings, kept(seen, alongU, true), this, true),
         )
     }
 }
+
+/** A piece's patch and, where a side of it closes to a point, the rest of it less that point ([Piece]). */
+private class Patches(val patch: SpanPatch, val rest: SpanPatch?)
 
 /** Whether a piece is settled read offset by [distance]. */
 private class Settled(val distance: Double, val answer: Boolean)
@@ -302,19 +337,19 @@ private fun principal(d: Array<Array<Vec3>>): Pair<Double, Double>? {
 
 /**
  * The bend of a piece where the surface's own derivatives keep their rank: J = [S_u S_v], its second derivatives' share
- * along the normal at the middle, and the most the normal turns over the piece times the second derivatives.
+ * along the normal at the middle, and the most the normal turns over the piece times the second derivatives; [kept],
+ * reading the piece's own patch, the same numbers as [patch] with nothing worked out of them.
  */
-private fun plainBend(patch: SpanPatch): Curvatures? {
+private fun plainBend(patch: SpanPatch, kept: () -> SpanPatch): Curvatures? {
     val span = patch.span
     val d = patch.numerators.atMiddle
     val normal = (d[1][0] cross d[0][1]).takeIf { it.length > 0.0 }?.normalized() ?: return null
     val m = patch.quotientBounds()
     val off = patch.quotientBounds(normal)
     val (hu, hv) = half(span)
-    // Asked of few pieces, if ever, and kept with the piece until then: read on a copy of the patch that holds nothing
-    // worked out yet, so the piece keeps its numbers alone. Keeping this patch, with all its derivatives worked out,
-    // held the RC buggy's collision search at 2.7 GB live, its curvature pieces over a gigabyte of it (2026-12-01).
-    val bare = patch.fresh()
+    // Asked of few pieces, if ever: read then on a copy of the piece's own patch, [kept], so that the piece keeps its
+    // numbers alone and no copy of them. Keeping this patch, with all its derivatives worked out, held the RC buggy's
+    // collision search at 2.7 GB live, its curvature pieces over a gigabyte of it (2026-12-01).
     val across = d[1][0].normalized()
     val stretch = Stretch(
         d[1][0],
@@ -325,6 +360,7 @@ private fun plainBend(patch: SpanPatch): Curvatures? {
         Rise(off.of(1, 0), off.of(0, 1), m.of(1, 0)),
     ) {
         // The second derivatives' parts within the middle's tangent plane, by their parts along two ways across it.
+        val bare = kept().fresh()
         val within = listOf(across, normal cross across).map { bare.quotientBounds(it) }
         val most = { a: Int, b: Int -> hypot(within[0].of(a, b), within[1].of(a, b)) }
         most(2, 0) * hu + most(1, 1) * hv to most(1, 1) * hu + most(0, 2) * hv
@@ -445,34 +481,36 @@ private fun offsetOf(distance: Double, low: Double, high: Double): Double {
  * How a piece bends along a direction, not across it: the unit [axis] at its middle along which its middle's second form,
  * in y, has its eigenvalue g least in size, s the other, and the form anywhere on the piece differing from the
  * middle's by Δ, no more than a bound, its entries in the frame of the axis and the direction across it no more than
- * three (along, between, across), all as [form] gives them; the first form within [scale]'s first two times y's own.
+ * three (along, between, across), all as [form] gives them; the first form within [least] and [most] times y's own.
  * At an angle ψ off the axis a unit
  * tangent's normal curvature, signed along the surface's normal, is (g + (s − g) sin²ψ + δ) over the first form, |δ| no
  * more than Δ's entries along cos² ψ, between 2 cos ψ sin ψ and across sin²ψ come to; and its normal turns along it by
- * no more than (|g| + |s| sin ψ + |Δ ŷ|) times [scale]'s third. A tangent anywhere on the piece lies within [wobble] of the direction
- * in the middle's tangent plane its parameters there give, so a tangent within m of a direction d lies within [off] (d)
- * + m of the axis. A fold bent sharply across and hardly along its axis, as a filter's pleat, bends along a curve that
+ * no more than (|g| + |s| sin ψ + |Δ ŷ|) times [k]. A tangent anywhere on the piece lies within its
+ * [Wobble] of the direction in the middle's tangent plane its parameters there give, so a tangent within m of a
+ * direction d lies within [tilt] ([off] (d) + m) of the axis. A fold bent sharply across and hardly along its axis, as a filter's pleat, bends along a curve that
  * runs with its axis as little as it does along it, however much its bend across changes over the piece.
  */
 internal class Along(
     val axis: Vec3,
-    private val wobbleOf: Lazy<Double>,
+    private val wobbleOf: Lazy<Wobble>,
     private val form: AlongForm,
-    private val scale: Triple<Double, Double, Double>,
+    private val least: Double,
+    private val most: Double,
+    private val k: Double,
     private val sign: Double = 1.0,
 ) {
     private val gentle get() = form.gentle
     private val sharp get() = form.sharp
-    private val apartIn get() = form.apartIn
     private val apart get() = form.apart
-    private val stretched get() = scale.first to scale.second
-    private val k get() = scale.third
 
     /** How far a tangent anywhere on the piece lies off the direction its parameters give in the middle's tangent plane. */
-    val wobble: Double by wobbleOf
+    private val wobble: Wobble by wobbleOf
 
-    /** The most a tangent of the piece within no angle of [direction] lies off its axis, the axis read either way. */
-    fun off(direction: Vec3): Double = acos(min(1.0, abs(direction dot axis) / direction.length)) + wobble
+    /** The angle between [direction] and the axis, the axis read either way. */
+    fun off(direction: Vec3): Double = acos(min(1.0, abs(direction dot axis) / direction.length))
+
+    /** The most a tangent of the piece at most [angle] off the axis in space lies off it as its parameters give it. */
+    fun tilt(angle: Double): Double = angle + wobble.at(angle)
 
     /** The least normal curvature, signed along the surface's normal, of a tangent at most [angle] off the axis. */
     fun low(angle: Double): Double = if (sign > 0.0) lowest(angle) else -highest(angle)
@@ -481,52 +519,88 @@ internal class Along(
     fun high(angle: Double): Double = if (sign > 0.0) highest(angle) else -lowest(angle)
 
     /** How far the form, along a tangent whose sine off the axis is at most [sine], may differ from its middle's. */
-    private fun differs(sine: Double): Double = apartIn.let { (along, between, across) ->
-        min(
-            apart,
-            along + 2 * between * sine + across * sine * sine,
-        )
-    }
+    private fun differs(sine: Double): Double = with(form) { min(apart, apartAlong + 2 * apartBetween * sine + apartAcross * sine * sine) }
 
     /** The most the normal turns along a unit tangent at most [angle] off the axis. */
     fun turning(angle: Double): Double = min(1.0, angle).let { sine ->
-        val moved = apartIn.let { (along, between, across) -> min(apart, along + between * (1.0 + sine) + across * sine) }
+        val moved = with(form) { min(apart, apartAlong + apartBetween * (1.0 + sine) + apartAcross * sine) }
         (abs(gentle) + abs(sharp) * sine + moved) * k * ROUNDED
     }
 
     private fun lowest(angle: Double): Double {
         val sine = min(1.0, angle)
         val q = gentle - differs(sine) + min(0.0, sharp - gentle) * sine * sine
-        return min(q / stretched.first, q / stretched.second).let { it - abs(it) * (ROUNDED - 1.0) }
+        return min(q / least, q / most).let { it - abs(it) * (ROUNDED - 1.0) }
     }
 
     private fun highest(angle: Double): Double {
         val sine = min(1.0, angle)
         val q = gentle + differs(sine) + max(0.0, sharp - gentle) * sine * sine
-        return max(q / stretched.first, q / stretched.second).let { it + abs(it) * (ROUNDED - 1.0) }
+        return max(q / least, q / most).let { it + abs(it) * (ROUNDED - 1.0) }
     }
 
     /** The same along the other normal. */
-    fun flipped() = Along(axis, wobbleOf, form, scale, -sign)
+    fun flipped() = Along(axis, wobbleOf, form, least, most, k, -sign)
 
-    /** How sharply it may bend along a tangent its wobble alone takes off the axis. */
-    private val alongAxis: Double get() = max(abs(low(wobble)), abs(high(wobble)))
+    /**
+     * How sharply it may bend along a tangent its wobble alone takes off the axis, in any direction: halving stops on
+     * it, and a curve a step follows runs near the axis, not along it. Taken along the axis alone, a fold whose bend
+     * eases along it stopped halving at pieces bent across too sharply for a step running a hair off it, and was traced
+     * in 250,000 steps where 650 are proven.
+     */
+    private val alongAxis: Double get() = wobble.most.let { max(abs(low(it)), abs(high(it))) }
 
     /**
      * Whether halving the piece would tell no more: its bound along the axis near what its middle bends along it, or
      * the surface's [flat] bend.
      */
-    fun settled(flat: Double): Boolean = alongAxis <= LOOSEST * abs(gentle) / stretched.first + flat
+    fun settled(flat: Double): Boolean = alongAxis <= LOOSEST * abs(gentle) / least + flat
 
     /**
      * Whether it bends along its axis, and a tangent wobbling off it, by no more than [wanted], and its normal turns
      * along one by no more than [turn]: no halving would serve.
      */
-    fun fits(wanted: Double, turn: Double): Boolean = alongAxis <= wanted && turning(wobble) <= turn
+    fun fits(wanted: Double, turn: Double): Boolean = alongAxis <= wanted && turning(wobble.most) <= turn
 }
 
-/** A piece's middle second form along an [Along]'s axis, [gentle], and across it, [sharp], and how far it may differ ([Along]). */
-internal class AlongForm(val gentle: Double, val sharp: Double, val apartIn: Triple<Double, Double, Double>, val apart: Double)
+/**
+ * How far a tangent of a piece lies off the direction in its middle's tangent plane that its parameters give there: J
+ * w less the middle's J w, over |R w|, is no more than [onAxis] plus [perSine] times the sine of y = R w's angle ψ off
+ * the axis, the changes of J's two columns carried by R⁻¹ along the axis and across it; nor than [most]'s sine, as
+ * every way. Along a fold's axis the column across it, which turns most, is hardly taken: a filter's pleats, whose
+ * tangents were each taken as far off as the column across their folds turns, were traced at 170,000 points where
+ * 24,000 are proven.
+ */
+internal class Wobble(val most: Double, private val onAxis: Double, private val perSine: Double) {
+    /**
+     * The most a tangent at most [angle] off the axis lies off its parameters' direction: W ≤ asin(onAxis + perSine
+     * sin(angle + W)), and sin(angle + W) ≤ sin angle + W. Below [most], asin z lies under the chord to (sin most, most),
+     * which bounds W where perSine is small enough; that bound then taken once through the inequality itself.
+     */
+    fun at(angle: Double): Double {
+        val sine = sin(most)
+        if (!(sine > 0.0)) return most
+        val chord = most / sine
+        val within = (onAxis + perSine * min(1.0, sin(min(angle, PI / 2)))) * chord
+        val below = 1.0 - perSine * chord
+        val first = if (below > 0.0) min(most, within / below) else most
+        return min(most, asin(min(sine, onAxis + perSine * min(1.0, sin(min(angle, PI / 2)) + first)))) * ROUNDED
+    }
+}
+
+/**
+ * A piece's middle second form along an [Along]'s axis, [gentle], and across it, [sharp]; and how far it may differ,
+ * [apart] whole and [apartAlong], [apartBetween] and [apartAcross] in the axis's frame ([Along]). Plain numbers: a
+ * piece's bound kept as boxed ones held half as much again.
+ */
+internal class AlongForm(
+    val gentle: Double,
+    val sharp: Double,
+    val apartAlong: Double,
+    val apartBetween: Double,
+    val apartAcross: Double,
+    val apart: Double,
+)
 
 /**
  * How a piece's J differs over it carried by R⁻¹, [off], the first form's least and most there times its middle's,
@@ -656,17 +730,31 @@ private class Stretch(
         val q1 = first / r11
         val q2 = (second - q1 * r12) / r22
         val axis = (q1 * ex + q2 * ey).takeIf { it.length > 0.0 }?.normalized() ?: q1
+        // Read into the wobble's work alone, so that the piece keeps not this stretch it was worked from.
+        val inPlane = inPlane
+        val (firstOff, secondOff) = firstOff to secondOff
         return Along(
             axis,
             lazy {
                 // Within the middle's tangent plane J changes by no more than [inPlane] says: a tangent there, projected
                 // on that plane, lies no further off the axis than it does, so its parameters' direction lies within
-                // that change of it. A fold's columns turn out of the plane across it, hardly within it.
-                val within = inPlane?.invoke()?.let { (firstIn, secondIn) -> hypot(firstIn * a, firstIn * abs(beta) + secondIn * c) }
-                asin(min(off, within ?: off))
+                // that change of it. A fold's columns turn out of the plane across it, hardly within it; and of the
+                // two, a tangent along its axis takes the column across it hardly at all.
+                val (firstIn, secondIn) = inPlane?.invoke() ?: (firstOff to secondOff)
+                val within = hypot(firstIn * a, firstIn * abs(beta) + secondIn * c)
+                Wobble(asin(min(off, within)), firstIn * g1 + secondIn * g2, firstIn * s1 + secondIn * s2)
             },
-            AlongForm(gentle, sharp, Triple(entry(g1, g2, g1, g2), entry(g1, g2, s1, s2), entry(s1, s2, s1, s2)), apart),
-            Triple(least, most, sqrt(most) / (least * sqrt(least))),
+            AlongForm(
+                gentle,
+                sharp,
+                entry(g1, g2, g1, g2),
+                entry(g1, g2, s1, s2),
+                entry(s1, s2, s1, s2),
+                apart,
+            ),
+            least,
+            most,
+            sqrt(most) / (least * sqrt(least)),
         )
     }
 

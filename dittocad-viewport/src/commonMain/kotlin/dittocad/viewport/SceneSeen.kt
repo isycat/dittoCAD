@@ -31,11 +31,12 @@ fun Scene.keeping(keep: (SceneBody) -> Boolean): Scene {
     }
 }
 
-/** A point of the body at [at] among [Scene.bodies], as it stands, where it is drawn. */
-fun Scene.drawnAt(at: Int, point: Vec3): Vec3 = if (isAfter(at)) seenAfter(point) else point
+/** A point of the body at [at] among [Scene.bodies], of its volume or mesh, where it is drawn: through its placement. */
+fun Scene.drawnAt(at: Int, point: Vec3): Vec3 = bodies[at].placed(point).let { if (isAfter(at)) seenAfter(it) else it }
 
-/** A direction in the body at [at] among [Scene.bodies], as it stands, as it is drawn. */
-fun Scene.drawnAlong(at: Int, direction: Vec3): Vec3 = afterSeen?.takeIf { isAfter(at) }?.direction(direction) ?: direction
+/** A direction in the body at [at] among [Scene.bodies], of its volume or mesh, as it is drawn: through its placement. */
+fun Scene.drawnAlong(at: Int, direction: Vec3): Vec3 =
+    bodies[at].placedAlong(direction).let { placed -> afterSeen?.takeIf { isAfter(at) }?.direction(placed) ?: placed }
 
 /** The box of the mesh of the body at [at] among [Scene.bodies], where it is drawn; null where it has no point. */
-fun Scene.drawnBox(at: Int): Aabb? = bodies[at].mesh.box?.let { if (isAfter(at)) seenAfter(it) else it }
+fun Scene.drawnBox(at: Int): Aabb? = bodies[at].box?.let { if (isAfter(at)) seenAfter(it) else it }

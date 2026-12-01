@@ -152,6 +152,9 @@ val detektSources = listOf("commonMain", "commonTest", "jvmMain", "jvmTest", "wa
 val wgpuNativeRelease = libs.versions.wgpu.native.get()
 val wgpuNativeDir = layout.buildDirectory.dir("wgpu-native")
 val wgpuNativePatches = fileTree("tools/wgpu-native") { include("*.patch") }
+// Patches to wgpu itself, applied to its source at the tag wgpu-native builds with, which wgpu-native's own patch
+// (patched-wgpu.patch) builds instead of the tag's.
+val wgpuPatches = fileTree("tools/wgpu") { include("*.patch") }
 // Cargo where rustup puts it, so no build depends on the PATH it was started with: -Pcargo, CARGO_HOME's bin, then
 // ~/.cargo/bin; else the PATH's.
 val cargoFound: String = run {
@@ -164,16 +167,20 @@ val cargoFound: String = run {
 val cargoMissing: Boolean = cargoFound == "cargo" && providers.environmentVariable("PATH").orElse("").get()
     .split(File.pathSeparator).none { File(it, "cargo").isFile || File(it, "cargo.exe").isFile }
 val wgpuNativeSource by tasks.registering {
-    description = "Fetches wgpu-native's source at the pinned release and applies tools/wgpu-native's patches"
+    description = "Fetches wgpu-native's source at the pinned release and wgpu's at the tag it builds with, and applies tools/wgpu-native's and tools/wgpu's patches"
     val release = wgpuNativeRelease
     val patches = wgpuNativePatches
+    val ownPatches = wgpuPatches
+    val wgpu = wgpuNativeDir.map { it.dir("wgpu") }
     val bindings = layout.projectDirectory.dir("tools/wgpu-native/bindings")
     val source = wgpuNativeDir.map { it.dir("source") }
     val run = objects.newInstance<Runs>().exec
     inputs.property("release", release)
     inputs.files(patches)
+    inputs.files(ownPatches)
     inputs.dir(bindings)
     outputs.dir(source)
+    outputs.dir(wgpu)
     doLast {
         val dir = source.get().asFile
         dir.deleteRecursively()
@@ -183,6 +190,18 @@ val wgpuNativeSource by tasks.registering {
                 "--recurse-submodules", "--shallow-submodules", "https://github.com/gfx-rs/wgpu-native", dir.path,
             )
         }
+        // wgpu at the tag wgpu-native's own Cargo.toml names for it, read before its patches point it here.
+        val tag = Regex("""git = "https://github.com/gfx-rs/wgpu"\s+tag = "([^"]+)"""").find(dir.resolve("Cargo.toml").readText())
+            ?.groupValues?.get(1) ?: throw GradleException("wgpu-native $release names no tag of wgpu")
+        val wgpuDir = wgpu.get().asFile
+        wgpuDir.deleteRecursively()
+        run.exec {
+            commandLine(
+                "git", "-c", "advice.detachedHead=false", "clone", "--quiet", "--depth", "1", "--branch", tag,
+                "https://github.com/gfx-rs/wgpu", wgpuDir.path,
+            )
+        }
+        ownPatches.files.sorted().forEach { patch -> run.exec { workingDir(wgpuDir); commandLine("git", "apply", patch.path) } }
         patches.files.sorted().forEach { patch -> run.exec { workingDir(dir); commandLine("git", "apply", patch.path) } }
         bindings.asFile.copyRecursively(dir.resolve("ffi/bindings"))
     }

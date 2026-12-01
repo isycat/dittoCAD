@@ -31,6 +31,9 @@ import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Ray
+import dittocad.viewport.drawnAlong
+import dittocad.viewport.drawnAt
+import dittocad.viewport.placementOf
 import kotlin.math.abs
 
 /** The document's parts placed so its joints hold, as each part is made now. */
@@ -66,11 +69,15 @@ internal fun Session.join() {
 internal fun Session.addStops() {
     val (a, b) = facesToJoin() ?: return
     val (one, other) = checkNotNull(facesPickedToJoin())
+    // Each face where it is drawn, its volume read through its placement.
     val plane = one.face.surface as? Plane
+    val normal = directionOf(one)?.takeIf { plane != null }
     val along = directionOf(other)
-    val slides = plane != null && along != null && (plane.frame.z cross along).length <= SQUARE
+    val slides = normal != null && along != null && (normal cross along).length <= SQUARE
     val stops = if (slides) {
-        val now = abs(checkNotNull(plane).signedDistance(faceMiddle(other)))
+        val back = view.shown.placementOf(one.body)?.inverse()
+        val middle = drawnMiddle(other)
+        val now = abs(checkNotNull(plane).signedDistance(back?.point(middle) ?: middle))
         Joint(freeName(SLIDE, document.joints.map { it.name }), a, b, JointKind.SLIDE_STOPS, startingSize(0.0), startingSize(now))
     } else {
         val (u, w) = directionOf(one) to along
@@ -104,12 +111,12 @@ private fun Session.axisKindOf(joint: Joint): JointKind? {
     return AxisInference.heldOn(placed, bodies, joint.a.part, joint.b.part, world).takeIf { it != JointKind.CONCENTRIC }
 }
 
-/** The way [key] runs: a flat face's normal, a round face's axis; null for any other. */
-private fun directionOf(key: FaceKey): Vec3? = when (val surface = key.face.surface) {
+/** The way [key] runs where it is drawn: a flat face's normal, a round face's axis; null for any other. */
+private fun Session.directionOf(key: FaceKey): Vec3? = when (val surface = key.face.surface) {
     is Plane -> surface.frame.z
     is Cylinder -> surface.frame.z
     else -> null
-}
+}?.let { view.shown.drawnAlong(key.body, it) }
 
 /**
  * Sets the document's joints to [joints] and places its parts so they hold: kept where joint [checked] holds, else left
@@ -147,7 +154,9 @@ internal fun Session.jointFailures(): List<Failure> {
 
 /** The middles of [joint]'s two faces as the document looked at whole draws them; an end not drawn is left out. */
 internal fun Session.jointFacesAt(joint: Joint): List<Vec3> = listOf(joint.a, joint.b).mapNotNull { end ->
-    view.drawing.bodiesOf(end.part).firstNotNullOfOrNull { view.shown.keyNamed(it.value, FaceName(end.face.value)) }?.let(::faceMiddle)
+    view.drawing.bodiesOf(end.part).firstNotNullOfOrNull {
+        view.shown.keyNamed(it.value, FaceName(end.face.value))
+    }?.let { drawnMiddle(it) }
 }
 
 /** [key], a face of a part drawn while the document is looked at whole, as the part and the face's name in it. */

@@ -7,6 +7,7 @@ import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.evaluation.Joining
 import dittocad.model.exchange.F3dDocuments
+import dittocad.model.exchange.OpenedStep
 import dittocad.model.exchange.StepDocuments
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.File
@@ -45,7 +46,11 @@ class AssemblyFileCostTest {
                     took,
                 )
         }
-        step("open") { session = Session(documentOf(file), file.nameWithoutExtension).also { it.view.enterPart(null) } }
+        step("open") {
+            // A STEP file's solids read with it are handed to the session, as the app hands them: none read again.
+            val opened = openedOf(file)
+            session = Session(opened.document, file.nameWithoutExtension, read = opened.solids).also { it.view.enterPart(null) }
+        }
         val parts = session.document.parts
         val own = parts.filter { it.link == null }
         step("rename a part") { session.changeDocument(session.document.updatingPart(own.last().id) { it.copy(name = it.name + " 2") }) }
@@ -81,10 +86,10 @@ class AssemblyFileCostTest {
         println(report)
     }
 
-    private fun documentOf(file: File): Document = when (file.extension.lowercase()) {
-        "step", "stp" -> StepDocuments.read(fileText(file.readBytes()), file.name).document
-        "f3d" -> F3dDocuments.read(file.readBytes(), file.name).document
-        else -> DocumentFormat.decode(file.readText())
+    private fun openedOf(file: File): OpenedStep = when (file.extension.lowercase()) {
+        "step", "stp" -> StepDocuments.read(fileText(file.readBytes()), file.name)
+        "f3d" -> OpenedStep(F3dDocuments.read(file.readBytes(), file.name).document)
+        else -> OpenedStep(DocumentFormat.decode(file.readText()))
     }
 
     private companion object {

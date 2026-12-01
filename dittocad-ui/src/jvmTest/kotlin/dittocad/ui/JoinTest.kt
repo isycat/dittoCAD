@@ -2,6 +2,7 @@ package dittocad.ui
 
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Surface
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Document
@@ -14,6 +15,7 @@ import dittocad.model.evaluation.Joining
 import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Ray
+import dittocad.viewport.placementOf
 import kotlin.math.PI
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -62,7 +64,7 @@ class JoinTest {
         assertTrue(Workspace(session).runCommand(Commands.JOIN))
         assertEquals(JointKind.CONCENTRIC, session.document.joints.single().holds)
         assertNull(session.joined().problems[0])
-        val axis = (round("P2").face.surface as Cylinder).frame
+        val axis = (drawnSurface(round("P2")) as Cylinder).frame
         assertTrue(((axis.origin - Vec3(20.0, 20.0, 0.0)) cross Vec3.Z).length < 1e-6, "drawn on the hole's axis: ${axis.origin}")
         assertTrue(session.document.places.any { it.part == p2 }, "where it went is kept")
     }
@@ -84,30 +86,30 @@ class JoinTest {
         val pin = round("P2")
         session.view.select(Selection.Part(p2))
         // Seen from the side, along Y: grabbed at the pin's middle, then pulled 25 up.
-        val middle = faceMiddle(pin)
+        val middle = session.drawnMiddle(pin)
         val facing = Vec3(0.0, -1.0, 0.0)
         val drag = assertNotNull(session.partDragAt(Pick.OnFace(pin), Ray(middle + Vec3(0.0, 200.0, 0.0), -facing), facing))
-        val before = (round("P2").face.surface as Cylinder).frame.origin
+        val before = (drawnSurface(round("P2")) as Cylinder).frame.origin
         session.dragPart(drag, Ray(middle + Vec3(0.0, 200.0, 25.0), -facing))
         session.endGesture()
-        val after = (round("P2").face.surface as Cylinder).frame.origin
+        val after = (drawnSurface(round("P2")) as Cylinder).frame.origin
         assertEquals(before.z + 25.0, after.z, 0.1, "up the hole's axis")
         assertTrue(((after - Vec3(20.0, 20.0, 0.0)) cross Vec3.Z).length < 1e-6, "still in the hole")
         session.undo()
-        assertEquals(before.z, (round("P2").face.surface as Cylinder).frame.origin.z, 1e-6, "one undo puts it back")
+        assertEquals(before.z, (drawnSurface(round("P2")) as Cylinder).frame.origin.z, 1e-6, "one undo puts it back")
     }
 
     @Test
     fun theFirstPartIsDraggedAsAnyOtherAndIsDrawnWhereItGoes() {
         // Report 654: every part can be moved, the first too.
         val plate = round("P1")
-        val before = (plate.face.surface as Cylinder).frame.origin
+        val before = (drawnSurface(plate) as Cylinder).frame.origin
         session.view.select(Selection.Part(PartId("P1")))
         assertEquals(listOf<Mover>(Mover.Part(PartId("P1"))), session.moversOf(), "the move handles show on it")
         val drag = assertNotNull(session.partDragAt(Pick.OnFace(plate), Ray(Vec3(0.0, 0.0, 100.0), -Vec3.Z), Vec3.Z))
         session.dragPart(drag, Ray(Vec3(30.0, 0.0, 100.0), -Vec3.Z))
         session.endGesture()
-        val after = (round("P1").face.surface as Cylinder).frame.origin
+        val after = (drawnSurface(round("P1")) as Cylinder).frame.origin
         assertEquals(30.0, after.x - before.x, 1e-6, "drawn where it went: ${session.document.places}")
         assertTrue(session.document.places.any { it.part == PartId("P1") }, "kept")
     }
@@ -137,13 +139,13 @@ class JoinTest {
         assertNull(session.setJoints(session.document.joints.dropLast(1) + stops.copy(value = "-20 mm", upTo = "5 mm")))
         val pin = round("P2")
         session.view.select(Selection.Part(p2))
-        val middle = faceMiddle(pin)
+        val middle = session.drawnMiddle(pin)
         val facing = Vec3(0.0, -1.0, 0.0)
         val drag = assertNotNull(session.partDragAt(Pick.OnFace(pin), Ray(middle + Vec3(0.0, 200.0, 0.0), -facing), facing))
         session.dragPart(drag, Ray(middle + Vec3(0.0, 200.0, 100.0), -facing))
         session.endGesture()
         val bottom = session.view.shown.faces.single { it.face.name.value == "F1.bottom" && session.view.drawing.partOf(it.body) == p2 }
-        assertEquals(15.0, (bottom.face.surface as dittocad.kernel.geometry.Plane).frame.origin.z, 1e-3, "its end stopped 5 above the top")
+        assertEquals(15.0, (drawnSurface(bottom) as Plane).frame.origin.z, 1e-3, "its end stopped 5 above the top")
     }
 
     @Test
@@ -153,7 +155,7 @@ class JoinTest {
         session.view.select(round("P2"), adding = true)
         assertTrue(Workspace(session).runCommand(Commands.JOIN))
         assertEquals(JointKind.TANGENT, session.document.joints.single().holds)
-        assertEquals(15.0, (round("P2").face.surface as Cylinder).frame.origin.z, 1e-6, "its axis its radius above the top")
+        assertEquals(15.0, (drawnSurface(round("P2")) as Cylinder).frame.origin.z, 1e-6, "its axis its radius above the top")
     }
 
     @Test
@@ -174,11 +176,11 @@ class JoinTest {
     fun aPinLetGoOverTheHoleOffersAConcentricJointThatIsMadeWhenTaken() {
         session.view.select(Selection.Part(p2))
         val pin = round("P2")
-        val middle = faceMiddle(pin)
+        val middle = session.drawnMiddle(pin)
         val facing = Vec3(0.0, 0.0, -1.0)
         val drag = assertNotNull(session.partDragAt(Pick.OnFace(pin), Ray(middle + Vec3(0.0, 0.0, 200.0), -facing), facing))
         // Let go half a millimetre off the hole's axis, seen from above.
-        val shift = Vec3(20.5, 20.0, 0.0) - (pin.face.surface as Cylinder).frame.origin.let { Vec3(it.x, it.y, 0.0) }
+        val shift = Vec3(20.5, 20.0, 0.0) - (drawnSurface(pin) as Cylinder).frame.origin.let { Vec3(it.x, it.y, 0.0) }
         session.dragPart(drag, Ray(middle + shift + Vec3(0.0, 0.0, 200.0), -facing))
         session.endGesture()
         session.offerJoint(p2)
@@ -187,7 +189,7 @@ class JoinTest {
         session.acceptJointOffer()
         assertNull(session.view.jointOffer)
         assertEquals(JointKind.CONCENTRIC, session.document.joints.single().holds)
-        val axis = (round("P2").face.surface as Cylinder).frame.origin
+        val axis = (drawnSurface(round("P2")) as Cylinder).frame.origin
         assertTrue(((axis - Vec3(20.0, 20.0, 0.0)) cross Vec3.Z).length < 1e-6, "now on the hole's axis: $axis")
     }
 
@@ -195,14 +197,14 @@ class JoinTest {
     fun aPinDraggedNearTheHoleSnapsOntoItsAxisAsItGoesAndLettingGoOffersThatJoint() {
         session.view.select(Selection.Part(p2))
         val pin = round("P2")
-        val middle = faceMiddle(pin)
+        val middle = session.drawnMiddle(pin)
         val facing = Vec3(0.0, 0.0, -1.0)
         // Let pass through the plate on its way, and a pixel a tenth of a millimetre: the pin snaps within the hole's radius of its axis.
         session.view.dragThrough = true
         val drag = assertNotNull(
             session.partDragAt(Pick.OnFace(pin), Ray(middle + Vec3(0.0, 0.0, 200.0), -facing), facing) { 0.1 },
         )
-        val axisNow = { (round("P2").face.surface as Cylinder).frame.origin.let { Vec3(it.x, it.y, 0.0) } }
+        val axisNow = { (drawnSurface(round("P2")) as Cylinder).frame.origin.let { Vec3(it.x, it.y, 0.0) } }
         val toHole = Vec3(20.0, 20.0, 0.0) - axisNow()
         // Eight millimetres off the axis, past the hole's edge: too far to snap, the pin goes where it is dragged.
         session.dragPart(drag, Ray(middle + toHole + Vec3(8.0, 0.0, 200.0), -facing))
@@ -217,7 +219,7 @@ class JoinTest {
         // The joint snapped to is said at the hole's wall as the drag goes on.
         val said = session.partDragSnapShown().single() as Annotation.Note
         assertEquals("Snaps: ${JointKind.CONCENTRIC.word}", said.text)
-        assertTrue((said.at - faceMiddle(round("P1"))).length < 1e-6)
+        assertTrue((said.at - session.drawnMiddle(round("P1"))).length < 1e-6)
         session.endGesture()
         session.offerJoint(p2, drag.snapped)
         assertEquals(JointKind.CONCENTRIC, assertNotNull(session.view.jointOffer).holds)
@@ -272,8 +274,12 @@ class JoinTest {
             session.setJoints(session.document.joints.dropLast(1) + session.document.joints.last().copy(value = "-20 mm", upTo = "5 mm")),
         )
         fun bottom() = (
-            session.view.shown.faces.single { it.face.name.value == "F1.bottom" && session.view.drawing.partOf(it.body) == p2 }
-                .face.surface as dittocad.kernel.geometry.Plane
+            drawnSurface(
+                session.view.shown.faces.single {
+                    it.face.name.value == "F1.bottom" && session.view.drawing.partOf(it.body) == p2
+                },
+            )
+                as Plane
             ).frame.origin.z
         session.drive(1, "3 mm")
         assertEquals(13.0, bottom(), 1e-3, "its end held 3 above the top")
@@ -318,10 +324,10 @@ class JoinTest {
     fun aPinDraggedIntoThePlatesSolidStopsShortUnlessLetThroughAndAClearStepAsksNothing() {
         session.view.select(Selection.Part(p2))
         val pin = round("P2")
-        val middle = faceMiddle(pin)
+        val middle = session.drawnMiddle(pin)
         val facing = Vec3(0.0, 0.0, -1.0)
         val drag = assertNotNull(session.partDragAt(Pick.OnFace(pin), Ray(middle + Vec3(0.0, 0.0, 200.0), -facing), facing) { 0.1 })
-        val axisNow = { (round("P2").face.surface as Cylinder).frame.origin.let { Vec3(it.x, it.y, 0.0) } }
+        val axisNow = { (drawnSurface(round("P2")) as Cylinder).frame.origin.let { Vec3(it.x, it.y, 0.0) } }
         val axisAtStart = axisNow()
         val at = { x: Double, y: Double -> Ray(middle + (Vec3(x, y, 0.0) - axisAtStart) + Vec3(0.0, 0.0, 200.0), -facing) }
         // Still clear of the plate's box: nothing is asked whether it lies inside the plate.
@@ -367,10 +373,10 @@ class JoinTest {
     fun aPinFreeOfJointsDraggedWithCtrlTurnsAboutItsMiddleAsThePointerGoesRound() {
         session.view.select(Selection.Part(p2))
         val pin = round("P2")
-        val middle = faceMiddle(pin)
+        val middle = session.drawnMiddle(pin)
         val facing = Vec3(0.0, 0.0, -1.0)
         val drag = assertNotNull(session.partDragAt(Pick.OnFace(pin), Ray(middle + Vec3(0.0, 0.0, 200.0), -facing), facing) { 0.1 })
-        val axis = (pin.face.surface as Cylinder).frame.origin.let { Vec3(it.x, it.y, middle.z) }
+        val axis = (drawnSurface(pin) as Cylinder).frame.origin.let { Vec3(it.x, it.y, middle.z) }
         val ray = { x: Double, y: Double -> Ray(axis + Vec3(x, y, 200.0), -facing) }
         // Round its axis from +X to +Y, Ctrl held: a quarter turn, its axis where it was.
         session.dragPart(drag, ray(20.0, 0.0), turning = true)
@@ -378,13 +384,13 @@ class JoinTest {
         session.dragPart(drag, ray(0.0, 20.0), turning = true)
         val placed = dittocad.model.evaluation.Joining.placementOf(session.document, p2)
         assertEquals(1.0, placed.direction(Vec3.X).y, 1e-6, "turned a quarter turn: ${placed.direction(Vec3.X)}")
-        val now = (round("P2").face.surface as Cylinder).frame.origin
+        val now = (drawnSurface(round("P2")) as Cylinder).frame.origin
         assertEquals(axis.x, now.x, 1e-6)
         assertEquals(axis.y, now.y, 1e-6)
         assertEquals("Turning Pin", session.view.partDragSays?.first)
         // Ctrl let go, it follows the pointer again from where it is held, without a jump.
         session.dragPart(drag, ray(0.0, 20.0))
-        assertEquals(axis.x, (round("P2").face.surface as Cylinder).frame.origin.x, 1e-6)
+        assertEquals(axis.x, (drawnSurface(round("P2")) as Cylinder).frame.origin.x, 1e-6)
         session.endGesture()
     }
 
@@ -400,7 +406,7 @@ class JoinTest {
         assertEquals(setOf(0), session.joined().redundant)
         val marks = session.redundantShown(p2).filterIsInstance<Annotation.Note>()
         assertEquals(listOf("${concentric.name}: $REDUNDANT"), marks.map { it.text })
-        assertTrue(marks.single().at.let { (it - faceMiddle(round("P1"))).length < 1e-6 }, "at the joint's first face")
+        assertTrue(marks.single().at.let { (it - session.drawnMiddle(round("P1"))).length < 1e-6 }, "at the joint's first face")
         session.view.select(Selection.Part(p2))
         assertTrue(session.freedomShown(p2).containsAll(marks), "shown with how the part can move")
     }
@@ -431,20 +437,20 @@ class JoinTest {
         val (mine, theirs) = faces.partition { session.view.drawing.partOf(it.body) == p2 }
         val every = mine.flatMap { one -> theirs.mapNotNull { other -> everyPairFit(other, one)?.let { Triple(other, one, it) } } }
             .minByOrNull { it.third.second }
-        val best = JointSearch(mine, theirs) { true }.best
+        val best = JointSearch(mine, theirs, session.view.shown::placementOf) { true }.best
         assertEquals(every?.let { Triple(it.first, it.second, it.third.first) }, best, "at $where, turned $turned")
         return every != null
     }
 
     // The joint search on letting go as it was before it was narrowed, every pair weighed: the answer it must give.
     private fun everyPairFit(a: FaceKey, b: FaceKey): Pair<JointKind, Double>? {
-        val (one, other) = a.face.surface to b.face.surface
+        val (one, other) = drawnSurface(a) to drawnSurface(b)
         val aligned = kotlin.math.cos(3.0 * PI / 180.0)
         return when {
             one is Plane && other is Plane -> {
                 val facing = (one.frame.z dot other.frame.z) * (if (a.face.forward == b.face.forward) 1.0 else -1.0)
-                val gap = kotlin.math.abs(one.signedDistance(faceMiddle(b)))
-                val across = (faceMiddle(b) - faceMiddle(a)).let { it - one.frame.z * (it dot one.frame.z) }.length
+                val gap = kotlin.math.abs(one.signedDistance(session.drawnMiddle(b)))
+                val across = (session.drawnMiddle(b) - session.drawnMiddle(a)).let { it - one.frame.z * (it dot one.frame.z) }.length
                 (JointKind.MATE to gap).takeIf { facing <= -aligned && gap <= 2.0 && across <= reachOf(a) + reachOf(b) }
             }
             one is Cylinder && other is Cylinder -> {
@@ -455,6 +461,10 @@ class JoinTest {
             else -> null
         }
     }
+
+    // A face's surface where it is drawn: its volume's own, carried through the volume's placement.
+    private fun drawnSurface(key: FaceKey): Surface =
+        session.view.shown.placementOf(key.body)?.let(key.face.surface::transformed) ?: key.face.surface
 
     private fun reachOf(key: FaceKey): Double {
         val middle = faceMiddle(key)

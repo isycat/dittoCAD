@@ -27,13 +27,24 @@ class SolidMesh(val name: String, val points: List<Vec3>, val triangles: IntArra
         (a dot (b cross c)) / SIX
     }
 
-    /** The mesh moved rigidly by [placement], as its part stands in the document. */
+    /**
+     * The mesh moved rigidly by [placement], as its part stands in the document: its points read through the motion as
+     * they are written, none copied, and its triangles the same, so a part placed many times holds its mesh once.
+     */
     fun placed(placement: Transform): SolidMesh =
-        if (placement == Transform.IDENTITY) this else SolidMesh(name, points.map(placement::point), triangles, group, colour)
+        if (placement == Transform.IDENTITY) this else SolidMesh(name, PlacedPoints(points, placement), triangles, group, colour)
+
+    /** The same mesh, its points and triangles shared, under [name] in [group] and [colour]: another use of the same volume. */
+    fun named(name: String, group: String?, colour: Colour?): SolidMesh = SolidMesh(name, points, triangles, group, colour)
 
     companion object {
+        /** How many volumes have been meshed: work, counted and never timed. */
+        var meshed = 0L
+            private set
+
         /** [solid]'s mesh as fine as [fineness], or why it cannot be meshed. */
         fun of(solid: MeshSolid, fineness: MeshFineness): SolidMesh {
+            meshed++
             val tessellator = Tessellator(
                 fineness.deviation,
                 fineness.turn,
@@ -53,6 +64,15 @@ class SolidMesh(val name: String, val points: List<Vec3>, val triangles: IntArra
 
         private const val SIX = 6.0
     }
+}
+
+/** [source]'s points moved by [placement], each moved as it is read: no point copied. */
+private class PlacedPoints(private val source: List<Vec3>, private val placement: Transform) :
+    AbstractList<Vec3>(),
+    RandomAccess {
+    override val size: Int get() = source.size
+
+    override fun get(index: Int): Vec3 = placement.point(source[index])
 }
 
 /** Points kept once each, any two within [WELD] millimetres taken as one, found through a grid of cells that size. */

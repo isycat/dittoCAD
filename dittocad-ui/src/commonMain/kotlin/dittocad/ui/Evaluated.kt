@@ -6,6 +6,7 @@ import dittocad.model.document.Document
 import dittocad.model.document.DrawingId
 import dittocad.model.document.PartId
 import dittocad.model.evaluation.EditedMap
+import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.edited
 import kotlin.time.Duration
@@ -92,6 +93,15 @@ internal class Evaluated(
     fun withParts(parts: Map<PartId, Session.PartResult>) =
         Evaluated(parts, time, drawings, making, placing, placedAhead, unsettled = unsettled)
 
+    /**
+     * [this] with part [id]'s result [result] in its place, and that part left to be made again at rest ([unsettled]):
+     * what the next evaluation carries on from is as it was.
+     */
+    fun withResult(id: PartId, result: Session.PartResult) = Evaluated(
+        parts.edited(mapOf(id to result)), time, drawings, making, placing, placedAhead, framing, document, made, mirrored,
+        atRest, this, unsettled + id,
+    )
+
     /** [this] with its parts placed as the view [seen] from draws them, those [before] placed so kept ([placedAhead]). */
     fun placedFrom(seen: SeenFrom, before: Evaluated? = null): Evaluated {
         val placements = placing?.joined?.placements.orEmpty()
@@ -110,7 +120,7 @@ internal class Evaluated(
         val bounds = lazy { boundsSeen(parts, placements, seen, placed) }
         if (before == null) bounds.value
         val framing = seen to bounds
-        return Evaluated(parts, time, drawings, making, placing, placed, framing, document, made, mirrored, atRest, this)
+        return Evaluated(parts, time, drawings, making, placing, placed, framing, document, made, mirrored, atRest, this, unsettled)
     }
 }
 
@@ -146,3 +156,27 @@ private fun Session.problemsOf(id: PartId, it: Session.PartResult): List<Problem
 
 /** The failures [failed] found in the results [parts], [active] the part being edited as they were found. */
 internal class FailedKept(val parts: Map<PartId, Session.PartResult>, val active: PartId, val failed: Map<PartId, List<Problem>>)
+
+/**
+ * [this], where a step of a drag made part [id] fail, with [good], its last result that built, in its place, marked
+ * with the step's own refusal alone: the part keeps its shape while the pointer is past where it builds, and what failed
+ * only for want of what the step took away says nothing until the drag is let go there.
+ */
+internal fun Evaluated.keptGood(id: PartId, good: Session.PartResult?): Evaluated {
+    if (good == null) return this
+    val refused = resultOf(id)?.takeIf { !it.holds } ?: return this
+    return withResult(id, good.withEvaluation(good.evaluation.withProblemsOnly(refusalOf(refused.evaluation))))
+}
+
+// The problems of the first step in [evaluation]'s order that failed: what the others failed for.
+private fun refusalOf(evaluation: Evaluation): List<Problem> {
+    val first = evaluation.order.firstOrNull { step -> evaluation.problems.any { it.feature == step } }
+        ?: return evaluation.problems
+    return evaluation.problems.filter { it.feature == first }
+}
+
+// [this] with [problems] in place of its own, all else as it is.
+private fun Evaluation.withProblemsOnly(problems: List<Problem>) = Evaluation(
+    order, bodies, parameters, outcomes, tools, problems, elementBodies, sketches, scripts, featureBodies, datums,
+    scriptHandles, derived, frames, reads, materials, givenColours, faceMakers, placed, orders, inOrder, joins, links, acted,
+)

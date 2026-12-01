@@ -3,13 +3,12 @@ package dittocad.kernel.mesh
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
-import kotlin.concurrent.Volatile
 
 /**
  * This mesh of [body]'s [motion source][Body.motion] as the mesh of [body]: each face's and edge's points moved as the
  * body was, onto its own faces and edges, which are the source's in the same order. Within the same tolerance of the
  * exact faces as this one, since a rigid motion keeps every distance; no face is meshed again. It says it is this mesh
- * moved ([BodyMesh.motion]).
+ * moved ([BodyMesh.motion]), its edges divided as the source's were, so a mesh of [body] edited keeps what the edit left.
  */
 fun BodyMesh.movedTo(body: Body): BodyMesh {
     val motion = checkNotNull(body.motion) { "a body made by no motion has no mesh to take" }
@@ -40,7 +39,7 @@ fun BodyMesh.movedTo(body: Body, source: Body, transform: Transform): BodyMesh {
             EdgePolyline(body.edges[placeOf(line.edge, source.edges, index)], MovedPoints(from.edges[index].points, by, points = true))
         },
         MeshMotion(from, by),
-    )
+    ).also { moved -> from.divided?.let { moved.divided = Divided(body, it.rule) } }
 }
 
 /**
@@ -55,46 +54,26 @@ private fun <T : Any> placeOf(item: T, all: List<T>, guess: Int): Int {
 }
 
 /**
- * [source]'s points moved by [move], worked out all at once the first time one is read: the GPU draws a moved mesh as
- * its source under the motion, so a drag step moves no point that nothing on the CPU reads. Kept as their numbers, x, y
- * and z of each in turn, each read made a vector anew: a moved point kept as a vector took 44 bytes for its 24 of
- * numbers, 1.9 million of them on the RC buggy at rest (2026-12-01).
+ * [source]'s points moved by [move], each worked out as it is read: the GPU draws a moved mesh as its source under the
+ * motion, so a drag step moves no point that nothing on the CPU reads, and what reads one, as picking's and a collision
+ * search's boxes do, keeps what it needs of it. A number of a point moved is three products and three sums, no more
+ * than reading one kept; kept, the moved numbers of the RC buggy's placed parts held 41 MB at rest (2026-12-01).
  */
 internal class MovedPoints(private val source: List<Vec3>, private val move: Transform, private val points: Boolean) :
     AbstractList<Vec3>(),
     RandomAccess {
-    // Kept in a field of its own, not a lazy value with its own work to run: a moved mesh is made for each body a part
-    // places, 210 thousand of these on the RC buggy, and each lazy value held its work and itself, 40 bytes, till read.
-    // Two threads that read it first at once each move the points, alike.
-    @Volatile private var moved: DoubleArray? = null
-
     override val size: Int get() = source.size
 
-    override fun get(index: Int): Vec3 {
-        val numbers = moved ?: movedNow()
-        val at = index * AXES
-        return Vec3(numbers[at], numbers[at + 1], numbers[at + 2])
-    }
+    override fun get(index: Int): Vec3 = source[index].let { if (points) move.point(it) else move.direction(it) }
 
-    fun x(index: Int): Double = (moved ?: movedNow())[index * AXES]
+    fun x(index: Int): Double = along(move.row0, index).let { if (points) it + move.translation.x else it }
 
-    fun y(index: Int): Double = (moved ?: movedNow())[index * AXES + 1]
+    fun y(index: Int): Double = along(move.row1, index).let { if (points) it + move.translation.y else it }
 
-    fun z(index: Int): Double = (moved ?: movedNow())[index * AXES + 2]
+    fun z(index: Int): Double = along(move.row2, index).let { if (points) it + move.translation.z else it }
 
-    private fun movedNow(): DoubleArray = DoubleArray(source.size * AXES).also { numbers ->
-        source.forEachIndexed { index, point ->
-            val to = if (points) move.point(point) else move.direction(point)
-            numbers[index * AXES] = to.x
-            numbers[index * AXES + 1] = to.y
-            numbers[index * AXES + 2] = to.z
-        }
-        moved = numbers
-    }
-
-    private companion object {
-        const val AXES = 3
-    }
+    // A row of the motion's matrix times the point, in the order Transform.direction works it, so each number is the same.
+    private fun along(row: Vec3, index: Int): Double = row.x * source.xAt(index) + row.y * source.yAt(index) + row.z * source.zAt(index)
 }
 
 /**

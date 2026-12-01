@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.HoverTooltip
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
@@ -135,13 +136,20 @@ fun Session.failureOf(found: Problem, of: Part = part, fixing: Boolean = true): 
 }
 
 /**
- * Where [problem], one of part [of], is on the model: the faces and points it names, else, in the part being edited,
- * where the element it is about is at work ([workOf]); nowhere for one about no element there.
+ * Where [problem], one of part [of], is on the model: the faces it names and the points it names on the part, else, in
+ * the part being edited, where the element it is about is at work ([workOf]); nowhere for one about no element there.
+ * A point off the part (Wabeco: a fillet too large refused where its round would reach, far past the Plateau) is not.
  */
 private fun Session.placeOf(problem: Problem, of: Part = part): Work {
-    if (problem.faces.isNotEmpty() || problem.at.isNotEmpty() || of !== part) return Work(problem.faces.toSet(), problem.at)
-    return part.featureOrNull(problem.feature)?.let(::workOf) ?: Work()
+    if (of !== part) return Work(problem.faces.toSet(), problem.at)
+    val on = problem.at.filter(::onThePart)
+    if (problem.faces.isNotEmpty() || on.isNotEmpty()) return Work(problem.faces.toSet(), on)
+    return part.featureOrNull(problem.feature)?.let(::workOf) ?: Work(at = problem.at)
 }
+
+/** Whether [point] is within the box of what the part being edited draws. */
+private fun Session.onThePart(point: Vec3): Boolean =
+    view.shown.bodies.any { !ofAnotherPart(it.id) && it.body.bounds.contains(point, Tolerance.DEFAULT.linear) }
 
 /**
  * What [feature]'s row says failed: why it failed, or why the first problem found in what it made is one, though it

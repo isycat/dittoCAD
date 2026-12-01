@@ -263,6 +263,7 @@ private fun windowEdits(workspace: Workspace, files: DesktopFiles, edits: List<S
             FILLET_ENTER -> filletEnter(workspace, target, onWindow, waitUntil) { stop("$edit: $it") }
             MENU_ESCAPE -> menuEscape(workspace, window, onWindow, waitUntil) { stop("$edit: $it") }
             BUG_REPORT -> bugReport(workspace, target, onWindow, waitUntil) { stop("$edit: $it") }
+            OWNER_LOOK -> ownerLook(workspace, window, onWindow, waitUntil) { stop("$edit: $it") }
             FILE_PICKERS -> {
                 val steps = WindowSteps(onWindow, waitUntil) { stop("$edit: $it") }
                 filePickers(PickerWindow(workspace, files.picker, target, { pictureOf(window) }, steps))

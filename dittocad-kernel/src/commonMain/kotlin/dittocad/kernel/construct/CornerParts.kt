@@ -6,6 +6,7 @@ import dittocad.kernel.boolean.pieceName
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.holding
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
@@ -300,14 +301,17 @@ internal class CornerParts(private val body: Body, private val column: Column, p
                 ?.let { v0 -> Column(start.v5, start.sides, m to f, start.t, edges, Corners(v0, atFoot, atTop)) }
         }
 
+        /** Where [edge] crosses [face]'s moved surface ([crossingsAlong]), null where that fails: each pair asked once a search. */
+        private fun crossingsOf(edge: Edge, face: Face): List<Double>? = crossings.getOrPut(edge to face) {
+            outcomeOf { crossingsAlong(edge, moved.surfaceOf(face), tolerance) }.orNull()
+        }
+
+        private val crossings = HashMap<Pair<Edge, Face>, List<Double>?>()
+
         /** Where [start]'s sides, moved, cross [edge], each the crossing nearest the corner moved; null where either misses it. */
         private fun along(start: Start, edge: Edge): Pair<Double, Double>? {
             val near = moved.cornerOf(start.v5)
-            val nearest = { face: Face ->
-                outcomeOf {
-                    crossingsAlong(edge, moved.surfaceOf(face), tolerance)
-                }.orNull()?.minByOrNull { edge.curve.point(it).distanceTo(near) }
-            }
+            val nearest = { face: Face -> crossingsOf(edge, face)?.minByOrNull { edge.curve.point(it).distanceTo(near) } }
             val (p, q) = start.sides
             return nearest(p)?.let { atP -> nearest(q)?.let { atQ -> (atP to atQ).takeIf { atP != atQ } } }
         }
@@ -327,9 +331,11 @@ internal class CornerParts(private val body: Body, private val column: Column, p
 
 /**
  * The parameters strictly within [edge]'s span where its curve crosses [surface]: each change of side along the span,
- * read at [CROSSING_SAMPLES] points and narrowed by halving.
+ * read at [CROSSING_SAMPLES] points and narrowed by halving, each point read once. None where the edge's bounds lie
+ * clear of the box the surface lies in, with no point of it asked after.
  */
 internal fun crossingsAlong(edge: Edge, surface: Surface, tolerance: Tolerance): List<Double> {
+    if (surface.holding()?.overlaps(edge.bounds, tolerance.linear) == false) return emptyList()
     val span = edge.end - edge.start
     fun parameter(s: Double) = edge.start + span * s
     fun off(s: Double) = surface.signedDistance(edge.curve.point(parameter(s)))
@@ -340,18 +346,31 @@ internal fun crossingsAlong(edge: Edge, surface: Surface, tolerance: Tolerance):
         val at = index.toDouble() / CROSSING_SAMPLES
         val here = off(at)
         if (before * here <= 0.0) {
-            var low = (index - 1).toDouble() / CROSSING_SAMPLES
-            var high = at
-            repeat(CROSSING_HALVINGS) {
-                val middle = (low + high) / 2
-                if (off(low) * off(middle) <= 0.0) high = middle else low = middle
-            }
-            val s = (low + high) / 2
-            if (s > 0.0 && s < 1.0 && abs(off(s)) <= tolerance.linear) found += parameter(s)
+            narrowed((index - 1).toDouble() / CROSSING_SAMPLES, before, at, ::off)
+                .takeIf { (s, value) -> s > 0.0 && s < 1.0 && abs(value) <= tolerance.linear }?.let { found += parameter(it.first) }
         }
         before = here
     }
     return found.distinct()
+}
+
+/**
+ * The middle of the stretch from [low] to [high], [off] of unlike signs at its ends ([atLow] at the first), halved
+ * [CROSSING_HALVINGS] times towards where it changes, with [off] there: each end's value kept, one read a halving.
+ */
+private fun narrowed(low: Double, atLow: Double, high: Double, off: (Double) -> Double): Pair<Double, Double> {
+    var (from, to, atFrom) = Triple(low, high, atLow)
+    repeat(CROSSING_HALVINGS) {
+        val middle = (from + to) / 2
+        val atMiddle = off(middle)
+        if (atFrom * atMiddle <= 0.0) {
+            to = middle
+        } else {
+            from = middle
+            atFrom = atMiddle
+        }
+    }
+    return ((from + to) / 2).let { it to off(it) }
 }
 
 private const val CROSSING_SAMPLES = 64

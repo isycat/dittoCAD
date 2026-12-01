@@ -1,5 +1,6 @@
 package dittocad.kernel
 
+import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
@@ -41,9 +42,9 @@ class MovedBodyWorkTest {
         assertEquals(0, counted.read, "moving reads no point")
         assertTrue(points[0].distanceTo(mesh.faces[0].positions[0] + OFF) < NEAR, "a point read is moved")
         assertTrue(moved.faces[0].positions[0].distanceTo(mesh.faces[0].positions[0] + OFF) < NEAR, "the mesh's too")
-        assertEquals(counted.size, counted.read, "its face's points moved together, once")
+        assertEquals(1, counted.read, "a point read moves its own point alone")
         points.forEach { it }
-        assertEquals(counted.size, counted.read, "and never again")
+        assertEquals(counted.size + 1, counted.read, "and reading them all each once, keeping none")
     }
 
     @Test
@@ -68,7 +69,31 @@ class MovedBodyWorkTest {
         assertEquals(block.edges.size, moved.edges.size)
         assertEquals(moved.faces.flatMap { it.edges }.distinct(), moved.edges, "as its faces give them")
     }
+
+    /** A placed part's first drag step: its mesh is its source's moved, and meshing the step's body from it keeps what is unchanged. */
+    @Test
+    fun aMovedBodyWithAFaceMovedMeshesOnlyTheFacesTheMoveChanged() {
+        val disc = Solids.cylinder(RADIUS, 1.0, "disc").orThrow()
+        val mesh = Tessellator(0.01).mesh(disc).orThrow()
+        val placing = Transform.translation(Vec3(5.3, 1.7, 0.2)) after Transform.rotation(Vec3(0.0, 0.0, 1.0), 0.3)
+        val placed = disc.transformed(placing)
+        val moved = mesh.movedTo(placed, disc, placing)
+        val top = placed.faces.single { it.normalAt(it.edges.first().startVertex.position).z > UP }
+        val pulled = Shells.shiftFace(placed, top.name, Vec3(0.0, 0.0, 1.0)).orThrow()
+        val again = Tessellator(0.01).mesh(pulled, moved, passing = true).orThrow()
+        val unchanged = placed.faces.toHashSet()
+        val left = again.faces.filter { it.face in unchanged }
+        assertTrue(left.isNotEmpty(), "the move left a face as it was")
+        assertTrue(
+            left.all { face -> moved.faces.any { it.triangles === face.triangles } },
+            "each face the move left as it was keeps its mesh: ${left.count { face ->
+                moved.faces.none { it.triangles === face.triangles }
+            }} of ${left.size} meshed again",
+        )
+    }
 }
 
 private val OFF = Vec3(5.0, 0.0, 0.0)
 private const val NEAR = 1e-12
+private const val UP = 0.99
+private const val RADIUS = 7.0

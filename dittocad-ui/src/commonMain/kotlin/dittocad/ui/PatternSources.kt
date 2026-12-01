@@ -9,7 +9,6 @@ import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
-import dittocad.kernel.topology.Face
 import dittocad.model.document.AssemblyId
 import dittocad.model.document.PartId
 import dittocad.model.document.PartPattern
@@ -21,6 +20,9 @@ import dittocad.model.evaluation.patternHolding
 import dittocad.model.evaluation.patternHoldingAssembly
 import dittocad.model.evaluation.patterningParts
 import dittocad.model.evaluation.settingPatternWay
+import dittocad.viewport.FaceKey
+import dittocad.viewport.drawnCurve
+import dittocad.viewport.drawnSurface
 import kotlin.math.ceil
 
 /** What a pattern repeats, parts and assemblies, and the face or edge picked to set its direction or plane, where one was. */
@@ -125,14 +127,17 @@ internal fun Session.partRepeatPicked(name: String, pick: Pick?) {
 /** What [pick], the model as drawn, gives [pattern]: see [partRepeatPicked]; null where it gives none. */
 private fun Session.wayPicked(pattern: PartPattern, pick: Pick): PatternWay? = when (pick) {
     is Pick.OnDatum -> assemblyDatums()[pick.feature]?.let { wayFromDatum(pattern, it) }
-    is Pick.OnFace -> wayFromFace(pattern, pick.key.face)
-    is Pick.OnEdge -> (pick.key.edge.curve as? Line)?.takeIf { pattern.way !is PatternWay.Mirror }?.let { rowAlong(pattern, it.direction) }
+    is Pick.OnFace -> wayFromFace(pattern, pick.key)
+    // Where it is drawn: a part placed among others draws its solid's own volume moved ([drawnCurve]).
+    is Pick.OnEdge -> (view.shown.drawnCurve(pick.key) as? Line)?.takeIf { pattern.way !is PatternWay.Mirror }
+        ?.let { rowAlong(pattern, it.direction) }
     is Pick.OnVertex -> null
 }
 
-/** What [face], as drawn, gives [pattern]: see [partRepeatPicked]. */
-private fun Session.wayFromFace(pattern: PartPattern, face: Face): PatternWay? {
-    val surface = face.surface
+/** What [key]'s face, where it is drawn ([drawnSurface]), gives [pattern]: see [partRepeatPicked]. */
+private fun Session.wayFromFace(pattern: PartPattern, key: FaceKey): PatternWay? {
+    val face = key.face
+    val surface = view.shown.drawnSurface(key)
     return when {
         surface is Plane -> {
             val normal = if (face.forward) surface.frame.z else -surface.frame.z

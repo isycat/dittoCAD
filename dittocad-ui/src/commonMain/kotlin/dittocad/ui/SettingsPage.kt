@@ -229,6 +229,9 @@ private fun ModellingSettings(workspace: Workspace) {
     SwitchRow("Rows that build on nothing at the top", workspace.modelling.freeRowsFirst, FREE_ROWS_FIRST_SWITCH) {
         workspace.modelling.freeRowsFirst(it, workspace.documents)
     }
+    SwitchRow(CHECK_OVERLAPS, workspace.modelling.checksCollisions, CHECK_OVERLAPS_SWITCH) {
+        workspace.modelling.checksCollisions(it, workspace.documents)
+    }
     SettingRow("Hold time") {
         Dropdown(
             HoldTimes.entries.map { DropdownOption(it, it.label) },
@@ -634,6 +637,7 @@ const val KEY_SCOPES = "key-scopes"
 /** Marks the setting that has code volumes offer their top-level vals as controls. */
 const val OFFER_VALUES = "offer-values"
 const val SPLIT_REGIONS_SWITCH = "split-regions"
+const val CHECK_OVERLAPS_SWITCH = "check-overlaps"
 const val LINE_REPEATS_SWITCH = "line-repeats"
 const val FREE_ROWS_FIRST_SWITCH = "free-rows-first"
 const val INSPECTOR_ALWAYS_SWITCH = "inspector-always"

@@ -71,7 +71,7 @@ class WarningSurfaceTest {
         session.ignoreOverlaps(p2, true)
         session.searchCollisions()
         waitForIdle()
-        assertEquals(1, session.ignoredCollisions())
+        assertTrue(session.colliding?.collisions.orEmpty().isEmpty(), "never looked for")
         assertEquals(emptyList(), onAllNodesWithTag(WARNINGS).fetchSemanticsNodes(), "nor for overlaps ignored alone")
     }
 
@@ -126,7 +126,7 @@ class WarningSurfaceTest {
         assertEquals(0, onAllNodesWithText("Moves").fetchSemanticsNodes().size)
         val heading = onAllNodesWithText("Document parameters").fetchSemanticsNodes().single().boundsInRoot.top
         assertTrue(
-            onAllNodesWithText(IGNORE_OVERLAPS).fetchSemanticsNodes().all {
+            onAllNodesWithText(SKIP_OVERLAP_CHECK).fetchSemanticsNodes().all {
                 it.boundsInRoot.top < heading
             },
             "the part's switch above it",

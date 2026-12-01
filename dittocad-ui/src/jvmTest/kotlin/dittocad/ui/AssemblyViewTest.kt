@@ -57,7 +57,7 @@ class AssemblyViewTest {
     @Test
     fun anAssemblyOpensFramedWhole() {
         val session = Session(checkNotNull(assemblyOf(StepSplit.of(text, "stand"), "stand.step")), "stand")
-        val drawn = session.view.drawing.scene.bodies.filterNot { colliding(it.id) }.map { it.body.bounds }.reduce(Aabb::union)
+        val drawn = session.view.drawing.scene.bodies.filterNot { colliding(it.id) }.map { it.placed(it.body.bounds) }.reduce(Aabb::union)
         assertEquals(Camera.framing(drawn).target, session.view.camera.target, "framed about everything drawn")
         assertEquals(Camera.framing(drawn).distance, session.view.camera.distance, 1e-9)
     }

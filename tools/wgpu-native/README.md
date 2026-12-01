@@ -8,6 +8,15 @@ folder and builds it with cargo, found as `-Pcargo`, `CARGO_HOME`'s bin, `~/.car
   `Performance` ones (128 MB growing to 512 MB per memory type). wgpu-native's C API has no way to ask before v29.
 - `bindings-made-ahead.patch`: the build script copies the bindings to `ffi/wgpu.h` made ahead rather than running
   bindgen, which needs libclang on every building machine.
+- `patched-wgpu.patch`: builds wgpu from `../wgpu`, its source at the tag wgpu-native names, cloned there and patched
+  with `tools/wgpu`'s patches by `wgpuNativeSource`, rather than the tag itself; and offers the app what wgpu's Vulkan
+  devices hold of GPU memory (`wgpuDittoMemoryHeld`, read by kool's `WgpuReport.memory`).
+
+## wgpu's own patches (`tools/wgpu`)
+
+- `vulkan-memory-held.patch`: counts the memory wgpu-hal's Vulkan devices allocate and free, by memory type, and the
+  command encoders they make (`wgpu_hal::vulkan::held`). With `WGPU_RELEASE_COMMAND_MEMORY` set, each encoder's
+  command pool gives the driver back its memory as it is reset, rather than keeping what its largest frame needed.
 
 ## The bindings
 

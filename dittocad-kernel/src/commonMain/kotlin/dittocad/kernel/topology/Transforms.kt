@@ -1,6 +1,7 @@
 package dittocad.kernel.topology
 
 import dittocad.kernel.geometry.AtRest
+import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Forgettable
@@ -116,19 +117,35 @@ internal class Moving<T : Any>(private val move: () -> T) :
     }
 }
 
-/** What [AtRest] keeps of this body: its moved surfaces and curves, and what its surfaces read of their shapes. */
+/** What [AtRest] keeps of this body: its moved surfaces and curves, and what its surfaces and curves read of their shapes. */
 internal fun Body.heldAtRest(into: MutableSet<Forgettable>) {
     for (face in faces) {
         (face.surfaceHeld as? Forgettable)?.let(into::add)
         if (face.surfaceKnown) (face.surface as? BSplineSurface)?.let { into += it.shapeRead }
     }
-    for (edge in edges) (edge.curveHeld as? Forgettable)?.let(into::add)
+    for (edge in edges) {
+        (edge.curveHeld as? Forgettable)?.let(into::add)
+        if (edge.curveHeld.isInitialized()) (edge.curve as? BSplineCurve)?.readKept?.let(into::add)
+    }
 }
 
-/** The body with every face renamed by [rename], as when a feature takes ownership of a body another made. */
+/**
+ * Lets go of what was read of this body's shapes, and what was moved of its surfaces and curves: read again, the same,
+ * when next asked for. A collision search lets go of a part's once no pair left reads it.
+ */
+fun Body.letGoOfReads() {
+    val held = HashSet<Forgettable>()
+    heldAtRest(held)
+    held.forEach(Forgettable::forget)
+}
+
+/**
+ * The body with every face renamed by [rename], as when a feature takes ownership of a body another made: each face on
+ * its surface as it is held, so a moved body's surfaces are still worked out only as they are read ([transformed]).
+ */
 fun Body.renamed(rename: (FaceName) -> FaceName): Body = Body(
     faces.map { face ->
-        Face(face.surface, face.forward, face.loops, rename(face.name), face.origins.map(rename).toSet()).also { it.shareWork(face) }
+        Face(face.surfaceHeld, face.forward, face.loops, rename(face.name), face.origins.map(rename).toSet()).also { it.shareWork(face) }
     },
     motion ?: Motion(this, Transform.IDENTITY),
 )

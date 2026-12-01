@@ -56,7 +56,8 @@ class EveryFailureTest {
         "a script that makes nothing" to (CodeFeature("volume(\"b\", box(0.mm, 30.mm, 20.mm))\n", origin = beside) to Where.POINT),
         // A face pushed right through its block names the face it moved (696fd27): it lights that face.
         "a face moved through its block" to (FaceMoveFeature(FaceReference("F1.top"), "-25 mm") to Where.FACES),
-        "a draft too steep" to (DraftFeature(listOf(FaceReference("F1.side0")), "89.9 deg") to Where.POINT),
+        // Refused at a point far off the block, it lights the face it drafts (FailureMarkerOnThePartTest).
+        "a draft too steep" to (DraftFeature(listOf(FaceReference("F1.side0")), "89.9 deg") to Where.FACES),
         "a repeat of what is gone" to (PatternFeature(gone, Placement.Along()) to Where.NOWHERE),
         "a mirror of what is gone" to (MirrorFeature(gone) to Where.NOWHERE),
     )

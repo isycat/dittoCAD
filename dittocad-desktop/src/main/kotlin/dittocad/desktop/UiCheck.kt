@@ -475,8 +475,11 @@ internal class UiRun(
             val scene = session.view.drawing.scene
             val picking = Picking(scene)
             scene.bodies.maxBy { body ->
-                body.body.edges.filter { seen(picking, camera, it.midpoint) }.maxOfOrNull { edge ->
-                    val ends = listOf(edge.startVertex.position, edge.endVertex.position).map { camera.project(it, width, height)?.pixel }
+                // Each edge where it is drawn, its volume read through its placement.
+                body.body.edges.filter { seen(picking, camera, body.placed(it.midpoint)) }.maxOfOrNull { edge ->
+                    val ends = listOf(edge.startVertex.position, edge.endVertex.position).map {
+                        camera.project(body.placed(it), width, height)?.pixel
+                    }
                     if (ends.any { it == null }) 0.0 else ends[0]!!.distanceTo(ends[1]!!)
                 } ?: 0.0
             }.id.let(session.view.drawing::partOf)

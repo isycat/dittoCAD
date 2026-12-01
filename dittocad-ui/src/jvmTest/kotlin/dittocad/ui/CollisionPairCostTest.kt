@@ -76,4 +76,31 @@ class CollisionPairCostTest {
         val perMany = many.goneOver.toDouble() / many.asked
         assertTrue(perMany <= 4.0, "a few things gone over a pair: $perMany among 30 cubes, $perFew among 6")
     }
+
+    /**
+     * What was read of a part's shapes is let go as soon as no pair being asked or asked next reads it, not kept to its
+     * last pair: the pairs asked cheapest first, the RC buggy's search held most parts' curvature pieces at once.
+     */
+    @Test
+    fun aPartIsLetGoOfOnceNoPairBeingAskedOrNextReadsIt() {
+        val opened = Session(row(5), "row")
+        val meshOf = { id: PartId, body: dittocad.kernel.topology.Body -> opened.resultOf(id).meshes.byBody[body]?.first }
+        val search = Colliding.Search(
+            opened.document,
+            { opened.resultOf(it).evaluation },
+            assertNotNull(opened.placing),
+            before = null,
+            meshOf = meshOf,
+            meshTolerance = Session.CHORD_TOLERANCE,
+        )
+        var restedBeforeMeasuring = false
+        while (!search.done) {
+            search.step()
+            val unmeasured = search.found().collisions.let { it.isNotEmpty() && it.all { collision -> collision.volume.isNaN() } }
+            if (search.partsResting().isNotEmpty() && unmeasured) restedBeforeMeasuring = true
+        }
+        // Each pair is told to collide, then measured: before, no part was let go of till its pairs were measured too.
+        assertTrue(restedBeforeMeasuring, "a part let go of between its pair's telling and its measuring")
+        assertEquals(4, search.found().collisions.size, "the same answers")
+    }
 }

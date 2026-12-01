@@ -20,8 +20,14 @@ import com.isycat.compose.components.outerShadow
  * model shows through; one definition, so they all change together.
  */
 @Composable
-fun FloatingSurface(modifier: Modifier = Modifier, shape: Shape = MaterialTheme.shapes.medium, content: @Composable () -> Unit) =
-    Surface(shape = shape, color = floatingColour(), modifier = modifier.outerShadow(FLOATING_SHADOW, shape), content = content)
+fun FloatingSurface(modifier: Modifier = Modifier, shape: Shape = MaterialTheme.shapes.medium, content: @Composable () -> Unit) = Surface(
+    shape = shape,
+    color = floatingColour(),
+    // Its words in the theme's text colour, as on every other surface: a colour of its own has no text colour paired.
+    contentColor = MaterialTheme.colorScheme.onSurface,
+    modifier = modifier.outerShadow(FLOATING_SHADOW, shape),
+    content = content,
+)
 
 /**
  * A [FloatingSurface] the pointer passes through but for what in it takes the pointer itself, as its buttons do: what

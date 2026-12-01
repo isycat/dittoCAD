@@ -10,6 +10,7 @@ import dittocad.exchange.mesh.SolidMesh
 import dittocad.exchange.mesh.StlExport
 import dittocad.exchange.mesh.ThreeMfExport
 import dittocad.exchange.step.StepException
+import dittocad.kernel.topology.Body
 import dittocad.model.document.Document
 import dittocad.model.document.PartId
 import dittocad.model.evaluation.Evaluator
@@ -117,6 +118,8 @@ object MeshDocuments {
         val fineness = settings.fineness
         val chosen = document.parts.filter { parts == null || it.id in parts }
         val several = chosen.size > 1
+        // Each volume meshed once, however many parts stand for it: a linked instance's volumes are its source's.
+        val meshed = HashMap<Body, SolidMesh>()
         val meshes = chosen.flatMap { part ->
             val placement = Joining.placementOf(document, part.id)
             val evaluation = evaluator.evaluate(document, part.id)
@@ -124,7 +127,8 @@ object MeshDocuments {
                 val name = StepDocuments.nameOf(part, id).let { if (several) "${part.name} $it" else it }
                 // A file holding colours alone gets a material as the one colour that says most of it, as STEP does.
                 val colour = evaluation.materials[id]?.body?.exported
-                SolidMesh.of(MeshSolid(name, body, group = part.name, colour = colour), fineness).placed(placement)
+                val mesh = meshed.getOrPut(body) { SolidMesh.of(MeshSolid(name, body, group = part.name, colour = colour), fineness) }
+                mesh.named(name, part.name, colour).placed(placement)
             }
         }
         if (meshes.isEmpty()) throw StepException("$title has no volume to write")

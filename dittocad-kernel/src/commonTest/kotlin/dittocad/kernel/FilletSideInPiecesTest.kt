@@ -56,6 +56,8 @@ class FilletSideInPiecesTest {
 
     private val side: Face = rounded.faces.single { it.name.value == "box.side1" }
 
+    private val top: Face = rounded.faces.single { it.name.value == "box.top" }
+
     /** [rounded] with the edge between [turn] and [upright] parted in two halfway along, as a file parts an edge where it had a vertex. */
     private val turnParted: Body = parted(rounded, turn, upright)
 
@@ -95,6 +97,23 @@ class FilletSideInPiecesTest {
     private val sharpVolume: Double = LENGTH * WIDTH * HEIGHT - (CORNER * CORNER - PI * CORNER * CORNER / 4.0) * HEIGHT
 
     private val rimChain: Set<FaceName> = rounded.faces.filter { it.name.value.startsWith("t[") }.mapTo(HashSet()) { it.name }
+
+    /**
+     * The side parted is the one on the top, which the round's loop runs the other way along its edge: the face across
+     * the other side takes the two pieces in the order the round's loop runs them. Taken end to start, the face's loop
+     * did not close, as the Wabeco turntable's round over its bore, parted along a seam, would not come off.
+     */
+    @Test
+    fun aRoundOfATurnWhoseSideOnTheTopRunsAlongTwoEdgesComesOffWhole() {
+        val sharp = Rounds.remove(parted(rounded, turn, top), setOf(turn.name)).orThrow()
+        assertNear(sharpVolume, checkedProperties(sharp).volume, 1e-9, "the block sharp along its top")
+    }
+
+    @Test
+    fun aRoundWhoseSideOnTheTopRunsAlongTwoEdgesComesOffWhole() {
+        val sharp = Rounds.remove(parted(rounded, alongX, top), setOf(alongX.name)).orThrow()
+        assertNear(sharpVolume, checkedProperties(sharp).volume, 1e-9, "the block sharp along its top")
+    }
 
     @Test
     fun aRoundOfATurnWhoseSideRunsAlongTwoEdgesComesOffWhole() {

@@ -20,7 +20,7 @@ import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.gradient
-import dittocad.kernel.geometry.intersect
+import dittocad.kernel.geometry.meetingThrough
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
@@ -530,7 +530,8 @@ internal fun sectionNear(
     through: List<Vec3> = listOf(near),
 ): Curve {
     val box = Vec3(1.0, 1.0, 1.0) * (size * SECTION_REACH)
-    val meeting = intersect(surface, other, tolerance, Aabb(near - box, near + box))
+    // The ends it runs between are known: the branch through them is followed from one, the box not searched.
+    val meeting = meetingThrough(surface, other, tolerance, Aabb(near - box, near + box), through)
     val off = { curve: Curve -> through.maxOf { curve.point(curve.parameter(it)).distanceTo(it) } }
     return (meeting as? SurfaceIntersection.Curves)?.curves?.minByOrNull(off) ?: fail(
         FailureKind.UNSUPPORTED_GEOMETRY,

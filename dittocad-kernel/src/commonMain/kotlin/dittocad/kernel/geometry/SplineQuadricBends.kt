@@ -29,7 +29,7 @@ internal class SplineQuadricBends private constructor(
     private val quadric: Surface,
     private val levels: QuadricLevels,
 ) {
-    private val spans: List<SpanPatch> by lazy { spline.spanPatches() }
+    private val spans: List<SpanPatch> by lazy { spline.spans }
     private val tree: BoxTree by lazy { BoxTree(spans.map { it.hull() }) }
     private val roots by lazy { arrayOfNulls<CrossingPiece>(spans.size) }
 
@@ -72,6 +72,40 @@ internal class SplineQuadricBends private constructor(
         return most
     }
 
+    /**
+     * Whether all of [piece] lies on the quadric's own side where its form is nought on more than the quadric, as a
+     * cone's on its other nappe: true where it does, false where none of it does, null where it may lie either side.
+     */
+    fun onNappe(piece: CrossingPiece): Boolean? {
+        val nappe = levels.nappe ?: return true
+        val weighted = piece.patch.weighted
+        // Each point's x·w, y·w, z·w and w, one after another.
+        val stride = 4
+        val at = (0 until weighted.size / stride).map { k ->
+            val from = k * stride
+            nappe(Homogeneous(weighted[from], weighted[from + 1], weighted[from + 2], weighted[from + stride - 1]).movedBy(levels.frame))
+        }
+        return when {
+            at.all { it > 0.0 } -> true
+            at.all { it < 0.0 } -> false
+            else -> null
+        }
+    }
+
+    /** The pieces of the spans whose boxes meet [box], each a whole span, made once and kept for every ask. */
+    fun spansMeeting(box: Aabb): List<CrossingPiece> = tree.overlapping(box, 0.0).map(::root)
+
+    /**
+     * Lets go of the halves made of the pieces of the spans whose boxes meet [box]: a search that halved them for itself
+     * keeps none of it once done, so what is held between searches is a piece a span.
+     */
+    fun letGoOfHalves(box: Aabb) {
+        tree.overlapping(box, 0.0).forEach { roots[it]?.letGoOfHalves() }
+    }
+
+    /** How many pieces are held, the spans' own and their halves': counted work. */
+    fun held(): Int = roots.sumOf { it?.held() ?: 0 }
+
     private fun root(at: Int): CrossingPiece = roots[at] ?: CrossingPiece.of(spans[at], levels).also { roots[at] = it }
 
     private fun most(piece: CrossingPiece, p: Vec3, reach: Double, wanted: Double): Double = when {
@@ -109,24 +143,34 @@ private fun SpanPatch.side(acrossU: Boolean, index: Int): Aabb {
 }
 
 /**
- * A plane, a cylinder or a sphere as an implicit value of homogeneous points in its own frame, [form], nought on it: a
- * plane's height, a round one's squared distance from its axis or centre less its radius squared, each times the
- * weights; and how large the form of two points can come to, at most the larger of each point's [size].
+ * A plane, a cylinder, a sphere or a cone as an implicit value of homogeneous points in its own frame, [form], nought on
+ * it: a plane's height, a round one's squared distance from its axis or centre less its radius squared, a cone's less
+ * the square of its radius at the point's height, each times the weights; how large the form of two points can come
+ * to, at most the larger of each point's [size]; and for a cone, whose form is nought on both its nappes, its radius at
+ * a point's height times the weight, [nappe], above nought on its own nappe only.
  */
-internal class QuadricLevels(val frame: (Vec3) -> Vec3, val form: Form, private val radius: Double?, private val ball: Boolean) {
+internal class QuadricLevels(
+    val frame: (Vec3) -> Vec3,
+    val form: Form,
+    private val sized: (Homogeneous) -> Double,
+    val nappe: ((Homogeneous) -> Double)? = null,
+    /**
+     * For a torus, whose implicit value is of the fourth degree: F's Bernstein coefficients over a patch of points,
+     * and how far they may lie from the exact.
+     */
+    val quartic: Pair<(List<List<Homogeneous>>) -> Array<DoubleArray>, (List<List<Homogeneous>>) -> Double>? = null,
+) {
     /** How large the form of this point and any other can come to, at most the larger of the two. */
-    fun size(a: Homogeneous): Double = if (radius == null) {
-        a.z * a.z + a.w * a.w
-    } else {
-        a.x * a.x + a.y * a.y + (if (ball) a.z * a.z else 0.0) + radius * radius * a.w * a.w
-    }
+    fun size(a: Homogeneous): Double = sized(a)
 
     companion object {
         fun of(quadric: Surface): QuadricLevels? = when (quadric) {
-            is Plane -> QuadricLevels(quadric.frame::toLocal, { a, b -> (a.z * b.w + a.w * b.z) / 2 }, null, false)
+            is Plane -> QuadricLevels(quadric.frame::toLocal, { a, b -> (a.z * b.w + a.w * b.z) / 2 }, { a -> a.z * a.z + a.w * a.w })
             is Cylinder -> round(quadric.frame::toLocal, quadric.radius, false)
             is Sphere -> round(quadric.frame::toLocal, quadric.radius, true)
-            is Torus, is Cone, is Pipe, is Ruled, is SetbackPatch, is BSplineSurface, is OffsetSurface -> null
+            is Cone -> cone(quadric)
+            is Torus -> torus(quadric)
+            is Pipe, is Ruled, is SetbackPatch, is BSplineSurface, is OffsetSurface -> null
         }
 
         private fun round(frame: (Vec3) -> Vec3, radius: Double, ball: Boolean): QuadricLevels {
@@ -134,9 +178,61 @@ internal class QuadricLevels(val frame: (Vec3) -> Vec3, val form: Form, private 
             return QuadricLevels(
                 frame,
                 { a, b -> a.x * b.x + a.y * b.y + (if (ball) a.z * b.z else 0.0) - squared * a.w * b.w },
-                radius,
-                ball,
+                { a -> a.x * a.x + a.y * a.y + (if (ball) a.z * a.z else 0.0) + squared * a.w * a.w },
             )
+        }
+
+        /**
+         * A torus's, of major radius R and minor r: (x² + y² + z² + (R² − r²) w²)² − 4 R² (x² + y²) w², homogeneous, each
+         * square a form of the patch's points ([product]) and their products multiplied out by Bernstein's rule
+         * ([bernsteinProduct]). Null where the minor radius reaches the axis, where the implicit value holds the
+         * spindle's inner part the torus does not.
+         */
+        private fun torus(torus: Torus): QuadricLevels? {
+            val (big, small) = torus.major to torus.minor
+            if (small >= big) return null
+            val shift = big * big - small * small
+            val around = Form { a, b -> a.x * b.x + a.y * b.y + a.z * b.z + shift * a.w * b.w }
+            val axial = Form { a, b -> a.x * b.x + a.y * b.y }
+            val weight = Form { a, b -> a.w * b.w }
+            val ring = 4 * big * big
+            val f = { points: List<List<Homogeneous>> ->
+                val a = product(points, around).toTypedArray()
+                val b = product(points, axial).toTypedArray()
+                val c = product(points, weight).toTypedArray()
+                val aa = bernsteinProduct(a, a)
+                val bc = bernsteinProduct(b, c)
+                Array(aa.size) { i -> DoubleArray(aa[i].size) { j -> aa[i][j] - ring * bc[i][j] } }
+            }
+            // Each square's coefficients are weighted means of forms no larger than its largest size, each rounded once a
+            // term; the products' are weighted means of products of those, rounded once a term again.
+            val rounding = { points: List<List<Homogeneous>> ->
+                val all = points.flatten()
+                val sizeA = all.maxOf { it.x * it.x + it.y * it.y + it.z * it.z + abs(shift) * it.w * it.w }
+                val sizeB = all.maxOf { it.x * it.x + it.y * it.y }
+                val sizeC = all.maxOf { it.w * it.w }
+                val terms = (2 * points.size - 1) * (2 * points.first().size - 1) * (points.size + points.first().size + 2).toDouble()
+                val (ra, rb, rc) = Triple(sizeA.ulp * terms, sizeB.ulp * terms, sizeC.ulp * terms)
+                val most = sizeA * sizeA + ring * sizeB * sizeC
+                (2 * sizeA * ra + ra * ra + ring * (sizeB * rc + sizeC * rb + rb * rc) + most.ulp * terms * terms) * 2
+            }
+            return QuadricLevels(
+                torus.frame::toLocal,
+                around,
+                { a -> a.x * a.x + a.y * a.y + a.z * a.z + abs(shift) * a.w * a.w },
+                null,
+                f to rounding,
+            )
+        }
+
+        /** A cone's: x² + y² less (r + k z)², r its radius at its frame's origin and k its slope, homogeneous. */
+        private fun cone(cone: Cone): QuadricLevels {
+            val (r, k) = cone.radius to cone.slope
+            val at = { a: Homogeneous -> r * a.w + k * a.z }
+            return QuadricLevels(cone.frame::toLocal, { a, b -> a.x * b.x + a.y * b.y - at(a) * at(b) }, { a ->
+                a.x * a.x + a.y * a.y +
+                    at(a) * at(a)
+            }, at)
         }
     }
 }
@@ -146,7 +242,7 @@ internal class QuadricLevels(val frame: (Vec3) -> Vec3, val form: Form, private 
  * the curve may cross it, F's coefficients not all of one sign, and if so the bound on its bend there ([bendOf]),
  * infinite where none holds. Its halves are made the first time a search asks more of it than its own bound answers.
  */
-private class CrossingPiece(val patch: SpanPatch, private val f: Array<DoubleArray>, private val rounding: Double) {
+internal class CrossingPiece(val patch: SpanPatch, val f: Array<DoubleArray>, val rounding: Double) {
     val box: Aabb = patch.hull()
     val size = (box.max - box.min).length
     val crossed: Boolean
@@ -165,6 +261,14 @@ private class CrossingPiece(val patch: SpanPatch, private val f: Array<DoubleArr
         crossed = low <= rounding && high >= -rounding
         bend = if (crossed) bendOf(patch, f, rounding) else 0.0
     }
+
+    /** Lets go of its halves, made again when next asked for. */
+    fun letGoOfHalves() {
+        halves = null
+    }
+
+    /** How many pieces it holds, itself and its halves'. */
+    fun held(): Int = 1 + (halves?.sumOf { it.held() } ?: 0)
 
     /** Its two halves across its longer way, F's coefficients halved with it; null where its span can be halved no further. */
     fun halves(): Array<CrossingPiece>? = halves ?: run {
@@ -194,6 +298,7 @@ private class CrossingPiece(val patch: SpanPatch, private val f: Array<DoubleArr
                     ).movedBy(levels.frame)
                 }
             }
+            levels.quartic?.let { (f, rounding) -> return CrossingPiece(patch, f(points), rounding(points)) }
             val f = product(points, levels.form).toTypedArray()
             // Each coefficient is a weighted mean of forms of pairs of points, each term no larger than the largest size.
             val size = points.maxOf { row -> row.maxOf(levels::size) }
@@ -299,6 +404,28 @@ private fun atMiddle(values: DoubleArray): Double {
         for (k in 0 until step) values[k] = (values[k] + values[k + 1]) / 2
     }
     return values[0]
+}
+
+/**
+ * The Bernstein coefficients of the product of two polynomials over one patch, by theirs [a] and [b]: of degrees (m, n)
+ * and (p, q), the product's (m + p, n + q), each coefficient the sum of the pairs' products weighted by their binomials
+ * over the product's.
+ */
+private fun bernsteinProduct(a: Array<DoubleArray>, b: Array<DoubleArray>): Array<DoubleArray> {
+    val (m, n) = a.lastIndex to a.first().lastIndex
+    val (p, q) = b.lastIndex to b.first().lastIndex
+    val (bm, bn, bp, bq) = listOf(binomials(m), binomials(n), binomials(p), binomials(q))
+    val (bu, bv) = binomials(m + p) to binomials(n + q)
+    return Array(m + p + 1) { k ->
+        DoubleArray(n + q + 1) { l ->
+            var sum = 0.0
+            for (i in maxOf(0, k - p)..minOf(m, k)) {
+                val alongU = bm[i] * bp[k - i] / bu[k]
+                for (j in maxOf(0, l - q)..minOf(n, l)) sum += alongU * bn[j] * bq[l - j] / bv[l] * a[i][j] * b[k - i][l - j]
+            }
+            sum
+        }
+    }
 }
 
 /** A patch's Bernstein coefficients halved at the middle of u ([alongU]) or of v, by de Casteljau's steps: each half's. */

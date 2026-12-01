@@ -3,6 +3,7 @@ package dittocad.ui
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.SwapHoriz
 import dittocad.kernel.math.Vec3
+import dittocad.viewport.drawnAt
 
 /**
  * The roles two picks take where the action they offer moves one and leaves the other (docs/ux-standards.md §1): the
@@ -17,10 +18,11 @@ data class PickRoles(val moves: Vec3, val stays: Vec3)
  */
 internal fun Session.pickRoles(): PickRoles? = when (val picked = view.selection) {
     is Selection.Vertices -> picked.vertices.takeIf { movesPointToPoint() }?.let { (first, second) ->
-        PickRoles(first.vertex.position, second.vertex.position)
+        // Each where it is drawn, its volume read through its placement.
+        PickRoles(view.shown.drawnAt(first.body, first.vertex.position), view.shown.drawnAt(second.body, second.vertex.position))
     }
     is Selection.Faces -> picked.faces.takeIf { faces -> faces.size == 2 && faces.none { toolOf(it.body) != null } }
-        ?.let { (first, second) -> PickRoles(faceMiddle(second), faceMiddle(first)) }
+        ?.let { (first, second) -> PickRoles(drawnMiddle(second), drawnMiddle(first)) }
     else -> null
 }
 

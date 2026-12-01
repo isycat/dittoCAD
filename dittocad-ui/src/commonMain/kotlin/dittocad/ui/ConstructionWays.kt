@@ -8,6 +8,9 @@ import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.SketchPoints
+import dittocad.viewport.drawnAt
+import dittocad.viewport.drawnPosition
+import dittocad.viewport.drawnSurface
 import kotlin.math.abs
 
 /**
@@ -141,15 +144,18 @@ internal fun Session.constructionInputs(): ConstructionInputs {
         row != Selection.Empty && row !is Selection.SketchedPoints && row.picks.each().isEmpty() && row.picks.datums.isEmpty() &&
             (row as? Selection.Feature)?.id !in datumIds
     }
+    // Each pick where it is drawn: a part placed among others draws its solid's own volume moved.
+    val scene = view.shown
     return ConstructionInputs(
-        points = picks.vertices.map { it.vertex.position } + datums.filterIsInstance<DatumGeometry.Point>().map { it.at } +
+        points = picks.vertices.map(scene::drawnPosition) + datums.filterIsInstance<DatumGeometry.Point>().map { it.at } +
             sketchedPoints(),
         lines =
         straight.map {
-            LineAt(it.edge.startVertex.position, (it.edge.endVertex.position - it.edge.startVertex.position).normalized())
+            val (start, end) = scene.drawnAt(it.body, it.edge.startVertex.position) to scene.drawnAt(it.body, it.edge.endVertex.position)
+            LineAt(start, (end - start).normalized())
         } +
             datums.filterIsInstance<DatumGeometry.Line>().map { LineAt(it.origin, it.direction.normalized()) },
-        planes = flat.map { (it.face.surface as Plane).frame } + datums.filterIsInstance<DatumGeometry.Plane>().map { it.frame },
+        planes = flat.map { (scene.drawnSurface(it) as Plane).frame } + datums.filterIsInstance<DatumGeometry.Plane>().map { it.frame },
         others = picks.faces.size - flat.size + picks.edges.size - straight.size + datums.count { it == null } + whole,
         round = picks.faces.size - flat.size + picks.edges.size - straight.size,
     )

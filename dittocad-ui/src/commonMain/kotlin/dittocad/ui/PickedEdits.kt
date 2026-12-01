@@ -19,6 +19,26 @@ fun Session.dragPickedFace(by: Double): Boolean {
     return true
 }
 
+/**
+ * The press-pull handle the one face picked shows, held as the pointer holds it from its press until [end]: each [to]
+ * a step of one drag, its distance from where it was pressed; null where the selection shows no such handle.
+ */
+fun Session.holdPickedFace(): HeldFace? {
+    val (feature, handles) = handlesShown(this) ?: return null
+    val handle = handles.singleOrNull() ?: return null
+    beginGesture()
+    return HeldFace(this, feature, handle)
+}
+
+/** A picked face's handle held in one drag ([holdPickedFace]). */
+class HeldFace internal constructor(private val session: Session, private val feature: FeatureId?, private val handle: Handle) {
+    /** Drags it [by] millimetres from where it was pressed; false where the handle cannot be taken there. */
+    fun to(by: Double): Boolean = handle.drag(handle.length + by)?.let { session.dragTo(feature, it) } != null
+
+    /** Lets it go: the drag one edit. */
+    fun end() = session.endGesture()
+}
+
 /** The locked parameter the press-pull handle the one face picked shows would set; null where it sets none. */
 fun Session.pickedFaceLockedBy(): String? = handlesShown(this)?.second?.singleOrNull()?.locked
 

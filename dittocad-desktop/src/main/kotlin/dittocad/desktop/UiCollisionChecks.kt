@@ -4,7 +4,7 @@ import dittocad.model.document.Document
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
-import dittocad.ui.IGNORE_OVERLAPS
+import dittocad.ui.SKIP_OVERLAP_CHECK
 import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.ui.StandardView
@@ -56,16 +56,16 @@ internal fun UiRun.collisionWarning(): String {
         fail("$name: the overlap's row picked ${session.view.selection}, not both parts")
     }
     step("the block picked") { session.view.select(Selection.Part(BLOCK_ID)) }
-    if (!settles("the block's $IGNORE_OVERLAPS", INSPECTOR_WAIT_SECONDS) { nodesTagged(IGNORE_OVERLAPS).isNotEmpty() }) {
-        fail("$name: the block picked has no $IGNORE_OVERLAPS")
+    if (!settles("the block's $SKIP_OVERLAP_CHECK", INSPECTOR_WAIT_SECONDS) { nodesTagged(SKIP_OVERLAP_CHECK).isNotEmpty() }) {
+        fail("$name: the block picked has no $SKIP_OVERLAP_CHECK")
     }
-    val switch = shownInInspector(IGNORE_OVERLAPS) ?: fail("$name: $IGNORE_OVERLAPS cannot be scrolled into view")
-    clickAt(switch.center, IGNORE_OVERLAPS)
+    val switch = shownInInspector(SKIP_OVERLAP_CHECK) ?: fail("$name: $SKIP_OVERLAP_CHECK cannot be scrolled into view")
+    clickAt(switch.center, SKIP_OVERLAP_CHECK)
     if (!settles("the sign gone", SIGN_SECONDS) { nodesTagged(WARNINGS).isEmpty() }) {
-        fail("$name: with $IGNORE_OVERLAPS on the block, the warning sign still shows")
+        fail("$name: with $SKIP_OVERLAP_CHECK on the block, the warning sign still shows")
     }
     return "two overlapping parts showed the warning sign; its row named $base and $BLOCK and picked both; " +
-        "$IGNORE_OVERLAPS on the block took the sign away"
+        "$SKIP_OVERLAP_CHECK on the block took the sign away"
 }
 
 private const val BLOCK = "Block"

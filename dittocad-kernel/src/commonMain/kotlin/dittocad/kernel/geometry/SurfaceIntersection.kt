@@ -139,9 +139,10 @@ internal data class Meet(
 /**
  * Where the curves of a meeting are wanted: on two faces, [key] as values, and nowhere a cell that [holdsNone] says
  * holds no point of the face on the surface it is seen from, which a trace's search of the region then leaves out.
- * Where [follow] is given, the curves are followed from the faces' stops instead of searched for ([followedBranches]).
+ * Where [follow] is given, the curves are followed from the faces' stops instead of searched for ([followedBranches]);
+ * where [through] is, the one curve wanted runs through each of its points and is followed from them ([meetingThrough]).
  */
-internal class Wanted(val key: Any, val holdsNone: (Cell) -> Boolean, val follow: Follow? = null)
+internal class Wanted(val key: Any, val holdsNone: (Cell) -> Boolean, val follow: Follow? = null, val through: List<Vec3>? = null)
 
 /**
  * A cell of a search seen from one [surface]: its [centre] and [radius], the surface's signed [distance] from the centre
@@ -293,7 +294,7 @@ internal fun tracedThrough(a: Surface, b: Surface, tolerance: Tolerance, region:
 }
 
 /** The least sine of the angle between two surfaces' normals at a point for a branch to be followed from it alone. */
-private const val CROSSING = 0.05
+internal const val CROSSING = 0.05
 
 /**
  * What [holds] says of the surfaces as far as two faces reach past their borders: [past], which is that reach and the
@@ -326,9 +327,13 @@ private fun traced(
         SurfaceIntersection.Coincident
     proven(past, tolerance) { beside(a, b, tolerance, it) || beside(b, a, tolerance, it) } -> NO_CURVES
     else -> intersectionOrGap {
-        wanted?.follow?.takeIf { smoothPieces(a).size == 1 && smoothPieces(b).size == 1 }?.let { followedBranches(a, b, region, it) }
+        val smooth = smoothPieces(a).size == 1 && smoothPieces(b).size == 1
+        smooth.takeIf { it }?.let { splineQuadricBranches(a, b, region, past) }
+            ?: wanted?.follow?.takeIf { smooth }?.let { followedBranches(a, b, region, it) }
+            ?: wanted?.through?.takeIf { smooth }?.let { branchThrough(a, b, tolerance, region, it) }
             ?: tracedBySmoothPieces(a, b, tolerance, region) { one, other, within ->
-                tracedBranches(one, other, within, going, past, wanted)
+                (if (smooth) null else splineQuadricBranches(one, other, within, past))
+                    ?: tracedBranches(one, other, within, going, past, wanted)
             }
     }
 }
@@ -427,11 +432,7 @@ private fun withPlane(
     is Plane -> planePlane(plane, other, tolerance)
     is Cylinder -> planeCylinder(plane, other, tolerance)
     is Sphere -> planeSphere(plane, other, tolerance)
-    is Torus -> when {
-        square(plane, other.frame.z, tolerance) -> planeTorus(plane, other, tolerance)
-        holdsAxis(plane, other.frame, tolerance) -> torusAcross(plane, other)
-        else -> intersectionOrGap { tubeBranches(plane, other, tolerance) }
-    }
+    is Torus -> withTorus(plane, other, tolerance, region)
     is Cone -> when {
         square(plane, other.frame.z, tolerance) -> planeCone(plane, other, tolerance)
         throughApex(plane, other, tolerance) -> apexLines(plane, other, tolerance)
@@ -441,6 +442,17 @@ private fun withPlane(
     is Pipe -> pipeClear(plane, other, tolerance) ?: pipeOnSurface(plane, other, tolerance, region)
         ?: traced(plane, other, tolerance, region, going, past, wanted)
     is Ruled, is SetbackPatch, is BSplineSurface, is OffsetSurface -> traced(plane, other, tolerance, region, going, past, wanted)
+}
+
+/**
+ * Where [plane] meets [torus]: in closed form square to its axis or holding it; else along its tube's branches, which
+ * are the same whatever region they are wanted in, and are kept as asked of none.
+ */
+private fun withTorus(plane: Plane, torus: Torus, tolerance: Tolerance, region: Aabb?): SurfaceIntersection = when {
+    square(plane, torus.frame.z, tolerance) -> planeTorus(plane, torus, tolerance)
+    holdsAxis(plane, torus.frame, tolerance) -> torusAcross(plane, torus)
+    region != null -> intersect(plane, torus, tolerance)
+    else -> intersectionOrGap { tubeBranches(plane, torus, tolerance) }
 }
 
 /**

@@ -2,6 +2,7 @@ package dittocad.kernel.geometry
 
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
+import kotlin.math.sqrt
 import kotlin.math.ulp
 
 /**
@@ -17,6 +18,9 @@ internal class Numerators(patch: SpanPatch) {
 
     /** N, and the first and second orders' polynomials less each derivative's middle times W's: (a, b) at [index]. */
     private val less: Array<BernsteinPatch?>
+
+    /** Where the weight is one throughout, what [less]' polynomials are each less, times the weight: (a, b) at [index]. */
+    private val shifts = arrayOfNulls<Vec3>(ORDERS)
 
     /** The most W's derivatives come to in size, (a, b) at [index]; and W's least. */
     private val weights = DoubleArray(ORDERS)
@@ -71,11 +75,26 @@ internal class Numerators(patch: SpanPatch) {
         plain = single?.let { listOf(nu, nv, nuu, nuv, nvv) }
         less = arrayOfNulls(ORDERS)
         less[index(0, 0)] = n
-        less[index(1, 0)] = nu.less(s(1, 0), w)
-        less[index(0, 1)] = nv.less(s(0, 1), w)
-        less[index(2, 0)] = nuu.less(s(2, 0), w).less(s(1, 0) * TWO.toDouble(), wu)
-        less[index(1, 1)] = nuv.less(s(1, 1), w).less(s(1, 0), wv).less(s(0, 1), wu)
-        less[index(0, 2)] = nvv.less(s(0, 2), w).less(s(0, 1) * TWO.toDouble(), wv)
+        if (single != null) {
+            // One weight throughout, W's derivatives nothing: each polynomial less is its own less its middle's times the
+            // weight, read so as asked ([most]) and never made, 3.6 GB of the RC buggy's collision search.
+            less[index(1, 0)] = nu
+            less[index(0, 1)] = nv
+            less[index(2, 0)] = nuu
+            less[index(1, 1)] = nuv
+            less[index(0, 2)] = nvv
+            shifts[index(1, 0)] = s(1, 0)
+            shifts[index(0, 1)] = s(0, 1)
+            shifts[index(2, 0)] = s(2, 0)
+            shifts[index(1, 1)] = s(1, 1)
+            shifts[index(0, 2)] = s(0, 2)
+        } else {
+            less[index(1, 0)] = nu.less(s(1, 0), w)
+            less[index(0, 1)] = nv.less(s(0, 1), w)
+            less[index(2, 0)] = nuu.less(s(2, 0), w).less(s(1, 0) * TWO.toDouble(), wu)
+            less[index(1, 1)] = nuv.less(s(1, 1), w).less(s(1, 0), wv).less(s(0, 1), wu)
+            less[index(0, 2)] = nvv.less(s(0, 2), w).less(s(0, 1) * TWO.toDouble(), wv)
+        }
     }
 
     /**
@@ -102,11 +121,22 @@ internal class Numerators(patch: SpanPatch) {
     fun plainForm(): PlainForm? {
         val (w, polys) = (single ?: return null) to plain!!
         val (nu, nv) = polys[0] to polys[1]
-        val dot = { x: BernsteinPatch, y: BernsteinPatch -> x.dot(y) }
-        // How far a polynomial of one part, over W to [power], lies from [middle] anywhere: by its coefficients.
-        val from = { poly: BernsteinPatch, power: Int, middle: Double ->
+        // Each product's coefficients worked into one array, read and worked over again by the next: one made for all
+        // six, as long as the longest, a second derivative's with the cross product's parts, whose degrees are nu's and nv's.
+        val crossP = nu.p + nv.p
+        val crossQ = nu.q + nv.q
+        val scratch = DoubleArray(
+            polys.maxOf { (it.p + maxOf(crossP, it.p) + 1) * (it.q + maxOf(crossQ, it.q) + 1) },
+        )
+        fun dot(x: BernsteinPatch, y: BernsteinPatch): Int = x.dotInto(y, scratch)
+
+        // How far a polynomial of one part, its first [size] coefficients of the array worked, over W to [power], lies
+        // from [middle] anywhere: by its coefficients.
+        fun from(size: Int, power: Int, middle: Double): Double {
             val scale = (1..power).fold(1.0) { product, _ -> product / w }
-            poly.c.maxOf { abs(it * scale - middle) } * ROUNDED
+            var most = Double.NEGATIVE_INFINITY
+            for (k in 0 until size) most = maxOf(most, abs(scratch[k] * scale - middle))
+            return most * ROUNDED
         }
         val (su, sv) = atMiddle[1][0] to atMiddle[0][1]
         val first = Triple(from(dot(nu, nu), TWO, su dot su), from(dot(nu, nv), TWO, su dot sv), from(dot(nv, nv), TWO, sv dot sv))
@@ -116,14 +146,17 @@ internal class Numerators(patch: SpanPatch) {
         val (scaled, size) = c0 * (w * w) to c0.length
         var off = 0.0
         for (k in cross[0].c.indices) {
-            off = maxOf(off, Vec3(cross[0].c[k] - scaled.x, cross[1].c[k] - scaled.y, cross[2].c[k] - scaled.z).length)
+            val x = cross[0].c[k] - scaled.x
+            val y = cross[1].c[k] - scaled.y
+            val z = cross[2].c[k] - scaled.z
+            off = maxOf(off, sqrt(x * x + y * y + z * z))
         }
         off = off / (w * w) * ROUNDED
         if (!(off < size)) return null
-        val joined = BernsteinPatch(cross[0].p, cross[0].q, AXES, DoubleArray(cross[0].c.size * AXES) { cross[it % AXES].c[it / AXES] })
-        val spread = { second: BernsteinPatch, middle: Vec3 ->
+        // Each second derivative dotted with the cross product's three parts as they are, never put together into one.
+        fun spread(second: BernsteinPatch, middle: Vec3): Double {
             val d0 = middle dot c0
-            (from(dot(second, joined), TWO + 1, d0) / (size - off) + abs(d0) * off / (size * (size - off))) * ROUNDED
+            return (from(second.dotInto(cross, scratch), TWO + 1, d0) / (size - off) + abs(d0) * off / (size * (size - off))) * ROUNDED
         }
         val (uu, uv, vv) = polys.drop(TWO)
         return PlainForm(first, Triple(spread(uu, atMiddle[2][0]), spread(uv, atMiddle[1][1]), spread(vv, atMiddle[0][2])))
@@ -141,7 +174,9 @@ internal class Numerators(patch: SpanPatch) {
     private var lengths: DoubleArray? = null
     private var alongLast: Pair<Vec3, DoubleArray>? = null
 
-    private fun most(a: Int, b: Int, along: Vec3?): Double = less[index(a, b)]!!.most(along)
+    private fun most(a: Int, b: Int, along: Vec3?): Double = index(a, b).let { k ->
+        shifts[k]?.let { less[k]!!.mostLess(it, single!!, along) } ?: less[k]!!.most(along)
+    }
 
     private fun over(x: Double): Double = x / least * ROUNDED
 

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -152,6 +153,8 @@ import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
 import dittocad.viewport.annotate
+import dittocad.viewport.drawnAt
+import dittocad.viewport.placementOf
 import kotlinx.coroutines.launch
 
 /**
@@ -314,7 +317,7 @@ private fun Selected(session: Session, selection: Selection) {
         is Selection.Faces -> FacesInspector(session, selection)
         is Selection.Edges -> EdgesInspector(session, selection)
         is Selection.Vertices -> VerticesInspector(session, selection)
-        is Selection.Mixed -> MixedInspector(selection)
+        is Selection.Mixed -> MixedInspector(session, selection)
         is Selection.Element -> session.part.elementsById[selection.id]?.let { ElementInspector(session, it) }
         // Regions of a sketch picked on the model: what they measure, and what can be made of them (report 633).
         is Selection.Regions -> session.evaluation.sketches[selection.sketch]?.let { solved ->
@@ -389,10 +392,10 @@ private fun PartInspector(session: Session, part: PartId) {
     val owner = source ?: shown
     val held = session.ignoringAssemblyOf(owner.id)
     SwitchField(
-        IGNORE_OVERLAPS,
+        SKIP_OVERLAP_CHECK,
         owner.ignoreOverlaps || held != null,
         { session.ignoreOverlaps(owner.id, it) },
-        tag = IGNORE_OVERLAPS,
+        tag = SKIP_OVERLAP_CHECK,
         mark =
         held?.let { { InheritedMark(session, Selection.Assembly(it)) } }
             ?: source?.let { { InheritedMark(session, Selection.Part(it.id)) } },
@@ -406,7 +409,10 @@ private fun PartInspector(session: Session, part: PartId) {
     // warning threshold with them: the inspector shows nothing with nothing picked unless set to (report 639).
     ParametersSection(session, ParameterScope.OfDocument)
     DecimalsRow(session)
-    if (session.document.parts.size > 1) OverlapThresholdRow(session)
+    if (session.document.parts.size > 1) {
+        CheckOverlapsRow(session)
+        OverlapThresholdRow(session)
+    }
 }
 
 /** An assembly: its name, what it holds, and what it is an instance of where it is one. */
@@ -428,10 +434,10 @@ private fun AssemblyInspector(session: Session, assembly: AssemblyId) {
     // Every part in it, at any depth, ignores its overlaps while this is on; one it is in holds it on (report 624).
     val held = shown.parent?.let { session.ignoringAssemblyAbove(it) }
     SwitchField(
-        IGNORE_OVERLAPS,
+        SKIP_OVERLAP_CHECK,
         shown.ignoreOverlaps || held != null,
         { session.ignoreOverlaps(assembly, it) },
-        tag = IGNORE_OVERLAPS,
+        tag = SKIP_OVERLAP_CHECK,
         mark = held?.let { { InheritedMark(session, Selection.Assembly(it)) } },
         enabled = held == null,
     )
@@ -448,6 +454,8 @@ private fun AssemblyInspector(session: Session, assembly: AssemblyId) {
 private fun DocumentInspector(session: Session) {
     ParametersSection(session, ParameterScope.OfDocument)
     DecimalsRow(session)
+    // With one part there is nothing for it to overlap.
+    if (session.document.parts.size > 1) CheckOverlapsRow(session)
     OverlapThresholdRow(session)
     JointsSection(session)
 }
@@ -469,6 +477,33 @@ private fun OverlapThresholdRow(session: Session) = NumberField(
     session::setOverlapThreshold,
 )
 
+/**
+ * Whether the document's parts are checked for overlaps: off, none is looked for, at no cost. Off in the settings, it
+ * is off here too and not switched here.
+ */
+@Composable
+private fun CheckOverlapsRow(session: Session) = SwitchField(
+    CHECK_OVERLAPS,
+    session.checksCollisions && !session.document.ignoreOverlaps,
+    session::checkOverlaps,
+    tag = CHECK_OVERLAPS,
+    // Why it cannot be switched here is a mark beside it, its tooltip saying where it is set (docs/ux-standards.md).
+    mark = if (session.checksCollisions) null else ({ SetElsewhereMark(OVERLAPS_OFF_IN_SETTINGS) }),
+    enabled = session.checksCollisions,
+)
+
+/** A mark beside a control whose value is set elsewhere, [where] its tooltip. */
+@Composable
+private fun SetElsewhereMark(where: String) = HoverTooltip(tooltip = { Tip(where) }) {
+    Icon(Icons.Outlined.Settings, where, Modifier.padding(horizontal = 4.dp).size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** Why the document's Check for overlaps cannot be switched on: the settings have it off. */
+const val OVERLAPS_OFF_IN_SETTINGS = "Off in Settings, Modelling"
+
+/** The document's switch, and the settings', that has its parts' overlaps looked for, and its tag. */
+const val CHECK_OVERLAPS = "Check for overlaps"
+
 /** What the document's overlap warning threshold is called, and what it must be. */
 const val OVERLAP_THRESHOLD = "Overlap warning threshold"
 private const val THRESHOLD_WANTED = "a length of nothing or more, written exactly, as 0.05 mm"
@@ -477,8 +512,8 @@ private const val THRESHOLD_WANTED = "a length of nothing or more, written exact
 const val HOLD_AT_SIZE = "Hold at a size"
 private const val HOLD_AT_SIZE_TIP = "The joint stays at the size set at At; off, it moves freely between From and To."
 
-/** The part inspector's switch that stops a part's overlaps with other parts being warned of, and its tag. */
-const val IGNORE_OVERLAPS = "Ignore overlaps"
+/** The switch that leaves a part, or every part in an assembly, out of the check for overlaps with other parts, and its tag. */
+const val SKIP_OVERLAP_CHECK = "Skip overlap check"
 
 /** The document's joints, each how it holds, at what size where it holds one, why where it cannot, and a way to remove it. */
 @Composable
@@ -725,10 +760,11 @@ private fun FeatureReadings(session: Session, feature: Feature) {
         is PatternFeature -> ReadOnlyRow("Repeats", session.repeatedName(definition.source, definition.body))
         is MirrorFeature -> ReadOnlyRow("Reflects", session.repeatedName(definition.source, definition.body))
         is BlendFeature -> {
-            // What it blends, each kind always shown, so a pick of one kind moves none of them.
+            // What it rounds, and the faces it made and the volumes they are on, as the model shows them.
+            val made = watched(session, feature.id) { facesMadeBy(session, feature.id) }
             ReadOnlyRow("Edges", "${definition.edgesNamed.size}")
-            ReadOnlyRow("Faces", "${definition.faces.size}")
-            ReadOnlyRow("Volumes", "${definition.bodies.size}")
+            ReadOnlyRow("Faces", "${made.size}")
+            ReadOnlyRow("Volumes", "${made.distinctBy { it.body }.size}")
         }
         else -> Unit
     }
@@ -1054,13 +1090,15 @@ private fun FacesInspector(session: Session, selection: Selection.Faces) {
         }.forEach { ReadOnlyRow(it.kind.label, it.text) }
         // Three or more: how they all stand, where alike, and where their middle is.
         if (selection.faces.size > 2) {
-            remember(selection.faces) { sharedArrangement(selection.faces, Units.shown) }?.let {
+            remember(shown, selection.faces) { sharedArrangement(selection.faces, Units.shown, shown::placementOf) }?.let {
                 ReadOnlyRow(RelationKind.ARRANGEMENT.label, "All ${it.word.lowercase()}")
             }
         }
         val measures = session.view.faceMeasures
         val faces = remember(selection.faces) { selection.faces.map { it.face } }
-        ReadOnlyRow(CENTROID, measures.centroidOf(faces)?.let { pointText(it, Units.shown) } ?: MEASURING)
+        // Where they are drawn: a part placed among others draws its solid's own volume moved.
+        val placed = remember(shown, selection.faces) { selection.faces.associate { it.face to shown.placementOf(it.body) } }
+        ReadOnlyRow(CENTROID, measures.centroidOf(faces) { placed[it] }?.let { pointText(it, Units.shown) } ?: MEASURING)
         ReadOnlyRow("Total area", measures.areaOf(faces)?.let(Units.shown::area) ?: MEASURING)
         ReadOnlyRow("Outline", Units.shown.length(remember(selection.faces) { outlineOf(selection.faces) }))
         return
@@ -1089,9 +1127,11 @@ private fun FacesInspector(session: Session, selection: Selection.Faces) {
     // neither, nor its diameter: its radius stands among its sizes already (report 673).
     val measures = session.view.faceMeasures
     if (face.face.surface is Plane && remember(face) { isRound(face) }) {
+        // Where it is drawn: a part placed among others draws its solid's own volume moved.
+        val placed = session.view.shown.placementOf(face.body)
         val round = roundOf(face) { measures.centroidOf(listOf(it.face)) }
-        ReadOnlyRow(CENTRE, round?.let { pointText(it.centre, Units.shown) } ?: MEASURING)
-        remember(face) { roundAxisOf(face) }?.let { axis ->
+        ReadOnlyRow(CENTRE, round?.let { pointText(placed?.point(it.centre) ?: it.centre, Units.shown) } ?: MEASURING)
+        remember(face, placed) { roundAxisOf(face)?.let { placed?.direction(it) ?: it } }?.let { axis ->
             ReadOnlyRow(NORMAL, axisAnglesText(axis, Units.shown))
             // Against its own sketch's axes too, where that sketch leans: the angles it was drawn to.
             session.localAxesOf(maker)?.let { local -> ReadOnlyRow(LOCAL_NORMAL, axisAnglesText(axis, local, Units.shown)) }
@@ -1172,7 +1212,10 @@ private fun EdgesInspector(session: Session, selection: Selection.Edges) {
             ReadOnlyRow("Length", units.length(measures.length))
             EdgeDetails(session, selection.edges.single())
         }
-        2 -> relationOf(selection.edges[0].edge, selection.edges[1].edge)?.let { relation ->
+        2 -> session.view.shown.let { shown ->
+            val (a, b) = selection.edges
+            relationOf(a.edge, b.edge, shown.placementOf(a.body), shown.placementOf(b.body))
+        }?.let { relation ->
             relation.angle?.let { ReadOnlyRow("Angle", units.angle(it)) }
             if (!relation.meets()) ReadOnlyRow("Distance", units.length(relation.distance))
         } ?: TotalLength(selection)
@@ -1191,14 +1234,14 @@ private fun TotalLength(selection: Selection.Edges) =
 private fun VerticesInspector(session: Session, selection: Selection.Vertices) {
     val units = Units.shown
     when (selection.vertices.size) {
-        1 -> selection.vertices.single().vertex.position.let { at ->
+        1 -> selection.vertices.single().let { session.view.shown.drawnAt(it.body, it.vertex.position) }.let { at ->
             ReadOnlyRow("X", units.length(at.x))
             ReadOnlyRow("Y", units.length(at.y))
             ReadOnlyRow("Z", units.length(at.z))
             VertexDetails(session, selection.vertices.single())
         }
         else -> {
-            val points = selection.vertices.map { it.vertex.position }
+            val points = selection.vertices.map { session.view.shown.drawnAt(it.body, it.vertex.position) }
             if (points.size == 2) ReadOnlyRow("Distance", units.length(points[0].distanceTo(points[1])))
             val middle = points.fold(Vec3.ZERO, Vec3::plus) / points.size.toDouble()
             ReadOnlyRow(if (points.size == 2) MIDPOINT else CENTROID, pointText(middle, units))
@@ -1225,9 +1268,9 @@ private const val PLANE_NORMAL = "Plane normal"
 
 /** Picks of several kinds: for two, the angle between them where they have one, and the distance between them where it is one. */
 @Composable
-private fun MixedInspector(selection: Selection.Mixed) {
+private fun MixedInspector(session: Session, selection: Selection.Mixed) {
     val picks = selection.each().takeIf { it.size == 2 } ?: return
-    val measured = between(picks[0], picks[1], Units.shown)
+    val measured = between(picks[0], picks[1], Units.shown, session.view.shown::placementOf)
     if (measured.isNotEmpty()) Heading("Measures")
     measured.forEach { ReadOnlyRow(if (it is Annotation.Angle) "Angle" else "Distance", it.text) }
 }

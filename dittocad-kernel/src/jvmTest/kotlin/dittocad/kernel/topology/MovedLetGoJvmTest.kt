@@ -35,4 +35,16 @@ class MovedLetGoJvmTest {
         AtRest.forgetAllBut { emptyList() }
         assertFalse(used.faces.any { it.surfaceKnown }, "kept before, let go once no longer kept")
     }
+
+    /** A collision search lets go of what was moved of a part once no pair left reads it, at once, not at rest. */
+    @Test
+    fun aBodyLetsGoOfWhatWasMovedOfItWhenAsked() {
+        val (done, going) = placed(100.0) to placed(200.0)
+        val before = done.faces.map { it.surface } to done.edges.map { it.curve }
+        going.faces.forEach { it.surface }
+        done.letGoOfReads()
+        assertFalse(done.faces.any { it.surfaceKnown } || done.edges.any { it.curveKnown }, "let go at once")
+        assertTrue(going.faces.all { it.surfaceKnown }, "another's stays")
+        assertEquals(before, done.faces.map { it.surface } to done.edges.map { it.curve }, "moved again, the same")
+    }
 }

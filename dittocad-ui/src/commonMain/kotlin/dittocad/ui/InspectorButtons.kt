@@ -27,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -83,7 +84,7 @@ private fun ActionChip(
     val hovered by interaction.collectIsHoveredAsState()
     val colours = MaterialTheme.colorScheme
     val tint = when {
-        main -> colours.onPrimaryContainer
+        main -> colours.onPrimary
         hovered && enabled && destroys -> colours.error
         hovered && enabled -> colours.onSurface
         else -> colours.onSurfaceVariant
@@ -94,13 +95,13 @@ private fun ActionChip(
             .alpha(if (enabled) 1f else DISABLED)
             .background(
                 when {
-                    main -> if (hovered && enabled) colours.primary.copy(alpha = MAIN_HOVER) else colours.primaryContainer
+                    main -> if (hovered && enabled) lerp(colours.primary, colours.onSurface, MAIN_HOVER) else colours.primary
                     hovered && enabled -> colours.surfaceVariant
                     else -> colours.surface
                 },
                 MaterialTheme.shapes.small,
             )
-            .border(1.dp, if (main) colours.primaryContainer else colours.outlineVariant, MaterialTheme.shapes.small)
+            .border(1.dp, if (main) colours.primary else colours.outlineVariant, MaterialTheme.shapes.small)
             .hoverable(interaction)
             .pointerTarget()
             .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
@@ -152,7 +153,9 @@ private val ACTION_HEIGHT = 28.dp
 private val ACTION_ICON = 16.dp
 private val ACTION_GAP = 6.dp
 private const val DISABLED = 0.38f
-private const val MAIN_HOVER = 0.45f
+
+// How far the main action's fill goes toward the text colour under the pointer, as a filled button's does.
+private const val MAIN_HOVER = 0.12f
 
 /** What the commands and the inspector's actions on links and on what shows call themselves, alike wherever drawn. */
 const val UNLINK_TITLE = "Unlink"

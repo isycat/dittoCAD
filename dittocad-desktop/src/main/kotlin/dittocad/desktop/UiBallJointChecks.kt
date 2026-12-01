@@ -13,6 +13,7 @@ import dittocad.ui.StandardView
 import dittocad.ui.frame
 import dittocad.ui.open
 import dittocad.viewport.FaceKey
+import dittocad.viewport.drawnSurface
 
 internal const val BALL_JOINT_CHECK = "ball-joint"
 
@@ -45,7 +46,7 @@ internal fun UiRun.ballJoint(): String {
     settled(session, "the balls joined")
     val holds = step("the joints") { session.document.joints.map { it.holds } }
     if (holds != listOf(JointKind.BALL)) fail("$name: Join made $holds, not one ball joint")
-    fun centre() = step("the socket's centre") { (ball(session, SOCKET).face.surface as Sphere).frame.origin }
+    fun centre() = step("the socket's centre") { (session.view.drawing.scene.drawnSurface(ball(session, SOCKET)) as Sphere).frame.origin }
     if (centre().length > ON_CENTRE) fail("$name: joined, the socket's centre is at ${centre()}, not the ball's")
     step("picking the socket") { session.view.select(Selection.Part(SOCKET)) }
     val history = step("the undo steps") { session.undoSteps.size }

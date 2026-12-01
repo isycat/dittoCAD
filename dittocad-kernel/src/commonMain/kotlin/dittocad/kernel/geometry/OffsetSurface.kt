@@ -39,7 +39,7 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
     override fun parameters(p: Vec3): Vec2 = known.firstOrNull { it.first == p }?.second ?: searched(p).also { known(p, it) }
 
     private fun searched(p: Vec3): Vec2 {
-        val seed = seeds.minBy { it.second.distanceTo(p) }.first
+        val seed = base.movedSpread.nearest(p, distance) ?: base.parameters(p)
         return listOf(seed, base.parameters(p)).map { refined(it, p) }.minBy { point(it).distanceTo(p) }
     }
 
@@ -135,18 +135,6 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
     /** -1 where the offset's derivatives cross against the base's normal, past a centre of curvature one way, else 1. */
     private fun side(uv: Vec2): Double = derivatives(uv).let { (du, dv) -> if (((du cross dv) dot base.normal(uv)) < 0.0) -1.0 else 1.0 }
 
-    /** Parameters spread through the pieces between [breaks], as many to each as its [degree] and one. */
-    private fun spread(breaks: List<Double>, degree: Int): List<Double> = maxOf(SEEDS_PER_PIECE, degree + 1).let { each ->
-        breaks.zipWithNext().flatMap { (from, to) -> (0 until each).map { from + (to - from) * it / each } } + breaks.last()
-    }
-
-    /** Points of the offset at a spread of its parameters. */
-    private val seeds: List<Pair<Vec2, Vec3>> by lazy {
-        spread(base.breaksU, base.degreeU).flatMap { u ->
-            spread(base.breaksV, base.degreeV).map { v -> Vec2(u, v).let { it to point(it) } }
-        }
-    }
-
     /** How sharply the offset bends, proven: its base's bends offset ([SurfaceBends.offset]). */
     internal val bends: SurfaceBends by lazy { base.bends.offset(distance) }
 
@@ -190,7 +178,6 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
     }
 
     private companion object {
-        const val SEEDS_PER_PIECE = 4
         const val NEAREST_STEPS = 24
         const val KNOWN = 2
     }

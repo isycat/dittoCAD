@@ -139,9 +139,9 @@ class Picking(scene: Scene, previous: Picking? = null) {
             val earlier = was?.bodies.orEmpty()
             val byId by lazy { earlier.associateBy { it.body.id } }
             drawn.distinctBy { it.id }.mapIndexed { at, body ->
-                val motion = body.mesh.motion
                 val placed = earlier.getOrNull(at)?.takeIf { it.body.id == body.id } ?: if (earlier.isEmpty()) null else byId[body.id]
-                placed?.takeIf { it.body.mesh === body.mesh } ?: Placed(body, bounded.getValue(sourceOf(body)), motion?.transform)
+                placed?.takeIf { it.body.mesh === body.mesh && it.body.placement == body.placement }
+                    ?: Placed(body, bounded.getValue(sourceOf(body)), body.meshMotion)
             }
         }
 

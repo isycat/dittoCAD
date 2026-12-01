@@ -152,7 +152,7 @@ internal class Constraining(private val part: Part, private val tolerance: Toler
             ) {
                 body
             } else {
-                kernel(face, Rounds.resize(body, face.name, radius, tolerance))
+                kernel(face, Rounds.resize(body, setOf(face.name), radius, tolerance))
             }
         }
         val cylinder = round(face).surface as Cylinder

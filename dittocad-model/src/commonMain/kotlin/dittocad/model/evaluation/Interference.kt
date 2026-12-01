@@ -13,6 +13,7 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.letGoOfReads
 import dittocad.kernel.topology.provenInside
 import dittocad.kernel.topology.transformed
 import dittocad.kernel.topology.transformedAlike
@@ -188,6 +189,11 @@ object Interference {
             fun drop() {
                 kept.store(null)
             }
+
+            /** Lets go of what was read of its surfaces' shapes, where it is a copy: a part's own body its caller's to let go of. */
+            fun letGoOfReads() {
+                kept.load()?.takeIf { it !== body }?.letGoOfReads()
+            }
         }
 
         private val shapes: Map<PartId, List<Shape>> = own.mapValues { (part, bodies) -> bodies.map { Shape(part, it) } }
@@ -299,6 +305,15 @@ object Interference {
             meshes[part]?.values?.forEach(PlacedMesh::drop)
             shapes[part]?.forEach(Shape::drop)
             placedBoxes[part]?.values?.forEach(PlacedBox::drop)
+        }
+
+        /**
+         * Lets go of what was read of the shapes of [part]'s bodies placed where the part stands, which every worker's copy
+         * reads as one ([Shape]): asked on the asking thread while no worker asks a pair of it. A part's own bodies, where
+         * it stands where it was drawn, are the caller's to let go of.
+         */
+        fun letGoOfReads(part: PartId) {
+            shapes[part]?.forEach(Shape::letGoOfReads)
         }
 
         @OptIn(ExperimentalAtomicApi::class)

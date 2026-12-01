@@ -106,7 +106,7 @@ internal class ShiftMove(
 
     // How far the face goes along its own normal at its middle, where the search for its corners starts.
     override fun distanceOf(face: Face): Double = when {
-        carries(face) -> face.normalAt(face.edges.first().midpoint) dot by
+        carries(face) -> face.normalAt(pointOn(face)) dot by
         else -> made[face.name]?.distance ?: 0.0
     }
 
@@ -322,6 +322,9 @@ internal class ShiftMove(
 /** What a move of a face carries: the faces carried [whole], and the rounds beside them made [anew] ([RoundAnew]), each after those it runs between. */
 internal class Carried(val whole: Set<Face>, val anew: List<RoundAnew>)
 
+/** A point of [face] its normal is read at: the middle of its first edge, or a point inside a face of no edges, a whole ball. */
+internal fun pointOn(face: Face): Vec3 = face.edges.firstOrNull()?.midpoint ?: face.interior.first()
+
 /**
  * What a move of [face] of [body] by [by] carries: whole, the face and the faces round it that run smoothly into it or
  * into one another and would not lie where they lay once carried too, as the round of a hole in a flat face pulled,
@@ -338,9 +341,9 @@ internal fun carriedWith(body: Body, face: Face, by: Vec3, tolerance: Tolerance)
     val beside = { carried: Face -> carried.edges.flatMap { edge -> facesOf.getValue(edge).filter { it !== carried }.map { edge to it } } }
     val parted = { edge: Edge, other: Face -> !other.surface.runsAlong(along, tolerance, edge.midpoint) }
     // The face may lie in pieces, as a wall grooves cut through: each piece on its surface is the face too.
-    val outward = face.normalAt(face.edges.first().midpoint)
+    val outward = face.normalAt(pointOn(face))
     val pieces = body.faces.filter { piece ->
-        piece === face || (coincident(piece, face, tolerance) && (piece.normalAt(piece.edges.first().midpoint) dot outward) > 0.0)
+        piece === face || (coincident(piece, face, tolerance) && (piece.normalAt(pointOn(piece)) dot outward) > 0.0)
     }.toSet()
     val corners = pieces.flatMap { piece -> piece.edges.flatMap { listOf(it.startVertex, it.endVertex) } }.toSet()
     val around = body.faces.filter { other -> other.edges.any { it.startVertex in corners || it.endVertex in corners } }.toSet()

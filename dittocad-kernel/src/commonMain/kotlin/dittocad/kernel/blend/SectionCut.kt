@@ -786,19 +786,60 @@ internal class SectionCut private constructor(
 
     /**
      * What lies on the body's side of [face]'s whole surface, as far as [held] reaches: behind a plane, inside a
-     * cylinder round the body and outside one the body lies round.
+     * cylinder or a cone round the body and outside one the body lies round.
      */
-    private fun behind(face: Face, held: Body, wedge: Wedge): Body {
-        val surface = face.surface as? Cylinder ?: return sideOf(face, held, wedge)
+    private fun behind(face: Face, held: Body, wedge: Wedge): Body = when (val surface = face.surface) {
+        is Cone -> aroundCone(face, surface, held, wedge)
+        is Cylinder -> aroundCylinder(face, surface, held, wedge)
+        else -> sideOf(face, held, wedge)
+    }
+
+    /** What lies on the body's side of the cylinder [surface] of [face], as far as [held] reaches. */
+    private fun aroundCylinder(face: Face, surface: Cylinder, held: Body, wedge: Wedge): Body {
         val axis = surface.frame.z
         val reach = held.bounds.size.length + (held.bounds.center - surface.frame.origin).length
         val frame = Frame.fromZ(surface.frame.origin - axis * reach, axis)
+        val round = made(Solids.cylinder(surface.radius, 2 * reach, "${blendName(wedge).value}.$WITHIN", frame, tolerance))
+        return if (face.forward) round else outside(round, surface.frame.origin, axis, reach, wedge)
+    }
+
+    /** The box [reach] each way about [centre], square to [axis], less [inside]. */
+    private fun outside(inside: Body, centre: Vec3, axis: Vec3, reach: Double, wedge: Wedge): Body {
+        val frame = Frame.fromZ(centre, axis)
+        val corner = centre - (frame.x + frame.y + frame.z) * reach
+        val box =
+            made(
+                Solids.box(
+                    Vec3(2 * reach, 2 * reach, 2 * reach),
+                    "${blendName(wedge).value}.$WITHIN",
+                    Frame(corner, frame.x, frame.y),
+                    tolerance,
+                ),
+            )
+        return made(Booleans.subtract(box, inside, tolerance))
+    }
+
+    /**
+     * What lies on the body's side of the cone [surface] of [face], as far as [held] reaches: the cone turned whole about
+     * its axis from where it is as far as that, short of its apex, where the body lies inside it, and the box about it less
+     * that where the body lies outside.
+     */
+    private fun aroundCone(face: Face, surface: Cone, held: Body, wedge: Wedge): Body {
+        val reach = held.bounds.size.length + (held.bounds.center - surface.frame.origin).length
+        val radiusAt = { h: Double -> surface.radius + surface.slope * h }
+        val apex = -surface.radius / surface.slope
+        val (low, high) = when {
+            apex in -reach..reach && surface.slope > 0.0 -> apex to reach
+            apex in -reach..reach -> -reach to apex
+            else -> -reach to reach
+        }
+        // At the apex the cone's side comes to the axis: no rim there.
+        val rims = listOf(Vec2(radiusAt(low), low), Vec2(radiusAt(high), high)).filter { it.x > tolerance.linear }
+        val outline = listOf(Vec2(0.0, low)) + rims + Vec2(0.0, high)
         val within = "${blendName(wedge).value}.$WITHIN"
-        val round = made(Solids.cylinder(surface.radius, 2 * reach, within, frame, tolerance))
-        if (face.forward) return round
-        val box = Vec3(2 * reach, 2 * reach, 2 * reach)
-        val corner = frame.origin - (frame.x + frame.y) * reach
-        return made(Booleans.subtract(made(Solids.box(box, within, Frame(corner, frame.x, frame.y), tolerance)), round, tolerance))
+        val frame = Frame(surface.frame.origin, surface.frame.x, surface.frame.z)
+        val inside = made(Solids.revolve(Profile.polygon(outline), frame, UPRIGHT, TWO_PI, within, tolerance))
+        return if (face.forward) inside else outside(inside, surface.frame.origin, surface.frame.z, reach, wedge)
     }
 
     /**
@@ -1042,7 +1083,7 @@ internal class SectionCut private constructor(
                     ends.getValue(vertex) == 1 && othersAt(vertex, wedge, around).all { face ->
                         val facing = face.normalAt(vertex.position) dot along(vertex)
                         square(face, direction, tolerance) || abs(facing) <= tolerance.angular ||
-                            (facing > 0.0 && (face.surface is Plane || face.surface is Cylinder))
+                            (facing > 0.0 && (face.surface is Plane || face.surface is Cylinder || face.surface is Cone))
                     }
                 }
             }

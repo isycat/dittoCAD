@@ -9,6 +9,7 @@ import dittocad.model.document.SketchCurve
 import dittocad.model.evaluation.Problem
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
+import dittocad.viewport.placementOf
 
 /**
  * A place a press held still offers to snap to, where something waits for a place (owner report 630): [point], what it
@@ -36,15 +37,20 @@ internal fun Session.roundPlaces(face: FaceKey, point: Vec3, rims: List<EdgeKey>
     if (!isRound(face) || rims.isEmpty()) return emptyList()
     val body = BodyId(face.body)
     val faceShown = Selection.Faces(listOf(face))
-    val nearest = rims.sortedBy { it.edge.distanceTo(point) }
+    // Worked out where the face's volume stands, [point] gone back there, and the places carried where it is drawn: a
+    // part placed among others draws its solid's own volume moved.
+    val placed = view.shown.placementOf(face.body)
+    val own = placed?.inverse()?.point(point) ?: point
+    val drawn = { at: Vec3 -> placed?.point(at) ?: at }
+    val nearest = rims.sortedBy { it.edge.distanceTo(own) }
     // Rims named alike, as a cylinder's two circles are, numbered nearest first; pointing at a row lights its rim.
     val names = distinct(nearest.map { describe(this, Selection.Edges(listOf(it))).orEmpty() })
     return nearest.zip(names).flatMap { (rim, name) ->
         val circle = rim.edge.curve as Circle
         val shown = Selection.Edges(listOf(rim))
         listOf(
-            SnapPlace("Centre of ${name.replaceFirstChar(Char::lowercase)}", circle.frame.origin, Snapped.CENTRE, body, shown),
-            SnapPlace(name, rim.edge.curve.point(rim.edge.parameterOf(point)), Snapped.EDGE, body, shown),
+            SnapPlace("Centre of ${name.replaceFirstChar(Char::lowercase)}", drawn(circle.frame.origin), Snapped.CENTRE, body, shown),
+            SnapPlace(name, drawn(rim.edge.curve.point(rim.edge.parameterOf(own))), Snapped.EDGE, body, shown),
         )
     } + SnapPlace(describe(this, faceShown).orEmpty(), point, Snapped.FACE, body, faceShown)
 }

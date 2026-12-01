@@ -61,10 +61,10 @@ private data object IgnoreShared : Shared {
     override fun Show(shown: SharedView) {
         val values = shown.holders.map { shown.session.read(it) }
         SwitchField(
-            IGNORE_OVERLAPS,
+            SKIP_OVERLAP_CHECK,
             values.all { it },
             { on -> shown.setAll { document, holder -> write(document, holder, on) } },
-            tag = IGNORE_OVERLAPS,
+            tag = SKIP_OVERLAP_CHECK,
             mixed = values.distinct().size > 1,
         )
     }
@@ -182,7 +182,7 @@ internal fun Session.setValueOnAll(features: List<FeatureId>, about: String, dim
 }
 
 /**
- * The settings every one of [holders] has: Ignore overlaps; for parts alone, their material and the parameters they
+ * The settings every one of [holders] has: Skip overlap check; for parts alone, their material and the parameters they
  * share; for features alone, the values typed into a box they are all made with.
  */
 private fun Session.sharedOf(holders: List<Holder>): List<Shared> {

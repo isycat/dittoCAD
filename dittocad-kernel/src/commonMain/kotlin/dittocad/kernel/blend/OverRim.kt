@@ -397,7 +397,7 @@ internal class OverRims private constructor(
                 outcomeOf { RollingBall(edge, uses, section, name, tolerance) }.orNull()?.let { it::contactOn } ?: return emptyList()
             }
             return listOf(first to second, second to first).flatMap { (floor, wall) ->
-                rimsOf(body, wall, edge, tolerance).mapNotNull { (rim, beyond) ->
+                rimsOf(body, wall, edge, tolerance).flatMap { (rim, beyond) ->
                     reach(edge, Over(floor, wall, rim), beyond, contactOn(wall), tolerance)
                 }
             }
@@ -426,10 +426,10 @@ internal class OverRims private constructor(
             }
 
         /**
-         * Where [contact], the ball's contact on [wall] along [edge], lies past [rim], beyond the face [beyond] there: the
-         * stretch of the contact's parameter that does, which runs to one end of the edge, and where it reaches the rim.
+         * Where [contact], the ball's contact on [wall] along [edge], lies past [rim], beyond the face [beyond] there: each
+         * stretch of the contact's parameter that does, between where it reaches the rim or an end of the edge.
          */
-        private fun reach(edge: Edge, over: Over, beyond: Face, contact: Curve, tolerance: Tolerance): Reach? {
+        private fun reach(edge: Edge, over: Over, beyond: Face, contact: Curve, tolerance: Tolerance): List<Reach> {
             val middle = contact.parameter(edge.curve.point((edge.start + edge.end) / 2))
             val near = { p: Vec3 ->
                 contact.parameter(p).let { t -> contact.period?.let { middle + wrapped(t - middle, -it / 2, it) } ?: t }
@@ -441,34 +441,38 @@ internal class OverRims private constructor(
             }
             val atRim = { t: Double -> over.rim.parameterOf(contact.point(t)).let { it > over.rim.start && it < over.rim.end } }
             // The contact faces the rim where some of it, from its middle or an end, lies square to a point inside the rim.
-            val whole = Reach(edge, over, null).takeIf { past(middle) && listOf(from, middle, to).any(atRim) }
+            val whole = listOf(Reach(edge, over, null, null)).takeIf { past(middle) && listOf(from, middle, to).any(atRim) }.orEmpty()
             val crossings = curveSurfaceContact(contact, minOf(from, to), maxOf(from, to), beyond.surface, tolerance).parameters
                 .filter(atRim)
             // A rim that comes to the edge's own end is passed whole or not at all: where the contact comes to the face
             // beyond only towards that end, the blend is cut by that face there, as any blend ending on it.
             val touches = listOf(over.rim.startVertex, over.rim.endVertex).any { it === edge.startVertex || it === edge.endVertex }
-            val split = { t: Double, end: Vertex ->
-                splitAt(edge, contact.point(t), contact.derivative(t), tolerance)?.let { Reach(edge, over, contact.point(t), end, it) }
-            }
             return when {
-                touches -> whole?.takeIf { crossings.isEmpty() }
-                crossings.size > 1 -> fail(
-                    FailureKind.UNSUPPORTED_GEOMETRY,
-                    "a fillet whose ball comes to the top of ${over.wall.name} more than once along its edge is not built yet",
-                    crossings.map(contact::point),
-                    listOf(over.floor.name, over.wall.name),
-                )
+                touches -> whole.takeIf { crossings.isEmpty() }.orEmpty()
                 crossings.isEmpty() -> whole
-                // Where the ball comes to the rim at the edge's end, it is past the rim all along, or nowhere.
-                else -> endPast(edge, from to to, crossings.single(), past)?.let { end -> split(crossings.single(), end) ?: whole }
+                else -> stretches(
+                    Reach(edge, over, null, null),
+                    from to to,
+                    crossings.mapNotNull { t ->
+                        splitAt(edge, contact.point(t), contact.derivative(t), tolerance)?.let { Cut(contact.point(t), it, t) }
+                    },
+                    past,
+                )
             }
         }
 
-        /** The end of [edge] whose stretch from [t] of the contact's [span] lies [past] the rim; null where neither does. */
-        private fun endPast(edge: Edge, span: Pair<Double, Double>, t: Double, past: (Double) -> Boolean): Vertex? = when {
-            past((span.first + t) / 2) -> edge.startVertex
-            past((t + span.second) / 2) -> edge.endVertex
-            else -> null
+        /**
+         * The stretches of [whole]'s edge whose ball lies [past] the rim, between the [cuts] of the contact's [span] where
+         * it comes to the rim: each from a cut, or the edge's end, to the next. A crossing the edge cannot be split at, at
+         * or past its end, makes no cut and ends no stretch.
+         */
+        private fun stretches(whole: Reach, span: Pair<Double, Double>, cuts: List<Cut>, past: (Double) -> Boolean): List<Reach> {
+            // Along the contact from the edge's start, so a stretch's ends come in the edge's order.
+            val forward = span.first <= span.second
+            val bounds = listOf<Cut?>(null) + cuts.sortedBy { if (forward) it.at else -it.at } + null
+            val atOf = { cut: Cut?, end: Double -> cut?.at ?: end }
+            return bounds.zipWithNext().filter { (a, b) -> past((atOf(a, span.first) + atOf(b, span.second)) / 2) }
+                .map { (a, b) -> Reach(whole.edge, whole.over, a, b) }
         }
 
         /**
@@ -495,17 +499,15 @@ internal class OverRims private constructor(
 internal data class Over(val floor: Face, val wall: Face, val rim: Edge)
 
 /**
- * Where a ball rolled along [edge] lies [over] its rim: from [onRim], where its contact reaches the
- * rim, to the edge's end [overEnd]; the whole edge where [onRim] is null.
+ * Where a ball rolled along [edge] lies [over] its rim: from [from] to [to], each a split where its contact reaches the
+ * rim, or, where null, the edge's start or end; the whole edge where both are null.
  */
-internal class Reach(
-    val edge: Edge,
-    val over: Over,
-    val onRim: Vec3?,
-    val overEnd: Vertex? = null,
-    /** The parameter of [edge] it is split at, under the ball that comes to the rim. */
-    val split: Double = 0.0,
-)
+internal class Reach(val edge: Edge, val over: Over, val from: Cut?, val to: Cut?) {
+    val cuts: List<Cut> get() = listOfNotNull(from, to)
+}
+
+/** A split of an edge at [split] under the ball whose contact reaches the rim at [onRim], [at] along the contact. */
+internal class Cut(val onRim: Vec3, val split: Double, val at: Double)
 
 /** Where a ball rolled over a rim hands over from one floor to the next: its [centre] there, and the rim's split [onRim] it passes through. */
 internal class Handover(val centre: Vec3, val onRim: Vertex)
@@ -529,15 +531,10 @@ private class Splitting(
     val handovers = HashMap<Vertex, Handover>()
     val caps = HashMap<Vertex, Cap>()
 
-    /** A stretch rolled over its rim: the edge's piece, and the vertex where its ball comes to the rim if it does. */
-    private class Rolled(val piece: Edge, val reach: Reach, val switch: Vertex?)
+    /** A stretch rolled over its rim: the edge's piece, and the vertices where its ball comes to the rim. */
+    private class Rolled(val piece: Edge, val reach: Reach, val switched: Set<Vertex>)
 
     private val rimCuts = HashMap<Edge, MutableList<Vertex>>()
-
-    private fun split(edge: Edge, at: Double): Pair<Edge, Edge> {
-        val vertex = Vertex(edge.curve.point(at))
-        return Edge(edge.curve, edge.start, at, edge.startVertex, vertex) to Edge(edge.curve, at, edge.end, vertex, edge.endVertex)
-    }
 
     private fun cut(rim: Edge, at: Vec3): Vertex = Vertex(rim.curve.point(rim.parameterOf(at))).also {
         rimCuts.getOrPut(rim) { ArrayList() }.add(it)
@@ -613,21 +610,41 @@ private class Splitting(
         return Cap(centre, cut(rim, centre), rim).also { caps[vertex] = it }
     }
 
-    val body: Body = run {
-        if (reaches.groupBy { it.edge }.any { it.value.size > 1 }) {
-            refuse("a fillet whose ball rolls over more than one rim along an edge is not built yet", reaches.map { it.edge.midpoint })
+    /**
+     * [edge] split at every cut of the stretches [along] it rolled over their rims, and each stretch's piece: one ball
+     * cannot roll over two rims at once, so stretches that overlap are refused.
+     */
+    private fun rolledOf(edge: Edge, along: List<Reach>): Pair<List<Rolled>, List<Edge>> {
+        val ordered = along.sortedBy { it.from?.split ?: edge.start }
+        val overlap = ordered.zipWithNext().any { (a, b) -> (a.to?.split ?: edge.end) > (b.from?.split ?: edge.start) - tolerance.linear }
+        if (overlap) {
+            refuse("a fillet whose ball rolls over more than one rim along an edge is not built yet", along.map { it.edge.midpoint })
         }
-        val edgeCuts = HashMap<Edge, Pair<Edge, Edge>>()
-        val rolled = reaches.map { reach ->
-            val onRim = reach.onRim ?: return@map Rolled(reach.edge, reach, null)
-            val (before, after) = split(reach.edge, reach.split).also { edgeCuts[reach.edge] = it }
-            val rimSplit = cut(reach.over.rim, onRim)
-            switches[before.endVertex] = rimSplit
-            Rolled(if (reach.overEnd === reach.edge.startVertex) before else after, reach, before.endVertex)
+        val cuts = ordered.flatMap { it.cuts }.sortedBy { it.split }
+        if (cuts.isEmpty()) return ordered.map { Rolled(edge, it, emptySet()) } to listOf(edge)
+        val vertices = cuts.associateWith { Vertex(edge.curve.point(it.split)) }
+        val stops = listOf(edge.startVertex) + cuts.map(vertices::getValue) + edge.endVertex
+        val at = listOf(edge.start) + cuts.map { it.split } + edge.end
+        val split = stops.indices.drop(1).map { k -> Edge(edge.curve, at[k - 1], at[k], stops[k - 1], stops[k]) }
+        val rolled = ordered.map { reach ->
+            val first = reach.from?.let(vertices::getValue) ?: edge.startVertex
+            val piece = split.first { it.startVertex === first }
+            reach.cuts.forEach { cut -> switches[vertices.getValue(cut)] = cut(reach.over.rim, cut.onRim) }
+            Rolled(piece, reach, reach.cuts.map(vertices::getValue).toSet())
+        }
+        return rolled to split
+    }
+
+    val body: Body = run {
+        val edgeCuts = HashMap<Edge, List<Edge>>()
+        val rolled = reaches.groupBy { it.edge }.flatMap { (edge, along) ->
+            val (stretches, split) = rolledOf(edge, along)
+            edgeCuts[edge] = split
+            stretches
         }
         val marks = rolled.associateWith { one ->
             listOf(one.piece.startVertex, one.piece.endVertex).map { vertex ->
-                if (vertex === one.switch) switches.getValue(vertex) else markAt(vertex, one, rolled)
+                if (vertex in one.switched) switches.getValue(vertex) else markAt(vertex, one, rolled)
             }
         }
         if (rimCuts.keys.any {
@@ -637,7 +654,7 @@ private class Splitting(
             refuse("a fillet whose ball rolls over another rolled edge is not built yet", reaches.map { it.edge.midpoint })
         }
         rimCuts.forEach { (rim, cuts) -> pieces[rim] = cutInto(rim, cuts) }
-        edgeCuts.forEach { (edge, two) -> pieces[edge] = two.toList() }
+        edgeCuts.forEach { (edge, split) -> if (split.size > 1) pieces[edge] = split }
         rolled.forEach { one ->
             val rim = one.reach.over.rim
             val (a, b) = marks.getValue(one)

@@ -60,6 +60,21 @@ class SettingsSearchTest {
         onAllNodesWithText(SMOOTHING_TITLE).assertCountEquals(0)
     }
 
+    /** A value typed into a box shows only where the search finds it, as every other setting does. */
+    @Test
+    fun aValueBoxShowsOnlyWhereTheSearchFindsIt() = uiTest {
+        val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
+        setContent { DittoTheme { SettingsPage(workspace) } }
+        onNodeWithTag(SETTINGS_SEARCH).performTextInput("check for overlaps")
+        waitForIdle()
+        onAllNodesWithTag("$NUMBER_FIELD:Within").assertCountEquals(0)
+        onNodeWithTag(SETTINGS_SEARCH).performKeyInput { pressKey(Key.Escape) }
+        onNodeWithTag(SETTINGS_SEARCH).performTextInput("ortho")
+        waitForIdle()
+        onAllNodesWithTag("$NUMBER_FIELD:Within").assertCountEquals(1)
+        onNodeWithText("Within").assertExists()
+    }
+
     /** Found by its page's name, the quick actions show in the one column of what is found, not a second scrolling one. */
     @Test
     fun theQuickActionsFoundShowAmongTheOtherSettings() = uiTest {

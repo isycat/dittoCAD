@@ -66,8 +66,6 @@ import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBodies
 import dittocad.viewport.SceneBody
-import kotlin.concurrent.atomics.AtomicInt
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Duration
 import kotlin.time.TimeSource
 
@@ -76,7 +74,6 @@ import kotlin.time.TimeSource
  * from the evaluation before, its volumes meshed, the mirror images, the joints' placing and the drawings open. It runs
  * where the session's evaluations run, never on the window's thread but for a drag's step in an open sketch.
  */
-@OptIn(ExperimentalAtomicApi::class)
 internal class PartsMaking(private val session: Session) {
     // The sketch of a drag in an open sketch, solved on the UI thread step by step, apart from the engine's evaluator.
     private val sketching = Evaluator(scripts = session.engineScripts, tasks = SideBySide)
@@ -145,19 +142,16 @@ internal class PartsMaking(private val session: Session) {
         writes: Notation,
         placed: ((PartId) -> Transform)? = null,
         first: Map<PartId, PartResult> = emptyMap(),
-    ): Map<PartId, PartResult> {
-        val shownAsMade = next.parts.filterNot { next.isMirrorImage(it.id) }.mapTo(HashSet()) { next.sourceOf(it.id) }
-        return next.madeInLinkOrder(next.parts.withIndex().filter { it.value.link == null && it.value.id in shownAsMade }, placed) {
-                indexed,
-                across,
-                made,
-            ->
-            // Looked up by the id's text: each of a large file's parts was boxed to look up at each step of a drag.
-            val part = indexed.value
-            val before = made[part.id] ?: first[part.id] ?: previous?.resultOf(part.id)
-            before?.keptFor(next, indexed, dragging, across)
-                ?: evaluatePart(next, part, colourOf(part.id), dragging, writes, before, across = across).also { session.partsEvaluated++ }
-        }
+    ): Map<PartId, PartResult> = next.madeInLinkOrder(next.madeAsFeatures(), placed) {
+            indexed,
+            across,
+            made,
+        ->
+        // Looked up by the id's text: each of a large file's parts was boxed to look up at each step of a drag.
+        val part = indexed.value
+        val before = made[part.id] ?: first[part.id] ?: previous?.resultOf(part.id)
+        before?.keptFor(next, indexed, dragging, across)
+            ?: evaluatePart(next, part, colourOf(part.id), dragging, writes, before, across = across).also { session.partsEvaluated++ }
     }
 
     /**
@@ -282,10 +276,8 @@ internal class PartsMaking(private val session: Session) {
             val sourcesWanted = anew.mapNotNull { it.value.motion?.source }.distinct().filter { kept(it) == null }
             val plain = anew.filter { it.value.motion == null }
             val count = sourcesWanted.size + plain.size
-            val done = AtomicInt(0)
             // While the document opens, each volume meshed is counted where the user sees it.
-            val counted = { if (session.loading != null) session.loading = Loading(done.addAndFetch(1), count) }
-            if (session.loading != null && count > 0) session.loading = Loading(0, count)
+            val counted = session.countsMeshing(count)
             val meshedSources = inParallel(sourcesWanted) { source ->
                 (source to Tessellator(Session.CHORD_TOLERANCE, tasks = SideBySide).mesh(source)).also { counted() }
             }

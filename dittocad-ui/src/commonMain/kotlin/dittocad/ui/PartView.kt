@@ -11,8 +11,6 @@ import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
-import dittocad.kernel.mesh.movedTo
-import dittocad.kernel.topology.transformed
 import dittocad.model.document.AssemblyId
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
@@ -692,7 +690,7 @@ class PartView(internal val session: Session) {
         val high = DoubleArray(3) { Double.NEGATIVE_INFINITY }
         var any = false
         for (body in scene.bodies) {
-            val box = body.mesh.box ?: continue
+            val box = body.box ?: continue
             any = true
             low[0] = minOf(low[0], box.min.x)
             low[1] = minOf(low[1], box.min.y)
@@ -1309,14 +1307,15 @@ private const val PART_MARK = ":"
 
 /**
  * Part [part]'s volumes as [result] made them, drawn among the other parts where [placed] puts them, each under an id of
- * its own, in the part's colour; [moved] told of each mesh moved there.
+ * its own, in the part's colour: each its solid's one volume and mesh read through the placement ([SceneBody.placement]),
+ * none copied for the place; [moved] told of each placed so.
  */
 internal fun placedAmongOthers(part: PartId, result: Session.PartResult, placed: Transform, moved: () -> Unit = {}): List<SceneBody> =
     result.scene.bodies.map(result.painting::outsideContext).map {
-        val body = if (placed == Transform.IDENTITY) it.body else it.body.transformed(placed)
-        val mesh = if (body === it.body) it.mesh else it.mesh.movedTo(body, it.body, placed).also { moved() }
         val id = "$OTHER_PART${part.value}$PART_MARK${it.id}"
-        SceneBody(id, body, mesh, it.color, it.faceColors, it.finish, it.faceFinishes, it.shown)
+        val placement = it.placement?.let(placed::after) ?: placed.takeUnless { at -> at == Transform.IDENTITY }
+        if (placement != null) moved()
+        SceneBody(id, it.body, it.mesh, it.color, it.faceColors, it.finish, it.faceFinishes, it.shown, placement)
     }
 
 // What the id of each body of a part not being edited starts with.

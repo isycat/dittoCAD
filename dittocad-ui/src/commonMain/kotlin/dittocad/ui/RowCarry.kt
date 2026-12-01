@@ -20,7 +20,6 @@ import dittocad.model.evaluation.OrderStep
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.ScopeOrder
 import dittocad.model.evaluation.buildsOn
-import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.orderOf
 import dittocad.model.evaluation.reparentingSketch
 import dittocad.model.evaluation.solvedFirst
@@ -285,11 +284,11 @@ fun Part.movingInto(item: Selection, into: ElementId?): Part? = when (item) {
  */
 fun Session.holdsPick(item: Selection): Boolean {
     val makers = when (val picked = view.selection) {
-        is Selection.Faces -> picked.faces.map { makerOf(it) }
+        is Selection.Faces -> picked.faces.map { ownerOf(it) }
         is Selection.Edges -> picked.edges.map { BodyId(it.body).creator }
         is Selection.Vertices -> picked.vertices.map { BodyId(it.body).creator }
         is Selection.Mixed ->
-            picked.faces.map { makerOf(it) } + picked.edges.map { BodyId(it.body).creator } +
+            picked.faces.map { ownerOf(it) } + picked.edges.map { BodyId(it.body).creator } +
                 picked.vertices.map { BodyId(it.body).creator }
         else -> return false
     }.toSet()

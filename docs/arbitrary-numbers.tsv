@@ -516,7 +516,6 @@ structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/TubesTo
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/math/BoxTree.kt	MOST	3
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/mesh/MeshPatch.kt	CORNERS	3
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/mesh/MeshPatch.kt	TRIANGLE	3
-structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/mesh/MovedMesh.kt	AXES	3
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/mesh/Packed.kt	AXES	3
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/mesh/RestPatch.kt	CORNERS	3
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/mesh/Tessellator.kt	CORNERS	3
@@ -1194,7 +1193,6 @@ thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/MitreS
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/OffsetFolds.kt	FLAT	1e-9
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/OffsetFolds.kt	FOLD_SPREAD	6
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/OffsetSurface.kt	KNOWN	2
-thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/OffsetSurface.kt	SEEDS_PER_PIECE	4
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Offsets.kt	CANAL_STEP	1e-5
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Offsets.kt	MEASURE_STEP	1e-6
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/Offsets.kt	SIDEWAYS	1e-9
@@ -1402,7 +1400,7 @@ thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/WholeF
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/AssemblyHolding.kt	KEPT	4
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	DECIMALS	4
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	PLANE_PLACES	3
-thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	VERSION	145
+thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	VERSION	146
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/DocumentFormat.kt	ADDS	26
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/DocumentFormat.kt	AFTER_COMPOSITES	128
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/DocumentFormat.kt	COMBINE_CHILDREN	71

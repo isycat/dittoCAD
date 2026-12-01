@@ -13,7 +13,7 @@ import dittocad.kernel.math.Vec2
  * found on no face: a drill point's cone, whole, was boxed from its rim alone, and a ray from under the point passed
  * through it uncounted, so a block drilled blind was found to hold nothing below its hole (report 405).
  */
-internal fun Face.holds(closing: Closing, rim: Aabb = bounds): Boolean {
+internal fun Face.holds(closing: Closing, rim: Aabb = box): Boolean {
     val step = (if (surface is Cone) rim.size.length else 1.0) * CLOSING_STEP * (if (closing.highest == true) -1.0 else 1.0)
     return (0 until CLOSING_SIDES).any { k ->
         locate(surface.point(Vec2(TWO_PI * k / CLOSING_SIDES, closing.level + step)), Tolerance.DEFAULT) == Containment.INSIDE

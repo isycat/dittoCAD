@@ -75,7 +75,7 @@ internal fun Session.partDragAt(pick: Pick?, ray: Ray, facing: Vec3, perPixel: (
     val picked = assembly != null || view.selection == Selection.Part(part)
     if (!picked || document.patternHolding(part) != null) return null
     val direction = ray.direction.normalized()
-    val seen = ray.origin + direction * ((faceMiddle(key) - ray.origin) dot direction)
+    val seen = ray.origin + direction * ((drawnMiddle(key) - ray.origin) dot direction)
     val placements = joined().placements
     val world = viewFrame().point(seen)
     val grabbed = (placements[part] ?: Transform.IDENTITY).inverse().point(world)

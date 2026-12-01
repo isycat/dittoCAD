@@ -3,6 +3,7 @@ package dittocad.viewport
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.FaceMesh
 import dittocad.kernel.topology.Edge
@@ -26,6 +27,17 @@ sealed interface Reach {
 
     /** The plane through [origin] square to the unit [normal]. */
     data class OfPlane(val origin: Vec3, val normal: Vec3) : Reach
+
+    /**
+     * [reach], of a placed volume, where [placement] carries it ([SceneBody.placement]): read through the placement,
+     * the volume and its mesh never copied for it.
+     */
+    data class Placed(val reach: Reach, val placement: Transform) : Reach
+
+    companion object {
+        /** [reach] where [placement] carries it: itself where [placement] is null. */
+        fun placed(reach: Reach, placement: Transform?): Reach = placement?.let { Placed(reach, it) } ?: reach
+    }
 }
 
 /**
@@ -35,7 +47,7 @@ sealed interface Reach {
  * of. Where none settles it is the coarse shapes' distance, within [meshTolerance] of the exact one.
  */
 fun nearestBetween(a: Reach, b: Reach, meshTolerance: Double, tolerance: Tolerance = Tolerance.DEFAULT): Nearest {
-    if (a.unbounded && b.unbounded) return unboundedNearest(a, b)
+    if (a.unbounded && b.unbounded) return unboundedNearest(a.bare(), b.bare())
     val forward = a.samples().map { p -> p to b.coarseFoot(p) }
     val backward = b.samples().map { q -> a.coarseFoot(q) to q }
     val (from, to) = (forward + backward).minBy { (p, q) -> p.distanceTo(q) }
@@ -47,7 +59,17 @@ fun nearestBetween(a: Reach, b: Reach, meshTolerance: Double, tolerance: Toleran
 }
 
 /** Whether it has no bounds to sample, a construction line or plane, and is reached only by its feet. */
-private val Reach.unbounded: Boolean get() = this is Reach.OfLine || this is Reach.OfPlane
+private val Reach.unbounded: Boolean get() = this is Reach.OfLine || this is Reach.OfPlane || (this is Reach.Placed && reach.unbounded)
+
+/** A line or a plane where it is placed, as one of its own: a line's or a plane's origin and direction carried. */
+private fun Reach.bare(): Reach = when (this) {
+    is Reach.Placed -> when (val inner = reach.bare()) {
+        is Reach.OfLine -> inner.copy(origin = placement.point(inner.origin), direction = placement.direction(inner.direction))
+        is Reach.OfPlane -> Reach.OfPlane(placement.point(inner.origin), placement.direction(inner.normal))
+        else -> this
+    }
+    else -> this
+}
 
 /** The point of a line or a plane nearest [p], exactly. */
 private fun Reach.footOf(p: Vec3): Vec3 = when (this) {
@@ -55,6 +77,7 @@ private fun Reach.footOf(p: Vec3): Vec3 = when (this) {
     is Reach.OfPlane -> p - normal * ((p - origin) dot normal)
     is Reach.Point -> at
     is Reach.OfEdge, is Reach.OfFace -> error("an edge or a face has bounds")
+    is Reach.Placed -> placement.point(reach.footOf(placement.inverse().point(p)))
 }
 
 /**
@@ -114,6 +137,7 @@ private fun Reach.samples(): List<Vec3> = when (this) {
     is Reach.OfLine, is Reach.OfPlane -> emptyList()
     is Reach.OfEdge -> along(edge)
     is Reach.OfFace -> mesh?.positions ?: face.edges.flatMap(::along)
+    is Reach.Placed -> reach.samples().map(placement::point)
 }
 
 /** The point of its coarse shape nearest [p]. */
@@ -126,6 +150,7 @@ private fun Reach.coarseFoot(p: Vec3): Vec3 = when (this) {
             closestOnTriangle(p, m.positions[m.triangles[t]], m.positions[m.triangles[t + 1]], m.positions[m.triangles[t + 2]])
         }.minByOrNull { it.distanceTo(p) }
     } ?: face.edges.flatMap { edge -> along(edge).zipWithNext { s, e -> closestOnSegment(p, s, e) } }.minBy { it.distanceTo(p) }
+    is Reach.Placed -> placement.point(reach.coarseFoot(placement.inverse().point(p)))
 }
 
 /** Where on it a nearest point near [near] may lie, each as the nearest point of it to a point. */
@@ -134,12 +159,16 @@ private fun Reach.places(near: Vec3): List<(Vec3) -> Vec3> = when (this) {
     is Reach.OfEdge -> listOf(footWithin(edge), { _ -> edge.startVertex.position }, { _ -> edge.endVertex.position })
     is Reach.OfFace -> placesOn(face, near)
     is Reach.OfLine, is Reach.OfPlane -> listOf(::footOf)
+    is Reach.Placed -> placement.inverse().let { back ->
+        reach.places(back.point(near)).map { on -> { p: Vec3 -> placement.point(on(back.point(p))) } }
+    }
 }
 
 /** Whether [p] lies on it: a face's point within its bounds; a point or an edge's foot always does. */
 private fun Reach.holds(p: Vec3, tolerance: Tolerance): Boolean = when (this) {
     is Reach.OfFace -> on(face, p, tolerance)
     is Reach.Point, is Reach.OfEdge, is Reach.OfLine, is Reach.OfPlane -> true
+    is Reach.Placed -> reach.holds(placement.inverse().point(p), tolerance)
 }
 
 /** The point of [edge] between its ends nearest a point: its curve's foot where that lies within them, else the nearer end. */

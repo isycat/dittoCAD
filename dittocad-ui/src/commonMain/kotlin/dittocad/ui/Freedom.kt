@@ -74,7 +74,7 @@ internal fun Session.freedomNote(part: PartId): Annotation.Note? {
     if (view.inPart || document.joints.isEmpty()) return null
     val bodies = view.drawing.bodiesOf(part).mapNotNull { view.drawing.scene.body(it.value) }.ifEmpty { return null }
     val bounds = bodies.map { it.body.bounds }.reduce { all, next -> all.union(next) }
-    return Annotation.Note(bounds.center, freedomOf(part))
+    return Annotation.Note(bodies.first().placed(bounds.center), freedomOf(part))
 }
 
 /**
@@ -84,7 +84,9 @@ internal fun Session.freedomNote(part: PartId): Annotation.Note? {
 internal fun Session.freedomShown(part: PartId): List<Annotation> {
     val note = freedomNote(part) ?: return emptyList()
     val bodies = view.drawing.bodiesOf(part).mapNotNull { view.drawing.scene.body(it.value) }
+    // About its volumes where they stand, the middle carried where the part is placed: its volumes share its one placement.
     val bounds = bodies.map { it.body.bounds }.reduceOrNull { all, next -> all.union(next) } ?: return listOf(note)
+    val centre = bodies.first().placed(bounds.center)
     val size = (bounds.max - bounds.min).length * HALF
     if (size <= 0.0) return listOf(note)
     val seen = viewFrame().inverse()
@@ -92,12 +94,12 @@ internal fun Session.freedomShown(part: PartId): List<Annotation> {
         when (motion) {
             is Motion.Translation -> {
                 val way = seen.direction(motion.direction).normalized()
-                Annotation.Span(bounds.center - way * size, bounds.center + way * size, null, SLIDES)
+                Annotation.Span(centre - way * size, centre + way * size, null, SLIDES)
             }
             is Motion.Rotation -> {
                 val axis = seen.direction(motion.direction).normalized()
                 val point = seen.point(motion.point)
-                val vertex = point + axis * ((bounds.center - point) dot axis)
+                val vertex = point + axis * ((centre - point) dot axis)
                 val from = axis.anyPerpendicular()
                 Annotation.Angle(vertex, from, -(axis cross from), size * ARC, TURNS, about = axis)
             }

@@ -279,8 +279,10 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
 - **warning**: something worth knowing where nothing failed, such as two parts that **overlap**, listed behind the
   warning sign at the view's foot, in the warning colour; never written on the model. Parts **overlap** where they take up
   the same space ("A and B overlap by 12 mm³"); a screw in its tapped hole is its **thread engaged**, not an overlap.
-  **Ignore overlaps**, on a part or an assembly (every part in it), stops its overlaps being warned of (a press fit,
-  a spring). The document's **overlap warning threshold** is the thickness, as typed and read exactly, an overlap must be
+  **Skip overlap check**, on a part or an assembly (every part in it), leaves it out of the check for overlaps with
+  other parts: none is looked for or warned of, at no cost (a press fit, a spring). **Check for overlaps**, in the
+  settings and on the document, switches the whole check off; each level follows the one above it. A part's own
+  pieces are never checked against each other: a part is the combination of its children. The document's **overlap warning threshold** is the thickness, as typed and read exactly, an overlap must be
   thicker than to be warned of: 0 mm, every overlap, until it is set. Never "interference" in a label. Where the
   search for overlaps, or one it finds, is named (code, docs, logs), it is a **collision** and the **collision
   search**; never "clash".

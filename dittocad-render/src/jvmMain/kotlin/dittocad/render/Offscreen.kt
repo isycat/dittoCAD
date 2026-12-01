@@ -101,8 +101,13 @@ object Offscreen {
  * The [ModelView] drawn off-screen and read back into memory its caller owns: a frame is drawn only when asked, each
  * mesh uploaded once, and the pixels copied once, from the GPU's readback buffer into the caller's.
  */
-class OffscreenView(private val cullLines: Boolean = true, private val packs: BodyPacks = PacksMadeHere()) {
-    private val view: ModelView by lazy { Offscreen.on { ModelView(cullLines, packs) }.also { HeldGeometry.view(it, "off-screen") } }
+class OffscreenView(
+    private val cullLines: Boolean = true,
+    private val packs: BodyPacks = PacksMadeHere(),
+    private val heldAs: String = "off-screen",
+) {
+    // What it holds for the GPU is told under [heldAs] ([HeldGeometry]).
+    private val view: ModelView by lazy { Offscreen.on { ModelView(cullLines, packs) }.also { HeldGeometry.view(it, heldAs) } }
     private var target = 0L
     private var targetStride = 0
     private val copy: (HeadlessFrame) -> Unit = { frame ->

@@ -4,7 +4,9 @@ import androidx.compose.ui.geometry.Offset
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.Tessellator
+import dittocad.kernel.mesh.movedTo
 import dittocad.kernel.topology.transformed
 import dittocad.viewport.Camera
 import dittocad.viewport.Picking
@@ -12,6 +14,7 @@ import dittocad.viewport.Projection
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
+import kotlin.math.round
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -151,6 +154,74 @@ class SnapTreesTest {
         }
     }
 
+    /**
+     * A volume drawn in many places has its places, pieces and trees found once, in its own frame, and each place reads
+     * them moved: no copy of them is made for a place. What the pointer finds near it is what a copy made for each place
+     * finds.
+     */
+    @Test
+    fun aVolumePlacedManyTimesHasItsSnapsFoundOnce() {
+        val source = Solids.cylinder(7.0, 12.0, "c").orThrow()
+        val mesh = Tessellator(CHORD).mesh(source).orThrow()
+        val shared = Scene(
+            (0 until GRID * GRID).map { index ->
+                val at = Transform.translation(Vec3((index % GRID) * PITCH, (index / GRID) * PITCH, 0.0)) after
+                    Transform.rotation(Vec3(1.0, 1.0, 0.0), index * TILT)
+                val body = source.transformed(at)
+                SceneBody("copy$index", body, mesh.movedTo(body, source, at), Rgb(150, 160, 175))
+            },
+        )
+        // Each place's own copy of the moved mesh, as each place's snaps were found before.
+        val copied = Scene(shared.bodies.map { SceneBody(it.id, it.body, BodyMesh(it.mesh.faces, it.mesh.edges), it.color) })
+        val once = SnapTrees(shared).also { it.warm { true } }
+        assertEquals(1L, once.found.count, "the volume's snaps found once for ${shared.bodies.size} places")
+        val each = SnapTrees(copied).also { it.warm { true } }
+        assertEquals(shared.bodies.size.toLong(), each.found.count, "a copy's for each place")
+        val near = Picking(shared)
+        for (camera in cameras) {
+            val aimed = Aim(shared, near, camera, WIDTH to HEIGHT, REACH, once)
+            val copiedAim = Aim(copied, near, camera, WIDTH to HEIGHT, REACH, each)
+            (0 until WIDTH step STEP * 2).forEach { x ->
+                (0 until HEIGHT step STEP * 2).forEach { y ->
+                    sameNear(
+                        Offset(x.toFloat(), y.toFloat()),
+                        camera,
+                        once to aimed,
+                        each to copiedAim,
+                    )
+                }
+            }
+        }
+    }
+
+    /** What [shared] finds within reach of [pixel] is what [copied] finds, places and pieces. */
+    private fun sameNear(pixel: Offset, camera: Camera, shared: Pair<SnapTrees, Aim>, copied: Pair<SnapTrees, Aim>) {
+        // Within reach by a margin: what lies on its edge may be found by one and not the other in the last bits.
+        val placeWithin = { spot: SnapSpot -> pixelsFrom(camera, spot.second, pixel)?.let { it < REACH - MARGIN } == true }
+        val ray = camera.ray(pixel.x.toDouble(), pixel.y.toDouble(), WIDTH, HEIGHT)
+        val pieceWithin = { piece: SnapEdgePiece ->
+            closestToRay(piece.second.first, piece.second.second, ray.origin, ray.direction)
+                ?.let { pixelsFrom(camera, it, pixel) }?.let { it < REACH - MARGIN } == true
+        }
+        assertEquals(
+            copied.first.placesNear(copied.second, pixel, REACH).filter(placeWithin).map(::rounded).sorted(),
+            shared.first.placesNear(shared.second, pixel, REACH).filter(placeWithin).map(::rounded).sorted(),
+            "places at $pixel, $camera",
+        )
+        assertEquals(
+            copied.first.segmentsNear(copied.second, pixel, REACH).filter(pieceWithin).map(::roundedPiece).sorted(),
+            shared.first.segmentsNear(shared.second, pixel, REACH).filter(pieceWithin).map(::roundedPiece).sorted(),
+            "pieces at $pixel, $camera",
+        )
+    }
+
+    // A place as text to a millionth of a millimetre: a midpoint of moved corners and a moved midpoint differ in last bits.
+    private fun rounded(spot: SnapSpot) = "${spot.first} ${spot.third} ${text(spot.second)}"
+
+    private fun roundedPiece(piece: SnapEdgePiece) = "${piece.first} ${text(piece.second.first)} ${text(piece.second.second)}"
+
+    private fun text(at: Vec3) = listOf(at.x, at.y, at.z).joinToString { "%.6f".format(round(it * MILLION) / MILLION + 0.0) }
+
     private fun within(camera: Camera, point: Vec3, pixel: Offset): Boolean = pixelsFrom(camera, point, pixel)?.let { it <= REACH } == true
 
     private fun pixelsFrom(camera: Camera, point: Vec3, pixel: Offset): Float? =
@@ -166,5 +237,8 @@ class SnapTreesTest {
         const val REACH = 8f
         const val TURNS = 10
         const val EDITS = 3
+        const val TILT = 0.4
+        const val MARGIN = 0.01f
+        const val MILLION = 1e6
     }
 }

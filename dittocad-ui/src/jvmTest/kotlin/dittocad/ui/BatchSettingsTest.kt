@@ -61,11 +61,11 @@ class BatchSettingsTest {
             onAllNodesWithContentDescription(MIXED, useUnmergedTree = true).fetchSemanticsNodes().size,
             "mixed: one of three ignores its overlaps",
         )
-        onAllNodesWithTag(IGNORE_OVERLAPS)[0].performClick()
+        onAllNodesWithTag(SKIP_OVERLAP_CHECK)[0].performClick()
         waitForIdle()
         assertTrue(ids.all { session.document.part(it).ignoreOverlaps }, "all three")
         // Named for the parts it changed: the first had it on already.
-        assertEquals("Ignore overlaps on 2 parts", session.undoSteps.first())
+        assertEquals("Skip overlaps on 2 parts", session.undoSteps.first())
         session.undo()
         assertEquals(listOf(true, false, false), ids.map { session.document.part(it).ignoreOverlaps }, "one undo, all as they were")
     }

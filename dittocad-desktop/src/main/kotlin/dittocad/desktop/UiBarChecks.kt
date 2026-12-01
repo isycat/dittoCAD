@@ -85,7 +85,9 @@ internal fun UiRun.patternParts(session: Session): String {
         val part = drawing.partOf(face.body)
         // Of the other parts' straight edges, one not along X where there is one: the pattern's own first way is X.
         val edges = scene.bodies.filter { drawing.partOf(it.id) != part }.flatMap { body ->
-            body.body.edges.mapNotNull { e -> (e.curve as? Line)?.let { Triple(face, EdgeKey(body.id, e, emptySet()), it.direction) } }
+            body.body.edges.mapNotNull { e ->
+                (e.curve as? Line)?.let { Triple(face, EdgeKey(body.id, e, emptySet()), body.placedAlong(it.direction)) }
+            }
         }
         edges.firstOrNull { abs(it.third.x) < 1 - PARALLEL } ?: edges.firstOrNull()
             ?: fail("$name: no straight edge of a part other than ${partName(session, part)}")

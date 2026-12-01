@@ -76,29 +76,7 @@ object Shells {
      * is filled and bored again there ([Bores.shifted]): its faces keep their names, and those it comes to are cut.
      */
     fun shiftFace(body: Body, face: FaceName, by: Vec3, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
-        body.shiftedAmong.of(Triple(face, by, tolerance)) { shifted(body, face, by, tolerance) }
-
-    private fun shifted(body: Body, face: FaceName, by: Vec3, tolerance: Tolerance): Outcome<Body> = outcomeOf {
-        val shifted = body.faceCalled(face)
-            ?: fail(FailureKind.INVALID_INPUT, "the face $face to move is not a face of the body")
-        if (by.length <= tolerance.linear) return@outcomeOf body
-        // In steps no longer than the face's own size, so each starts its corners' search near where they end.
-        val size = shifted.bounds.let { (it.max - it.min).length } * SHIFT_STEP
-        val steps = kotlin.math.ceil(by.length / size).toInt().coerceAtLeast(1)
-        val worked = tolerance.over(body)
-        try {
-            (1..steps).fold(body) { moved, step ->
-                // What goes with the face is found on the body each step leaves: a round made anew lies between its faces there.
-                val carried = carriedWith(moved, moved.facesCalled(face).first(), by, worked)
-                val whole = carried.whole.map { it.name }.toSet()
-                val reach = moved.bounds.size.length
-                Resurfacing(moved, ShiftMove(whole, by / steps.toDouble(), worked, reach, step < steps, carried.anew), tolerance).result()
-            }
-        } catch (refused: FailureException) {
-            // A round hole whose faces would meet the body's differently where it is sent is filled and bored again there.
-            Bores.shifted(body, shifted, by, tolerance) ?: throw refused
-        }
-    }
+        body.shiftedAmong.of(Triple(face, by, tolerance)) { checkNotNull(shiftFaceWhile(body, face, by, tolerance) { true }) }
 
     /**
      * [body] with its face [face] moved [distance] along its outward normal, out for a positive distance and in for a
@@ -166,9 +144,6 @@ object Shells {
         is Outcome.Done -> outcome.value
         is Outcome.Failed -> throw FailureException(outcome.failure)
     }
-
-    // A face carried across its body goes a tenth of its own size at a time.
-    private const val SHIFT_STEP = 0.1
 
     /**
      * [body] hollowed to walls [thickness] thick: what lies within [thickness] of its outside kept, the rest cut away,
@@ -241,3 +216,60 @@ object Shells {
             )
         }
 }
+
+/** [shiftFace] for as long as [going] says the body is still wanted: null where it was dropped. */
+fun Shells.shiftFaceWhile(
+    body: Body,
+    face: FaceName,
+    by: Vec3,
+    tolerance: Tolerance = Tolerance.DEFAULT,
+    going: () -> Boolean,
+): Outcome<Body>? = unlessDropped {
+    wanting(going) {
+        outcomeOf {
+            val shifted = body.faceCalled(face)
+                ?: fail(FailureKind.INVALID_INPUT, "the face $face to move is not a face of the body")
+            if (by.length <= tolerance.linear) return@outcomeOf body
+            try {
+                shiftedAlone(body, shifted, by, tolerance, going)
+            } catch (refused: FailureException) {
+                // A round hole whose faces would meet the body's differently where it is sent is filled and bored again there.
+                Bores.shifted(body, shifted, by, tolerance) ?: unroundedShift(body, face, by, tolerance, going) ?: throw refused
+            }
+        }
+    }
+}
+
+/** [face], [shifted], of [body] carried [by], the faces that go with it carried too and the rest meeting it anew. */
+private fun shiftedAlone(body: Body, shifted: Face, by: Vec3, tolerance: Tolerance, going: () -> Boolean): Body {
+    val worked = tolerance.over(body)
+    // In steps no longer than the face's own size, so each starts its corners' search near where they end.
+    val size = shifted.bounds.let { (it.max - it.min).length } * SHIFT_STEP
+    val steps = kotlin.math.ceil(by.length / size).toInt().coerceAtLeast(1)
+    return (1..steps).fold(body) { moved, step ->
+        // What goes with the face is found on the body each step leaves: a round made anew lies between its faces there.
+        val carried = carriedWith(moved, moved.facesCalled(shifted.name).first(), by, worked)
+        val whole = carried.whole.map { it.name }.toSet()
+        val reach = moved.bounds.size.length
+        val shift = ShiftMove(whole, by / steps.toDouble(), worked, reach, step < steps, carried.anew)
+        Resurfacing(moved, shift, tolerance, going = going).result()
+    }
+}
+
+/**
+ * [face] of [body] carried [by] with the fillets beside it taken off, it carried sharp, and they put back round it
+ * where it went ([Rounds.around]), as a move of the face along its normal does ([FaceMoves]); null where no fillet lies
+ * beside it, or it is refused so too.
+ */
+private fun unroundedShift(body: Body, face: FaceName, by: Vec3, tolerance: Tolerance, going: () -> Boolean): Body? {
+    if (!FaceMoves.besideRounds(body, face, tolerance)) return null
+    return Rounds.around(body, setOf(face), tolerance) { sharp ->
+        outcomeOf {
+            val shifted = sharp.faceCalled(face) ?: fail(FailureKind.INVALID_INPUT, "the face $face is not there with its fillets off")
+            shiftedAlone(sharp, shifted, by, tolerance, going)
+        }
+    }.orNull()
+}
+
+// A face carried across its body goes a tenth of its own size at a time.
+private const val SHIFT_STEP = 0.1

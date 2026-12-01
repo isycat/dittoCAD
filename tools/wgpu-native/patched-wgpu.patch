@@ -1,0 +1,52 @@
+Builds the wgpu patched by tools/wgpu, cloned beside this source (the root build's wgpuNativeSource), in place of the
+tag's, and offers what its Vulkan devices hold of GPU memory to the app (wgpuDittoMemoryHeld).
+
+diff --git a/Cargo.toml b/Cargo.toml
+index 7806e46..3694f8f 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -155,3 +155,9 @@ parking_lot = "0.12"
+ smallvec = "1"
+ bitflags = "2"
+ 
++
++[patch."https://github.com/gfx-rs/wgpu"]
++wgpu-hal = { path = "../wgpu/wgpu-hal" }
++wgpu-core = { path = "../wgpu/wgpu-core" }
++wgpu-types = { path = "../wgpu/wgpu-types" }
++naga = { path = "../wgpu/naga" }
+diff --git a/src/lib.rs b/src/lib.rs
+index c607b74..e104542 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -4662,3 +4662,30 @@ pub unsafe extern "C" fn wgpuRenderPassEncoderWriteTimestamp(
+         ),
+     }
+ }
++
++/// What wgpu's Vulkan devices hold of GPU memory, written to `out` as numbers: for each memory type its property flags,
++/// the bytes held and the allocations, then how many command encoders were made. How many numbers were written, at
++/// most `capacity`; none where there is no Vulkan backend.
++#[no_mangle]
++pub unsafe extern "C" fn wgpuDittoMemoryHeld(out: *mut i64, capacity: usize) -> usize {
++    #[cfg(any(windows, all(unix, not(target_os = "ios"), not(target_os = "macos"))))]
++    {
++        if out.is_null() {
++            return 0;
++        }
++        let (each, encoders) = hal::vulkan::held::held();
++        let mut numbers = Vec::with_capacity(each.len() * 3 + 1);
++        for (flags, bytes, count) in each {
++            numbers.extend([flags as i64, bytes, count]);
++        }
++        numbers.push(encoders);
++        let written = numbers.len().min(capacity);
++        unsafe { core::ptr::copy_nonoverlapping(numbers.as_ptr(), out, written) };
++        written
++    }
++    #[cfg(not(any(windows, all(unix, not(target_os = "ios"), not(target_os = "macos")))))]
++    {
++        let _ = (out, capacity);
++        0
++    }
++}

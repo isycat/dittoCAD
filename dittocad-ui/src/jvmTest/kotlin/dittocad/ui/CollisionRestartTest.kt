@@ -47,10 +47,9 @@ class CollisionRestartTest {
     fun aPairBeingAskedOfPartsAnEditLeavesBeIsNotAskedAgain() {
         val behind = Behind(behindWidth = 2)
         val crowded = Session(three, "asked midway", evaluations = behind).also { it.view.enterPart(null) }
-        // Counted where the pairs are given out, on this thread: the two asked side by side each run on a thread of
-        // their own, and the second may still be running as the first answer is taken.
+        // One pair at a time, on one worker behind everything else (owner, 2026-12-01: the check runs cheaply).
         behind.waiting.removeFirst()()
-        assertEquals(2, crowded.collisionSearch?.asked, "two pairs asked side by side, one answer taken")
+        assertEquals(1, crowded.collisionSearch?.asked, "one pair asked, its answer taken")
         // A fourth cube far from the three: what they are and where they stand is as it was.
         crowded.changeDocument(cube(crowded.document, "Far", Vec3(100.0, 0.0, 0.0)))
         while (behind.waiting.isNotEmpty()) behind.waiting.removeFirst()()

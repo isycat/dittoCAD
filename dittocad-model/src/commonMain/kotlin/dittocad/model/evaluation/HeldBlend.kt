@@ -140,14 +140,33 @@ internal class HeldBlends(
     /**
      * [body] with the blends the row holds that it makes at another [size] and [second] than the file did taken off,
      * sharp again there, so the row makes them anew at its own size as it makes one on a sharp edge; [body] itself where
-     * none differs. A size within the solid's fit of the file's is the file's.
+     * none differs. A size within the solid's fit of the file's is the file's. Fillets that blends laid after them lie
+     * over are made at [size] there and then, those over them coming off and going back over them, so the row holds
+     * them as it holds the file's own.
      */
     fun offWhereResized(body: Body, size: Double, second: Double): Outcome<Body> {
         val near = maxOf(TOUCHING, body.fit)
         val resized = of(body).filter { abs(it.size - size) > near || abs(it.second - second) > near }
         if (resized.isEmpty()) return Outcome.Done(body)
-        return takenOff(definition.shape, body, resized.flatMapTo(HashSet()) { it.faces }, tolerance)
+        // What comes off is the same whatever size the row asks: kept with the body, a search for the size that fits,
+        // trying one size after another, takes it off once. Every face is read, so no body made from this one holds it.
+        val faces = resized.flatMapTo(HashSet()) { it.faces }
+        if (definition.shape == BlendShape.FILLET && Rounds.withLater(body, faces, tolerance).isNotEmpty()) {
+            return body.keptOrCarried(ResizedUnder(faces, size, tolerance)) {
+                Rounds.resize(body, faces, size, tolerance) to
+                    body.faces.toSet()
+            }
+        }
+        return body.keptOrCarried(TakenOff(definition.shape, faces, tolerance)) {
+            takenOff(definition.shape, body, faces, tolerance) to body.faces.toSet()
+        }
     }
+
+    /** The key the fillets [faces] made at [size] under the blends laid over them are kept with on a body by. */
+    private data class ResizedUnder(val faces: Set<FaceName>, val size: Double, val tolerance: Tolerance)
+
+    /** The key the blends [faces] of [shape] taken off a body are kept with on it by. */
+    private data class TakenOff(val shape: BlendShape, val faces: Set<FaceName>, val tolerance: Tolerance)
 }
 
 /** [body] with the blends of [shape] on [faces] taken off, sharp where they were. */

@@ -247,6 +247,21 @@ class Evaluator(
     }
 
     /**
+     * An evaluator that starts from what this one keeps, reading it and never writing it, and keeps what it makes of
+     * its own: tries of one part each evaluated by an evaluator of its own, side by side, each starting where this one
+     * stands, as a search for the size a fillet holds at tries several sizes at once. This must evaluate nothing while
+     * one it lends to does.
+     */
+    fun lending(scripts: Frontend? = this.scripts): Evaluator = Evaluator(tolerance, scripts, tasks, traces).also { lent ->
+        parts.forEach { (id, part) ->
+            lent.parts[id] = PartEvaluator(tolerance, scripts, tasks, lender = part).also { made ->
+                // A file's solids, read once by this one, are the lent one's too.
+                part.stepFiles.kept.forEach { (step, solids) -> made.stepFiles.keep(step, solids, counted = false) }
+            }
+        }
+    }
+
+    /**
      * Reads every STEP file [document]'s parts import that their caches do not hold yet, all side by side through
      * [tasks], each file once however many parts hold it: one file's solids share nothing with another's. A document of
      * many imported parts, as a file opened as an assembly, is then read on every processor at once rather than part by
@@ -1695,7 +1710,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                         kernel(definition.blendOf(on, its, by, named, tolerance))
                     }
             }
-            return Computed(results, emptyList(), FeatureOutcome.Done(modified = results.keys.toList(), held = heldFaces))
+            // A file's fillets the row made at its size under the blends laid over them are made already ([HeldBlends.offWhereResized]).
+            val made = results + held.filter { (id, body) -> body !== touched[id] }
+            return Computed(made, emptyList(), FeatureOutcome.Done(modified = made.keys.toList(), held = heldFaces))
         }
 
         /** The other fillet rows that [feature], a fillet, is made together with where their edges meet ([joins]). */
@@ -1931,11 +1948,12 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             val placing = definition.placing?.let(::motionOf)
             val (x, y, z) = definition.origin.zip(AXIS_NAMES) { expression, axis -> length(expression, "origin $axis") }
             val move = (place after Transform.translation(Vec3(x, y, z))).takeUnless { it == Transform.IDENTITY }
+            // A solid standing where its file put it is the solid read, never a copy moved by nothing.
             return when {
                 placing == null -> move
                 move == null -> placing
                 else -> move after placing
-            }
+            }?.takeUnless { it == Transform.IDENTITY }
         }
 
         /** The plane an extrusion's profile is drawn in. */

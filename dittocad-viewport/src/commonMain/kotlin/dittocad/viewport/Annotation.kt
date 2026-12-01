@@ -7,6 +7,7 @@ import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Containment
@@ -204,3 +205,34 @@ private fun longestStraight(face: Face): Vec3? = face.edges.filter { it.curve is
 
 // The middle of an arc, as a share of the way round it.
 private const val HALF_WAY = 0.5
+
+/**
+ * This size, worked out where a placed volume stands, drawn where [placement] carries the volume ([SceneBody.placement]):
+ * its points and directions carried, its text as it is; itself where [placement] is null.
+ */
+fun Annotation.placedBy(placement: Transform?): Annotation {
+    val move = placement ?: return this
+    return when (this) {
+        is Annotation.Span -> copy(
+            from = move.point(from),
+            to = move.point(to),
+            away = away?.let(move::direction),
+            normal = normal?.let(move::direction),
+            label = label?.let(move::point),
+        )
+        is Annotation.Radius -> copy(
+            centre = move.point(centre),
+            to = move.point(to),
+            label = label?.let(move::point),
+            round = round?.let(move::direction),
+        )
+        is Annotation.Note -> copy(at = move.point(at), along = along?.let(move::direction), normal = normal?.let(move::direction))
+        is Annotation.Angle -> copy(
+            vertex = move.point(vertex),
+            from = move.direction(from),
+            to = move.direction(to),
+            label = label?.let(move::point),
+            about = about?.let(move::direction),
+        )
+    }
+}

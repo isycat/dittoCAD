@@ -36,7 +36,7 @@ class RailOverRoundTest {
         val body = railed(4.0)
         val round = Rounds.of(body).single()
         listOf(3.5, 4.5).forEach { radius ->
-            val resized = Rounds.resize(body, round.face, radius).orThrow()
+            val resized = Rounds.resize(body, setOf(round.face), radius).orThrow()
             assertNear(railed(radius).volume(), resized.volume(), 1e-9, "at $radius")
             val named = { made: Body -> made.faces.map { it.name }.toSet() }
             assertEquals(named(body), named(resized), "every face named as it was, at $radius")

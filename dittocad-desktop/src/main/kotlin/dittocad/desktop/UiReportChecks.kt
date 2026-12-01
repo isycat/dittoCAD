@@ -11,11 +11,11 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.render.ReadbackImage
 import dittocad.ui.Commands
 import dittocad.ui.FREEDOM_MARK
-import dittocad.ui.IGNORE_OVERLAPS
 import dittocad.ui.INHERITED_MARK
 import dittocad.ui.NUMBER_FIELD
 import dittocad.ui.OVERLAP_THRESHOLD
 import dittocad.ui.PICK_LINK
+import dittocad.ui.SKIP_OVERLAP_CHECK
 import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.ui.WARNINGS
@@ -88,15 +88,21 @@ internal fun UiRun.assemblyReports(session: Session): String {
     val two = parts.filter { it.link == null }.take(2).map { Selection.Part(it.id) }
     step("picking two parts") { session.view.select(Selection.Rows(two)) }
     val linked = settles("the two parts as links", INSPECTOR_SECONDS) {
-        nodesTagged(PICK_LINK).size >= 2 && nodesTagged(IGNORE_OVERLAPS).isNotEmpty()
+        nodesTagged(PICK_LINK).size >= 2 && nodesTagged(SKIP_OVERLAP_CHECK).isNotEmpty()
     }
-    if (!linked) fail("$name: two parts picked show ${step("counting links") { nodesTagged(PICK_LINK).size }} links or no $IGNORE_OVERLAPS")
+    if (!linked) {
+        fail(
+            "$name: two parts picked show ${step("counting links") {
+                nodesTagged(PICK_LINK).size
+            }} links or no $SKIP_OVERLAP_CHECK",
+        )
+    }
     val assembly = step("the document's assemblies") { session.document.assemblies.firstOrNull() }
-    assembly?.let { shows(session, Selection.Assembly(it.id), "an assembly", IGNORE_OVERLAPS) }
+    assembly?.let { shows(session, Selection.Assembly(it.id), "an assembly", SKIP_OVERLAP_CHECK) }
     shows(session, Selection.Part(own.id), "a part, for the document's threshold", "$NUMBER_FIELD:$OVERLAP_THRESHOLD")
     val both = ctrlFaceAddsAPart(session)
     return "$rows warnings listed; a part's freedom mark, an instance's inherited mark, two parts as links with " +
-        "$IGNORE_OVERLAPS${if (assembly != null) ", an assembly's $IGNORE_OVERLAPS" else ""}, the document's " +
+        "$SKIP_OVERLAP_CHECK${if (assembly != null) ", an assembly's $SKIP_OVERLAP_CHECK" else ""}, the document's " +
         "$OVERLAP_THRESHOLD beside a part; Ctrl and a face picked ${both.joinToString(" and ")} whole"
 }
 

@@ -67,7 +67,7 @@ class SinkFilletTest {
         val body = rimmed()
         val rounds = Rounds.of(body).map { it.face }.toSet()
         assertNear(sunk().volume(), Rounds.remove(body, rounds).orThrow().volume(), 1e-9, "the plate as sunk")
-        val smaller = rounds.fold(body) { made, round -> Rounds.resize(made, round, 0.5).orThrow() }
+        val smaller = rounds.fold(body) { made, round -> Rounds.resize(made, setOf(round), 0.5).orThrow() }
         assertNear(rimmed(0.5).volume(), smaller.volume(), 1e-9, "rounded at half a millimetre")
         assertEquals(body.faces.map { it.name }.toSet(), smaller.faces.map { it.name }.toSet(), "every face named as it was")
     }

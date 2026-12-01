@@ -46,6 +46,14 @@ internal class ShapeRead : Forgettable {
             if (value != null) listed()
         }
 
+    /** Its knot spans' Bézier patches ([spanPatches]), made once and read by each search of its pieces. */
+    @Volatile
+    var spans: List<SpanPatch>? = null
+        set(value) {
+            field = value
+            if (value != null) listed()
+        }
+
     /** The proven bends of where it meets the plane, cylinder or sphere it was last asked against ([SplineQuadricBends]). */
     @Volatile
     var crossings: SplineQuadricBends? = null
@@ -72,6 +80,7 @@ internal class ShapeRead : Forgettable {
         pieceTree = null
         spread = null
         bezier = null
+        spans = null
         crossings = null
     }
 }

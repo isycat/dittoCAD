@@ -14,6 +14,7 @@ import dittocad.model.document.RotationAxis
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.axisOfFace
 import dittocad.model.evaluation.lineOfEdge
+import dittocad.viewport.drawnPosition
 
 /**
  * The handle shown on the model: arrows that move what the move tool moves, or rings that rotate it, its two modes; or
@@ -130,7 +131,10 @@ private fun Session.openOnPicked(handle: ToolHandle) {
     toolEdit.open()
     view.tool = MoveTool(movers, if (points == null) handle else ToolHandle.MOVE)
     // The first point is on what moves, so the second is offered as a link.
-    points?.let { (from, to) -> pointToPoint(from.vertex.position, SnapTarget(to.vertex.position, Snapped.VERTEX), fromMoved = true) }
+    // Each where it is drawn: the second may be another part's, its solid's own volume drawn where the part is placed.
+    points?.let { (from, to) ->
+        pointToPoint(view.shown.drawnPosition(from), SnapTarget(view.shown.drawnPosition(to), Snapped.VERTEX), fromMoved = true)
+    }
 }
 
 /** Opens the move tool as the move handle of what is picked is pressed: what the handle moves is what it moves. */

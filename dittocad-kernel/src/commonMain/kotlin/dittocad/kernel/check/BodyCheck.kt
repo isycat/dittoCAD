@@ -5,6 +5,7 @@ import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.exact.Predicates
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
@@ -312,7 +313,13 @@ object BodyCheck {
         return index.looseNear(at).any { (edge, by) ->
             gap <= by * FIT_MARGIN + tolerance.linear &&
                 edge.distanceTo(at) <= by * FIT_MARGIN + tolerance.linear
-        }
+        } || (
+            text.endsWith(VERTEX_OFF_ITS_CURVE) && index.edgesEndingAt(at).any { edge ->
+                // A corner on an operand's loose edge's own curve, run on to where another face now crosses it, misses the
+                // curves met anew there by as much as that edge's faces missed each other: the file's gap, carried along it.
+                index.looseOn(edge.curve)?.let { by -> gap <= by * FIT_MARGIN + tolerance.linear } == true
+            }
+            )
     }
 
     private fun Message.lengths(): List<Double> = sizes.mapNotNull { (it as? Message.Size.Length)?.millimetres }
@@ -328,6 +335,12 @@ object BodyCheck {
             carried.entries.groupBy({ it.key.midpoint }, { it.key to it.value })
         }
         private val loose: List<Map.Entry<Edge, Double>> = operands.flatMap { it.looseness.entries }
+        private val looseCurves: Map<Curve, Double> by lazy {
+            loose.groupBy({ it.key.curve }, { it.value }).mapValues { (_, by) -> by.max() }
+        }
+
+        /** How loose the operands' loosest edge on [curve] lies, the very curve; null where none of theirs is on it. */
+        fun looseOn(curve: Curve): Double? = looseCurves[curve]
 
         // Each loose edge's box grown by as far off it a finding may be and still be the edge's.
         private val looseTree: BoxTree by lazy {

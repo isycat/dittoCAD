@@ -1,5 +1,6 @@
 package dittocad.render
 
+import de.fabmax.kool.pipeline.backend.wgpu.WgpuReport
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
@@ -12,6 +13,7 @@ import dittocad.viewport.ModelFrame
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
+import dittocad.viewport.Smoothing
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -20,7 +22,10 @@ private const val BODIES = 12
 private const val FRAMES = 40
 private const val TURNS = 6
 
-/** What wgpu holds, as it counts it: told at all, and no more of anything after many frames of one model than after a few. */
+/**
+ * What wgpu holds, as it counts it: told at all, and no more of anything after many frames of one model than after a
+ * few; its own GPU memory as well, by memory type, which on a discrete GPU tells what of the process's memory wgpu took.
+ */
 class WgpuHeldTest {
     private val bodies = (0 until BODIES).map { index ->
         val solid = Solids.cylinder(12.0, 40.0, "part $index", Frame(Vec3(index * 70.0, 0.0, 0.0), Vec3.X, Vec3.Y)).orThrow()
@@ -58,5 +63,58 @@ class WgpuHeldTest {
         repeat(TURNS) { turn() }
         println("wgpu holds after $TURNS more: ${wgpuHeldSaid()}")
         assertEquals(settled, wgpuHeld(), "models drawn in turn leave wgpu holding no more of anything")
+    }
+
+    @Test
+    fun framesOfOneModelLeaveWgpuHoldingNoMoreGpuMemory() {
+        val camera = Camera.framing(bodies.map { it.body.bounds }.reduce { a, b -> a.union(b) })
+        val look = Look(List(bodies.sumOf { it.mesh.faces.size } + 1) { null }, Rgb(14, 15, 18), 1.0)
+        val frame = ModelFrame(Scene(bodies), emptyList(), look, Framing(camera, 320, 200), Backdrop(BACKGROUND, null), emptyList())
+        val view = OffscreenView()
+        repeat(3) { view.drawOnly(frame) }
+        val few = WgpuReport.memory()
+        println("wgpu's own GPU memory after a few frames: ${wgpuMemorySaid()}")
+        val told = few != null && few.types.sumOf { it.bytes } > 0 && few.encoders > 0
+        assertTrue(told, "wgpu tells the GPU memory it holds: ${wgpuMemorySaid()}")
+        repeat(FRAMES) { view.drawOnly(frame) }
+        val more = WgpuReport.memory()!!
+        println("wgpu's own GPU memory after $FRAMES more: ${wgpuMemorySaid()}")
+        assertEquals(few.types.map { it.bytes }, more.types.map { it.bytes }, "frames of one model leave wgpu holding no more GPU memory")
+    }
+
+    @Test
+    fun resizesAndSmoothingChangesLeaveWgpuHoldingNoMoreGpuMemory() {
+        val camera = Camera.framing(bodies.map { it.body.bounds }.reduce { a, b -> a.union(b) })
+        val look = Look(List(bodies.sumOf { it.mesh.faces.size } + 1) { null }, Rgb(14, 15, 18), 1.0)
+        val sizes = listOf(320 to 200, 640 to 400, 320 to 200)
+        val view = OffscreenView()
+
+        // Every smoothing at one size, then a larger, then the first again: what the first size holds must come back.
+        fun cycle() {
+            for (smoothing in Smoothing.entries) {
+                for ((width, height) in sizes) {
+                    val framing = Framing(camera, width, height)
+                    val frame = ModelFrame(
+                        Scene(bodies),
+                        emptyList(),
+                        look,
+                        framing,
+                        Backdrop(BACKGROUND, null),
+                        emptyList(),
+                        smoothing = smoothing,
+                    )
+                    repeat(2) { view.drawOnly(frame) }
+                }
+            }
+        }
+        cycle()
+        val settled = WgpuReport.memory()!!.types.map { it.bytes }
+        val views = wgpuHeld()["texture views"]
+        println("wgpu after one cycle: ${wgpuMemorySaid()} | ${wgpuHeldSaid()}")
+        repeat(2) { cycle() }
+        println("wgpu after two more: ${wgpuMemorySaid()} | ${wgpuHeldSaid()}")
+        assertEquals(views, wgpuHeld()["texture views"], "resizes and smoothing changes leave no texture view open")
+        val after = WgpuReport.memory()!!.types.map { it.bytes }
+        assertEquals(settled, after, "resizes and smoothing changes leave wgpu holding no more GPU memory")
     }
 }

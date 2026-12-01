@@ -54,7 +54,7 @@ internal fun Session.farthestTurnFix(feature: Feature): Fix? {
     if (evaluation.outcomes[feature.id] !is FeatureOutcome.Failed) return null
     val asked = sizeAsked(last.angle, Dimension.ANGLE) ?: return null
     return Fix(FARTHEST_TURN) {
-        val search = SizeSearch(document, active, feature.id, ANGLE_STEP) { holder, degrees ->
+        val search = SizeSearch(document, active, feature.id, ANGLE_STEP, evaluations.behindWidth) { holder, degrees ->
             holder.holding(holder.rotationsHeld.dropLast(1) + last.copy(angle = startingAngle(degrees / DEGREES)))
         }
         searchSize(search, 0.0, asked * DEGREES, "No rotation of it holds, so its angle is not why it fails")
@@ -70,7 +70,7 @@ internal fun Session.largestBlendFix(feature: Feature): Fix? {
     if (evaluation.outcomes[feature.id] !is FeatureOutcome.Failed) return null
     val asked = sizeAsked(definition.size, Dimension.LENGTH)?.takeIf { it > 0.0 } ?: return null
     return Fix(LARGEST) {
-        val search = SizeSearch(document, active, feature.id, LENGTH_STEP) { blend, size ->
+        val search = SizeSearch(document, active, feature.id, LENGTH_STEP, evaluations.behindWidth) { blend, size ->
             blend.copy(definition = (blend.definition as BlendFeature).copy(size = startingSize(size)))
         }
         searchSize(search, null, asked, "No smaller size of it holds, so its size is not why it fails")

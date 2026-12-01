@@ -1,17 +1,9 @@
 package dittocad.ui
 
 import dittocad.model.document.AssemblyId
+import dittocad.model.document.Document
 import dittocad.model.document.PartId
 import dittocad.model.evaluation.Collision
-
-/** How many collisions are not warned of because a part of each has its overlaps ignored. */
-internal fun Session.ignoredCollisions(): Int = if (gesturing ||
-    document.parts.size < 2
-) {
-    0
-} else {
-    colliding?.collisions.orEmpty().count { ignoresOverlaps(it.a) || ignoresOverlaps(it.b) }
-}
 
 /**
  * Whether [part]'s overlaps with other parts are ignored: its own setting, or its source's where it is an instance, or
@@ -30,6 +22,23 @@ internal fun Session.ignoringAssemblyAbove(assembly: AssemblyId): AssemblyId? {
     val byId = document.assemblies.associateBy { it.id }
     val chain = generateSequence(assembly) { byId[it]?.parent }.take(byId.size + 1)
     return chain.lastOrNull { byId[it]?.ignoreOverlaps == true }
+}
+
+/**
+ * Whether the collision search leaves [part] of [document] out: its own switch, or its source's where it is an
+ * instance, or that of an assembly it is in, at any depth. A part left out is never boxed, meshed or intersected.
+ */
+internal fun searchIgnores(document: Document, part: PartId): Boolean = document.partsById[part]?.let { shown ->
+    val own = shown.link?.source?.let { source -> document.partsById[source] }?.ignoreOverlaps ?: shown.ignoreOverlaps
+    own || shown.assembly?.let { assembly ->
+        val byId = document.assembliesById
+        generateSequence(assembly) { byId[it]?.parent }.take(byId.size + 1).any { byId[it]?.ignoreOverlaps == true }
+    } == true
+} == true
+
+/** Sets whether the document's overlaps are looked for, as one step. */
+internal fun Session.checkOverlaps(checked: Boolean) {
+    if (document.ignoreOverlaps == checked) changeDocument(document.copy(ignoreOverlaps = !checked))
 }
 
 /** Sets whether every part in [assembly], at any depth, has its overlaps ignored, as one step. */
@@ -52,6 +61,6 @@ internal fun Session.setOverlapThreshold(written: String) {
     if (written != document.overlapThreshold) changeDocument(document.copy(overlapThreshold = written))
 }
 
-/** Sets whether [part]'s overlaps with other parts are ignored, as one step: "Ignore overlaps of Spring". */
+/** Sets whether [part]'s overlaps with other parts are ignored, as one step: "Skip overlaps of Spring". */
 internal fun Session.ignoreOverlaps(part: PartId, ignored: Boolean) =
     changeDocument(document.updatingPart(part) { it.copy(ignoreOverlaps = ignored) })

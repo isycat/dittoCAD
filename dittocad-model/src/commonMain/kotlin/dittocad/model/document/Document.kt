@@ -1125,6 +1125,11 @@ data class Document(
      * where every overlap is warned of (owner, 2026-11-18).
      */
     val overlapThreshold: String = NO_THRESHOLD,
+    /**
+     * Whether its parts' overlaps are ignored, every part's, as an assembly's are for those in it: none is looked for,
+     * at no cost (owner, 2026-12-01).
+     */
+    val ignoreOverlaps: Boolean = false,
     /** The joints holding parts to each other. */
     val joints: List<Joint> = emptyList(),
     /** The selection groups kept with each part, to pick again by number (docs/ux-standards.md §7). */
@@ -1553,7 +1558,7 @@ data class Document(
         // Version 142 an extrusion's regular polygon, by its radius, sides and angle. Version 143 a polygon no longer held
         // regular, its walls' lengths. Version 144 a sketch's points flat or free, in one list; its points and lines held to
         // the model by ordinary links; no space block. Version 145 a parameter's optional min and max.
-        const val VERSION = 145
+        const val VERSION = 146
 
         /** The overlap warning threshold a document has until it is set: every overlap is warned of. */
         const val NO_THRESHOLD = "0 mm"

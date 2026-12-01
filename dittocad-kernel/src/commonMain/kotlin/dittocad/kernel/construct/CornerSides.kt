@@ -12,7 +12,7 @@ private const val HANDED = 1e-3
 private const val SIDE_STEP = 1e-3
 
 // The faces at a plain corner.
-private const val CORNER_FACES = 3
+internal const val CORNER_FACES = 3
 
 // How many halvings settle where a surface crosses a curve.
 private const val HALVINGS = 60

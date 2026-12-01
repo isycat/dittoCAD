@@ -74,7 +74,46 @@ class SceneBody(
      * ([faded]); all of each where empty.
      */
     val shown: List<Double> = emptyList(),
+    /**
+     * Where it is drawn from where its [body] and [mesh] stand: a rigid motion, or one in a mirror, that a placed part's
+     * solid is read through, never copied for the place ([placed]); null where they stand where it is drawn. Its faces,
+     * edges and vertices, as picked and selected, are its body's own, where the body stands.
+     */
+    val placement: Transform? = null,
 ) {
+    init {
+        // Drawn on its source's triangles under the motion, a mirror would turn them round: a mirror image is a volume of its own.
+        require(placement?.reflects != true) { "a scene body is placed rigidly" }
+    }
+
+    /** [point], of its body or mesh, where it is drawn. */
+    fun placed(point: Vec3): Vec3 = placement?.point(point) ?: point
+
+    /** [direction], in its body or mesh, as it is drawn. */
+    fun placedAlong(direction: Vec3): Vec3 = placement?.direction(direction) ?: direction
+
+    /** [box], about some of its body or mesh, about where that is drawn. */
+    fun placed(box: Aabb): Aabb = placement?.let(box::movedBy) ?: box
+
+    // Its mesh's box where it is drawn, found the first time asked.
+    @Volatile
+    private var boxFound: Aabb? = null
+
+    /** The box of its mesh where it is drawn; null where the mesh has no point. */
+    val box: Aabb?
+        get() = if (placement == null) mesh.box else boxFound ?: mesh.box?.let(::placed)?.also { boxFound = it }
+
+    /**
+     * The motion the mesh its own is a rigid move of ([BodyMesh.motion]) is drawn under: that move, then its
+     * [placement]; null where it is drawn as it is.
+     */
+    val meshMotion: Transform?
+        get() {
+            val own = mesh.motion?.transform
+            val placed = placement ?: return own
+            return own?.let(placed::after) ?: placed
+        }
+
     /** How much of the face at [index] in [mesh] shows, besides its finish: all of it but where it fades. */
     fun shownAt(index: Int): Double = shown.getOrNull(index) ?: 1.0
 
@@ -89,7 +128,8 @@ class SceneBody(
 
     /** Whether it draws as [other] does: the same id, body and mesh, in the same colours and finishes, as much shown. */
     fun looksAs(other: SceneBody): Boolean = id == other.id && body === other.body && mesh === other.mesh && color == other.color &&
-        faceColors == other.faceColors && finish == other.finish && faceFinishes == other.faceFinishes && shown == other.shown
+        faceColors == other.faceColors && finish == other.finish && faceFinishes == other.faceFinishes && shown == other.shown &&
+        placement == other.placement
 
     // Its faces as keys, named the first time a scene asks: once a body, however many scenes draw it.
     @Volatile
@@ -168,7 +208,7 @@ class SceneBodies private constructor(
      * A box round the bodies as drawn, from their meshes' boxes, never their volumes' exact bounds: found once for these
      * bodies, however many scenes draw them; null where none has a point.
      */
-    val box: Aabb? by lazy { bodies.mapNotNull { it.mesh.box }.reduceOrNull(Aabb::union) }
+    val box: Aabb? by lazy { bodies.mapNotNull { it.box }.reduceOrNull(Aabb::union) }
 
     // Each of its own bodies' ids' first place among [bodies], and the places of the few ids drawn more than once: one
     // map entry a body, no list for each.
@@ -298,9 +338,9 @@ fun SceneBodies.boxApart(apart: IntRange): Aabb? = if (apart.isEmpty()) box else
 
 /** Boxes round the first of [bodies] and round the last, by how many: a box round all but a run of them from two. */
 internal class BoxRuns(bodies: List<SceneBody>) {
-    private val before = bodies.runningFold(null as Aabb?) { box, body -> listOfNotNull(box, body.mesh.box).reduceOrNull(Aabb::union) }
+    private val before = bodies.runningFold(null as Aabb?) { box, body -> listOfNotNull(box, body.box).reduceOrNull(Aabb::union) }
     private val after = bodies.asReversed().runningFold(null as Aabb?) { box, body ->
-        listOfNotNull(box, body.mesh.box).reduceOrNull(Aabb::union)
+        listOfNotNull(box, body.box).reduceOrNull(Aabb::union)
     }
 
     /** A box round the bodies but those at the places [apart]. */
@@ -462,6 +502,9 @@ class Scene(
         if (once && (inOwn == null || inAfter == null)) return (inOwn ?: inAfter?.let(::drawnOf))?.let(::keysOf).orEmpty()
         return (ownIndex.placesOf(body) + after.placesOf(body).mapNotNull(::drawnOf)).flatMap(::keysOf)
     }
+
+    /** The place among [bodies] of the first body of id [id], or null where none is. */
+    fun indexOf(id: String): Int? = placeOf(id)
 
     /** The first body of id [id], or null where none is. */
     fun body(id: String): SceneBody? = placeOf(id)?.let(bodies::get)

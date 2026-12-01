@@ -12,6 +12,8 @@ import dittocad.model.document.BlendFeature
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.FeatureId
+import dittocad.model.evaluation.Evaluator
+import dittocad.model.exchange.OpenedStep
 import dittocad.model.exchange.StepDocuments
 import dittocad.viewport.FaceKey
 import jdk.jfr.Recording
@@ -51,15 +53,17 @@ class LargeAssemblyWorkTest {
         assumeTrue(!path.isNullOrBlank(), "no file given")
         val file = File(path)
         val reading = System.nanoTime()
-        val document = if (file.name.endsWith(".dittocad")) {
-            DocumentFormat.decode(file.readText())
+        // A STEP file's solids read with it are handed to the window, as the app hands them: none read again.
+        val opened = if (file.name.endsWith(".dittocad")) {
+            OpenedStep(DocumentFormat.decode(file.readText()))
         } else {
-            StepDocuments.read(fileText(file.readBytes()), file.name).document
+            StepDocuments.read(fileText(file.readBytes()), file.name)
         }
+        val document = opened.document
         val read = (System.nanoTime() - reading) / NANOS_PER_MILLI
         val report = StringBuilder("# The window's work using ${file.name}, ${document.parts.size} parts\n\n")
         report.appendLine("Read into a document in $read ms, before the window opened it.\n")
-        report.append(worked(document, file.nameWithoutExtension, openingOnly = false))
+        report.append(worked(document, file.nameWithoutExtension, openingOnly = false, opened.solids))
         if (!file.name.endsWith(".dittocad")) report.append(reopened(document, file.nameWithoutExtension))
         File("build/large-assembly-work.md").writeText(report.toString())
         println(report)
@@ -88,7 +92,7 @@ class LargeAssemblyWorkTest {
     }
 
     /** The window's work on [document], opened in a window of its own: its opening alone where [openingOnly], else every phase. */
-    private fun worked(document: Document, title: String, openingOnly: Boolean): String {
+    private fun worked(document: Document, title: String, openingOnly: Boolean, read: Evaluator? = null): String {
         val handed = ConcurrentLinkedQueue<() -> Unit>()
         val behind = Watched()
         val engine = EngineThread(deliver = { handed.add(it) }, behind = behind)
@@ -103,7 +107,7 @@ class LargeAssemblyWorkTest {
             }
             // Timed from the window taking the document: the session starts evaluating it as it is made.
             val opened = opening(counter, { session }) {
-                session = Session(document, title, null, engine)
+                session = Session(document, title, null, engine, read = read)
                 session.view.enterPart(null)
                 Workspace(session).let { workspace -> setContent { App(workspace) } }.also { waitForIdle() }
             }

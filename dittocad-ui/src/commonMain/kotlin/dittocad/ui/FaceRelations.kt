@@ -10,6 +10,7 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Feature
 import dittocad.model.document.SketchFeature
@@ -19,6 +20,7 @@ import dittocad.viewport.FaceKey
 import dittocad.viewport.Nearest
 import dittocad.viewport.Scene
 import dittocad.viewport.nearestOf
+import dittocad.viewport.placementOf
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.asin
@@ -62,10 +64,12 @@ internal fun movesBySpan(face: FaceKey): Boolean = face.face.surface.let { it is
  * The move of [face] at [at], the end of a distance that runs from [from] to it, where the face's normal there runs
  * along the distance and moving the face moves that end along it: a plane's, a cylinder's or a sphere's.
  */
-internal fun spanMove(face: FaceKey, from: Vec3, at: Vec3): SpanMove? {
+internal fun spanMove(face: FaceKey, from: Vec3, at: Vec3, placement: Transform? = null): SpanMove? {
     if (!movesBySpan(face)) return null
     val along = (at - from).takeIf { it.length > Tolerance.DEFAULT.linear }?.normalized() ?: return null
-    val rate = face.face.normalAt(at) dot along
+    // [at] is where the face is drawn; its volume stands where [placement] carries it from.
+    val normal = placement?.let { face.face.normalAt(it.inverse().point(at)).let(it::direction) } ?: face.face.normalAt(at)
+    val rate = normal dot along
     return SpanMove(face, at, rate).takeIf { abs(abs(rate) - 1.0) <= Tolerance.DEFAULT.angular }
 }
 
@@ -75,8 +79,15 @@ internal fun spanMove(face: FaceKey, from: Vec3, at: Vec3): SpanMove? {
  * or axes; and the distance between their planes, axes or centres, where those are parallel or apart. A distance the
  * least distance already gives is left out, and so is the least distance where one of those gives it.
  */
-fun relationsOf(a: FaceKey, b: FaceKey, nearest: Nearest?, notation: Notation): List<Relation> {
-    val surfaces = surfacesOf(a, b, notation)
+fun relationsOf(
+    a: FaceKey,
+    b: FaceKey,
+    nearest: Nearest?,
+    notation: Notation,
+    placedA: Transform? = null,
+    placedB: Transform? = null,
+): List<Relation> {
+    val surfaces = surfacesOf(DrawnFace(a, placedA), DrawnFace(b, placedB), notation)
     val apart = surfaces.firstOrNull { it.kind in DISTANCES }?.drawn as? Annotation.Span
     val least = nearest?.let { found ->
         val text = if (found.exact) {
@@ -94,7 +105,7 @@ fun relationsOf(a: FaceKey, b: FaceKey, nearest: Nearest?, notation: Notation): 
                     Tolerance.DEFAULT.linear
             },
             // The face picked last moves, where moving it sets the distance; else the first.
-            (spanMove(b, found.from, found.to) ?: spanMove(a, found.to, found.from)).takeIf { found.exact },
+            (spanMove(b, found.from, found.to, placedB) ?: spanMove(a, found.to, found.from, placedA)).takeIf { found.exact },
         )
     }
     // Parallel planes facing each other: the least distance is the distance between them, drawn once.
@@ -107,7 +118,7 @@ fun relationsOf(a: FaceKey, b: FaceKey, nearest: Nearest?, notation: Notation): 
 /** The relations [relationsOf] gives for two picked faces, measured on [scene]'s display meshes and exact geometry. */
 fun relationsOf(scene: Scene, faces: List<FaceKey>, notation: Notation): List<Relation> {
     val (a, b) = faces.takeIf { it.size == 2 } ?: return emptyList()
-    return relationsOf(a, b, LastNearest.of(scene, a, b), notation)
+    return relationsOf(a, b, LastNearest.of(scene, a, b), notation, scene.placementOf(a.body), scene.placementOf(b.body))
 }
 
 /**
@@ -120,7 +131,11 @@ private object LastNearest {
     fun of(scene: Scene, a: FaceKey, b: FaceKey): Nearest? {
         val key = Triple(scene, a, b)
         last?.takeIf { it.first == key }?.let { return it.second }
-        val found = scene.meshOf(a)?.let { one -> scene.meshOf(b)?.let { other -> nearestOf(one, other, Session.CHORD_TOLERANCE) } }
+        val found = scene.meshOf(a)?.let { one ->
+            scene.meshOf(b)?.let { other ->
+                nearestOf(one, other, Session.CHORD_TOLERANCE, placedA = scene.placementOf(a.body), placedB = scene.placementOf(b.body))
+            }
+        }
         last = key to found
         return found
     }
@@ -132,9 +147,26 @@ private object LastNearest {
  */
 const val DRAWN_RELATIONS = 2
 
-/** What the surfaces of [a] and [b] say of each other, from their planes, axes and centres alone. */
-private fun surfacesOf(a: FaceKey, b: FaceKey, notation: Notation): List<Relation> {
-    val (one, other) = a.face.surface to b.face.surface
+/**
+ * A picked face where it is drawn: its plane's, axis's or centre's surface, and its middle, carried by its volume's
+ * [placement] (null: drawn where it stands); its volume read through it, never copied.
+ */
+private class DrawnFace(val key: FaceKey, val placement: Transform?) {
+    /** Its surface where drawn, where it is a plane or turns about an axis or a centre; else its own. */
+    val surface: Surface = key.face.surface.let { own ->
+        when {
+            placement == null -> own
+            own is Plane || own is Cylinder || own is Cone || own is Torus || own is Sphere -> own.transformed(placement)
+            else -> own
+        }
+    }
+
+    val middle: Vec3 get() = faceMiddle(key).let { placement?.point(it) ?: it }
+}
+
+/** What the surfaces of [a] and [b] say of each other, from their planes, axes and centres alone, where they are drawn. */
+private fun surfacesOf(a: DrawnFace, b: DrawnFace, notation: Notation): List<Relation> {
+    val (one, other) = a.surface to b.surface
     val (axis, otherAxis) = axisOf(one) to axisOf(other)
     return when {
         one is Plane && other is Plane -> planes(a, b, one, other, notation)
@@ -146,8 +178,8 @@ private fun surfacesOf(a: FaceKey, b: FaceKey, notation: Notation): List<Relatio
 }
 
 /** Two planes: coplanar, or parallel and the distance between them; else the angle between the faces, square or not. */
-private fun planes(a: FaceKey, b: FaceKey, one: Plane, other: Plane, notation: Notation): List<Relation> {
-    val drawn = planesRelation(one, faceMiddle(a), other, faceMiddle(b), notation)
+private fun planes(a: DrawnFace, b: DrawnFace, one: Plane, other: Plane, notation: Notation): List<Relation> {
+    val drawn = planesRelation(one, a.middle, other, b.middle, notation)
     if (drawn is Annotation.Span) {
         val apart = drawn.from.distanceTo(drawn.to)
         return if (apart <= Tolerance.DEFAULT.linear) {
@@ -155,7 +187,7 @@ private fun planes(a: FaceKey, b: FaceKey, one: Plane, other: Plane, notation: N
         } else {
             listOf(
                 Relation(RelationKind.ARRANGEMENT, Arrangement.PARALLEL.word),
-                Relation(RelationKind.BETWEEN_PLANES, drawn.text, drawn, spanMove(b, drawn.from, drawn.to)),
+                Relation(RelationKind.BETWEEN_PLANES, drawn.text, drawn, spanMove(b.key, drawn.from, drawn.to, b.placement)),
             )
         }
     }
@@ -209,7 +241,7 @@ private fun axes(one: Axis, other: Axis, notation: Notation): List<Relation> {
 }
 
 /** An axis and a plane: parallel, and the distance from the axis to the plane; square to it; or the angle between them. */
-private fun axisAndPlane(axis: Axis, face: FaceKey, plane: Plane, notation: Notation): List<Relation> {
+private fun axisAndPlane(axis: Axis, face: DrawnFace, plane: Plane, notation: Notation): List<Relation> {
     val along = abs(axis.direction dot plane.frame.z)
     return when {
         along <= Tolerance.DEFAULT.angular -> {
@@ -222,7 +254,7 @@ private fun axisAndPlane(axis: Axis, face: FaceKey, plane: Plane, notation: Nota
                         RelationKind.AXIS_TO_PLANE,
                         text,
                         Annotation.Span(axis.origin, foot, null, text),
-                        spanMove(face, axis.origin, foot),
+                        spanMove(face.key, axis.origin, foot, face.placement),
                     )
                 },
             )
@@ -256,10 +288,10 @@ private val DISTANCES =
  * How every one of three or more picked faces stands to the first, where all stand alike: all coplanar, all parallel,
  * all coaxial and so on; null where they differ or stand in none of those ways.
  */
-fun sharedArrangement(faces: List<FaceKey>, notation: Notation): Arrangement? {
-    val first = faces.firstOrNull() ?: return null
+fun sharedArrangement(faces: List<FaceKey>, notation: Notation, placementOf: (String) -> Transform? = { null }): Arrangement? {
+    val first = faces.firstOrNull()?.let { DrawnFace(it, placementOf(it.body)) } ?: return null
     val each = faces.drop(1).map { other ->
-        surfacesOf(first, other, notation).firstOrNull { it.kind == RelationKind.ARRANGEMENT }?.text
+        surfacesOf(first, DrawnFace(other, placementOf(other.body)), notation).firstOrNull { it.kind == RelationKind.ARRANGEMENT }?.text
     }
     return each.distinct().singleOrNull()?.let { word -> Arrangement.entries.firstOrNull { it.word == word } }
 }

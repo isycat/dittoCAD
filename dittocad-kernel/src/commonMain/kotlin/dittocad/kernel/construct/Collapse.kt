@@ -56,9 +56,12 @@ internal class Collapse(given: Body, shutting: Set<Face>, private val railOf: ((
 
     /**
      * A fillet's second rail, given up for its first: the rail kept, in the pieces it runs in along the faces beside
-     * it, as the closing face's loop runs them, and whether that runs the way the given one does.
+     * it, as the closing face's loop runs them, and the given one as that loop runs it. A face that ran the given rail
+     * the other way, as the face across it does, runs the kept pieces as the loop does, in its order: taken the other
+     * way round, the bore of a turntable parted along a seam under its rim's round had its two pieces run end to start
+     * in the top's loop, which then did not close (Wabeco).
      */
-    private val rails = HashMap<Edge, Pair<List<Edge>, Boolean>>()
+    private val rails = HashMap<Edge, Pair<List<Coedge>, Coedge>>()
 
     /**
      * The further pieces of a rail a face beside the closing one cuts into from one side, as a pocket does that breaks
@@ -100,9 +103,9 @@ internal class Collapse(given: Body, shutting: Set<Face>, private val railOf: ((
                         // Kept as it was until the side it lies on is put back ([SidesBetween]).
                         coedge.edge in between -> cut + coedge
                         rail == null -> cut + Coedge(standing(coedge.edge), coedge.forward)
-                        else -> cut + (coedge.forward == rail.second).let { same ->
-                            (if (same) rail.first else rail.first.reversed()).map { Coedge(standing(it), same) }
-                        }
+                        else -> cut + rail.let { (kept, given) ->
+                            if (coedge.forward != given.forward) kept else kept.reversed().map { Coedge(it.edge, !it.forward) }
+                        }.map { Coedge(standing(it.edge), it.forward) }
                     }
                 }
                 if (loop.coedges.any { it.edge in spared || it.edge in cuts }) cycles(left) else listOf(Loop(left))
@@ -169,7 +172,7 @@ internal class Collapse(given: Body, shutting: Set<Face>, private val railOf: ((
             join(coedge.startVertex, coedge.endVertex)
         }
         val (kept, given) = sides?.let { it.kept to it.given } ?: return
-        rails[given.first().edge] = kept.map { it.edge } to (kept.first().forward != given.first().forward)
+        rails[given.first().edge] = kept to given.first()
         spared += given.drop(1).map { it.edge }
         sides.cuts.forEach { (piece, stretch) -> cuts[piece.edge] = stretch }
         // Rails in one loop are joined end to end by what closes between them; a rail in a loop of its own, where the other's pieces meet.

@@ -147,7 +147,7 @@ internal object FaceMoves {
         Rounds.roundOf(body, face, tolerance.over(body))?.takeUnless { it.arc.sweep.isNaN() }?.let { round ->
             val radius = round.radiusMovedBy(distance)
             if (radius <= tolerance.linear) return closed(body, round, tolerance)
-            return grown(body, round, radius, Rounds.resize(body, face, radius, tolerance))
+            return grown(body, round, radius, Rounds.resize(body, setOf(face), radius, tolerance))
         }
         // A chamfer moved is the chamfer cut again that much smaller or larger, through whatever crosses it
         // ([ChamferMoves]). Where it has closed, or left nothing of a side, it goes no further by any way.

@@ -7,11 +7,13 @@ import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Edge
 import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
+import dittocad.viewport.placedBy
 import kotlin.math.acos
 
 /**
@@ -24,23 +26,39 @@ import kotlin.math.acos
  * where it can tell which way that is: over a flat face, outwards from the face's middle; from an edge, past its end, or
  * a round edge's outside; to an edge, past the end its foot is nearer.
  */
-fun between(a: Pick, b: Pick, notation: Notation): List<Annotation> {
+fun between(a: Pick, b: Pick, notation: Notation, placementOf: (String) -> Transform? = { null }): List<Annotation> {
     val (one, other) = listOf(a, b).sortedBy(::rank)
+    // Worked out where the first's volume stands, the vertex carried there from where its own is placed, and drawn where
+    // the first's is placed: no volume moved for it. A face and an edge are picked together only within one part, whose
+    // volumes stand placed alike.
+    val placed = bodyOf(one)?.let(placementOf)
+    val vertex = { key: dittocad.viewport.VertexKey ->
+        val at = placementOf(key.body)?.point(key.vertex.position) ?: key.vertex.position
+        placed?.inverse()?.point(at) ?: at
+    }
     return when {
         one is Pick.OnFace && other is Pick.OnVertex -> listOf(
-            across(other.key.vertex.position, footOn(one.key.face.surface), notation) { foot -> outOf(one.key, foot) },
+            across(vertex(other.key), footOn(one.key.face.surface), notation) { foot -> outOf(one.key, foot) },
         )
         one is Pick.OnEdge && other is Pick.OnVertex -> {
             val edge = one.key.edge
             listOf(
-                across(other.key.vertex.position, {
+                across(vertex(other.key), {
                     edge.curve.point(edge.curve.parameter(it))
                 }, notation) { foot -> off(foot - edge.midpoint) },
             )
         }
         one is Pick.OnFace && other is Pick.OnEdge -> faceAndEdge(one.key, other.key.edge, notation)
         else -> emptyList()
-    }
+    }.map { it.placedBy(placed) }
+}
+
+/** The body [pick] is of; none for construction geometry. */
+private fun bodyOf(pick: Pick): String? = when (pick) {
+    is Pick.OnFace -> pick.key.body
+    is Pick.OnEdge -> pick.key.body
+    is Pick.OnVertex -> pick.key.body
+    is Pick.OnDatum -> null
 }
 
 /** Faces first, then edges, then vertices; construction geometry, which nothing is measured to yet, last. */

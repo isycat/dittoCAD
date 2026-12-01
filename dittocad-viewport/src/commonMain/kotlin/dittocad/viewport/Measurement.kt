@@ -3,6 +3,7 @@ package dittocad.viewport
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.curveSurfaceContact
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.FaceMesh
@@ -18,7 +19,10 @@ fun pickExact(scene: Scene, ray: Ray, tolerance: Tolerance = Tolerance.DEFAULT):
     val back = scene.afterSeen?.inverse()
     val afterLine = back?.let { Line(it.point(ray.origin), it.direction(ray.direction)) } ?: line
     return scene.bodies.withIndex().flatMap { (at, body) ->
-        val along = if (scene.isAfter(at)) afterLine else line
+        // A placed body is met where its volume stands, the ray gone back through its placement.
+        val along = (if (scene.isAfter(at)) afterLine else line).let { drawn ->
+            body.placement?.inverse()?.let { Line(it.point(drawn.origin), it.direction(drawn.direction)) } ?: drawn
+        }
         val reach = along.origin.distanceTo(body.body.bounds.center) + body.body.bounds.size.length
         body.body.faces.mapNotNull { face -> nearestHit(face, along, reach, tolerance)?.let { it to FaceKey(body.id, face) } }
     }.minByOrNull { it.first }?.second
@@ -43,13 +47,15 @@ fun meshClearance(a: BodyMesh, b: BodyMesh): Triple<Double, Vec3, Vec3> {
 /** The vertex of [from] nearest any triangle of [to], with the point it is nearest. */
 private fun nearestPair(from: BodyMesh, to: BodyMesh): Triple<Double, Vec3, Vec3> = nearestPair(from.faces, to.faces)
 
-private fun nearestPair(from: List<FaceMesh>, to: List<FaceMesh>): Triple<Double, Vec3, Vec3> {
-    val triangles = to.flatMap { face ->
-        (face.triangles.indices step 3).map { t ->
-            Triple(face.positions[face.triangles[t]], face.positions[face.triangles[t + 1]], face.positions[face.triangles[t + 2]])
-        }
+private fun nearestPair(from: List<FaceMesh>, to: List<FaceMesh>): Triple<Double, Vec3, Vec3> =
+    nearestPairOf(from.map { it.positions to it.triangles }, to.map { it.positions to it.triangles })
+
+// Of meshes given as their points and their triangles' corners, three to a triangle.
+private fun nearestPairOf(from: List<Pair<List<Vec3>, IntArray>>, to: List<Pair<List<Vec3>, IntArray>>): Triple<Double, Vec3, Vec3> {
+    val triangles = to.flatMap { (positions, corners) ->
+        (corners.indices step 3).map { t -> Triple(positions[corners[t]], positions[corners[t + 1]], positions[corners[t + 2]]) }
     }
-    return from.asSequence().flatMap { it.positions }.map { point ->
+    return from.asSequence().flatMap { it.first }.map { point ->
         val closest = triangles.map { (a, b, c) -> closestOnTriangle(point, a, b, c) }.minBy { it.distanceTo(point) }
         Triple(point.distanceTo(closest), point, closest)
     }.minBy { it.first }
@@ -82,16 +88,45 @@ internal fun closestOnSegment(p: Vec3, a: Vec3, b: Vec3): Vec3 {
  */
 data class Nearest(val distance: Double, val from: Vec3, val to: Vec3, val exact: Boolean)
 
-/** The [Nearest] points of the faces [a] and [b] meshes, which are within [meshTolerance] of them. */
-fun nearestOf(a: FaceMesh, b: FaceMesh, meshTolerance: Double, tolerance: Tolerance = Tolerance.DEFAULT): Nearest {
-    val forward = nearestPair(listOf(a), listOf(b))
-    val backward = nearestPair(listOf(b), listOf(a))
+/**
+ * The [Nearest] points of the faces [a] and [b] meshes, which are within [meshTolerance] of them, where they are drawn:
+ * each face's volume and mesh standing where it does, read through its placement ([placedA], [placedB]; null where it
+ * is drawn where it stands), never copied. The search runs where [a] stands, [b] read through the motion between them.
+ */
+fun nearestOf(
+    a: FaceMesh,
+    b: FaceMesh,
+    meshTolerance: Double,
+    tolerance: Tolerance = Tolerance.DEFAULT,
+    placedA: Transform? = null,
+    placedB: Transform? = null,
+): Nearest {
+    // [b] where [a] stands, and back.
+    val toA = between(placedA, placedB)
+    val fromA = toA?.inverse()
+    val bPoints = toA?.let { move -> ReadMoved(b.positions, move) } ?: b.positions
+    val forward = nearestPairOf(listOf(a.positions to a.triangles), listOf(bPoints to b.triangles))
+    val backward = nearestPairOf(listOf(bPoints to b.triangles), listOf(a.positions to a.triangles))
     val (meshed, from, to) = if (forward.first <= backward.first) forward else Triple(backward.first, backward.third, backward.second)
-    val settled = placesOn(a.face, from).flatMap { onA -> placesOn(b.face, to).mapNotNull { onB -> settle(onA, onB, from) } }
-        .filter { (p, q) -> on(a.face, p, tolerance) && on(b.face, q, tolerance) && p.distanceTo(q) <= meshed + 2 * meshTolerance }
+    val onB = { near: Vec3 ->
+        placesOn(b.face, fromA?.point(near) ?: near).map { on -> { at: Vec3 -> on(fromA?.point(at) ?: at).let { toA?.point(it) ?: it } } }
+    }
+    val settled = placesOn(a.face, from).flatMap { onA -> onB(to).mapNotNull { onB -> settle(onA, onB, from) } }
+        .filter { (p, q) ->
+            on(a.face, p, tolerance) && on(b.face, fromA?.point(q) ?: q, tolerance) && p.distanceTo(q) <= meshed + 2 * meshTolerance
+        }
         .minByOrNull { (p, q) -> p.distanceTo(q) }
-    return settled?.let { (p, q) -> Nearest(p.distanceTo(q), p, q, exact = true) } ?: Nearest(meshed, from, to, exact = false)
+    val drawn = { point: Vec3 -> placedA?.point(point) ?: point }
+    return settled?.let { (p, q) -> Nearest(p.distanceTo(q), drawn(p), drawn(q), exact = true) }
+        ?: Nearest(meshed, drawn(from), drawn(to), exact = false)
 }
+
+/** How a point placed by [to] is carried to where it stands under [from]; null where it is not moved. */
+private fun between(from: Transform?, to: Transform?): Transform? = when {
+    from == null -> to
+    to == null -> from.inverse()
+    else -> from.inverse() after to
+}?.takeUnless { it == Transform.IDENTITY }
 
 /**
  * Where on [face] a nearest point near [near] may lie, each as the nearest point of it to a point: inside, on its
@@ -130,3 +165,12 @@ internal fun on(face: Face, point: Vec3, tolerance: Tolerance): Boolean =
 private const val EDGES_TRIED = 2
 private const val SETTLED = 1e-11
 private const val SETTLE_STEPS = 200
+
+/** [points] moved by [move], each as it is read, none kept. */
+private class ReadMoved(private val points: List<Vec3>, private val move: Transform) :
+    AbstractList<Vec3>(),
+    RandomAccess {
+    override val size: Int get() = points.size
+
+    override fun get(index: Int): Vec3 = move.point(points[index])
+}

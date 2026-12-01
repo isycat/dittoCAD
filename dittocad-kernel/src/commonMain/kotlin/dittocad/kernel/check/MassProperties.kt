@@ -399,6 +399,10 @@ private fun Cone.widthsTo(level: Double): Double = (radius + slope * level).let 
     if (slope == 0.0) abs(width) * level else width * abs(width) / (2.0 * slope)
 }
 
+/** Whether [point] lies within the face's tight bounds, asked only where it lies within its [box], which holds them. */
+private fun Face.boxed(point: Vec3): Boolean =
+    box.contains(point, Tolerance.DEFAULT.linear) && bounds.contains(point, Tolerance.DEFAULT.linear)
+
 /**
  * The v from which `H` is integrated. On a surface that runs straight along v or round a circle, where the face reaches
  * no point the surface closes to, it is the v of the face's first vertex: `H` is then no larger than the face, however
@@ -415,12 +419,12 @@ private fun Face.baseLevel(): Double {
     closings.singleOrNull { holds(it) }?.let { return it.level }
     // A face reaches such a point where its edges come to it, or where its rings round the axis leave one unpaired.
     val reached = {
-        closings.isNotEmpty() && (closings.any { bounds.contains(it.point, Tolerance.DEFAULT.linear) } || turnsRound() != 0)
+        closings.isNotEmpty() && (closings.any { boxed(it.point) } || turnsRound() != 0)
     }
     val own = edges.firstOrNull()?.takeIf { (surface.linearInV || surface is Sphere || surface is Torus) && !reached() }
     // A sphere closes at both poles; a face whose loop runs round it once, as a dome's rim, reaches the one it holds.
     return own?.let { surface.parameters(it.startVertex.position).y }
-        ?: (closings.singleOrNull { bounds.contains(it.point, Tolerance.DEFAULT.linear) } ?: closings.singleOrNull())?.level
+        ?: (closings.singleOrNull { boxed(it.point) } ?: closings.singleOrNull())?.level
         ?: 0.0
 }
 

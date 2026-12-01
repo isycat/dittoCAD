@@ -80,11 +80,14 @@ import dittocad.viewport.Look
 import dittocad.viewport.Mark
 import dittocad.viewport.ModelFrame
 import dittocad.viewport.Picking
+import dittocad.viewport.Ray
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.annotate
 import dittocad.viewport.depthOf
+import dittocad.viewport.drawnAt
 import dittocad.viewport.lockedAbout
+import dittocad.viewport.placementOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
@@ -493,8 +496,8 @@ private class Picture(
         val ray = aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second)
         val face = { aim.picking.hitAt(ray)?.let { (key, depth) -> ModelHit.OnFace(ray.origin + ray.direction * depth, key) } }
         return when (val pick = pickAt(at)) {
-            is Pick.OnVertex -> ModelHit.OnVertex(pick.key.vertex.position, pick.key.body)
-            is Pick.OnEdge -> nearestOnEdge(pick.key.edge, ray)?.let { ModelHit.OnEdge(it, pick.key) } ?: face()
+            is Pick.OnVertex -> ModelHit.OnVertex(aim.scene.drawnAt(pick.key.body, pick.key.vertex.position), pick.key.body)
+            is Pick.OnEdge -> nearestOnEdgeDrawn(pick.key, ray)?.let { ModelHit.OnEdge(it, pick.key) } ?: face()
             is Pick.OnFace -> face()
             is Pick.OnDatum, null -> null
         }
@@ -536,10 +539,13 @@ private class Picture(
         val over = ray.origin + ray.direction * (depths.values.minOrNull() ?: (aim.camera.target - ray.origin).dot(ray.direction))
         val found = everythingAt(at).mapNotNull { pick ->
             when (pick) {
-                is Pick.OnVertex -> Triple(pick, pick.key.vertex.position, Snapped.VERTEX) to pick.key.body
+                is Pick.OnVertex -> Triple(pick, aim.scene.drawnAt(pick.key.body, pick.key.vertex.position), Snapped.VERTEX) to
+                    pick.key.body
                 is Pick.OnEdge -> {
                     val edge = pick.key.edge
-                    val point = nearestOnEdge(edge, ray) ?: edge.curve.point(edge.parameterOf(over))
+                    val back = aim.scene.placementOf(pick.key.body)?.inverse()
+                    val point = nearestOnEdgeDrawn(pick.key, ray)
+                        ?: aim.scene.drawnAt(pick.key.body, edge.curve.point(edge.parameterOf(back?.point(over) ?: over)))
                     Triple(pick, point, Snapped.EDGE) to pick.key.body
                 }
                 is Pick.OnFace -> depths[pick.key]?.let { Triple(pick, ray.origin + ray.direction * it, Snapped.FACE) to pick.key.body }
@@ -551,6 +557,16 @@ private class Picture(
             val (place, body) = found
             SnapPlace(name, place.second, place.third, BodyId(body), selectionOf(place.first))
         }
+    }
+
+    /**
+     * The point of [key]'s edge nearest [ray], where it is drawn: the ray gone back to where the edge's volume stands
+     * ([placementOf]), the point found there carried where it is drawn; null as [nearestOnEdge] finds none.
+     */
+    private fun nearestOnEdgeDrawn(key: EdgeKey, ray: Ray): Vec3? {
+        val placement = aim.scene.placementOf(key.body) ?: return nearestOnEdge(key.edge, ray)
+        val back = placement.inverse()
+        return nearestOnEdge(key.edge, Ray(back.point(ray.origin), back.direction(ray.direction), ray.from))?.let(placement::point)
     }
 
     /** Every face under [at] that may be picked, nearest first, those behind others too. */
@@ -1654,6 +1670,9 @@ internal fun faceMiddle(key: FaceKey): Vec3 {
     val corners = key.face.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }.distinct()
     return corners.fold(Vec3.ZERO) { sum, corner -> sum + corner } / corners.size.coerceAtLeast(1).toDouble()
 }
+
+/** The middle of [key] ([faceMiddle]) where the view draws it: its volume read through its placement. */
+internal fun Session.drawnMiddle(key: FaceKey): Vec3 = view.shown.drawnAt(key.body, faceMiddle(key))
 
 // How strongly the grid draws the X and Y axes.
 private const val AXIS_ALPHA = 0.7f

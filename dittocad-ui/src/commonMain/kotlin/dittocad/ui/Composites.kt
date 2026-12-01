@@ -43,7 +43,13 @@ fun Session.compositeOf(face: FaceKey): ElementId? = compositeOf(BodyId(face.bod
  * The feature that made [face] as the view sees it: its maker, but for a face of a composite seen as one solid, which
  * no child of it made as far as anything outside it knows (null then).
  */
-fun Session.seenMakerOf(face: FaceKey): FeatureId? = makerOf(face).takeIf { compositeOf(face) == null }
+fun Session.seenMakerOf(face: FaceKey): FeatureId? = ownerOf(face).takeIf { compositeOf(face) == null }
+
+/**
+ * The feature [face] is: the blend row that holds it where it is a round of a file's solid, named after the solid
+ * ([dittocad.model.evaluation.Evaluation.heldBlends]), else the feature that made it.
+ */
+fun Session.ownerOf(face: FaceKey): FeatureId = evaluation.heldBlends[face.face.name] ?: makerOf(face)
 
 /** Whether any of [bodies] is seen as a composite's one solid, so none of its children's numbers is to be offered. */
 fun Session.anyInComposite(bodies: Collection<String>): Boolean = bodies.any { compositeOf(BodyId(it)) != null }
@@ -52,7 +58,9 @@ fun Session.anyInComposite(bodies: Collection<String>): Boolean = bodies.any { c
  * The feature the inspector shows for [selection], as [featureOf] gives it, but none for picks on a composite seen as
  * one solid: its children are not what was picked.
  */
-fun Session.featureShownFor(selection: Selection): FeatureId? = featureOf(selection).takeIf { !picksInComposite(selection) }
+fun Session.featureShownFor(selection: Selection): FeatureId? =
+    (if (selection is Selection.Faces) selection.faces.map { ownerOf(it) }.distinct().singleOrNull() else featureOf(selection))
+        .takeIf { !picksInComposite(selection) }
 
 /** Whether [selection] picks anything on a composite seen as one solid: a face, an edge, a vertex or a body of it. */
 fun Session.picksInComposite(selection: Selection): Boolean = anyInComposite(

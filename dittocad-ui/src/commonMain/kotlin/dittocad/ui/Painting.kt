@@ -66,7 +66,17 @@ internal class Painting(part: Part, private val evaluation: Evaluation, private 
     fun outsideContext(shown: SceneBody): SceneBody = if (shown.color == partColour || materialOf(BodyId(shown.id)) != null) {
         shown
     } else {
-        SceneBody(shown.id, shown.body, shown.mesh, partColour, shown.faceColors, shown.finish, shown.faceFinishes, shown.shown)
+        SceneBody(
+            shown.id,
+            shown.body,
+            shown.mesh,
+            partColour,
+            shown.faceColors,
+            shown.finish,
+            shown.faceFinishes,
+            shown.shown,
+            shown.placement,
+        )
     }
 
     /** [body], made with [id], as the view draws it with [mesh]. */

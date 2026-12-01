@@ -3,6 +3,7 @@ package dittocad.ui
 import androidx.compose.runtime.mutableStateMapOf
 import dittocad.kernel.check.areaMoments
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Face
 import dittocad.viewport.FaceKey
@@ -34,14 +35,17 @@ class FaceMeasures(private val aside: (() -> Pair<Double, Vec3>, (Pair<Double, V
     /** How much area [faces] cover together, null while any is still being measured. */
     fun areaOf(faces: List<Face>): Double? = faces.sumOf { of(it)?.first ?: return null }
 
-    /** The centroid of [faces] by area, null while any is still being measured, or where they bound no area. */
-    fun centroidOf(faces: List<Face>): Vec3? {
+    /**
+     * The centroid of [faces] by area, null while any is still being measured, or where they bound no area; each face
+     * where [placementOf] it carries it, where it does ([placedMoment]).
+     */
+    fun centroidOf(faces: List<Face>, placementOf: (Face) -> Transform? = { null }): Vec3? {
         var area = 0.0
         var moment = Vec3.ZERO
         for (face in faces) {
             val (own, ownMoment) = of(face) ?: return null
             area += own
-            moment += ownMoment
+            moment += placedMoment(own, ownMoment, placementOf(face))
         }
         return centroidFrom(area, moment)
     }
@@ -52,12 +56,27 @@ class FaceMeasures(private val aside: (() -> Pair<Double, Vec3>, (Pair<Double, V
     }
 }
 
-/** The centroid of [faces] taken together: of their area, each face's exact. Null where they bound no area. */
-fun centroidOf(faces: List<FaceKey>): Vec3? {
-    val (area, moment) = faces.map { it.face.areaMoments() }
+/**
+ * The centroid of [faces] taken together: of their area, each face's exact. Null where they bound no area. Each face
+ * where [placementOf] its body carries it, where it does: a part placed among others draws its solid's own volume moved.
+ */
+fun centroidOf(faces: List<FaceKey>, placementOf: (String) -> Transform? = { null }): Vec3? {
+    val (area, moment) = faces.map { key ->
+        key.face.areaMoments().let { (own, ownMoment) ->
+            own to
+                placedMoment(own, ownMoment, placementOf(key.body))
+        }
+    }
         .fold(0.0 to Vec3.ZERO) { (area, moment), (own, ownMoment) -> area + own to moment + ownMoment }
     return centroidFrom(area, moment)
 }
+
+/**
+ * The first moment of an [area] whose own is [moment] where [placed] carries it, a rigid move: its centroid carried,
+ * times the area, the same area.
+ */
+internal fun placedMoment(area: Double, moment: Vec3, placed: Transform?): Vec3 =
+    placed?.let { it.direction(moment) + it.translation * area } ?: moment
 
 /** The centroid of an [area] whose first moment is [moment]; null where it is no area. */
 internal fun centroidFrom(area: Double, moment: Vec3): Vec3? =

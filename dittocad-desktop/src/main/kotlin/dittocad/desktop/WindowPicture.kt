@@ -9,6 +9,8 @@ import com.sun.jna.platform.win32.User32
 import com.sun.jna.platform.win32.WinDef
 import com.sun.jna.platform.win32.WinGDI
 import dittocad.render.SurfacePicture
+import org.jetbrains.skiko.SkiaLayer
+import org.jetbrains.skiko.toBufferedImage
 import java.awt.Rectangle
 import java.awt.RenderingHints
 import java.awt.Robot
@@ -25,10 +27,9 @@ private const val PW_CLIENTONLY = 1
 private const val BYTES_PER_PIXEL = 4
 
 /**
- * [picture] of the model drawn where it is shown, under nothing: Windows' picture of the window may miss the GPU's
- * surface, as it did of a window off the screen (2026-11-16, the F12 step of --window-check: "0.0% of its middle
- * coloured"), and the model's own picture, read back from the GPU, never does. Whatever the interface draws over the
- * model is left out of the screenshot there.
+ * [picture] of the model drawn where it is shown: Windows' picture of the window may miss the GPU's surface, as it did
+ * of a window off the screen (2026-11-16, the F12 step of --window-check: "0.0% of its middle coloured"), and the
+ * model's own picture, read back from the GPU, never does. [drawInterface] then puts back what lies over it.
  */
 private fun BufferedImage.drawModel(picture: SurfacePicture) {
     val model = BufferedImage(picture.width, picture.height, BufferedImage.TYPE_INT_RGB)
@@ -43,10 +44,26 @@ private fun BufferedImage.drawModel(picture: SurfacePicture) {
 }
 
 /**
+ * The interface Compose last drew, see-through over the viewport, laid over the picture at the picture's size: drawn
+ * while its bitmap is open, as the image read from it reads the bitmap's own memory, freed as it closes.
+ */
+private fun BufferedImage.drawInterface(layer: SkiaLayer) {
+    layer.screenshot()?.use { bitmap ->
+        val graphics = createGraphics()
+        try {
+            graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+            graphics.drawImage(bitmap.toBufferedImage(), 0, 0, width, height, null)
+        } finally {
+            graphics.dispose()
+        }
+    }
+}
+
+/**
  * What [window] shows: the screen's pixels where it is in front and wholly on its screen, exactly as the user sees it;
  * else from its own pixels: Windows draws the window, the GPU's surface with the model under the interface included,
  * into a picture of its own, so what covers it, or a screen it is partly off, does not show (PrintWindow with
- * PW_RENDERFULLCONTENT), with [model]'s picture over the viewport. Fails where the window is not open or the platform
+ * PW_RENDERFULLCONTENT), with [model]'s picture in the viewport and the interface over it. Fails where the window is not open or the platform
  * is not Windows.
  */
 internal fun pictureOf(window: Window?, model: () -> SurfacePicture? = { null }): Result<ImageBitmap> = runCatching {
@@ -83,7 +100,10 @@ internal fun pictureOf(window: Window?, model: () -> SurfacePicture? = { null })
         // Windows leaves the alpha byte unset; an RGB image ignores it.
         val image = BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)
         pixels.read(0, (image.raster.dataBuffer as DataBufferInt).data, 0, width * height)
-        model()?.let { image.drawModel(it) }
+        model()?.let { picture ->
+            image.drawModel(picture)
+            findLayer(window)?.let { image.drawInterface(it) }
+        }
         image.toComposeImageBitmap()
     } finally {
         gdi.DeleteObject(bitmap)

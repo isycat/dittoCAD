@@ -1,5 +1,6 @@
 package dittocad.viewport
 
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.tan
@@ -8,16 +9,47 @@ import kotlin.math.tan
  * [camera]'s projection into a [width] by [height] pixel image, its basis worked out once: what projects the many
  * points of a frame, where [Camera.project] works it out again for each.
  */
-class Projector(camera: Camera, val width: Int, val height: Int) {
-    private val eye = camera.eye
-    private val forward = camera.forward
-    private val right = camera.right
-    private val up = right cross forward
-    private val parallel = camera.orthographic
-    private val focal = height / (2.0 * tan(camera.fieldOfView / 2))
-    private val distance = camera.distance
+class Projector private constructor(
+    private val sight: Sight,
+    private val parallel: Boolean,
+    private val focal: Double,
+    private val distance: Double,
+    val width: Int,
+    val height: Int,
+) {
+    /** Where the eye is, and the axes it looks along and across. */
+    private class Sight(val eye: Vec3, val forward: Vec3, val right: Vec3, val up: Vec3)
+
+    constructor(camera: Camera, width: Int, height: Int) : this(
+        Sight(camera.eye, camera.forward, camera.right, camera.right cross camera.forward),
+        camera.orthographic,
+        height / (2.0 * tan(camera.fieldOfView / 2)),
+        camera.distance,
+        width,
+        height,
+    )
+
+    private val eye = sight.eye
+    private val forward = sight.forward
+    private val right = sight.right
+    private val up = sight.up
     private val middleX = width / 2.0
     private val middleY = height / 2.0
+
+    /**
+     * What projects a point as this projects it moved by [move], a rigid motion or one in a mirror: the eye and its axes
+     * carried back instead, so what a placed body holds in its own frame is put on the screen with no point of it moved.
+     */
+    fun movedBy(move: Transform): Projector = move.inverse().let { back ->
+        Projector(
+            Sight(back.point(eye), back.direction(forward), back.direction(right), back.direction(up)),
+            parallel,
+            focal,
+            distance,
+            width,
+            height,
+        )
+    }
 
     /** The pixel [p] projects to, with its depth along the view from the eye, or null behind the eye; nothing is behind a parallel view. */
     fun project(p: Vec3): Projected? {

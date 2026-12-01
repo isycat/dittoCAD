@@ -22,6 +22,7 @@ import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.mesh.movedTo
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.letGoOfReads
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.DrawingId
@@ -254,6 +255,17 @@ class Session(
     /** Whether a sketch's regions apart from each other, swept together, go on as a derived volume each. */
     var splitsRegions: Boolean by mutableStateOf(false)
 
+    /**
+     * Whether the parts' overlaps are looked for at all, as the settings say ([Modelling.checksCollisions]): switched
+     * off, the search under way stops and nothing is warned of; on, it looks again.
+     */
+    var checksCollisions: Boolean = true
+        set(checked) {
+            if (field == checked) return
+            field = checked
+            findCollisions(document)
+        }
+
     /** Whether code volumes offer their top-level vals' values as controls, as well as their parameters'. */
     var offerValues: Boolean by mutableStateOf(true)
 
@@ -329,18 +341,33 @@ class Session(
     /** Starts a drag that changes the document as it goes; [endGesture] makes all it changed one edit. */
     fun beginGesture() {
         dragDropped = false
+        gestureBuilt = resultOf(active).holds
         if (toolStart != null) dragInTool = document else gestureStart = document
     }
 
     /** Takes back the drag under way, where one is, as if it had never begun; whether one was. */
     private fun dropDrag(): Boolean {
         val start = gestureStart ?: return false
+        gestureBuilt = false
         gestureStart = null
         dragDropped = true
         view.dragging = null
         if (start != document) show(start)
         return true
     }
+
+    /**
+     * The part as last made where it built, during a drag that began on a part that built, or as it is made now: what a
+     * step reads where things stand, so a step past where the part builds leaves the next one nothing missing to read.
+     */
+    internal val madeFrom: PartResult get() {
+        val now = resultOf(active)
+        if (!gestureBuilt || now.holds) return now
+        return lastGood[active] ?: now
+    }
+
+    // Whether the part built as the drag under way began.
+    private var gestureBuilt = false
 
     /** The document as the drag under way began, or as it is where none is. */
     val gestureFrom: Document get() = (if (toolStart != null) dragInTool else gestureStart) ?: document
@@ -377,6 +404,7 @@ class Session(
     /** Ends the drag [beginGesture] started: what it changed becomes one edit that can be undone, or part of the open tool. */
     fun endGesture() {
         dragDropped = false
+        gestureBuilt = false
         if (toolStart != null) {
             dragInTool = null
             return
@@ -468,6 +496,9 @@ class Session(
     var loading: Loading? by mutableStateOf(null)
         internal set
 
+    /** What counts [loading] across all the parts as they mesh, while the document opens. */
+    internal var openCount: OpenCount? = null
+
     /**
      * Why the latest evaluation gave no result, a fault having stopped it; null once one does. The model stands as it
      * was before, and the window waits on nothing: what was being made is not kept, as any making that fails.
@@ -508,6 +539,7 @@ class Session(
         val asked = ++revision
         evaluating = true
         loading = Loading(meshed = 0, of = null)
+        openCount = OpenCount(opened.partsMade())
         val shown = Units.shown
         val seen = seenNow()
         val queued = TimeSource.Monotonic.markNow()
@@ -550,6 +582,7 @@ class Session(
         findCollisions(opened)
         evaluating = false
         loading = null
+        openCount = null
         // An assembly, parts held by joints, opens looked at whole, every part's faces to pick, as other systems open one.
         val held = opened.joints.isNotEmpty() || opened.assemblies.isNotEmpty() || opened.places.isNotEmpty()
         if (opened.parts.size > 1 && held) view.enterPart(null)
@@ -858,7 +891,10 @@ class Session(
         val made = next.apartIn(editedPart, shownApart)
         // The other parts placed with it as the window will draw them, from where the view stands ([placedAhead]).
         val seen = seenNow()
-        val evaluating = { engine.evaluate(made, before, drawn, shown, dragging).placedFrom(seen, before) }
+        // A step past where the part builds shows it as it last built, the drag having begun where it did.
+        val kept = active
+        val good = lastGood[kept]?.takeIf { dragging && gestureBuilt }
+        val evaluating = { engine.evaluate(made, before, drawn, shown, dragging).keptGood(kept, good).placedFrom(seen, before) }
         running({ evaluating().also { measurePicked(it, before, picked) } }) { ended ->
             ended.fold({ placedForNow(it) { placed -> evaluated(next, asked, Result.success(placed), dragging) } }) {
                 evaluated(next, asked, ended, dragging)
@@ -884,6 +920,9 @@ class Session(
         val solved = solvedIn(next, result).also { if (document === next) document = it }
         if (!followsLinks(result)) shown(solved, asked, result, dragging)
     }
+
+    /** [atRest], for a search finished where nothing runs beside the engine ([searchCollisions]) as it ends. */
+    internal val comeToRest: () -> Unit = ::atRest
 
     /**
      * Once nothing works behind the document: what the searches read of the shapes of parts not open is let go, read
@@ -1008,21 +1047,29 @@ class Session(
      * none. A later search drops this one, the pair it is in the middle of included. Where nothing runs beside the
      * engine ([Evaluations.hasBesides]), the search waits for [searchCollisions]: an opening never waits for it.
      */
+    // The parts the last collision search left out ([SearchSkips]): the next is found from them.
+    private var searchSkips: SearchSkips? = null
+
     private fun findCollisions(made: Document) {
-        val placing = evaluated.placing.takeIf { made.parts.size > 1 }
-        if (placing == null) {
+        val parts = evaluated.parts
+        // None of it where the check is off, in the settings or on the document; else its parts but those left out.
+        val skips = made.takeIf { checksCollisions && !it.ignoreOverlaps }?.let { SearchSkips.of(it, searchSkips) }
+        searchSkips = skips
+        val placing = evaluated.placing.takeIf { skips != null && skips.searched > 1 }
+        if (skips == null || placing == null) {
             dropCollisionSearch(null)
-            if (made.parts.size < 2) colliding = null
+            if (skips == null || skips.searched < 2) colliding = null
             return
         }
-        val parts = evaluated.parts
         // The meshes the view draws: a pair whose meshes only touch is never intersected exactly (report 572).
         val meshOf = { id: PartId, body: Body -> parts[id]?.meshes?.byBody?.get(body)?.first }
+        // A part left out has no volume to the search. Where one no edit changed was left out or put back, every part's
+        // box is looked at again, those standing as they did kept, and every answer that still holds kept.
+        val evaluationOf = { id: PartId -> parts[id]?.evaluation?.takeIf { skips.searches(id) } ?: unevaluated.evaluation }
         // From the search under way, if any, which it is dropped for; else the collisions last found.
-        val evaluationOf = { id: PartId -> parts[id]?.evaluation ?: unevaluated.evaluation }
         val search = Colliding.Search(
             made, evaluationOf, placing, colliding.takeIf { collisionSearch == null }, meshOf = meshOf, meshTolerance = CHORD_TOLERANCE,
-            width = evaluations.behindWidth, onOwnThreads = true, madeFrom = parts, previous = collisionSearch,
+            width = 1, onOwnThreads = true, madeFrom = parts.takeIf { !skips.moved }, previous = collisionSearch,
         )
         dropCollisionSearch(search)
         collisionSearch = search
@@ -1034,24 +1081,31 @@ class Session(
         }
         if (!evaluations.hasBesides) return
         val told = CollisionSearchTold()
-
-        // One pair behind after another while it is the search wanted, each collision shown as soon as it is found.
-        fun searchOn(asked: Colliding.Search) {
-            if (collisionSearch !== asked) return
-            asked.toShow(colliding)?.let { colliding = it }
-            told.after(asked, colliding?.collisions?.size ?: 0)
-            if (asked.done) {
-                collisionSearch = null
-                collisionPairsAsked += asked.asked
-                collisionPartsHeld += asked.partsHeld
-                collisionPartsTallied += asked.partsTallied
-                if (!evaluating) atRest()
-            } else {
-                evaluations.runBehind(asked::step, ::searchOn)
-            }
-        }
         // Its pairs found and the first asked behind the engine, never on the window's thread.
-        evaluations.runBehind(search::step, ::searchOn)
+        evaluations.runBehind(search::step) { searchOn(it, told) }
+    }
+
+    /**
+     * One pair behind after another while [asked] is the search wanted, each collision shown as soon as it is found.
+     * While an edit is worked out or a drag is under way it steps aside: the search that edit or drag ends with takes
+     * over from it, what it answered kept ([Colliding.Search]).
+     */
+    private fun searchOn(asked: Colliding.Search, told: CollisionSearchTold) {
+        if (collisionSearch !== asked) return
+        asked.toShow(colliding)?.let { colliding = it }
+        // What was read of the shapes of the parts no pair being asked or next reads is let go now, not when the document
+        // comes to rest: the open part's stays, as dragging its faces reads it.
+        asked.partsResting().forEach { part -> if (part != active) resultOf(part).evaluation.bodies.values.forEach(Body::letGoOfReads) }
+        told.after(asked, colliding?.collisions?.size ?: 0)
+        if (asked.done) {
+            collisionSearch = null
+            collisionPairsAsked += asked.asked
+            collisionPartsHeld += asked.partsHeld
+            collisionPartsTallied += asked.partsTallied
+            if (!evaluating) atRest()
+        } else if (!evaluating && !gesturing) {
+            evaluations.runBehind(asked::step) { searchOn(it, told) }
+        }
     }
 
     /** The other parts' volumes the last evaluation placed as the window draws them ([placedAhead]). */
@@ -1240,11 +1294,11 @@ const val PART_NAME = "Part"
 /** Code typed over a code volume's [source] and not run: it holds while the volume's code is still that [source]. */
 data class CodeDraft(val source: String, val value: TextFieldValue)
 
-/** How far a document's loading has come: [meshed] volumes of [of], null while they are still being made. */
-data class Loading(val meshed: Int, val of: Int?) {
-    /** The share done, 0 to 1, or null while there is nothing yet to count. */
-    val share: Float? get() = of?.takeIf { it > 0 }?.let { meshed.toFloat() / it }
-}
+/**
+ * How far a document's loading has come: [meshed] volumes of [of] found so far, null while none are, and [share], 0 to 1,
+ * of all its parts made and meshed, which only grows.
+ */
+data class Loading(val meshed: Int, val of: Int?, val share: Float = 0f)
 
 /** How the volumes [feature] of the part being edited acts on changed with edits elsewhere; null where they did not. */
 internal fun Session.targetChangeOf(feature: FeatureId): TargetChange? = targetsBefore[active]?.changeOf(feature, evaluation)

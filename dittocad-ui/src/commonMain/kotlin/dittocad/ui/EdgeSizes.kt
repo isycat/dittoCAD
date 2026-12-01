@@ -2,6 +2,7 @@ package dittocad.ui
 
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Edge
 import dittocad.numbers.Notation
@@ -10,6 +11,7 @@ import dittocad.viewport.Annotation
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
 import dittocad.viewport.VertexKey
+import dittocad.viewport.placedBy
 import kotlin.math.PI
 import kotlin.math.acos
 
@@ -35,13 +37,22 @@ class EdgesRelation(val angle: Double?, val distance: Double, val from: Vec3, va
 /** Whether two edges' lines meet, as [EdgesRelation.distance] says: nearer than this, in millimetres. */
 fun EdgesRelation.meets(): Boolean = distance <= MEETS
 
-/** How straight edges [a] and [b] stand to each other; null where either is not straight. */
-fun relationOf(a: Edge, b: Edge): EdgesRelation? {
-    val one = a.curve as? Line ?: return null
-    val other = b.curve as? Line ?: return null
+/**
+ * How straight edges [a] and [b] stand to each other where they are drawn, each's volume carried by its placement
+ * ([placedA], [placedB]; null where it is drawn where it stands); null where either is not straight.
+ */
+fun relationOf(a: Edge, b: Edge, placedA: Transform? = null, placedB: Transform? = null): EdgesRelation? {
+    val one = (a.curve as? Line ?: return null).let { line ->
+        placedA?.let { Line(it.point(line.origin), it.direction(line.direction)) }
+            ?: line
+    }
+    val other = (b.curve as? Line ?: return null).let { line ->
+        placedB?.let { Line(it.point(line.origin), it.direction(line.direction)) }
+            ?: line
+    }
     val (d1, d2) = one.direction.normalized() to other.direction.normalized()
     val square = d1 cross d2
-    val middle = a.midpoint
+    val middle = a.midpoint.let { placedA?.point(it) ?: it }
     if (square.length <= PARALLEL) {
         // From the first edge's middle, square across to the second's line.
         val foot = other.origin + d2 * ((middle - other.origin) dot d2)
@@ -66,12 +77,24 @@ fun edgeSizes(edges: List<EdgeKey>, facesOf: (EdgeKey) -> List<FaceKey>, facing:
     edgeSizesFacing(edges, facesOf, notation)(facing)
 
 /** [edgeSizes], worked out once: only a whole circle's radius, drawn square to the view, is drawn anew for each way it faces. */
-internal fun edgeSizesFacing(edges: List<EdgeKey>, facesOf: (EdgeKey) -> List<FaceKey>, notation: Notation): (Vec3) -> List<Annotation> =
-    when (edges.size) {
-        1 -> edgeSize(edges.single(), facesOf(edges.single()), notation).let { size -> { facing -> listOf(size(facing)) } }
-        2 -> edgesRelation(edges[0].edge, edges[1].edge, notation).let { { _ -> it } }
-        else -> { _ -> emptyList() }
+internal fun edgeSizesFacing(
+    edges: List<EdgeKey>,
+    facesOf: (EdgeKey) -> List<FaceKey>,
+    notation: Notation,
+    // Where each body's edges are drawn from where its volume stands ([dittocad.viewport.placementOf]).
+    placementOf: (String) -> Transform? = { null },
+): (Vec3) -> List<Annotation> = when (edges.size) {
+    1 -> {
+        // Worked out where its volume stands, drawn where it is placed: the view's way looked along carried back there.
+        val placement = placementOf(edges.single().body)
+        val back = placement?.inverse()
+        edgeSize(edges.single(), facesOf(edges.single()), notation).let { size ->
+            { facing -> listOf(size(back?.direction(facing) ?: facing).placedBy(placement)) }
+        }
     }
+    2 -> edgesRelation(edges[0], edges[1], notation, placementOf).let { { _ -> it } }
+    else -> { _ -> emptyList() }
+}
 
 private fun edgeSize(key: EdgeKey, faces: List<FaceKey>, notation: Notation): (Vec3) -> Annotation {
     val edge = key.edge
@@ -100,20 +123,24 @@ private fun edgeSize(key: EdgeKey, faces: List<FaceKey>, notation: Notation): (V
     return { size }
 }
 
-private fun edgesRelation(a: Edge, b: Edge, notation: Notation): List<Annotation> {
-    val relation = relationOf(a, b) ?: return emptyList()
+private fun edgesRelation(first: EdgeKey, second: EdgeKey, notation: Notation, placementOf: (String) -> Transform?): List<Annotation> {
+    val (a, b) = first.edge to second.edge
+    val (placedA, placedB) = placementOf(first.body) to placementOf(second.body)
+    val relation = relationOf(a, b, placedA, placedB) ?: return emptyList()
     val distance = relation.takeIf { !it.meets() }
         ?.let { Annotation.Span(it.from, it.to, null, notation.length(it.distance)) }
     val angle = relation.angle?.let { angle ->
         val vertex = relation.from
 
-        // Each arm along its edge, towards the edge's far side from where the lines come nearest.
-        fun arm(edge: Edge): Vec3 {
-            val direction = (edge.curve as Line).direction.normalized()
-            val far = listOf(edge.startVertex.position, edge.endVertex.position).maxBy { it.distanceTo(vertex) }
+        // Each arm along its edge, where drawn, towards the edge's far side from where the lines come nearest.
+        fun arm(edge: Edge, placed: Transform?): Vec3 {
+            val direction = (edge.curve as Line).direction.normalized().let { placed?.direction(it) ?: it }
+            val far = listOf(edge.startVertex.position, edge.endVertex.position).map {
+                placed?.point(it) ?: it
+            }.maxBy { it.distanceTo(vertex) }
             return if (((far - vertex) dot direction) < 0) -direction else direction
         }
-        val (from, to) = arm(a) to arm(b)
+        val (from, to) = arm(a, placedA) to arm(b, placedB)
         val reach = minOf(a, b, compareBy { measuresOf(it).length }).let { measuresOf(it).length } * ARC_SHARE
         Annotation.Angle(vertex, from, to, reach, notation.angle(acos((from dot to).coerceIn(-1.0, 1.0))))
             .takeIf { angle > 0.0 && reach > 0.0 }
@@ -125,11 +152,17 @@ private fun edgesRelation(a: Edge, b: Edge, notation: Notation): List<Annotation
  * What picked vertices show on the model, written in [notation]: one vertex where it is, as x, y and z; two the
  * distance between them.
  */
-fun vertexSizes(vertices: List<VertexKey>, notation: Notation): List<Annotation> = when (vertices.size) {
-    1 -> vertices.single().vertex.position.let { at ->
+fun vertexSizes(vertices: List<VertexKey>, notation: Notation, placementOf: (String) -> Transform? = { null }): List<Annotation> {
+    // Each where it is drawn, its volume read through its placement.
+    val at = { key: VertexKey -> key.vertex.position.let { point -> placementOf(key.body)?.point(point) ?: point } }
+    return vertexSizesAt(vertices.map(at), notation)
+}
+
+private fun vertexSizesAt(points: List<Vec3>, notation: Notation): List<Annotation> = when (points.size) {
+    1 -> points.single().let { at ->
         listOf(Annotation.Note(at, "(${notation.coordinates(at.x, at.y, at.z)})", beside = true))
     }
-    2 -> vertices.map { it.vertex.position }.let { (a, b) -> listOf(Annotation.Span(a, b, null, notation.length(a.distanceTo(b)))) }
+    2 -> points.let { (a, b) -> listOf(Annotation.Span(a, b, null, notation.length(a.distanceTo(b)))) }
     else -> emptyList()
 }
 

@@ -46,30 +46,25 @@ class Rasterizer(private val background: Rgb = BACKGROUND, private val edgeColor
         val model = Target(width, height, background.argb())
         // Made only for a scene with a face in the faded layer.
         val layer by lazy { Target(width, height, CLEAR) }
-        val inLayer by lazy { Pass(layer, camera) }
-        // The bodies after the scene's own, where they stand, drawn where the scene carries them ([Scene.afterSeen]).
-        val afterInLayer by lazy { Pass(layer, camera, scene.afterSeen) }
-        val fadedBodies = ArrayList<Pair<SceneBody, Boolean>>()
-        val inModel = Pass(model, camera)
-        val afterInModel = Pass(model, camera, scene.afterSeen)
+        // Each body's points drawn where it is drawn: through its placement ([SceneBody.placement]), and those after the
+        // scene's own where the scene carries them ([Scene.afterSeen]); one pass for the model, and one for the layer.
+        val passes = HashMap<Transform?, Pair<Pass, Lazy<Pass>>>()
+        fun passesOf(at: Int): Pair<Pass, Lazy<Pass>> = scene.drawnPlacement(at).let { seen ->
+            passes.getOrPut(seen) { Pass(model, camera, seen) to lazy { Pass(layer, camera, seen) } }
+        }
+        val fadedBodies = ArrayList<Int>()
         var anyFaded = false
         scene.bodies.forEachIndexed { at, body ->
-            val after = scene.isAfter(at)
-            val modelPass = if (after) afterInModel else inModel
+            val (modelPass, layerPass) = passesOf(at)
             var anyModel = false
             for (face in body.mesh.faces) {
                 val id = scene.idOf(FaceKey(body.id, face.face))
                 val faded = marks.getOrNull(id)?.layer == MarkLayer.FADED
                 anyModel = anyModel || !faded
                 anyFaded = anyFaded || faded
-                val pass = when {
-                    !faded -> modelPass
-                    after -> afterInLayer
-                    else -> inLayer
-                }
-                pass.face(face, body.colorOf(face.face), id)
+                (if (faded) layerPass.value else modelPass).face(face, body.colorOf(face.face), id)
             }
-            if (anyModel) body.mesh.edges.forEach { modelPass.edge(it, model) } else fadedBodies += body to after
+            if (anyModel) body.mesh.edges.forEach { modelPass.edge(it, model) } else fadedBodies += at
         }
         if (!anyFaded) return RenderedFrame(width, height, model.colors, model.ids, model.depth)
         // The layer shows where its nearest surface is in front of the model's; its edges where both leave them seen.
@@ -79,9 +74,9 @@ class Rasterizer(private val background: Rgb = BACKGROUND, private val edgeColor
                 layer.ids[index] = 0
             }
         }
-        fadedBodies.forEach { (body, after) ->
-            val pass = if (after) afterInLayer else inLayer
-            body.mesh.edges.forEach { pass.edge(it, layer, model) }
+        fadedBodies.forEach { at ->
+            val pass = passesOf(at).second.value
+            scene.bodies[at].mesh.edges.forEach { pass.edge(it, layer, model) }
         }
         return RenderedFrame(width, height, model.colors, model.ids, model.depth, FadedPixels(layer.colors, layer.ids))
     }

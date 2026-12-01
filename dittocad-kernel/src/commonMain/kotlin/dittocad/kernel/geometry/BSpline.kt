@@ -775,16 +775,51 @@ data class BSplineCurve(val degree: Int, val knots: List<Double>, val points: Li
 
     internal fun secondDerivative(t: Double): Vec3 = jet(t).second
 
-    private val seeds: List<Pair<Double, Vec3>> by lazy { spread.map { it.t to it.point } }
+    /**
+     * What is read once of the curve for its searches and divisions, each part the first time it is asked for: let go
+     * when the document comes to rest but for the parts in use ([AtRest]), and read again, the same, when next asked for.
+     * Published whole: a thread that reads it as another reads it anew takes one or the other, never one half made. Kept
+     * for good, the reads of the RC buggy's curves held 50 MB at rest (2026-12-01).
+     */
+    private inner class CurveRead : Forgettable {
+        /** The curve at each of its spread of parameters, with its derivative there: one evaluation each, as the point alone. */
+        val spread: List<Moving> by lazy { basis.samples.map(::moved) }
 
-    /** The curve at each of its spread of parameters, with its derivative there: one evaluation each, as the point alone. */
-    private val spread: List<Moving> by lazy { basis.samples.map(::moved) }
+        /** [spread]'s points in a tree: the nearest of a thousand found in a few dozen tests. */
+        val seedTree: BoxTree by lazy { BoxTree(spread.map { Aabb(it.point, it.point) }) }
 
-    /** [seeds] in a tree: the nearest of a thousand found in a few dozen tests. */
-    private val seedTree: BoxTree by lazy { BoxTree(seeds.map { Aabb(it.second, it.second) }) }
+        /** How far each of the spread lies from the furthest of its neighbours: a point of the curve between lies within that of one of them. */
+        val covers: List<Double> by lazy {
+            spread.indices.map { i ->
+                listOfNotNull(spread.getOrNull(i - 1), spread.getOrNull(i + 1)).maxOfOrNull { it.point.distanceTo(spread[i].point) } ?: 0.0
+            }
+        }
+
+        val widestCover: Double by lazy { covers.max() }
+
+        val measured: Measured by lazy(LazyThreadSafetyMode.PUBLICATION) { Measured() }
+
+        override fun forget() {
+            if (readNow === this) readNow = null
+        }
+    }
+
+    @Volatile
+    private var readNow: CurveRead? = null
+
+    /** What is read once of the curve ([CurveRead]): as read, or read now. */
+    private val read: CurveRead get() = readNow ?: CurveRead().also {
+        readNow = it
+        AtRest.list(it)
+    }
+
+    /** What is read of the curve, where it has been read since last let go: what [AtRest] keeps for a part in use. */
+    internal val readKept: Forgettable? get() = readNow
 
     /** The parameter of the seed nearest [p], the first of several as near. */
-    private fun nearestSeed(p: Vec3): Double = seeds[checkNotNull(seedTree.nearest(p) { seeds[it].second.distanceTo(p) })].first
+    private fun nearestSeed(p: Vec3): Double = read.let { r ->
+        r.spread[checkNotNull(r.seedTree.nearest(p) { r.spread[it].point.distanceTo(p) })].t
+    }
 
     /**
      * The nearest of a spread of the curve's points, refined within its smooth stretch ([within]), and within the next
@@ -827,15 +862,6 @@ data class BSplineCurve(val degree: Int, val knots: List<Double>, val points: Li
     /** Whether the curve comes to rest at its start, and at its end. */
     private val rests: Pair<Boolean, Boolean> by lazy { restingEnds(points.map { listOf(it) }, Aabb.of(points).size.length) }
 
-    /** How far each of the spread lies from the furthest of its neighbours: a point of the curve between lies within that of one of them. */
-    private val covers: List<Double> by lazy {
-        seeds.indices.map { i -> neighboursOf(i).maxOfOrNull { it.distanceTo(seeds[i].second) } ?: 0.0 }
-    }
-
-    private val widestCover: Double by lazy { covers.max() }
-
-    private fun neighboursOf(i: Int): List<Vec3> = listOfNotNull(seeds.getOrNull(i - 1), seeds.getOrNull(i + 1)).map { it.second }
-
     /**
      * The parameters of each of the spread near enough that a point of the curve beside it may lie nearer [p] than [gap]
      * ([leastBeside]), the nearest first, each with where a step from it heads, its bend read from its neighbours: a search
@@ -844,19 +870,21 @@ data class BSplineCurve(val degree: Int, val knots: List<Double>, val points: Li
      */
     private fun dips(p: Vec3, gap: Double): List<Pair<Double, Double>> {
         val found = ArrayList<CurveDip>()
-        for (i in seedTree.holding(p, gap + widestCover)) {
+        val read = read
+        val spread = read.spread
+        for (i in read.seedTree.holding(p, gap + read.widestCover)) {
             val point = spread[i].point
             val slope = spread[i].derivative
-            val lower = seeds.getOrNull(i - 1)
-            val higher = seeds.getOrNull(i + 1)
+            val lower = spread.getOrNull(i - 1)
+            val higher = spread.getOrNull(i + 1)
             val least = when {
                 slope.length > 0.0 && (lower != null || higher != null) ->
-                    leastBeside(p, point, lower?.second, higher?.second, slope.normalized())
-                else -> p.distanceTo(point) - covers[i]
+                    leastBeside(p, point, lower?.point, higher?.point, slope.normalized())
+                else -> p.distanceTo(point) - read.covers[i]
             }
             if (!(least < gap)) continue
-            val t = seeds[i].first
-            val turn = bend(t - (lower?.first ?: 0.0), (higher?.first ?: 0.0) - t, lower?.second, point, higher?.second)
+            val t = spread[i].t
+            val turn = bend(t - (lower?.t ?: 0.0), (higher?.t ?: 0.0) - t, lower?.point, point, higher?.point)
             found.add(CurveDip(least, t, t + headed(point, slope, turn, p, basis.reach)))
         }
         found.sortBy { it.least }
@@ -1070,7 +1098,7 @@ data class BSplineCurve(val degree: Int, val knots: List<Double>, val points: Li
      * The curve measured at each of its spread of parameters and between each and the next ([Measured]), for a
      * division from [from] to [to] that runs over at least half the curve: one shorter asks after too little of it.
      */
-    private fun sharedFor(from: Double, to: Double): Measured? = if (abs(to - from) * 2.0 >= this.to - this.from) measured else null
+    private fun sharedFor(from: Double, to: Double): Measured? = if (abs(to - from) * 2.0 >= this.to - this.from) read.measured else null
 
     /**
      * The curve at each of its spread of parameters, at the middle between each and the next, and arriving at each
@@ -1099,8 +1127,6 @@ data class BSplineCurve(val degree: Int, val knots: List<Double>, val points: Li
         /** The curve arriving at [t] from below, where [t] is a break it may crease at; null otherwise. */
         fun arriving(t: Double): Bent? = arrivals[t]
     }
-
-    private val measured: Measured by lazy(LazyThreadSafetyMode.PUBLICATION) { Measured() }
 
     /** The curve's point at a parameter, how fast it moves there and how much it bends there. */
     private class Bent(val point: Vec3, val speed: Double, val bend: Double)
@@ -2187,10 +2213,15 @@ data class BSplineSurface(
      * the least and most of its parameters: none proves it comes that near no part of the surface, with no search of it.
      */
     internal fun piecesMet(origin: Vec3, direction: Vec3, length: Double, margin: Double): List<Pair<Vec2, Vec2>> =
-        pieceTree.meeting(origin, direction, length, margin).map { at ->
-            val (i, j) = basisU.pieces[at / basisV.pieces.size] to basisV.pieces[at % basisV.pieces.size]
-            Vec2(knotsU[i], knotsV[j]) to Vec2(knotsU[i + 1], knotsV[j + 1])
-        }
+        pieceTree.meeting(origin, direction, length, margin).map(::pieceAt)
+
+    /** The surface's spread of points moved along its normal, as an offset's are, searched through [pieceTree] ([MovedSpread]). */
+    internal val movedSpread: MovedSpread get() = MovedSpread(pieceTree, basisU, basisV, ::spreadAt)
+
+    private fun pieceAt(at: Int): Pair<Vec2, Vec2> {
+        val (i, j) = basisU.pieces[at / basisV.pieces.size] to basisV.pieces[at % basisV.pieces.size]
+        return Vec2(knotsU[i], knotsV[j]) to Vec2(knotsU[i + 1], knotsV[j + 1])
+    }
 
     private companion object {
         /** Where in [sums] the functions along u start: after the sums themselves. */

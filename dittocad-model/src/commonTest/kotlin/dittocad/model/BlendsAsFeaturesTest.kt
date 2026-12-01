@@ -3,6 +3,7 @@ package dittocad.model
 import dittocad.exchange.step.StepExport
 import dittocad.exchange.step.StepSolid
 import dittocad.kernel.check.facesMeasured
+import dittocad.kernel.construct.RoundWork
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Sphere
@@ -18,6 +19,8 @@ import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureId
+import dittocad.model.document.FrozenLoop
+import dittocad.model.document.FrozenSegment
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
@@ -27,6 +30,8 @@ import dittocad.model.evaluation.withBlendsAsFeatures
 import dittocad.model.evaluation.withHeldBlendsOff
 import dittocad.model.exchange.StepDocuments
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -142,6 +147,20 @@ class BlendsAsFeaturesTest {
     }
 
     @Test
+    fun aHeldFilletSizedAgainAndAgainIsTakenOffOnce() {
+        val read = readBack(Part().adding("block", block).first.adding("round", BlendFeature(topEdges, "3 mm")).first)
+        val row = read.rows().single()
+        val evaluator = Evaluator()
+        bodyOf(read, evaluator)
+        val before = RoundWork.removals
+        // As a search for the size that fits tries one size after another, or a drag of the fillet's size goes on.
+        for (size in listOf("2 mm", "2.5 mm", "1.5 mm")) {
+            bodyOf(read.updating(row) { it.copy(definition = (it.definition as BlendFeature).copy(size = size)) }, evaluator)
+        }
+        assertEquals(1L, RoundWork.removals - before, "the file's fillet taken off once, for every size asked")
+    }
+
+    @Test
     fun deletingAHeldFilletLeavesTheSolidSharp() {
         val rounded = Part().adding("block", block).first.adding("round", BlendFeature(topEdges, "3 mm")).first
         val read = readBack(rounded)
@@ -207,6 +226,62 @@ class BlendsAsFeaturesTest {
         // Deleting the one laid over leaves the corners as the file had them.
         val over = read.rows().last()
         assertSameVolume(bodyOf(corners).properties.volume, bodyOf(read.deleting(setOf(over))).properties.volume)
+    }
+
+    @Test
+    fun aFilletUnderOneLaidOverItIsResizedUnderIt() {
+        val start = Part().adding("block", block).first
+        val read = readBack(laidOver(start.adding("corners", BlendFeature(upright, "5 mm")).first, "2 mm"))
+        val corners = read.rows().first()
+        val resized = read.updating(corners) { it.copy(definition = (it.definition as BlendFeature).copy(size = "4 mm")) }
+        // The round laid over the corners comes off, they are made anew at 4 mm, and it goes back over the loop they leave.
+        val expected = bodyOf(laidOver(start.adding("corners", BlendFeature(upright, "4 mm")).first, "2 mm")).properties.volume
+        assertSameVolume(expected, bodyOf(resized).properties.volume)
+    }
+
+    /**
+     * A tooth gap, as a gear's: two walls, and between them the root, a narrow strip of a circle about the gear's axis,
+     * rounded into each wall with rounds of [ROUNDING], tangent to it. As a file may write it, one wall stands a few
+     * degrees ([KINK]) off its round, so that round is no fillet of its own.
+     */
+    private val toothGap: ExtrudeFeature = run {
+        val centre = sqrt((ROOT + ROUNDING) * (ROOT + ROUNDING) - (GAP - ROUNDING) * (GAP - ROUNDING))
+        val foot = { side: Double -> listOf(side * (GAP - ROUNDING) * ROOT / (ROOT + ROUNDING), centre * ROOT / (ROOT + ROUNDING)) }
+        val kinked = listOf(GAP - ROUNDING + ROUNDING * cos(KINK), centre + ROUNDING * sin(KINK))
+        val path = FrozenLoop.Path(
+            listOf(-GAP, TOP),
+            listOf(
+                FrozenSegment.Line(listOf(-WIDE, TOP)),
+                FrozenSegment.Line(listOf(-WIDE, BOTTOM)),
+                FrozenSegment.Line(listOf(WIDE, BOTTOM)),
+                FrozenSegment.Line(listOf(WIDE, TOP)),
+                FrozenSegment.Line(listOf(kinked[0], TOP)),
+                FrozenSegment.Line(kinked),
+                FrozenSegment.Arc(foot(1.0), listOf(GAP - ROUNDING, centre), counterclockwise = false),
+                FrozenSegment.Arc(foot(-1.0), listOf(0.0, 0.0), counterclockwise = true),
+                FrozenSegment.Arc(listOf(-GAP, centre), listOf(ROUNDING - GAP, centre), counterclockwise = false),
+                FrozenSegment.Line(listOf(-GAP, TOP)),
+            ),
+        )
+        val plane = ProfileDefinition.Frozen(
+            origin = listOf(0.0, 0.0, 0.0),
+            x = listOf(1.0, 0.0, 0.0),
+            normal = listOf(0.0, 0.0, 1.0),
+            regions = listOf(listOf(path)),
+        )
+        ExtrudeFeature(plane, "10 mm")
+    }
+
+    @Test
+    fun aRootBetweenTwoRoundsIsAFaceTheyRoundNotAFillet() {
+        val gap = Part().adding("gap", toothGap).first
+        val rounded = bodyOf(gap).faces.filter { it.surface is Cylinder }.map { (it.surface as Cylinder).radius }
+        assertEquals(3, rounded.size, "two roundings and the root: $rounded")
+        val read = opened(bodyOf(gap))
+        assertEquals(listOf("0.625 mm"), read.sizes(), "the root is no fillet: ${read.sizes()}")
+        // Deleting the round leaves its wall sharp into the root: what the round filled in is gone.
+        val deleted = read.deleting(setOf(read.rows().first()))
+        assertTrue(bodyOf(deleted).properties.volume < bodyOf(read).properties.volume, "the wall sharp into the root")
     }
 
     @Test
@@ -300,6 +375,14 @@ class BlendsAsFeaturesTest {
     }
 
     private companion object {
+        const val ROOT = 7.1875
+        const val ROUNDING = 0.625
+        const val GAP = 0.66
+        const val WIDE = 4.0
+        const val TOP = 12.0
+        const val BOTTOM = -3.0
+        const val KINK = 0.15
+
         // How far the middle control point of a fitted ball corner is moved off the ball: its middle then lies about half a
         // micrometre off, past the file's own fit and within what files fit ball corners to.
         const val FITTED_BULGE = 0.002

@@ -357,7 +357,7 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
         // The scene of the last frame again, as every frame of a view being turned is: nothing to look over, and nothing made.
         synced?.let { (last, placing) -> if (last === scene) return placing }
         // The bodies after the scene's own drawn where it carries them from where they stand ([Scene.afterSeen]).
-        val placed = scene.bodies.mapIndexed { at, body -> body.mesh.placed().let { if (scene.isAfter(at)) it.seenBy(scene) else it } }
+        val placed = scene.bodies.mapIndexed { at, body -> body.placed().let { if (scene.isAfter(at)) it.seenBy(scene) else it } }
         val (held, unused) = batches.hold(placed.map { it.source })
         if (slots.room(batches.slotsUsed)) {
             shaders.bindSlots(slots.texture)
@@ -585,6 +585,12 @@ private class Placing(val slots: IntArray, val placed: List<Placed>)
 
 /** This placing drawn further where [scene] carries the bodies after its own ([Scene.afterSeen]). */
 private fun Placed.seenBy(scene: Scene): Placed = scene.afterSeen?.let { Placed(source, scene.seenAfter(motion)) } ?: this
+
+/** The mesh this body's is a rigid move of ([BodyMesh.placed]), drawn under that move then the body's own placement. */
+internal fun SceneBody.placed(): Placed = mesh.placed().let { mesh ->
+    val placement = placement ?: return@let mesh
+    Placed(mesh.source, mesh.motion?.let(placement::after) ?: placement)
+}
 
 /**
  * The mesh this one is a rigid move of, and the whole motion from it; itself where it is no move. A motion that

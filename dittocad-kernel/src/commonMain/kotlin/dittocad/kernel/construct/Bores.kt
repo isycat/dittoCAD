@@ -22,20 +22,37 @@ import kotlin.math.abs
  * A flat face moved past the round holes it cuts into: the holes are filled, the face moved on the body without them,
  * and each hole bored again where it was. A hole lying across the move, its axis square to the face's normal, stays
  * where it is while the face goes, so a face pushed into one and pulled back out leaves it whole again, its notch in
- * the face closed, which the faces met anew one at a time do not come to.
+ * the face closed, which the faces met anew one at a time do not come to. A hole opening in the face, its axis along
+ * the move, is bored again from where it ends inside to the face moved: where the face meets other faces anew across
+ * the hole's mouth, as a bottom pushed out past where a kick-up's underside carried on meets it, the hole opens in
+ * whichever of them lies over it.
  */
 internal object Bores {
     /**
      * A round hole: its [walls] on one cylinder, its [floors] flat across it, and the solid [tool] that bores it, sent
      * [by] from where the hole was where it is bored somewhere else.
      */
-    internal class Bore(val walls: List<Face>, val floors: List<Face>, val tool: Body, val prefix: String, val by: Vec3? = null) {
+    internal class Bore(
+        val walls: List<Face>,
+        val floors: List<Face>,
+        val tool: Body,
+        val prefix: String,
+        val by: Vec3? = null,
+        val mouth: Mouth? = null,
+    ) {
         val faces: List<Face> get() = walls + floors
     }
 
+    /**
+     * Where a hole opens in the face [moved], its axis along the move: its tool runs from [inner], as far along the axis
+     * as it ends inside, to the face.
+     */
+    internal class Mouth(val moved: FaceName, val inner: Double)
+
     /** A body with the holes beside a face filled, to move the face on and bore them again. */
     class Filled internal constructor(internal val body: Body, private val bores: List<Bore>) {
-        internal fun bored(moved: Body, tolerance: Tolerance): Body? = bored(moved, bores, tolerance)
+        internal fun bored(moved: Body, tolerance: Tolerance): Body? =
+            bored(moved, bores.map { bore -> bore.mouth?.let { reaching(bore, it, moved, tolerance) ?: return null } ?: bore }, tolerance)
     }
 
     /**
@@ -51,16 +68,51 @@ internal object Bores {
         val moved = body.facesCalled(face).singleOrNull()?.takeIf { it.surface is Plane }
         val bores = moved?.let { besides(body, it, worked) }?.takeIf { it.isNotEmpty() } ?: return null
         MoveWork.readied++
-        val taken = bores.flatMapTo(HashSet()) { bore -> bore.faces.map { it.name } }
-        val filled = Heals.deleteFaces(body, taken, tolerance).orNull()?.takeIf { alone(it, face, worked) }
+        // Where the holes opening in the face do not plug, those across the move are filled still.
+        val across = bores.filter { it.mouth == null }
+        val fewer = across.takeIf { it.size < bores.size && it.isNotEmpty() }
+        return filledWith(body, face, bores, tolerance) ?: fewer?.let { filledWith(body, face, it, tolerance) }
+    }
+
+    /**
+     * [body] with [bores] filled: a hole across the move by taking its faces away, one opening in the face, which may
+     * run on inside wider or narrower, as a countersunk screw's, plugged as far as its mouth's wall goes. Null where
+     * they do not fill, or boring them again does not give the body back.
+     */
+    private fun filledWith(body: Body, face: FaceName, bores: List<Bore>, tolerance: Tolerance): Filled? {
+        val (opening, across) = bores.partition { it.mouth != null }
+        val taken = across.flatMapTo(HashSet()) { bore -> bore.faces.map { it.name } }
+        val emptied = if (taken.isEmpty()) body else Heals.deleteFaces(body, taken, tolerance).orNull()
+        val had = body.faces.mapTo(HashSet()) { it.name }
+        val filled = emptied?.let { plugged(it, opening, had, tolerance) }?.takeIf { alone(it, face, tolerance.over(body)) }
         val again = filled?.let { bored(it, bores, tolerance) } ?: return null
         val volume = MassProperties.of(body).volume
-        val had = body.faces.mapTo(HashSet()) { it.name }
         val named = again.faces.mapTo(HashSet()) { it.name } == had && again.faces.size == body.faces.size
-        val filling = filled.faces.size == body.faces.size - taken.size
+        val filling = emptied.faces.size == body.faces.size - taken.size
         val same = named && filling && abs(MassProperties.of(again).volume - volume) <= SAME * volume
         return if (same) Filled(filled, bores) else null
     }
+
+    /**
+     * [body] with the hole of each of [opening] plugged by its tool, each face under the name of the body's, [had], it
+     * joined; null where one does not join.
+     */
+    private fun plugged(body: Body, opening: List<Bore>, had: Set<FaceName>, tolerance: Tolerance): Body? =
+        opening.fold(body) { made, bore -> Booleans.union(made, bore.tool, tolerance).orNull()?.let { keptNames(it, had) } ?: return null }
+
+    /**
+     * [plugged] with each face a plug's piece merged into named after the face of the body, [had], it joined, and
+     * answering to none of the plug's names: boring the hole again tells the tool's pieces by those.
+     */
+    private fun keptNames(plugged: Body, had: Set<FaceName>): Body = Body(
+        plugged.faces.map { face ->
+            val own = face.origins.filter { it in had }.minOrNull()
+            val origins = face.origins.filterTo(HashSet()) { !it.value.startsWith(BORE) }
+            val kept = own == null || (face.name in had && origins.size == face.origins.size)
+            if (kept || own == null) face else Face(face.surface, face.forward, face.loops, own, origins)
+        },
+        null,
+    )
 
     /**
      * [body] with [face] moved as [move] moves it on the body with the holes beside it [filled], the holes bored again;
@@ -135,7 +187,37 @@ internal object Bores {
         val across = (beside + round).mapNotNull { wall ->
             (wall.surface as? Cylinder)?.takeIf { abs(it.frame.z dot normal) <= tolerance.angular && hollow(wall, it) }
         }.distinct()
-        return across.mapIndexedNotNull { index, cylinder -> boreOf(body, cylinder, "$BORE$index", tolerance) }
+        val opening = beside.mapNotNull { wall ->
+            (wall.surface as? Cylinder)?.takeIf { (it.frame.z cross normal).length <= tolerance.angular && hollow(wall, it) }
+        }.distinct()
+        return across.mapIndexedNotNull { index, cylinder -> boreOf(body, cylinder, "$BORE$index", tolerance) } +
+            opening.mapIndexedNotNull { index, cylinder -> openingOf(body, cylinder, moved, "$BORE${across.size + index}", tolerance) }
+    }
+
+    /** The hole on [cylinder] opening in [moved], its axis along the move, with where its tool ends inside and at the face. */
+    private fun openingOf(body: Body, cylinder: Cylinder, moved: Face, name: String, tolerance: Tolerance): Bore? {
+        val bore = boreOf(body, cylinder, name, tolerance) ?: return null
+        val level = along(cylinder, (moved.surface as Plane).frame.origin)
+        val ends = bore.faces.flatMap { face -> face.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) } }
+            .map { along(cylinder, it) }
+        val inner = ends.maxBy { abs(it - level) }
+        return Bore(bore.walls, bore.floors, bore.tool, bore.prefix, mouth = Mouth(moved.name, inner))
+    }
+
+    /**
+     * [bore], a hole opening in a face moved, with its tool run from where it ends inside to that face as it lies in
+     * [moved], and a radius past it, so the tool ends clear of the faces it opens in. Null where
+     * the face is not there, flat.
+     */
+    private fun reaching(bore: Bore, mouth: Mouth, moved: Body, tolerance: Tolerance): Bore? {
+        val plane = moved.facesCalled(mouth.moved).firstOrNull()?.surface as? Plane ?: return null
+        val cylinder = bore.walls.first().surface as Cylinder
+        val level = along(cylinder, plane.frame.origin)
+        val outward = if (level < mouth.inner) -1.0 else 1.0
+        val ends = listOf(mouth.inner, level + outward * cylinder.radius)
+        val frame = Frame(cylinder.frame.origin + cylinder.frame.z * ends.min(), cylinder.frame.x, cylinder.frame.y)
+        val tool = Solids.cylinder(cylinder.radius, ends.max() - ends.min(), bore.prefix.dropLast(1), frame, tolerance).orNull()
+        return tool?.let { Bore(bore.walls, bore.floors, it, bore.prefix) }
     }
 
     /** Whether flat [floor] lies across [cylinder] and within it, as the floor of a hole on it does. */

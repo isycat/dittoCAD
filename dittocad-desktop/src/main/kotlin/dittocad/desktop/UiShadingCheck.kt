@@ -100,14 +100,17 @@ internal fun UiRun.shadingOf(image: Image): Shading {
         val colours = model.map { (x, y) -> at(x, y) }
         val lit = colours.count { luminance(it) >= LIT }.toDouble() / colours.size.coerceAtLeast(1)
         val white = colours.count(::nearWhite).toDouble() / colours.size.coerceAtLeast(1)
-        val along = session.view.drawing.scene.bodies.flatMap { it.body.edges }.flatMap { edge ->
-            val ends = listOf(edge.startVertex.position, edge.endVertex.position).map { camera.project(it, width, height)?.pixel }
+        // Each edge where it is drawn, its volume read through its placement.
+        val along = session.view.drawing.scene.bodies.flatMap { body -> body.body.edges.map { it to body } }.flatMap { (edge, body) ->
+            val ends = listOf(edge.startVertex.position, edge.endVertex.position).map {
+                camera.project(body.placed(it), width, height)?.pixel
+            }
             if (ends.any { it == null } || ends[0]!!.distanceTo(ends[1]!!) < LONG) return@flatMap emptyList()
             // Points along the edge as drawn, curved or straight, each where the view shows it, clear of its ends.
             (1 until SAMPLES).mapNotNull { i ->
                 val u = END_CLEAR + (1 - 2 * END_CLEAR) * i / SAMPLES
-                val point = edge.curve.point(edge.start + (edge.end - edge.start) * u)
-                val next = edge.curve.point(edge.start + (edge.end - edge.start) * (u + NUDGE))
+                val point = body.placed(edge.curve.point(edge.start + (edge.end - edge.start) * u))
+                val next = body.placed(edge.curve.point(edge.start + (edge.end - edge.start) * (u + NUDGE)))
                 if (!seen(picking, camera, point)) return@mapNotNull null
                 val (here, ahead) = listOf(point, next).map { camera.project(it, width, height)?.pixel ?: return@mapNotNull null }
                 val run = here.distanceTo(ahead).takeIf { it > 0 } ?: return@mapNotNull null
@@ -187,9 +190,9 @@ internal fun UiRun.hiddenEdgesShown(image: Image): Pair<Double, Int> {
     return step("measuring edges drawn through the faces in front of them") {
         val camera = session.view.camera
         val picking = Picking(session.view.drawing.scene)
-        val points = session.view.drawing.scene.bodies.flatMap { it.body.edges }.flatMap { edge ->
+        val points = session.view.drawing.scene.bodies.flatMap { body -> body.body.edges.map { it to body } }.flatMap { (edge, body) ->
             (0..SAMPLES).mapNotNull { i ->
-                val point = edge.curve.point(edge.start + (edge.end - edge.start) * i / SAMPLES)
+                val point = body.placed(edge.curve.point(edge.start + (edge.end - edge.start) * i / SAMPLES))
                 camera.project(point, width, height)?.pixel?.let {
                     seen(picking, camera, point) to (it.x.roundToInt() to it.y.roundToInt())
                 }

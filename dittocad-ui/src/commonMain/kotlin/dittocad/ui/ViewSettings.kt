@@ -37,7 +37,10 @@ internal fun ColumnScope.ViewSettings(workspace: Workspace) {
         )
     }
     SwitchRow("Ortho when orbited face-on", viewing.orthoWhenFaceOn, ORTHO_LOCK) { viewing.orthoWhenFaceOn(it, parts) }
-    NumberField("Within", viewing.orthoWithin, ::orthoWithinCheck, { viewing.orthoWithin(it, parts) })
+    // Searched, it shows with the switch it belongs to, found by that switch's words as by its own.
+    if (settingShown("Ortho when orbited face-on, within")) {
+        NumberField("Within", viewing.orthoWithin, ::orthoWithinCheck, { viewing.orthoWithin(it, parts) })
+    }
     SettingRow(ORBIT_TITLE) {
         Pills(ORBITS, viewing.orbitAbout, { "$VIEW_SETTING:${it.name}" }) { viewing.choose(it, parts) }
     }

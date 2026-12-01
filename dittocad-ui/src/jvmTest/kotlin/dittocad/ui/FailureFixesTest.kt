@@ -93,6 +93,26 @@ class FailureFixesTest {
         val size = (session.part.features.last().definition as BlendFeature).size
         val mm = size.removeSuffix(" mm").toDouble()
         assertTrue(mm > 10.0 && mm < 300.0, "smaller than asked, as large as holds: $size")
+        assertEquals(SIZE_FOUND, session.view.announced?.name, "the fix says what it did")
+    }
+
+    /** A fix that searches says so as it is pressed, before any size is tried: it never looks as if it did nothing. */
+    @Test
+    fun aFixThatSearchesSaysSoAtOnce() {
+        val edge = EdgeReference(FaceReference("F1.side0"), FaceReference("F1.top"))
+        val said = ArrayList<String?>()
+        var watched: Session? = null
+        val watching = object : Evaluations by EvaluateNow {
+            override fun <T : Any> runAside(work: () -> T, done: (T) -> Unit) {
+                said += watched?.view?.announced?.name
+                done(work())
+            }
+        }
+        val session = Session(block.adding("round", BlendFeature(listOf(edge), "300 mm")).first, "block", evaluations = watching)
+        watched = session
+        said.clear()
+        session.fixing(LARGEST).apply()
+        assertEquals(SIZE_SEARCHING, said.firstOrNull(), "said as it starts")
     }
 
     @Test

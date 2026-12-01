@@ -4,6 +4,8 @@ import dittocad.kernel.construct.Solids
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.renamed
 import dittocad.kernel.topology.transformed
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -25,6 +27,16 @@ class MovedBodyReadLazilyTest {
         val face = moved.faces.first()
         face.surface
         assertEquals(1, moved.faces.count { it.surfaceKnown }, "the surface read, and no other")
+    }
+
+    /** An instance, a pattern's copy or a file's solid placed is moved then renamed: renaming works out nothing either. */
+    @Test
+    fun aMovedBodyRenamedWorksOutNothingUntilRead() {
+        val renamed = body.transformed(move).renamed { FaceName("instance.${it.value}") }
+        assertTrue(renamed.faces.none { it.surfaceKnown }, "nothing worked out as it was renamed")
+        val face = renamed.faces.first()
+        assertEquals(0.0, face.surface.signedDistance(move.point(body.faces.first().edges.first().midpoint)), 1e-9)
+        assertEquals(1, renamed.faces.count { it.surfaceKnown }, "the surface read, and no other")
     }
 
     @Test

@@ -17,6 +17,7 @@ import dittocad.model.evaluation.CollisionAnswer
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Interference
 import dittocad.model.evaluation.PartBoxes
+import dittocad.model.evaluation.changedFrom
 import dittocad.model.evaluation.overlapThresholdOf
 import dittocad.viewport.Rgb
 import dittocad.viewport.SceneBody
@@ -37,6 +38,45 @@ internal fun Session.collisions(): List<Collision> = if (gesturing ||
     // was in, until the next one ends.
     val parts = document.partsById
     colliding?.collisions.orEmpty().filter { it.a in parts && it.b in parts }.filterNot { ignoresOverlaps(it.a) || ignoresOverlaps(it.b) }
+}
+
+/**
+ * The parts of [document] the collision search leaves out, by their own switch, their source's or an assembly's they are
+ * in ([searchIgnores]), never boxed, meshed or intersected (owner, 2026-12-01). Found from [before] for the parts an edit
+ * changed alone: what the rest of the document holds costs an edit nothing (change isolation), where taking the parts
+ * left out out of the document's list went over every part at each edit. [moved] where a part no edit changed is left
+ * out or put back, as an assembly's switch or a source's does: every part's box is looked at again then.
+ */
+internal class SearchSkips private constructor(private val document: Document, val skipped: Set<PartId>, val moved: Boolean) {
+    /** Whether the search looks at [part]. */
+    fun searches(part: PartId): Boolean = part !in skipped
+
+    /** How many parts the search looks at. */
+    val searched: Int get() = document.parts.size - skipped.size
+
+    companion object {
+        /** The parts of [document] left out, found from [before] where only parts were edited since. */
+        fun of(document: Document, before: SearchSkips?): SearchSkips {
+            val was = before?.document
+            // An assembly's switch, or the assemblies otherwise changed, may leave out parts no edit of theirs changed.
+            val changed = was?.takeIf { it.assemblies === document.assemblies }?.let { document.partsById.changedFrom(it.partsById) }
+            // A part's own switch flipped leaves out its instances too, which no edit of theirs changed.
+            val flipped = changed?.any { id ->
+                was.partsById[id]?.let { old -> document.partsById[id]?.let { it.ignoreOverlaps != old.ignoreOverlaps } } == true
+            } == true
+            if (before == null || changed == null || flipped) {
+                val all = document.parts.filter { searchIgnores(document, it.id) }.mapTo(HashSet()) { it.id }
+                return SearchSkips(document, all, moved = before != null && all != before.skipped)
+            }
+            var skipped: Set<PartId> = before.skipped
+            for (id in changed) {
+                val ignored = searchIgnores(document, id)
+                if (ignored != (id in skipped)) skipped = if (ignored) skipped + id else skipped - id
+            }
+            // A part left out or put back by an edit that changed nothing it makes, as one put in another assembly.
+            return SearchSkips(document, skipped, moved = skipped !== before.skipped)
+        }
+    }
 }
 
 /**
@@ -74,6 +114,8 @@ internal fun Session.searchCollisions() {
     collisionPairsAsked += search.asked
     collisionPartsHeld += search.partsHeld
     colliding = search.found()
+    // Come to rest as a search behind the engine ends: what was worked out for it let go but the open part's.
+    if (!evaluating) comeToRest()
 }
 
 /**
@@ -369,6 +411,7 @@ internal class Colliding private constructor(
             if (inFlight.isEmpty()) return@also
             val worker = taken(started.next())
             if (!wanted) return@also
+            answered?.let(::resting)
             // Only the worker just done lets go of what it holds of the parts no pair left reads: the others are still
             // asking on theirs, and let go of them once done.
             val from = asking.letGo[worker] ?: 0
@@ -401,8 +444,10 @@ internal class Colliding private constructor(
         private fun taken(came: Pair<Int, CollisionAnswer>): Int {
             val (worker, answer) = came
             val (pair, stage) = checkNotNull(inFlight.remove(worker))
+            answered = null
             // Stopped: what was asked is let go.
             if (answer == CollisionAnswer.Dropped) return worker
+            answered = pair
             if (answer == CollisionAnswer.Overlapping && wanted) measure += pair
             answers[pair] = Kept(madeOf(pair), placedOf(pair), threshold, answer, drawn(answer))
             goneOver++
@@ -425,6 +470,42 @@ internal class Colliding private constructor(
                 candidates.letGo(part)
                 goneOver++
             }
+        }
+
+        // The pair the last answer taken was of, where it was answered and not dropped.
+        private var answered: Pair<PartId, PartId>? = null
+
+        // The parts of pairs answered that no pair being asked or asked next reads, not yet handed out by [partsResting].
+        private val restingSince = ArrayList<PartId>()
+
+        /**
+         * Lets go of what was read of the shapes of the parts of [pair], just answered, that no pair being asked or asked
+         * next reads: what a pair reads of its surfaces is its own work, little of it read again by a later pair of one of
+         * its parts. Held to each part's last pair, the pairs being asked cheapest first, the RC buggy's search held its
+         * curvature pieces of most parts at once, 0.7 GB live (2026-12-01).
+         */
+        private fun resting(pair: Pair<PartId, PartId>) {
+            val next = (ask.firstOrNull() ?: measure.firstOrNull())?.toList().orEmpty()
+            for (part in pair.toList().distinct()) {
+                if (part in next || inFlight.values.any { (asked, _) -> part == asked.first || part == asked.second }) continue
+                candidates.letGoOfReads(part)
+                restingSince += part
+            }
+        }
+
+        // How many of the parts no pair left reads were handed out by [partsResting].
+        private var partsHandedOut = 0
+
+        /**
+         * The parts whose reads may be let go since this was last asked: those no pair left reads, in the order they came
+         * to it, and those of the pairs answered that no pair being asked or asked next reads ([resting]). What was read of
+         * their shapes is let go by the caller, never kept to the end of the search (owner, 2026-12-01).
+         */
+        fun partsResting(): List<PartId> {
+            if (!begun) return emptyList()
+            val gone = asking.gone
+            val done = gone.subList(partsHandedOut, gone.size).toList().also { partsHandedOut = gone.size }
+            return (done + restingSince).distinct().also { restingSince.clear() }
         }
 
         // The pairs being asked, by the worker asking each, with its stage; and how their answers come.

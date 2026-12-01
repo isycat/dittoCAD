@@ -4,8 +4,11 @@ import androidx.compose.ui.geometry.Offset
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
+import dittocad.kernel.topology.Body
 import dittocad.viewport.Projector
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
@@ -45,8 +48,15 @@ class SnapTrees(val scene: Scene, previous: SnapTrees? = null) {
      * kept by the next scene's trees holds none of the scene it was made for.
      */
     private class Run(drawn: List<SceneBody>, kept: SnapTrees?, found: Work) {
-        val bodies: List<BodySnaps> = drawn.map { body ->
-            kept?.snapsOf(body.mesh)?.takeIf { it.body.body === body.body && it.body.id == body.id } ?: BodySnaps(body, found)
+        // Each volume's snaps, found once in its own frame however many places draw it: by its source mesh and body.
+        private val shared = HashMap<Pair<BodyMesh, Body>, BodySnaps>()
+
+        val bodies: List<PlacedSnaps> = drawn.map { body ->
+            val source = SourceOf(body)
+            val snaps = shared.getOrPut(source.mesh to source.body) {
+                kept?.snapsOf(source.mesh)?.takeIf { it.body === source.body } ?: BodySnaps(source.body, source.mesh, found)
+            }
+            PlacedSnaps(body.id, snaps, source.move)
         }
 
         // The bodies with any place or piece, in the run's order, and their boxes in a tree.
@@ -62,8 +72,11 @@ class SnapTrees(val scene: Scene, previous: SnapTrees? = null) {
             SightTree(lows, highs)
         }
 
-        // Each body's by the mesh it is drawn by, for the next scene's to keep.
-        val byMesh: Map<BodyMesh, BodySnaps> by lazy { bodies.associateBy { it.body.mesh } }
+        // Each volume's by its source mesh, for the next scene's to keep.
+        val byMesh: Map<BodyMesh, BodySnaps> by lazy { shared.values.associateBy { it.mesh } }
+
+        /** Each volume's snaps once, however many places draw it. */
+        val distinct: Collection<BodySnaps> get() = shared.values
     }
 
     // The scene's own bodies, made when first asked for, as an aim made for every camera is made with none asked.
@@ -106,7 +119,7 @@ class SnapTrees(val scene: Scene, previous: SnapTrees? = null) {
      */
     fun warm(going: () -> Boolean) {
         for (run in runs) {
-            for (body in run.bodies) {
+            for (body in run.distinct) {
                 if (!going()) return
                 body.box
                 body.placeTree
@@ -121,10 +134,10 @@ class SnapTrees(val scene: Scene, previous: SnapTrees? = null) {
         val hits = ArrayList<Long>()
         val ranks = ArrayList<SnapSpot>()
         nearBodies(aim, pixel, reach) { order, run, body ->
-            near(body.placeTree, screenOf(run, aim), pixel, reach) { at ->
-                val (point, on) = body.places[at]
+            near(body.snaps.placeTree, body.screen(screenOf(run, aim)), pixel, reach) { at ->
+                val (point, on) = body.snaps.places[at]
                 hits += (on.ordinal.toLong() shl KIND_SHIFT) or (order.toLong() shl ORDER_SHIFT) or ranks.size.toLong()
-                ranks += SnapSpot(body.body.id, drawnAt(run, point), on)
+                ranks += SnapSpot(body.id, drawnAt(run, body.at(point)), on)
             }
         }
         // In the order the scene's places always came in, of a kind together, so of two drawn as near the first wins.
@@ -135,8 +148,9 @@ class SnapTrees(val scene: Scene, previous: SnapTrees? = null) {
     internal fun segmentsNear(aim: Aim, pixel: Offset, reach: Float): List<SnapEdgePiece> {
         val pieces = ArrayList<SnapEdgePiece>()
         nearBodies(aim, pixel, reach) { _, run, body ->
-            near(body.segmentTree, screenOf(run, aim), pixel, reach) { at ->
-                pieces += SnapEdgePiece(body.body.id, drawnAt(run, body.segments.from(at)) to drawnAt(run, body.segments.to(at)))
+            near(body.snaps.segmentTree, body.screen(screenOf(run, aim)), pixel, reach) { at ->
+                val segments = body.snaps.segments
+                pieces += SnapEdgePiece(body.id, drawnAt(run, body.at(segments.from(at))) to drawnAt(run, body.at(segments.to(at))))
             }
         }
         return pieces
@@ -146,7 +160,7 @@ class SnapTrees(val scene: Scene, previous: SnapTrees? = null) {
     private fun drawnAt(run: Run, point: Vec3): Vec3 = if (isAfter(run)) scene.seenAfter(point) else point
 
     // Each body whose box [aim] draws within [reach] of [pixel], in the scene's order, with its place in it and its run.
-    private inline fun nearBodies(aim: Aim, pixel: Offset, reach: Float, each: (Int, Run, BodySnaps) -> Unit) {
+    private inline fun nearBodies(aim: Aim, pixel: Offset, reach: Float, each: (Int, Run, PlacedSnaps) -> Unit) {
         var first = 0
         for (run in runs) {
             // The bodies the scene does not draw ([Scene.aside]), kept with the rest after its own, passed by.
@@ -170,22 +184,59 @@ class SnapTrees(val scene: Scene, previous: SnapTrees? = null) {
         return found.sorted()
     }
 
-    /** One body's places and pieces, and their trees, found when first asked; counted in [found]. */
-    private class BodySnaps(val body: SceneBody, private val found: Work) {
+    /**
+     * Where a scene body's snaps are found: the volume and mesh it is a rigid move of, and that [move] then its placement
+     * ([SceneBody.placement]); its own volume and mesh, under its placement, where they are no move of another, or its
+     * body and mesh were not moved alike.
+     */
+    private class SourceOf(drawn: SceneBody) {
+        private val bodyMotion = drawn.body.motion
+        private val meshMotion = drawn.mesh.motion
+        private val moved = bodyMotion != null && meshMotion != null && bodyMotion.transform == meshMotion.transform
+        val body: Body = if (moved) checkNotNull(bodyMotion).source else drawn.body
+        val mesh: BodyMesh = if (moved) checkNotNull(meshMotion).source else drawn.mesh
+        val move: Transform? = run {
+            val own = if (moved) checkNotNull(meshMotion).transform.takeUnless { it == Transform.IDENTITY } else null
+            val placed = drawn.placement ?: return@run own
+            own?.let(placed::after) ?: placed
+        }
+    }
+
+    /**
+     * A scene body [id] as its volume's [snaps] place it: those found in the volume's own frame, moved by [move] as they
+     * are read and put on the screen, none copied for the place.
+     */
+    private class PlacedSnaps(val id: String, val snaps: BodySnaps, private val move: Transform?) {
+        /** A box holding its places and pieces where it stands, lowest x, y, z then highest; null with none. */
+        val box: DoubleArray? by lazy {
+            val own = snaps.box ?: return@lazy null
+            val placed = move?.placed(Aabb(Vec3(own[0], own[1], own[2]), Vec3(own[3], own[4], own[5]))) ?: return@lazy own
+            doubleArrayOf(placed.min.x, placed.min.y, placed.min.z, placed.max.x, placed.max.y, placed.max.z)
+        }
+
+        /** [point], of its volume's own frame, where it is drawn. */
+        fun at(point: Vec3): Vec3 = move?.point(point) ?: point
+
+        /** What puts its volume's own points on the screen as [screen] puts them where it is drawn. */
+        fun screen(screen: Projector): Projector = move?.let(screen::movedBy) ?: screen
+    }
+
+    /** One volume's places and pieces in its own frame, and their trees, found when first asked; counted in [found]. */
+    private class BodySnaps(val body: Body, val mesh: BodyMesh, private val found: Work) {
         /** Its corners, then the middles of its straight edges, then the centres of its round edges and flat faces, each once. */
         val places: List<Pair<Vec3, Snapped>> by lazy {
             found.add()
-            val corners = body.body.vertices.map { it.position }.distinct()
-            val straight = body.body.edges.filter { it.curve is Line }
+            val corners = body.vertices.map { it.position }.distinct()
+            val straight = body.edges.filter { it.curve is Line }
             val middles = straight.map { (it.startVertex.position + it.endVertex.position) / 2.0 }.distinct()
-            val round = body.body.edges.mapNotNull { (it.curve as? Circle)?.frame?.origin }
-            val flat = body.mesh.faces.filter { it.face.surface is Plane }.mapNotNull { it.centroid }
+            val round = body.edges.mapNotNull { (it.curve as? Circle)?.frame?.origin }
+            val flat = mesh.faces.filter { it.face.surface is Plane }.mapNotNull { it.centroid }
             val centres = (round + flat).distinct()
             corners.map { it to Snapped.VERTEX } + middles.map { it to Snapped.MIDPOINT } + centres.map { it to Snapped.CENTRE }
         }
 
         /** The pieces of its edges as drawn. */
-        val segments: EdgeRuns by lazy { EdgeRuns(body.mesh.edges.map { it.points }) }
+        val segments: EdgeRuns by lazy { EdgeRuns(mesh.edges.map { it.points }) }
 
         val placeTree by lazy { SightTree.ofPoints(places.map { it.first }) }
         val segmentTree by lazy { SightTree.ofPieces(List(segments.size) { listOf(segments.from(it), segments.to(it)) }) }

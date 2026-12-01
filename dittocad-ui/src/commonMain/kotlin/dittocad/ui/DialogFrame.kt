@@ -65,10 +65,12 @@ fun DialogFrame(
 @Composable
 fun DialogButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, primary: Boolean = false, enabled: Boolean = true) {
     val whole = modifier.pointerTarget().requiredHeightIn(min = ButtonDefaults.MinHeight)
+    // Cornered as every other button of the app is, never a pill of its own (owner, 2026-12-01).
+    val shape = MaterialTheme.shapes.small
     if (primary) {
-        Button(onClick = onClick, enabled = enabled, modifier = whole) { Text(text) }
+        Button(onClick = onClick, enabled = enabled, modifier = whole, shape = shape) { Text(text) }
     } else {
-        OutlinedButton(onClick = onClick, enabled = enabled, modifier = whole) { Text(text) }
+        OutlinedButton(onClick = onClick, enabled = enabled, modifier = whole, shape = shape) { Text(text) }
     }
 }
 

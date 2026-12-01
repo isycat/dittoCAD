@@ -73,7 +73,7 @@ class RibEndTouchTest {
     @Test
     fun theRibsRoundsMadeSmallerLeaveItsTopBetweenThem() {
         checkedProperties(plate)
-        val smaller = Rounds.resize(plate, crest.name, SMALLER).orThrow()
+        val smaller = Rounds.resize(plate, setOf(crest.name), SMALLER).orThrow()
         checkedProperties(smaller)
         val alongRib = smaller.faces.mapNotNull { it.surface as? Cylinder }.filter {
             abs(abs(it.frame.z.x) - 1.0) < 1e-9 &&
@@ -152,7 +152,7 @@ class RibEndTouchTest {
     fun aRibsRoundInPiecesMadeSmallerLeavesItsTopBetweenThem() {
         checkedProperties(inPieces)
         listOf(crest.name, FaceName("crest")).forEach { piece ->
-            val smaller = Rounds.resize(inPieces, piece, SMALLER).orThrow()
+            val smaller = Rounds.resize(inPieces, setOf(piece), SMALLER).orThrow()
             checkedProperties(smaller)
             val alongRib = smaller.faces.mapNotNull { it.surface as? Cylinder }.filter {
                 abs(abs(it.frame.z.x) - 1.0) < 1e-9 &&

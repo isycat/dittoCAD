@@ -11,6 +11,7 @@ import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.transformed
 import dittocad.model.exchange.assemblyOf
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -70,8 +71,9 @@ class AssemblyStandsAsFiledTest {
     private fun standsAsFiled(session: Session) {
         // Drawn from where the view stands: in the world, as the file stands it, once carried by where that is.
         val frame = session.viewFrame()
+        // Each body's volume as it stands, carried where it is placed: moved here to measure it, never by the app.
         val drawn = session.view.drawing.scene.bodies.filterNot { colliding(it.id) }.map { body ->
-            Aabb.of(body.body.bounds.corners.map(frame::point))
+            body.body.transformed(body.placement?.let(frame::after) ?: frame).bounds
         }
         assertTrue(drawn.size == filed.size, "${drawn.size} bodies drawn of the file's ${filed.size}")
         filed.forEach { box ->

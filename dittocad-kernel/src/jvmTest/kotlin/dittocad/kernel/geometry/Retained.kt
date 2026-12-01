@@ -22,14 +22,17 @@ internal fun retainedBytes(from: Any, apart: Collection<Any> = emptyList()): Lon
 }
 
 /** How many objects of the class named [named] [from] reaches, as [retainedBytes] reaches them. */
-internal fun retainedOf(from: Any, named: String): Int {
+internal fun retainedOf(from: Any, named: String): Int = retainedAll(from, named).size
+
+/** The objects of the class named [named] [from] reaches, as [retainedBytes] reaches them. */
+internal fun retainedAll(from: Any, named: String): List<Any> {
     val seen = IdentityHashMap<Any, Unit>()
     val waiting = ArrayDeque<Any>().apply { add(from) }
-    var found = 0
+    val found = mutableListOf<Any>()
     while (waiting.isNotEmpty()) {
         val next = waiting.removeLast()
         if (seen.put(next, Unit) != null) continue
-        if (next.javaClass.simpleName == named) found++
+        if (next.javaClass.simpleName == named) found.add(next)
         shallow(next) { waiting.add(it) }
     }
     return found

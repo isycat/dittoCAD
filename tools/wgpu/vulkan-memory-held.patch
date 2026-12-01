@@ -1,0 +1,157 @@
+Counts the GPU memory wgpu's Vulkan devices allocate, by memory type, and the command encoders they make, for an
+app to tell its own GPU memory from its drivers' (wgpu-hal's vulkan::held). Where WGPU_RELEASE_COMMAND_MEMORY is set,
+each encoder's command pool gives its memory back to the driver as it is reset, rather than keeping its largest
+frame's.
+
+diff --git a/wgpu-hal/src/vulkan/adapter.rs b/wgpu-hal/src/vulkan/adapter.rs
+index a43840127..a98936cd8 100644
+--- a/wgpu-hal/src/vulkan/adapter.rs
++++ b/wgpu-hal/src/vulkan/adapter.rs
+@@ -1842,6 +1842,9 @@ impl super::Adapter {
+             }
+         };
+         let memory_types = &mem_properties.memory_types_as_slice();
++        for (i, t) in memory_types.iter().enumerate() {
++            super::held::typed(i, t.property_flags.as_raw());
++        }
+         let valid_ash_memory_types = memory_types.iter().enumerate().fold(0, |u, (i, mem)| {
+             if self.known_memory_flags.contains(mem.property_flags) {
+                 u | (1 << i)
+@@ -2100,6 +2103,7 @@ impl super::Adapter {
+                 self.private_caps.maximum_samplers,
+             )),
+             memory_allocations_counter: Default::default(),
++            held_sizes: Mutex::new(Default::default()),
+         });
+ 
+         let relay_semaphores = super::RelaySemaphores::new(&shared)?;
+diff --git a/wgpu-hal/src/vulkan/command.rs b/wgpu-hal/src/vulkan/command.rs
+index 2d2798fb6..47eb175b8 100644
+--- a/wgpu-hal/src/vulkan/command.rs
++++ b/wgpu-hal/src/vulkan/command.rs
+@@ -121,7 +121,14 @@ impl crate::CommandEncoder for super::CommandEncoder {
+         let _ = unsafe {
+             self.device
+                 .raw
+-                .reset_command_pool(self.raw, vk::CommandPoolResetFlags::default())
++                .reset_command_pool(
++                    self.raw,
++                    if super::held::releases_commands() {
++                        vk::CommandPoolResetFlags::RELEASE_RESOURCES
++                    } else {
++                        vk::CommandPoolResetFlags::default()
++                    },
++                )
+         };
+     }
+ 
+diff --git a/wgpu-hal/src/vulkan/device.rs b/wgpu-hal/src/vulkan/device.rs
+index 9cd0fa36c..da4e8b910 100644
+--- a/wgpu-hal/src/vulkan/device.rs
++++ b/wgpu-hal/src/vulkan/device.rs
+@@ -316,6 +316,8 @@ impl gpu_alloc::MemoryDevice<vk::DeviceMemory> for super::DeviceShared {
+         match unsafe { self.raw.allocate_memory(&info, None) } {
+             Ok(memory) => {
+                 self.memory_allocations_counter.add(1);
++                super::held::allocated(memory_type, size);
++                self.held_sizes.lock().insert(memory, (memory_type, size));
+                 Ok(memory)
+             }
+             Err(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY) => {
+@@ -334,6 +336,9 @@ impl gpu_alloc::MemoryDevice<vk::DeviceMemory> for super::DeviceShared {
+ 
+     unsafe fn deallocate_memory(&self, memory: vk::DeviceMemory) {
+         self.memory_allocations_counter.sub(1);
++        if let Some((memory_type, size)) = self.held_sizes.lock().remove(&memory) {
++            super::held::freed(memory_type, size);
++        }
+ 
+         unsafe { self.raw.free_memory(memory, None) };
+     }
+@@ -1382,6 +1387,7 @@ impl crate::Device for super::Device {
+         };
+ 
+         self.counters.command_encoders.add(1);
++        super::held::encoder_made();
+ 
+         Ok(super::CommandEncoder {
+             raw,
+diff --git a/wgpu-hal/src/vulkan/held.rs b/wgpu-hal/src/vulkan/held.rs
+new file mode 100644
+index 000000000..7dfe559c3
+--- /dev/null
++++ b/wgpu-hal/src/vulkan/held.rs
+@@ -0,0 +1,52 @@
++//! What this process's Vulkan devices hold of GPU memory, by memory type: what wgpu itself allocated and has not freed,
++//! and how many command encoders it made. Read by an app to tell its own GPU memory from its drivers' (dittoCAD).
++
++use core::sync::atomic::{AtomicI64, AtomicU32, Ordering::Relaxed};
++
++/// The most memory types a Vulkan physical device has (`VK_MAX_MEMORY_TYPES`).
++pub const MEMORY_TYPES: usize = 32;
++
++static BYTES: [AtomicI64; MEMORY_TYPES] = [const { AtomicI64::new(0) }; MEMORY_TYPES];
++static COUNT: [AtomicI64; MEMORY_TYPES] = [const { AtomicI64::new(0) }; MEMORY_TYPES];
++static FLAGS: [AtomicU32; MEMORY_TYPES] = [const { AtomicU32::new(0) }; MEMORY_TYPES];
++static ENCODERS: AtomicI64 = AtomicI64::new(0);
++
++pub(super) fn typed(index: usize, flags: u32) {
++    if index < MEMORY_TYPES {
++        FLAGS[index].store(flags, Relaxed);
++    }
++}
++
++pub(super) fn allocated(index: u32, size: u64) {
++    if let Some(bytes) = BYTES.get(index as usize) {
++        bytes.fetch_add(size as i64, Relaxed);
++        COUNT[index as usize].fetch_add(1, Relaxed);
++    }
++}
++
++pub(super) fn freed(index: u32, size: u64) {
++    if let Some(bytes) = BYTES.get(index as usize) {
++        bytes.fetch_sub(size as i64, Relaxed);
++        COUNT[index as usize].fetch_sub(1, Relaxed);
++    }
++}
++
++pub(super) fn encoder_made() {
++    ENCODERS.fetch_add(1, Relaxed);
++}
++
++/// Each memory type's property flags, bytes and allocations held, then the command encoders made.
++pub fn held() -> ([(u32, i64, i64); MEMORY_TYPES], i64) {
++    let mut each = [(0, 0, 0); MEMORY_TYPES];
++    for (i, one) in each.iter_mut().enumerate() {
++        *one = (FLAGS[i].load(Relaxed), BYTES[i].load(Relaxed), COUNT[i].load(Relaxed));
++    }
++    (each, ENCODERS.load(Relaxed))
++}
++
++/// Whether a command encoder's pool gives its memory back to the driver each time it is reset, rather than keeping
++/// what its largest frame needed: set where `WGPU_RELEASE_COMMAND_MEMORY` is.
++pub(super) fn releases_commands() -> bool {
++    static RELEASES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *RELEASES.get_or_init(|| std::env::var_os("WGPU_RELEASE_COMMAND_MEMORY").is_some())
++}
+diff --git a/wgpu-hal/src/vulkan/mod.rs b/wgpu-hal/src/vulkan/mod.rs
+index 4ba4a6c3d..784169ec4 100644
+--- a/wgpu-hal/src/vulkan/mod.rs
++++ b/wgpu-hal/src/vulkan/mod.rs
+@@ -31,6 +31,7 @@ mod command;
+ mod conv;
+ mod device;
+ mod drm;
++pub mod held;
+ mod instance;
+ mod sampler;
+ 
+@@ -655,6 +656,8 @@ struct DeviceShared {
+     framebuffers: Mutex<FastHashMap<FramebufferKey, vk::Framebuffer>>,
+     sampler_cache: Mutex<sampler::SamplerCache>,
+     memory_allocations_counter: InternalCounter,
++    /// Each memory object's type and size, so what is freed is counted against its type ([`held`]).
++    held_sizes: Mutex<FastHashMap<vk::DeviceMemory, (u32, u64)>>,
+ }
+ 
+ impl Drop for DeviceShared {

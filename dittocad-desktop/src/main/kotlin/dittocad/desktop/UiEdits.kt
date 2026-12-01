@@ -74,7 +74,7 @@ private fun UiRun.seenNow(): String {
     val session = workspace.front ?: return "no part opened"
     val camera = session.view.camera
     val scene = session.view.drawing.scene.bodies
-    val bounds = scene.map { it.body.bounds }.reduceOrNull(Aabb::union)
+    val bounds = scene.map { it.placed(it.body.bounds) }.reduceOrNull(Aabb::union)
     return "${scene.size} bodies drawn in $bounds, the camera at ${camera.target} from ${camera.eye} turned ${camera.turn}, " +
         "in a part ${session.view.inPart}, ${session.document.parts.size} parts"
 }

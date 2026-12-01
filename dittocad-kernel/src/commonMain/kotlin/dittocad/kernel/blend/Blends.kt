@@ -1,7 +1,9 @@
 package dittocad.kernel.blend
 
+import dittocad.kernel.boolean.disambiguated
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.Rounds
+import dittocad.kernel.construct.chainedLoops
 import dittocad.kernel.construct.smoothAlong
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.FailureException
@@ -146,7 +148,9 @@ object Blends {
         val along = smooth.map { (edge, faces) ->
             rounds.firstOrNull { edge in it.rails } ?: smoothRefused(edge, faces, "round")
         }
-        return along.distinctBy { it.chain }.fold(body) { made, round -> Rounds.resize(made, round.face, radius, tolerance).orFail() }
+        return along.distinctBy {
+            it.chain
+        }.fold(body) { made, round -> Rounds.resize(made, setOf(round.face), radius, tolerance).orFail() }
     }
 
     /**
@@ -500,7 +504,7 @@ private class BlendBuild(
             !touched(face) ||
                 face.loops.any { loop -> loop.coedges.any { !touchesAtApex(it.edge, face) } }
         }
-            .map(::rebuilt)
+            .flatMap(::rebuilt)
             .filter { it.loops.isNotEmpty() }
         val flat = body.faces.filter { it.surface is Plane && touched(it) }.mapTo(HashSet()) { it.name }
         val closed =
@@ -713,9 +717,13 @@ private class BlendBuild(
         )
     }
 
-    /** [face] with each blended edge replaced by its contact line, each edge ended where the joints put it, and the links between. */
-    private fun rebuilt(face: Face): Face {
-        if (!touched(face)) return face
+    /**
+     * [face] with each blended edge replaced by its contact line, each edge ended where the joints put it, and the links
+     * between. A face whose one loop a ball rolled over a rim in the middle of its length takes apart, its rim and its
+     * edge gone between where the ball comes to the rim and leaves it, is a face either side of that stretch.
+     */
+    private fun rebuilt(face: Face): List<Face> {
+        if (!touched(face)) return listOf(face)
         // An edge whose blend touches the face at an apex only leaves no edge on it, but the links at its end still follow
         // on from the apex, as where a blend eases down to it ([EasedCorner]).
         // An edge two blends meet over leaves none, but the links at its end still follow on, whichever way the loop runs
@@ -746,8 +754,19 @@ private class BlendBuild(
                     },
                 )
             }
-        return Face(face.surface, face.forward, loops, face.name, face.origins)
+        return apart(face, loops)
     }
+
+    /** [face] with [loops], or a face for each loop its one loop comes apart into, a stretch of its boundary gone ([rebuilt]). */
+    private fun apart(face: Face, loops: List<Loop>): List<Face> {
+        val parted = loops.takeIf { face.loops.size == 1 && it.size == 1 && !it.single().chains() }
+            ?.let { chainedLoops(it.single().coedges, emptyList()) }?.takeIf { it.size > 1 }
+            ?: return listOf(Face(face.surface, face.forward, loops, face.name, face.origins))
+        return disambiguated(parted.map { Face(face.surface, face.forward, listOf(it), face.name, face.origins) })
+    }
+
+    /** Whether each use starts where the one before it ends, round the loop. */
+    private fun Loop.chains(): Boolean = coedges.indices.all { k -> coedges[k].endVertex === coedges[(k + 1) % coedges.size].startVertex }
 
     /** The face a blend sweeps along [edge] between [one] and [other]: its two contact edges and the ends the joints give it. */
     private fun sweptFace(edge: Edge, one: Face, other: Face, surface: Surface, forward: Boolean): Face {

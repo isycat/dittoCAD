@@ -77,6 +77,22 @@ class PinPushedIntoRoundTest {
         }
     }
 
+    /**
+     * Pushed in past the height the rounds run into the rim at, the pin's foot comes clear of both rounds: their edges
+     * with the pin close up, each round's edge with the rim runs on whole across where the pin stood, and the pin
+     * stands on the rim alone.
+     */
+    @Test
+    fun aPinPushedInClearOfTheDisksRoundsStandsOnItsRimAlone() {
+        val body = Booleans.union(disk(0.0, 2.0 * PI, "disk"), pin(PIN)).orThrow()
+        val wall = body.faces.single { (it.surface as? Cylinder)?.radius == PIN }.name
+        listOf(0.6, 1.0).forEach { by ->
+            val expected = Booleans.union(disk(0.0, 2.0 * PI, "disk"), pin(PIN - by)).orThrow()
+            val moved = Shells.moveFace(body, wall, -by).orThrow()
+            assertNear(MassProperties.of(expected).volume, checkedProperties(moved).volume, 1e-7, "pushed in $by:")
+        }
+    }
+
     private companion object {
         const val RIM = 24.0
         const val THICK = 15.0

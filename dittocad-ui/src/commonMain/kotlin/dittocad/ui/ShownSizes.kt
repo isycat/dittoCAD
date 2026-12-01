@@ -12,6 +12,7 @@ import dittocad.model.evaluation.makerOf
 import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
 import dittocad.viewport.annotate
+import dittocad.viewport.placementOf
 
 /**
  * The sizes on the model as one view sees them: [driven], those to edit where they are drawn, what setting one does,
@@ -315,7 +316,14 @@ private fun notesFound(session: Session, own: FaceSizesFound): Notes = when (val
     }
     // Any two picks, construction geometry among them, show the least distance between them (owner's ask).
     is Selection.Mixed -> (picked.each() + picked.datums.map(Pick::OnDatum)).takeIf { it.size == 2 }?.let { (a, b) ->
-        withLeast(session.view.shown, a, b, between(a, b, Units.onModel), Units.onModel, session.evaluation.datums)
+        withLeast(
+            session.view.shown,
+            a,
+            b,
+            between(a, b, Units.onModel, session.view.shown::placementOf),
+            Units.onModel,
+            session.evaluation.datums,
+        )
     }.orEmpty().let { Notes { _, _ -> it } }
     // A part picked whole, the document looked at whole, says how it can still move, over its middle.
     is Selection.Part -> (session.freedomShown(picked.id) + session.partDragSnapShown()).let { Notes { _, _ -> it } }
@@ -338,8 +346,9 @@ private fun lineSizes(session: Session, picked: Selection): ByView<List<Annotati
         picked.edges,
         { key -> session.view.shown.facesOf(key.body).filter { it.face.name in key.faces } },
         Units.onModel,
+        session.view.shown::placementOf,
     ).let { sizes -> ByView { view -> sizes(view.camera.facing) }.steady().once() }
-    is Selection.Vertices -> unturned(vertexSizes(picked.vertices, Units.onModel))
+    is Selection.Vertices -> unturned(vertexSizes(picked.vertices, Units.onModel, session.view.shown::placementOf))
     else -> unturned(emptyList())
 }
 

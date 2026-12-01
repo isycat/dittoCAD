@@ -23,8 +23,8 @@ class InheritedMarkTest {
         session.view.select(Selection.Part(instance))
         setContent { App(Workspace(session)) }
         waitForIdle()
-        // Beside its name, the link to its source; beside Ignore overlaps, the mark of where that is set.
-        assertEquals(2, onAllNodesWithTag(INHERITED_MARK).fetchSemanticsNodes().size, "a mark beside Ignore overlaps too")
+        // Beside its name, the link to its source; beside Skip overlap check, the mark of where that is set.
+        assertEquals(2, onAllNodesWithTag(INHERITED_MARK).fetchSemanticsNodes().size, "a mark beside Skip overlap check too")
         assertEquals(0, onAllNodesWithText("which it is an instance of", substring = true).fetchSemanticsNodes().size, "no sentence")
         onAllNodesWithTag(INHERITED_MARK)[1].performClick()
         waitForIdle()

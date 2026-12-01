@@ -129,7 +129,7 @@ class RoundsTest {
     fun aRimFilletPutBackAtAnotherRadiusIsTheFilletOfThatRadiusUnderItsName() {
         val body = rimmed(drilled(), 2.0)
         val round = roundFace(body)
-        val wider = Rounds.resize(body, round, 3.0).orThrow()
+        val wider = Rounds.resize(body, setOf(round), 3.0).orThrow()
         assertNear(checkedProperties(rimmed(drilled(), 3.0)).volume, checkedProperties(wider).volume, 1e-9, "as rounded at 3")
         assertNear(3.0, Rounds.roundOf(wider, round)!!.radius, what = "the round keeps its name")
     }
@@ -140,7 +140,11 @@ class RoundsTest {
         val round = Rounds.of(body).single()
         assertNear(4.0, round.radius)
         assertNear(60.0 * 40.0 * 10.0, checkedProperties(Rounds.remove(body, setOf(round.face)).orThrow()).volume, 1e-9, "the box")
-        assertNear(checkedProperties(edged(1.5)).volume, checkedProperties(Rounds.resize(body, round.face, 1.5).orThrow()).volume, 1e-9)
+        assertNear(
+            checkedProperties(edged(1.5)).volume,
+            checkedProperties(Rounds.resize(body, setOf(round.face), 1.5).orThrow()).volume,
+            1e-9,
+        )
     }
 
     /**
@@ -219,7 +223,7 @@ class RoundsTest {
             cylinder(3.0, 30.0, Frame.WORLD.copy(origin = Vec3(30.0, 2.0, -10.0)), "hole"),
         ).orThrow()
         Rounds.of(body).map { it.face }.forEach { piece ->
-            val resized = Rounds.resize(body, piece, 2.0).orThrow()
+            val resized = Rounds.resize(body, setOf(piece), 2.0).orThrow()
             assertNear(checkedProperties(smaller).volume, checkedProperties(resized).volume, 1e-9, "resized by ${piece.value}:")
             assertEquals(listOf(2.0, 2.0), Rounds.of(resized).map { round(it.radius) }, "both pieces at 2")
         }
@@ -285,7 +289,7 @@ class RoundsTest {
         val round = Rounds.of(body).first()
         assertEquals(20, round.chain.size, "twelve fillets and eight balls")
         assertNear(60.0 * 40.0 * 10.0, checkedProperties(Rounds.remove(body, setOf(round.face)).orThrow()).volume, 1e-9, "the block")
-        val wider = Rounds.resize(body, round.face, 3.0).orThrow()
+        val wider = Rounds.resize(body, setOf(round.face), 3.0).orThrow()
         assertNear(checkedProperties(rounded(3.0) { true }).volume, checkedProperties(wider).volume, 1e-9, "rounded at 3")
         assertEquals(body.faces.map { it.name }.toSet(), wider.faces.map { it.name }.toSet(), "every face named as it was")
     }
@@ -300,7 +304,7 @@ class RoundsTest {
         assertNear(60.0 * 40.0 * 10.0, checkedProperties(Rounds.remove(body, setOf(round.face)).orThrow()).volume, 1e-9, "the block")
         assertNear(
             checkedProperties(rounded(3.0, top)).volume,
-            checkedProperties(Rounds.resize(body, round.face, 3.0).orThrow()).volume,
+            checkedProperties(Rounds.resize(body, setOf(round.face), 3.0).orThrow()).volume,
             1e-9,
         )
     }

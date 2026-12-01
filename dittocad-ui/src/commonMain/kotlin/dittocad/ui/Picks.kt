@@ -1,6 +1,7 @@
 package dittocad.ui
 
 import androidx.compose.ui.geometry.Offset
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Edge
@@ -91,7 +92,8 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
             if (body.mesh.edges.none { it.points.isNotEmpty() }) {
                 null
             } else {
-                body.mesh.box?.let { doubleArrayOf(it.min.x, it.min.y, it.min.z, it.max.x, it.max.y, it.max.z) } ?: found.box
+                body.box?.let { doubleArrayOf(it.min.x, it.min.y, it.min.z, it.max.x, it.max.y, it.max.z) }
+                    ?: found.box?.let { own -> body.placement?.let { placedBox(own, body) } ?: own }
             }
         }
 
@@ -193,17 +195,24 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
     // ([Scene.afterSeen]): their edges and corners are found where they stand, kept however the view's frame moves.
     private val afterSeen: Transform? = scene.afterSeen
 
-    // [point], of a body of [run], where it is drawn.
-    private fun drawnAt(run: Run, point: Vec3): Vec3 = if (run === tail) afterSeen?.point(point) ?: point else point
+    // [point], of [body] of [run], where it is drawn: through its placement ([SceneBody.placement]).
+    private fun drawnAt(run: Run, body: BodyPicks, point: Vec3): Vec3 =
+        body.body.placed(point).let { if (run === tail) afterSeen?.point(it) ?: it else it }
 
     // How [aim] puts on its image the bodies of [run] where they stand.
     private fun screenOf(run: Run, aim: Aim): Projector = if (run === tail) aim.afterScreen else aim.screen
+
+    // How [aim] puts on its image [body] of [run]'s own edges and corners, which stand where its volume does: [screen],
+    // [run]'s, carried back through the body's placement, no point of it moved.
+    private fun screenOf(body: BodyPicks, screen: Projector): Projector = body.body.placement?.let(screen::movedBy) ?: screen
 
     // Each body's by its id, the last drawn of an id.
     private fun keptOf(id: String): BodyPicks? = tail?.kept?.get(id) ?: head.kept[id]
 
     // [body]'s as found here, where it is drawn here as there.
-    private fun keptFor(body: SceneBody): BodyPicks? = keptOf(body.id)?.takeIf { it.body.mesh === body.mesh && it.body.body === body.body }
+    private fun keptFor(body: SceneBody): BodyPicks? = keptOf(body.id)?.takeIf {
+        it.body.mesh === body.mesh && it.body.body === body.body && it.body.placement == body.placement
+    }
 
     // Every body's, the scene's own then the rest's, read through, never copied into one list.
     private val byBody: List<BodyPicks> = tail?.let { Joined(head.byBody, drawnOf(it, it.byBody) { at -> at }) } ?: head.byBody
@@ -415,20 +424,20 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
     ): Sequence<VertexKey> {
         val within = vertexReach
         val found = Gathered()
-        val near = ArrayList<Triple<VertexKey, List<FaceKey>, Run>>()
+        val near = ArrayList<Triple<VertexKey, List<FaceKey>, Pair<Run, BodyPicks>>>()
         nearBodies(aim, pixel, within, builtOnly) { bodies, body ->
-            val screen = screenOf(bodies, aim)
+            val screen = screenOf(body, screenOf(bodies, aim))
             for (run in body.corners.runs) {
                 found.clear()
                 work.add(run.tree.near(screen, pixel, within, found, found.stackFor(run.tree)))
                 // A vertex of the trees made before, there while the body still has it.
-                found.sortedEach { at -> run.keys[at].let { key -> body.vertices[key]?.let { near += Triple(key, it, bodies) } } }
+                found.sortedEach { at -> run.keys[at].let { key -> body.vertices[key]?.let { near += Triple(key, it, bodies to body) } } }
             }
         }
         return near.also { work.add(it.size) }
             .filter { (_, faces) -> faces.any(reach) }
             .mapNotNull { (key, _, run) ->
-                val at = drawnAt(run, key.vertex.position)
+                val at = drawnAt(run.first, run.second, key.vertex.position)
                 aim.pixelsFrom(at, pixel)?.takeIf { it <= vertexReach }?.let { Triple(key, at, it) }
             }
             .sortedBy { it.third }
@@ -462,7 +471,7 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
         val seen = ArrayList<Triple<EdgeKey, Vec3, Float>>()
         nearBodies(aim, pixel, within, builtOnly) { bodies, body ->
             val pieces = body.pieces
-            val screen = screenOf(bodies, aim)
+            val screen = screenOf(body, screenOf(bodies, aim))
             for (run in pieces.runs) {
                 found.clear()
                 work.add(run.tree.near(screen, pixel, within, found, found.stackFor(run.tree)))
@@ -479,7 +488,7 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
                     if (reached) {
                         work.add(1)
                         val start = run.startOf(piece)
-                        val (from, to) = drawnAt(bodies, drawn.points[start]) to drawnAt(bodies, drawn.points[start + 1])
+                        val (from, to) = drawnAt(bodies, body, drawn.points[start]) to drawnAt(bodies, body, drawn.points[start + 1])
                         val point = closestToRay(from, to, ray.origin, ray.direction)
                         val pixels = point?.let { aim.pixelsFrom(it, pixel) }
                         if (point != null && pixels != null && pixels <= edgeReach) seen += Triple(drawn.key, point, pixels)
@@ -516,14 +525,15 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
                     // A body not yet warmed is passed by: the pivot makes nothing on the window's thread.
                     if (!body.built) return@nearest
                     val pieces = body.pieces
+                    val own = screenOf(body, screen)
                     for (piecesRun in pieces.runs) {
                         work.add(
-                            piecesRun.tree.nearest(screen, pixel, within) { piece ->
+                            piecesRun.tree.nearest(own, pixel, within) { piece ->
                                 val drawn = piecesRun.edgeOf(piece)
                                 if (!pieces.drawn(piecesRun, drawn)) return@nearest
                                 work.add(1)
                                 val start = piecesRun.startOf(piece)
-                                val (from, to) = drawnAt(run, drawn.points[start]) to drawnAt(run, drawn.points[start + 1])
+                                val (from, to) = drawnAt(run, body, drawn.points[start]) to drawnAt(run, body, drawn.points[start + 1])
                                 val point = closestToRay(from, to, ray.origin, ray.direction)
                                 val off = point?.let { aim.pixelsFrom(it, pixel) }?.toDouble()
                                 if (point != null && off != null && off < pixels) {
@@ -826,3 +836,9 @@ private fun boxOf(edges: List<Pickables.Drawn>): DoubleArray? {
     }
     return box
 }
+
+/** [own], a box of [body]'s edges where its volume stands, lowest x, y, z then highest, about where it is drawn. */
+private fun placedBox(own: DoubleArray, body: SceneBody): DoubleArray =
+    body.placed(Aabb(Vec3(own[0], own[1], own[2]), Vec3(own[AXES], own[AXES + 1], own[AXES + 2]))).let {
+        doubleArrayOf(it.min.x, it.min.y, it.min.z, it.max.x, it.max.y, it.max.z)
+    }

@@ -36,7 +36,7 @@ class ShoulderRoundResizeTest {
     fun theShouldersRoundGoesBackAtAnotherRadiusBetweenItsCones() {
         val body = shoulder(20.0)
         val round = Rounds.of(body).single()
-        val resized = Rounds.resize(body, round.face, 22.0).orThrow()
+        val resized = Rounds.resize(body, setOf(round.face), 22.0).orThrow()
         assertNear(MassProperties.of(shoulder(22.0)).volume, checkedProperties(resized).volume, 1e-6)
         val sides = (round.sides.first + round.sides.second).toSet()
         assertEquals(sides, resized.faces.filter { it.name in sides && it.surface is Cone }.map { it.name }.toSet(), "both cones stay")

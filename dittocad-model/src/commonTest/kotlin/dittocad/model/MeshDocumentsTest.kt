@@ -1,6 +1,7 @@
 package dittocad.model
 
 import dittocad.exchange.mesh.MeshUnit
+import dittocad.exchange.mesh.SolidMesh
 import dittocad.exchange.step.Colour
 import dittocad.exchange.step.StepException
 import dittocad.kernel.math.Transform
@@ -12,6 +13,7 @@ import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.Joining
+import dittocad.model.evaluation.instancingPart
 import dittocad.model.exchange.MeshDetail
 import dittocad.model.exchange.MeshDocuments
 import dittocad.model.exchange.MeshFiles
@@ -54,6 +56,19 @@ class MeshDocumentsTest {
         val xs = xs(lines)
         assertEquals(0.0, xs.min(), 1e-9)
         assertEquals(40.0, xs.max(), 1e-9, "the second cube stands 30 mm along")
+    }
+
+    @Test
+    fun aVolumeIsMeshedOnceHoweverManyInstancesStandForIt() {
+        val instances = (1..INSTANCES).fold(document) { kit, at ->
+            kit.instancingPart(p1, "Cube $at", Transform.translation(Vec3(0.0, 30.0 * at, 0.0))).first
+        }
+        val before = SolidMesh.meshed
+        val lines = MeshDocuments.write(instances, "Kit", Evaluator(), MeshForm.OBJ, stamp).single().bytes.decodeToString().lines()
+        assertEquals(2L, SolidMesh.meshed - before, "the two volumes meshed, no copy for an instance")
+        assertEquals(2 + INSTANCES, lines.count { it.startsWith("o ") }, "each part written")
+        val ys = lines.filter { it.startsWith("v ") }.map { it.split(' ')[2].toDouble() }
+        assertEquals(30.0 * INSTANCES + 10.0, ys.max(), 1e-9, "each instance where it stands")
     }
 
     @Test
@@ -108,5 +123,9 @@ class MeshDocumentsTest {
         assertEquals(1, Regex(""" pid="1" pindex="0"""").findAll(model).count(), "the one painted volume points at its colour")
         assertEquals(2, Regex("<item ").findAll(model).count(), "each part built once")
         assertEquals(2, Regex("<component ").findAll(model).count(), "each volume a component of its part")
+    }
+
+    private companion object {
+        const val INSTANCES = 3
     }
 }

@@ -99,12 +99,13 @@ private fun UiRun.heightOf(session: Session, part: PartId, distance: String) {
 }
 
 private fun boundsOf(session: Session, part: PartId) =
-    session.view.drawing.scene.bodies.filter { session.view.drawing.partOf(it.id) == part }.map { it.body.bounds }
+    session.view.drawing.scene.bodies.filter { session.view.drawing.partOf(it.id) == part }.map { it.placed(it.body.bounds) }
 
 /** How tall [part]'s volumes are drawn. */
 private fun height(session: Session, part: PartId): Double {
-    val points = session.view.drawing.scene.bodies.filter { session.view.drawing.partOf(it.id) == part }.flatMap { it.body.vertices }
-    return points.maxOf { it.position.z } - points.minOf { it.position.z }
+    val points = session.view.drawing.scene.bodies.filter { session.view.drawing.partOf(it.id) == part }
+        .flatMap { body -> body.body.vertices.map { body.placed(it.position) } }
+    return points.maxOf { it.z } - points.minOf { it.z }
 }
 
 private const val TALLER = 40.0

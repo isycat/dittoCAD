@@ -824,8 +824,9 @@ Already built, each held by its test:
   knowing where nothing failed (two parts that overlap, a pair of parts not compared) is a warning: never written on
   the model. The warning sign and how many there are stand at the left of the view's foot, before the status, only while
   there are any. A click lists them, largest first; picking one picks what it is about, draws it (an overlap see-through,
-  in the colour of a cut, only while its parts are picked) and frames it. A part set to **Ignore overlaps** in its
-  inspector, or in an assembly with it on, is warned of no more, and the list's foot counts what it does not say. The
+  in the colour of a cut, only while its parts are picked) and frames it. A part set to **Skip overlap check** in its
+  inspector, or in an assembly with it on, is never looked at for overlaps and costs nothing; **Check for overlaps**
+  off in the settings or on the document looks for none at all. The
   document's **Overlap warning threshold** (0 mm until set, kept as typed and compared exactly, no tolerance anywhere)
   leaves out overlaps no thicker than it: they are counted at the foot and listed there by their two parts, each picked
   as a warning is: CollisionTest, InterferenceTest. A failure is not a
@@ -930,10 +931,10 @@ Already built, each held by its test:
   AssemblyParametersUiTest.
 
 - **Settings of several** (report 623). With several parts or assemblies picked,
-  the inspector lists each as a link, then the settings every one of them has, each once: Ignore overlaps, and for
+  the inspector lists each as a link, then the settings every one of them has, each once: Skip overlap check, and for
   parts the material and the parameters of one name and one dimension in all of them. Where their values differ the
   control says Mixed (a switch's dash, a grey swatch, an empty field). A change sets it on every one in one undo step
-  named for how many it changed ("Ignore overlaps on 17 parts"); an instance stands for its source, once. Parameters
+  named for how many it changed ("Skip overlaps on 17 parts"); an instance stands for its source, once. Parameters
   only some of them have are left out, as a value set on all could not reach them. Built from the per-item settings,
   never by hand for each kind of selection: BatchSettingsTest. Several features picked share the values typed into a
   box that all of them are made with, by label and dimension (two extrusions' Distance). Enter with several rows

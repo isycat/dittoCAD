@@ -61,6 +61,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Found
 import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.box
 import dittocad.kernel.topology.parametersFrom
 import dittocad.numbers.Message
 import kotlin.concurrent.Volatile
@@ -138,7 +139,7 @@ class EdgePolyline(val edge: Edge, val points: List<Vec3>)
 class BodyMesh(val faces: List<FaceMesh>, val edges: List<EdgePolyline>, val motion: MeshMotion? = null) {
     /** The body as a mesher divided its edges for this mesh, and how it was asked to, where one did ([Tessellator.mesh]). */
     internal var divided: Divided? = null
-        private set
+        internal set
 
     internal constructor(faces: List<FaceMesh>, edges: List<EdgePolyline>, divided: Divided) : this(faces, edges) {
         this.divided = divided
@@ -336,7 +337,7 @@ class Tessellator(
         val corners = setOf(edge.startVertex, edge.endVertex)
         return beside.filter { other ->
             other !== edge && other.startVertex !in corners && other.endVertex !in corners &&
-                other.bounds.overlaps(edge.bounds, reach) && !apart(edge, other, reach) && !apart(other, edge, reach)
+                other.box.overlaps(edge.box, reach) && !apart(edge, other, reach) && !apart(other, edge, reach)
         }
     }
 
@@ -348,7 +349,7 @@ class Tessellator(
      */
     private fun apart(edge: Edge, other: Edge, reach: Double): Boolean {
         if (other.curve !is Line && other.curve !is Circle) return false
-        val box = edge.bounds
+        val box = edge.box
         return other.distanceTo(box.center) - (box.max - box.min).length / 2 >= reach
     }
 
@@ -459,7 +460,7 @@ class Tessellator(
         private fun gapFrom(samples: List<Vec3>, edge: Edge, reach: Double): Double {
             var least = reach
             for (p in samples) {
-                if (!edge.bounds.contains(p, reach)) continue
+                if (!edge.box.contains(p, reach)) continue
                 MeshWork.gapMeasured()
                 least = minOf(least, edge.distanceTo(p))
             }

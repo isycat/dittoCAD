@@ -56,8 +56,23 @@ class Modelling(private val preferences: Preferences) : SnapLinkChoice {
         preferences[SNAP_LINKS] = linking.name.lowercase()
     }
 
+    /**
+     * Whether the parts' overlaps are looked for, behind everything else, at all; on at first. Off, no part is boxed,
+     * meshed or intersected for it, and nothing is warned of (owner, 2026-12-01: a minor feature, run cheaply).
+     */
+    var checksCollisions: Boolean by mutableStateOf(preferences[COLLISIONS] != "off")
+        private set
+
+    /** Has the parts' overlaps looked for or not, in every one of [parts] and those opened after. */
+    fun checksCollisions(checked: Boolean, parts: List<Session>) {
+        checksCollisions = checked
+        preferences[COLLISIONS] = if (checked) "on" else "off"
+        parts.forEach(::applyTo)
+    }
+
     /** Has [session] model as chosen. */
     fun applyTo(session: Session) {
+        session.checksCollisions = checksCollisions
         session.splitsRegions = splitsRegions
         session.snapLinkChoice = this
         session.view.sketch.lineRepeats = lineRepeats
@@ -69,6 +84,7 @@ class Modelling(private val preferences: Preferences) : SnapLinkChoice {
         const val SNAP_LINKS = "model.snap-links"
         const val LINE_REPEATS = "model.line-repeats"
         const val FREE_ROWS_FIRST = "model.free-rows-first"
+        const val COLLISIONS = "model.collisions"
     }
 }
 
