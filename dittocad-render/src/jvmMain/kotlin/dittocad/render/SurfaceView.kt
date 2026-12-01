@@ -190,6 +190,16 @@ class SurfaceView(private val surface: Component) {
     @Volatile var warmedAt = 0L
         private set
 
+    /** When the warm-up was asked for, when the surface was first seen showing, and when the context was asked for. */
+    @Volatile var warmUpAskedAt = 0L
+        private set
+
+    @Volatile var shownAt = 0L
+        private set
+
+    @Volatile var contextAskedAt = 0L
+        private set
+
     /**
      * Draws the warm-up frames of [smoothing] ([warmUpFramesFor]) on the surface in a corner, then nothing: to be called
      * as the window is made, before anything of the surface is seen, so the GPU's context is made and a model's first
@@ -198,6 +208,7 @@ class SurfaceView(private val surface: Component) {
      */
     fun warmUp(smoothing: Smoothing = Smoothing.FAST) {
         warmSmoothing = smoothing
+        if (warmUpAskedAt == 0L) warmUpAskedAt = System.nanoTime()
         thread.execute {
             warmUpDue.ask()
             warmIfPending()
@@ -210,6 +221,7 @@ class SurfaceView(private val surface: Component) {
 
     /** Draws the warm-up where it is due ([WarmUpDue]) and the surface shows; else leaves it until it shows. */
     private fun warmIfPending() {
+        if (shownAt == 0L && showing()) shownAt = System.nanoTime()
         if (!warmUpDue.take(showing())) {
             warmed = warmUpDue.settled
             return
@@ -394,6 +406,7 @@ class SurfaceView(private val surface: Component) {
     }
 
     private suspend fun start(): ModelView {
+        contextAskedAt = System.nanoTime()
         val context = createContext(
             KoolConfigJvm(
                 renderBackend = RenderBackendWgpu4k,
@@ -646,3 +659,6 @@ class SurfacePicture(val at: Rectangle, val width: Int, val height: Int, val pix
  * starts ([WgpuAhead]): the GPU's context on the window, made later, takes them ready.
  */
 fun startGpuAhead() = WgpuAhead.start()
+
+/** When wgpu was started ahead ([startGpuAhead]) and when it had all made, on [System.nanoTime]'s clock; 0 until then. */
+fun gpuAheadTimes(): Pair<Long, Long> = WgpuAhead.startedAt to WgpuAhead.madeAt

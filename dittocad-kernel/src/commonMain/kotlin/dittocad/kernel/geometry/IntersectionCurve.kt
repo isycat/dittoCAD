@@ -381,13 +381,35 @@ class IntersectionCurve internal constructor(
         val along = listOf(first, second).filterIsInstance<Plane>().minOfOrNull { (it.frame.z cross axis).length / axis.length } ?: 1.0
         if (along == 0.0) return emptyList()
         val rate = OfNumber { t -> derivative(t).normalized() dot axis }
+        val whole = wholePieces(axis)
         return trace.pieces.filter { it.to > from && it.from < to }.flatMap { piece ->
             val low = if (from > piece.from) from to rate(from) else piece.from to (piece.start.tangent dot axis)
             val high = if (to < piece.to) to to rate(to) else piece.to to (piece.end.tangent dot axis)
             val share = (high.first - low.first) / piece.length
-            rootsOfRate(low, high, piece.bend * along * share, piece.length * share * ARC_PER_CHORD, rate = rate)
+            val asked = { rootsOfRate(low, high, piece.bend * along * share, piece.length * share * ARC_PER_CHORD, rate = rate) }
+            when {
+                whole == null || from > piece.from || to < piece.to -> asked()
+                else -> whole[piece.index] ?: asked().also { whole[piece.index] = it }
+            }
         }
     }
+
+    /**
+     * The extremes of each whole piece of the trace along a coordinate axis, as each is found: the edges a cut splits
+     * the curve into each ask after their own span, and every piece they hold whole is the same piece as before. Null
+     * for any other axis.
+     */
+    private fun wholePieces(axis: Vec3): Array<List<Double>?>? {
+        val slot = when (axis) {
+            Vec3.X -> 0
+            Vec3.Y -> 1
+            Vec3.Z -> 2
+            else -> return null
+        }
+        return piecesKnown[slot] ?: arrayOfNulls<List<Double>>(trace.pieces.size).also { piecesKnown[slot] = it }
+    }
+
+    private val piecesKnown = arrayOfNulls<Array<List<Double>?>>(3)
 
     /**
      * The places strictly between [from] and [to] that split the curve into stretches each crossing a plane, of
@@ -402,8 +424,15 @@ class IntersectionCurve internal constructor(
         val rate = OfNumber { t -> derivative(t).normalized() dot normal }
         val shifts = trace.period?.let { period -> floor(from / period).let { turns -> listOf(turns * period, (turns + 1) * period) } }
             ?: listOf(0.0)
+        // Only chords whose boxes reach near the plane are read: the rest keep to one side of it, as their ends do.
+        val near = trace.chords.where { box ->
+            val half = box.size * 0.5
+            val across = abs(normal.x) * half.x + abs(normal.y) * half.y + abs(normal.z) * half.z
+            abs(offset(box.center)) <= across + reach + Tolerance.DEFAULT.linear
+        }.map { trace.pieces[it] }
         val stops = shifts.flatMap { shift ->
-            trace.pieces.filter { it.to + shift > from && it.from + shift < to }.flatMap { piece ->
+            near.filter { it.to + shift > from && it.from + shift < to }.flatMap { piece ->
+                TraceWork.piecesAcross++
                 val (before, after) = offset(piece.start.point) to offset(piece.end.point)
                 if (min(before, after) > reach || max(before, after) < -reach) return@flatMap emptyList()
                 val low = maxOf(piece.from + shift, from)
@@ -794,6 +823,9 @@ internal object TraceWork {
 
     /** How many steps were taken towards the feet of points on traced curves ([IntersectionCurve.parameter]). */
     var footSteps: Long = 0L
+
+    /** How many pieces were read for where a plane may cross them ([IntersectionCurve.stopsAcross]). */
+    var piecesAcross: Long = 0L
 }
 
 /** The distance from [p] to the nearest chord: the trace's own points lie no further than its error bound off their chords. */

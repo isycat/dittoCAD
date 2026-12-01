@@ -60,6 +60,10 @@ internal fun ModelSurface.warmUp(smoothing: Smoothing) = (this as? WindowSurface
 internal val ModelSurface.contextMadeAt: Long get() = (this as? WindowSurface)?.view?.contextMadeAt ?: 0L
 internal val ModelSurface.warmedAt: Long get() = (this as? WindowSurface)?.view?.warmedAt ?: 0L
 
+/** When the warm-up was asked for, the surface first seen showing and the context asked for; 0 until then or off the window. */
+internal val ModelSurface.startMarks: Triple<Long, Long, Long>
+    get() = (this as? WindowSurface)?.view?.let { Triple(it.warmUpAskedAt, it.shownAt, it.contextAskedAt) } ?: Triple(0L, 0L, 0L)
+
 /** Whether the warm-up has been drawn ([warmUp]); true where the model is not drawn on the window's surface. */
 internal val ModelSurface.warmed: Boolean get() = (this as? WindowSurface)?.warmed ?: true
 

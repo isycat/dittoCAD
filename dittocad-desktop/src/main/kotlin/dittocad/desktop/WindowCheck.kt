@@ -14,6 +14,7 @@ import androidx.compose.ui.window.LocalWindowExceptionHandlerFactory
 import androidx.compose.ui.window.WindowExceptionHandler
 import androidx.compose.ui.window.WindowExceptionHandlerFactory
 import androidx.compose.ui.window.application
+import dittocad.render.gpuAheadTimes
 import dittocad.ui.APP_NAME
 import dittocad.ui.App
 import dittocad.ui.DesktopFiles
@@ -327,6 +328,12 @@ private class WindowRun(
             "Window check: $name: the GPU's context made at ${since(
                 surface.contextMadeAt,
             )}, its warm-up drawn at ${since(surface.warmedAt)}, from the ask",
+        )
+        val (aheadFrom, aheadMade) = gpuAheadTimes()
+        val (warmAsked, shown, contextAsked) = surface.startMarks
+        println(
+            "Window check: $name: wgpu made ahead from ${since(aheadFrom)} to ${since(aheadMade)}, the warm-up asked at " +
+                "${since(warmAsked)}, the surface showing at ${since(shown)}, the context asked at ${since(contextAsked)}, from the ask",
         )
         val at = clickFace(session)
         pointerRateCheck(layer, session, at, pace)?.let { stop("$name: $it") }
