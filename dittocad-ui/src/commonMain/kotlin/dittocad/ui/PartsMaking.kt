@@ -53,6 +53,7 @@ import dittocad.model.evaluation.followingInstances
 import dittocad.model.evaluation.isMirrorImage
 import dittocad.model.evaluation.leadSharedWith
 import dittocad.model.evaluation.makerOf
+import dittocad.model.evaluation.sketchBuildsOn
 import dittocad.model.evaluation.solvedAs
 import dittocad.model.evaluation.sourceOf
 import dittocad.numbers.Message
@@ -314,10 +315,11 @@ internal class PartsMaking(private val session: Session) {
         if (part.featureOrNull(sketch) == null) return null
         val order = previous.evaluation.order
         // From the first step that sweeps or reads the sketch on, all is left to the engine: none of it moves the sketch.
-        // A sketch nothing reads is solved here all the same, after the last step it is drawn on, never left to the
-        // engine alone: what reads it at once, as each step of Fully define, finds it as it is now.
+        // A sketch nothing reads is solved here all the same, after the last step it is drawn on or its links hold it to
+        // (SK-13: a point linked to a face keeps to it in each step), never left to the engine alone: what reads it at
+        // once, as each step of Fully define, finds it as it is now.
         val reads = order.indexOfFirst { part.featureOrNull(it)?.definition?.sketchesRead?.contains(sketch) == true }
-        val first = reads.takeIf { it >= 0 } ?: (part.feature(sketch).buildsOn().maxOfOrNull(order::indexOf)?.plus(1) ?: 0)
+        val first = reads.takeIf { it >= 0 } ?: (document.sketchBuildsOn(part, sketch).maxOfOrNull(order::indexOf)?.plus(1) ?: 0)
         val held = order.drop(first).toSet()
         val drawn = part.copy(features = part.features.filter { it.id !in held })
         val sketched = sketching.evaluate(document.updatingPart(part.id) { drawn }, part.id, true)

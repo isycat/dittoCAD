@@ -187,9 +187,8 @@ private infix fun SnappedHandle.overlaps(other: SnappedHandle) = part == other.p
 /** The document without [link]: what it moved stays where it is now. */
 fun Document.unlinkingSnap(link: SnapLink): Document = copy(snapLinks = snapLinks - link)
 
-/** The links made by snapping a handle of [owner] of part [part]. */
-fun Document.snapLinksOf(part: PartId, owner: HandleOwner): List<SnapLink> =
-    snapLinks.filter { it.handle.part == part && it.handle.of == owner }
+/** The links made by snapping a handle of [owner] of part [part], looked up. */
+fun Document.snapLinksOf(part: PartId, owner: HandleOwner): List<SnapLink> = linksByOwner[part to owner].orEmpty()
 
 /** The names a link made by snapping knows its handles by, which the model reads where it solves the link itself. */
 object HandleNames {

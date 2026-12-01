@@ -1203,6 +1203,11 @@ data class Document(
     /** The drawings by id, found once a document; the first of an id. */
     val drawingsById: Map<DrawingId, Drawing> by lazy { drawings.asReversed().associateBy { it.id } }
 
+    /** The links made by snapping, by the part and owner of their handle, in their order: found once a document. */
+    internal val linksByOwner: Map<Pair<PartId, HandleOwner>, List<SnapLink>> by lazy {
+        snapLinks.groupBy { it.handle.part to it.handle.of }
+    }
+
     /**
      * Each part's place by the part, found once a document as [partsById] finds parts; the first of a part. A document
      * made by [placing] parts carries it on, those parts' places changed.

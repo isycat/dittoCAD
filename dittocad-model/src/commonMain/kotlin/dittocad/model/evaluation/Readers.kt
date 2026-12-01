@@ -1,5 +1,6 @@
 package dittocad.model.evaluation
 
+import dittocad.model.document.Document
 import dittocad.model.document.ElementId
 import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
@@ -7,6 +8,7 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.SketchFeature
+import dittocad.model.document.sketchLinksOf
 
 /**
  * Whether [feature] of this part, defined as [definition] instead, would read a feature that reads it, itself or
@@ -60,6 +62,14 @@ fun Part.unreached(): Set<Pair<FeatureId, FeatureId>> {
  * or the sketch it lies in (owner report 458: rows are placed by what they build on, whatever they are).
  */
 fun Feature.buildsOn(): Set<FeatureId> = reads() + definition.sketchesRead + liesOn()
+
+/**
+ * Every feature sketch [sketch] of [part] builds on, its links among them: [buildsOn], and what each link holding one of
+ * its points or lines to the model reads, as its holds are solved on those faces and edges (SK-13). The links are
+ * looked up by the sketch, never searched for.
+ */
+fun Document.sketchBuildsOn(part: Part, sketch: FeatureId): Set<FeatureId> =
+    part.feature(sketch).buildsOn() + sketchLinksOf(part.id, sketch).flatMap { it.to.reads() }
 
 /** What [this] feature is drawn on: a sketch's face's makers, construction plane or parent sketch; nothing for others. */
 private fun Feature.liesOn(): Set<FeatureId> = (definition as? SketchFeature)?.sketch?.let { sketch ->
