@@ -106,12 +106,34 @@ internal class TouchingCorners(
             edgesAt.getValue(vertex).singleOrNull { facesOf.getValue(it).containsAll(listOf(middle, other)) }
         }
         val alone = !stays(middle) && stays(first) && stays(last) && sides.size == 2
-        val curve = (if (alone) branchNear(first.surface, last.surface, vertex.position, region) else null) ?: return null
+        val curve = (if (alone) meetingThrough(first.surface, last.surface, vertex.position, region) else null) ?: return null
         val inward = sides.fold(Vec3.ZERO) { sum, edge -> sum + leavingAt(edge, vertex) }
         val holds = { at: Vec3 -> three.all { abs(surfaces.getValue(it).signedDistance(at)) <= tolerance.linear } }
         val found = crossingsEitherWay(curve, surfaces.getValue(middle), vertex.position, region.size.length).filter(holds)
         return found.singleOrNull()
             ?: found.filter { (it - vertex.position) dot inward > 0.0 }.minByOrNull { it.distanceTo(vertex.position) }
+    }
+
+    /**
+     * The curve [a] and [b] meet along through [at], within [region]: in closed form where they have one, as a plane
+     * touching a cylinder along a line, else traced from [at]. A curve two surfaces only touch along is followed step
+     * by step only where nothing else gives it, each step proven short of a turn the touch hides.
+     */
+    private fun meetingThrough(a: Surface, b: Surface, at: Vec3, region: Aabb): Curve? {
+        val met = (
+            if (a.splineBase == null &&
+                b.splineBase == null
+            ) {
+                intersect(a, b, tolerance, region)
+            } else {
+                null
+            }
+            ) as? SurfaceIntersection.Curves
+        val off = { curve: Curve -> curve.point(curve.parameter(at)).distanceTo(at) }
+        // Two that only touch along a curve hold a point within the tolerance of both a long way off it, as the square
+        // root of the tolerance times their bend: a corner on both lies beside the curve, and that curve is the one.
+        val closed = met?.curves?.filter { it in met.touching || off(it) <= tolerance.linear }?.minByOrNull(off)
+        return closed ?: branchNear(a, b, at, region)
     }
 
     /**

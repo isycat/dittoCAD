@@ -4,9 +4,15 @@ import dittocad.kernel.boolean.coincident
 import dittocad.kernel.boolean.disambiguated
 import dittocad.kernel.boolean.pieceName
 import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.geometry.CurveStretch
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
-import dittocad.kernel.geometry.holding
+import dittocad.kernel.geometry.boxOver
+import dittocad.kernel.geometry.level
+import dittocad.kernel.geometry.levelsAlong
+import dittocad.kernel.geometry.mayMeet
+import dittocad.kernel.geometry.monotoneRoot
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
@@ -266,9 +272,13 @@ internal class CornerParts(private val body: Body, private val column: Column, p
             fun walledBy(m: Face): Boolean = pokesThrough(m, v5.position, moved.cornerOf(v5))
         }
 
-        /** Whether the corner at [from], moved to [to], comes out through [wall]'s surface. */
+        /**
+         * Whether the corner at [from], moved to [to], comes out through [wall]'s surface: never where no piece of the
+         * surface comes near the way between, which no point of it is read to say.
+         */
         private fun pokesThrough(wall: Face, from: Vec3, to: Vec3): Boolean =
-            (out(wall, to) ?: 0.0) > tolerance.linear && (out(wall, from) ?: Double.POSITIVE_INFINITY) <= tolerance.linear
+            wall.surface.mayMeet(Aabb.of(listOf(from, to)), tolerance.linear) &&
+                (out(wall, to) ?: 0.0) > tolerance.linear && (out(wall, from) ?: Double.POSITIVE_INFINITY) <= tolerance.linear
 
         /** Whether [at] lies outside [face]'s surface. */
         private fun outside(face: Face, at: Vec3): Boolean = (out(face, at) ?: 0.0) > tolerance.linear
@@ -288,8 +298,9 @@ internal class CornerParts(private val body: Body, private val column: Column, p
         /** The column at [start] with the wall [m] along [top]: its foot found, and where its new corners stand. */
         private fun columnOf(start: Start, top: Edge, m: Face): Column? {
             val (p, q) = start.sides
-            // The sides' crossings of the top's edge are read first: a face the corner comes nowhere near is not asked of.
-            val atTop = along(start, top)?.takeIf { start.crossedAlong(top, it) && start.walledBy(m) }
+            // Whether the corner comes out through the wall is read first, at two points; the sides' crossings of the
+            // top's edge, read along it, only then: a face the corner comes nowhere near is not asked of.
+            val atTop = start.takeIf { it.walledBy(m) }?.let { along(it, top) }?.takeIf { start.crossedAlong(top, it) }
                 ?.let { crossings(start, top, m, start.t, it) } ?: return null
             val (foot, f, atFoot) = m.edges.asSequence().filter { it !== top }.firstNotNullOfOrNull { foot ->
                 across(foot, m)?.takeIf { it !== start.t && it !== p && it !== q && moved.stays(it) }
@@ -331,47 +342,34 @@ internal class CornerParts(private val body: Body, private val column: Column, p
 
 /**
  * The parameters strictly within [edge]'s span where its curve crosses [surface]: each change of side along the span,
- * read at [CROSSING_SAMPLES] points and narrowed by halving, each point read once. None where the edge's bounds lie
- * clear of the box the surface lies in, with no point of it asked after.
+ * read at [CROSSING_SAMPLES] points and narrowed ([narrowed]), each point read once for the surface and its offsets
+ * alike ([levelsAlong]). A stretch between two samples whose box lies clear of the surface's pieces holds no crossing
+ * and neither end is read for it; none at all where the edge's bounds lie clear of them. A point far off a B-spline is
+ * the dearest to tell the side of, and a face walked to its distance asks it of every edge again at each distance tried.
  */
 internal fun crossingsAlong(edge: Edge, surface: Surface, tolerance: Tolerance): List<Double> {
-    if (surface.holding()?.overlaps(edge.bounds, tolerance.linear) == false) return emptyList()
-    val span = edge.end - edge.start
-    fun parameter(s: Double) = edge.start + span * s
-    fun off(s: Double) = surface.signedDistance(edge.curve.point(parameter(s)))
-    // Read once at each sample, and narrowed in place: nothing is kept for the samples where it does not cross.
+    if (!surface.mayMeet(edge.bounds, tolerance.linear)) return emptyList()
+    val along = CurveStretch(edge.curve, edge.start, edge.end, CROSSING_SAMPLES)
+    val sampled = surface.levelsAlong(along)
+    fun off(t: Double) = surface.level(edge.curve.point(t))
     val found = ArrayList<Double>(0)
-    var before = off(0.0)
     for (index in 1..CROSSING_SAMPLES) {
-        val at = index.toDouble() / CROSSING_SAMPLES
-        val here = off(at)
-        if (before * here <= 0.0) {
-            narrowed((index - 1).toDouble() / CROSSING_SAMPLES, before, at, ::off)
-                .takeIf { (s, value) -> s > 0.0 && s < 1.0 && abs(value) <= tolerance.linear }?.let { found += parameter(it.first) }
+        val (from, to) = along.parameter(index - 1) to along.parameter(index)
+        val near = edge.curve.boxOver(minOf(from, to)..maxOf(from, to))?.let { surface.mayMeet(it, tolerance.linear) } ?: true
+        val (atFrom, atTo) = if (near) sampled(index - 1) to sampled(index) else continue
+        if (atFrom * atTo <= 0.0) {
+            narrowed(from, atFrom, to, atTo, ::off)
+                .takeIf { (t, value) -> t != edge.start && t != edge.end && abs(value) <= tolerance.linear }?.let { found += it.first }
         }
-        before = here
     }
     return found.distinct()
 }
 
 /**
- * The middle of the stretch from [low] to [high], [off] of unlike signs at its ends ([atLow] at the first), halved
- * [CROSSING_HALVINGS] times towards where it changes, with [off] there: each end's value kept, one read a halving.
+ * Where [off] changes sign between [low] and [high], [atLow] and [atHigh] there, by the Illinois method ([monotoneRoot]),
+ * with [off] there: a handful of reads where halving took one a bit of the parameter.
  */
-private fun narrowed(low: Double, atLow: Double, high: Double, off: (Double) -> Double): Pair<Double, Double> {
-    var (from, to, atFrom) = Triple(low, high, atLow)
-    repeat(CROSSING_HALVINGS) {
-        val middle = (from + to) / 2
-        val atMiddle = off(middle)
-        if (atFrom * atMiddle <= 0.0) {
-            to = middle
-        } else {
-            from = middle
-            atFrom = atMiddle
-        }
-    }
-    return ((from + to) / 2).let { it to off(it) }
-}
+private fun narrowed(low: Double, atLow: Double, high: Double, atHigh: Double, off: (Double) -> Double): Pair<Double, Double> =
+    monotoneRoot({ off(it) }, low, high, atLow, atHigh).let { it to off(it) }
 
 private const val CROSSING_SAMPLES = 64
-private const val CROSSING_HALVINGS = 60

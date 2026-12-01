@@ -26,6 +26,9 @@ private const val LINES_AT_FIRST = 1024
 private const val CORNERS = 3
 private const val AXES = 3
 
+// The kind of a line between two triangles of one face ([TurnCode]): an outline.
+private const val OUTLINE_KIND = 1
+
 /** The bits a corner's index takes in a side's key: a side is its two corners' indices, the lesser first. */
 private const val INDEX_BITS = 32
 
@@ -189,19 +192,16 @@ internal object BodyGeometry {
     private fun MutableStructBufferView<LineCorner>.sides(sides: LineSides) {
         set(LineCorner.faceA, sides.faceA)
         set(LineCorner.faceB, sides.faceB)
-        set(LineCorner.turnA, sides.turnA[0], sides.turnA[1], sides.turnA[2])
-        set(LineCorner.turnB, sides.turnB[0], sides.turnB[1], sides.turnB[2])
+        val kind = if (sides.outline) {
+            OUTLINE_KIND
+        } else if (sides.smooth) {
+            TANGENT_EDGE.toInt()
+        } else {
+            0
+        }
+        set(LineCorner.turnA, TurnCode.of(sides.turnA[0], sides.turnA[1], sides.turnA[2], kind))
+        set(LineCorner.turnB, TurnCode.of(sides.turnB[0], sides.turnB[1], sides.turnB[2]))
         set(LineCorner.slot, sides.slot)
-        set(
-            LineCorner.outline,
-            if (sides.outline) {
-                1f
-            } else if (sides.smooth) {
-                TANGENT_EDGE
-            } else {
-                0f
-            },
-        )
     }
 }
 

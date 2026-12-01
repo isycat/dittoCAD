@@ -2,7 +2,6 @@ package dittocad.kernel.geometry
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
-import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Matrix3
 import dittocad.kernel.math.Vec2
@@ -281,13 +280,3 @@ private fun measuredHessian(p: Vec3, gradient: (Vec3) -> Vec3): Matrix3 {
 private const val MEASURE_STEP = 1e-6
 
 private const val HALF = 0.5
-
-/**
- * A box the surface lies within, where it is bounded: a B-spline's control points', with its offset's distance about
- * them; none for a surface that runs on without end.
- */
-internal fun Surface.holding(): Aabb? = when (this) {
-    is BSplineSurface -> hull
-    is OffsetSurface -> base.hull.grown(abs(distance))
-    else -> null
-}

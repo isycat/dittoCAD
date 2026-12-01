@@ -210,6 +210,8 @@ val wgpuNativeBuild by tasks.registering(Exec::class) {
     description = "Builds wgpu's native library for this machine from the patched source"
     val source = wgpuNativeDir.map { it.dir("source") }
     inputs.dir(source)
+    // The patched wgpu it builds with as well: a patch to wgpu alone leaves wgpu-native's own source as it was.
+    inputs.dir(wgpuNativeDir.map { it.dir("wgpu") })
     outputs.dir(wgpuNativeDir.map { it.dir("target/release") })
     dependsOn(wgpuNativeSource)
     workingDir(source)

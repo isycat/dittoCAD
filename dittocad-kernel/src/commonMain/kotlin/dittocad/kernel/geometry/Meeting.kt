@@ -194,7 +194,10 @@ internal class Meeting(val first: Surface, val second: Surface) {
      * Where one surface is a B-spline and the other a plane, a cylinder, a sphere, a cone or a torus, the proven bends of the
      * curve where they meet: found when first asked, so that a curve kept holds no pieces of the spline it was not walked by.
      */
-    val splineQuadric: SplineQuadricBends? by lazy(LazyThreadSafetyMode.PUBLICATION) { SplineQuadricBends.of(first, second) }
+    val splineQuadric: SplineQuadricBends? get() = splineQuadricHeld.value
+
+    /** [splineQuadric], told apart from whether it was asked for. */
+    val splineQuadricHeld = lazy(LazyThreadSafetyMode.PUBLICATION) { SplineQuadricBends.of(first, second) }
 
     /**
      * As [projection], from a point of the curve [beside] whose parameters on each spline are known, giving the point

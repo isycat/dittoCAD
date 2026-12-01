@@ -1,12 +1,16 @@
 package dittocad.kernel
 
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.CurveStretch
+import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.MovedSeedWork
 import dittocad.kernel.geometry.OffsetSurface
+import dittocad.kernel.geometry.levelsAlong
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.sin
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** Each span's width: the sheets are as finely pieced, one larger. */
@@ -14,6 +18,7 @@ private const val SPAN = 1.0
 private const val OFF = 0.3
 private const val FEW = 8
 private const val MANY = 128
+private const val SAMPLES = 64
 
 /**
  * A point's nearest on an offset of a spline is sought from the nearest of its base's spread of points moved along the
@@ -55,5 +60,23 @@ class OffsetSeedWorkTest {
         }
         println("pieces read: ${counts.joinToString()}")
         assertTrue(counts.last() <= counts.first(), "pieces read: ${counts.joinToString()}")
+    }
+
+    /**
+     * A face walked to its distance asks each edge's points which side of the moved face they lie on, at each distance
+     * tried: the base's distances along the edge are read once, and every offset of it reads none again.
+     */
+    @Test
+    fun anEdgesSidesOfEveryOffsetOfASplineReadTheBaseOnce() {
+        val base = sheet(FEW)
+        val edge = Line(Vec3(0.5, 0.5, -1.0), Vec3(FEW - 0.5, FEW - 0.5, 2.0) - Vec3(0.5, 0.5, -1.0))
+        val stretch = CurveStretch(edge, 0.0, 1.0, SAMPLES)
+        val searches = base.searches
+        val first = (0..SAMPLES).map(OffsetSurface(base, OFF).levelsAlong(stretch))
+        val read = base.searches - searches
+        val second = (0..SAMPLES).map(OffsetSurface(base, OFF * 2).levelsAlong(stretch))
+        assertTrue(read > 0, "the base read for the first offset")
+        assertEquals(read, base.searches - searches, "the base read for no other offset")
+        first.zip(second).forEach { (a, b) -> assertEquals(a - OFF, b, 1e-12) }
     }
 }

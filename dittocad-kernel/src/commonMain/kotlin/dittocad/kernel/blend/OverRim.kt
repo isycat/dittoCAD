@@ -30,6 +30,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.withLoops
+import dittocad.numbers.Message
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -74,10 +75,13 @@ internal class OverRoll(val edge: Edge, uses: List<Pair<Face, Coedge>>, over: Ov
 
     private fun noRoll(why: String, at: Vec3): Nothing = fail(
         FailureKind.INVALID_INPUT,
-        "the fillet's ball does not roll over the top of ${wall.name}: $why",
+        Message.say(
+            "the radius of {} is too large for the fillet's ball to roll over the top of ${wall.name}: $why",
+            Message.Size.Length(size),
+        ),
         listOf(at),
         listOf(floor.name, wall.name),
-        remedy = "use a smaller radius",
+        fix = Message.of("use a smaller radius"),
     )
 
     /** The floor's offset by the radius, on the side the ball is. */

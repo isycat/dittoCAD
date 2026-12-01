@@ -2198,7 +2198,7 @@ data class BSplineSurface(
      * The surface's pieces each in a box, in a tree: a piece lies within the hull of the control points that draw it,
      * their weights positive, so what passes none of the boxes passes clear of the surface.
      */
-    private val pieceTree: BoxTree
+    internal val pieceTree: BoxTree
         get() = shapeRead.pieceTree ?: BoxTree(
             basisU.pieces.flatMap { i ->
                 basisV.pieces.map { j ->

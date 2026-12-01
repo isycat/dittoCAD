@@ -428,7 +428,7 @@ private suspend fun paced(name: String, each: (Int) -> Unit = {}, more: () -> Bo
             "${(threads.currentThreadAllocatedBytes - ownBefore) / BYTES_IN_MB} MB of it on the window's thread",
     )
     wgpuHeldSaid()?.let { println("orbit check, $name, wgpu holds $it") }
-    wgpuMemorySaid()?.let { println("orbit check, $name, wgpu's own GPU memory: $it") }
+    println("orbit check, $name, wgpu's own GPU memory: ${wgpuMemorySaid()}")
     buffersSaid(name)
     HeldGeometry.said()?.let { println("orbit check, $name, the views hold for the GPU: $it") }
     return took.size

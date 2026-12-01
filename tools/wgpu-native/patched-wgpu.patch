@@ -25,8 +25,8 @@ index c607b74..e104542 100644
  }
 +
 +/// What wgpu's Vulkan devices hold of GPU memory, written to `out` as numbers: for each memory type its property flags,
-+/// the bytes held and the allocations, then how many command encoders were made. How many numbers were written, at
-+/// most `capacity`; none where there is no Vulkan backend.
++/// bytes held, allocations and bytes its buffers and textures take, then how many command encoders were made.
++/// How many numbers were written, at most `capacity`; none where there is no Vulkan backend.
 +#[no_mangle]
 +pub unsafe extern "C" fn wgpuDittoMemoryHeld(out: *mut i64, capacity: usize) -> usize {
 +    #[cfg(any(windows, all(unix, not(target_os = "ios"), not(target_os = "macos"))))]
@@ -35,9 +35,9 @@ index c607b74..e104542 100644
 +            return 0;
 +        }
 +        let (each, encoders) = hal::vulkan::held::held();
-+        let mut numbers = Vec::with_capacity(each.len() * 3 + 1);
-+        for (flags, bytes, count) in each {
-+            numbers.extend([flags as i64, bytes, count]);
++        let mut numbers = Vec::with_capacity(each.len() * 4 + 1);
++        for (flags, bytes, count, used) in each {
++            numbers.extend([flags as i64, bytes, count, used]);
 +        }
 +        numbers.push(encoders);
 +        let written = numbers.len().min(capacity);

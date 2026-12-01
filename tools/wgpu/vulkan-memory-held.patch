@@ -1,5 +1,6 @@
-Counts the GPU memory wgpu's Vulkan devices allocate, by memory type, and the command encoders they make, for an
-app to tell its own GPU memory from its drivers' (wgpu-hal's vulkan::held). Where WGPU_RELEASE_COMMAND_MEMORY is set,
+Counts the GPU memory wgpu's Vulkan devices allocate, by memory type, the bytes their buffers and textures take of
+it, and the command encoders they make, for an app to tell its own GPU memory from its drivers' and what wgpu's
+allocator holds beyond what it was asked for (wgpu-hal's vulkan::held). Where WGPU_RELEASE_COMMAND_MEMORY is set,
 each encoder's command pool gives its memory back to the driver as it is reset, rather than keeping its largest
 frame's.
 
@@ -46,7 +47,7 @@ index 2d2798fb6..47eb175b8 100644
      }
  
 diff --git a/wgpu-hal/src/vulkan/device.rs b/wgpu-hal/src/vulkan/device.rs
-index 9cd0fa36c..da4e8b910 100644
+index 9cd0fa36c..75c6b069d 100644
 --- a/wgpu-hal/src/vulkan/device.rs
 +++ b/wgpu-hal/src/vulkan/device.rs
 @@ -316,6 +316,8 @@ impl gpu_alloc::MemoryDevice<vk::DeviceMemory> for super::DeviceShared {
@@ -68,7 +69,39 @@ index 9cd0fa36c..da4e8b910 100644
  
          unsafe { self.raw.free_memory(memory, None) };
      }
-@@ -1382,6 +1387,7 @@ impl crate::Device for super::Device {
+@@ -1092,6 +1097,7 @@ impl crate::Device for super::Device {
+         }
+ 
+         self.counters.buffer_memory.add(block.size() as isize);
++        super::held::used(block.memory_type(), block.size() as i64);
+         self.counters.buffers.add(1);
+ 
+         Ok(super::Buffer {
+@@ -1104,6 +1110,7 @@ impl crate::Device for super::Device {
+         if let Some(block) = buffer.block {
+             let block = block.into_inner();
+             self.counters.buffer_memory.sub(block.size() as isize);
++            super::held::used(block.memory_type(), -(block.size() as i64));
+             unsafe { self.mem_allocator.lock().dealloc(&*self.shared, block) };
+         }
+ 
+@@ -1189,6 +1196,7 @@ impl crate::Device for super::Device {
+         };
+ 
+         self.counters.texture_memory.add(block.size() as isize);
++        super::held::used(block.memory_type(), block.size() as i64);
+ 
+         unsafe {
+             self.shared
+@@ -1224,6 +1232,7 @@ impl crate::Device for super::Device {
+         }
+         if let Some(block) = texture.block {
+             self.counters.texture_memory.sub(block.size() as isize);
++            super::held::used(block.memory_type(), -(block.size() as i64));
+ 
+             unsafe { self.mem_allocator.lock().dealloc(&*self.shared, block) };
+         }
+@@ -1382,6 +1391,7 @@ impl crate::Device for super::Device {
          };
  
          self.counters.command_encoders.add(1);
@@ -78,10 +111,10 @@ index 9cd0fa36c..da4e8b910 100644
              raw,
 diff --git a/wgpu-hal/src/vulkan/held.rs b/wgpu-hal/src/vulkan/held.rs
 new file mode 100644
-index 000000000..7dfe559c3
+index 000000000..0733459f3
 --- /dev/null
 +++ b/wgpu-hal/src/vulkan/held.rs
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,62 @@
 +//! What this process's Vulkan devices hold of GPU memory, by memory type: what wgpu itself allocated and has not freed,
 +//! and how many command encoders it made. Read by an app to tell its own GPU memory from its drivers' (dittoCAD).
 +
@@ -92,6 +125,7 @@ index 000000000..7dfe559c3
 +
 +static BYTES: [AtomicI64; MEMORY_TYPES] = [const { AtomicI64::new(0) }; MEMORY_TYPES];
 +static COUNT: [AtomicI64; MEMORY_TYPES] = [const { AtomicI64::new(0) }; MEMORY_TYPES];
++static USED: [AtomicI64; MEMORY_TYPES] = [const { AtomicI64::new(0) }; MEMORY_TYPES];
 +static FLAGS: [AtomicU32; MEMORY_TYPES] = [const { AtomicU32::new(0) }; MEMORY_TYPES];
 +static ENCODERS: AtomicI64 = AtomicI64::new(0);
 +
@@ -115,15 +149,24 @@ index 000000000..7dfe559c3
 +    }
 +}
 +
++/// A buffer or texture took `size` bytes of memory type `index` (negative where it gave them back): what wgpu's
++/// allocations are for, against what they hold.
++pub(super) fn used(index: u32, size: i64) {
++    if let Some(used) = USED.get(index as usize) {
++        used.fetch_add(size, Relaxed);
++    }
++}
++
 +pub(super) fn encoder_made() {
 +    ENCODERS.fetch_add(1, Relaxed);
 +}
 +
-+/// Each memory type's property flags, bytes and allocations held, then the command encoders made.
-+pub fn held() -> ([(u32, i64, i64); MEMORY_TYPES], i64) {
-+    let mut each = [(0, 0, 0); MEMORY_TYPES];
++/// Each memory type's property flags, bytes and allocations held and bytes its buffers and textures take, then the
++/// command encoders made.
++pub fn held() -> ([(u32, i64, i64, i64); MEMORY_TYPES], i64) {
++    let mut each = [(0, 0, 0, 0); MEMORY_TYPES];
 +    for (i, one) in each.iter_mut().enumerate() {
-+        *one = (FLAGS[i].load(Relaxed), BYTES[i].load(Relaxed), COUNT[i].load(Relaxed));
++        *one = (FLAGS[i].load(Relaxed), BYTES[i].load(Relaxed), COUNT[i].load(Relaxed), USED[i].load(Relaxed));
 +    }
 +    (each, ENCODERS.load(Relaxed))
 +}

@@ -19,6 +19,7 @@ import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.CurveStretch
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.IntersectionCurve
@@ -34,13 +35,17 @@ import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.Touch
 import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.beyond
+import dittocad.kernel.geometry.boxOver
 import dittocad.kernel.geometry.branchToward
 import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.hessian
-import dittocad.kernel.geometry.holding
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.geometry.isFlat
+import dittocad.kernel.geometry.level
+import dittocad.kernel.geometry.levelsAlong
+import dittocad.kernel.geometry.mayMeet
+import dittocad.kernel.geometry.monotoneRoot
 import dittocad.kernel.geometry.offset
 import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.geometry.touchingCurves
@@ -1716,21 +1721,9 @@ private fun way(edge: Edge): Vec3 = edge.curve.derivative((edge.start + edge.end
 private fun lie(edge: Edge, tolerance: Tolerance): Vec3 = (edge.curve.point(edge.end) - edge.curve.point(edge.start))
     .takeIf { edge.curve !is Line && it.length > tolerance.linear }?.normalized() ?: way(edge)
 
-/** Where [off] changes sign between [a] and [b], by halving. */
-private fun bisected(a: Double, atA: Double, b: Double, off: (Double) -> Double): Double {
-    var (low, high, atLow) = Triple(a, b, atA)
-    repeat(CROSSING_HALVINGS) {
-        val middle = (low + high) / 2
-        val atMiddle = off(middle)
-        if (atLow * atMiddle <= 0.0) {
-            high = middle
-        } else {
-            low = middle
-            atLow = atMiddle
-        }
-    }
-    return (low + high) / 2
-}
+/** Where [off] changes sign between [a] and [b], [atA] and [atB] there, by the Illinois method. */
+private fun bisected(a: Double, atA: Double, b: Double, atB: Double, off: (Double) -> Double): Double =
+    monotoneRoot({ off(it) }, a, b, atA, atB)
 
 /**
  * Whether [edge]'s corners, moved to [ends] on [found], which runs the way the edge ran or, not [forward], the other
@@ -1756,9 +1749,6 @@ private fun sideOf(tangent: Vec3, faces: Pair<Surface, Surface>, p: Vec3): Boole
 /** Stretches an edge between two faces that stay is searched in for where a moved face crosses it. */
 private const val KEPT_EDGE_SAMPLES = 64
 
-/** Halvings that narrow a crossing on an edge from one stretch to well below the tolerance. */
-private const val CROSSING_HALVINGS = 60
-
 /** Half of the way round a curve that closes on itself. */
 private const val HALF = 0.5
 
@@ -1767,17 +1757,21 @@ private const val CROSSING = 1e-2
 
 /**
  * Where [moving] crosses [kept]'s curve within the edge, nearest the parameter [from]: none where it does not cross it,
- * or where the edge's bounds lie clear of the box the surface lies in. Each point along it is read once.
+ * or where the edge's bounds lie clear of the surface's pieces. Each point along it is read once for the surface and its
+ * offsets alike ([levelsAlong]), and none at the ends of a stretch whose box lies clear of them.
  */
 private fun crossingAlong(kept: Edge, from: Double, moving: Surface): Vec3? {
-    if (moving.holding()?.overlaps(kept.bounds, Tolerance.DEFAULT.linear) == false) return null
-    val off = { t: Double -> moving.signedDistance(kept.curve.point(t)) }
-    val samples = (0..KEPT_EDGE_SAMPLES).map { kept.start + (kept.end - kept.start) * it / KEPT_EDGE_SAMPLES }
-    val values = samples.map(off)
-    return samples.indices.toList().zipWithNext()
-        .filter { (a, b) -> values[a] * values[b] <= 0.0 }
-        .minByOrNull { (a, b) -> minOf(abs(samples[a] - from), abs(samples[b] - from)) }
-        ?.let { (a, b) -> kept.curve.point(bisected(samples[a], values[a], samples[b], off)) }
+    val tolerance = Tolerance.DEFAULT.linear
+    if (!moving.mayMeet(kept.bounds, tolerance)) return null
+    val off = { t: Double -> moving.level(kept.curve.point(t)) }
+    val along = CurveStretch(kept.curve, kept.start, kept.end, KEPT_EDGE_SAMPLES)
+    val value = moving.levelsAlong(along)
+    val t = along::parameter
+    return (1..KEPT_EDGE_SAMPLES).map { it - 1 to it }
+        .filter { (a, b) -> kept.curve.boxOver(minOf(t(a), t(b))..maxOf(t(a), t(b)))?.let { moving.mayMeet(it, tolerance) } ?: true }
+        .filter { (a, b) -> value(a) * value(b) <= 0.0 }
+        .minByOrNull { (a, b) -> minOf(abs(t(a) - from), abs(t(b) - from)) }
+        ?.let { (a, b) -> kept.curve.point(bisected(t(a), value(a), t(b), value(b), off)) }
 }
 
 /**

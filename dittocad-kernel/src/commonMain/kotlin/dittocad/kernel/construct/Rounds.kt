@@ -272,6 +272,7 @@ object Rounds {
         val users = facesOfEdges(body)
         val held = under.flatMapTo(HashSet()) { it.chain + it.face }
         val heldSides = under.flatMapTo(HashSet()) { it.sides.first + it.sides.second }
+        val chains = ChainsOf(all)
         return all.filter { round ->
             val chain = all.filter { it.face in round.chain || it.face == round.face }
             val names = chain.flatMapTo(HashSet()) { it.chain + it.face }
@@ -281,23 +282,24 @@ object Rounds {
             names.none { it in held || it in heldSides } &&
                 (
                     across.any { it.name in held } ||
-                        endPieces(body, chain, all).any { end -> end.edges.any { edge -> users[edge].orEmpty().any { it.name in held } } }
+                        endPieces(body, chain, chains).any { end ->
+                            end.edges.any { edge -> users[edge].orEmpty().any { it.name in held } }
+                        }
                     )
         }
     }
 
     /**
      * The pieces of the end of [chain] that are no fillet: each across an edge of the chain that is no rail, meeting only
-     * the chain, the faces it rounds and fillets of [all], those of two chains or more, as the flat end, or the run-out
+     * the chain, the faces it rounds and fillets of [chains], those of two chains or more, as the flat end, or the run-out
      * over the earlier round, of a round stopped on an earlier one. They are the chain's own, and come off with it. A
      * face the chain merely ends on, as a block's floor its upright rounds, meets no other fillet, and stays.
      */
-    private fun endPieces(body: Body, chain: List<Round>, all: List<Round>): List<Face> {
+    private fun endPieces(body: Body, chain: List<Round>, chains: ChainsOf): List<Face> {
         val users = facesOfEdges(body)
         val names = chain.flatMapTo(HashSet()) { it.chain + it.face }
         val sides = chain.flatMapTo(HashSet()) { it.sides.first + it.sides.second }
-        val rounds = all.flatMapTo(HashSet()) { it.chain + it.face }
-        val chainOf = all.flatMap { round -> (round.chain + round.face).map { it to round.chain + round.face } }.toMap()
+        val (rounds, chainOf) = chains
         val rails = chain.flatMapTo(HashSet()) { it.rails }
         val neighbours = { face: Face -> face.edges.flatMap { users[it].orEmpty() }.filter { it !== face } }
         return body.faces.filter { it.name in names }.flatMap { piece -> piece.edges.filter { it !in rails } }
@@ -308,6 +310,14 @@ object Rounds {
                     beside.all { it.name in names || it.name in sides || it.name in rounds } &&
                     beside.mapNotNull { chainOf[it.name] }.distinct().size > 1
             }
+    }
+
+    /** The faces of [all] the fillets, each with the chain it is of: read once for every chain whose end pieces are asked after. */
+    private data class ChainsOf(val rounds: Set<FaceName>, val chainOf: Map<FaceName, Set<FaceName>>) {
+        constructor(all: List<Round>) : this(
+            all.flatMapTo(HashSet()) { it.chain + it.face },
+            all.flatMap { round -> (round.chain + round.face).map { it to round.chain + round.face } }.toMap(),
+        )
     }
 
     private fun removed(body: Body, rounds: List<Round>, tolerance: Tolerance): Body {
@@ -322,7 +332,7 @@ object Rounds {
         if (opened) return Wedges.removed(body, rounds, tolerance)
         val wider = widenedBeside(body, rounds, closing)
         // The pieces of a chain's end that are no fillet are its own, and close with it.
-        val ends = endPieces(body, rounds, withSwept(body, tolerance)).mapTo(HashSet()) { it.name }
+        val ends = endPieces(body, rounds, ChainsOf(withSwept(body, tolerance))).mapTo(HashSet()) { it.name }
         val closed = outcomeOf { Resurfacing(wider, Unrounding(closing + ends, rails), tolerance).result() }
         // A ball a file wrote as a patch, where fillets that come off meet one that stays, is no fillet's to take: a
         // wedge filled beside it would leave it standing, and is not cut to find that out.

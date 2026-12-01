@@ -162,8 +162,9 @@ class SplineQuadricTraceTest {
     }
 
     /**
-     * A trace halves the pieces it reads for itself and keeps none of the halves once done, a piece a span held between
-     * traces; and the spline's spans are made into patches once, for its bends and for every quadric it meets alike.
+     * A trace, in the spline's parameters or walked in space, halves the pieces it reads for itself and keeps none of the
+     * halves once done, a piece a span held between traces; and the spline's spans are made into patches once, for its
+     * bends and for every quadric it meets alike.
      */
     @Test
     fun aTraceHoldsAPieceASpanOnceDoneAndTheSpansAreMadeOnce() {
@@ -174,6 +175,8 @@ class SplineQuadricTraceTest {
         val bends = assertNotNull(SplineQuadricBends.of(sheet, pin))
         assertTrue(TracingWork.pieces - pieces > bends.held(), "halved while tracing")
         assertTrue(bends.held() <= SPANS * SPANS, "a piece a span held, ${bends.held()}")
+        tracedBranches(sheet, pin, within)
+        assertTrue(bends.held() <= SPANS * SPANS, "a piece a span held once walked, ${bends.held()}")
         assertNotNull(sheet.bends)
         assertNotNull(splineQuadricBranches(sheet, Plane(Frame.fromZ(Vec3(4.0, 4.0, 0.2), Vec3.Z)), within))
         assertEquals(1L, SpanPatchWork.made - made, "the spans made into patches once")

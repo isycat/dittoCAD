@@ -44,8 +44,8 @@ private const val TRIANGLE_BYTES = 60L
 
 /**
  * The most a body's lines may take of the GPU's memory for each of its triangles: twice the 45 bytes measured when this
- * was written, each line one instance of 60 bytes (64 since it carries its batch slot); as four corners of 64 bytes and
- * six indices a line they took four and a half times that.
+ * was written, each line one instance of 64 bytes (44 since its normals are a float each, [LineSizeTest]); as four
+ * corners of 64 bytes and six indices a line they took four and a half times that.
  */
 private const val LINE_BYTES = 90L
 

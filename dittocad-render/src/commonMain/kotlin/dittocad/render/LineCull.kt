@@ -7,6 +7,7 @@ import de.fabmax.kool.modules.ksl.lang.KslExprFloat1
 import de.fabmax.kool.modules.ksl.lang.KslExprFloat3
 import de.fabmax.kool.modules.ksl.lang.KslExprFloat4
 import de.fabmax.kool.modules.ksl.lang.KslExprInt1
+import de.fabmax.kool.modules.ksl.lang.KslFloat1
 import de.fabmax.kool.modules.ksl.lang.KslFloat4
 import de.fabmax.kool.modules.ksl.lang.KslInt1
 import de.fabmax.kool.modules.ksl.lang.KslPrimitiveStorage
@@ -57,7 +58,7 @@ import de.fabmax.kool.scene.MeshInstanceList
 import de.fabmax.kool.util.Float32Buffer
 import de.fabmax.kool.util.Int32Buffer
 
-/** A batch's lines on the GPU, [LINE_TEXELS] float4 a line, as [LineCorner] has them. */
+/** A batch's lines on the GPU, [LINE_FLOATS] floats a line, as [LineCorner] has them. */
 internal const val LINES = "sLines"
 
 /** The lines a frame draws, by their index in [LINES], as the culling pass wrote them. */
@@ -70,8 +71,13 @@ internal const val DRAW_ARGS = "sDrawArgs"
 internal const val LINE_COUNT = "uLineCount"
 internal const val CULL_STRIDE = "uCullStride"
 
-/** Float4s a line takes in [LINES]. */
-internal const val LINE_TEXELS = 4
+/** Floats a line takes in [LINES], as [LineCorner] has them, and the floats of one of its points. */
+internal val LINE_FLOATS: Int = LineCorner.structSize / Float.SIZE_BYTES
+private const val POINT_FLOATS = 3
+
+// Where in a line its two faces start, and its two normals' codes: after its two ends.
+private const val FACES_AT = 2 * POINT_FLOATS
+private const val TURNS_AT = FACES_AT + 2
 
 /** Each line's mark: 1 where the frame may draw it. */
 internal const val KEEP = "sKeep"
@@ -112,43 +118,49 @@ private const val EDGE_ON = 0.2f
 private const val KNOWN = 0.25f
 
 /**
- * What a line says of itself, wherever it is read from, as [LineCorner]'s sixteen floats in four rows: its start and the
- * first of its end, the rest of its end and its faces, the first normal and the second's first, the rest of the second
- * normal, its kind and its body's slot.
+ * What a line says of itself, wherever it is read from, as [LineCorner]'s eleven floats: its two ends, its faces, its
+ * normals there with its kind ([TurnCode]), and its body's slot.
  */
 internal class LineData(
-    private val a: KslExprFloat4,
-    private val b: KslExprFloat4,
-    private val c: KslExprFloat4,
-    private val d: KslExprFloat4,
+    val at: KslExprFloat3,
+    val other: KslExprFloat3,
+    faces: Pair<KslExprFloat1, KslExprFloat1>,
+    turns: Pair<KslExprFloat3, KslExprFloat3>,
+    val kind: KslExprFloat1,
+    val slot: KslExprFloat1,
 ) {
-    val at: KslExprFloat3 get() = a.xyz
-    val other: KslExprFloat3 get() = KslValueFloat3(a.w, b.x, b.y)
-    val faceA: KslExprFloat1 get() = b.z
-    val faceB: KslExprFloat1 get() = b.w
-    val turnA: KslExprFloat3 get() = c.xyz
-    val turnB: KslExprFloat3 get() = KslValueFloat3(c.w, d.x, d.y)
-    val kind: KslExprFloat1 get() = d.z
-    val slot: KslExprFloat1 get() = d.w
+    val faceA: KslExprFloat1 = faces.first
+    val faceB: KslExprFloat1 = faces.second
+    val turnA: KslExprFloat3 = turns.first
+    val turnB: KslExprFloat3 = turns.second
+}
+
+/** A line from its floats as [LineCorner] has them: the normals and kind read from their codes. */
+private fun KslScopeBuilder.lineData(
+    at: KslExprFloat3,
+    other: KslExprFloat3,
+    faces: Pair<KslExprFloat1, KslExprFloat1>,
+    turns: Pair<KslExprFloat1, KslExprFloat1>,
+    slot: KslExprFloat1,
+): LineData {
+    val (turnA, turnB) = float1Var(turns.first) to float1Var(turns.second)
+    return LineData(at, other, faces, normalOf(turnA) to normalOf(turnB), kindOf(turnA), slot)
 }
 
 /** The line of this instance, from its instance attributes. */
 internal fun KslScopeBuilder.lineFromAttributes(stage: KslVertexStage): LineData = with(stage) {
-    val at = float3Var(instanceAttribFloat3(LineCorner.at.name))
-    val other = float3Var(instanceAttribFloat3(LineCorner.other.name))
-    val turnA = float3Var(instanceAttribFloat3(LineCorner.turnA.name))
-    val turnB = float3Var(instanceAttribFloat3(LineCorner.turnB.name))
-    LineData(
-        float4Var(float4Value(at, other.x)),
-        float4Var(float4Value(other.y, other.z, instanceAttribFloat1(LineCorner.faceA.name), instanceAttribFloat1(LineCorner.faceB.name))),
-        float4Var(float4Value(turnA, turnB.x)),
-        float4Var(float4Value(turnB.y, turnB.z, instanceAttribFloat1(LineCorner.outline.name), instanceAttribFloat1(LineCorner.slot.name))),
+    lineData(
+        float3Var(instanceAttribFloat3(LineCorner.at.name)),
+        float3Var(instanceAttribFloat3(LineCorner.other.name)),
+        float1Var(instanceAttribFloat1(LineCorner.faceA.name)) to float1Var(instanceAttribFloat1(LineCorner.faceB.name)),
+        instanceAttribFloat1(LineCorner.turnA.name) to instanceAttribFloat1(LineCorner.turnB.name),
+        float1Var(instanceAttribFloat1(LineCorner.slot.name)),
     )
 }
 
 /** A batch's lines in storage, those the culling listed in [visible], and the batch's first slot ([BATCH_BASE]). */
 internal class PulledLines(
-    val lines: KslPrimitiveStorage<KslPrimitiveStorageType<KslFloat4>>,
+    val lines: KslPrimitiveStorage<KslPrimitiveStorageType<KslFloat1>>,
     val visible: KslPrimitiveStorage<KslPrimitiveStorageType<KslInt1>>,
     val base: KslExprFloat1,
 )
@@ -157,19 +169,21 @@ internal class PulledLines(
 internal fun KslScopeBuilder.lineOf(stage: KslVertexStage, pulled: PulledLines?): LineData =
     if (pulled != null) lineAt(pulled.lines, pulled.visible[stage.inInstanceIndex.toInt1()], pulled.base) else lineFromAttributes(stage)
 
-/** Line [index] of [lines], read from its four float4s; its slot its place among the batch's bodies counted from [base]. */
+/** Line [index] of [lines], read from its [LINE_FLOATS]; its slot its place among the batch's bodies counted from [base]. */
 internal fun KslScopeBuilder.lineAt(
-    lines: KslPrimitiveStorage<KslPrimitiveStorageType<KslFloat4>>,
+    lines: KslPrimitiveStorage<KslPrimitiveStorageType<KslFloat1>>,
     index: KslExprInt1,
     base: KslExprFloat1,
 ): LineData {
-    val first = int1Var(index * LINE_TEXELS.const)
-    val last = float4Var(lines[first + 3.const])
-    return LineData(
-        float4Var(lines[first]),
-        float4Var(lines[first + 1.const]),
-        float4Var(lines[first + 2.const]),
-        float4Var(float4Value(last.x, last.y, last.z, last.w + base)),
+    val first = int1Var(index * LINE_FLOATS.const)
+    fun at(offset: Int) = float1Var(lines[first + offset.const])
+    fun point(offset: Int) = float3Var(float3Value(at(offset), at(offset + 1), at(offset + 2)))
+    return lineData(
+        point(0),
+        point(POINT_FLOATS),
+        at(FACES_AT) to at(FACES_AT + 1),
+        at(TURNS_AT) to at(TURNS_AT + 1),
+        float1Var(at(LINE_FLOATS - 1) + base),
     )
 }
 
@@ -206,7 +220,7 @@ private fun KslComputeStage.invocation(stride: KslExprInt1): KslExprInt1 =
  * batch draws. [KEEP] holds 1 for each, 0 for the rest.
  */
 internal fun lineMarkShader() = KslComputeShader("dittoCAD line marks", sharedBy = "dittoCAD line marks") {
-    val lines = storage<KslFloat4>(LINES)
+    val lines = storage<KslFloat1>(LINES)
     val keep = storage<KslInt1>(KEEP)
     val slots = texture2d(SLOTS, isUnfilterable = true)
     val base = uniformFloat1(BATCH_BASE)
@@ -376,9 +390,9 @@ internal class LineCuller(private val culling: LineCulling, lines: MeshInstanceL
     private val blocks = (count + BLOCK - 1) / BLOCK
     private val spans = (blocks + SPAN - 1) / SPAN
 
-    // The lines' own bytes given as they are, a line's four texels in a row: copied by nobody on the frames' thread.
-    val data = storage(GpuType.Float4, count * LINE_TEXELS).also { buffer ->
-        buffer.uploadData = if (count > 0) lines.instanceData.buffer else Float32Buffer(FLOATS_A_TEXEL)
+    // The lines' own bytes given as they are, a line's floats in a row: copied by nobody on the frames' thread.
+    val data = storage(GpuType.Float1, count * LINE_FLOATS).also { buffer ->
+        buffer.uploadData = if (count > 0) lines.instanceData.buffer else Float32Buffer(LINE_FLOATS)
     }
     private val keep = storage(GpuType.Int1, count)
     private val blockCount = storage(GpuType.Int1, blocks)
@@ -477,7 +491,6 @@ internal class LineCuller(private val culling: LineCulling, lines: MeshInstanceL
     }
 
     private companion object {
-        const val FLOATS_A_TEXEL = 4
         const val DRAW_WORDS = 5
 
         /** A storage buffer of [size] values, one at least. */

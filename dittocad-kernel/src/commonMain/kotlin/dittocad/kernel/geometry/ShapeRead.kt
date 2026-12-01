@@ -54,6 +54,17 @@ internal class ShapeRead : Forgettable {
             if (value != null) listed()
         }
 
+    /**
+     * Its signed distances at evenly spread points of curves' stretches ([levelsAlong]), each stretch's own: a face
+     * moved by one distance and then another asks them of the same edges' points every time.
+     */
+    @Volatile
+    var along: Map<CurveStretch, DoubleArray>? = null
+        set(value) {
+            field = value
+            if (value != null) listed()
+        }
+
     /** The proven bends of where it meets the plane, cylinder or sphere it was last asked against ([SplineQuadricBends]). */
     @Volatile
     var crossings: SplineQuadricBends? = null
@@ -81,6 +92,7 @@ internal class ShapeRead : Forgettable {
         spread = null
         bezier = null
         spans = null
+        along = null
         crossings = null
     }
 }

@@ -275,14 +275,12 @@ iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/BallA
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/BlendPatchAnew.kt	CROSSING_STEPS	8
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/BlendPatchAnew.kt	LENGTH_STEPS	256
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/BlendPatchAnew.kt	SETTLING	8
-iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/CornerParts.kt	CROSSING_HALVINGS	60
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/CornerSides.kt	HALVINGS	60
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/Gears.kt	HALVINGS	60
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/Gears.kt	ROUND_HALVINGS	60
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/OffsetMove.kt	CROSSING_STEPS	12
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/OffsetMove.kt	RUN_ON_TRIES	4
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/Regions.kt	NEWTON_STEPS	12
-iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/Resurfacing.kt	CROSSING_HALVINGS	60
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/Resurfacing.kt	MEETING_STEPS	12
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/Resurfacing.kt	PAST_HALVINGS	50
 iterations	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/Resurfacing.kt	PAST_STEPS	64

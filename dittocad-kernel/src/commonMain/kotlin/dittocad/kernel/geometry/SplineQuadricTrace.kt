@@ -69,7 +69,7 @@ private class InParameters(
     fun curves(): SurfaceIntersection.Curves? = try {
         traced()
     } finally {
-        bends.letGoOfHalves(bounds)
+        bends.letGoOfHalves()
     }
 
     private fun traced(): SurfaceIntersection.Curves? {

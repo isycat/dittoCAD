@@ -44,6 +44,15 @@ internal fun tracedBranches(
 ): SurfaceIntersection.Curves {
     RegionTraces.count()
     val meeting = Meeting(a, b)
+    // What the walks halved of the spline's pieces for their bends is theirs: none of it is held once they are done.
+    return try {
+        traced(meeting, region, going, past, wanted)
+    } finally {
+        meeting.splineQuadricHeld.takeIf { it.isInitialized() }?.value?.letGoOfHalves()
+    }
+}
+
+private fun traced(meeting: Meeting, region: Aabb, going: () -> Boolean, past: Double?, wanted: Wanted?): SurfaceIntersection.Curves {
     val closed = closedOn(meeting, region)
     val levels = LevelCurves(meeting, region, region.size.length * SMALLEST_CELL, region.size.length * SMALLEST_CELL * LEVEL_WITH, closed)
     val cover = Cover(meeting, region, going, levels, past, wanted)

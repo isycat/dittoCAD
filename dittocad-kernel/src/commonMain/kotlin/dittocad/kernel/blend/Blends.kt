@@ -22,6 +22,7 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.wrapped
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -37,7 +38,9 @@ import dittocad.numbers.Rational
 import dittocad.numbers.Real
 import kotlin.concurrent.Volatile
 import kotlin.math.abs
+import kotlin.math.acos
 import kotlin.math.round
+import kotlin.math.tan
 
 /**
  * Chamfers and fillets on any straight edges between planar faces, swept along the edges as they are now, built from exact
@@ -66,7 +69,7 @@ object Blends {
         smoothOf(body, picked, tolerance).firstOrNull()?.let { (edge, faces) ->
             smoothRefused(edge, faces, "chamfer")
         }
-        blended(body, picked, Section.Flat(distance, second, along), name, tolerance)
+        inside(body, picked, Section.Flat(distance, second, along), tolerance) { blended(body, picked, it, name, tolerance) }
     }
 
     fun fillet(
@@ -86,12 +89,15 @@ object Blends {
         }
         val picked = if (chain) tangentChains(body, edges) else edges
         val smooth = smoothOf(body, picked, tolerance)
-        if (smooth.isEmpty()) return@outcomeOf blended(body, picked, Section.Round(radius), name, tolerance)
+        if (smooth.isEmpty()) {
+            return@outcomeOf inside(body, picked, Section.Round(radius), tolerance) { blended(body, picked, it, name, tolerance) }
+        }
         val resized = rounder(body, smooth, radius, tolerance)
         val rest = (picked - smooth.mapTo(HashSet()) { it.first }).flatMap { edge ->
             body.facesOn(edge).map { it.name }.let { (a, b) -> edgesBetween(resized, a, b) }
         }.distinct()
-        if (rest.isEmpty()) resized else blended(resized, rest, Section.Round(radius), name, tolerance)
+        if (rest.isEmpty()) return@outcomeOf resized
+        inside(resized, rest, Section.Round(radius), tolerance) { blended(resized, rest, it, name, tolerance) }
     }
 
     /**
@@ -209,7 +215,84 @@ object Blends {
             )
         }
         val again = { on: Body, chosen: List<Edge> -> blended(on, chosen, section, name, tolerance) }
-        return InTurn(body, edges, tolerance, again).result() ?: throw FailureException(refusal(overRims, made, refused))
+        return InTurn(body, edges, tolerance, again).result()
+            ?: throw FailureException(
+                refusal(overRims, made, refused).let { said ->
+                    said.takeIf { it.kind == FailureKind.INVALID_INPUT } ?: pastItsFaces(body, edges, section) ?: said
+                },
+            )
+    }
+
+    /**
+     * The blend [made] of [edges] on [body], refused where it was built from a ball too large for the faces it rests on:
+     * where a convex edge's blend would leave its edge past the whole of a face ([pastItsFaces]; a step 3 high rounded at
+     * 500 mm was once made by taking the whole step away), or where the blend reaches past the body's box. A blend takes
+     * away from a convex edge and fills a concave one between its faces, so it never reaches past where the body did (a
+     * fillet of 500 mm round a post 10 mm across was once made reaching 510 mm out from it).
+     */
+    private fun inside(body: Body, edges: List<Edge>, section: Section, tolerance: Tolerance, made: (Section) -> Body): Body {
+        val result = made(section)
+        pastItsFaces(body, edges, section)?.let { throw FailureException(it) }
+        // A file's edges may stray from their faces, and the faces' box then holds those edges only as far as they stray.
+        val was = body.extent
+        val margin = tolerance.linear + (body.strayBy.values.maxOrNull() ?: 0.0)
+        val past = result.vertices.map { it.position }.plus(result.edges.map { it.midpoint })
+            .filter { !was.contains(it, margin) }
+            .maxByOrNull { point -> was.center.distanceTo(point) }
+            ?: return result
+        fail(
+            FailureKind.INVALID_INPUT,
+            Message.say(
+                "the ${section.noun} of {} is too large for these edges: the blend would reach {} outside the part",
+                Message.Size.Length(section.size),
+                Message.Size.Length(outside(was, past)),
+            ),
+            edges.map { it.midpoint },
+            edges.flatMap { body.facesOn(it) }.map { it.name }.distinct(),
+            fix = Message.of("use a smaller ${section.noun}"),
+        )
+    }
+
+    /** How far [point] lies outside [box]. */
+    private fun outside(box: Aabb, point: Vec3): Double = Vec3(
+        maxOf(box.min.x - point.x, 0.0, point.x - box.max.x),
+        maxOf(box.min.y - point.y, 0.0, point.y - box.max.y),
+        maxOf(box.min.z - point.z, 0.0, point.z - box.max.z),
+    ).length
+
+    /**
+     * Why the blend of [edges] is too large, where one of them is convex with a face its blend's edge would lie past the
+     * whole of: the contact on a face lies the [section]'s setback from the edge across it, and a face no wider than that
+     * holds none of it. Null where every contact may lie on its face.
+     */
+    private fun pastItsFaces(body: Body, edges: List<Edge>, section: Section): Failure? = edges.firstNotNullOfOrNull { edge ->
+        val uses = body.usesOf[edge].orEmpty()
+        val first = uses.singleOrNull { it.second.forward }?.first
+        val second = uses.singleOrNull { !it.second.forward }?.first
+        val at = edge.midpoint
+        val tangent = edge.curve.derivative(edge.curve.parameter(at))
+        val convex = first != null && second != null && ((first.normalAt(at) cross tangent) dot second.normalAt(at)) < 0.0
+        if (!convex || first == null || second == null) return@firstNotNullOfOrNull null
+        val turn = acos((first.normalAt(at) dot second.normalAt(at)).coerceIn(-1.0, 1.0))
+        val setback = when (section) {
+            is Section.Round -> section.radius * tan(turn / 2)
+            is Section.Flat -> minOf(section.distance, section.second)
+        }
+        listOf(first, second).firstOrNull { setback > it.bounds.size.length }?.let { face ->
+            Failure(
+                FailureKind.INVALID_INPUT,
+                Message.say(
+                    "the ${section.noun} of {} is too large for the edge between ${first.name} and ${second.name}: its edge on " +
+                        "${face.name} would lie {} from it, past the whole face, which is {} across",
+                    Message.Size.Length(section.size),
+                    Message.Size.Length(setback),
+                    Message.Size.Length(face.bounds.size.length),
+                ),
+                at = listOf(at),
+                faces = listOf(first.name, second.name),
+                fix = Message.of("use a smaller ${section.noun}"),
+            )
+        }
     }
 
     /**

@@ -15,6 +15,7 @@ import androidx.compose.ui.window.WindowExceptionHandler
 import androidx.compose.ui.window.WindowExceptionHandlerFactory
 import androidx.compose.ui.window.application
 import dittocad.render.gpuAheadTimes
+import dittocad.render.wgpuLibraryDiffers
 import dittocad.ui.APP_NAME
 import dittocad.ui.App
 import dittocad.ui.DesktopFiles
@@ -337,6 +338,8 @@ private class WindowRun(
                 "${since(warmAsked)}, the surface showing at ${since(shown)}, the context asked at ${since(contextAsked)}, from the ask",
         )
         println("Window check: $name: the warm-up compiled ${surface.warmUpCompiled ?: "nothing yet"}")
+        // The exe's wgpu library must be the one its kool reads: built from the repository's own patches.
+        wgpuLibraryDiffers()?.let { stop("wgpu's library is not the repository's: $it") }
         val at = clickFace(session)
         pointerRateCheck(layer, session, at, pace)?.let { stop("$name: $it") }
         hover(at)

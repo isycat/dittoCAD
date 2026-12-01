@@ -138,7 +138,7 @@ internal const val EDGE_WIDTH = "uEdgeWidth"
 /** The share of a line that shows where it is the edge between two faces that meet smoothly: one, a part or none. */
 internal const val TANGENT_SHOWS = "uTangentShows"
 
-/** [LineCorner.outline] of an edge between two faces that meet smoothly: an edge, and no outline. */
+/** The kind of an edge between two faces that meet smoothly ([TurnCode]): an edge, and no outline. */
 internal const val TANGENT_EDGE = 2f
 
 /**
@@ -284,9 +284,10 @@ internal object LineCorner : Struct("Line", MemoryLayout.TightlyPacked) {
     val other = float3("lineOther")
     val faceA = float1("lineFaceA")
     val faceB = float1("lineFaceB")
-    val turnA = float3("lineTurnA")
-    val turnB = float3("lineTurnB")
-    val outline = float1("lineOutline")
+
+    /** The first normal with the line's kind, the second alone, each as [TurnCode] writes it. */
+    val turnA = float1("lineTurnA")
+    val turnB = float1("lineTurnB")
 
     /** The slot of the line's body in a batch ([SLOTS]); unread where a body is drawn alone. */
     val slot = float1("lineSlot")

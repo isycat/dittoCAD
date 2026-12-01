@@ -22,7 +22,8 @@ $img = Join-Path $cfg.StateDir 'memory-probe\image'
 $out = Join-Path $cfg.StateDir "memory-probe\$Name"
 New-Item -ItemType Directory -Force $out | Out-Null
 New-Item -ItemType Directory -Force $img | Out-Null
-robocopy $source $img /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+# /IS /IT: a file the build made anew with the same size and time (the jar-packed wgpu library) is copied as well.
+robocopy $source $img /MIR /IS /IT /NFL /NDL /NJH /NJS /NP | Out-Null
 Get-ChildItem $out -Filter 'histogram-*.txt' | Remove-Item
 Get-ChildItem $out -Filter 'native-*.txt' | Remove-Item
 $java = if ($FullJdk) { "$($cfg.RuntimeJdk)\bin\java.exe" } else { "$img\runtime\bin\java.exe" }

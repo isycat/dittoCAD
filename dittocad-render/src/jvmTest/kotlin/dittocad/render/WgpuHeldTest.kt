@@ -16,6 +16,7 @@ import dittocad.viewport.SceneBody
 import dittocad.viewport.Smoothing
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private const val BODIES = 12
@@ -74,8 +75,12 @@ class WgpuHeldTest {
         repeat(3) { view.drawOnly(frame) }
         val few = WgpuReport.memory()
         println("wgpu's own GPU memory after a few frames: ${wgpuMemorySaid()}")
+        assertNull(wgpuLibraryDiffers(), "wgpu's library is built from this kool's patches")
         val told = few != null && few.types.sumOf { it.bytes } > 0 && few.encoders > 0
         assertTrue(told, "wgpu tells the GPU memory it holds: ${wgpuMemorySaid()}")
+        val used = few.types.sumOf { it.used }
+        val usedTold = used > 0 && few.types.all { it.used <= it.bytes }
+        assertTrue(usedTold, "wgpu tells what of it its buffers and textures take: ${wgpuMemorySaid()}")
         repeat(FRAMES) { view.drawOnly(frame) }
         val more = WgpuReport.memory()!!
         println("wgpu's own GPU memory after $FRAMES more: ${wgpuMemorySaid()}")
@@ -113,8 +118,14 @@ class WgpuHeldTest {
         println("wgpu after one cycle: ${wgpuMemorySaid()} | ${wgpuHeldSaid()}")
         repeat(2) { cycle() }
         println("wgpu after two more: ${wgpuMemorySaid()} | ${wgpuHeldSaid()}")
-        assertEquals(views, wgpuHeld()["texture views"], "resizes and smoothing changes leave no texture view open")
+        // No more, not the same: other views of the run may let go of theirs meanwhile.
+        val viewsAfter = wgpuHeld()["texture views"] ?: 0
+        assertTrue(viewsAfter <= (views ?: 0), "resizes and smoothing changes leave no texture view open: $views, then $viewsAfter")
         val after = WgpuReport.memory()!!.types.map { it.bytes }
-        assertEquals(settled, after, "resizes and smoothing changes leave wgpu holding no more GPU memory")
+        val grown = settled.zip(after).any { (before, now) -> now > before }
+        assertTrue(
+            after.size <= settled.size && !grown,
+            "resizes and smoothing changes leave wgpu holding no more GPU memory: $settled, then $after",
+        )
     }
 }

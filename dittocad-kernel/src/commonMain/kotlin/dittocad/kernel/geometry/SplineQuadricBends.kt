@@ -96,11 +96,11 @@ internal class SplineQuadricBends private constructor(
     fun spansMeeting(box: Aabb): List<CrossingPiece> = tree.overlapping(box, 0.0).map(::root)
 
     /**
-     * Lets go of the halves made of the pieces of the spans whose boxes meet [box]: a search that halved them for itself
-     * keeps none of it once done, so what is held between searches is a piece a span.
+     * Lets go of the halves made of its spans' pieces: a search that halved them for itself keeps none of it once done,
+     * so what is held between searches is a piece a span.
      */
-    fun letGoOfHalves(box: Aabb) {
-        tree.overlapping(box, 0.0).forEach { roots[it]?.letGoOfHalves() }
+    fun letGoOfHalves() {
+        roots.forEach { it?.letGoOfHalves() }
     }
 
     /** How many pieces are held, the spans' own and their halves': counted work. */
