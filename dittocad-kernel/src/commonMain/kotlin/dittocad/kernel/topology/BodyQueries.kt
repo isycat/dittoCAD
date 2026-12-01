@@ -155,7 +155,7 @@ private class Beside(val face: Int, val other: Int, val against: Boolean)
 
 /** Whether [p] lies inside this solid, on its boundary or outside it. */
 fun Body.locate(p: Vec3, tolerance: Tolerance): Containment {
-    if (isEmpty || !extent.contains(p, tolerance.linear)) return Containment.OUTSIDE
+    if (isEmpty || !box.contains(p, tolerance.linear)) return Containment.OUTSIDE
     if (touches(p, tolerance)) return Containment.BOUNDARY
     val crossings = RAY_DIRECTIONS.firstNotNullOfOrNull { rayCrossings(p, it, tolerance) }
         ?: fail(FailureKind.UNCLASSIFIABLE_REGION, "every test ray from the point grazes an edge or a surface", at = listOf(p))
@@ -163,8 +163,8 @@ fun Body.locate(p: Vec3, tolerance: Tolerance): Containment {
 }
 
 /** Whether [p] lies on this solid's boundary, within tolerance. */
-internal fun Body.touches(p: Vec3, tolerance: Tolerance): Boolean = faceTree.holding(p, tolerance.linear).map(faces::get).any { face ->
-    face.extent.contains(p, tolerance.linear) &&
+internal fun Body.touches(p: Vec3, tolerance: Tolerance): Boolean = holdTree.holding(p, tolerance.linear).map(faces::get).any { face ->
+    face.holding.contains(p, tolerance.linear) &&
         abs(face.surface.signedDistance(p)) <= tolerance.linear &&
         face.locate(p, tolerance) != Containment.OUTSIDE
 }
@@ -185,10 +185,10 @@ internal fun Body.facesOutwardAt(face: Face, p: Vec3, tolerance: Tolerance, byFo
 
 /** Whether the ray from [p] passes near a face whose surface it would be met with by a search. */
 private fun Body.searches(p: Vec3, direction: Vec3, tolerance: Tolerance): Boolean {
-    val reach = bounds.size.length + p.distanceTo(bounds.center) + 1.0
-    return faceTree.meeting(p, direction, reach, tolerance.linear).map(faces::get).any { face ->
+    val reach = box.size.length + p.distanceTo(box.center) + 1.0
+    return holdTree.meeting(p, direction, reach, tolerance.linear).map(faces::get).any { face ->
         face.surface.isSearched &&
-            spanNear(face.extent, p, direction, reach, tolerance)?.let { face.mayMeet(p, direction, it, tolerance) } == true
+            spanNear(face.holding, p, direction, reach, tolerance)?.let { face.mayMeet(p, direction, it, tolerance) } == true
     }
 }
 
@@ -202,11 +202,11 @@ private fun Body.rayCrossings(p: Vec3, direction: Vec3, tolerance: Tolerance): I
  * often as out of it ([throughAndOut]).
  */
 private fun Body.facesCrossed(p: Vec3, direction: Vec3, tolerance: Tolerance): List<Pair<Face, Int>>? {
-    val reach = bounds.size.length + p.distanceTo(bounds.center) + 1.0
+    val reach = box.size.length + p.distanceTo(box.center) + 1.0
     val from = p - direction * reach
     val line = Line(from, direction)
-    val crossed = faceTree.meeting(from, direction, 2.0 * reach, tolerance.linear).map(faces::get).map { face ->
-        val (near, far) = spanNear(face.extent, from, direction, 2.0 * reach, tolerance) ?: return@map face to emptyList()
+    val crossed = holdTree.meeting(from, direction, 2.0 * reach, tolerance.linear).map(faces::get).map { face ->
+        val (near, far) = spanNear(face.holding, from, direction, 2.0 * reach, tolerance) ?: return@map face to emptyList()
         if (!face.mayMeet(from, direction, near to far, tolerance)) return@map face to emptyList()
         val hits = face.rayHits(line, curveSurfaceContact(line, near, far, face.surface, tolerance), tolerance) ?: return null
         face to hits.map { RayHit(it.t - reach, it.leaving) }
@@ -227,10 +227,10 @@ internal fun Body.crossedFrom(p: Vec3, tolerance: Tolerance): List<Pair<Face, In
  * another face where it leaves, or its crossings do not alternate ([alternate]).
  */
 private fun Body.leavingCrossings(start: Face, p: Vec3, direction: Vec3, tolerance: Tolerance): Int? {
-    val reach = bounds.size.length + p.distanceTo(bounds.center) + 1.0
+    val reach = box.size.length + p.distanceTo(box.center) + 1.0
     val ray = Line(p, direction)
-    val hits = faceTree.meeting(p, direction, reach, tolerance.linear).map(faces::get).flatMap { face ->
-        val (from, to) = spanNear(face.extent, p, direction, reach, tolerance) ?: return@flatMap emptyList()
+    val hits = holdTree.meeting(p, direction, reach, tolerance.linear).map(faces::get).flatMap { face ->
+        val (from, to) = spanNear(face.holding, p, direction, reach, tolerance) ?: return@flatMap emptyList()
         if (!face.mayMeet(p, direction, from to to, tolerance)) return@flatMap emptyList()
         val contact = curveSurfaceContact(ray, from, to, face.surface, tolerance)
         val (leaving, beyond) = contact.parameters.partition { it <= tolerance.linear }
@@ -313,7 +313,7 @@ private fun spanWithin(box: Aabb, origin: Vec3, direction: Vec3, reach: Double, 
 private fun Face.rayHits(ray: Line, contact: CurveContact, tolerance: Tolerance): List<RayHit>? {
     if (contact.liesOnSurface) return null
     val hits = contact.parameters.map { it to ray.point(it) }
-        .filter { (_, hit) -> extent.contains(hit, tolerance.linear) }
+        .filter { (_, hit) -> holding.contains(hit, tolerance.linear) }
         .map { (t, hit) -> Triple(t, hit, locate(hit, tolerance)) }
         .filter { it.third != Containment.OUTSIDE }
     if (hits.any { it.third == Containment.BOUNDARY }) return null

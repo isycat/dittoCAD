@@ -51,6 +51,21 @@ internal class SurfaceBends private constructor(private val pieces: SpanPieces, 
         }
     }
 
+    /**
+     * How the surface bends along a direction within m of the nearest of [directions], at its points within [reach] of
+     * [p] ([BendAlong]): of its pieces that near, halved while one bends along its axis by more than [wanted], or its
+     * normal turns along it by more than that over [PIECE_BEND], each piece's own bounds ([Along]); null where any
+     * has no such bound, as about a point a side closes to, or the surface is read offset.
+     */
+    fun along(directions: List<Vec3>, p: Vec3, reach: Double, wanted: Double): BendAlong? {
+        if (reading.distance != 0.0) return null
+        val found = AlongFound(directions, wanted)
+        pieces.tree.any(p, reach, { false }) { at ->
+            nearest(pieces.hulls[at], p) <= reach && !alongIn(reading, pieces.root(at), p, reach, found)
+        }
+        return found.bend
+    }
+
     /** Whether a point the net closes to lies within [CLOSING_CLEAR] times [reach] of [p]. */
     fun closesWithin(p: Vec3, reach: Double): Boolean = closings.any { it.distanceTo(p) <= CLOSING_CLEAR * reach }
 
@@ -132,6 +147,50 @@ private fun fitsIn(reading: Offset, piece: Piece, p: Vec3, reach: Double, fits: 
     else -> piece.halves().let { halves ->
         val sharper = if (halves[1].found > halves[0].found) 1 else 0
         fitsIn(reading, halves[sharper], p, reach, fits) && fitsIn(reading, halves[1 - sharper], p, reach, fits)
+    }
+}
+
+/** The settled pieces read so far, each with its angle off a direction within m of any of [directions]; null once one has no such bound. */
+private class AlongFound(private val directions: List<Vec3>, val wanted: Double) {
+    private val pieces = ArrayList<Along>()
+    private val offs = ArrayList<Double>()
+    private var none = false
+
+    val bend: BendAlong? get() = if (none) {
+        null
+    } else if (pieces.isEmpty()) {
+        BendAlong.Flat
+    } else {
+        BendAlong.Pieces(pieces, offs.toDoubleArray())
+    }
+
+    /** Takes [along] in; false where it is none, and nothing more need be read. */
+    fun take(along: Along?): Boolean {
+        if (along == null) {
+            none = true
+            return false
+        }
+        pieces.add(along)
+        offs.add(directions.maxOf(along::off))
+        return true
+    }
+}
+
+/**
+ * Whether every piece of [piece] within [reach] of [p], read as [found] takes them, has a bound along a direction:
+ * each halved until its bound along its axis is what [found] wants or less and its normal's turning along it no more
+ * than that over [PIECE_BEND], as keeps the sine the arc leaves at least half its own, settled ([Along.settled]), no wider than the reach, or halved no further.
+ * Settled as near as the surface's flat bend only where that is no more than [found] wants: a pleat's piece 6 mm wide
+ * bent along its fold's axis by 0.14 per mm, under the 0.17 of the surface's flat bend, was not halved for steps that
+ * asked a thousandth of that, and the steps along the pleat came out a micron long.
+ */
+private fun alongIn(reading: Offset, piece: Piece, p: Vec3, reach: Double, found: AlongFound): Boolean {
+    if (reading.clear(piece, p, reach)) return true
+    val along = piece.curvatures?.along
+    val done = along == null || along.fits(found.wanted, found.wanted / PIECE_BEND) || along.settled(min(reading.flat, found.wanted))
+    if (piece.fixed || piece.size <= reach || done) return found.take(along)
+    return piece.halves().let { halves ->
+        alongIn(reading, halves[0], p, reach, found) && alongIn(reading, halves[1], p, reach, found)
     }
 }
 

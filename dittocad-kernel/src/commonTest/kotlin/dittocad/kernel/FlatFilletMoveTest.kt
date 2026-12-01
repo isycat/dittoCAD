@@ -7,13 +7,14 @@ import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
-import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.sqrt
 import kotlin.math.tan
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -22,32 +23,63 @@ import kotlin.test.assertTrue
 
 /**
  * A fillet along a ridge that is nearly flat, its two faces turned only 10° from each other: its middle lies a fiftieth
- * of a millimetre from the sharp ridge, so pulled out further than that it has no radius left, and the move says how
- * far it goes. Pushed in, it grows, and a push of half a millimetre is still made.
+ * of a millimetre from the sharp ridge, so pulled out that far or further it has no radius left, and the ridge is
+ * sharp. Pushed in, it grows, and a push of half a millimetre is still made.
  */
 class FlatFilletMoveTest {
     private val turn = 5.0 * PI / 180.0
 
     /** A block 40 wide whose top rises to a ridge along its middle, each half of the top 5° off level, the ridge rounded. */
     private fun ridge(): Body {
-        val rise = 20.0 * tan(turn)
-        val outline = listOf(Vec2(40.0, 0.0), Vec2(40.0, 10.0), Vec2(20.0, 10.0 + rise), Vec2(0.0, 10.0), Vec2(0.0, 0.0))
-        val profile = Profile(ProfileLoop.Path(Vec2(0.0, 0.0), outline.map(Segment::LineTo)))
-        val block = Solids.extrude(profile, Frame.WORLD, 10.0, "b").orThrow()
+        val block = block()
         val top = block.edges.single { it.startVertex.position.x == 20.0 && it.endVertex.position.x == 20.0 }
         return Blends.fillet(block, listOf(top), RADIUS, "round").orThrow()
     }
 
+    /** The block, its ridge sharp. */
+    private fun block(): Body {
+        val rise = 20.0 * tan(turn)
+        val outline = listOf(Vec2(40.0, 0.0), Vec2(40.0, 10.0), Vec2(20.0, 10.0 + rise), Vec2(0.0, 10.0), Vec2(0.0, 0.0))
+        val profile = Profile(ProfileLoop.Path(Vec2(0.0, 0.0), outline.map(Segment::LineTo)))
+        return Solids.extrude(profile, Frame.WORLD, 10.0, "b").orThrow()
+    }
+
+    /** Pulled out to its ridge or past it, the fillet is gone and the ridge sharp: never refused (KB-30). */
     @Test
-    fun aNearlyFlatFilletPulledPastItsRidgeSaysHowFarItGoes() {
+    fun aNearlyFlatFilletPulledPastItsRidgeLeavesTheRidgeSharp() {
         val body = ridge()
         val round = Rounds.of(body).single()
         val closes = RADIUS * (1.0 / cos(turn) - 1.0)
         assertNear(closes, round.closesAt, 1e-9, "its middle's way from the ridge")
-        val past = assertIs<Outcome.Failed>(Shells.moveFace(body, round.face, 2.0 * closes)).failure
-        assertTrue(past.kind == FailureKind.INVALID_INPUT && "closes to a sharp edge" in past.message, past.message)
+        listOf(closes, 2.0 * closes, 10.0).forEach { by ->
+            val sharp = Shells.moveFace(body, round.face, by).let { assertIs<Outcome.Done<Body>>(it, "pulled $by: $it").value }
+            assertTrue(Rounds.of(sharp).isEmpty(), "pulled $by, no fillet is left")
+            assertNear(
+                checkedProperties(block()).volume,
+                checkedProperties(sharp).volume,
+                what = "pulled $by, the block with its ridge sharp",
+            )
+        }
         val near = Shells.moveFace(body, round.face, closes / 2.0).orThrow()
         assertNear(RADIUS / 2.0, Rounds.of(near).single().radius, 1e-6, "half the way, half the radius")
+    }
+
+    /**
+     * A box's edge rounded 0.1 mm, as a bearing's in an RC buggy: square, the fillet's middle lies 0.0414 mm from the
+     * sharp edge, and pulled out that far or further the box is sharp again. It was refused past 0.0414 mm.
+     */
+    @Test
+    fun aSquareEdgesFilletPulledPastWhereItClosesLeavesTheEdgeSharp() {
+        val box = Solids.box(Vec3(4.0, 3.0, 2.0), "box").orThrow()
+        val edge = box.edges.first { it.startVertex.position.z != it.endVertex.position.z }
+        val body = Blends.fillet(box, listOf(edge), SMALL, "round").orThrow()
+        val round = Rounds.of(body).single()
+        assertNear(SMALL * (sqrt(2.0) - 1.0), round.closesAt, 1e-9, "its middle's way from the edge")
+        listOf(round.closesAt, 0.05, 1.0).forEach { by ->
+            val sharp = Shells.moveFace(body, round.face, by).let { assertIs<Outcome.Done<Body>>(it, "pulled $by: $it").value }
+            assertTrue(Rounds.of(sharp).isEmpty(), "pulled $by, no fillet is left")
+            assertNear(checkedProperties(box).volume, checkedProperties(sharp).volume, what = "pulled $by, the box")
+        }
     }
 
     @Test
@@ -61,5 +93,8 @@ class FlatFilletMoveTest {
 
     private companion object {
         const val RADIUS = 5.0
+
+        /** A bearing's edge round. */
+        const val SMALL = 0.1
     }
 }

@@ -1,5 +1,6 @@
 package dittocad.model
 
+import dittocad.exchange.archive.PackedText
 import dittocad.exchange.step.AssemblyUse
 import dittocad.exchange.step.SolidUse
 import dittocad.exchange.step.StepSplit
@@ -59,7 +60,7 @@ class StepAssembliesTest {
         assertEquals(PartLink(peg.id), again.link, "the peg used again is a linked instance of its first use")
         assertEquals(emptyList(), evaluator.evaluate(document, again.id).problems)
         // As though the file's own placing were imported again, a copy of its own.
-        val copied = peg.adding("Peg 2", ImportedFeature("Kit.step", solids[1].step, turned.numbers())).let { (part, id) ->
+        val copied = peg.adding("Peg 2", ImportedFeature("Kit.step", PackedText.of(solids[1].step), turned.numbers())).let { (part, id) ->
             evaluator.evaluate(document.updatingPart(peg.id) { part }, peg.id).bodies.getValue(BodyId.of(id))
         }
         val placed = Joining.placementOf(document, again.id)
@@ -92,7 +93,8 @@ class StepAssembliesTest {
         assertTrue(at.direction(Vec3.X).distanceTo(turned.direction(Vec3.X)) < 1e-9, "the peg's x axis ${at.direction(Vec3.X)}")
         // Its solid in the product's own coordinates, and where the file puts it once placed.
         val own = evaluator.evaluate(document, peg.id).bodies.values.single().bounds
-        val unplaced = evaluator.evaluate(Part(name = "Kit").adding("Peg", ImportedFeature("Kit.step", solids[1].step)).first)
+        val alone = ImportedFeature("Kit.step", PackedText.of(solids[1].step))
+        val unplaced = evaluator.evaluate(Part(name = "Kit").adding("Peg", alone).first)
             .bodies.values.single().bounds
         assertTrue(own.min.distanceTo(unplaced.min) < 1e-6 && own.max.distanceTo(unplaced.max) < 1e-6, "$own against $unplaced")
     }

@@ -3,6 +3,8 @@ package dittocad.kernel.geometry
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.asin
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -48,6 +50,9 @@ internal class Piecing(val precision: Double, val flat: Double) {
 internal class Offset(private val piecing: Piecing, val distance: Double) {
     /** How far the offset lies off the surface, either side. */
     val reach = abs(distance)
+
+    /** The bend that turns the whole surface under a radian, which no bound need come nearer than. */
+    val flat: Double get() = piecing.flat
 
     /** The bound on the offset's bend over [piece]. */
     fun bend(piece: Piece): Double = if (distance == 0.0) piece.found else piece.curvatures?.offset(distance) ?: Double.POSITIVE_INFINITY
@@ -282,8 +287,12 @@ private fun principal(d: Array<Array<Vec3>>): Pair<Double, Double>? {
     val cross = su cross sv
     if (cross.length == 0.0) return null
     val n = cross.normalized()
-    val (e, f, g) = Triple(su dot su, su dot sv, sv dot sv)
-    val (l, m, nn) = Triple(d[2][0] dot n, d[1][1] dot n, d[0][2] dot n)
+    val e = su dot su
+    val f = su dot sv
+    val g = sv dot sv
+    val l = d[2][0] dot n
+    val m = d[1][1] dot n
+    val nn = d[0][2] dot n
     val area = e * g - f * f
     val mean = (e * nn - 2 * f * m + g * l) / (2 * area)
     val gauss = (l * nn - m * m) / area
@@ -302,6 +311,11 @@ private fun plainBend(patch: SpanPatch): Curvatures? {
     val m = patch.quotientBounds()
     val off = patch.quotientBounds(normal)
     val (hu, hv) = half(span)
+    // Asked of few pieces, if ever, and kept with the piece until then: read on a copy of the patch that holds nothing
+    // worked out yet, so the piece keeps its numbers alone. Keeping this patch, with all its derivatives worked out,
+    // held the RC buggy's collision search at 2.7 GB live, its curvature pieces over a gigabyte of it (2026-12-01).
+    val bare = patch.fresh()
+    val across = d[1][0].normalized()
     val stretch = Stretch(
         d[1][0],
         d[0][1],
@@ -309,7 +323,12 @@ private fun plainBend(patch: SpanPatch): Curvatures? {
         m.of(1, 1) * hu + m.of(0, 2) * hv,
         m.of(0, 1),
         Rise(off.of(1, 0), off.of(0, 1), m.of(1, 0)),
-    )
+    ) {
+        // The second derivatives' parts within the middle's tangent plane, by their parts along two ways across it.
+        val within = listOf(across, normal cross across).map { bare.quotientBounds(it) }
+        val most = { a: Int, b: Int -> hypot(within[0].of(a, b), within[1].of(a, b)) }
+        most(2, 0) * hu + most(1, 1) * hv to most(1, 1) * hu + most(0, 2) * hv
+    }
     val centre = Triple(d[2][0] dot normal, d[1][1] dot normal, d[0][2] dot normal)
     val spread by lazy {
         Triple(
@@ -388,6 +407,7 @@ internal class Curvatures(
     val highest: Double,
     val normal: Vec3? = null,
     val turn: Double = 2.0,
+    val along: Along? = null,
 ) {
     /** The most either comes to in size. */
     val most: Double get() = max(abs(lowest), abs(highest))
@@ -400,10 +420,11 @@ internal class Curvatures(
         min(highest, other.highest),
         if (turn <= other.turn) normal else other.normal,
         min(turn, other.turn),
+        along ?: other.along,
     )
 
     /** The same along the other normal. */
-    fun flipped() = Curvatures(-highest, -highLow, -lowHigh, -lowest, normal?.let { it * -1.0 }, turn)
+    fun flipped() = Curvatures(-highest, -highLow, -lowHigh, -lowest, normal?.let { it * -1.0 }, turn, along?.flipped())
 
     /**
      * The most either comes to in size on the surface offset by [distance] along that normal, κ / (1 − d κ) rising
@@ -419,6 +440,99 @@ private fun offsetOf(distance: Double, low: Double, high: Double): Double {
     if (!(from * to > 0.0)) return Double.POSITIVE_INFINITY
     return max(abs(low / from), abs(high / to))
 }
+
+/**
+ * How a piece bends along a direction, not across it: the unit [axis] at its middle along which its middle's second form,
+ * in y, has its eigenvalue g least in size, s the other, and the form anywhere on the piece differing from the
+ * middle's by Δ, no more than a bound, its entries in the frame of the axis and the direction across it no more than
+ * three (along, between, across), all as [form] gives them; the first form within [scale]'s first two times y's own.
+ * At an angle ψ off the axis a unit
+ * tangent's normal curvature, signed along the surface's normal, is (g + (s − g) sin²ψ + δ) over the first form, |δ| no
+ * more than Δ's entries along cos² ψ, between 2 cos ψ sin ψ and across sin²ψ come to; and its normal turns along it by
+ * no more than (|g| + |s| sin ψ + |Δ ŷ|) times [scale]'s third. A tangent anywhere on the piece lies within [wobble] of the direction
+ * in the middle's tangent plane its parameters there give, so a tangent within m of a direction d lies within [off] (d)
+ * + m of the axis. A fold bent sharply across and hardly along its axis, as a filter's pleat, bends along a curve that
+ * runs with its axis as little as it does along it, however much its bend across changes over the piece.
+ */
+internal class Along(
+    val axis: Vec3,
+    private val wobbleOf: Lazy<Double>,
+    private val form: AlongForm,
+    private val scale: Triple<Double, Double, Double>,
+    private val sign: Double = 1.0,
+) {
+    private val gentle get() = form.gentle
+    private val sharp get() = form.sharp
+    private val apartIn get() = form.apartIn
+    private val apart get() = form.apart
+    private val stretched get() = scale.first to scale.second
+    private val k get() = scale.third
+
+    /** How far a tangent anywhere on the piece lies off the direction its parameters give in the middle's tangent plane. */
+    val wobble: Double by wobbleOf
+
+    /** The most a tangent of the piece within no angle of [direction] lies off its axis, the axis read either way. */
+    fun off(direction: Vec3): Double = acos(min(1.0, abs(direction dot axis) / direction.length)) + wobble
+
+    /** The least normal curvature, signed along the surface's normal, of a tangent at most [angle] off the axis. */
+    fun low(angle: Double): Double = if (sign > 0.0) lowest(angle) else -highest(angle)
+
+    /** The most normal curvature, signed along the surface's normal, of a tangent at most [angle] off the axis. */
+    fun high(angle: Double): Double = if (sign > 0.0) highest(angle) else -lowest(angle)
+
+    /** How far the form, along a tangent whose sine off the axis is at most [sine], may differ from its middle's. */
+    private fun differs(sine: Double): Double = apartIn.let { (along, between, across) ->
+        min(
+            apart,
+            along + 2 * between * sine + across * sine * sine,
+        )
+    }
+
+    /** The most the normal turns along a unit tangent at most [angle] off the axis. */
+    fun turning(angle: Double): Double = min(1.0, angle).let { sine ->
+        val moved = apartIn.let { (along, between, across) -> min(apart, along + between * (1.0 + sine) + across * sine) }
+        (abs(gentle) + abs(sharp) * sine + moved) * k * ROUNDED
+    }
+
+    private fun lowest(angle: Double): Double {
+        val sine = min(1.0, angle)
+        val q = gentle - differs(sine) + min(0.0, sharp - gentle) * sine * sine
+        return min(q / stretched.first, q / stretched.second).let { it - abs(it) * (ROUNDED - 1.0) }
+    }
+
+    private fun highest(angle: Double): Double {
+        val sine = min(1.0, angle)
+        val q = gentle + differs(sine) + max(0.0, sharp - gentle) * sine * sine
+        return max(q / stretched.first, q / stretched.second).let { it + abs(it) * (ROUNDED - 1.0) }
+    }
+
+    /** The same along the other normal. */
+    fun flipped() = Along(axis, wobbleOf, form, scale, -sign)
+
+    /** How sharply it may bend along a tangent its wobble alone takes off the axis. */
+    private val alongAxis: Double get() = max(abs(low(wobble)), abs(high(wobble)))
+
+    /**
+     * Whether halving the piece would tell no more: its bound along the axis near what its middle bends along it, or
+     * the surface's [flat] bend.
+     */
+    fun settled(flat: Double): Boolean = alongAxis <= LOOSEST * abs(gentle) / stretched.first + flat
+
+    /**
+     * Whether it bends along its axis, and a tangent wobbling off it, by no more than [wanted], and its normal turns
+     * along one by no more than [turn]: no halving would serve.
+     */
+    fun fits(wanted: Double, turn: Double): Boolean = alongAxis <= wanted && turning(wobble) <= turn
+}
+
+/** A piece's middle second form along an [Along]'s axis, [gentle], and across it, [sharp], and how far it may differ ([Along]). */
+internal class AlongForm(val gentle: Double, val sharp: Double, val apartIn: Triple<Double, Double, Double>, val apart: Double)
+
+/**
+ * How a piece's J differs over it carried by R⁻¹, [off], the first form's least and most there times its middle's,
+ * and R's numbers, [r11], [r12] and [r22] ([Stretch.bend]).
+ */
+private class Shape(val off: Double, val least: Double, val most: Double, val r11: Double, val r12: Double, val r22: Double)
 
 /** Half a span's width along u and along v: the most a point of it lies from its middle each way. */
 private fun half(span: ParameterSpan): Pair<Double, Double> = (span.toU - span.fromU) * HALF to (span.toV - span.fromV) * HALF
@@ -440,6 +554,7 @@ private class Stretch(
     val secondOff: Double,
     val mostSecond: Double,
     val rise: Rise,
+    val inPlane: (() -> Pair<Double, Double>)? = null,
 ) {
     /**
      * The bounds on the principal curvatures over the piece, signed along the middle's normal, given [centre], the second
@@ -472,7 +587,8 @@ private class Stretch(
         val shrunk = if (off < 1.0) (1.0 - off) * (1.0 - off) else 0.0
         val (least, most) = (max(shrunk, 1.0 - by) to min((1.0 + off) * (1.0 + off), 1.0 + by)).takeIf { it.first > 0.0 } ?: return null
         val turned = turn(off, cross)
-        val apart = inverse.carried(spread(turned))
+        val spreads = spread(turned)
+        val apart = inverse.carried(spreads)
         // The middle's second form in y, signed, R⁻¹ = [[a, β], [0, c]]: its two eigenvalues, exact.
         val beta = -r12 / (r11 * r22)
         val (l, mm, n) = centre
@@ -493,6 +609,64 @@ private class Stretch(
             high(upper + apart),
             (first cross second) / cross,
             turned,
+            along(Triple(cuu, cuv, cvv), lower to upper, spreads to apart, Shape(off, least, most, r11, r12, r22)),
+        )
+    }
+
+    /**
+     * How the piece bends along a direction ([Along]). In y the middle's form is C, of eigenvalues [lower] and [upper],
+     * and anywhere on the piece C + Δ, Δ no more than [apart]; the first form there lies between [least] and [most] times
+     * y's own. A unit tangent t is J w, and so Q y and J's change over the piece, no more than [off] times |y|: it lies
+     * within asin [off] of Q y's direction, Q the middle's tangent plane's unit columns. At ψ off the eigenvector e of
+     * the eigenvalue g least in size, s the other, the normal curvature is ŷ·(C + Δ)ŷ over the first form, at most
+     * (|g| + |s| sin²ψ + apart) / least, and the normal's turn along t, |J G⁻¹ (C + Δ) y|, at most
+     * (|g| + |s| sin ψ + apart) √most / least^(3/2): both within one factor k of (|g| + apart) + |s| ψ² and + |s| ψ.
+     */
+    private fun along(
+        form: Triple<Double, Double, Double>,
+        eigenvalues: Pair<Double, Double>,
+        spread: Pair<Triple<Double, Double, Double>, Double>,
+        shape: Shape,
+    ): Along? {
+        val (off, least, most) = Triple(shape.off, shape.least, shape.most)
+        if (!(off < 1.0)) return null
+        val (cuu, cuv, cvv) = form
+        val (lower, upper) = eigenvalues
+        val (spreads, apart) = spread
+        val (r11, r12, r22) = Triple(shape.r11, shape.r12, shape.r22)
+        val (gentle, sharp) = if (abs(lower) <= abs(upper)) lower to upper else upper to lower
+        // An eigenvector of [[cuu, cuv], [cuv, cvv]] for the gentle one: the larger of its two forms, the other nought.
+        val (ex, ey) = (cuv to gentle - cuu).let { one ->
+            (gentle - cvv to cuv).let { other -> if (hypot(one.first, one.second) >= hypot(other.first, other.second)) one else other }
+        }.let { (x, y) -> hypot(x, y).let { size -> if (size > 0.0) x / size to y / size else 1.0 to 0.0 } }
+        // Δ in that eigenvector's frame: each entry (R⁻¹ e_i)ᵀ δ (R⁻¹ e_j) no more than the spreads of δ's three numbers
+        // carry the sizes of those columns to, nor than Δ's own bound.
+        val (a, beta, c) = Triple(1.0 / r11, -r12 / (r11 * r22), 1.0 / r22)
+        val g1 = abs(a * ex + beta * ey)
+        val g2 = abs(c * ey)
+        val s1 = abs(-a * ey + beta * ex)
+        val s2 = abs(c * ex)
+        val (su, suv, sv) = spreads
+        val entry = { p1: Double, p2: Double, q1: Double, q2: Double ->
+            min(
+                apart,
+                (p1 * q1 * su + (p1 * q2 + p2 * q1) * suv + p2 * q2 * sv) * ROUNDED,
+            )
+        }
+        val q1 = first / r11
+        val q2 = (second - q1 * r12) / r22
+        val axis = (q1 * ex + q2 * ey).takeIf { it.length > 0.0 }?.normalized() ?: q1
+        return Along(
+            axis,
+            lazy {
+                // Within the middle's tangent plane J changes by no more than [inPlane] says: a tangent there, projected
+                // on that plane, lies no further off the axis than it does, so its parameters' direction lies within
+                // that change of it. A fold's columns turn out of the plane across it, hardly within it.
+                val within = inPlane?.invoke()?.let { (firstIn, secondIn) -> hypot(firstIn * a, firstIn * abs(beta) + secondIn * c) }
+                asin(min(off, within ?: off))
+            },
+            AlongForm(gentle, sharp, Triple(entry(g1, g2, g1, g2), entry(g1, g2, s1, s2), entry(s1, s2, s1, s2)), apart),
+            Triple(least, most, sqrt(most) / (least * sqrt(least))),
         )
     }
 

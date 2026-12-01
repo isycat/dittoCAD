@@ -181,7 +181,7 @@ object StepDocuments {
         val held = document.parts.flatMap { part ->
             part.features.mapNotNullTo(HashSet()) { (it.definition as? ImportedFeature)?.takeIf { it.fromFile }?.step }
         }.groupingBy { it }.eachCount()
-        return uses.associate { it.step to (held[it.step] ?: 0) }
+        return uses.associate { use -> use.step to (held[use.packed] ?: 0) }
     }
 
     /** The part of [uses] of the solids of [file], named [name]: each a volume of its own, in the elements nesting them. */
@@ -194,7 +194,7 @@ object StepDocuments {
                 assemblies[assembly.key]?.let { return@fold part to it }
                 part.addingElement(assembly.name, parent, joined = false).also { (_, id) -> assemblies[assembly.key] = id }
             }
-            grouped.adding(use.name, ImportedFeature(file, use.step, use.placing.numbers()), element = inside).first
+            grouped.adding(use.name, ImportedFeature(file, use.packed, use.placing.numbers()), element = inside).first
         }
     }
 

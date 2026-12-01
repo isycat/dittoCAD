@@ -3,6 +3,9 @@ package dittocad.viewport
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.FaceMesh
+import dittocad.kernel.mesh.xAt
+import dittocad.kernel.mesh.yAt
+import dittocad.kernel.mesh.zAt
 import kotlin.math.max
 import kotlin.math.min
 
@@ -116,10 +119,9 @@ internal class FacesMade(
         val count = mesh.triangles.size / CORNERS
         val lows = DoubleArray(count * BoxTree.AXES) { Double.POSITIVE_INFINITY }
         val highs = DoubleArray(count * BoxTree.AXES) { Double.NEGATIVE_INFINITY }
+        val points = mesh.positions
         for (t in 0 until count) {
-            for (corner in 0 until CORNERS) {
-                widen(lows, highs, t * BoxTree.AXES, mesh.positions[mesh.triangles[t * CORNERS + corner]])
-            }
+            for (corner in 0 until CORNERS) widen(lows, highs, t * BoxTree.AXES, points, mesh.triangles[t * CORNERS + corner])
         }
         // Its triangles bounded, counted as the work it is.
         work.add(count)
@@ -214,25 +216,31 @@ internal fun boundsOf(points: List<Vec3>): Aabb {
     var highY = Double.NEGATIVE_INFINITY
     var highZ = Double.NEGATIVE_INFINITY
     require(points.isNotEmpty()) { "no points to bound" }
-    for (point in points) {
-        lowX = minOf(lowX, point.x)
-        lowY = minOf(lowY, point.y)
-        lowZ = minOf(lowZ, point.z)
-        highX = maxOf(highX, point.x)
-        highY = maxOf(highY, point.y)
-        highZ = maxOf(highZ, point.z)
+    for (index in points.indices) {
+        val x = points.xAt(index)
+        val y = points.yAt(index)
+        val z = points.zAt(index)
+        lowX = minOf(lowX, x)
+        lowY = minOf(lowY, y)
+        lowZ = minOf(lowZ, z)
+        highX = maxOf(highX, x)
+        highY = maxOf(highY, y)
+        highZ = maxOf(highZ, z)
     }
     return Aabb(Vec3(lowX, lowY, lowZ), Vec3(highX, highY, highZ))
 }
 
 /** Box [at] of [lows] and [highs], three numbers each, widened to hold [point]. */
-private fun widen(lows: DoubleArray, highs: DoubleArray, at: Int, point: Vec3) {
-    lows[at] = min(lows[at], point.x)
-    lows[at + 1] = min(lows[at + 1], point.y)
-    lows[at + 2] = min(lows[at + 2], point.z)
-    highs[at] = max(highs[at], point.x)
-    highs[at + 1] = max(highs[at + 1], point.y)
-    highs[at + 2] = max(highs[at + 2], point.z)
+private fun widen(lows: DoubleArray, highs: DoubleArray, at: Int, points: List<Vec3>, point: Int) {
+    val x = points.xAt(point)
+    val y = points.yAt(point)
+    val z = points.zAt(point)
+    lows[at] = min(lows[at], x)
+    lows[at + 1] = min(lows[at + 1], y)
+    lows[at + 2] = min(lows[at + 2], z)
+    highs[at] = max(highs[at], x)
+    highs[at + 1] = max(highs[at + 1], y)
+    highs[at + 2] = max(highs[at + 2], z)
 }
 
 // The share of a face layer that may be gone or come before a mesh's faces are put in one tree again.

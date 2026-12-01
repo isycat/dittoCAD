@@ -1,5 +1,6 @@
 package dittocad.model
 
+import dittocad.exchange.archive.PackedText
 import dittocad.exchange.step.StepExport
 import dittocad.exchange.step.StepSolid
 import dittocad.kernel.construct.MoveWork
@@ -29,7 +30,8 @@ class ImportedFaceDragTest {
         "",
     )
 
-    private val imported: Pair<Part, dittocad.model.document.FeatureId> = Part().adding("Block", ImportedFeature("block.step", blockFile))
+    private val imported: Pair<Part, dittocad.model.document.FeatureId> =
+        Part().adding("Block", ImportedFeature("block.step", PackedText.of(blockFile)))
 
     /** The name of the block's flat face whose outward normal is [out]. */
     private fun faceFacing(out: Vec3): FaceReference {

@@ -1,7 +1,11 @@
 package dittocad.kernel.geometry
 
 import dittocad.kernel.math.Vec3
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * The unit natural normal at the point of the surface nearest [p], told where a surface can without its parameters:
@@ -53,12 +57,35 @@ internal fun Surface.normalNear(p: Vec3): Vec3? = when (this) {
             null
         }
     }
+    is Cone -> coneNormalNear(p)
     else -> null
 }
 
 /**
- * [gradient] at [p], written [into] three places from [at]: a cylinder's as numbers, with no vector made, to the last
- * bit as [normalNear] gives it. Each step of every point a trace finds over a spline's parameters asks it of the
+ * A cone's unit normal at its nearest point to [p], given [to] as its three coordinates: the angle round its axis
+ * [Cone.parameters] gives, and [Cone.normal] there, each worked a coordinate at a time in the order the vectors' sums
+ * take, so to the last bit what they give, with no vector made. Every point a trace finds on a cone asks it.
+ */
+private inline fun <T> Cone.coneNormal(p: Vec3, to: (Double, Double, Double) -> T): T {
+    val x = frame.x
+    val y = frame.y
+    val z = frame.z
+    val ox = p.x - frame.origin.x
+    val oy = p.y - frame.origin.y
+    val oz = p.z - frame.origin.z
+    val u = wrapped(atan2(ox * y.x + oy * y.y + oz * y.z, ox * x.x + oy * x.y + oz * x.z), 0.0, TWO_PI)
+    val c = cos(u)
+    val s = sin(u)
+    val nx = x.x * c + y.x * s - z.x * slope
+    val ny = x.y * c + y.y * s - z.y * slope
+    val nz = x.z * c + y.z * s - z.z * slope
+    val length = sqrt(nx * nx + ny * ny + nz * nz)
+    return to(nx / length, ny / length, nz / length)
+}
+
+/**
+ * [gradient] at [p], written [into] three places from [at]: a cylinder's and a cone's as numbers, with no vector made,
+ * to the last bit as [normalNear] gives it. Each step of every point a trace finds over a spline's parameters asks it of the
  * surface met, most often a cylinder.
  */
 internal fun Surface.gradientInto(p: Vec3, into: DoubleArray, at: Int) {
@@ -78,5 +105,15 @@ internal fun Surface.gradientInto(p: Vec3, into: DoubleArray, at: Int) {
             return
         }
     }
+    if (this is Cone) return coneNormalInto(p, into, at)
     into.put(at, gradient(p))
+}
+
+// Apart from what asks them, which stay small enough for the compiler to work into their callers whole.
+private fun Cone.coneNormalNear(p: Vec3): Vec3 = coneNormal(p) { x, y, z -> Vec3(x, y, z) }
+
+private fun Cone.coneNormalInto(p: Vec3, into: DoubleArray, at: Int) = coneNormal(p) { x, y, z ->
+    into[at] = x
+    into[at + 1] = y
+    into[at + 2] = z
 }

@@ -239,7 +239,15 @@ class SurfaceView(private val surface: Component) {
         }
         warmed = true
         warmedAt = System.nanoTime()
+        backend?.pipelineManager?.let { made ->
+            warmUpCompiled = "${made.pipelinesMade} pipelines made in ${TimeUnit.NANOSECONDS.toMillis(made.pipelineNanos)} ms, " +
+                "${made.shaderModulesMade} shader modules in ${TimeUnit.NANOSECONDS.toMillis(made.shaderModuleNanos)} ms"
+        }
     }
+
+    /** What the GPU compiled for the warm-up ([warmUp]), and how long it took: none until it is drawn. */
+    @Volatile var warmUpCompiled: String? = null
+        private set
 
     /** Where on the surface the model was drawn last, in its pixels. */
     @Volatile

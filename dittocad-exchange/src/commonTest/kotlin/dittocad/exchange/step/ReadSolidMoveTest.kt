@@ -14,6 +14,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.transformed
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.tan
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -44,13 +45,19 @@ class ReadSolidMoveTest {
         assertTrue(abs(grown - PI * RADIUS * RADIUS * MOVE) <= 1e-9 * grown, "the solid grew by $grown mm³")
     }
 
-    /** The floor goes up as far as the low side of the fillet's rim on the wall, where its own rim would cross that one. */
+    /**
+     * The floor goes up past the low side of the fillet's rim, the solid cut there, to the top of the fillet's arc on the
+     * high side, where nothing is left; between the two it moves.
+     */
     @Test
-    fun aFlatFaceOfASolidReadFromAFileGoesAsFarAsTheFilletAboveIt() {
-        val range = Shells.moveRange(read(), BOTTOM)
-        val low = CUT_HEIGHT - RADIUS * tan(SLANT) - FILLET / tan((PI / 2 + SLANT) / 2)
+    fun aFlatFaceOfASolidReadFromAFileGoesOnPastTheFilletToTheSolidsTop() {
+        val body = read()
+        val range = Shells.moveRange(body, BOTTOM)
+        val top = CUT_HEIGHT + (RADIUS - FILLET) * tan(SLANT) - FILLET / cos(SLANT) + FILLET
         assertEquals(Double.POSITIVE_INFINITY, range.endInclusive, "out, it goes on")
-        assertTrue(abs(range.start + low) <= 2e-3, "in, it stops at the fillet's rim at $low: $range")
+        assertTrue(abs(range.start + top) <= 2e-3, "in, it goes on to the solid's top at $top: $range")
+        val cut = Shells.moveFace(body, BOTTOM, -PAST_RIM).orThrow()
+        assertTrue(MassProperties.of(cut).volume < MassProperties.of(body).volume, "past the fillet's low rim, the solid is cut")
     }
 
     @Test
@@ -69,6 +76,7 @@ class ReadSolidMoveTest {
         const val SLANT = 0.4
         const val FILLET = 1.0
         const val MOVE = 2.0
+        const val PAST_RIM = 14.0
         const val RANGES_ASK = 600_000L
         val BOTTOM = FaceName("cylinder.bottom")
     }

@@ -101,18 +101,16 @@ class ChamferMoveTest {
         assertEquals(22, DISTANCES.size, "the distances moved")
     }
 
-    /** Pulled out to where it closes, the chamfer is gone and the rim sharp again; past that it is refused, saying how far it goes. */
+    /** Pulled out to where it closes or past it, the chamfer is gone and the rim sharp again: never refused (KB-30). */
     @Test
-    fun aChamferPulledToWhereItClosesLeavesTheSharpEdgeAndGoesNoFurther() {
+    fun aChamferPulledToWhereItClosesOrPastLeavesTheSharpEdge() {
         val body = column(CHAMFER)
         val closes = CHAMFER / sqrt(2.0)
-        val sharp = made(body, cone(body), closes)
-        assertSame(column(0.0), sharp, "pulled out to where it closes")
-        assertTrue(sharp.faces.none { it.surface is Cone }, "no chamfer is left")
-        val past = refused(body, cone(body), closes + 0.1)
-        assertEquals(FailureKind.INVALID_INPUT, past.kind)
-        assertTrue("closes to a sharp edge once pulled out 2.8284 mm" in past.message, past.message)
-        assertTrue(past.at.isNotEmpty() && cone(body) in past.faces && past.remedy != null, "it says where, which face and what to do")
+        listOf(closes, closes + 0.1, 10.0).forEach { by ->
+            val sharp = made(body, cone(body), by)
+            assertSame(column(0.0), sharp, "pulled out $by")
+            assertTrue(sharp.faces.none { it.surface is Cone }, "pulled out $by, no chamfer is left")
+        }
     }
 
     /** The chamfer's limits come from its own section: out to where it closes, in to a micrometre short of taking the whole top. */

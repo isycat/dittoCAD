@@ -18,6 +18,7 @@ import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.box
 import dittocad.kernel.topology.contactWith
 import dittocad.kernel.topology.locate
 import kotlin.math.abs
@@ -166,7 +167,7 @@ internal class EdgeCrossings(private val tolerance: Tolerance) {
                 wall?.let {
                     asked++
                     // A crossing lies on the surface within a tolerance, and within [ON] tolerances of the box the edges share.
-                    if (misses(it.surface, first.bounds, second.bounds, tolerance.linear * (ON + 1.0))) return@let null
+                    if (misses(it.surface, first.box, second.box, tolerance.linear * (ON + 1.0))) return@let null
                     sought++
                     crossing(first, second, it)
                 }?.let { Crossing(it, face, first, second, listOfNotNull(walls[i], wall)) }
@@ -182,8 +183,8 @@ internal class EdgeCrossings(private val tolerance: Tolerance) {
      */
     private fun meeting(edges: List<Edge>, unsettled: List<Int>?): List<Pair<Int, Int>> {
         val all = edges.indices.toList()
-        if (unsettled == null) return overlapping(all, all, tolerance.linear, { edges[it].bounds }, { edges[it].bounds })
-        val meets = { one: Int, other: Int -> other != one && edges[one].bounds.overlaps(edges[other].bounds, tolerance.linear) }
+        if (unsettled == null) return overlapping(all, all, tolerance.linear, { edges[it].box }, { edges[it].box })
+        val meets = { one: Int, other: Int -> other != one && edges[one].box.overlaps(edges[other].box, tolerance.linear) }
         return unsettled.flatMap { one -> all.filter { meets(one, it) }.flatMap { listOf(one to it, it to one) } }
             .distinct().sortedWith(compareBy({ it.first }, { it.second }))
     }

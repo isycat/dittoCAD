@@ -1,5 +1,6 @@
 package dittocad.model
 
+import dittocad.exchange.archive.PackedText
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
@@ -116,7 +117,7 @@ class NamesInMessagesTest {
     @Test
     fun namesWithDotsSpacesAccentsAndDashesAreNamedWhole() {
         val solid = "Enlèv. mat.-Extru.19"
-        val (imported, file) = Part().adding(solid, ImportedFeature("wabeco.step", "ISO-10303-21;\nHEADER;"))
+        val (imported, file) = Part().adding(solid, ImportedFeature("wabeco.step", PackedText.of("ISO-10303-21;\nHEADER;")))
         val face = "${file.value}/$solid.face47"
         assertEquals("face 48 of \"$solid\"", Names.ofFace(imported, face))
         assertEquals("face 48 of \"$solid\"", Names.ofFace(imported, "$face~[F3.side1]#0"))
@@ -124,7 +125,7 @@ class NamesInMessagesTest {
         // A face the file named itself, on the feature that read it.
         assertEquals("\"Face. à droite-2\" of \"$solid\"", Names.ofFace(imported, "${file.value}/Face. à droite-2"))
         // A whole file's solid, named as the file names it.
-        val whole = Part().adding("assembly.step", ImportedFeature("assembly.step", "")).first
+        val whole = Part().adding("assembly.step", ImportedFeature("assembly.step")).first
         assertEquals("face 1 of \"Pièce 1.2\"", Names.ofFace(whole, "F1/Pièce 1.2.face0"))
         assertEquals("Pièce 1.2", Names.ofBody(whole, BodyId("F1/Pièce 1.2")))
 

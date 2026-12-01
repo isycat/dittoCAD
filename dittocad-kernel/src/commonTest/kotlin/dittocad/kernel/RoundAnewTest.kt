@@ -19,6 +19,7 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -28,6 +29,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.transformed
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -180,12 +182,28 @@ class RoundAnewTest {
         assertEquals(1L, bodies, "bodies built for a move of $by")
     }
 
-    /** The top goes down until its countersinks, which go with it, reach the bottom, and up without end: real ends both. */
+    /**
+     * The top goes down past where its countersinks, which go with it, reach the bottom: their bores are gone and they
+     * go on through the plate, until the top reaches the bottom. It goes up without end.
+     */
     @Test
-    fun theRangeOfATopOverRoundedCountersinksEndsWhereTheCountersinksReachTheBottom() {
+    fun theRangeOfATopOverRoundedCountersinksEndsWhereTheTopReachesTheBottom() {
         val range = Shells.moveRange(plate(THICK, SINK), top)
-        assertTrue(abs(range.start + (THICK - SINK)) <= 2e-3, "down ${THICK - SINK} as far as the countersinks reach the bottom: $range")
+        assertTrue(abs(range.start + THICK) <= 2e-3, "down $THICK as far as the bottom: $range")
         assertEquals(Double.POSITIVE_INFINITY, range.endInclusive, "up without end: $range")
+    }
+
+    /**
+     * The top pushed down past where its countersinks reach the bottom leaves them going on through the plate, their
+     * bores gone: the plate made that thick out of the top of the plate as it was, countersinks and lips and all.
+     */
+    @Test
+    fun aTopPushedPastWhereItsCountersinksReachTheBottomTakesThemThrough() = listOf(-8.5, -9.5).forEach { by ->
+        val moved = Shells.moveFace(plate(THICK, SINK), top, by).orThrow()
+        val lowered = plate(THICK, SINK).transformed(Transform.translation(Vec3(0.0, 0.0, by)))
+        val made = Booleans.intersect(lowered, box(60.0, 40.0, THICK + by, name = "slab")).orThrow()
+        assertNear(checkedProperties(made).volume, checkedProperties(moved).volume, what = "moved $by:")
+        assertTrue(moved.faces.none { it.name.value.startsWith("h") }, "the bores are gone: ${moved.faces.map { it.name }}")
     }
 
     /**

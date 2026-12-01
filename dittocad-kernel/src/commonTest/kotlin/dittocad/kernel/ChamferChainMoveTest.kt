@@ -45,7 +45,7 @@ class ChamferChainMoveTest {
     }
 
     @Test
-    fun aStretchPulledOutClosesTheWholeChamferAtItsSharpEdgeAndGoesNoFurther() {
+    fun aStretchPulledOutClosesTheWholeChamferAtItsSharpEdgeAndPastStaysSharp() {
         val body = chamfered(1.0)
         val closes = 1.0 / sqrt(2.0)
         val sharp = checkedProperties(chamfered(1e-6)).volume
@@ -55,7 +55,10 @@ class ChamferChainMoveTest {
             val closed = Shells.moveFace(body, stretch.name, range.endInclusive).orThrow()
             assertNear(sharp, checkedProperties(closed).volume, relative = 1e-9, what = "the sharp edge back")
             assertTrue(stretches(closed).isEmpty(), "no stretch of the chamfer is left")
-            assertTrue(Shells.moveFace(body, stretch.name, closes + 0.1) is Outcome.Failed, "no further")
+            // Past where it closes, the edge stays sharp: never refused (KB-30).
+            val past = Shells.moveFace(body, stretch.name, closes + 0.1).orThrow()
+            assertNear(sharp, checkedProperties(past).volume, relative = 1e-9, what = "past, the sharp edge still")
+            assertTrue(stretches(past).isEmpty(), "past, no stretch of the chamfer is left")
         }
     }
 }

@@ -460,3 +460,46 @@ private const val TWO = 2
 
 /** How much a bound worked in floating point is taken larger, for the rounding of the sums it was worked from. */
 private val ROUNDED = 1.0 + 64 * 1.0.ulp
+
+/** How far along [axis], a unit direction, the patch's points reach, least and most: its surface lies between. */
+internal fun SpanPatch.reachAlong(axis: Vec3): Pair<Double, Double> {
+    var least = Double.POSITIVE_INFINITY
+    var most = Double.NEGATIVE_INFINITY
+    for (k in 0 until weighted.size / HOMOGENEOUS) {
+        val at = k * HOMOGENEOUS
+        val along = (weighted[at] * axis.x + weighted[at + 1] * axis.y + weighted[at + 2] * axis.z) / weighted[at + AXES]
+        least = min(least, along)
+        most = max(most, along)
+    }
+    return least to most
+}
+
+/**
+ * This surface's highest point along [axis], a unit direction, to within [within]: of its knot spans, those whose
+ * points reach no higher than a point of the surface already found are let go, and the one reaching highest is halved
+ * across its longer side, its middle a point found, until it reaches no more than [within] above the highest found.
+ * A Bernstein sum lies within the hull of its coefficients, and halving draws them in to the surface.
+ */
+internal fun BSplineSurface.highestAlong(axis: Vec3, within: Double): Vec3 {
+    val middle = { patch: SpanPatch -> patch.point(patch.span.middleU, patch.span.middleV) }
+    var best = spanPatches().map(middle).maxBy { it dot axis }
+    val open = spanPatches().mapTo(ArrayList()) { it to it.reachAlong(axis).second }
+    while (open.isNotEmpty()) {
+        val top = open.indices.maxBy { open[it].second }
+        val (patch, reach) = open.removeAt(top)
+        if (reach - (best dot axis) <= within) break
+        val (alongU, alongV) = patch.netLengths()
+        val span = patch.span
+        // Halved no further than its parameters part: a span a parameter's last digit wide holds one point.
+        val longer = alongU >= alongV
+        val width = if (longer) span.toU - span.fromU else span.toV - span.fromV
+        if (width <= (if (longer) span.fromU else span.fromV).ulp * 2) continue
+        patch.halved(longer).toList().forEach { half ->
+            val at = middle(half)
+            if ((at dot axis) > (best dot axis)) best = at
+            open += half to half.reachAlong(axis).second
+        }
+        open.removeAll { it.second <= (best dot axis) }
+    }
+    return best
+}

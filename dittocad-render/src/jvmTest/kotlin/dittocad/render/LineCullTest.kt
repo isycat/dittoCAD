@@ -173,6 +173,24 @@ class LineCullTest {
     }
 
     /**
+     * A batch made after another builds none of the culling's programs: its shaders are given the first's code and keep
+     * no program of their own. Each batch kept six programs it built and never read, 21 MB over the RC buggy's 500
+     * batches (2026-11-30).
+     */
+    @Test
+    fun aSecondBatchBuildsNoCullingProgram() {
+        val run = BatchRun.of(bodies.take(2).map { it.mesh }, PacksMadeHere())
+        val built = Offscreen.on {
+            val culling = LineCulling(ComputePass("culling"))
+            LineCuller(culling, run.lines.single(), 0)
+            val before = KslComputeShader.programsBuilt
+            LineCuller(culling, run.lines.single(), 2)
+            KslComputeShader.programsBuilt - before
+        }
+        assertEquals(0, built, "programs built for the second batch")
+    }
+
+    /**
      * Batches made one after another, culled or not, are drawn by the view's line shaders, each draw with its own values:
      * a batch made after the first builds no pipeline and no shader module. A shader a batch had the RC buggy's frames'
      * thread build shaders in frames of up to 171 ms as batches were made (2026-11-26).

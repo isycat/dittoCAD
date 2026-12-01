@@ -199,7 +199,7 @@ private fun Body.wallsRunOnBeside(face: FaceName, tolerance: Tolerance, reach: D
  * of a range slowed by it; held to halvings, one wall serves every move of about one length.
  */
 fun Body.runOnReach(distance: Double): Double {
-    val most = bounds.size.length * RUN_ON
+    val most = box.size.length * RUN_ON
     var reach = most
     while (reach / 2 >= abs(distance) * RUN_PAST && reach / 2 >= most / RUN_LEAST) reach /= 2
     return reach
@@ -213,7 +213,7 @@ fun Body.runOnReach(distance: Double): Double {
 fun Body.runOnFurtherPast(distance: Double): Double {
     val reach = runOnReach(distance)
     val way = if (distance < 0.0) -1.0 else 1.0
-    return way * if (reach >= bounds.size.length * RUN_ON) Double.POSITIVE_INFINITY else reach / RUN_PAST
+    return way * if (reach >= box.size.length * RUN_ON) Double.POSITIVE_INFINITY else reach / RUN_PAST
 }
 
 /** How many reaches a B-spline wall may run on to ([runOnReach]): the most, and each halving of it down to the least. */

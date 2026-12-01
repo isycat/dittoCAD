@@ -58,6 +58,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.box
 import dittocad.kernel.topology.contactWith
 import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.over
@@ -520,12 +521,14 @@ internal class Resurfacing(
     private fun placed(): Body {
         whileWanted(going)
         MoveWork.built += 1
+        val remade = HashSet<Face>()
         val laid = Body(
             body.faces.map { face ->
                 // A face that stays as it was, its names too, is kept: its names are looked at, never made anew.
                 if (stays(face) && face.edges.all { edges.getValue(it) === it } && keepsNames(face)) {
                     face
                 } else {
+                    remade += face
                     val named = rename(face.name) to face.origins.map(rename).toSet()
                     val loops = face.loops.map { loop ->
                         Loop(loop.coedges.map { Coedge(edges.getValue(it.edge), it.forward != (it.edge in backwards)) })
@@ -536,7 +539,7 @@ internal class Resurfacing(
         )
         val moved = rejoinedBefore.joining.let { at ->
             if (at.isEmpty()) {
-                laid
+                laid.also { it.descent = Body.Descent(body, remade) }
             } else {
                 Body(
                     Simplifier(tolerance).joinEdges(laid.faces) {
@@ -792,12 +795,12 @@ internal class Resurfacing(
     }
 
     /**
-     * Where [three] faces of a corner that splits now meet, found from the corner they share, and whether the corner's
-     * [fourth] face, moved, keeps that point, judged by its whole surface; null where they do not meet.
+     * Where [three] faces of [corner], which splits, now meet, found from it, and whether the corner's [fourth] face,
+     * moved, keeps that point, judged by its whole surface; null where they do not meet. Two corners of one pin's foot on a
+     * disk's rim may have the same four faces round them: the corner was once found by its faces alone, the same one for
+     * both, and the other's new corner was placed across the pin from it.
      */
-    private fun splitCorner(three: List<Face>, fourth: Face): Pair<Vec3, Boolean>? {
-        val split = unmet + fanned
-        val corner = facesAt.entries.first { (vertex, faces) -> vertex in split && faces.containsAll(three + fourth) }.key
+    private fun splitCorner(corner: Vertex, three: List<Face>, fourth: Face): Pair<Vec3, Boolean>? {
         val moved = three.map(surfaces::getValue)
         val on = { at: Vec3 -> moved.all { abs(it.signedDistance(at)) <= tolerance.linear } }
         // Two of them may touch along a line, as a flat face along a cone, which the third crosses: steps towards where
@@ -807,6 +810,7 @@ internal class Resurfacing(
         val level = handOf(three.map { it.normalAt(corner.position) }) == null
         val reach = { levelReach(corner.position, three.maxOf { abs(move.distanceOf(it)) }, body.bounds.size.length) }
         val found = touching.corner(corner, three) ?: touching.onStayingEdge(corner, three)?.takeIf(on)
+            ?: touching.besideFourth(corner, three, fourth)
             ?: (if (level) touching.onStayingMeeting(corner, three, reach()) else null)
             ?: outcomeOf { meeting(three, near) }.orNull() ?: meetings.onTouching(moved, near)?.takeIf(on) ?: return null
         val outside = surfaces.getValue(fourth).signedDistance(found) * if (move.forwardOf(fourth)) 1.0 else -1.0
@@ -989,7 +993,7 @@ internal class Resurfacing(
     private fun searched(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Triple<Curve, Double, Double> {
         val (first, second) = surfaces.getValue(a) to surfaces.getValue(b)
         val middle = meetingSteps(listOf(first, second), edge.midpoint, MEETING_STEPS)
-        val reach = edge.bounds.size.length + start.distanceTo(edge.startVertex.position) + end.distanceTo(edge.endVertex.position) +
+        val reach = edge.box.size.length + start.distanceTo(edge.startVertex.position) + end.distanceTo(edge.endVertex.position) +
             tolerance.linear
         val region = Aabb.of(listOf(start, end, middle)).let {
             Aabb(it.min - Vec3(reach, reach, reach), it.max + Vec3(reach, reach, reach))
@@ -1837,11 +1841,8 @@ private class ComingRound(private val start: Vec3) {
     }
 }
 
-/**
- * A box [edge] keeps within: a traced curve's knots' box ([IntersectionCurve.enclosure]), where a box of its own
- * extremes would be a search along it for each, of every edge moved, at every trial of a move; any other's own.
- */
-private fun enclosure(edge: Edge): Aabb = (edge.curve as? IntersectionCurve)?.enclosure(edge.start, edge.end) ?: edge.bounds
+/** A box [edge] keeps within ([Edge.box]): a box of its own extremes would be a search along it, of every edge moved, at every trial of a move. */
+private fun enclosure(edge: Edge): Aabb = edge.box
 
 /**
  * Where [edge] meets [surface] near [other], within [margin] of it: a traced edge is searched only along the runs of its

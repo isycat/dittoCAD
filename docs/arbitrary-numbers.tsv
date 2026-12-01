@@ -186,6 +186,8 @@ format	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/archive/Zstd.kt
 format	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/archive/Zstd.kt	STREAMS	4
 format	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/archive/Zstd.kt	TYPE_BITS	2
 format	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/archive/Zstd.kt	TYPE_MASK	3
+format	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/archive/PackedText.kt	SEVEN_BITS_WIDE	7
+format	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/archive/PackedText.kt	SPARSE_SHIFT	4
 format	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/f3d/Sab.kt	HEADER_NUMBERS	4
 format	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/f3d/SabStep.kt	CENTIMETRE	10.0
 format	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/f3d/SabStep.kt	COEDGE	3
@@ -514,6 +516,8 @@ structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/TubesTo
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/math/BoxTree.kt	MOST	3
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/mesh/MeshPatch.kt	CORNERS	3
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/mesh/MeshPatch.kt	TRIANGLE	3
+structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/mesh/MovedMesh.kt	AXES	3
+structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/mesh/Packed.kt	AXES	3
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/mesh/RestPatch.kt	CORNERS	3
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/mesh/Tessellator.kt	CORNERS	3
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/mesh/Tessellator.kt	HALF	0.5

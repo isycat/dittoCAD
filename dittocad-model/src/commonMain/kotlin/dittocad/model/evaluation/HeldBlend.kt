@@ -1,16 +1,19 @@
 package dittocad.model.evaluation
 
+import dittocad.exchange.archive.PackedText
 import dittocad.exchange.step.StepExport
 import dittocad.exchange.step.StepSolid
 import dittocad.kernel.construct.ChamferMoves
 import dittocad.kernel.construct.Heals
 import dittocad.kernel.construct.Rounds
+import dittocad.kernel.construct.facesReadAsRound
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.keptOrCarried
 import dittocad.kernel.topology.over
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
@@ -29,13 +32,21 @@ import kotlin.math.abs
 internal class HeldBlend(val faces: Set<FaceName>, val size: Double, val second: Double, val sides: Pair<Set<FaceName>, Set<FaceName>>) {
     /** Whether it lies between [a] and [b], one on each side: a corner's round beside both, between two others, does not. */
     fun lies(a: FaceName, b: FaceName): Boolean = (a in sides.first && b in sides.second) || (b in sides.first && a in sides.second)
+
+    /** Each of its faces on [body] with a face of each side beside it, the two it blends there. */
+    fun besides(body: Body): List<Pair<FaceName, Pair<FaceName, FaceName>>> = faces.mapNotNull { name ->
+        val beside = body.faceCalled(name)?.let { face -> body.facesBeside(face).map { it.name } }.orEmpty()
+        val first = beside.firstOrNull { it in sides.first } ?: sides.first.firstOrNull()
+        val second = beside.firstOrNull { it in sides.second } ?: sides.second.firstOrNull()
+        if (first == null || second == null) null else name to (first to second)
+    }
 }
 
 /**
  * A row of a part's blends at its [size]: the rows of one part naming the same two faces share the blends between them
  * ([heldBlendsOf]).
  */
-internal class SizedRow(val definition: BlendFeature, val size: Double)
+internal data class SizedRow(val definition: BlendFeature, val size: Double)
 
 /**
  * The blends of [body] that [definition] holds: where two faces an edge of it names meet across faces that lie between
@@ -110,7 +121,21 @@ internal class HeldBlends(
     private val read = HashMap<Body, List<HeldBlend>>()
 
     /** The blends the row holds on [body], among the [rows] of its part. */
-    fun of(body: Body): List<HeldBlend> = read.getOrPut(body) { heldBlendsOf(definition, body, tolerance, rows) }
+    fun of(body: Body): List<HeldBlend> = read.getOrPut(body) {
+        // A fillet's are read from the faces the row names, those beside them and those each round's reading looked
+        // at: kept for a body a move made from this one where it made none of them anew ([Body.keptOrCarried]).
+        if (definition.shape != BlendShape.FILLET) return@getOrPut heldBlendsOf(definition, body, tolerance, rows)
+        body.keptOrCarried(HeldOn(definition, tolerance, rows)) {
+            val held = heldBlendsOf(definition, body, tolerance, rows)
+            val names = definition.edgesNamed.flatMap { listOf(FaceName(it.first.value), FaceName(it.second.value)) }
+            val near = names.flatMap(body::facesCalled).flatMapTo(HashSet()) { body.facesBeside(it) + it }
+            val read = near.flatMapTo(HashSet(near)) { facesReadAsRound(it) }
+            held to read
+        }
+    }
+
+    /** The key a row's blends are kept with on a body by. */
+    private data class HeldOn(val definition: BlendFeature, val tolerance: Tolerance, val rows: List<SizedRow>)
 
     /**
      * [body] with the blends the row holds that it makes at another [size] and [second] than the file did taken off,
@@ -179,7 +204,7 @@ private fun Part.withOff(row: BlendFeature, evaluator: Evaluator): Outcome<Part>
                         listOf(StepSolid(file.name, off.value, file.colour, file.faceColours.filterKeys { it in kept }, file.accuracy))
                     Outcome.Done(
                         part.updating(solid.id) {
-                            it.copy(definition = read.copy(step = StepExport.write(file.name, solids, "")))
+                            it.copy(definition = read.copy(step = PackedText.of(StepExport.write(file.name, solids, ""))))
                         },
                     )
                 }

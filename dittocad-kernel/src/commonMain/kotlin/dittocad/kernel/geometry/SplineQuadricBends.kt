@@ -211,7 +211,9 @@ private class CrossingPiece(val patch: SpanPatch, private val f: Array<DoubleArr
  */
 private fun bendOf(patch: SpanPatch, f: Array<DoubleArray>, rounding: Double): Double {
     val span = patch.span
-    val d = patch.numerators.atMiddle
+    // Worked here and let go: a piece kept for its halves would otherwise hold them all its life.
+    val k = Numerators(patch)
+    val d = k.atMiddle
     val (su, sv) = d[1][0] to d[0][1]
     val r11 = su.length
     val r12 = if (r11 > 0.0) (su dot sv) / r11 else 0.0
@@ -221,7 +223,7 @@ private fun bendOf(patch: SpanPatch, f: Array<DoubleArray>, rounding: Double): D
     val (a, beta, c) = Triple(1.0 / r11, -r12 / (r11 * r22), 1.0 / r22)
     val b = abs(beta)
     val (hu, hv) = (span.toU - span.fromU) / 2 to (span.toV - span.fromV) / 2
-    val m = patch.quotientBounds()
+    val m = k.quotientBounds()
     // How far J R⁻¹ lies from the middle's, an isometry, anywhere on the piece.
     val firstOff = m.of(2, 0) * hu + m.of(1, 1) * hv
     val secondOff = m.of(1, 1) * hu + m.of(0, 2) * hv

@@ -338,7 +338,7 @@ object Blends {
     fun edgesBetween(body: Body, a: FaceName, b: FaceName): List<Edge> {
         // Only the faces of either name hold such an edge, in the order the body's edges come in.
         val users = body.facesOf
-        val named = body.faces.filter { a in it.origins || b in it.origins }
+        val named = body.facesAnsweringAny(listOf(a, b))
         return named.flatMap(Face::edges).distinct().filter { edge ->
             val faces = users[edge].orEmpty()
             faces.size == 2 &&

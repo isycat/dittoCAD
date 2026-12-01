@@ -62,18 +62,23 @@ internal object FaceMoves {
         private var bare: Lazy<Outcome<Rounds.Sharp>>? = null
         private var plugged: Lazy<Bores.Filled?>? = null
         private var rounds: Lazy<Boolean>? = null
+        private var cutAcross: Lazy<Pair<Body, Body>?>? = null
         private var runFrom: Body? = null
         private val run = HashMap<Double, Body>()
 
-        /** What is kept for moves of the face on the body with its fillets off, and on the one with its holes filled. */
+        /** What is kept for moves of the face on the body with its fillets off, on the one with its holes filled, and on a pin's end cut off. */
         val under: Ready by lazy { Ready() }
         val within: Ready by lazy { Ready() }
+        val pinned: Ready by lazy { Ready() }
 
         fun sharp(make: () -> Outcome<Rounds.Sharp>): Outcome<Rounds.Sharp> = (bare ?: lazyOf(make()).also { bare = it }).value
 
         fun filled(make: () -> Bores.Filled?): Bores.Filled? = (plugged ?: lazyOf(make()).also { plugged = it }).value
 
         fun beside(make: () -> Boolean): Boolean = (rounds ?: lazyOf(make()).also { rounds = it }).value
+
+        /** The body cut across a pin the face is the wall of: what stays, and the pin's end ([Pins]). */
+        fun pinCut(make: () -> Pair<Body, Body>?): Pair<Body, Body>? = (cutAcross ?: lazyOf(make()).also { cutAcross = it }).value
 
         /**
          * [body] with the walls beside the face run on [reach], made once for every trial move that runs them on so far:
@@ -88,16 +93,13 @@ internal object FaceMoves {
     /** What [work] gives, a fault of the kernel's own in it said as a move of [face] refused. */
     inline fun <T> refusingFaults(face: FaceName, work: () -> T): T = refusingFaults(listOf(face), FAULT, work)
 
-    /** A fillet moved [distance] past its sharp edge refused: how far it goes before it has no radius left. */
-    private fun closes(round: Round, distance: Double): Nothing {
-        val way = if (distance > 0.0) "pulled out" else "pushed in"
-        fail(
-            FailureKind.INVALID_INPUT,
-            Message.say("the fillet closes to a sharp edge once $way {}, and goes no further", Message.Size.Length(round.closesAt)),
-            faces = listOf(round.face),
-            fix = Message.say("move it {} at most", Message.Size.Length(round.closesAt)),
-        )
-    }
+    /**
+     * [body] with [round] moved to where it closes or past, as far as its middle lies from the sharp edge it rounds or
+     * further: it has no radius left, and the faces it rounded meet in that edge as they did before it was made. Moved
+     * past, they carry on meeting so; nothing of the fillet is left to move on (KB-30).
+     */
+    private fun closed(body: Body, round: Round, tolerance: Tolerance): Body =
+        Rounds.remove(body, round.chain + round.face, tolerance).orFail()
 
     /**
      * [resized], [round] of [body] made [radius] for a move, where it is a whole solid with no more ways through it than
@@ -144,7 +146,7 @@ internal object FaceMoves {
         // A pipe read with no arc has no sweep to say how far its middle lies from its edges: it is moved as a face.
         Rounds.roundOf(body, face, tolerance.over(body))?.takeUnless { it.arc.sweep.isNaN() }?.let { round ->
             val radius = round.radiusMovedBy(distance)
-            if (radius <= tolerance.linear) closes(round, distance)
+            if (radius <= tolerance.linear) return closed(body, round, tolerance)
             return grown(body, round, radius, Rounds.resize(body, face, radius, tolerance))
         }
         // A chamfer moved is the chamfer cut again that much smaller or larger, through whatever crosses it
@@ -184,17 +186,42 @@ internal object FaceMoves {
 
     /**
      * [face] moved by the slab it sweeps, where its walls run on along the move ([Slabs]), or past the holes it cuts
-     * into, filled for the move and bored again ([Bores]), or pushed in past where its walls end ([Slabs.pushedPast]);
+     * into, filled for the move and bored again ([Bores]), or pushed in past where its walls end ([Slabs.pushedPast]), or
+     * where it is a pin's wall pulled out past the edge of what the pin stands on ([Pins]);
      * else what was [refused].
      */
     private fun otherwise(move: Move, ready: Ready, refused: Outcome<Body>): Body = with(move) {
         Slabs.moved(body, face, distance, tolerance)
+            ?: SweptSlabs.moved(body, face, tolerance) { passingThrough(move) }
             ?: ChamferedSlabs.moved(body, face, distance, tolerance)
+            ?: pinMoved(move, ready)
             ?: Bores.moved(body, ready.filled { Bores.filled(body, face, tolerance) }, tolerance) { filled ->
                 outcomeOf { moved(filled, face, distance, tolerance, ready.within, going) }.orNull()
             }
             ?: Slabs.pushedPast(body, face, distance, tolerance)
             ?: refused.orFail()
+    }
+
+    /** [move] made where its face is a pin's wall pulled out past the edge of what it stands on ([Pins]); null going in. */
+    private fun pinMoved(move: Move, ready: Ready): Body? = with(move) {
+        if (distance <= 0.0) return null
+        val alone = { end: Body -> outcomeOf { moved(end, face, distance, tolerance, ready.pinned, going) }.orNull() }
+        Pins.moved(body, face, distance, tolerance, Pins.Ways(moverOf(body, face, 1.0, tolerance)(distance), ready::pinCut, alone))
+    }
+
+    /**
+     * [move] made alone with its walls let run through what they meet, as a step on the way of a move made in steps:
+     * what [SweptSlabs] lays its slab against. Null where it is not built.
+     */
+    private fun passingThrough(move: Move): Body? = with(move) {
+        val sign = if (distance < 0.0) -1.0 else 1.0
+        val passing = Passing(moverOf(body, face, sign, tolerance)(abs(distance)))
+        outcomeOf { Resurfacing(body, passing, tolerance, going = going).result() }.orNull()
+    }
+
+    /** [inner] as a step on the way of a move: edges may pass through each other, which its last step may not. */
+    private class Passing(inner: SurfaceMove) : SurfaceMove by inner {
+        override val onItsWay: Boolean get() = true
     }
 
     /** A move asked for: [face] of [body] by [distance]. */

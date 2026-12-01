@@ -2,6 +2,7 @@ package dittocad.kernel.math
 
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -12,6 +13,17 @@ data class Frame(val origin: Vec3, val x: Vec3, val y: Vec3) {
     val z: Vec3 = x cross y
 
     fun toWorld(local: Vec3): Vec3 = origin + x * local.x + y * local.y + z * local.z
+
+    /**
+     * How far [p] lies from the z axis: the length of its offset's share along x and y, worked a coordinate at a time
+     * as the offset's dot products take it, with no vector made. Every bound of a cone's or torus's bend reads it.
+     */
+    fun offAxis(p: Vec3): Double {
+        val ox = p.x - origin.x
+        val oy = p.y - origin.y
+        val oz = p.z - origin.z
+        return hypot(ox * x.x + oy * x.y + oz * x.z, ox * y.x + oy * y.y + oz * y.z)
+    }
 
     fun toLocal(world: Vec3): Vec3 {
         val offset = world - origin

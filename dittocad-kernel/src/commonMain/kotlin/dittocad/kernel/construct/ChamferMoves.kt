@@ -354,16 +354,8 @@ object ChamferMoves {
         val shape = chamfer.shape
         when {
             abs(distance) <= fine.linear -> body
-            distance > shape.closesAt + fine.linear -> fail(
-                FailureKind.INVALID_INPUT,
-                Message.say(
-                    "the chamfer closes to a sharp edge once pulled out {}, and goes no further",
-                    Message.Size.Length(shape.closesAt),
-                ),
-                at = listOf(shape.pieces.first().bounds.center),
-                faces = chamfer.faces.toList(),
-                fix = Message.say("pull it out {} at most", Message.Size.Length(shape.closesAt)),
-            )
+            // Past where it closes, the chamfer is gone and the edge sharp, as where it closes (KB-30).
+            distance > shape.closesAt + fine.linear -> moved(body, chamfer, shape.closesAt, tolerance, work).orFail()
             else -> {
                 rimChamfer(body, shape, fine)?.let { (rim, piece) ->
                     fail(

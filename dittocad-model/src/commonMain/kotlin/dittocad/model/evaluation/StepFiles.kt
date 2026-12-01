@@ -1,5 +1,6 @@
 package dittocad.model.evaluation
 
+import dittocad.exchange.archive.PackedText
 import dittocad.exchange.step.ImportedSolid
 import dittocad.exchange.step.StepException
 import dittocad.exchange.step.StepImport
@@ -22,11 +23,11 @@ import dittocad.model.document.Part
  * the faces of each solid read are checked through them.
  */
 internal class StepFiles(private val tolerance: Tolerance, private val tasks: Tasks) {
-    private val solids = HashMap<String, List<ImportedSolid>>()
+    private val solids = HashMap<PackedText, List<ImportedSolid>>()
 
     /** The solids of each file read here, by the file's text: asked of, read nothing. */
-    val kept: Map<String, List<ImportedSolid>> get() = solids
-    private var heldLastRun = emptySet<String>()
+    val kept: Map<PackedText, List<ImportedSolid>> get() = solids
+    private var heldLastRun = emptySet<PackedText>()
     private val named = HashMap<ImportedSolid, KeptAmong<Body>>()
 
     /** STEP files read into solids rather than taken from those kept. */
@@ -37,8 +38,8 @@ internal class StepFiles(private val tolerance: Tolerance, private val tasks: Ta
      * The solids [step], a STEP file's text, holds: read the first time it is asked for. Where [leave], a file split
      * from one just read is left for the evaluator that opens it ([StepImport.read]).
      */
-    fun solidsOf(step: String, leave: Boolean = false): List<ImportedSolid> =
-        solids.getOrPut(step) { StepImport.read(step, tolerance, tasks, leave).also { read++ } }
+    fun solidsOf(step: PackedText, leave: Boolean = false): List<ImportedSolid> =
+        solids.getOrPut(step) { StepImport.read(step.text(), tolerance, tasks, leave).also { read++ } }
 
     /**
      * [solid]'s body with its faces named into [scope] and, where [by] is given, carried by it: the same body each time it
@@ -73,7 +74,7 @@ internal class StepFiles(private val tolerance: Tolerance, private val tasks: Ta
         (feature.definition as? ImportedFeature)?.takeIf { it.fromFile && !feature.suppressed }?.step?.let { it in solids } ?: true
 
     /** The files the features of [part] that are not suppressed hold and that are not kept yet. */
-    fun unreadOf(part: Part): List<String> = part.features.filterNot {
+    fun unreadOf(part: Part): List<PackedText> = part.features.filterNot {
         it.suppressed
     }.mapNotNull { (it.definition as? ImportedFeature)?.takeIf { it.fromFile }?.step }
         .distinct().filter { it !in solids }
@@ -82,7 +83,7 @@ internal class StepFiles(private val tolerance: Tolerance, private val tasks: Ta
      * Keeps the solids [found] in [step], read elsewhere; nothing where it could not be read, which its feature says.
      * The reading is counted as this one's where it was [counted] for it.
      */
-    fun keep(step: String, found: List<ImportedSolid>?, counted: Boolean = true) {
+    fun keep(step: PackedText, found: List<ImportedSolid>?, counted: Boolean = true) {
         found?.let {
             solids[step] = it
             if (counted) read++
@@ -90,8 +91,8 @@ internal class StepFiles(private val tolerance: Tolerance, private val tasks: Ta
     }
 
     /** The solids [step] holds, or null where it cannot be read. */
-    fun readable(step: String): List<ImportedSolid>? = try {
-        StepImport.read(step, tolerance, tasks)
+    fun readable(step: PackedText): List<ImportedSolid>? = try {
+        StepImport.read(step.text(), tolerance, tasks)
     } catch (expected: StepException) {
         null
     }

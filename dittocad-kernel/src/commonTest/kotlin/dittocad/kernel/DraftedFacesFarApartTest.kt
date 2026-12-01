@@ -12,6 +12,7 @@ import dittocad.kernel.geometry.intersect
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -30,13 +31,13 @@ class DraftedFacesFarApartTest {
     private val tolerance = Tolerance.DEFAULT
 
     /** A 1° drafted end 6 wide about z, widening as z grows: a slot's end on the plate. */
-    private val draft = tan(Math.toRadians(1.0))
+    private val draft = tan(PI / 180.0)
     private val end = Cone(Frame.WORLD, 6.0, draft)
 
     @Test
     fun aTopDraftedAsTheEndCutsItInAParabolaThreeMetresLong() {
         // 1 below the end's highest side, tilted up with it: as a drafted top pulled 3000 mm past a drafted slot's end.
-        val tilt = Math.toRadians(1.0)
+        val tilt = PI / 180.0
         val top = Plane(Frame(Vec3(0.0, 5.0, 0.0), Vec3.X, Vec3(0.0, sin(tilt), cos(tilt))))
         val region = Aabb(Vec3(-90.0, -30.0, -30.0), Vec3(90.0, 120.0, 3030.0))
         val before = TracingWork.cells

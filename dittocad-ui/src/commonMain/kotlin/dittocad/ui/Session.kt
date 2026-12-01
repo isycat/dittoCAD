@@ -22,7 +22,6 @@ import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.mesh.movedTo
 import dittocad.kernel.topology.Body
-import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.DrawingId
@@ -63,6 +62,7 @@ import dittocad.model.evaluation.solvedAs
 import dittocad.model.evaluation.sourceOf
 import dittocad.numbers.Message
 import dittocad.numbers.Notation
+import dittocad.viewport.FaceKey
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBodies
@@ -850,7 +850,7 @@ class Session(
         // How sizes are written: on drawings, and the numbers the engine solves links to, as a drag here writes them.
         val shown = Units.shown
         // The faces picked, measured with the result that makes them anew: the inspector has their area as it shows them.
-        val picked = view.selection.picks.faces.map { it.body to it.face.name }
+        val picked = view.selection.picks.faces
         // A drag in an open sketch solves the sketch here, at once, each step; what the sketch sweeps follows off this
         // thread, the newest step each time the engine is free, never holding a frame.
         val sketched = view.sketch.feature.takeIf { dragging }?.let { sketchedStep(next, before, it) }
@@ -859,7 +859,7 @@ class Session(
         // The other parts placed with it as the window will draw them, from where the view stands ([placedAhead]).
         val seen = seenNow()
         val evaluating = { engine.evaluate(made, before, drawn, shown, dragging).placedFrom(seen, before) }
-        running({ evaluating().also { measurePicked(it.parts.values, picked) } }) { ended ->
+        running({ evaluating().also { measurePicked(it, before, picked) } }) { ended ->
             ended.fold({ placedForNow(it) { placed -> evaluated(next, asked, Result.success(placed), dragging) } }) {
                 evaluated(next, asked, ended, dragging)
             }
@@ -1312,10 +1312,18 @@ private fun changedParts(before: Document, proposed: Document): List<Pair<Part, 
     }
 }
 
-/** Measures, on the engine's thread, the faces of [parts] that stand for those [picked], by body and name. */
-private fun measurePicked(parts: Collection<Session.PartResult>, picked: List<Pair<String, FaceName>>) {
-    for ((body, name) in picked) {
-        for (part in parts) part.scene.keyNamed(body, name)?.face?.areaMoments()
+/**
+ * Measures, on the engine's thread, the faces of [result]'s parts that stand for those [picked], by body and name: of
+ * the parts made again since [before] alone where those are known, the others' faces measured as they were.
+ */
+private fun measurePicked(result: Evaluated, before: Evaluated, picked: List<FaceKey>) {
+    if (picked.isEmpty()) return
+    val changed = result.partsChangedSince(before)
+    // A part as it was holds the very face picked.
+    if (changed != null) picked.forEach { it.face.areaMoments() }
+    val parts = changed?.mapNotNull { result.parts[it] } ?: result.parts.values
+    for (key in picked) {
+        for (part in parts) part.scene.keyNamed(key.body, key.face.name)?.face?.areaMoments()
     }
 }
 

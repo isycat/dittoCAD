@@ -1,5 +1,6 @@
 package dittocad.kernel.geometry
 
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import kotlin.math.PI
@@ -50,6 +51,23 @@ data class Parabola(val start: Vec3, val control: Vec3, val end: Vec3) : Curve {
     override fun extremes(axis: Vec3): List<Double> {
         val rate = bend dot axis
         return if (rate == 0.0) emptyList() else listOf(-(leg dot axis) / rate)
+    }
+
+    /**
+     * The least and the greatest parameter at which the parabola lies in [box], as far as [margin] out of it: null where
+     * it passes it by. Along each axis its coordinate is a quadratic in t, so it enters and leaves each slab of the box
+     * at the roots of two quadratics; between consecutive ones it lies in the box all along or nowhere, as its middle
+     * does: the roots themselves lie on the box's sides, in or out of it by how they round.
+     */
+    fun spanWithin(box: Aabb, margin: Double): Pair<Double, Double>? {
+        val axes = listOf(Vec3.X, Vec3.Y, Vec3.Z)
+        val breaks = axes.flatMap { axis ->
+            listOf((box.min dot axis) - margin, (box.max dot axis) + margin).flatMap { bound ->
+                quadraticRoots((bend dot axis) / 2.0, leg dot axis, (start dot axis) - bound)
+            }
+        }.distinct().sorted()
+        val held = breaks.zipWithNext().filter { (a, b) -> box.contains(point((a + b) / 2.0), margin) }.flatMap { it.toList() }
+        return if (held.isEmpty()) null else held.min() to held.max()
     }
 
     override fun coincidesWith(other: Curve, tolerance: Tolerance): Boolean = other is Parabola &&

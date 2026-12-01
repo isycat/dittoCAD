@@ -1,5 +1,6 @@
 package dittocad.exchange.step
 
+import dittocad.exchange.archive.PackedText
 import dittocad.kernel.Tasks
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
@@ -11,7 +12,7 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * assembly uses it), the solid alone as a STEP file of its own, [step], and the motion [placing] that puts it there,
  * inside the uses of sub-assemblies [within], from the outermost in. Its [solid] is the file's number for the solid, the
  * same wherever a product holding it is used again, and its [occurrence] tells the use of the product holding it from
- * every other use, of it or another.
+ * every other use, of it or another. [packed] is [step] as it is held once read, one for every use of the solid.
  */
 class SolidUse(
     val name: String,
@@ -20,6 +21,7 @@ class SolidUse(
     val within: List<AssemblyUse> = emptyList(),
     val solid: Int = 0,
     val occurrence: String = "",
+    val packed: PackedText = PackedText.of(step),
 )
 
 /**
@@ -48,12 +50,18 @@ object StepSplit {
         val uses = usesOf(file)
         val solids = uses.distinctBy { (solid, _, _) -> solid.id }
         val alone = solids.map { (solid, _, _) -> solid.id }
-            .zip(tasks.all(solids.map { (solid, context, instances) -> { alone(file, solid, context, styles, instances.size) } })).toMap()
+            .zip(
+                tasks.all(
+                    solids.map { (solid, context, instances) ->
+                        { alone(file, solid, context, styles, instances.size).let { it to PackedText.of(it) } }
+                    },
+                ),
+            ).toMap()
         // A use names the solid when it is the only solid there (the uses that place it, not their names, which may repeat);
         // a product of several names each by the solid's own name.
         val solidsAt = uses.flatMap { (_, _, instances) -> instances.map { it.uses } }.groupingBy { it }.eachCount()
         return uses.flatMap { (solid, _, instances) ->
-            val step = alone.getValue(solid.id)
+            val (step, packed) = alone.getValue(solid.id)
             val own = solid.attributes()[0].label().ifBlank { title }
             instances.map { instance ->
                 val only = solidsAt.getValue(instance.uses) == 1
@@ -63,7 +71,7 @@ object StepSplit {
                 val within = (0 until maxOf(assemblies, 0)).map { at ->
                     AssemblyUse(instance.uses.take(at + 1).joinToString("/"), instance.path[at], productUsed(file, instance.uses[at]))
                 }
-                SolidUse(unique(name, names), step, instance.placing, within, solid.id, instance.uses.joinToString("/"))
+                SolidUse(unique(name, names), step, instance.placing, within, solid.id, instance.uses.joinToString("/"), packed)
             }
         }
     }

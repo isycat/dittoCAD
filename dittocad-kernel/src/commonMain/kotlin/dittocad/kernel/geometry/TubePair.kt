@@ -141,11 +141,10 @@ internal class TubePair private constructor(private val first: Tube, private val
  * Whether a step of [length] from [here] may bend little enough to be proven where both surfaces are tubes: either's
  * bend there, [bends], and that of the level they meet on ([TubePair]) over the sine the two cross at.
  */
-internal fun Meeting.mayStepOnLevel(here: Vec3, length: Double, bends: Pair<Double, Double>): Boolean = tubes?.let { pair ->
+internal fun Meeting.mayStepOnLevel(here: Vec3, length: Double, bendA: Double, bendB: Double): Boolean = tubes?.let { pair ->
     pair.at(here, length)?.bendOfLevel?.let { level ->
-        listOf(first to bends.first, second to bends.second).any { (tube, bend) ->
-            length * (bend + level) <= PIECE_BEND * pair.crossingSine(tube, here)
-        }
+        length * (bendA + level) <= PIECE_BEND * pair.crossingSine(first, here) ||
+            length * (bendB + level) <= PIECE_BEND * pair.crossingSine(second, here)
     }
 } == true
 

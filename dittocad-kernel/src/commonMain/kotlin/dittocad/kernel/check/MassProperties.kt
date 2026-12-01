@@ -34,6 +34,7 @@ import dittocad.kernel.geometry.monotoneRoot
 import dittocad.kernel.geometry.perThread
 import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.geometry.wrapped
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -44,6 +45,7 @@ import dittocad.kernel.topology.Kept
 import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Summing
+import dittocad.kernel.topology.box
 import dittocad.kernel.topology.holds
 import kotlin.math.PI
 import kotlin.math.abs
@@ -67,8 +69,17 @@ data class MassProperties(val volume: Double, val area: Double, val centroid: Ve
          */
         fun of(body: Body): MassProperties {
             val total = body.faces.fold(Integrals.ZERO) { sum, face -> sum + face.measure }
+            // Each shell's volume about its own middle: the field (p − c) / 3, summed as p / 3 less c · ∫ n dA / 3 at
+            // the same points. About the origin each face's volume is its distance from the origin times its area,
+            // and a shell's faces cancel to what it holds: a filter's pleats cut 3 µm thin against its housing, 130 mm
+            // off, are 97 slivers of 5·10⁻⁷ mm³ whose faces each summed to near a cubic millimetre, and their areas,
+            // good to a part in a thousand on faces so thin, left the cut's volume twenty times its own either way.
+            val volume = body.shells.sumOf { shell ->
+                val middle = shell.map { it.bounds }.reduce(Aabb::union).let { (it.min + it.max) / 2.0 }
+                shell.fold(0.0) { sum, face -> face.measure.let { sum + it.volume - (middle dot it.facing) / SPACE_DIMENSIONS } }
+            }
             val centroid = if (total.volume == 0.0) Vec3.ZERO else total.moment / total.volume
-            return MassProperties(-total.volume, -total.area, centroid)
+            return MassProperties(-volume, -total.area, centroid)
         }
     }
 }
@@ -111,7 +122,8 @@ internal fun Face.boundsClearlyMoreThan(least: Double): Boolean {
     }
     // Round a cylinder a ring that runs more than half a turn bounds no band ([boundedArea]): the full sum tells which.
     if (surface is Cylinder && abs(rough.sweep) + ROUGH_MARGIN * rough.sweepSpread >= PI) return false
-    val size = bounds.size.let { it dot it }
+    // A box no smaller than the face's, its traced edges not searched along for their extremes ([box]).
+    val size = box.size.let { it dot it }
     return -rough.area - ROUGH_MARGIN * rough.spread - size * ROUNDED > least
 }
 
@@ -242,7 +254,9 @@ var facesMeasured = 0L
 /**
  * The integrals one point, piece or face contributes: volume, area, the first moment `∫ p dV` and `∫ p dA`. With the
  * area alone, by a surface's own formula, [sweep] is how far u runs, `∮ du`: what a shift of the level `H` is
- * integrated from adds along a piece is that shift's own area to each unit of u, times the sweep.
+ * integrated from adds along a piece is that shift's own area to each unit of u, times the sweep. [facing] is `∫ n dA`
+ * as the volume's field `p / 3` sums it, at the same points by the same rules: the volume about a point c is
+ * [volume] less c · [facing] / 3 ([MassProperties.of]).
  */
 internal data class Integrals(
     val volume: Double,
@@ -250,14 +264,28 @@ internal data class Integrals(
     val moment: Vec3,
     val surfaceMoment: Vec3 = Vec3.ZERO,
     val sweep: Double = 0.0,
+    val facing: Vec3 = Vec3.ZERO,
 ) {
-    operator fun plus(other: Integrals) =
-        Integrals(volume + other.volume, area + other.area, moment + other.moment, surfaceMoment + other.surfaceMoment, sweep + other.sweep)
+    operator fun plus(other: Integrals) = Integrals(
+        volume + other.volume,
+        area + other.area,
+        moment + other.moment,
+        surfaceMoment + other.surfaceMoment,
+        sweep + other.sweep,
+        facing + other.facing,
+    )
 
-    operator fun minus(other: Integrals) =
-        Integrals(volume - other.volume, area - other.area, moment - other.moment, surfaceMoment - other.surfaceMoment, sweep - other.sweep)
+    operator fun minus(other: Integrals) = Integrals(
+        volume - other.volume,
+        area - other.area,
+        moment - other.moment,
+        surfaceMoment - other.surfaceMoment,
+        sweep - other.sweep,
+        facing - other.facing,
+    )
 
-    operator fun times(factor: Double) = Integrals(volume * factor, area * factor, moment * factor, surfaceMoment * factor, sweep * factor)
+    operator fun times(factor: Double) =
+        Integrals(volume * factor, area * factor, moment * factor, surfaceMoment * factor, sweep * factor, facing * factor)
 
     /** Each integral's size, whichever way it counts. */
     val sizes: Integrals get() = Integrals(abs(volume), abs(area), Vec3(abs(moment.x), abs(moment.y), abs(moment.z)))
@@ -311,6 +339,9 @@ private class FaceIntegrand(private val face: Face, private val at: ParametersAt
         point.sy = py * area
         point.sz = pz * area
         point.sweep = 0.0
+        point.nx = ex
+        point.ny = ey
+        point.nz = ez
     }
 }
 
@@ -675,6 +706,9 @@ private class StripIntegrand(private val passing: Passing, private val gap: Vec3
         point.sy = 0.0
         point.sz = 0.0
         point.sweep = 0.0
+        point.nx = ex
+        point.ny = ey
+        point.nz = ez
     }
 }
 
@@ -1341,7 +1375,7 @@ private const val HALVINGS = 6
 /** A point this near a line between two pieces of a patch, as a share of the patch's span, is on it: its parameters are rounded so. */
 private const val ON_BREAK = 1e-9
 
-private const val SPACE_DIMENSIONS = 3.0
+internal const val SPACE_DIMENSIONS = 3.0
 private const val CONTACT_PIECES_PER_TURN = 64.0
 private const val MAX_PIECE_ANGLE = PI / 4.0
 
@@ -1409,6 +1443,9 @@ private class AtPoint {
     var sy = 0.0
     var sz = 0.0
     var sweep = 0.0
+    var nx = 0.0
+    var ny = 0.0
+    var nz = 0.0
 
     fun set(integrals: Integrals) {
         volume = integrals.volume
@@ -1420,9 +1457,12 @@ private class AtPoint {
         sy = integrals.surfaceMoment.y
         sz = integrals.surfaceMoment.z
         sweep = integrals.sweep
+        nx = integrals.facing.x
+        ny = integrals.facing.y
+        nz = integrals.facing.z
     }
 
-    val integrals: Integrals get() = Integrals(volume, area, Vec3(mx, my, mz), Vec3(sx, sy, sz), sweep)
+    val integrals: Integrals get() = Integrals(volume, area, Vec3(mx, my, mz), Vec3(sx, sy, sz), sweep, Vec3(nx, ny, nz))
 }
 
 /**
@@ -1458,6 +1498,9 @@ private class Adding {
     private var sy = 0.0
     private var sz = 0.0
     private var sweep = 0.0
+    private var nx = 0.0
+    private var ny = 0.0
+    private var nz = 0.0
 
     /** Adds [above] and [below] weighed by [w]: the sum + (above + below) * w. */
     fun add(above: AtPoint, below: AtPoint, w: Double) {
@@ -1470,6 +1513,9 @@ private class Adding {
         sy += (above.sy + below.sy) * w
         sz += (above.sz + below.sz) * w
         sweep += (above.sweep + below.sweep) * w
+        nx += (above.nx + below.nx) * w
+        ny += (above.ny + below.ny) * w
+        nz += (above.nz + below.nz) * w
     }
 
     /** Adds the sizes of [above] and [below] weighed by [w]: the sizes + (above.sizes + below.sizes) * w. */
@@ -1492,6 +1538,9 @@ private class Adding {
         sy += point.sy * w
         sz += point.sz * w
         sweep += point.sweep * w
+        nx += point.nx * w
+        ny += point.ny * w
+        nz += point.nz * w
     }
 
     /** Adds the sizes of [point] weighed by [w]. */
@@ -1514,6 +1563,9 @@ private class Adding {
         sy = 0.0
         sz = 0.0
         sweep = 0.0
+        nx = 0.0
+        ny = 0.0
+        nz = 0.0
     }
 
     /** Adds [integrals]: the sum + integrals, as [Integrals.plus] works each number out. */
@@ -1527,6 +1579,9 @@ private class Adding {
         sy += integrals.surfaceMoment.y
         sz += integrals.surfaceMoment.z
         sweep += integrals.sweep
+        nx += integrals.facing.x
+        ny += integrals.facing.y
+        nz += integrals.facing.z
     }
 
     /** Adds what [other] sums times [factor]: the sum + other.times(factor). */
@@ -1540,10 +1595,13 @@ private class Adding {
         sy += other.sy * factor
         sz += other.sz * factor
         sweep += other.sweep * factor
+        nx += other.nx * factor
+        ny += other.ny * factor
+        nz += other.nz * factor
     }
 
     /** What is summed. */
-    val integrals: Integrals get() = Integrals(volume, area, Vec3(mx, my, mz), Vec3(sx, sy, sz), sweep)
+    val integrals: Integrals get() = Integrals(volume, area, Vec3(mx, my, mz), Vec3(sx, sy, sz), sweep, Vec3(nx, ny, nz))
 
     /** What is summed, times [factor]. */
     fun times(factor: Double) = Integrals(
@@ -1552,6 +1610,7 @@ private class Adding {
         Vec3(mx * factor, my * factor, mz * factor),
         Vec3(sx * factor, sy * factor, sz * factor),
         sweep * factor,
+        Vec3(nx * factor, ny * factor, nz * factor),
     )
 }
 

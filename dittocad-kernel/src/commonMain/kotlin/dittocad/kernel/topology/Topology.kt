@@ -181,6 +181,10 @@ class Edge internal constructor(
     @Volatile
     private var endGapKept: Double? = null
 
+    /** Its [box], once worked out. */
+    @Volatile
+    internal var boxKept: Aabb? = null
+
     /** Tight bounds, from the edge's ends and the curve's axis extremes within its span. */
     val bounds: Aabb get() = boundsKept ?: run {
         val extremes = curve.extremes(listOf(Vec3.X, Vec3.Y, Vec3.Z), start, end)
@@ -374,7 +378,12 @@ internal class FaceWork(private val face: Face, private val moved: Moved? = null
     @Volatile
     private var ballKept: Found<Sphere?>? = null
 
+    @Volatile
+    private var holdingKept: Aabb? = null
+
     val extent: Aabb get() = extentKept ?: extentOf(face).also { extentKept = it }
+
+    val holding: Aabb get() = holdingKept ?: extentOf(face, face.box).also { holdingKept = it }
 
     val rim: ParameterRim get() = rimKept ?: (moved?.rim?.invoke() ?: ParameterRim.of(face)).also { rimKept = it }
 
@@ -480,13 +489,18 @@ class Face internal constructor(
         else -> 0.0
     }
 
-    /** Its edges' boxes in a tree, found once: the edges near a point or crossing a scan are gone down to, never all tested. */
-    internal val edgeTree: BoxTree get() = edgeTreeKept ?: BoxTree(edges.map(Edge::bounds)).also { edgeTreeKept = it }
+    /** Its edges' boxes ([Edge.box]) in a tree, found once: the edges near a point or crossing a scan are gone down to, never all tested. */
+    internal val edgeTree: BoxTree get() = edgeTreeKept ?: BoxTree(edges.map { it.box }).also { edgeTreeKept = it }
 
     /** Tight bounds: its edges' and, on a surface that swells beyond them, where it does ([boxFrom]); a whole face's, its tiles'. */
     val bounds: Aabb get() = boundsKept ?: (
         if (tiled) tiles.map(Face::bounds).reduce(Aabb::union) else boxFrom(edges.map(Edge::bounds).reduce(Aabb::union))
         ).also { boundsKept = it }
+
+    /** Takes [box] for its [bounds]: those a face moved alike worked out, the same to the last bit ([transformedAlike]). */
+    internal fun boundedAs(box: Aabb) {
+        boundsKept = box
+    }
 
     /** What is worked out of the face's surface and loops: its own, or that of the face it was made again from ([withLoops]). */
     @Volatile
@@ -522,6 +536,13 @@ class Face internal constructor(
 
     /** A box holding the face whole ([extentOf]), worked out once: a pipe's asks where its points lie along the spine. */
     internal val extent: Aabb get() = work.extent
+
+    /** A box holding the face whole as [extent] does, from its edges' [Edge.box]es: no traced edge searched along. */
+    internal val holding: Aabb get() = work.holding
+
+    /** Its [box], once worked out. */
+    @Volatile
+    internal var boxKept: Aabb? = null
 
     /**
      * Whether the face is worked out of its tiles ([tilesOf]): it is whole ([isWhole]), or goes round its torus's tube
@@ -652,6 +673,23 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     /** Its edges and vertices in their order, where whatever made it knows them, as a move of a body does. */
     internal class Known(val edges: List<Edge>, val vertices: List<Vertex>)
 
+    /**
+     * The body this one was made from by a move that kept each of its faces but those [gone] as it was, the faces
+     * beside each kept edge the same: what was read of that body among kept faces alone holds of this one. It holds
+     * that body's [Answers] alone, not the body, so a chain of bodies each made from the one before keeps none of them.
+     * A weak hold would keep them all on the web while one task runs: the browser keeps whatever is held weakly alive
+     * till its task ends, and the kernel's wasm suite, one task, ran out of memory so.
+     */
+    internal class Descent(from: Body, val gone: Set<Face>) {
+        val from: Answers = from.answers
+    }
+
+    @Volatile
+    internal var descent: Descent? = null
+
+    /** What others worked out of this body, and which body it is to those who read it: [Answers]. */
+    internal val answers = Answers()
+
     val edges: List<Edge> by cached { known?.edges ?: faces.flatMap(Face::edges).distinct() }
 
     /** The tolerance and whether edges' crossings were asked, with what a check of the whole solid found at them. */
@@ -752,6 +790,12 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
 
     val bounds: Aabb by cached { faces.map(Face::bounds).reduce(Aabb::union) }
 
+    /** A box holding every face whole as [extent] does, from the faces' [Face.holding] boxes: no traced edge searched along. */
+    internal val box: Aabb by cached { faces.map { it.holding }.reduce(Aabb::union) }
+
+    /** The faces' [Face.holding] boxes in a tree, for asking where a point lies ([locate]) without searching traced edges. */
+    internal val holdTree: BoxTree by cached { BoxTree(faces.map { it.holding }) }
+
     /** A box holding every face whole ([extent]): [bounds], grown where a file's face reaches past its edges. */
     internal val extent: Aabb by cached { faces.map { it.extent }.reduce(Aabb::union) }
 
@@ -816,6 +860,17 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     /** The faces that answer to [name] ([Face.origins]), in the body's order. */
     fun facesAnswering(name: FaceName): List<Face> = answering[name].orEmpty()
 
+    /** The faces that answer to any of [names] ([Face.origins]), each once, in the body's order: looked up, never searched for. */
+    fun facesAnsweringAny(names: Collection<FaceName>): List<Face> {
+        val found = names.flatMap(::facesAnswering).distinct()
+        return if (names.size < 2) found else found.sortedBy { order.getValue(it) }
+    }
+
+    // Where each face comes in the body.
+    private val order: Map<Face, Int> by cached {
+        HashMap<Face, Int>(faces.size * 2).also { at -> faces.forEachIndexed { i, face -> at[face] = i } }
+    }
+
     /** The faces whose own name is [name], in the body's order. */
     fun facesCalled(name: FaceName): List<Face> = called[name].orEmpty()
 
@@ -864,4 +919,33 @@ internal fun <T> reachable(seed: T, neighbours: (T) -> List<T>): List<T> {
     var next = 0
     while (next < found.size) neighbours(found[next++]).forEach { if (seen.add(it)) found += it }
     return found
+}
+
+internal class KeptAnswer(val value: Any, val read: Set<Face>)
+
+/**
+ * What others worked out of a body, by their own keys, each with the faces it was read from ([keptOrCarried]); one
+ * body's own, so which body was read is told by it without holding the body.
+ */
+internal class Answers {
+    @Volatile
+    var kept: Map<Any, KeptAnswer> = emptyMap()
+}
+
+/**
+ * The answer [make] gives for [key], kept with this body; on a body a move made from one that kept it, that one's,
+ * where the move made none of the faces anew that it was read from ([Body.Descent]). [make] gives the answer and those
+ * faces: every face whose loops, or whose neighbours across its edges, the answer turns on.
+ */
+fun <T : Any> Body.keptOrCarried(key: Any, make: () -> Pair<T, Set<Face>>): T {
+    answers.kept[key]?.let {
+        @Suppress("UNCHECKED_CAST")
+        return it.value as T
+    }
+    val descent = descent
+    val carried = descent?.from?.kept?.get(key)?.takeIf { kept -> descent.gone.none { it in kept.read } }
+    val answer = carried ?: make().let { (value, read) -> KeptAnswer(value, read) }
+    answers.kept = answers.kept + (key to answer)
+    @Suppress("UNCHECKED_CAST")
+    return answer.value as T
 }

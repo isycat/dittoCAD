@@ -36,6 +36,8 @@ private const val GOLDEN = 0.6180339887498949
 
 /** The contact of [curve] between [start] and [end] with [surface]. */
 fun curveSurfaceContact(curve: Curve, start: Double, end: Double, surface: Surface, tolerance: Tolerance): CurveContact {
+    // A floor's edge and a wall swept straight up from the floor meet where the edge meets the wall's profile.
+    sweptContact(curve, start, end, surface, tolerance)?.let { return CurveContact(it, false) }
     val crossed = if (curve is Line && surface is BSplineSurface) lineSplineRoots(curve, start, end, surface, tolerance) else null
     return crossed?.let { CurveContact(withinSpan(it, curve, start, end, tolerance).sorted(), false) }
         ?: searchedContact(curve, start, end, surface, tolerance)
@@ -518,12 +520,19 @@ private fun numericRoots(curve: Curve, start: Double, end: Double, surface: Surf
             rate,
             tolerance,
         )
-    }.distinct().filter { it !in passed }
+    }.plus(listOfNotNull(endOn(knots, near, values, tolerance)))
+        .distinct().filter { it !in passed }
         // The signed distance jumps from one sheet of a coil to the next, and past a patch's border runs on in its tangent
         // plane: a sign changed there, or a nought met there, is no root. One is kept only where the curve lies on the surface.
         .filter { t -> curve.point(t).let { p -> p.distanceTo(surface.point(surface.parameters(p))) } <= tolerance.linear }
     val span = Span(start, end, extremes.map { it.first }.toSet())
     return stretchEnds(deduplicated(roots, curve, tolerance, distance, span), distance, tolerance)
+}
+
+/** The curve's end where the last of [knots] lies on the surface, by its distance among [values], its span [near] it. */
+private fun endOn(knots: List<Double>, near: List<Int>, values: Map<Int, Double>, tolerance: Tolerance): Double? {
+    val last = knots.lastIndex
+    return knots[last].takeIf { last - 1 in near && abs(values.getValue(last)) <= tolerance.linear }
 }
 
 /**
@@ -623,7 +632,14 @@ private fun soughtAt(curve: Curve, start: Double, end: Double): List<Double> = i
  * rises or only falls: a mark on the surface, and a crossing between two marks either side of it. A mark within the
  * tolerance that nears the surface towards a crossing more than [TOUCH_REACH] tolerances on is no contact of its own but
  * that crossing's approach, where two surfaces about to touch let a curve run within the tolerance of one for a while:
- * the crossing is the root. Nearer, the two are one touch, placed at the mark.
+ * the crossing is the root. Nearer, the two are one touch, placed at the mark, where the mark lies on the surface as
+ * nearly as an extreme is found ([EXTREME_SHARE]). A mark further off is only a place the curve was asked at on its
+ * way to the crossing, or the bottom of a dip it crosses into and out of: either way the crossing is the root. A
+ * pin's seam crossing a disk's bottom round at six degrees was met at a knot a third of a micron under the round,
+ * three microns short of the crossing, and the cut along the round, which ended at the crossing, missed the seam's
+ * vertex by a micron and a half; and where the seam dipped a micron into the round for a tenth of a millimetre, the
+ * two cuts across it, one each way, met it at one touch between them. The last mark is no root here: it is the next
+ * span's first, or the curve's end, a root where it lies on the surface ([numericRoots]).
  */
 private fun rootsBetween(
     marks: List<Pair<Double, Double>>,
@@ -635,16 +651,18 @@ private fun rootsBetween(
     val crosses = a.second * b.second < 0.0
     val crossing = { monotoneRoot(distance, a.first, b.first, a.second, b.second) }
     val on = abs(a.second) <= tolerance.linear
+    val touch = abs(a.second) <= tolerance.linear * EXTREME_SHARE
     when {
-        on && crosses && a.second * rate(a.first) < 0.0 -> crossing().takeIf { t ->
+        on && crosses && (!touch || a.second * rate(a.first) < 0.0) -> crossing().takeIf { t ->
             // Where the distance jumps, as across a pipe's spine, its sign changes with no crossing.
-            abs(distance(t)) <= tolerance.linear && curve.point(a.first).distanceTo(curve.point(t)) > tolerance.linear * TOUCH_REACH
+            abs(distance(t)) <= tolerance.linear &&
+                (!touch || curve.point(a.first).distanceTo(curve.point(t)) > tolerance.linear * TOUCH_REACH)
         } ?: a.first
         on -> a.first
         crosses -> crossing()
         else -> null
     }
-} + listOfNotNull(marks.last().takeIf { abs(it.second) <= tolerance.linear }?.first)
+}
 
 /**
  * The spans between consecutive [knots] along [curve] that [surface] may come within the tolerance of, each by the
@@ -796,7 +814,9 @@ private class Span(val start: Double, val end: Double, val extremes: Set<Double>
  * off it by about the square root of that rounding, which for a circle of 1 mm is already more than the tolerance; and
  * the touch found again at the span's end, or at a knot, would stand twice, a sliver of an edge between. Of such a pair
  * the one at the span's end is kept, where a corner is; else the extreme, which is where the curve touches, unless the
- * other is the span's start.
+ * other is the span's start. Two crossings that each lie on the surface as nearly as an extreme is found
+ * ([EXTREME_SHARE]), with the curve further off it than that between them, are two: the curve dips through the
+ * surface and out again, and the curves the surface meets the curve's faces on cross it at both.
  */
 private fun deduplicated(roots: List<Double>, curve: Curve, tolerance: Tolerance, distance: (Double) -> Double, span: Span): List<Double> =
     roots.sorted().fold(emptyList()) { kept, root ->
@@ -806,11 +826,19 @@ private fun deduplicated(roots: List<Double>, curve: Curve, tolerance: Tolerance
         when {
             last == null || apart == null -> kept + root
             apart <= tolerance.linear -> if (touch) kept.dropLast(1) + root else kept
+            apart <= tolerance.linear * TOUCH_REACH && dipsBetween(last, root, tolerance, distance) -> kept + root
             apart <= tolerance.linear * TOUCH_REACH && abs(distance((last + root) / 2)) <= tolerance.linear ->
                 if (root == span.end || touch) kept.dropLast(1) + root else kept
             else -> kept + root
         }
     }
+
+/** Whether [from] and [to] each lie on the surface as nearly as an extreme is found, and the curve dips through it between them. */
+private fun dipsBetween(from: Double, to: Double, tolerance: Tolerance, distance: (Double) -> Double): Boolean {
+    val exact = tolerance.linear * EXTREME_SHARE
+    val between = abs(distance((from + to) / 2))
+    return between > exact && between <= tolerance.linear && abs(distance(from)) <= exact && abs(distance(to)) <= exact
+}
 
 /** How far apart, in tolerances, two roots found for one touch may lie. */
 private const val TOUCH_REACH = 100.0
@@ -918,7 +946,7 @@ private fun settled(a: Double, b: Double, fa: Double, fb: Double): Boolean =
 private const val ROOT_PRECISION = 1e-15
 
 /** The real roots of a t² + b t + c. */
-private fun quadraticRoots(a: Double, b: Double, c: Double): List<Double> = when {
+internal fun quadraticRoots(a: Double, b: Double, c: Double): List<Double> = when {
     a == 0.0 -> if (b == 0.0) emptyList() else listOf(-c / b)
     else -> {
         val discriminant = b * b - 4.0 * a * c

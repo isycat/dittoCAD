@@ -378,6 +378,7 @@ class IntersectionCurve internal constructor(
     }
 
     private fun extremesAlong(axis: Vec3, from: Double, to: Double): List<Double> {
+        TracingWork.extremeSearches++
         val along = listOf(first, second).filterIsInstance<Plane>().minOfOrNull { (it.frame.z cross axis).length / axis.length } ?: 1.0
         if (along == 0.0) return emptyList()
         val rate = OfNumber { t -> derivative(t).normalized() dot axis }

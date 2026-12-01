@@ -120,14 +120,12 @@ internal fun Surface.curvatureBound(p: Vec3, reach: Double): Double = when (this
     is Torus -> {
         // Round its axis it bends by no more than one over the distance from it, as a cone does: by no more than its
         // hole's radius allows where it has a hole, and without bound only at the axis of one that closes to a point.
-        val offset = p - frame.origin
-        val nearest = hypot(offset dot frame.x, offset dot frame.y) - reach
+        val nearest = frame.offAxis(p) - reach
         val round = if (nearest > 0.0) 1.0 / nearest else Double.POSITIVE_INFINITY
         maxOf(1.0 / minor, if (major > minor) minOf(round, 1.0 / (major - minor)) else round)
     }
     is Cone -> {
-        val offset = p - frame.origin
-        val nearest = hypot(offset dot frame.x, offset dot frame.y) - reach
+        val nearest = frame.offAxis(p) - reach
         if (nearest > 0.0) 1.0 / (nearest * sqrt(1.0 + slope * slope)) else Double.POSITIVE_INFINITY
     }
     is Pipe -> if (law != null) {

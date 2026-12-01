@@ -3,10 +3,14 @@ package dittocad.render
 import de.fabmax.kool.scene.Mesh
 import de.fabmax.kool.scene.MeshInstanceList
 import de.fabmax.kool.scene.geometry.IndexedVertexList
+import de.fabmax.kool.util.MutableStructBufferView
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.FaceMesh
+import dittocad.kernel.mesh.xAt
+import dittocad.kernel.mesh.yAt
+import dittocad.kernel.mesh.zAt
 import kotlin.math.sqrt
 
 /** Neighbouring triangles of one face turned by less than this, as a cosine, are flat: no outline between them. */
@@ -42,12 +46,12 @@ internal object BodyGeometry {
         val inSlot = slot.toFloat()
         mesh.faces.forEachIndexed { number, face ->
             val first = geometry.numVertices
-            for (index in face.positions.indices) {
-                val place = face.positions[index]
-                val normal = face.normals[index]
+            val places = face.positions
+            val normals = face.normals
+            for (index in places.indices) {
                 geometry.addVertex {
-                    set(FaceCorner.position, place.x.toFloat(), place.y.toFloat(), place.z.toFloat())
-                    set(FaceCorner.normal, normal.x.toFloat(), normal.y.toFloat(), normal.z.toFloat())
+                    set(FaceCorner.position, places.xAt(index).toFloat(), places.yAt(index).toFloat(), places.zAt(index).toFloat())
+                    set(FaceCorner.normal, normals.xAt(index).toFloat(), normals.yAt(index).toFloat(), normals.zAt(index).toFloat())
                     set(FaceCorner.face, number.toFloat())
                     set(FaceCorner.slot, inSlot)
                 }
@@ -98,8 +102,8 @@ internal object BodyGeometry {
             }
             for (index in 0 until edge.points.size - 1) {
                 val from = edge.points[index]
-                sides.a(a, bounded.normalAt(a, from))
-                sides.b(b, bounded.normalAt(b, from))
+                sides.a(a, bounded.normalsOf(a), bounded.cornerAt(a, from))
+                sides.b(b, bounded.normalsOf(b), bounded.cornerAt(b, from))
                 line(from, edge.points[index + 1], sides)
             }
             sides.smooth = false
@@ -120,13 +124,23 @@ internal object BodyGeometry {
         val normals = scratch.normals
         val flat = scratch.flat
         val sides = scratch.sides
+        val at = face.positions
         for (t in 0 until count) {
-            val p = face.positions[triangles[t * CORNERS]]
-            val q = face.positions[triangles[t * CORNERS + 1]]
-            val r = face.positions[triangles[t * CORNERS + 2]]
-            val x = (q.y - p.y) * (r.z - p.z) - (q.z - p.z) * (r.y - p.y)
-            val y = (q.z - p.z) * (r.x - p.x) - (q.x - p.x) * (r.z - p.z)
-            val z = (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)
+            val p = triangles[t * CORNERS]
+            val q = triangles[t * CORNERS + 1]
+            val r = triangles[t * CORNERS + 2]
+            val px = at.xAt(p)
+            val py = at.yAt(p)
+            val pz = at.zAt(p)
+            val qx = at.xAt(q) - px
+            val qy = at.yAt(q) - py
+            val qz = at.zAt(q) - pz
+            val rx = at.xAt(r) - px
+            val ry = at.yAt(r) - py
+            val rz = at.zAt(r) - pz
+            val x = qy * rz - qz * ry
+            val y = qz * rx - qx * rz
+            val z = qx * ry - qy * rx
             val length = sqrt(x * x + y * y + z * z)
             // A triangle of no area has no normal, and outlines nothing.
             flat[t] = length <= 0.0
@@ -148,7 +162,7 @@ internal object BodyGeometry {
                     normals[other * AXES + 2] * normals[t * AXES + 2]
                 if (turn <= FLAT_TURN) {
                     scratch.line.between(number, normals, other, t)
-                    line(face.positions[from], face.positions[to], scratch.line)
+                    line(at, from, to, scratch.line)
                 }
             }
         }
@@ -159,22 +173,35 @@ internal object BodyGeometry {
         addInstance {
             set(LineCorner.at, from.x.toFloat(), from.y.toFloat(), from.z.toFloat())
             set(LineCorner.other, to.x.toFloat(), to.y.toFloat(), to.z.toFloat())
-            set(LineCorner.faceA, sides.faceA)
-            set(LineCorner.faceB, sides.faceB)
-            set(LineCorner.turnA, sides.turnA[0], sides.turnA[1], sides.turnA[2])
-            set(LineCorner.turnB, sides.turnB[0], sides.turnB[1], sides.turnB[2])
-            set(LineCorner.slot, sides.slot)
-            set(
-                LineCorner.outline,
-                if (sides.outline) {
-                    1f
-                } else if (sides.smooth) {
-                    TANGENT_EDGE
-                } else {
-                    0f
-                },
-            )
+            sides(sides)
         }
+    }
+
+    /** A line from the point at [from] of [points] to that at [to], as [line] of two points writes it, no vector made. */
+    private fun MeshInstanceList<LineCorner>.line(points: List<Vec3>, from: Int, to: Int, sides: LineSides) {
+        addInstance {
+            set(LineCorner.at, points.xAt(from).toFloat(), points.yAt(from).toFloat(), points.zAt(from).toFloat())
+            set(LineCorner.other, points.xAt(to).toFloat(), points.yAt(to).toFloat(), points.zAt(to).toFloat())
+            sides(sides)
+        }
+    }
+
+    private fun MutableStructBufferView<LineCorner>.sides(sides: LineSides) {
+        set(LineCorner.faceA, sides.faceA)
+        set(LineCorner.faceB, sides.faceB)
+        set(LineCorner.turnA, sides.turnA[0], sides.turnA[1], sides.turnA[2])
+        set(LineCorner.turnB, sides.turnB[0], sides.turnB[1], sides.turnB[2])
+        set(LineCorner.slot, sides.slot)
+        set(
+            LineCorner.outline,
+            if (sides.outline) {
+                1f
+            } else if (sides.smooth) {
+                TANGENT_EDGE
+            } else {
+                0f
+            },
+        )
     }
 }
 
@@ -198,17 +225,20 @@ internal class LineSides {
     /** Whether the two faces of the edge last given meet smoothly there: their normals the same, within [SMOOTH_TURN]. */
     var smooth = false
 
-    /** The first face is number [face], its normal there [normal]; none where [face] is negative or it has no normal there. */
-    fun a(face: Int, normal: Vec3?) {
+    /**
+     * The first face is number [face], its normal there that at [corner] of [normals]; none where [face] is negative or
+     * [corner] is, where it has no normal there.
+     */
+    fun a(face: Int, normals: List<Vec3>, corner: Int) {
         faceA = face.toFloat()
-        put(turnA, normal)
+        put(turnA, normals, corner)
     }
 
     /** The second face, as [a] takes the first. */
-    fun b(face: Int, normal: Vec3?) {
+    fun b(face: Int, normals: List<Vec3>, corner: Int) {
         faceB = face.toFloat()
-        put(turnB, normal)
-        smooth = faceA >= 0f && face >= 0 && normal != null &&
+        put(turnB, normals, corner)
+        smooth = faceA >= 0f && face >= 0 && corner >= 0 &&
             turnA[0] * turnB[0] + turnA[1] * turnB[1] + turnA[2] * turnB[2] >= SMOOTH_TURN
     }
 
@@ -230,6 +260,12 @@ internal class LineSides {
         faceB = -1f
         put(turnA, first)
         put(turnB, second)
+    }
+
+    private fun put(into: FloatArray, normals: List<Vec3>, corner: Int) {
+        into[0] = if (corner < 0) 0f else normals.xAt(corner).toFloat()
+        into[1] = if (corner < 0) 0f else normals.yAt(corner).toFloat()
+        into[2] = if (corner < 0) 0f else normals.zAt(corner).toFloat()
     }
 
     private fun put(into: FloatArray, normal: Vec3?) {
@@ -294,13 +330,15 @@ private class EdgeFaces(private val mesh: BodyMesh) {
 
     private fun sideKey(a: Int, b: Int): Long = (minOf(a, b).toLong() shl INDEX_BITS) or maxOf(a, b).toLong()
 
-    /** Face number [face]'s normal at [place], or null where it is no face or has no corner there. */
-    fun normalAt(face: Int, place: Vec3): Vec3? {
-        if (face < 0) return null
+    /** Face number [face]'s corner at [place], or -1 where it is no face or has no corner there. */
+    fun cornerAt(face: Int, place: Vec3): Int {
+        if (face < 0) return -1
         val known = corners[face] ?: PlaceIndex(mesh.faces[face].positions).also { corners[face] = it }
-        val corner = known.at(place)
-        return if (corner < 0) null else mesh.faces[face].normals[corner]
+        return known.at(place)
     }
+
+    /** Face number [face]'s normals at its corners, or none where it is no face. */
+    fun normalsOf(face: Int): List<Vec3> = if (face < 0) emptyList() else mesh.faces[face].normals
 }
 
 /**
@@ -336,17 +374,28 @@ private class PlaceIndex(private val places: List<Vec3>) {
         while (size < places.size * SLOTS_PER_PLACE) size = size shl 1
         mask = size - 1
         slots = IntArray(size) { -1 }
-        for (index in places.indices) slots[slotOf(places[index])] = index
+        for (index in places.indices) slots[slotOf(places.xAt(index), places.yAt(index), places.zAt(index))] = index
     }
 
     /** The index of [place], or -1 where it is none of the places. */
-    fun at(place: Vec3): Int = slots[slotOf(place)]
+    fun at(place: Vec3): Int = slots[slotOf(place.x, place.y, place.z)]
 
-    /** The slot [place] is in, or the empty one it would go in. */
-    private fun slotOf(place: Vec3): Int {
-        var slot = place.hashCode() and mask
-        while (slots[slot] >= 0 && places[slots[slot]] != place) slot = (slot + 1) and mask
+    /**
+     * The slot the place at [x], [y] and [z] is in, or the empty one it would go in: hashed and compared as a [Vec3] is,
+     * read from the places' numbers with no vector made.
+     */
+    private fun slotOf(x: Double, y: Double, z: Double): Int {
+        var slot = ((x.hashCode() * HASH_STEP + y.hashCode()) * HASH_STEP + z.hashCode()) and mask
+        while (slots[slot] >= 0 && !placed(slots[slot], x, y, z)) slot = (slot + 1) and mask
         return slot
+    }
+
+    private fun placed(index: Int, x: Double, y: Double, z: Double): Boolean =
+        places.xAt(index).compareTo(x) == 0 && places.yAt(index).compareTo(y) == 0 && places.zAt(index).compareTo(z) == 0
+
+    private companion object {
+        /** The step a data class's hash takes from one field to the next. */
+        const val HASH_STEP = 31
     }
 }
 

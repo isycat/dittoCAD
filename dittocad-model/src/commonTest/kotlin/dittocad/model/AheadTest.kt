@@ -1,6 +1,7 @@
 package dittocad.model
 
 import dittocad.code.kotlin.KotlinScripts
+import dittocad.exchange.archive.PackedText
 import dittocad.exchange.step.StepExport
 import dittocad.exchange.step.StepSolid
 import dittocad.kernel.Tasks
@@ -116,7 +117,8 @@ class AheadTest {
         part.features.filter { it.definition is ExtrudeFeature && (it.definition as ExtrudeFeature).operation == Operation.NewBody }
             .fold(part) { into, plate ->
                 into.updating(plate.id) {
-                    it.copy(definition = ImportedFeature("block.step", blockFile, origin = (plate.definition as ExtrudeFeature).origin))
+                    val origin = (plate.definition as ExtrudeFeature).origin
+                    it.copy(definition = ImportedFeature("block.step", PackedText.of(blockFile), origin = origin))
                 }
             }
     }

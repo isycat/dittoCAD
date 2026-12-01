@@ -27,9 +27,9 @@ import kotlin.math.abs
  *
  * Round the corner the faces go A, B, C, D. Split across A and C, it becomes a corner of A, B and C and one of C, D and
  * A, the edges between B and its neighbours going to the first and those between D and its neighbours to the second,
- * with a new edge on A and C between them; across B and D the same way round. [placed] says where three faces now
- * meet, null where they do not, and whether the fourth face's surface keeps that point; the split is one whose two new
- * corners are both placed, the one whose corners are kept where both are. A fourth face's surface may lie beyond the
+ * with a new edge on A and C between them; across B and D the same way round. [placed] says where three faces of a
+ * corner now meet, null where they do not, and whether the fourth face's surface keeps that point; the split is one
+ * whose two new corners are both placed, the one whose corners are kept where both are. A fourth face's surface may lie beyond the
  * face itself, as a cone's apex does above a flat face it has sunk below, so a corner it does not keep may still stand.
  * The new corners stand where they now lie, and the new edge runs between them, which is all a [Resurfacing] asks
  * before it places them on the moved surfaces again.
@@ -37,7 +37,7 @@ import kotlin.math.abs
 internal class CornerSplits(
     private val body: Body,
     private val corners: Collection<Vertex>,
-    private val placed: (List<Face>, Face) -> Pair<Vec3, Boolean>?,
+    private val placed: (Vertex, List<Face>, Face) -> Pair<Vec3, Boolean>?,
     private val tolerance: Tolerance,
     private val peeled: Int = 0,
     private val seams: Seams? = null,
@@ -87,7 +87,7 @@ internal class CornerSplits(
         val round = round(corner)
         return round.indices.mapNotNull { at ->
             val (three, rest) = peelAt(round, at)
-            val found = rest.map { tried { placed(three, it) } }
+            val found = rest.map { tried { placed(corner, three, it) } }
             at.takeIf { found.none { it == null || it.first.distanceTo(corner.position) <= tolerance.linear } }
                 ?.let { it to found.all { kept -> kept?.second == true } }
         }.sortedByDescending { it.second }.map { it.first }
@@ -99,7 +99,7 @@ internal class CornerSplits(
     private fun peel(corner: Vertex, round: List<Face>) {
         val (three, rest) = peelAt(round, peeled)
         val (a, b, c) = three
-        val found = tried { placed(three, rest.first()) }?.first ?: refuse(corner)
+        val found = tried { placed(corner, three, rest.first()) }?.first ?: refuse(corner)
         val one = Vertex(found)
         edgesAt(corner).filter { b in facesOf.getValue(it) }.forEach { endsAt[it to corner] = one }
         val chord = found - corner.position
@@ -115,7 +115,7 @@ internal class CornerSplits(
     private fun split(corner: Vertex) {
         val round = round(corner)
         if (round.size > SPLIT) return peel(corner, round)
-        val tries = listOf(0, 1).map { i -> placings(listOf(i, i + 1, i + 2, i + 3).map { round[it % round.size] }) }
+        val tries = listOf(0, 1).map { i -> placings(listOf(i, i + 1, i + 2, i + 3).map { round[it % round.size] }, corner) }
         val ways = tries.mapNotNull { wayAcross(corner, it) }
         // Where both ways meet, the way whose corners lie each on its own faces' side of the smooth seams there, then
         // the way whose corners the fourth faces keep.
@@ -209,11 +209,25 @@ internal class CornerSplits(
         }
     }.filter { it.second > tolerance.linear }.maxByOrNull { it.second }?.first
 
-    /** Where each three of [across] meet for a split across its first and third, the fourth's keeping told: null where they do not. */
-    private fun placings(across: List<Face>): Placings {
+    /**
+     * Where each three of [across] meet for a split across its first and third, the fourth's keeping told: null where they
+     * do not. Two of the three that are pieces of one surface meet anywhere along it, and the steps towards where all
+     * three meet settle anywhere along the third's crossing of it: the corner they share is on the seam between them, or
+     * none. Two pieces of a disk's rounded edge, one under a pin and one round the rest, were met with the pin's wall
+     * pushed in a few microns up the round past the rim it runs into, and the split went that way.
+     */
+    private fun placings(across: List<Face>, corner: Vertex): Placings {
         val (a, b, c, d) = across
+        val onSeams = { three: List<Face>, at: Vec3 ->
+            edgesAt(corner).all { edge ->
+                val pair = facesOf.getValue(edge)
+                val pieces = pair.size == 2 && three.containsAll(pair) && coincident(pair[0], pair[1], tolerance)
+                !pieces || edge.curve.let { it.point(it.parameter(at)).distanceTo(at) } <= tolerance.linear
+            }
+        }
         // A search that runs off where nothing meets places no corner.
-        return Placings(across, tried { placed(listOf(a, b, c), d) }, tried { placed(listOf(c, d, a), b) })
+        val placing = { three: List<Face>, fourth: Face -> tried { placed(corner, three, fourth) }?.takeIf { onSeams(three, it.first) } }
+        return Placings(across, placing(listOf(a, b, c), d), placing(listOf(c, d, a), b))
     }
 
     /**
@@ -300,7 +314,7 @@ internal class CornerSplits(
         fun peeling(
             body: Body,
             corner: Vertex,
-            placed: (List<Face>, Face) -> Pair<Vec3, Boolean>?,
+            placed: (Vertex, List<Face>, Face) -> Pair<Vec3, Boolean>?,
             tolerance: Tolerance,
         ): List<() -> Pair<Body, Set<Edge>>> = CornerSplits(body, listOf(corner), placed, tolerance).peels(corner).map { at ->
             { CornerSplits(body, listOf(corner), placed, tolerance, at).let { it.result() to it.made } }

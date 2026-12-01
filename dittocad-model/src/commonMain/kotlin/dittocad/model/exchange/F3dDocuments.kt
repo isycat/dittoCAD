@@ -1,5 +1,6 @@
 package dittocad.model.exchange
 
+import dittocad.exchange.archive.PackedText
 import dittocad.exchange.f3d.F3dArchive
 import dittocad.exchange.f3d.F3dRead
 import dittocad.exchange.step.AssemblyUse
@@ -22,6 +23,8 @@ object F3dDocuments {
         // Each component placed is a use of a product, as a STEP file's: its bodies one part, the same bodies placed again
         // an instance of it; the components it stands in, assemblies.
         val products = read.solids.map { it.step }.distinct().withIndex().associate { (index, step) -> step to index + 1 }
+        // Each product's text packed once, held by every use of it.
+        val packed = products.keys.associateWith { PackedText.of(it) }
         val uses = read.solids.map { solid ->
             val within = solid.within.map { (key, n) -> AssemblyUse(key, n) }
             SolidUse(
@@ -31,6 +34,7 @@ object F3dDocuments {
                 within.dropLast(1),
                 products.getValue(solid.step),
                 within.lastOrNull()?.key.orEmpty(),
+                packed.getValue(solid.step),
             )
         }
         val notice =

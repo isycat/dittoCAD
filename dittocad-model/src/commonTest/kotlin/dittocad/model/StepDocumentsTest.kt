@@ -1,5 +1,6 @@
 package dittocad.model
 
+import dittocad.exchange.archive.PackedText
 import dittocad.exchange.step.AssemblyUse
 import dittocad.exchange.step.SolidUse
 import dittocad.exchange.step.StepException
@@ -109,7 +110,7 @@ class StepDocumentsTest {
 
     @Test
     fun anUnreadableImportIsAProblemOnItsFeature() {
-        val (part, id) = Part().adding("Broken", ImportedFeature("broken.step", "ISO-10303-21;\nHEADER;"))
+        val (part, id) = Part().adding("Broken", ImportedFeature("broken.step", PackedText.of("ISO-10303-21;\nHEADER;")))
         val outcome = evaluator.evaluate(part).outcomes[id]
         assertTrue(outcome is FeatureOutcome.Failed && outcome.problem.message.startsWith("broken.step could not be read: "), "$outcome")
     }

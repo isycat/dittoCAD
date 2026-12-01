@@ -290,7 +290,7 @@ internal fun interiorOf(face: Face): List<Vec3> = with(face) {
     return LEVEL_ORDER.flatMap { fraction ->
         val scan = surface.scan(low + (high - low) * fraction)
         // An edge whose box the scan passes clear of crosses it nowhere: a face of many holes is cut by a scan through few.
-        val crossings = edges.filterNot { scan.clears(it.bounds, Tolerance.DEFAULT.linear) }.flatMap { it.crossings(scan) }
+        val crossings = edges.filterNot { scan.clears(it.box, Tolerance.DEFAULT.linear) }.flatMap { it.crossings(scan) }
         // A scan that crosses the boundary an odd number of times runs out of the face at a point the surface closes
         // to, as a cone's apex the face holds.
         val closed = (heldPole()?.let(::listOf) ?: surface.ends()).map {

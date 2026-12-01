@@ -7,6 +7,7 @@ import dittocad.kernel.check.MassProperties
 import dittocad.kernel.construct.RoundWork
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.Shells
+import dittocad.kernel.construct.facesReadAsRound
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
@@ -16,6 +17,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.keptOrCarried
 import dittocad.kernel.topology.over
 import kotlin.math.round
 import kotlin.math.sqrt
@@ -72,13 +74,37 @@ class RoundsTest {
         val bottom = body.faces.first { it.surface is Plane && it.bounds.max.z < 1e-9 }.name
         val longer = Shells.moveFace(body, bottom, 5.0).orThrow()
         val before = RoundWork.roundsIn
+        val rechecked = RoundWork.edgesRechecked
         val again = Rounds.roundOf(longer, round)
         assertEquals(before, RoundWork.roundsIn, "the rim read as before")
+        assertEquals(rechecked, RoundWork.edgesRechecked, "known to stand from what the move made anew alone")
         assertEquals(read?.radius, again?.radius)
         assertEquals(read?.sides, again?.sides)
         val deeper = Shells.moveFace(body, top, 2.0).orThrow()
         Rounds.roundOf(deeper, round)
         assertTrue(RoundWork.roundsIn > before, "the rim read anew beside a top that moved")
+    }
+
+    @Test
+    fun anAnswerReadFromFacesAMoveKeepsIsCarriedToTheBodyItMakes() {
+        val pocketed = Booleans.subtract(
+            box(60.0, 40.0, 10.0, name = "plate"),
+            cylinder(6.0, 30.0, Frame.WORLD.copy(origin = Vec3(30.0, 20.0, 5.0)), "hole"),
+        ).orThrow()
+        val body = rimmed(pocketed, 2.0)
+        val rim = checkNotNull(body.faceCalled(roundFace(body)))
+        val read = { on: Body ->
+            on.keptOrCarried("rim") { rim.name.value to facesReadAsRound(rim).ifEmpty { body.facesBeside(rim) + rim } }
+        }
+        Rounds.roundOf(body, rim.name)
+        assertEquals(rim.name.value, read(body))
+        val bottom = body.faces.first { it.surface is Plane && it.bounds.max.z < 1e-9 }.name
+        val longer = Shells.moveFace(body, bottom, 5.0).orThrow()
+        assertEquals(rim.name.value, longer.keptOrCarried<String>("rim") { error("read again on a body that kept its faces") })
+        val deeper = Shells.moveFace(body, top, 2.0).orThrow()
+        var again = false
+        deeper.keptOrCarried("rim") { "again".also { again = true } to emptySet<Face>() }
+        assertTrue(again, "read again beside a top that moved")
     }
 
     @Test

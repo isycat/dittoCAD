@@ -4,6 +4,7 @@ import dittocad.kernel.geometry.ARC_PER_CHORD
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.OffsetSurface
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
@@ -14,6 +15,7 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.curvatureBound
 import dittocad.kernel.geometry.ends
+import dittocad.kernel.geometry.highestAlong
 import dittocad.kernel.geometry.isSearched
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec2
@@ -23,18 +25,18 @@ import kotlin.math.abs
 import kotlin.math.atan2
 
 /**
- * A box holding the whole face: its bounds, or for a pipe's face those grown by its widest ball and brought in to the
+ * A box holding the whole face: its bounds ([around]), or for a pipe's face those grown by its widest ball and brought in to the
  * face where its reach is known ([spanAlong]), and for a set-back corner's its patch's own box. A file's face whose edges stray off its surface reaches that much past them
  * ([Face.reach]): a cylinder's fitted edges 1.6 µm inside its bulge leave the bulge outside their box.
  */
-internal fun extentOf(face: Face): Aabb = with(face) {
+internal fun extentOf(face: Face, around: Aabb = face.bounds): Aabb = with(face) {
     when (val shape = surface) {
         is Plane, is Cylinder, is Cone, is Ruled, is Sphere, is Torus, is BSplineSurface, is OffsetSurface ->
-            reach.takeIf { it > 0.0 }?.let(bounds::grown) ?: bounds
+            reach.takeIf { it > 0.0 }?.let(around::grown) ?: around
         is Pipe -> {
             val widest = edges.flatMap { edge -> listOf(edge.start, edge.end, (edge.start + edge.end) / 2).map(edge.curve::point) }
                 .maxOf { shape.radiusAt(shape.spine.parameter(it)) }
-            val swollen = Vec3(widest, widest, widest).let { swell -> Aabb(bounds.min - swell * 2.0, bounds.max + swell * 2.0) }
+            val swollen = Vec3(widest, widest, widest).let { swell -> Aabb(around.min - swell * 2.0, around.max + swell * 2.0) }
             val loose = pipeBox(shape)?.intersection(swollen) ?: swollen
             closeBox(loose).intersection(loose)
         }
@@ -76,19 +78,37 @@ internal val Face.closelyBoxed: Boolean get() = surface.let { !it.isSearched || 
  * by a search of the face.
  */
 internal fun Face.spanAlong(axis: Vec3): ClosedFloatingPointRange<Double>? {
-    val crests = when (val shape = surface) {
-        is Plane, is Cylinder, is Ruled -> emptyList()
-        is Cone -> shape.ends().map { it.point }
-        is Sphere -> listOf(shape.frame.origin + axis * shape.radius, shape.frame.origin - axis * shape.radius)
-        is Torus -> shape.turningPoints(axis)
-        is Pipe -> crests(shape, axis) ?: return null
-        is BSplineSurface, is OffsetSurface, is SetbackPatch -> return null
-    }
+    val crests = knownTurns(axis) ?: return null
     val rim = edges.flatMap { edge ->
         listOf(edge.startVertex.position, edge.endVertex.position) + edge.extremes(axis).map(edge.curve::point)
     }
     val heights = (rim + crests.filter { locate(it, Tolerance.DEFAULT) != Containment.OUTSIDE }).map { it dot axis }
     return if (heights.isEmpty()) null else (heights.min() - reach)..(heights.max() + reach)
+}
+
+/** Where the face's surface turns back along [axis] by formula ([spanAlong]), inside the face or not; null where only a search finds it. */
+private fun Face.knownTurns(axis: Vec3): List<Vec3>? = when (val shape = surface) {
+    is Plane, is Cylinder, is Ruled -> emptyList()
+    is Cone -> shape.ends().map { it.point }
+    is Sphere -> listOf(shape.frame.origin + axis * shape.radius, shape.frame.origin - axis * shape.radius)
+    is Torus -> shape.turningPoints(axis)
+    is Pipe -> crests(shape, axis)
+    is BSplineSurface, is OffsetSurface, is SetbackPatch -> null
+}
+
+/**
+ * The points inside the face where it turns back along [axis], a unit direction, as [spanAlong] lists them; on a
+ * B-spline its highest and lowest points along it, found to within [within] ([highestAlong]), each inside the face at
+ * [tolerance]. A face that turns where neither finds it lists none there.
+ */
+internal fun Face.turnsAlong(axis: Vec3, within: Double, tolerance: Tolerance): List<Vec3> {
+    val shape = surface
+    val turns = knownTurns(axis) ?: if (shape is BSplineSurface) {
+        listOf(shape.highestAlong(axis, within), shape.highestAlong(-axis, within))
+    } else {
+        emptyList()
+    }
+    return turns.filter { locate(it, tolerance) != Containment.OUTSIDE }
 }
 
 /**
@@ -138,3 +158,15 @@ internal fun Torus.turningPoints(axis: Vec3): List<Vec3> {
     val v = atan2(along, across.length)
     return listOf(Vec2(u, v), Vec2(u, v + PI), Vec2(u + PI, PI - v), Vec2(u + PI, -v)).map(::point)
 }
+
+/**
+ * A box [this] edge keeps within: a traced curve's knots' box grown by how far it may lie off their chords
+ * ([IntersectionCurve.boxOver]), closed ones too, where its tight [Edge.bounds] are a search along it for each axis;
+ * any other's own bounds.
+ */
+internal val Edge.box: Aabb
+    get() = boxKept ?: ((curve as? IntersectionCurve)?.takeIf { start <= end }?.boxOver(start..end) ?: bounds).also { boxKept = it }
+
+/** A box the face keeps within, from its edges' [box]es as [Face.bounds] is from their bounds: no edge searched along. */
+internal val Face.box: Aabb
+    get() = boxKept ?: (if (tiled) bounds else boxFrom(edges.map { it.box }.reduce(Aabb::union))).also { boxKept = it }

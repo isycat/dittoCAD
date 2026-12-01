@@ -5,6 +5,7 @@ import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.diagnostics.whileWanted
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.ValueTest
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.remembered
@@ -98,15 +99,28 @@ private class Touched(meeting: Meeting, found: List<Found>, region: Aabb) {
 }
 
 /**
- * The points a B-spline closes to, its side brought to one point, and those the surface it is met with bends without
- * bound at, as a cone's apex, that lie on the other within the smallest cell of [region]: no cell about such a point
- * shows the surfaces to cross, and a branch that heads for it ends at it ([Marcher]).
+ * The points a B-spline closes to, its side brought to one point, its corners where the surface it is met with touches
+ * it, and the points that surface bends without bound at, as a cone's apex, that lie on the other within the smallest
+ * cell of [region]: no cell about such a point shows the surfaces to cross, and a branch that heads for it ends at it
+ * ([Marcher]). At a corner where they touch, as a seal's plane rests on a spline's, the curve comes in with the
+ * surfaces turning level, its steps shrinking with their angle, and no step reaches the corner.
  */
 internal fun closedOn(meeting: Meeting, region: Aabb): List<Vec3> = meeting.drawn?.let { (formed, surface) ->
     val near = region.size.length * SMALLEST_CELL
-    val own = (surface as? BSplineSurface)?.bends?.closings?.filter { abs(formed.signedDistance(it)) <= near }.orEmpty()
-    own + formed.pointsBentWithoutBound().filter { region.contains(it, near) && abs(surface.signedDistance(it)) <= near }
+    val spline = surface as? BSplineSurface
+    val own = spline?.bends?.closings?.filter { abs(formed.signedDistance(it)) <= near }.orEmpty()
+    val corners = spline?.corners()?.filter { corner ->
+        region.contains(corner, near) && abs(formed.signedDistance(corner)) <= near && meeting.crossingSine(corner) <= TOUCHING_SINE &&
+            own.none { it.distanceTo(corner) <= near }
+    }.orEmpty()
+    own + corners + formed.pointsBentWithoutBound().filter { region.contains(it, near) && abs(surface.signedDistance(it)) <= near }
 }.orEmpty()
+
+/** The corners of a B-spline's span, along each way it does not close round. */
+private fun BSplineSurface.corners(): List<Vec3> {
+    if (periodU != null || periodV != null) return emptyList()
+    return listOf(spanU.start, spanU.endInclusive).flatMap { u -> listOf(spanV.start, spanV.endInclusive).map { v -> point(Vec2(u, v)) } }
+}
 
 /** Those of [closed] that none of [curves] ends at: a point a surface closes to that no curve comes to is all the surfaces share there. */
 private fun alone(closed: List<Vec3>, curves: List<IntersectionCurve>): List<Vec3> =
@@ -246,6 +260,10 @@ object TracingWork {
     var cells: Long = 0L
         internal set
 
+    /** How many stretches of traced curves were searched for their extremes along an axis ([IntersectionCurve.extremes]). */
+    var extremeSearches: Long = 0L
+        internal set
+
     /** How many shells about a patch's middle were asked how sharply a surface bends within them ([Cover.turnWithin]). */
     var shells: Long = 0L
         internal set
@@ -296,6 +314,10 @@ object TracingWork {
     var stepLengths: Long = 0L
         internal set
     var bendSearches: Long = 0L
+        internal set
+
+    /** How many times a surface's gradient was taken where curves meet ([Meeting]): a step's proof, tangent and crossing angle ask it. */
+    var gradients: Long = 0L
         internal set
 
     /** How many points of traced curves were found by projecting onto both surfaces ([IntersectionCurve.point]), not kept from before. */
@@ -1036,8 +1058,8 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
             on = reached
             points += next
             curvatures += curvature
-            ahead = meeting.tangentAt(next, ahead)
-            if (left(next, points[points.size - 2]) || stop(next)) return points to curvatures
+            ahead = meeting.tangentAt(reached, ahead)
+            if (left(reached, points[points.size - 2]) || stop(next)) return points to curvatures
         }
         fail(FailureKind.UNSUPPORTED_GEOMETRY, "a curve where two surfaces meet does not close or leave its region", listOf(start))
     }
@@ -1099,9 +1121,9 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
             drawn += drawnOf(reached)
             points += next
             curvatures += curvature
-            heading = meeting.tangentAt(next, heading)
+            heading = meeting.tangentAt(reached, heading)
             tangents += heading
-            if (left(next, here)) return Walk(points, drawn, tangents, curvatures, false)
+            if (left(reached, here)) return Walk(points, drawn, tangents, curvatures, false)
         }
         fail(FailureKind.UNSUPPORTED_GEOMETRY, "a curve where two surfaces meet does not close or leave its region", listOf(seed))
     }
@@ -1112,7 +1134,10 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
         val offset = seed - here
         val along = offset dot heading
         val aside = (offset - heading * along).length
-        return meeting.pieceCurvature(here, seed)?.takeIf { along > 0.0 && aside <= along * CLOSING_SLANT }
+        // Only a seed ahead, within the slant, is asked whether the piece to it is proven: a seed behind the walk or
+        // off to its side is no closing however the curve bends, and the bound over a long piece is costly to read.
+        if (!(along > 0.0 && aside <= along * CLOSING_SLANT)) return null
+        return meeting.pieceCurvature(here, seed)
     }
 
     /**
@@ -1122,8 +1147,10 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
      * Out of the region a walk ends where the surfaces come near touching: they may touch out there where no cell of the
      * region looks, as two equal fillets whose spines cross do below the face they share, and no step reaches the point.
      */
-    private fun left(p: Vec3, from: Vec3): Boolean = meeting.beyond(p) > margin || outside(p).let { it > 0.0 && it >= outside(from) } ||
-        (!region.contains(p, 0.0) && meeting.crossingSine(p) < NEARLY_TOUCHING)
+    private fun left(at: OnSheets, from: Vec3): Boolean = at.point.let { p ->
+        meeting.beyond(p) > margin || outside(p).let { it > 0.0 && it >= outside(from) } ||
+            (!region.contains(p, 0.0) && meeting.crossingSine(at) < NEARLY_TOUCHING)
+    }
 
     /** How far [p] lies outside the bounds: nothing within them. */
     private fun outside(p: Vec3): Double = Vec3(
@@ -1141,13 +1168,15 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
      */
     private fun step(from: OnSheets, heading: Vec3): Pair<OnSheets, Double>? {
         val here = from.point
-        val sine = meeting.crossingSine(here)
-        val (outA, outB) = a.beyond(here) to b.beyond(here)
+        val sine = meeting.crossingSine(from)
+        val outA = a.beyond(here)
+        val outB = b.beyond(here)
         val shortest = if (maxOf(outA, outB) > reach * OFF_SURFACE) margin * NEAR_JUMP else 0.0
         // Past a border the halvings end on the shortest step itself: a seed out there is followed where that step is
         // proven ([ends]), and the halvings alone stop short of it by up to half again. Tried in a loop of numbers: a
-        // sequence of lengths boxed each, 0.7 GB of the RC buggy's collision search.
-        val out = outA to outB
+        // sequence of lengths boxed each, 0.7 GB of the RC buggy's collision search. One test of a spline's bend serves
+        // every length tried, each a lambda made anew before.
+        val asked = StepFrom(from, heading, sine, outA, outB)
         var length = reach * FIRST_STEP
         var halvings = 0
         var last = false
@@ -1158,7 +1187,7 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
                 last = true
             }
             TracingWork.stepLengths++
-            val proven = if (shortEnough(here, length, sine, out)) proven(from, heading, length) else null
+            val proven = if (shortEnough(here, length, asked)) proven(from, heading, length) else null
             if (proven != null) return proven
             length /= 2
             halvings++
@@ -1181,34 +1210,67 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
             ((it.point - here) dot heading) > 0.0
         }?.let { next ->
             meeting.pieceCurvature(from, next)?.takeIf {
-                (meeting.tangentAt(next.point, heading) dot heading) > TURN_LIMIT
+                (meeting.tangentAt(next, heading) dot heading) > TURN_LIMIT
             }?.let { next to it }
         }
     }
 
     /**
-     * Whether a step of [length] from [here] bends little enough to be proven, the surfaces past their borders there by
-     * [out]. Where neither is a tube, a B-spline is asked only whether its bend fits beside the other's, which a step
-     * too long is told by the first point of it too sharp ([fitsAbout]): the answer is the same.
+     * Whether a step of [length] from [here] bends little enough to be proven, as [from] says the surfaces cross and lie
+     * past their borders there. Where neither is a tube, a B-spline is asked only whether its bend fits beside the
+     * other's, which a step too long is told by the first point of it too sharp ([fitsAbout]): the answer is the same.
      */
-    private fun shortEnough(here: Vec3, length: Double, sine: Double, out: Pair<Double, Double>): Boolean {
+    private fun shortEnough(here: Vec3, length: Double, from: StepFrom): Boolean {
+        val sine = from.sine
         // The step's proof reads the curve within its chord of the step's middle, so within half as much again of here.
         val wanted = PIECE_BEND / (length * ARC_PER_CHORD)
         if (sine < NEARLY_TOUCHING) {
             meeting.splineQuadric?.let { if (it.bend(here, here, length + length / 2, wanted) <= wanted) return true }
         }
-        val most = PIECE_BEND * sine
+        if (sharpestFit(here, length, from)) return true
+        // Where a surface bends far less along the curve than across it, as a pleat's fold along its axis met at a
+        // degree, how each bends along the way the walk heads proves steps the sharpest bends over the sine would make
+        // a thousand times shorter ([Meeting.turnAlong]).
+        val alongWanted = sine < NEARLY_TOUCHING && meeting.bendsAlong && meeting.tubes == null
+        return alongWanted && from.outA <= 0.0 && from.outB <= 0.0 &&
+            meeting.turnAlong(from.ends, from.at, length + length / 2, length * ARC_PER_CHORD, sine) != null
+    }
+
+    /** Whether the step's bend, the surfaces' sharpest about [here] over the sine [from] gives, fits ([shortEnough]). */
+    private fun sharpestFit(here: Vec3, length: Double, from: StepFrom): Boolean {
+        val outA = from.outA
+        val outB = from.outB
+        val most = from.most
         if (meeting.tubes == null && (a is BSplineSurface || b is BSplineSurface)) {
             return if (b is BSplineSurface) {
-                val bendA = a.bendAbout(here, length) { out.first }
-                b.fitsAbout(here, length, { out.second }) { length * (bendA + it) <= most }
+                from.other = a.bendAbout(here, length) { outA }
+                from.length = length
+                b.fitsAbout(here, length, { outB }, from)
             } else {
-                val bendB = b.bendAbout(here, length) { out.second }
-                a.fitsAbout(here, length, { out.first }) { length * (it + bendB) <= most }
+                from.other = b.bendAbout(here, length) { outB }
+                from.length = length
+                a.fitsAbout(here, length, { outA }, from)
             }
         }
-        val bends = a.bendAbout(here, length) { out.first } to b.bendAbout(here, length) { out.second }
-        return length * (bends.first + bends.second) <= most || meeting.mayStepOnLevel(here, length, bends)
+        val bendA = a.bendAbout(here, length) { outA }
+        val bendB = b.bendAbout(here, length) { outB }
+        return length * (bendA + bendB) <= most || meeting.mayStepOnLevel(here, length, bendA, bendB)
+    }
+
+    /**
+     * The point a step is asked from, [at], heading along [heading]: the [sine] the surfaces cross at there and how far
+     * past its border each lies, [outA] and [outB]. As a test, whether a spline's bend fits beside the [other] surface's
+     * over a step of [length] from there: the two together turn it by no more than [PIECE_BEND] allows at that crossing.
+     */
+    private class StepFrom(val at: OnSheets, heading: Vec3, val sine: Double, val outA: Double, val outB: Double) : ValueTest {
+        /** The one tangent every length tried turns from ([Meeting.turnAlong]). */
+        val ends = listOf(heading)
+
+        val most = PIECE_BEND * sine
+        var other = 0.0
+        var length = 0.0
+
+        override fun holds(value: Double): Boolean = length * (other + value) <= most
     }
 
     /**

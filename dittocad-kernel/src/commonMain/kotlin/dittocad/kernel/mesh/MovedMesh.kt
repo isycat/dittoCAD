@@ -56,20 +56,45 @@ private fun <T : Any> placeOf(item: T, all: List<T>, guess: Int): Int {
 
 /**
  * [source]'s points moved by [move], worked out all at once the first time one is read: the GPU draws a moved mesh as
- * its source under the motion, so a drag step moves no point that nothing on the CPU reads.
+ * its source under the motion, so a drag step moves no point that nothing on the CPU reads. Kept as their numbers, x, y
+ * and z of each in turn, each read made a vector anew: a moved point kept as a vector took 44 bytes for its 24 of
+ * numbers, 1.9 million of them on the RC buggy at rest (2026-12-01).
  */
-private class MovedPoints(private val source: List<Vec3>, private val move: Transform, private val points: Boolean) :
-    AbstractList<Vec3>() {
+internal class MovedPoints(private val source: List<Vec3>, private val move: Transform, private val points: Boolean) :
+    AbstractList<Vec3>(),
+    RandomAccess {
     // Kept in a field of its own, not a lazy value with its own work to run: a moved mesh is made for each body a part
     // places, 210 thousand of these on the RC buggy, and each lazy value held its work and itself, 40 bytes, till read.
     // Two threads that read it first at once each move the points, alike.
-    @Volatile private var moved: List<Vec3>? = null
+    @Volatile private var moved: DoubleArray? = null
 
     override val size: Int get() = source.size
 
-    override fun get(index: Int): Vec3 = (moved ?: movedNow())[index]
+    override fun get(index: Int): Vec3 {
+        val numbers = moved ?: movedNow()
+        val at = index * AXES
+        return Vec3(numbers[at], numbers[at + 1], numbers[at + 2])
+    }
 
-    private fun movedNow(): List<Vec3> = source.map { if (points) move.point(it) else move.direction(it) }.also { moved = it }
+    fun x(index: Int): Double = (moved ?: movedNow())[index * AXES]
+
+    fun y(index: Int): Double = (moved ?: movedNow())[index * AXES + 1]
+
+    fun z(index: Int): Double = (moved ?: movedNow())[index * AXES + 2]
+
+    private fun movedNow(): DoubleArray = DoubleArray(source.size * AXES).also { numbers ->
+        source.forEachIndexed { index, point ->
+            val to = if (points) move.point(point) else move.direction(point)
+            numbers[index * AXES] = to.x
+            numbers[index * AXES + 1] = to.y
+            numbers[index * AXES + 2] = to.z
+        }
+        moved = numbers
+    }
+
+    private companion object {
+        const val AXES = 3
+    }
 }
 
 /**

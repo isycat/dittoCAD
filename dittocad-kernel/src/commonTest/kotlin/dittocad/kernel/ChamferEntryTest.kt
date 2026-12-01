@@ -93,8 +93,8 @@ class ChamferEntryTest {
         val first = assertNotNull(Shells.moveHorizon(body, cone(body)))
         assertNear(gone, first.start, what = "in, before any move")
         assertNear(closes, first.endInclusive, what = "out, before any move")
-        val past = assertIs<Outcome.Failed>(Shells.moveFace(body, cone(body), closes + 0.1)).failure
-        assertTrue(past.kind == FailureKind.INVALID_INPUT && "closes to a sharp edge" in past.message, past.message)
+        val past = assertIs<Outcome.Done<Body>>(Shells.moveFace(body, cone(body), closes + 0.1), "pulled past where it closes").value
+        assertTrue(past.faces.none { it.surface is Cone }, "pulled past where it closes, the chamfer is gone")
     }
 
     /**

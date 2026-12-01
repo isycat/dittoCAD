@@ -75,11 +75,14 @@ import kotlin.math.round
 import kotlin.math.sqrt
 import kotlin.math.tan
 
-/** Triangles of one face in model space; triangles wind counterclockwise about the outward normal. */
+/**
+ * Triangles of one face in model space; triangles wind counterclockwise about the outward normal. Its [positions] and
+ * [normals] are kept as their numbers ([PackedPoints]), each read a vector made anew.
+ */
 class FaceMesh internal constructor(
     val face: Face,
-    val positions: List<Vec3>,
-    val normals: List<Vec3>,
+    positions: List<Vec3>,
+    normals: List<Vec3>,
     val triangles: IntArray,
     /** Whether this mesh was made from another's while a drag went on ([Tessellator.mesh]): it is no mesh at rest. */
     val passing: Boolean,
@@ -88,6 +91,10 @@ class FaceMesh internal constructor(
 ) {
     constructor(face: Face, positions: List<Vec3>, normals: List<Vec3>, triangles: IntArray, passing: Boolean = false) :
         this(face, positions, normals, triangles, passing, null)
+
+    val positions: List<Vec3> = PackedPoints.of(positions)
+
+    val normals: List<Vec3> = PackedPoints.of(normals)
 
     // The box a mesh this one keeps the points of found already.
     private var boxKept: Aabb? = null
@@ -1342,18 +1349,25 @@ internal class Unwrapped(val loop: List<Vec2>, val gap: Double, val points: Map<
  * How a face's mesh lies in the [chart] it was made in: the chart's point at each of the mesh's, its [places], and for
  * each of the face's loops the mesh's points it runs through, in the loop's order, among [loops]; null for a loop the
  * mesh does not run through point for point, as one that goes round the surface, passes a point it closes to, or was a
- * sliver left out.
+ * sliver left out. Its places and feet are kept as their numbers ([PackedPlaces], [PackedPoints]).
  */
 internal class Laid(
     val chart: Chart,
-    val places: List<Vec2>,
+    places: List<Vec2>,
     val loops: List<IntArray?>,
     val canonical: Boolean = false,
     /** For a [canonical] mesh of a surface that bends, the surface's point at each of the mesh's, as its straying is measured from. */
-    val feet: List<Vec3>? = null,
+    feet: List<Vec3>? = null,
 ) {
-    /** The middle of the mesh's run along the chart's x. */
-    val middle: Double by lazy { ((places.minOfOrNull { it.x } ?: 0.0) + (places.maxOfOrNull { it.x } ?: 0.0)) / 2 }
+    val places: List<Vec2> = PackedPlaces.of(places)
+
+    val feet: List<Vec3>? = feet?.let(PackedPoints::of)
+
+    /**
+     * The middle of the mesh's run along the chart's x, found as it is made: a lazy value kept the places given, as
+     * vectors, till it was read, 0.79 million of them on the RC buggy at rest (2026-12-01).
+     */
+    val middle: Double = ((places.minOfOrNull { it.x } ?: 0.0) + (places.maxOfOrNull { it.x } ?: 0.0)) / 2
 
     /** This, of the same mesh given to [face], one on the same surface facing the same way. */
     fun on(face: Face) = Laid(chart.on(face), places, loops, canonical, feet)

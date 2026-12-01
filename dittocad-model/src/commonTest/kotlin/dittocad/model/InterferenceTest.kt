@@ -1,5 +1,6 @@
 package dittocad.model
 
+import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Document
@@ -242,6 +243,62 @@ class InterferenceTest {
             assertTrue(found.bodiesHeld <= 2, "${found.bodiesHeld} bodies held after $pair")
         }
     }
+
+    /**
+     * A placed body's box is worked out once for the search, however many pairs ask it and however many workers place
+     * it: each worker places a part's bodies again for each pair it asks, each copy alike, and each copy's box worked out
+     * anew, every edge's extremes, was a ninth of the RC buggy's collision search's garbage (2026-12-01).
+     */
+    @Test
+    fun aPlacedBodysBoxIsWorkedOutOnce() {
+        val cube = ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")
+        val row = (2..6).fold(Document().updatingPart(p1) { it.adding("cube", cube).first }) { built, _ ->
+            built.addingPart("Cube").let { (next, id) -> next.updatingPart(id) { it.adding("cube", cube).first } }
+        }
+        val ids = row.parts.map { it.id }
+        // Each cube a little into the next, every one moved and in two pairs or more.
+        val placements = ids.mapIndexed { index, id -> id to Transform.translation(Vec3(9.0 * index + 1.0, 0.0, 0.0)) }.toMap()
+        val made = ids.associateWith { Evaluator().evaluate(row.part(it)).bodies.values.toList() }
+        val found = Interference.candidates(row, { made.getValue(it) }, placements)
+        found.workers(2)
+        found.pairs.forEachIndexed { index, pair -> found.asked(pair, worker = index % 2) }
+        assertTrue(found.bodiesPlaced > ids.size, "${found.bodiesPlaced} bodies placed")
+        assertEquals(ids.size, found.boxesWorkedOut, "boxes worked out")
+    }
+
+    /**
+     * Parts placing the same mesh read its triangles as one, made once however many parts place it and however many
+     * pairs ask, and let go once no pair left reads any of those parts; each pair answered as where every part has its
+     * own copy. The RC buggy placed 198 solids 642 times, each placing holding the mesh's triangles over again.
+     */
+    @Test
+    fun partsPlacingOneMeshReadItsTrianglesOnceAndLetThemGo() {
+        val cube = ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")
+        val row = (2..6).fold(Document().updatingPart(p1) { it.adding("cube", cube).first }) { built, _ ->
+            built.addingPart("Cube").let { (next, id) -> next.updatingPart(id) { it.adding("cube", cube).first } }
+        }
+        val ids = row.parts.map { it.id }
+        // Each cube a little into the next, every one in two pairs or more.
+        val placements = ids.mapIndexed { index, id -> id to Transform.translation(Vec3(9.0 * index, 0.0, 0.0)) }.toMap()
+        val made = ids.associateWith { Evaluator().evaluate(row.part(it)).bodies.values.toList() }
+        val one = (dittocad.kernel.mesh.Tessellator(0.02).mesh(made.getValue(p1).single()) as Outcome.Done).value
+        val shared = Interference.candidates(row, { made.getValue(it) }, placements, { _, _ -> one }, meshTolerance = 0.02)
+        val apart = Interference.candidates(row, { made.getValue(it) }, placements, meshOf(), meshTolerance = 0.02)
+        val left = shared.pairs.flatMap { it.toList() }.groupingBy { it }.eachCount().toMutableMap()
+        shared.pairs.forEach { pair ->
+            assertEquals(said(apart.asked(pair)), said(shared.asked(pair)), "$pair answered alike")
+            pair.toList().forEach { part ->
+                left[part] = left.getValue(part) - 1
+                if (left.getValue(part) == 0) shared.letGo(part)
+            }
+        }
+        assertEquals(1, shared.trianglesMade, "triangles made")
+        assertEquals(0, shared.trianglesHeld, "triangles held once every part is let go")
+    }
+
+    // An answer as words: its kind, and a collision's parts and volume.
+    private fun said(answer: CollisionAnswer): String =
+        "${answer::class.simpleName} ${(answer as? CollisionAnswer.Compared)?.collision?.let { "${it.a} ${it.b} ${it.volume}" }}"
 
     /**
      * An overlap shallower than the threshold is no warning but is counted: a cube 0.1 mm into another, under a 1 mm

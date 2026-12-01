@@ -1,8 +1,14 @@
 package dittocad.model.document
 
 import dittocad.code.Frontend
+import dittocad.exchange.archive.PackedText
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 
 /**
  * A solid given as it is (docs/terminology.md: solid): read from a STEP file, or made as a [shape] such as a sphere.
@@ -17,13 +23,14 @@ import kotlinx.serialization.Serializable
  *
  * Made as a [shape]: no file, its sizes the shape's own, about [origin], made, cut, added or intersected as [operation]
  * says. A shape is a way of making a solid, never a kind of element (owner, 2026-11-16); the interface still names it
- * by its shape.
+ * by its shape. [step] is held packed in memory ([PackedText]) and written as its text.
  */
 @Serializable
 @SerialName("imported")
 data class ImportedFeature(
     val file: String = "",
-    val step: String = "",
+    @Serializable(with = TextAsWritten::class)
+    val step: PackedText = PackedText.EMPTY,
     val placing: List<Double>? = null,
     val origin: List<String> = listOf("0 mm", "0 mm", "0 mm"),
     val shape: SolidShape? = null,
@@ -37,10 +44,19 @@ data class ImportedFeature(
     override fun toString(): String = if (shape != null) {
         "Solid(shape=$shape, origin=$origin, operation=$operation)"
     } else {
-        "Imported(file=$file, step=${step.length} characters #${step.hashCode()}, placing=$placing, origin=$origin)"
+        "Imported(file=$file, step=${step.characters} characters #${step.hashCode()}, placing=$placing, origin=$origin)"
     }
 
     override fun namesRead(scripts: Frontend?): Set<String> = (origin.flatMap(::namesIn) + shape?.namesRead().orEmpty()).toSet()
+}
+
+/** A text held packed in memory, written and read as the text itself: the stored form is the text. */
+internal object TextAsWritten : KSerializer<PackedText> {
+    override val descriptor = PrimitiveSerialDescriptor("dittocad.PackedText", PrimitiveKind.STRING)
+
+    override fun serialize(encoder: Encoder, value: PackedText) = encoder.encodeString(value.text())
+
+    override fun deserialize(decoder: Decoder): PackedText = PackedText.of(decoder.decodeString())
 }
 
 /** The shape a solid is made as, its sizes maths texts. */

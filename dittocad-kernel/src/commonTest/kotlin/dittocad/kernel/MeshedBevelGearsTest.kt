@@ -91,6 +91,22 @@ class MeshedBevelGearsTest {
     fun meshedToothFlanksMeetAlike() = listOf(Tolerance.DEFAULT, FILE).forEach { tolerance -> flanksMeetAlike(tolerance) }
 
     /**
+     * The back cones' other conic is a parabola, written in closed form: the pinion's cut edge crosses the wheel's back
+     * cone where that parabola crosses the cut's plane. Looked for along a span of the parabola about the edge, and none
+     * given for a parabola, it was not looked for at all, and the gears met in 0.15 mm³ more than they do: an RC buggy's
+     * differential gears were refused pair after pair. They meet
+     * touching as they do midway between the wheel moved a hair one way and the other.
+     */
+    @Test
+    fun aCutPinionMeetsTheWheelAsItDoesMidwayBetweenAHairEitherSide() {
+        val pinion = cutPinion(1e-3)
+        val (before, touching, after) = listOf(-HAIR, 0.0, HAIR).map { off ->
+            meshed(pinion, Vec3(sin(PINION), 0.0, cos(PINION)) * off, Tolerance.DEFAULT).first()
+        }
+        assertTrue(abs(touching - (before + after) / 2) <= PRECISION, "touching, midway: $before, $touching, $after")
+    }
+
+    /**
      * A cut across the pinion whose edge on its back cone runs within a small angle of the line the back cones touch on,
      * through the point where the cones' conic crosses that line: the edge lies within the resolution of the wheel's
      * back cone for a long way either side, and its crossing found anywhere along there left the cut the wheel's cone
@@ -103,6 +119,13 @@ class MeshedBevelGearsTest {
     }
 
     private fun cutAlongTheTouchingLine(tolerance: Tolerance, turn: Double) {
+        val volumes =
+            meshed(cutPinion(turn), Vec3.ZERO, tolerance) { "turned $turn at ${tolerance.linear}, the gears in mesh refused: $it" }
+        assertTrue(abs(volumes[0] - volumes[1]) <= PRECISION, "turned $turn at ${tolerance.linear}, either way round alike: $volumes")
+    }
+
+    /** The pinion cut by a plane through the point where the back cones' conic crosses their line, [turn] off that line. */
+    private fun cutPinion(turn: Double): Body {
         val (first, second) = backCone(PINION, Vec3.Z) to backCone(PI / 2 - PINION, Vec3.X)
         val region = Aabb(Vec3(-2 * LENGTH, -2 * LENGTH, -2 * LENGTH), Vec3(2 * LENGTH, 2 * LENGTH, 2 * LENGTH))
         val met = intersect(first, second, Tolerance.DEFAULT, region) as? SurfaceIntersection.Curves ?: fail("the back cones meet")
@@ -115,16 +138,24 @@ class MeshedBevelGearsTest {
             "side",
             Frame(crossing - normal * (size / 2) - along * (size / 2), normal, along),
         ).orThrow()
-        val pinion = Booleans.subtract(blank(PINION, Frame(Vec3.ZERO, Vec3.X, Vec3.Z), RIM, "pinion"), side).orThrow()
-        val wheel = blank(PI / 2 - PINION, Frame(Vec3.ZERO, Vec3.Z, Vec3.X), RIM, "wheel")
-        val volumes = listOf(pinion to wheel, wheel to pinion).map { (one, other) ->
+        return Booleans.subtract(blank(PINION, Frame(Vec3.ZERO, Vec3.X, Vec3.Z), RIM, "pinion"), side).orThrow()
+    }
+
+    /** What [pinion] and the wheel, moved by [off], share, worked out either way round. */
+    private fun meshed(
+        pinion: Body,
+        off: Vec3,
+        tolerance: Tolerance,
+        refused: (Any) -> String = { "the gears in mesh refused: $it" },
+    ): List<Double> {
+        val wheel = blank(PI / 2 - PINION, Frame(off, Vec3.Z, Vec3.X), RIM, "wheel")
+        return listOf(pinion to wheel, wheel to pinion).map { (one, other) ->
             when (val meeting = Booleans.intersect(one, other, tolerance) { true }) {
                 is Outcome.Done -> if (meeting.value.isEmpty) 0.0 else MassProperties.of(meeting.value).volume
-                is Outcome.Failed -> fail("turned $turn at ${tolerance.linear}, the gears in mesh refused: ${meeting.failure}")
+                is Outcome.Failed -> fail(refused(meeting.failure))
                 null -> fail("stopped")
             }
         }
-        assertTrue(abs(volumes[0] - volumes[1]) <= PRECISION, "turned $turn at ${tolerance.linear}, either way round alike: $volumes")
     }
 
     private fun flanksMeetAlike(tolerance: Tolerance) = listOf(0.0, 1e-4, 1e-2).forEach { lean ->
@@ -263,6 +294,9 @@ class MeshedBevelGearsTest {
         /** The accuracy a file's gears are worked at, their edges a few tenths of a micron off their faces. */
         val FILE = Tolerance.DEFAULT.copy(linear = 5e-4, angular = 5e-7)
         const val SAMPLES = 64
+
+        /** How far the wheel is moved along the pitch line either way from touching. */
+        const val HAIR = 1e-4
 
         /** A project's precision, four decimal places of a millimetre. */
         const val PRECISION = 1e-4

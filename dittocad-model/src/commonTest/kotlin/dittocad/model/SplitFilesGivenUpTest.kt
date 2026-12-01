@@ -39,7 +39,7 @@ class SplitFilesGivenUpTest {
         val files = document.parts.flatMap { part -> part.features.mapNotNull { (it.definition as? ImportedFeature)?.step } }.distinct()
         assertEquals(2, files.size, "one file for each solid")
         val before = StepFile.parsed.load()
-        files.forEach { StepImport.read(it) }
+        files.forEach { StepImport.read(it.text()) }
         assertEquals(files.size, StepFile.parsed.load() - before, "each file parsed again: none was kept")
     }
 

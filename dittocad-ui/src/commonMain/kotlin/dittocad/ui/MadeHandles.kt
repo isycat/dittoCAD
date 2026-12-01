@@ -20,6 +20,7 @@ import dittocad.model.document.RevolveFeature
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SweepFeature
 import dittocad.model.evaluation.baseOf
+import dittocad.model.evaluation.makerOf
 import dittocad.viewport.Scene
 import dittocad.viewport.Work
 import kotlin.math.PI
@@ -39,7 +40,8 @@ import kotlin.math.sin
  * an axis short of a whole turn its angle on its last copy; a shell's thickness on each wall it made; a blend's radius
  * or distance on each face it made, so dragging a fillet or a chamfer sizes it (report 310). [turn] is the
  * axis a revolve turned about, as the evaluation says; [scene] what is drawn. A sweep's portion on its end, as far as
- * the whole of its path, [path] long. None where a number does not evaluate.
+ * the whole of its path, [path] long. A blend's on each face of a file's solid it holds as the file made it, [held],
+ * each with the two faces it blends. None where a number does not evaluate.
  */
 internal fun madeHandlesOf(
     feature: Feature,
@@ -47,12 +49,13 @@ internal fun madeHandlesOf(
     scene: Scene,
     turn: Pair<Vec3, Vec3>?,
     path: Double? = null,
+    held: Map<FaceName, Pair<FaceName, FaceName>> = emptyMap(),
 ): List<Handle> {
     // Asked on every frame of a turn while the feature is selected, though none of it is the view's: found once for the
     // feature, its values and the scene as they are.
-    val key = MadeKey(feature, parameters, scene, turn, path)
+    val key = MadeKey(feature, parameters, scene, turn, path, held)
     madeLast?.takeIf { it.first == key }?.let { return it.second }
-    return handlesMadeBy(feature, parameters, scene, turn, path).also { madeLast = key to it }
+    return handlesMadeBy(key).also { madeLast = key to it }
 }
 
 /** What a feature's handles on what it made were found for; the values and the scene as the very ones they were. */
@@ -62,9 +65,10 @@ private class MadeKey(
     val scene: Scene,
     val turn: Pair<Vec3, Vec3>?,
     val path: Double?,
+    val held: Map<FaceName, Pair<FaceName, FaceName>>,
 ) {
     override fun equals(other: Any?) = other is MadeKey && other.feature == feature && other.parameters === parameters &&
-        other.scene === scene && other.turn == turn && other.path == path
+        other.scene === scene && other.turn == turn && other.path == path && other.held == held
 
     override fun hashCode() = feature.hashCode()
 }
@@ -75,20 +79,14 @@ private var madeLast: Pair<MadeKey, List<Handle>>? = null
 /** How many times a feature's handles on what it made were found, since the start: once a scene, however the view turns. */
 internal val madeHandlesFound = Work()
 
-private fun handlesMadeBy(
-    feature: Feature,
-    parameters: Map<String, Quantity>,
-    scene: Scene,
-    turn: Pair<Vec3, Vec3>?,
-    path: Double?,
-): List<Handle> {
+private fun handlesMadeBy(key: MadeKey): List<Handle> = with(key) {
     madeHandlesFound.add()
     val made = Making(feature, scene)
-    return when (val definition = feature.definition) {
+    when (val definition = feature.definition) {
         is RevolveFeature -> listOfNotNull(turn?.let { made.turnOf(definition, parameters, it) })
         is PatternFeature -> made.repeatsOf(definition, parameters)
         is ShellFeature -> made.wallsOf(definition, parameters)
-        is BlendFeature -> made.blendsOf(definition, parameters)
+        is BlendFeature -> made.blendsOf(definition, parameters, held)
         is SweepFeature -> listOfNotNull(path?.let { made.portionOf(definition, parameters, it) })
         is ConstructionFeature -> listOfNotNull((definition.datum as? Datum.AtAngle)?.let { PlaneAtAngle.ringOf(it, parameters) })
         else -> emptyList()
@@ -275,26 +273,38 @@ private class Making(private val feature: Feature, private val scene: Scene) {
     }
 
     /**
-     * A blend's size on each face it made, out the way that face goes as the size grows: in, away from the edge it
+     * The faces of the blend, each with the names of the two faces it lies between: those it made, named after it, and
+     * those of a file's solid it holds, [held], which keep the solid's names and are found among the solid's.
+     */
+    private fun blendFaces(held: Map<FaceName, Pair<FaceName, FaceName>>): List<Pair<MadeFaces.Made, List<String>?>> {
+        val prefix = "${feature.id.value}["
+        val own = MadeFaces.of(scene).of(feature.id).filter { it.mesh.face.name.value.startsWith(prefix) }
+            .map { it to sidesOf(it.mesh.face.name.value.removePrefix(prefix)) }
+        val filed = held.keys.mapTo(HashSet()) { makerOf(it) }.let { MadeFaces.of(scene).of(it) }
+            .mapNotNull { found -> held[found.mesh.face.name]?.let { (a, b) -> found to listOf(a.value, b.value) } }
+        return own + filed
+    }
+
+    /**
+     * A blend's size on each face it made or holds of a file's solid ([blendFaces]), out the way that face goes as the size grows: in, away from the edge it
      * rounds, where that edge stood out, and out where it was a corner within. A face of a blend lies between the two
      * faces it is named after; with α the angle between those, its middle stands cos(α/2) of a chamfer's distance from
      * the edge and 1/sin(α/2) − 1 of a fillet's radius, so each millimetre it is dragged sets the size by the inverse.
      */
-    fun blendsOf(definition: BlendFeature, parameters: Map<String, Quantity>): List<Handle> {
+    fun blendsOf(definition: BlendFeature, parameters: Map<String, Quantity>, held: Map<FaceName, Pair<FaceName, FaceName>>): List<Handle> {
         val (name, field) = when (definition.shape) {
             BlendShape.FILLET -> HandleName.RADIUS to SizeField.RADIUS
             BlendShape.CHAMFER -> HandleName.DISTANCE to SizeField.DISTANCE
         }
-        val prefix = "${feature.id.value}["
-        return MadeFaces.of(scene).of(feature.id).filter { it.mesh.face.name.value.startsWith(prefix) }
-            .mapNotNull { found ->
+        return blendFaces(held)
+            .mapNotNull { (found, sides) ->
                 val (body, made) = found.body.id to found.mesh
                 // On a half a cut divided and the user unlinked, the half's own size (owner, 2026-11-19).
                 val forked = halfOf(definition, found.body.body, made.face)
                 val written = definition.sizeAt(forked)
                 val size = quantityOf(written, parameters, Dimension.LENGTH)?.value ?: return@mapNotNull null
                 val (at, normal) = arrowOn(made) ?: return@mapNotNull null
-                val (first, second) = sidesOf(made.face.name.value.removePrefix(prefix))
+                val (first, second) = sides
                     ?.map { side ->
                         side(body, side, at)?.face?.let { it to it.surface.point(it.surface.parameters(at)) }
                             ?: return@mapNotNull null

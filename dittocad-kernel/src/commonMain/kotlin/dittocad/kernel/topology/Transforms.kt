@@ -8,6 +8,7 @@ import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.sharingShapeWith
 import dittocad.kernel.geometry.unshared
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
 import kotlin.concurrent.Volatile
 import kotlin.math.abs
@@ -23,14 +24,17 @@ fun Body.transformed(transform: Transform): Body = transformed(transform, null)
  * The body moved by [transform] as [transformed] moves it, each of its surfaces reading what it reads once of its shape
  * ([sharingShapeWith]) as the surface of the same face of [like] does: [like] is this body moved the same way, or this
  * body itself where [transform] moves nothing. The collision search's workers each search a body of a part on their own
- * copy, and each copy read the same bends again, a tenth of all the search's garbage on MiniSB.
+ * copy, and each copy read the same bends again, a tenth of all the search's garbage on MiniSB. [boxes], where given, are
+ * the [Face.bounds] of each face of another copy moved alike: this one's are the same to the last bit, its faces and
+ * edges the same moved the same way, and are not worked out again; the search moves a part's bodies again for each pair.
  */
-fun Body.transformedAlike(transform: Transform, like: Body): Body {
+fun Body.transformedAlike(transform: Transform, like: Body, boxes: List<Aabb>? = null): Body {
     require(like.faces.size == faces.size) { "a body to share shapes with is this one moved alike" }
-    return transformed(transform, like)
+    require(boxes == null || boxes.size == faces.size) { "a box for each face" }
+    return transformed(transform, like, boxes)
 }
 
-private fun Body.transformed(transform: Transform, like: Body?): Body {
+private fun Body.transformed(transform: Transform, like: Body?, boxes: List<Aabb>? = null): Body {
     val movedVertices = vertices.associateWith { Vertex(transform.point(it.position)) }
     val movedEdges = edges.associateWith { edge ->
         val (start, end) = movedVertices.getValue(edge.startVertex) to movedVertices.getValue(edge.endVertex)
@@ -46,6 +50,7 @@ private fun Body.transformed(transform: Transform, like: Body?): Body {
                 face.surface.transformed(transform).also { moved -> like?.let { moved.sharingShapeWith(it.faces[index].surface) } }
             }
             Face(surface, face.forward, loops, face.name, face.origins).also { moved ->
+                boxes?.let { moved.boundedAs(it[index]) }
                 if (transform.isRigid) moved.movedFrom(face, transform, movedEdges)
             }
         },

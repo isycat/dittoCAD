@@ -161,7 +161,7 @@ private fun imported(
     val made = added.updatingPart(id) { part ->
         occurrence.fold(part) { into, use ->
             val own = if (place == Transform.IDENTITY) use.placing else within after use.placing
-            into.adding(use.name, ImportedFeature(file, use.step, own.numbers())).first
+            into.adding(use.name, ImportedFeature(file, use.packed, own.numbers())).first
         }
     }
     return (if (place == Transform.IDENTITY) made else made.copy(places = made.places + Joining.placeOf(id, place))) to id

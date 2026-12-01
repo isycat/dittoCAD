@@ -11,6 +11,7 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.branchNear
 import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.intersect
+import dittocad.kernel.geometry.isFlat
 import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
@@ -52,6 +53,32 @@ internal class TouchingCorners(
         }
         return crossingAlong(edge, moved, vertex.position)?.let { within -> slidTo(within, edge.curve, moved, vertex.position, runOn) }
             ?: runOn()
+    }
+
+    /**
+     * Where the one face of [three] round [vertex] that moves crosses the curve the two that stay touch along, where no
+     * edge at the corner lies between those two yet, as when the corner splits, and the corner's [fourth] face, which
+     * stays, meets each of them smoothly there: one of those two edges' curves runs on where the two touch, and the
+     * corner is where the moved face crosses it on all three. A drive dog's pin pushed in split its foot's corner where
+     * the rim's cone runs smoothly into its bottom round, a torus, and into a B-spline written for the round's piece
+     * under the pin: the cone and the B-spline meet nowhere yet, and steps towards where the two and the pin's wall
+     * meet slid up the cone, along which the B-spline runs on past its border. Null where any of that is not so.
+     */
+    fun besideFourth(vertex: Vertex, three: List<Face>, fourth: Face): Vec3? {
+        val (staying, moving) = three.partition(stays)
+        val moved = moving.singleOrNull()?.let(surfaces::getValue)?.takeIf { staying.size == 2 && stays(fourth) } ?: return null
+        val at = edgesAt.getValue(vertex)
+        if (at.any { facesOf.getValue(it).containsAll(staying) }) return null
+        val smooth = at.filter { edge ->
+            val pair = facesOf.getValue(edge)
+            pair.size == 2 && fourth in pair && pair.any(staying::contains) && smoothAlong(edge, pair[0], pair[1], tolerance)
+        }
+        val holds = { p: Vec3 -> three.all { abs(surfaces.getValue(it).signedDistance(p)) <= tolerance.linear } }
+        // Steps along a curve that closes may settle on its far crossing: the near one either way is taken over it.
+        return smooth.flatMap { edge ->
+            val stepped = tried { crossingOn(edge.curve, moved, vertex.position, STEPS) } ?: return@flatMap emptyList()
+            crossingsEitherWay(edge.curve, moved, vertex.position, stepped.distanceTo(vertex.position) + tolerance.linear) + stepped
+        }.filter(holds).minByOrNull { it.distanceTo(vertex.position) }
     }
 
     /**
@@ -174,10 +201,14 @@ internal class TouchingCorners(
      */
     fun onCurves(vertex: Vertex, at: Vec3): Boolean = edgesAt[vertex].orEmpty().all { edge ->
         val (a, b) = facesOf.getValue(edge).let { it.first() to it.last() }
-        // Two pieces of one surface touch nowhere in particular: the seam between them goes where their corners do.
+        // Two pieces of one surface touch nowhere in particular: the seam between them goes where their corners do, a
+        // line between them on a flat one. Two pieces of a curved one that both stay keep the seam where it lies, which
+        // no line between its new corners would run on, as two pieces of a disk's round either side of a pin's foot.
+        val pieces = { coincident(a, b, tolerance) }
         val curve = when {
-            a === b || !smoothAlong(edge, a, b, tolerance) || coincident(a, b, tolerance) -> null
-            stays(a) && stays(b) -> edge.curve
+            a === b || !smoothAlong(edge, a, b, tolerance) -> null
+            stays(a) && stays(b) && !(a.surface.isFlat(tolerance) && pieces()) -> edge.curve
+            pieces() -> null
             else -> move.curveCarried(edge, a, b)
                 ?: move.curveGone(edge, a, b).let { gone -> if (gone != null) gone.curve else tried { move.smooth(edge, a, b, at, at) } }
         }

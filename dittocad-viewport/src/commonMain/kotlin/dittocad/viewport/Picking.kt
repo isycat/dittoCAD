@@ -5,6 +5,9 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.FaceMesh
+import dittocad.kernel.mesh.xAt
+import dittocad.kernel.mesh.yAt
+import dittocad.kernel.mesh.zAt
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.math.abs
@@ -153,14 +156,21 @@ class Picking(scene: Scene, previous: Picking? = null) {
         // The tree of the bodies' boxes [was] searched, kept for the bodies drawn as they were: an edit of one part makes
         // a tree of its own bodies alone, never one of every part's again (the RC buggy's 642, a third of a megabyte each
         // step of a chamfer's drag as its sizes looked for what they stood over, 2026-11-20). Made again whole once those
-        // gone from it and those beside it are more than a [CHANGED_SHARE]th of it.
-        private val inherited: Grove? = was?.let { it.groveMade ?: it.inherited }
+        // gone from it and those beside it are more than a [CHANGED_SHARE]th of it. Let go once the trees are made: the
+        // grove kept is then [groveMade], and the one given, held beside it, held every body the section before drew
+        // (646 of the RC buggy's moved meshes at rest, 2026-12-01).
+        private var inherited: Grove? = was?.let { it.groveMade ?: it.inherited }
         private var groveMade: Grove? = null
 
         /** How many bodies' boxes it has put in trees of its own, the first ray made them for. */
         var bodiesTreed = 0
             private set
-        val trees by lazy { treesOf(inherited).also { groveMade = it.kept } }
+        val trees by lazy {
+            treesOf(inherited).also {
+                groveMade = it.kept
+                inherited = null
+            }
+        }
 
         // Whether every mesh's faces and triangles' trees have been made ahead of the pointer.
         var warmed = false
@@ -641,8 +651,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
         override fun item(index: Int) {
             val on = checkNotNull(mesh)
             val t = index * CORNERS
-            nearest =
-                min(nearest, hit(ray, on.positions[on.triangles[t]], on.positions[on.triangles[t + 1]], on.positions[on.triangles[t + 2]]))
+            nearest = min(nearest, hit(ray, on.positions, on.triangles[t], on.triangles[t + 1], on.triangles[t + 2]))
         }
     }
 
@@ -650,11 +659,12 @@ class Picking(scene: Scene, previous: Picking? = null) {
     private fun nearestHit(ray: Ray, mesh: FaceMesh, enough: Double = Double.NEGATIVE_INFINITY): Double {
         var nearest = Double.POSITIVE_INFINITY
 
-        // Read one by one: a triple of them would box each, for every triangle of every face a ray passes.
-        fun at(t: Int) = mesh.positions[mesh.triangles[t]]
-        work.add(mesh.triangles.size / CORNERS)
-        for (t in mesh.triangles.indices step CORNERS) {
-            nearest = min(nearest, hit(ray, at(t), at(t + 1), at(t + 2)))
+        // Read as numbers: a vector for each corner, or a triple of them, would be made for every triangle a ray passes.
+        val points = mesh.positions
+        val corners = mesh.triangles
+        work.add(corners.size / CORNERS)
+        for (t in corners.indices step CORNERS) {
+            nearest = min(nearest, hit(ray, points, corners[t], corners[t + 1], corners[t + 2]))
             if (nearest < enough) return nearest
         }
         return nearest
@@ -717,24 +727,45 @@ class Picking(scene: Scene, previous: Picking? = null) {
          * plain numbers, the same arithmetic as with vectors, which made five objects a triangle tried: the JIT did not
          * always do away with them, and every ray tries dozens (MiniSB's chamfer edited while turning, 6 MB in 60 frames).
          */
-        fun hit(ray: Ray, a: Vec3, b: Vec3, c: Vec3): Double {
+        fun hit(ray: Ray, a: Vec3, b: Vec3, c: Vec3): Double =
+            hit(ray, a.x, a.y, a.z, b.x - a.x, b.y - a.y, b.z - a.z, c.x - a.x, c.y - a.y, c.z - a.z)
+
+        /** Where [ray] meets the triangle of [points] at [a], [b] and [c], as [hit] of three points has it, no vector made. */
+        fun hit(ray: Ray, points: List<Vec3>, a: Int, b: Int, c: Int): Double {
+            val x = points.xAt(a)
+            val y = points.yAt(a)
+            val z = points.zAt(a)
+            val bx = points.xAt(b) - x
+            val by = points.yAt(b) - y
+            val bz = points.zAt(b) - z
+            return hit(ray, x, y, z, bx, by, bz, points.xAt(c) - x, points.yAt(c) - y, points.zAt(c) - z)
+        }
+
+        // The triangle's first corner, at [ax], [ay] and [az], and its sides from there to the other two.
+        @Suppress("LongParameterList")
+        private fun hit(
+            ray: Ray,
+            ax: Double,
+            ay: Double,
+            az: Double,
+            abX: Double,
+            abY: Double,
+            abZ: Double,
+            acX: Double,
+            acY: Double,
+            acZ: Double,
+        ): Double {
             val dx = ray.direction.x
             val dy = ray.direction.y
             val dz = ray.direction.z
-            val abX = b.x - a.x
-            val abY = b.y - a.y
-            val abZ = b.z - a.z
-            val acX = c.x - a.x
-            val acY = c.y - a.y
-            val acZ = c.z - a.z
             val pX = dy * acZ - dz * acY
             val pY = dz * acX - dx * acZ
             val pZ = dx * acY - dy * acX
             val determinant = abX * pX + abY * pY + abZ * pZ
             if (abs(determinant) < PARALLEL) return Double.POSITIVE_INFINITY
-            val oX = ray.origin.x - a.x
-            val oY = ray.origin.y - a.y
-            val oZ = ray.origin.z - a.z
+            val oX = ray.origin.x - ax
+            val oY = ray.origin.y - ay
+            val oZ = ray.origin.z - az
             val u = (oX * pX + oY * pY + oZ * pZ) / determinant
             val qX = oY * abZ - oZ * abY
             val qY = oZ * abX - oX * abZ

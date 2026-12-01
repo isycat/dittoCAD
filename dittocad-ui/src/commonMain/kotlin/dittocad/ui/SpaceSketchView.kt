@@ -162,8 +162,15 @@ fun freeLinesOf(sketch: SketchDefinition?): List<SketchCurve.Line> {
 /** Whether [item] of [sketch] is off its plane: a free point, or a line with a free end. */
 fun isFree(sketch: SketchDefinition?, item: SketchItem): Boolean = when (item) {
     is SketchItem.Point -> item.id in freePointsOf(sketch)
-    is SketchItem.Curve -> freeLinesOf(sketch).any { it.id == item.id }
+    is SketchItem.Curve -> freeLineOf(sketch, item.id) != null
     else -> false
+}
+
+/** Line [id] of [sketch], looked up by its id, where it has a free end; else null. */
+private fun freeLineOf(sketch: SketchDefinition?, id: dittocad.model.document.SketchCurveId): SketchCurve.Line? {
+    val line = sketch?.curvesById?.get(id) as? SketchCurve.Line ?: return null
+    val points = sketch.pointsById
+    return line.takeIf { points[it.start]?.free == true || points[it.end]?.free == true }
 }
 
 /**
@@ -347,7 +354,7 @@ class SpacePointer(
             .mapNotNull { link -> link.handle.sketchPoint?.let { it to link } }.toMap()
         val moved = when (val item = itemAt(at)) {
             is SketchItem.Point -> listOf(item.id)
-            is SketchItem.Curve -> freeLinesOf(sketch).firstOrNull { it.id == item.id }?.let { listOf(it.start, it.end) }
+            is SketchItem.Curve -> freeLineOf(sketch, item.id)?.let { listOf(it.start, it.end) }
             else -> null
         }?.filter { (it in solved.freedom.points || it in sliding) && it in free }.orEmpty()
         val points = everyPoint()
@@ -458,7 +465,7 @@ private fun SnapLink.slidTo(moved: Map<SnappedHandle, Anchor>): SnapLink =
 private fun Session.facePlaneSpot(plane: SpacePlane, at: Vec3): Anchor? {
     val bodies = evaluation.bodies
     val body = BodyId(plane.body ?: return null)
-    val face = bodies[body]?.faces?.firstOrNull { it.name == plane.face } ?: return null
+    val face = plane.face?.let { name -> bodies[body]?.faceOfName(name) } ?: return null
     return facePointAt(active, body, face, at, bodies)
 }
 

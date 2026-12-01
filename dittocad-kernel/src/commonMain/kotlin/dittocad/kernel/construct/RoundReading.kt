@@ -30,6 +30,7 @@ import dittocad.kernel.geometry.widened
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.remembered
+import dittocad.kernel.topology.Answers
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.FIT_MARGIN
@@ -86,21 +87,38 @@ internal object RoundReading {
     fun roundOf(body: Body, face: FaceName, tolerance: Tolerance): Round? {
         val at = body.faceCalled(face) ?: return null
         val facesOf = facesOfEdges(body)
-        at.roundRead?.takeIf { it.holdsIn(facesOf, tolerance) }?.let { return it.round }
+        at.roundRead?.takeIf { it.holdsIn(body, facesOf, tolerance) }?.let { return it.round }
         val asked = HashMap<Edge, List<Face>>()
         val telling = object : Map<Edge, List<Face>> by facesOf {
             override fun get(key: Edge): List<Face>? = facesOf[key].also { asked[key] = it.orEmpty() }
         }
-        return roundOf(Seen(telling, tolerance, swept = true), at).also { at.roundRead = Read(it, tolerance, asked) }
+        return roundOf(Seen(telling, tolerance, swept = true), at).also { at.roundRead = Read(it, tolerance, asked, body) }
     }
 
     /**
      * A face read as a fillet, [round], at [tolerance], with the faces beside each edge the reading [asked] of: a body that
      * holds the face, and the same faces beside each of those edges, as a move keeps what it does not reach, reads it so.
      */
-    internal class Read(val round: Round?, private val tolerance: Tolerance, private val asked: Map<Edge, List<Face>>) {
-        fun holdsIn(facesOf: Map<Edge, List<Face>>, tolerance: Tolerance): Boolean =
-            tolerance == this.tolerance && asked.all { (edge, faces) -> sameFaces(facesOf[edge].orEmpty(), faces) }
+    internal class Read(val round: Round?, private val tolerance: Tolerance, private val asked: Map<Edge, List<Face>>, body: Body) {
+        // The faces beside the edges asked of, and the body last seen to hold them so: one made from it by a move that
+        // kept them all holds them too, found from what the move made anew alone.
+        val faces: Set<Face> = asked.values.flatMapTo(HashSet()) { it }
+
+        // Told by its answers ([Body.Descent]), which hold nothing of the body itself.
+        @Volatile
+        private var heldIn: Answers = body.answers
+
+        fun holdsIn(body: Body, facesOf: Map<Edge, List<Face>>, tolerance: Tolerance): Boolean {
+            if (tolerance != this.tolerance) return false
+            val held = heldIn
+            if (held === body.answers) return true
+            val descent = body.descent
+            if (descent != null && descent.from === held && descent.gone.none { it in faces }) return true
+            return asked.all { (edge, faces) ->
+                RoundWork.edgesRechecked++
+                sameFaces(facesOf[edge].orEmpty(), faces)
+            }.also { if (it) heldIn = body.answers }
+        }
 
         private fun sameFaces(now: List<Face>, then: List<Face>) = now.size == then.size && now.indices.all { now[it] === then[it] }
     }
@@ -671,3 +689,6 @@ private class RollsAt(private val at: (Double) -> Boolean) : (Double) -> Boolean
 
     override fun invoke(radius: Double): Boolean = known[radius] ?: at(radius).also { known = known + (radius to it) }
 }
+
+/** The faces [face]'s last reading as a fillet ([Rounds.roundOf]) looked at, the face with them: none where it was never read. */
+fun facesReadAsRound(face: Face): Set<Face> = face.roundRead?.faces?.let { it + face }.orEmpty()

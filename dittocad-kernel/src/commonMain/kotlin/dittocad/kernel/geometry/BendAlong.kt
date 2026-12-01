@@ -1,19 +1,140 @@
 package dittocad.kernel.geometry
 
 import dittocad.kernel.math.Vec3
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.hypot
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.math.ulp
 
 /**
  * How the surface bends along a direction that turns by at most m from the nearest of [directions], within [reach] of
- * [p]: its normal curvature along it at most `fixed + perRadius (off + m)²`, and its normal turning along it at most
- * `fixed + perRadius (off + m)`. A plane bends along none; a cylinder only by the direction's share off its axis, at
- * most [BendAlong.off] plus the turn, over its radius, wherever on it; any other surface by its bend there whatever the
- * direction.
+ * [p], read no finer than a bend of [wanted] asks ([BendAlong]). A plane bends along none; a cylinder or a cone along
+ * its lines not at all and across them inwards, by the sine of the direction's angle off them squared; a sphere the
+ * same every way; a B-spline by its pieces' bends along their axes ([SurfaceBends.along]); any other surface by as
+ * much as it bends at all there, either way.
  */
-internal fun Surface.bendAlong(directions: List<Vec3>, p: Vec3, reach: Double): BendAlong = when (this) {
-    is Plane -> BendAlong(0.0, 0.0, 0.0)
-    is Cylinder -> BendAlong(directions.maxOf { (it cross frame.z).length }, 1.0 / radius, 0.0)
-    else -> BendAlong(0.0, 0.0, curvatureBound(p, reach))
+internal fun Surface.bendAlong(directions: List<Vec3>, p: Vec3, reach: Double, wanted: Double = 0.0): BendAlong = when (this) {
+    is Plane -> BendAlong.Flat
+    is Cylinder -> BendAlong.Lined(directions.maxOf { lineAngle(it, frame.z) }, 1.0 / radius)
+    is Cone -> coneAlong(directions, p, reach) ?: BendAlong.Any(curvatureBound(p, reach))
+    is Sphere -> BendAlong.Round(1.0 / radius)
+    is BSplineSurface -> bends.along(directions, p, reach, wanted) ?: BendAlong.Any(curvatureBound(p, reach))
+    else -> BendAlong.Any(curvatureBound(p, reach))
 }
 
-/** How a surface bends along a direction, as [bendAlong] gives it. */
-internal class BendAlong(val off: Double, val perRadius: Double, val fixed: Double)
+/** The angle between [direction] and the line along [line], either way along it. */
+private fun lineAngle(direction: Vec3, line: Vec3): Double = acos(min(1.0, abs(direction dot line) / (direction.length * line.length)))
+
+/**
+ * A cone's bend along a direction: as a cylinder's, about the line through the nearest of its points within [reach] of
+ * [p] to [p], over its least distance from the axis there. Its lines there turn about the axis by no more than the
+ * angle that reach subtends, π reach / (2 ρ) at a distance ρ from it; none where the reach comes to its apex.
+ */
+private fun Cone.coneAlong(directions: List<Vec3>, p: Vec3, reach: Double): BendAlong? {
+    val offset = p - frame.origin
+    val x = offset dot frame.x
+    val y = offset dot frame.y
+    val out = hypot(x, y)
+    val nearest = out - reach
+    if (!(nearest > 0.0)) return null
+    val around = (frame.x * x + frame.y * y) / out
+    val line = around * slope + frame.z
+    val turned = PI * reach / (2.0 * nearest)
+    return BendAlong.Lined(directions.maxOf { lineAngle(it, line) } + turned, 1.0 / (nearest * sqrt(1.0 + slope * slope)))
+}
+
+/**
+ * How a surface bends along a unit direction at most m off the directions it was asked about: its normal curvature,
+ * signed along its own normal, between [low] and [high], and its normal's turn along it at most [turning].
+ */
+internal sealed class BendAlong {
+    abstract fun low(m: Double): Double
+
+    abstract fun high(m: Double): Double
+
+    abstract fun turning(m: Double): Double
+
+    /** A plane's: none. */
+    object Flat : BendAlong() {
+        override fun low(m: Double) = 0.0
+
+        override fun high(m: Double) = 0.0
+
+        override fun turning(m: Double) = 0.0
+    }
+
+    /** A sphere's, its normal outward: inwards by [bend] every way. */
+    class Round(private val bend: Double) : BendAlong() {
+        override fun low(m: Double) = -bend
+
+        override fun high(m: Double) = -bend
+
+        override fun turning(m: Double) = bend
+    }
+
+    /**
+     * A surface of lines bending round them by no more than [bend], its normal outward, the direction within [angle]
+     * of them: inwards by the sine of the angle off them squared times the bend, its normal turning by the sine.
+     */
+    class Lined(private val angle: Double, private val bend: Double) : BendAlong() {
+        private fun sine(m: Double) = sin(min(PI / 2, angle + m))
+
+        override fun low(m: Double) = -sine(m).let { it * it } * bend * ROUNDED
+
+        override fun high(m: Double) = 0.0
+
+        override fun turning(m: Double) = sine(m) * bend * ROUNDED
+    }
+
+    /** As much as the surface bends at all, [bend], either way along any direction. */
+    class Any(private val bend: Double) : BendAlong() {
+        override fun low(m: Double) = -bend
+
+        override fun high(m: Double) = bend
+
+        override fun turning(m: Double) = bend
+    }
+
+    /** A B-spline's: the least and most of its pieces' ([Along]), each at its own angle [offs] off its axis. */
+    class Pieces(private val pieces: List<Along>, private val offs: DoubleArray) : BendAlong() {
+        // Counted loops, where a range's minOf or maxOf made an iterator each call (PERF-38).
+        override fun low(m: Double): Double {
+            var least = pieces[0].low(offs[0] + m)
+            for (i in 1 until pieces.size) least = minOf(least, pieces[i].low(offs[i] + m))
+            return least
+        }
+
+        override fun high(m: Double): Double {
+            var most = pieces[0].high(offs[0] + m)
+            for (i in 1 until pieces.size) most = maxOf(most, pieces[i].high(offs[i] + m))
+            return most
+        }
+
+        override fun turning(m: Double): Double {
+            var most = pieces[0].turning(offs[0] + m)
+            for (i in 1 until pieces.size) most = maxOf(most, pieces[i].turning(offs[i] + m))
+            return most
+        }
+    }
+
+    /** The same along the other normal. */
+    fun flipped(): BendAlong = when (this) {
+        is Flat -> this
+        else -> Flipped(this)
+    }
+
+    private class Flipped(private val bend: BendAlong) : BendAlong() {
+        override fun low(m: Double) = -bend.high(m)
+
+        override fun high(m: Double) = -bend.low(m)
+
+        override fun turning(m: Double) = bend.turning(m)
+    }
+}
+
+/** How much a bound worked in floating point is taken larger, for the rounding of the sums it was worked from. */
+private val ROUNDED = 1.0 + 64 * 1.0.ulp

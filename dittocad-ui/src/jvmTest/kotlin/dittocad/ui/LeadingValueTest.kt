@@ -76,7 +76,7 @@ class LeadingValueTest {
             PlaneCutFeature(PlaneReference.Principal()) to null,
             ConstructionFeature(Datum.Plane()) to null,
             SketchFeature(SketchDefinition()) to null,
-            ImportedFeature("part.step", "") to null,
+            ImportedFeature("part.step") to null,
         )
         kinds.forEach { (definition, field) -> assertEquals(field, leadingSize(definition), "$definition") }
     }

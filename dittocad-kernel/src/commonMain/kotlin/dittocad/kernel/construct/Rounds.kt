@@ -93,6 +93,10 @@ object RoundWork {
     /** How many times a face was read as a fillet of the faces it runs on into, not kept from the same ask before. */
     var roundsIn: Long = 0L
         internal set
+
+    /** How many edges a face's reading as a fillet was checked at, to see the faces beside them stand as they did. */
+    var edgesRechecked: Long = 0L
+        internal set
 }
 
 /** A fillet's cross-section: an arc of [radius] turning through [sweep] radians, round an outside edge where [convex]. */

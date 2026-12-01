@@ -119,6 +119,16 @@ fun Project.apart(suite: Test) {
                 throw GradleException(untagged.joinToString("\n", "These tests read allocated bytes but are not tagged \"$tag\":\n"))
             }
             filter.setIncludePatterns(*asked.get().toTypedArray())
+            // Only the tagged classes are scanned: each class scanned is a JVM started, the rest found to run nothing.
+            val tagged = sources.filter(File::isDirectory).flatMap { it.walkTopDown().filter { file -> file.extension == "kt" } }
+                .map(File::readText).filter { "@Alone" in it || "@Tag(\"$tag\")" in it }
+            setIncludes(
+                tagged.flatMap { text ->
+                    val dir = Regex("^package ([\\w.]+)", RegexOption.MULTILINE).find(text)?.groupValues?.get(1)?.replace('.', '/')
+                    Regex("^(?:internal |private )?class (\\w+)", RegexOption.MULTILINE).findAll(text).map { it.groupValues[1] }
+                        .flatMap { name -> listOf("$dir/$name.class", "$dir/$name\$*.class") }.toList()
+                }.ifEmpty { listOf("-") },
+            )
         }
         doLast {
             val found = reports.map { it.get().asFile }.filter(File::isDirectory)

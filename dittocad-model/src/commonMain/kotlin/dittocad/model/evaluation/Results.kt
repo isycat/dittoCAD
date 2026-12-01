@@ -151,6 +151,11 @@ sealed interface FeatureOutcome {
         val moves: List<Transform>? = null,
         /** Where a face move took its face, as what it made says: out, in, or out on one side and in on the other. */
         val way: FaceWay? = null,
+        /**
+         * The faces of a file's solid a blend row holds as the file made them, at the file's size ([Evaluation.heldBlends]),
+         * each with a face beside it on either side, the two it blends.
+         */
+        val held: Map<FaceName, Pair<FaceName, FaceName>> = emptyMap(),
     ) : FeatureOutcome
 
     data class Failed(val problem: Problem) : FeatureOutcome
@@ -289,6 +294,14 @@ class Evaluation(
      * edit it showed, so the link holds there too without another evaluation.
      */
     val solved: Map<FeatureId, Feature> get() = links.features
+
+    /**
+     * The blend row that holds each face of a file's solid it holds as the file made it: that face is the row's, sized
+     * by the row, though its name is the solid's. Read once from the outcomes, for the evaluation as it stands.
+     */
+    val heldBlends: Map<FaceName, FeatureId> by lazy {
+        buildMap { outcomes.forEach { (id, outcome) -> (outcome as? FeatureOutcome.Done)?.held?.keys?.forEach { put(it, id) } } }
+    }
 
     /** This evaluation with [more] problems found after it, as faces the view could not draw. */
     fun withProblems(more: List<Problem>): Evaluation = if (more.isEmpty()) {

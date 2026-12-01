@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import dittocad.exchange.archive.PackedText
 import dittocad.exchange.step.StepExport
 import dittocad.exchange.step.StepSolid
 import dittocad.kernel.construct.Solids
@@ -26,7 +27,7 @@ class RecoveryHistoryTextTest {
 
     @Test
     fun aFileReadIsWrittenOnceHoweverManyStepsHoldItAndReadBackIntoEach() {
-        val (imported, _) = Part().adding("box", ImportedFeature("box.step", step))
+        val (imported, _) = Part().adding("box", ImportedFeature("box.step", PackedText.of(step)))
         val session = Session(imported.adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")).first, "box")
         repeat(EDITS) { i ->
             val block = session.part.features.last()

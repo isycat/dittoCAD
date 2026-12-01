@@ -1,5 +1,6 @@
 package dittocad.model.evaluation
 
+import dittocad.exchange.archive.PackedText
 import dittocad.exchange.step.ImportedSolid
 import dittocad.kernel.Tasks
 import dittocad.kernel.construct.Chamfers
@@ -46,7 +47,7 @@ private class ReadBlends(val original: Feature, val near: Double, val blends: Li
  * The blends of [feature], a solid read from a file, as [solidsOf] gives the solids of its file; null where the feature
  * is no single solid read from a file. Reads this part and the solid only, so solids are read side by side.
  */
-private fun Part.blendsRead(feature: FeatureId, solidsOf: (String) -> List<ImportedSolid>?): ReadBlends? {
+private fun Part.blendsRead(feature: FeatureId, solidsOf: (PackedText) -> List<ImportedSolid>?): ReadBlends? {
     val original = featureOrNull(feature) ?: return null
     // A solid with faces moved or rotated is made as the file gives it, then moved: its blends stay as the file has them.
     val moved = original.faceLocations.isNotEmpty() || original.faceRotations.isNotEmpty()

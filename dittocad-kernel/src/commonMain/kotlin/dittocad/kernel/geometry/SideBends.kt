@@ -11,7 +11,7 @@ import kotlin.math.sqrt
  * no point of the surface lies that near, only the surface carried straight on past the side ([SideBends.carriedNear]).
  * Null where it lies nearer or past no side, or past a corner.
  */
-internal fun BSplineSurface.carriedBound(p: Vec3, reach: Double, out: () -> Double = { beyond(p) }): Double? {
+internal inline fun BSplineSurface.carriedBound(p: Vec3, reach: Double, out: () -> Double = { beyond(p) }): Double? {
     val uv = parameters(p)
     return if (!sideBends.pastOne(uv) || out() <= reach) null else sideBends.carriedNear(uv, point(uv), reach)
 }
@@ -20,7 +20,7 @@ internal fun BSplineSurface.carriedBound(p: Vec3, reach: Double, out: () -> Doub
  * Whether [bendAbout] gives a bend that [fits], which holding for a bend holds for any smaller: a B-spline's own
  * spread is asked only for a point too sharp for it ([SurfaceBends.fits]), not for the sharpest within reach.
  */
-internal fun Surface.fitsAbout(p: Vec3, reach: Double, out: () -> Double, fits: ValueTest): Boolean {
+internal inline fun Surface.fitsAbout(p: Vec3, reach: Double, out: () -> Double, fits: ValueTest): Boolean {
     if (this !is BSplineSurface) return fits.holds(bendAbout(p, reach, out))
     carriedBound(p, reach, out)?.let { return fits.holds(it) }
     return bends.fits(p, reach, fits)

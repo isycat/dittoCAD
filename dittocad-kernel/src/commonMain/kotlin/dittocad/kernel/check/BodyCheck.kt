@@ -15,7 +15,6 @@ import dittocad.kernel.geometry.isSearched
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.BoxTree
-import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -26,6 +25,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.box
 import dittocad.kernel.topology.facesOutwardAt
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
@@ -131,14 +131,18 @@ object BodyCheck {
         )
     }
 
-    /** How much [body]'s volume changes moved by its box's diagonal, and how far that is, where more than its gaps allow. */
+    /**
+     * How much [body]'s volume changes moved by its box's diagonal, and how far that is, where more than its gaps allow:
+     * the faces' outward areas summed, as their volumes sum them, times the move over 3. Each shell's volume is summed
+     * about its own middle ([MassProperties.of]), so measuring it moved would find nothing.
+     */
     private fun unclosed(body: Body, tolerance: Tolerance): Pair<Double, Double>? {
         if (body.isEmpty) return null
         val d = body.bounds.let { it.max - it.min }
         val shift = d.length
         if (shift == 0.0) return null
         val here = body.properties
-        val change = MassProperties.of(body.transformed(Transform.translation(d))).volume - here.volume
+        val change = -(d dot body.faces.fold(Vec3.ZERO) { sum, face -> sum + face.measure.facing }) / SPACE_DIMENSIONS
         val edges = body.edges.sumOf { edge ->
             (0 until EDGE_PIECES).sumOf { i -> edge.curve.point(edge.at(i)).distanceTo(edge.curve.point(edge.at(i + 1))) }
         }
@@ -327,7 +331,7 @@ object BodyCheck {
 
         // Each loose edge's box grown by as far off it a finding may be and still be the edge's.
         private val looseTree: BoxTree by lazy {
-            BoxTree(loose.map { (edge, by) -> edge.bounds.grown(by * FIT_MARGIN + tolerance.linear) })
+            BoxTree(loose.map { (edge, by) -> edge.box.grown(by * FIT_MARGIN + tolerance.linear) })
         }
         private val ends: List<Pair<Vertex, Vec3>> by lazy {
             operands.flatMap { it.edges }.flatMap {
@@ -633,7 +637,7 @@ object BodyCheck {
     }
 
     /**
-     * How a loop lies on its face: the [box] of its edges, and whether what it bounds lies within that box, [boxed]. A
+     * How a loop lies on its face: the [box] of its edges ([Edge.box]), and whether what it bounds lies within that box, [boxed]. A
      * loop that closes without a turn round a plane, a cylinder or a cone bounds a piece of the surface within its own
      * edges' box, since no point of such a surface lies further out than the edges round it; a point outside that box
      * is outside what the loop bounds, and a line from the point crosses the loop an even number of times, so leaving
@@ -651,7 +655,7 @@ object BodyCheck {
         // Where the surface does not repeat, no loop turns round it.
         val turns = { outcomeOf { loop.parameterPolyline(face.surface, face.forward).windings(period) }.orNull() }
         val bounding = face.surface is Plane || face.surface is Cylinder || face.surface is Cone
-        return Lay(loop.coedges.map { it.edge.bounds }.reduce(Aabb::union), bounding && (period == null || turns() == 0))
+        return Lay(loop.coedges.map { it.edge.box }.reduce(Aabb::union), bounding && (period == null || turns() == 0))
     }
 
     /**

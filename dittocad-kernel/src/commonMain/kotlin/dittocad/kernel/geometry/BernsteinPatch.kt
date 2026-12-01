@@ -122,13 +122,20 @@ internal class BernsteinPatch(val p: Int, val q: Int, val parts: Int, val c: Dou
      * pair of coefficients by its share.
      */
     private fun addTimes(k: Int, other: BernsteinPatch, l: Int, scale: Double, out: DoubleArray) {
-        val (pp, qq) = (p + other.p) to (q + other.q)
-        val (mineU, otherU, bothU) = Triple(binomials(p), binomials(other.p), binomials(pp))
-        val (mineV, otherV, bothV) = Triple(binomials(q), binomials(other.q), binomials(qq))
+        // Named one by one, not taken apart from pairs and triples, which made one a row.
+        val pp = p + other.p
+        val qq = q + other.q
+        val mineU = binomials(p)
+        val otherU = binomials(other.p)
+        val bothU = binomials(pp)
+        val mineV = binomials(q)
+        val otherV = binomials(other.q)
+        val bothV = binomials(qq)
         val across = DoubleArray(other.q + 1)
         // Each pair of rows, this one's i-th and the other's a-th, adds into the product's (i + a)-th.
         for (rows in 0 until (p + 1) * (other.p + 1)) {
-            val (i, a) = rows / (other.p + 1) to rows % (other.p + 1)
+            val i = rows / (other.p + 1)
+            val a = rows % (other.p + 1)
             val alongU = mineU[i] * otherU[a] / bothU[i + a]
             for (b in 0..other.q) across[b] = otherV[b] * other.at(a, b, l)
             for (j in 0..q) {

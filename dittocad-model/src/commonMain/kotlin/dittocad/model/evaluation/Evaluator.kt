@@ -19,6 +19,7 @@ import dittocad.code.parseMaths
 import dittocad.code.readNames
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
+import dittocad.exchange.archive.PackedText
 import dittocad.exchange.step.ImportedSolid
 import dittocad.exchange.step.StepException
 import dittocad.exchange.step.motionOf
@@ -51,6 +52,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.EdgeChains
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.keptOrCarried
 import dittocad.kernel.topology.renamed
 import dittocad.kernel.topology.transformed
 import dittocad.model.document.Axis
@@ -228,13 +230,13 @@ class Evaluator(
     }
 
     /** The solids the STEP file [step] that [part] holds reads as, read once for every evaluation of it. */
-    internal fun solidsOf(part: Part, step: String, leave: Boolean = false): List<ImportedSolid> =
+    internal fun solidsOf(part: Part, step: PackedText, leave: Boolean = false): List<ImportedSolid> =
         evaluatorOf(part.id).stepFiles.solidsOf(step, leave)
 
     private fun evaluatorOf(part: PartId): PartEvaluator = parts.getOrPut(part) { PartEvaluator(tolerance, scripts, tasks) }
 
     /** The solids of the STEP file [step] that [part] holds, where they are read already ([readAhead]); null where not. Reads nothing. */
-    internal fun keptSolidsOf(part: Part, step: String): List<ImportedSolid>? = parts[part.id]?.stepFiles?.kept?.get(step)
+    internal fun keptSolidsOf(part: Part, step: PackedText): List<ImportedSolid>? = parts[part.id]?.stepFiles?.kept?.get(step)
 
     /**
      * Gives [to] the solids of every file [document]'s parts hold that this has read and [to] has not: a document read
@@ -1671,10 +1673,12 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             }.filterValues { it.isNotEmpty() }
             madeWithAnother(blending)?.let { return it }
             val held = on.filterKeys { it !in blending }.filterValues { body -> heldIn.of(body).isNotEmpty() }
+            // The file's own blends the row holds at the file's size: their faces are the row's to size.
+            val heldFaces = on.values.flatMap { body -> heldIn.of(body).flatMap { blend -> blend.besides(body) } }.toMap()
             if (blending.isEmpty() &&
                 held.isNotEmpty()
             ) {
-                return Computed(held, emptyList(), FeatureOutcome.Done(modified = held.keys.toList()))
+                return Computed(held, emptyList(), FeatureOutcome.Done(modified = held.keys.toList(), held = heldFaces))
             }
             if (blending.isEmpty()) {
                 throw FeatureFailure(
@@ -1691,7 +1695,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                         kernel(definition.blendOf(on, its, by, named, tolerance))
                     }
             }
-            return Computed(results, emptyList(), FeatureOutcome.Done(modified = results.keys.toList()))
+            return Computed(results, emptyList(), FeatureOutcome.Done(modified = results.keys.toList(), held = heldFaces))
         }
 
         /** The other fillet rows that [feature], a fillet, is made together with where their edges meet ([joins]). */
@@ -3529,10 +3533,25 @@ private fun Map<BodyId, Body>.blending(definition: BlendFeature): Map<BodyId, Li
 internal fun blendedEdges(definition: BlendFeature, id: BodyId, body: Body): List<Edge> {
     if (definition.on.isNotEmpty() && id !in definition.on) return emptyList()
     if (id in definition.bodies) return Blends.sharp(body, body.edges)
+    // Read from the faces it names and those beside them alone, unless it follows chains: kept for a body a move made
+    // from this one where it made none of them anew, as each step of a drag elsewhere in the solid does.
+    if (definition.chains.isNotEmpty()) return edgesNamed(definition, body)
+    return body.keptOrCarried(BlendedEdgesOf(definition)) {
+        val names = definition.edges.flatMap { listOf(FaceName(it.first.value), FaceName(it.second.value)) } +
+            definition.faces.map { FaceName(it.value) }
+        val read = body.facesAnsweringAny(names).flatMapTo(HashSet()) { body.facesBeside(it) + it }
+        edgesNamed(definition, body) to read
+    }
+}
+
+/** The key a blend's edges ([blendedEdges]) are kept with on a body by. */
+private data class BlendedEdgesOf(val definition: BlendFeature)
+
+private fun edgesNamed(definition: BlendFeature, body: Body): List<Edge> {
     val named = definition.edges.flatMap { Blends.edgesBetween(body, FaceName(it.first.value), FaceName(it.second.value)) }
     val chained = definition.chains.flatMap { chainOn(body, it) }
     val faces = definition.faces.map { FaceName(it.value) }
-    val round = body.faces.filter { face -> faces.any { it in face.origins } }.flatMap { it.edges }
+    val round = body.facesAnsweringAny(faces).flatMap { it.edges }
     return (named + chained + round).distinct()
 }
 
@@ -3546,7 +3565,7 @@ private fun chainOn(body: Body, chain: EdgeChain): List<Edge> {
     val found = LinkedHashSet<Edge>()
     for (piece in chain.edges.flatMap { Blends.edgesBetween(body, FaceName(it.first.value), FaceName(it.second.value)) }) {
         if (piece in found) continue
-        val reference = body.faces.firstOrNull { face -> along in face.origins && piece in face.edges }
+        val reference = body.facesAnswering(along).firstOrNull { face -> piece in face.edges }
         found += reference?.let { EdgeChains.chainOf(body.faces, piece, it) } ?: listOf(piece)
     }
     return found.toList()

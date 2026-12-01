@@ -61,6 +61,7 @@ import dittocad.model.document.PartId
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.locationHolderOf
 import dittocad.model.evaluation.DatumGeometry
+import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.OwnMotion
 import dittocad.model.evaluation.baseOf
 import dittocad.model.evaluation.faceMoving
@@ -1353,7 +1354,14 @@ private fun sizeHandlesOf(session: Session, feature: FeatureId): List<Handle> = 
             sketchOf(session, sketch)
         } + ballHandlesOf(it, values, null, scope)
         ).map { handle -> motion?.let(handle::carried) ?: handle } +
-        madeHandlesOf(it, values, session.view.shown, session.evaluation.turnOf(feature), session.evaluation.pathLengthOf(feature))
+        madeHandlesOf(
+            it,
+            values,
+            session.view.shown,
+            session.evaluation.turnOf(feature),
+            session.evaluation.pathLengthOf(feature),
+            (session.evaluation.outcomes[feature] as? FeatureOutcome.Done)?.held.orEmpty(),
+        )
 }.orEmpty() + session.offsetHandlesOf(feature) + session.ownScriptHandlesOf(feature) + session.codeFaceHandlesOf(feature)
 
 /** The handles of [feature]'s script's roles, where its own location and rotation take what it makes. */
@@ -1430,7 +1438,8 @@ private fun compositeFaceHandles(session: Session, face: FaceKey): Pair<FeatureI
 private fun madeFaceHandles(session: Session, face: FaceKey, of: (FeatureId) -> List<Handle>): Pair<FeatureId?, List<Handle>>? {
     val original = session.part.originalOf(face.face.name)
     if (original != face.face.name) return copyHandles(session, face, original, of)
-    val maker = makerOf(face)
+    // A face of a file's solid a blend row holds is the row's, though named after the solid.
+    val maker = session.evaluation.heldBlends[face.face.name] ?: makerOf(face)
     val mesh = session.view.shown.meshOf(face)
     // A tool volume's face is the cut's to size, never a face of the model to press or pull.
     val tool = toolOf(face.body) != null

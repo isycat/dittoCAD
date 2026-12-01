@@ -112,6 +112,24 @@ data class EdgeKey(val body: String, val edge: Edge, val faces: Set<FaceName>)
 data class VertexKey(val body: String, val vertex: Vertex, val faces: Set<FaceName>)
 
 /**
+ * The names of the few faces an edge bounds or a vertex meets, in one array, in the order of the set they are [held]
+ * from: equal to any set of the same names. A hash set for each of a large file's edges and vertices took several times
+ * the room of the names it held.
+ */
+class FaceNames private constructor(private val names: Array<FaceName>) : AbstractSet<FaceName>() {
+    override val size: Int get() = names.size
+
+    override fun iterator(): Iterator<FaceName> = names.iterator()
+
+    override fun contains(element: FaceName): Boolean = names.any { it == element }
+
+    companion object {
+        /** The names of [set], in its order. */
+        fun held(set: Set<FaceName>): Set<FaceName> = set as? FaceNames ?: FaceNames(set.toTypedArray())
+    }
+}
+
+/**
  * Bodies drawn in order, with where each one's faces start among theirs, how many faces they have, and where each id
  * stands among them: found once, however many scenes draw them after their own ([Scene]). The volumes of every part but
  * the one being edited, drawn alike at each step of its edit.

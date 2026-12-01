@@ -3,8 +3,7 @@ package dittocad.kernel
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
-import dittocad.kernel.mesh.BodyMesh
-import dittocad.kernel.mesh.FaceMesh
+import dittocad.kernel.mesh.MovedPoints
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.mesh.movedTo
 import dittocad.kernel.topology.transformed
@@ -33,14 +32,18 @@ class MovedBodyWorkTest {
     @Test
     fun aMovedMeshMovesNoPointUntilOneIsRead() {
         val mesh = Tessellator(0.01).mesh(block).orThrow()
-        val counted = mesh.faces.map { Counted(it.positions) }
-        val source = BodyMesh(mesh.faces.mapIndexed { i, f -> FaceMesh(f.face, counted[i], f.normals, f.triangles) }, mesh.edges)
-        val moved = source.movedTo(block.transformed(step), block, step)
-        assertEquals(0, counted.sumOf { it.read }, "moving reads no point")
-        assertTrue(moved.faces[0].positions[0].distanceTo(mesh.faces[0].positions[0] + OFF) < NEAR, "a point read is moved")
-        assertEquals(counted[0].size, counted[0].read, "its face's points moved together, once")
-        moved.faces[0].positions.forEach { it }
-        assertEquals(counted[0].size, counted[0].read, "and never again")
+        val moved = mesh.movedTo(block.transformed(step), block, step)
+        assertTrue(moved.faces.all { it.positions is MovedPoints && it.normals is MovedPoints }, "each face's points moved as read")
+        // A face's points kept as numbers are copied as a mesh is made, so its moved points are counted moved from a list
+        // that counts what is read of it.
+        val counted = Counted(mesh.faces[0].positions)
+        val points = MovedPoints(counted, step, points = true)
+        assertEquals(0, counted.read, "moving reads no point")
+        assertTrue(points[0].distanceTo(mesh.faces[0].positions[0] + OFF) < NEAR, "a point read is moved")
+        assertTrue(moved.faces[0].positions[0].distanceTo(mesh.faces[0].positions[0] + OFF) < NEAR, "the mesh's too")
+        assertEquals(counted.size, counted.read, "its face's points moved together, once")
+        points.forEach { it }
+        assertEquals(counted.size, counted.read, "and never again")
     }
 
     @Test

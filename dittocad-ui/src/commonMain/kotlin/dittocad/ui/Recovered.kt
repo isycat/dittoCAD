@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import dittocad.exchange.archive.PackedText
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.AssemblyId
 import dittocad.model.document.BodyId
@@ -52,12 +53,12 @@ class RecoveryKept internal constructor(
      * each step wrote the whole file again.
      */
     fun text(): String {
-        val texts = LinkedHashMap<String, Int>()
+        val texts = LinkedHashMap<PackedText, Int>()
         val steps = { list: List<Pair<Document, Hiding>> -> JsonArray(list.map { stepOf(it, texts) }) }
         return buildJsonObject {
             put(KEPT_PAST, steps(history.first))
             put(KEPT_FUTURE, steps(history.second))
-            put(KEPT_TEXTS, JsonArray(texts.keys.map(::JsonPrimitive)))
+            put(KEPT_TEXTS, JsonArray(texts.keys.map { JsonPrimitive(it.text()) }))
             put(KEPT_HIDING, hidingOf(hiding))
             put(KEPT_IN_PART, JsonPrimitive(inPart))
             put(KEPT_SEEN_AS, JsonPrimitive(seenAs.value))
@@ -71,7 +72,7 @@ class RecoveryKept internal constructor(
 /** Gives [this] session back the history, the view and the picks [state] holds, as [recoveryState] wrote them. */
 fun Session.restoreRecovery(state: String) {
     val kept = Json.parseToJsonElement(state).jsonObject
-    val texts = kept[KEPT_TEXTS]?.jsonArray.orEmpty().map { checkNotNull(it.jsonPrimitive.contentOrNull) }
+    val texts = kept[KEPT_TEXTS]?.jsonArray.orEmpty().map { PackedText.of(checkNotNull(it.jsonPrimitive.contentOrNull)) }
     fun steps(key: String) = kept[key]?.jsonArray.orEmpty().map { stepFrom(it, texts) }
     history = steps(KEPT_PAST) to steps(KEPT_FUTURE)
     kept[KEPT_HIDING]?.let { view.hiding = hidingFrom(it) }
@@ -88,18 +89,18 @@ fun Session.restoreRecovery(state: String) {
  * A step written as text, each file's text its solids were read from left out and said by its number in [texts], where
  * it is written once: a step of the RC buggy wrote the whole file.
  */
-private fun stepOf(step: Pair<Document, Hiding>, texts: MutableMap<String, Int>): JsonElement = buildJsonObject {
+private fun stepOf(step: Pair<Document, Hiding>, texts: MutableMap<PackedText, Int>): JsonElement = buildJsonObject {
     val at = LinkedHashMap<String, JsonElement>()
     val document = step.first.copy(
         parts = step.first.parts.map { part ->
             part.copy(
                 features = part.features.map { feature ->
                     val imported = feature.definition as? ImportedFeature
-                    if (imported == null || imported.step.isEmpty()) {
+                    if (imported == null || imported.step.isEmpty) {
                         feature
                     } else {
                         at["${part.id.value}$TEXT_OF${feature.id.value}"] = JsonPrimitive(texts.getOrPut(imported.step) { texts.size })
-                        feature.copy(definition = imported.copy(step = ""))
+                        feature.copy(definition = imported.copy(step = PackedText.EMPTY))
                     }
                 },
             )
@@ -111,7 +112,7 @@ private fun stepOf(step: Pair<Document, Hiding>, texts: MutableMap<String, Int>)
 }
 
 /** A step as [stepOf] wrote it, each file's text put back from [texts]; one written whole, as before, read as it is. */
-private fun stepFrom(step: JsonElement, texts: List<String>): Pair<Document, Hiding> {
+private fun stepFrom(step: JsonElement, texts: List<PackedText>): Pair<Document, Hiding> {
     val kept = step.jsonObject
     val written = DocumentFormat.decode(checkNotNull(kept[KEPT_DOCUMENT]?.jsonPrimitive?.contentOrNull) { "a step with no document" })
     val at = kept[KEPT_TEXTS]?.jsonObject.orEmpty()

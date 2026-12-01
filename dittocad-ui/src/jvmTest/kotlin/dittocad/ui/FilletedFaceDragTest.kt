@@ -4,6 +4,7 @@ import dittocad.exchange.step.StepExport
 import dittocad.exchange.step.StepSolid
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Frame
@@ -58,11 +59,36 @@ class FilletedFaceDragTest {
         assertEquals(rows, session.part.features.map { it.name }, "the plate's own top moved: no extension or cut added")
     }
 
+    /**
+     * Wabeco's tapped hole: the round of a file's solid, held by its Fillet row at the file's size, dragged on its own
+     * face resizes that row and adds nothing. A face move of it would shrink the round each step while the row still held
+     * the file's size, so the row took it off and made it anew every step, and the part never changed.
+     */
+    @Test
+    fun theRoundOfAFilesSolidDraggedResizesItsFilletRow() {
+        val fillet = session.part.features.single { it.definition is BlendFeature }
+        val rows = session.part.features.map { it.name }
+        val round = session.scene.faces.single { it.face.surface is Cylinder }
+        session.view.select(round)
+        val (key, handles) = assertNotNull(handlesShown(session))
+        assertEquals(fillet.id, key, "the round's own row sizes it")
+        val handle = handles.single()
+        session.beginGesture()
+        // The handle's length is the share of the radius the round's middle stands off the edge.
+        session.dragTo(key, checkNotNull(handle.drag(handle.length * SMALLER / ROUND)))
+        session.endGesture()
+        assertEquals(emptyList(), session.evaluation.problems)
+        assertEquals(rows, session.part.features.map { it.name }, "the round resized: no face move added")
+        val resized = session.scene.faces.single { it.face.surface is Cylinder }.face.surface as Cylinder
+        assertEquals(SMALLER, resized.radius, 1e-6, "the round's radius")
+    }
+
     private companion object {
         const val LONG = 40.0
         const val WIDE = 30.0
         const val HIGH = 10.0
         const val ROUND = 2.0
         const val UP = 25.0
+        const val SMALLER = 1.5
     }
 }

@@ -136,8 +136,7 @@ class SnapTrees(val scene: Scene, previous: SnapTrees? = null) {
         val pieces = ArrayList<SnapEdgePiece>()
         nearBodies(aim, pixel, reach) { _, run, body ->
             near(body.segmentTree, screenOf(run, aim), pixel, reach) { at ->
-                val (from, to) = body.segments[at]
-                pieces += SnapEdgePiece(body.body.id, drawnAt(run, from) to drawnAt(run, to))
+                pieces += SnapEdgePiece(body.body.id, drawnAt(run, body.segments.from(at)) to drawnAt(run, body.segments.to(at)))
             }
         }
         return pieces
@@ -186,14 +185,14 @@ class SnapTrees(val scene: Scene, previous: SnapTrees? = null) {
         }
 
         /** The pieces of its edges as drawn. */
-        val segments: List<Pair<Vec3, Vec3>> by lazy { body.mesh.edges.flatMap { it.points.zipWithNext() } }
+        val segments: EdgeRuns by lazy { EdgeRuns(body.mesh.edges.map { it.points }) }
 
         val placeTree by lazy { SightTree.ofPoints(places.map { it.first }) }
-        val segmentTree by lazy { SightTree.ofPieces(segments.map { (a, b) -> listOf(a, b) }) }
+        val segmentTree by lazy { SightTree.ofPieces(List(segments.size) { listOf(segments.from(it), segments.to(it)) }) }
 
         /** A box holding its places and pieces, lowest x, y, z then highest; null with none. */
         val box: DoubleArray? by lazy {
-            val points = places.map { it.first } + segments.flatMap { (a, b) -> listOf(a, b) }
+            val points = places.map { it.first } + (0 until segments.size).flatMap { listOf(segments.from(it), segments.to(it)) }
             if (points.isEmpty()) return@lazy null
             val box = DoubleArray(2 * AXES) { if (it < AXES) Double.POSITIVE_INFINITY else Double.NEGATIVE_INFINITY }
             for (point in points) {
@@ -218,3 +217,31 @@ class SnapTrees(val scene: Scene, previous: SnapTrees? = null) {
 
 /** The ray from the eye through [pixel]. */
 internal fun Aim.rayAt(pixel: Offset) = camera.ray(pixel.x.toDouble(), pixel.y.toDouble(), size.first, size.second)
+
+/**
+ * The pieces of edges drawn through [runs] of points, each between two points one after the other of a run, in the runs'
+ * order: read from the runs themselves, never kept as a pair of points each, which held more than the points did on a
+ * large file (the RC buggy's 575 thousand pieces, 2026-12-01).
+ */
+internal class EdgeRuns(private val runs: List<List<Vec3>>) {
+    // Where the pieces of each run start among all of them, and past the last.
+    private val starts: IntArray = runs.runningFold(0) { at, run -> at + maxOf(run.size - 1, 0) }.toIntArray()
+
+    val size: Int get() = starts.last()
+
+    /** Where the piece at [index] starts. */
+    fun from(index: Int): Vec3 = runOf(index).let { run -> runs[run][index - starts[run]] }
+
+    /** Where the piece at [index] ends. */
+    fun to(index: Int): Vec3 = runOf(index).let { run -> runs[run][index - starts[run] + 1] }
+
+    // The run holding the piece at [index]: the last whose pieces start at or before it, of those with pieces.
+    private fun runOf(index: Int): Int {
+        // The common library's search: IntArray's own is the JVM's alone, and the web build has none.
+        val found = starts.asList().binarySearch(index, 0, runs.size)
+        if (found < 0) return -found - 2
+        var run = found
+        while (starts[run + 1] == index) run++
+        return run
+    }
+}

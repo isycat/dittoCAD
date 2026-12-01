@@ -5,6 +5,9 @@ import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
+import dittocad.kernel.mesh.xAt
+import dittocad.kernel.mesh.yAt
+import dittocad.kernel.mesh.zAt
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -75,44 +78,39 @@ internal object MeshOverlap {
     }
 
     /**
-     * A mesh's triangles in its own frame, nine numbers each, their boxes in a tree, and where the mesh is placed ([at]):
-     * a point or triangle of another mesh is carried into this one's frame to be asked about, never this mesh into
-     * another's.
+     * A mesh's triangles in its own frame, nine numbers each, and their boxes in a tree: the same wherever the mesh is
+     * placed, so every part placing the same mesh reads one ([Placed]). Each part placing its own copy held the buggy's
+     * meshes over again as numbers and boxes, a part for each of its 642 placings of 198 solids.
      */
-    class Placed(mesh: BodyMesh, val at: Transform) {
+    class Triangles(mesh: BodyMesh) {
         private val corners: DoubleArray
         private val count: Int
-        private val own: Aabb
 
-        /** How a point where the mesh is placed is carried into its own frame. */
-        val back: Transform = at.inverse()
+        /** The mesh's box in its own frame. */
+        val own: Aabb
 
         /** The triangles' boxes, in the mesh's own frame. */
         val tree: BoxTree
 
-        /** The mesh's box where it is placed. */
-        val box: Aabb
-
-        /** The mesh's first corner where it is placed: whether it lies inside another mesh tells whether all of it does, where none of their triangles meet. */
-        private val first: Vec3?
+        /** The mesh's first corner in its own frame, where it has one. */
+        val first: Vec3?
 
         init {
             val all = mesh.faces.sumOf { it.triangles.size }
             corners = DoubleArray(all * AXES)
             var next = 0
             mesh.faces.forEach { face ->
+                val points = face.positions
                 face.triangles.forEach { index ->
-                    val p = face.positions[index]
-                    corners[next++] = p.x
-                    corners[next++] = p.y
-                    corners[next++] = p.z
+                    corners[next++] = points.xAt(index)
+                    corners[next++] = points.yAt(index)
+                    corners[next++] = points.zAt(index)
                 }
             }
             count = all / CORNERS
             own = boxOf(corners)
-            box = if (at == Transform.IDENTITY) own else at.placed(own)
             tree = BoxTree(List(count) { triangleBox(it) })
-            first = if (count == 0) null else at.point(Vec3(corners[0], corners[1], corners[2]))
+            first = if (count == 0) null else Vec3(corners[0], corners[1], corners[2])
         }
 
         private fun triangleBox(t: Int): Aabb {
@@ -141,9 +139,6 @@ internal object MeshOverlap {
             }
         }
 
-        /** Whether a corner of [other]'s mesh lies inside this one: where no triangle of either comes near the other, all of it does, or none. */
-        fun holdsAnyOf(other: Placed): Boolean = other.first?.let { back.point(it) }?.let { inside(it) } ?: false
-
         /** The middle of triangle [t] stepped [by] against its outward normal, in the mesh's own frame; null where it has no area. */
         fun middleInward(t: Int, by: Double): Vec3? {
             val base = t * TRIANGLE
@@ -162,7 +157,7 @@ internal object MeshOverlap {
          * Whether [p], in the mesh's own frame, is inside the mesh: a ray up Z from it, nudged off the mesh's edges,
          * crosses it an odd number of times. Only the triangles whose boxes the ray meets are asked, and none is listed.
          */
-        private fun inside(p: Vec3): Boolean {
+        fun inside(p: Vec3): Boolean {
             if (!own.contains(p)) return false
             val x = p.x + NUDGE
             val y = p.y + NUDGE * NUDGE_Y
@@ -186,6 +181,38 @@ internal object MeshOverlap {
             return u >= 0.0 && v >= 0.0 && w >= 0.0 &&
                 u * corners[base + 2] + v * corners[base + AXES + 2] + w * corners[base + 2 * AXES + 2] > z
         }
+    }
+
+    /**
+     * A mesh's [triangles], in its own frame, and where the mesh is placed ([at]): a point or triangle of another mesh is
+     * carried into this one's frame to be asked about, never this mesh into another's.
+     */
+    class Placed(val triangles: Triangles, val at: Transform) {
+        constructor(mesh: BodyMesh, at: Transform) : this(Triangles(mesh), at)
+
+        /** How a point where the mesh is placed is carried into its own frame. */
+        val back: Transform = at.inverse()
+
+        /** The triangles' boxes, in the mesh's own frame. */
+        val tree: BoxTree get() = triangles.tree
+
+        /** The mesh's box where it is placed. */
+        val box: Aabb = if (at == Transform.IDENTITY) triangles.own else at.placed(triangles.own)
+
+        /** The mesh's first corner where it is placed: whether it lies inside another mesh tells whether all of it does, where none of their triangles meet. */
+        private val first: Vec3? = triangles.first?.let(at::point)
+
+        /** Triangle [t]'s nine numbers carried by [into], written into [out]. */
+        fun cornersInto(t: Int, into: Transform, out: DoubleArray) = triangles.cornersInto(t, into, out)
+
+        /** Whether a corner of [other]'s mesh lies inside this one: where no triangle of either comes near the other, all of it does, or none. */
+        fun holdsAnyOf(other: Placed): Boolean = other.first?.let { back.point(it) }?.let { triangles.inside(it) } ?: false
+
+        /** The middle of triangle [t] stepped [by] against its outward normal, in the mesh's own frame; null where it has no area. */
+        fun middleInward(t: Int, by: Double): Vec3? = triangles.middleInward(t, by)
+
+        /** Whether [p], in the mesh's own frame, is inside the mesh and further than [depth] from every one of its triangles. */
+        fun deepInside(p: Vec3, depth: Double): Boolean = triangles.deepInside(p, depth)
     }
 
     private fun boxOf(corners: DoubleArray): Aabb {

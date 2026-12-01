@@ -11,6 +11,7 @@ import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.box
 import dittocad.kernel.topology.locate
 import kotlin.math.abs
 
@@ -45,7 +46,7 @@ internal class Piercings(private val tolerance: Tolerance) {
             .filter { (edge, face) ->
                 val beside = across.getValue(edge)
                 face !in beside && beside.all { shellOf[it] == shellOf[face] } &&
-                    !misses(face.surface, edge.bounds, face.bounds, tolerance.linear)
+                    !misses(face.surface, edge.box, face.box, tolerance.linear)
             }
             .firstNotNullOfOrNull { (edge, face) ->
                 CheckWork.pierced++
@@ -60,12 +61,12 @@ internal class Piercings(private val tolerance: Tolerance) {
      * against every face, and every edge against the fresh faces, so only the boxes near what is fresh are swept.
      */
     private fun pairs(edges: List<Edge>, faces: List<Face>, across: Map<Edge, List<Face>>, fresh: Set<Face>?): List<Pair<Edge, Face>> {
-        if (fresh == null) return overlapping(edges, faces, tolerance.linear, Edge::bounds, Face::bounds)
+        if (fresh == null) return overlapping(edges, faces, tolerance.linear, Edge::box, Face::box)
         val edgeAt = edges.withIndex().associate { (index, edge) -> edge to index }
         val faceAt = faces.withIndex().associate { (index, face) -> face to index }
         val besideFresh = edges.filter { edge -> across.getValue(edge).any { it in fresh } }
-        val near = overlapping(besideFresh, faces, tolerance.linear, Edge::bounds, Face::bounds) +
-            overlapping(edges, faces.filter { it in fresh }, tolerance.linear, Edge::bounds, Face::bounds)
+        val near = overlapping(besideFresh, faces, tolerance.linear, Edge::box, Face::box) +
+            overlapping(edges, faces.filter { it in fresh }, tolerance.linear, Edge::box, Face::box)
         return near.distinct().sortedWith(compareBy({ edgeAt.getValue(it.first) }, { faceAt.getValue(it.second) }))
     }
 

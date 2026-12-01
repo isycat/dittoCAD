@@ -43,16 +43,8 @@ internal object ChamferChains {
         val own = chain.stretches.first { face in it.faces }
         val size = chain.size * (1.0 - distance / own.closesAt)
         return outcomeOf {
-            when {
-                abs(size) <= fine.linear -> chain.sharp
-                size < 0.0 -> fail(
-                    FailureKind.INVALID_INPUT,
-                    Message.say(CLOSES, Message.Size.Length(own.closesAt)),
-                    faces = chain.names.toList(),
-                    fix = Message.say("pull it out {} at most", Message.Size.Length(own.closesAt)),
-                )
-                else -> cut(chain, size, distance, fine, tolerance)
-            }
+            // Pulled out to where it closes or past, the chamfer is gone and its edges sharp, carrying on so (KB-30).
+            if (size <= fine.linear) chain.sharp else cut(chain, size, distance, fine, tolerance)
         }
     }
 
@@ -111,8 +103,6 @@ internal object ChamferChains {
         return new.surface::class == was.surface::class &&
             new.edges.all { abs(moved.signedDistance(it.midpoint)) <= tolerance.linear * EVEN }
     }
-
-    private const val CLOSES = "the chamfer closes to a sharp edge once pulled out {}, and goes no further"
 
     /** What the faces cut anew are named after until each is named for its stretch. */
     private const val CUT = "chamfer~"

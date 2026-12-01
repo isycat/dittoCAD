@@ -17,6 +17,7 @@ import dittocad.kernel.geometry.Follow
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Meet
+import dittocad.kernel.geometry.Parabola
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
@@ -1107,12 +1108,13 @@ internal class Arrangement(
     }
 }
 
-/** The span of [curve]'s parameters about [box]: a closed curve's turn, a traced one's whole run, a line's across the box. */
+/** The span of [curve]'s parameters about [box]: a closed curve's turn, a traced one's whole run, a line's across the box, a parabola's through it. */
 private fun spanNear(curve: Curve, box: Aabb): Pair<Double, Double>? {
     curve.period?.let { return 0.0 to it }
     return when (curve) {
         is IntersectionCurve -> curve.knots.first() to curve.knots.last()
         is Line -> box.corners.map { curve.parameter(it) }.let { it.min() to it.max() }
+        is Parabola -> curve.spanWithin(box, box.size.length)
         else -> null
     }
 }

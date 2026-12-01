@@ -51,16 +51,23 @@ internal class Numerators(patch: SpanPatch) {
         least = w.least()
         single = first.takeIf { w.p == 0 && w.q == 0 }
         check(least > 0.0) { "a span's weights are positive" }
-        val (nu, nv) = n.derivative(true, du) to n.derivative(false, dv)
-        val (wu, wv) = w.derivative(true, du) to w.derivative(false, dv)
-        val (wuu, wuv, wvv) = Triple(wu.derivative(true, du), wu.derivative(false, dv), wv.derivative(false, dv))
-        listOf(1 to 0 to wu, 0 to 1 to wv, 2 to 0 to wuu, 1 to 1 to wuv, 0 to 2 to wvv).forEach { (ab, d) ->
-            weights[index(ab.first, ab.second)] =
-                d.most()
-        }
+        val nu = n.derivative(true, du)
+        val nv = n.derivative(false, dv)
+        val wu = w.derivative(true, du)
+        val wv = w.derivative(false, dv)
+        val wuu = wu.derivative(true, du)
+        val wuv = wu.derivative(false, dv)
+        val wvv = wv.derivative(false, dv)
+        weights[index(1, 0)] = wu.most()
+        weights[index(0, 1)] = wv.most()
+        weights[index(2, 0)] = wuu.most()
+        weights[index(1, 1)] = wuv.most()
+        weights[index(0, 2)] = wvv.most()
         val s = { a: Int, b: Int -> atMiddle[a][b] }
         // Each second derivative worked once, for the plain form and the polynomials less alike.
-        val (nuu, nuv, nvv) = Triple(nu.derivative(true, du), nu.derivative(false, dv), nv.derivative(false, dv))
+        val nuu = nu.derivative(true, du)
+        val nuv = nu.derivative(false, dv)
+        val nvv = nv.derivative(false, dv)
         plain = single?.let { listOf(nu, nv, nuu, nuv, nvv) }
         less = arrayOfNulls(ORDERS)
         less[index(0, 0)] = n
@@ -179,7 +186,10 @@ internal fun index(a: Int, b: Int): Int = (a + b) * (a + b + 1) / 2 + b
  * derivatives themselves as the span is halved, a rational patch's as well. Given [along], a unit direction, of the
  * patch's offset along it.
  */
-internal fun SpanPatch.quotientBounds(along: Vec3? = null): SpanPatch.Bounds = numerators.let { k ->
+internal fun SpanPatch.quotientBounds(along: Vec3? = null): SpanPatch.Bounds = numerators.quotientBounds(along)
+
+/** [SpanPatch.quotientBounds] from these polynomials, kept by whoever made them. */
+internal fun Numerators.quotientBounds(along: Vec3? = null): SpanPatch.Bounds = let { k ->
     val off = k.off(along)
     val size = { x: Vec3 -> if (along == null) x.length else abs(x dot along) }
     val quotient = Array(TWO + 1) { a ->

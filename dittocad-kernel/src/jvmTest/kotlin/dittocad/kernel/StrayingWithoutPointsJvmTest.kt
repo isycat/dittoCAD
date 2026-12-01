@@ -18,7 +18,9 @@ import kotlin.test.assertTrue
  * How far a triangle and each of its sides stray from a surface given by a formula is asked of the surface number by
  * number, with no point made for the middle, no corners copied out, no side's ends put in an array: a mesh refined
  * over a plate's holes and their rounded rims asks it of every triangle and side it makes, and those were an eighth
- * of what meshing it made: 1,586 bytes each triangle made, 1,297 since.
+ * of what meshing it made: 1,586 bytes each triangle made, 1,297 since. A mesh made keeps its points, normals and chart
+ * places as numbers, copied once from the vectors meshing works in (`FaceMeshHeldJvmTest`): 28 bytes more a triangle
+ * made, for about 40 fewer held (2026-12-01).
  */
 @Alone
 class StrayingWithoutPointsJvmTest {
@@ -56,6 +58,6 @@ class StrayingWithoutPointsJvmTest {
         const val CHORD = 0.005
         const val HOLES = 5
         const val ROUNDS = 100
-        const val BYTES_EACH = 1310.0
+        const val BYTES_EACH = 1340.0
     }
 }

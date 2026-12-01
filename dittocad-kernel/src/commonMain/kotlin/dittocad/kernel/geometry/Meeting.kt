@@ -6,9 +6,13 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.numbers.Message
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.acos
 import kotlin.math.asin
+import kotlin.math.min
 import kotlin.math.sqrt
+import kotlin.math.ulp
 
 /** How far, in radians, a branch's tangent may turn over one piece of its trace. */
 internal const val PIECE_BEND = 0.1
@@ -17,14 +21,17 @@ internal const val PIECE_BEND = 0.1
 internal const val ARC_PER_CHORD = 1.05
 
 /** The gradient of the surface's signed distance at [p]: the unit normal at the nearest point. */
-internal fun Surface.gradient(p: Vec3): Vec3 = if (this is BSplineSurface) distanceGradient(p) else normalNear(p) ?: normal(parameters(p))
+internal fun Surface.gradient(p: Vec3): Vec3 {
+    TracingWork.gradients++
+    return if (this is BSplineSurface) distanceGradient(p) else normalNear(p) ?: normal(parameters(p))
+}
 
 /**
  * How the surface bends within [reach] of [p]: as [curvatureBound] says, but past a B-spline's side by more than
  * [reach], where none of its own points lies that near, as the surface carried straight on there does
  * ([BSplineSurface.carriedBound]). Telling which asks for the nearest point of [p], kept for the few points last met.
  */
-internal fun Surface.bendAbout(p: Vec3, reach: Double, out: () -> Double = { beyond(p) }): Double =
+internal inline fun Surface.bendAbout(p: Vec3, reach: Double, out: () -> Double = { beyond(p) }): Double =
     (this as? BSplineSurface)?.carriedBound(p, reach, out) ?: curvatureBound(p, reach)
 
 /**
@@ -92,11 +99,19 @@ private fun Surface.joined(p: Pair<Vec3, Vec2?>, q: Pair<Vec3, Vec2?>): Boolean 
 /** Whether neither surface's nearest point jumps a gap between [p] and [q]: past it the curve is another, on another slope. */
 internal fun Meeting.joined(p: Vec3, q: Vec3): Boolean = first.joined(p, q) && second.joined(p, q)
 
+/** [bounded] where the sine at the piece's end is the surfaces' own crossing there, asked only after the one at its start. */
+private fun Meeting.bounded(bending: Double, chord: Double, atStart: Double, end: OnSheets): Double? =
+    bounded(bending, chord, atStart, crossingSine(end))
+
 /**
- * A point of a curve where two surfaces meet, with its parameters on each that is a spline where they are known
- * ([first] on the first surface, [second] on the second): the sheet of each the curve is followed along.
+ * The curvature [bending] over the least sine of a crossing angle along a piece of [chord], whose ends' sines are
+ * [atStart] and [atEnd]: the sine changes no faster than the normals turn. Null where that leaves no crossing or
+ * the piece would turn by more than [PIECE_BEND].
  */
-internal class OnSheets(val point: Vec3, val first: Vec2? = null, val second: Vec2? = null)
+private fun bounded(bending: Double, chord: Double, atStart: Double, atEnd: Double): Double? {
+    val crossing = minOf(atStart, atEnd) - bending * chord * ARC_PER_CHORD
+    return (bending / crossing).takeIf { crossing > 0.0 && it * chord * ARC_PER_CHORD <= PIECE_BEND }
+}
 
 /** Where two surfaces meet: what every branch of their curve asks of both at once. */
 internal class Meeting(val first: Surface, val second: Surface) {
@@ -109,13 +124,7 @@ internal class Meeting(val first: Surface, val second: Surface) {
     /** The unit tangent of the curve at [p], in the sense of [along], where the surfaces' gradients there are [na] and [nb]. */
     fun tangentAt(p: Vec3, along: Vec3, na: Vec3 = first.gradient(p), nb: Vec3 = second.gradient(p)): Vec3 {
         val across = na cross nb
-        if (across.length == 0.0) {
-            fail(
-                FailureKind.UNSUPPORTED_GEOMETRY,
-                "curves through points where two surfaces touch rather than cross are not built yet",
-                listOf(p),
-            )
-        }
+        if (across.length == 0.0) touchingTangent(p)
         return across.normalized().let { if ((it dot along) < 0.0) -it else it }
     }
 
@@ -133,21 +142,21 @@ internal class Meeting(val first: Surface, val second: Surface) {
      * surface's normal curvature, so it is at most the sum of the surfaces' curvatures over the sine of their crossing
      * angle; that sine changes no faster than the normals turn.
      */
-    fun pieceCurvature(p: OnSheets, q: OnSheets): Double? = bendBetween(p.point, q.point)?.takeIf {
+    fun pieceCurvature(p: OnSheets, q: OnSheets): Double? = bendBetween(p, q)?.takeIf {
         first.joined(p.point to p.first, q.point to q.first) && second.joined(p.point to p.second, q.point to q.second)
     }
 
-    private fun bendBetween(p: Vec3, q: Vec3): Double? {
+    private fun bendBetween(from: OnSheets, to: OnSheets): Double? {
+        val p = from.point
+        val q = to.point
         val chord = p.distanceTo(q)
         val middle = (p + q) * HALF
-        val bounded = { bending: Double, sine: (Vec3) -> Double ->
-            val crossing = minOf(sine(p), sine(q)) - bending * chord * ARC_PER_CHORD
-            (bending / crossing).takeIf { crossing > 0.0 && it * chord * ARC_PER_CHORD <= PIECE_BEND }
-        }
         // Where a B-spline meets a plane, a cylinder or a sphere, their implicit value along the spline bounds the
         // curve's own bend, however nearly flush they lie ([SplineQuadricBends]).
         val wanted = PIECE_BEND / (chord * ARC_PER_CHORD)
-        splineQuadric?.takeIf { minOf(crossingSine(p), crossingSine(q)) < Marcher.NEARLY_TOUCHING }?.bend(p, middle, chord, wanted)?.let {
+        splineQuadric?.takeIf {
+            minOf(crossingSine(from), crossingSine(to)) < Marcher.NEARLY_TOUCHING
+        }?.bend(p, middle, chord, wanted)?.let {
             if (it <=
                 wanted
             ) {
@@ -157,45 +166,26 @@ internal class Meeting(val first: Surface, val second: Surface) {
         // Past a side the piece is asked about from its start, whose nearest points are known: what lies within a chord
         // of its middle lies within half as much again of its start.
         val about = chord * (1.0 + HALF)
-        val curvature = (if (first is Cylinder || second is Cylinder) along(p, q, chord) else null)
-            ?: bounded(first.curvatureBound(middle, chord) + second.curvatureBound(middle, chord), ::crossingSine)
+        val curvature = sharpestOrAlong(from, to) {
+            bounded(first.curvatureBound(middle, chord) + second.curvatureBound(middle, chord), chord, crossingSine(from), to)
+        }
             ?: tubes?.let { pair ->
                 // The curve is where either tube meets the level of their squared distances' difference ([TubePair]).
                 pair.at(middle, chord)?.bendOfLevel?.let { level ->
                     listOf(first, second).mapNotNull { tube ->
-                        bounded(level + tube.curvatureBound(middle, chord)) { x -> pair.crossingSine(tube, x) }
+                        bounded(level + tube.curvatureBound(middle, chord), chord, pair.crossingSine(tube, p), pair.crossingSine(tube, q))
                     }.minOrNull()
                 }
             }
-            ?: bounded(first.bendAbout(p, about) + second.bendAbout(p, about), ::crossingSine)
+            ?: bounded(first.bendAbout(p, about) + second.bendAbout(p, about), chord, crossingSine(from), to)
         return curvature
     }
 
     /**
-     * The bound of [bendBetween] from how each surface bends along the curve, not across it: the curve's curvature
-     * vector has, along each surface's normal, that surface's normal curvature in the curve's direction, so it is at
-     * most the sum of the two over the sine of their crossing angle. While the piece turns by no more than
-     * [PIECE_BEND], its direction lies within that of its tangent at either end, which bounds each surface's normal
-     * curvature and how fast its normal turns along it ([bendAlong]); a bound that keeps the turn within [PIECE_BEND]
-     * then proves it. A curve running nearly along a cylinder's lines, as where two cylinders about nearly parallel
-     * axes meet, bends as little as it does, never as much as the cylinders do around.
+     * Whether one surface bends along a direction less than across it, as a cylinder along its lines or a B-spline along
+     * a fold's axis, so that how each bends along the curve ([turnAlong]) may prove a step that their sharpest bends do not.
      */
-    private fun along(p: Vec3, q: Vec3, chord: Double): Double? {
-        val ends = listOf(p, q).map { (first.gradient(it) cross second.gradient(it)).let { across -> across / across.length } }
-        if (ends.any { !it.x.isFinite() || !it.y.isFinite() || !it.z.isFinite() }) return null
-        val bends = listOf(first, second).map { it.bendAlong(ends, (p + q) * HALF, chord) }
-        val arc = chord * ARC_PER_CHORD
-        val sine = minOf(crossingSine(p), crossingSine(q))
-        // The piece turns by at most m where m ≥ arc · (Σ normal curvature) / (sine − arc · Σ normal turning), both
-        // taken for directions within m of an end's: a quadratic in m, α m² + β m + γ ≤ 0, whose least root is the turn.
-        val alpha = 2.0 * arc * bends.sumOf { it.perRadius }
-        val beta = arc * bends.sumOf { it.fixed + 3.0 * it.perRadius * it.off } - sine
-        val gamma = arc * bends.sumOf { it.fixed + it.perRadius * it.off * it.off }
-        val discriminant = beta * beta - 4.0 * alpha * gamma
-        if (beta >= 0.0 || discriminant < 0.0) return null
-        val turn = 2.0 * gamma / (-beta + sqrt(discriminant))
-        return (turn / arc).takeIf { turn <= PIECE_BEND }
-    }
+    val bendsAlong: Boolean = listOf(first, second).any { it is Cylinder || it is Cone || it is BSplineSurface }
 
     /** Where both surfaces are tubes, the level of their squared distances' difference they meet on. */
     val tubes: TubePair? = TubePair.of(first, second)
@@ -338,8 +328,23 @@ internal class Meeting(val first: Surface, val second: Surface) {
             val fa = onFirst.distance
             val nb = onSecond.gradient
             val fb = onSecond.distance
-            val across = nb cross direction
-            (across * fa + (direction cross na) * fb + (na cross nb) * ((p - near) dot direction)) / (na dot across)
+            // The step (across·fa + (direction × na)·fb + (na × nb)·t) / (na · across), across = nb × direction and t
+            // how far p lies along the direction from near, worked a coordinate at a time in the order the vectors'
+            // products and sums take: the same step, with no vector but it made, where each step of every point a
+            // trace found made ten (PERF-38).
+            val dx = direction.x
+            val dy = direction.y
+            val dz = direction.z
+            val acrossX = nb.y * dz - nb.z * dy
+            val acrossY = nb.z * dx - nb.x * dz
+            val acrossZ = nb.x * dy - nb.y * dx
+            val t = (p.x - near.x) * dx + (p.y - near.y) * dy + (p.z - near.z) * dz
+            val under = na.x * acrossX + na.y * acrossY + na.z * acrossZ
+            Vec3(
+                (acrossX * fa + (dy * na.z - dz * na.y) * fb + (na.y * nb.z - na.z * nb.y) * t) / under,
+                (acrossY * fa + (dz * na.x - dx * na.z) * fb + (na.z * nb.x - na.x * nb.z) * t) / under,
+                (acrossZ * fa + (dx * na.y - dy * na.x) * fb + (na.x * nb.y - na.y * nb.x) * t) / under,
+            )
         }
 
     /**
@@ -366,7 +371,11 @@ internal class Meeting(val first: Surface, val second: Surface) {
             val nb = b.gradient
             val fb = b.distance
             val c = na dot nb
-            (na * (fa - c * fb) + nb * (fb - c * fa)) / (1.0 - c * c)
+            // na·(fa − c·fb) + nb·(fb − c·fa), over 1 − c², a coordinate at a time as the vectors take it (PERF-38).
+            val ta = fa - c * fb
+            val tb = fb - c * fa
+            val under = 1.0 - c * c
+            Vec3((na.x * ta + nb.x * tb) / under, (na.y * ta + nb.y * tb) / under, (na.z * ta + nb.z * tb) / under)
         }
     }
 
@@ -541,7 +550,7 @@ private fun Meeting.foundAt(a: Vec3, b: Vec3): Message =
     }
 
 /** Surfaces whose normals lie this near each other touch, as nearly as normals a metre from the origin are known. */
-private const val TOUCHING_SINE = 1e-6
+internal const val TOUCHING_SINE = 1e-6
 
 /** The failure where a curve would pass through a point at which its two surfaces touch rather than cross. */
 internal fun touching(near: Vec3): Nothing = fail(

@@ -12,6 +12,7 @@ import dittocad.model.evaluation.baseOf
 import dittocad.viewport.Apart
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
+import dittocad.viewport.FaceNames
 import dittocad.viewport.Projector
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBodies
@@ -247,13 +248,14 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
     private fun found(body: SceneBody): Finding {
         // Each edge's faces, found once a body: by each face's own edges, not by every face asked per edge.
         val facesOf = facesOfEdges(body.body.faces)
+        val keys = HashMap<Face, FaceKey>()
         work.add(body.mesh.edges.size)
-        val edges = body.mesh.edges.map { line -> drawnOf(body, line.edge, line.points, facesOf[line.edge].orEmpty()) }
+        val edges = body.mesh.edges.map { line -> drawnOf(body, line.edge, line.points, facesOf[line.edge].orEmpty(), keys) }
         val vertices = edges.also { work.add(it.size) }.flatMap { drawn ->
             listOf(drawn.key.edge.startVertex, drawn.key.edge.endVertex).map { it to drawn.faces }
         }.groupBy({ it.first }, { it.second }).entries.associate { (at, faces) ->
             val all = faces.flatten().distinct()
-            VertexKey(body.id, at, all.map { it.face.name }.toSet()) to all
+            VertexKey(body.id, at, FaceNames.held(all.map { it.face.name }.toSet())) to all
         }
         return Finding(edges, vertices)
     }
@@ -261,9 +263,10 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
     private fun facesOfEdges(faces: List<Face>): Map<Edge, List<Face>> =
         faces.flatMap { face -> face.edges.map { it to face } }.also { work.add(it.size) }.groupBy({ it.first }, { it.second })
 
-    private fun drawnOf(body: SceneBody, edge: Edge, points: List<Vec3>, faces: List<Face>): Drawn {
-        val keys = faces.map { FaceKey(body.id, it) }
-        return Drawn(EdgeKey(body.id, edge, keys.mapTo(HashSet()) { it.face.name }), points, keys)
+    // [keys] holds one key for each face of the body, shared by every edge that bounds it.
+    private fun drawnOf(body: SceneBody, edge: Edge, points: List<Vec3>, faces: List<Face>, keys: HashMap<Face, FaceKey>): Drawn {
+        val bounded = faces.map { face -> keys.getOrPut(face) { FaceKey(body.id, face) } }
+        return Drawn(EdgeKey(body.id, edge, FaceNames.held(bounded.mapTo(HashSet()) { it.face.name })), points, bounded)
     }
 
     /**
@@ -278,6 +281,8 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
         val facesGone = was.body.faces.filterNotTo(HashSet()) { it in now }
         val come = facesOfEdges(faces.filterNot { it in before })
         val earlier = found.edges.associateByTo(HashMap()) { it.key.edge }
+        // The keys of the faces kept, shared by the edges named anew as by those kept.
+        val faceKeys = found.edges.flatMap { it.faces }.filterNot { it.face in facesGone }.associateByTo(HashMap()) { it.face }
         val gone = ArrayList<Drawn>()
         val drawnAnew = ArrayList<Drawn>()
         // The vertices at an edge named anew or no longer drawn, whose faces are found again.
@@ -295,7 +300,7 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
                     val kept = drawn?.faces.orEmpty().map { it.face }.filterNot { it in facesGone }
                     anew.getOrPut(line.edge.startVertex) { LinkedHashSet() }
                     anew.getOrPut(line.edge.endVertex) { LinkedHashSet() }
-                    drawnOf(body, line.edge, line.points, (kept + come[line.edge].orEmpty()).sortedBy { faces.indexOf(it) })
+                    drawnOf(body, line.edge, line.points, (kept + come[line.edge].orEmpty()).sortedBy { faces.indexOf(it) }, faceKeys)
                 }
                 made.also(drawnAnew::add)
             }
@@ -311,7 +316,9 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
             gather(anew, named, drawn.key.edge.startVertex, drawn.faces)
             gather(anew, named, drawn.key.edge.endVertex, drawn.faces)
         }
-        val keys = anew.mapValues { (at, faces) -> VertexKey(body.id, at, faces.mapTo(HashSet()) { it.face.name }) to faces.toList() }
+        val keys = anew.mapValues { (at, faces) ->
+            VertexKey(body.id, at, FaceNames.held(faces.mapTo(HashSet()) { it.face.name })) to faces.toList()
+        }
         val vertices = LinkedHashMap<VertexKey, List<FaceKey>>()
         for (drawn in edges) {
             name(vertices, keys, named, drawn.key.edge.startVertex)

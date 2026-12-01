@@ -160,17 +160,20 @@ private const val MEETINGS_KEPT = 512
 private fun worked(asked: Meet, going: () -> Boolean, wanted: Wanted?): SurfaceIntersection = with(asked) {
     when {
         b is Plane && a !is Plane -> worked(copy(a = b, b = a), going, wanted)
-        a is Plane -> withPlane(a, b, tolerance, region, going, past, wanted)
+        a is Plane -> sweepAcross(a, b, tolerance) ?: withPlane(a, b, tolerance, region, going, past, wanted)
         a is Cylinder && b is Cylinder -> cylinderCylinder(a, b, tolerance)
         a is Sphere && b is Sphere -> sphereSphere(a, b, tolerance)
         a is Sphere && b is Cylinder -> cylinderSphere(b, a, tolerance)
         a is Cylinder && b is Sphere -> cylinderSphere(a, b, tolerance)
         a is Pipe && b is Pipe && apart(a, b, tolerance) -> NO_CURVES
-        else -> pipeTouching(a, b, tolerance, region) ?: byFormula(a, b, tolerance)
-            ?: alongATouchingLine(a, b, tolerance, region, going)
-            ?: traced(a, b, tolerance, region, going, past, wanted)
+        else -> untraced(a, b, tolerance, region, going) ?: traced(a, b, tolerance, region, going, past, wanted)
     }
 }
+
+/** Where [a] and [b] meet, found without tracing: in closed form, along a line they touch on, or along their sweep. */
+private fun untraced(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb?, going: () -> Boolean): SurfaceIntersection? =
+    pipeTouching(a, b, tolerance, region) ?: byFormula(a, b, tolerance) ?: alongATouchingLine(a, b, tolerance, region, going)
+        ?: sweepsMeeting(a, b, tolerance)
 
 /** Where two surfaces of revolution about one axis, or two cones with one apex, meet, in closed form; null for any other pair. */
 private fun aboutOneAxis(a: Surface, b: Surface, tolerance: Tolerance): SurfaceIntersection? =

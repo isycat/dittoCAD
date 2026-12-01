@@ -15,6 +15,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.box
 import dittocad.kernel.topology.locate
 import kotlin.math.PI
 
@@ -38,7 +39,7 @@ internal class Rings(private val tolerance: Tolerance) {
         val turned = body.faces.filter { it in axes }
         val asked = fresh?.let { turned.filter { it in fresh } } ?: turned
         val index = turned.withIndex().associate { (at, face) -> face to at }
-        return overlapping(asked, turned, tolerance.linear, Face::bounds, Face::bounds).asSequence()
+        return overlapping(asked, turned, tolerance.linear, Face::box, Face::box).asSequence()
             .map { (a, b) -> if (index.getValue(a) < index.getValue(b)) a to b else b to a }
             .filter { (a, b) -> a !== b && shellOf[a] == shellOf[b] && a.edges.none { it in b.edges } }
             .distinct()

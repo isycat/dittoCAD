@@ -335,6 +335,7 @@ private class WindowRun(
             "Window check: $name: wgpu made ahead from ${since(aheadFrom)} to ${since(aheadMade)}, the warm-up asked at " +
                 "${since(warmAsked)}, the surface showing at ${since(shown)}, the context asked at ${since(contextAsked)}, from the ask",
         )
+        println("Window check: $name: the warm-up compiled ${surface.warmUpCompiled ?: "nothing yet"}")
         val at = clickFace(session)
         pointerRateCheck(layer, session, at, pace)?.let { stop("$name: $it") }
         hover(at)
