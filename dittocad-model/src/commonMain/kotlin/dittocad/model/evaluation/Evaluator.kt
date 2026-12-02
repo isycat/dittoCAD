@@ -1679,17 +1679,17 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             // Where a file's solid holds the row's blends, an edge between the same faces that the file left sharp is no
             // edge of the row's: the file's solid stands as the file has it, and only what a resize takes off is made anew.
             val filed = touched.mapValues { (id, body) ->
-                if (heldIn.of(body).isEmpty()) {
-                    emptyList()
-                } else {
-                    blendedEdges(definition, id, body).map {
-                        it.midpoint
-                    }
-                }
+                if (heldIn.of(body).isEmpty()) emptySet() else blendedEdges(definition, id, body).toSet()
             }
+            // On the volume as it stands those edges are themselves; on one a resize made anew, those lying where they lay.
             val blending = on.blending(definition).mapValues { (id, edges) ->
                 val sharp = filed[id].orEmpty()
-                edges.filter { edge -> sharp.none { it.distanceTo(edge.midpoint) <= tolerance.linear } }
+                if (on[id] === touched[id]) {
+                    edges.filterNot { it in sharp }
+                } else {
+                    val places = sharp.map { it.midpoint }
+                    edges.filter { edge -> places.none { it.distanceTo(edge.midpoint) <= tolerance.linear } }
+                }
             }.filterValues { it.isNotEmpty() }
             madeWithAnother(blending)?.let { return it }
             val held = on.filterKeys { it !in blending }.filterValues { body -> heldIn.of(body).isNotEmpty() }

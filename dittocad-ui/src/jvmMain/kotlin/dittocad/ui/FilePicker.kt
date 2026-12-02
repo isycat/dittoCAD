@@ -43,6 +43,13 @@ class FilePicker(
     ) {
         internal val answer = CompletableDeferred<Path?>()
 
+        /** The picker asking this. */
+        val picker: FilePicker get() = this@FilePicker
+
+        init {
+            browser.launcher = { work -> launch(work) }
+        }
+
         /** The part of the picker the keyboard is in. */
         var area by mutableStateOf(if (request.mode == PickerMode.SAVE) PickerArea.NAME else PickerArea.SEARCH)
 

@@ -181,7 +181,7 @@ internal fun branchNear(
     val seed = meeting.nearest(near) ?: return null
     TracingWork.followed++
     return Marcher(meeting, region, closedOn(meeting, region) + ends, past).trace(seed)?.let {
-        IntersectionCurve(a, b, it, meeting.drawn?.second)
+        IntersectionCurve(a, b, it, meeting.drawnOn, meeting.twinOn)
     }
 }
 
@@ -199,7 +199,7 @@ internal class Branches(private val meeting: Meeting, private val region: Aabb, 
     fun take(seed: Found.Seed): Boolean {
         if (passes(seed)) return true
         val trace = Marcher(meeting, region, closed).trace(seed.point) ?: return false
-        val made = IntersectionCurve(meeting.first, meeting.second, trace, meeting.drawn?.second)
+        val made = IntersectionCurve(meeting.first, meeting.second, trace, meeting.drawnOn, meeting.twinOn)
         traced.removeAll { old ->
             val knots = old.trace.points
             listOf(knots.first(), knots[knots.size / 2], knots.last()).all { made.trace.passes(it, made.errorBound + old.errorBound) }
@@ -1066,7 +1066,7 @@ internal class Marcher(
     fun trace(seed: Vec3): Trace? {
         val ahead = meeting.tangentAt(seed, a.gradient(seed) cross b.gradient(seed))
         val forward = walk(seed, ahead)
-        if (forward.closed) return Trace(forward.points, forward.tangents, true, forward.curvatures, forward.drawn)
+        if (forward.closed) return Trace(forward.points, forward.tangents, true, forward.curvatures, forward.drawn, forward.twin)
         val backward = walk(seed, -ahead)
         val points = backward.points.drop(1).asReversed() + forward.points
         if (points.size < 2) return null
@@ -1075,11 +1075,27 @@ internal class Marcher(
         val between = backward.tangents.drop(1).asReversed().map { -it } + forward.tangents
         val tangents = listOfNotNull(backward.arrived?.let { -it }) + between + listOfNotNull(forward.arrived)
         val drawn = backward.drawn.drop(1).asReversed() + forward.drawn
-        return Trace(points, tangents, false, backward.curvatures.asReversed() + forward.curvatures, drawn)
+        val twin = backward.twin?.let { back -> forward.twin?.let { back.drop(1).asReversed() + it } }
+        return Trace(points, tangents, false, backward.curvatures.asReversed() + forward.curvatures, drawn, twin)
     }
 
     /** The parameters [on] gives the point on the surface drawn over them ([Meeting.drawn]), where there is one and they are known. */
-    private fun drawnOf(on: OnSheets): Vec2? = meeting.drawn?.second?.let { if (it === a) on.first else on.second }
+    private fun drawnOf(on: OnSheets): Vec2? = if (meeting.twinned) {
+        on.first
+    } else {
+        meeting.drawn?.second?.let {
+            if (it ===
+                a
+            ) {
+                on.first
+            } else {
+                on.second
+            }
+        }
+    }
+
+    /** The parameters [on] gives the point on the second surface, where both are B-splines ([Meeting.twinned]). */
+    private fun twinOf(on: OnSheets): Vec2? = on.second
 
     /** A walk from [start] along [heading] until it leaves the region or reaches a point where [stop] holds: its points and steps' bends. */
     fun walkOut(start: Vec3, heading: Vec3, stop: (Vec3) -> Boolean): Pair<List<Vec3>, List<Double>> {
@@ -1112,6 +1128,8 @@ internal class Marcher(
         val curvatures: List<Double>,
         val closed: Boolean,
         val arrived: Vec3? = null,
+        /** The knots' parameters on the second surface, where both are B-splines ([Meeting.twinned]). */
+        val twin: List<Vec2?>? = null,
     )
 
     /** The last step of a walk, to [point], a point a surface closes to: its measured [bend] and the way it arrives. */
@@ -1145,21 +1163,35 @@ internal class Marcher(
         var heading = direction
         var on = OnSheets(seed)
         val drawn = arrayListOf(drawnOf(on))
+        val twin = if (meeting.twinned) arrayListOf(twinOf(on)) else null
         repeat(MAX_STEPS) {
             stillWanted()
             val here = points.last()
-            val ended = closing(here, heading, seed, points.size)?.let { Walk(points, drawn, tangents, curvatures + it, true) }
-                ?: arrival(here, heading)?.let { Walk(points + it.point, drawn + null, tangents, curvatures + it.bend, false, it.heading) }
+            val ended = closing(here, heading, seed, points.size)?.let { Walk(points, drawn, tangents, curvatures + it, true, twin = twin) }
+                ?: arrival(here, heading)?.let {
+                    Walk(
+                        points + it.point,
+                        drawn + null,
+                        tangents,
+                        curvatures + it.bend,
+                        false,
+                        it.heading,
+                        twin?.let { all ->
+                            all + null
+                        },
+                    )
+                }
             if (ended != null) return ended
-            val (reached, curvature) = step(on, heading) ?: return Walk(points, drawn, tangents, curvatures, false)
+            val (reached, curvature) = step(on, heading) ?: return Walk(points, drawn, tangents, curvatures, false, twin = twin)
             val next = reached.point
             on = reached
             drawn += drawnOf(reached)
+            twin?.add(twinOf(reached))
             points += next
             curvatures += curvature
             heading = meeting.tangentAt(reached, heading)
             tangents += heading
-            if (left(reached, here)) return Walk(points, drawn, tangents, curvatures, false)
+            if (left(reached, here)) return Walk(points, drawn, tangents, curvatures, false, twin = twin)
         }
         fail(FailureKind.UNSUPPORTED_GEOMETRY, "a curve where two surfaces meet does not close or leave its region", listOf(seed))
     }

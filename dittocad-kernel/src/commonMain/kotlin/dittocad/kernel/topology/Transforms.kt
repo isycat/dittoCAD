@@ -12,6 +12,8 @@ import dittocad.kernel.geometry.unshared
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
 import kotlin.concurrent.Volatile
+import kotlin.concurrent.atomics.AtomicLong
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.math.abs
 
 /**
@@ -58,6 +60,7 @@ private fun Body.transformed(transform: Transform, like: Body?, boxes: List<Aabb
         if (transform.isRigid) Motion(motion?.source ?: this, transform after (motion?.transform ?: Transform.IDENTITY)) else null,
         // Unreflected, the same edges and vertices in the same order, moved: never found again from the moved faces.
         Body.Known(edges.map(movedEdges::getValue), vertices.map(movedVertices::getValue)).takeUnless { transform.reflects },
+        if (transform.isRigid) standing ?: this else null,
     )
 }
 
@@ -107,6 +110,7 @@ internal class Moving<T : Any>(private val move: () -> T) :
 
     override val value: T get() = known ?: move().also {
         known = it
+        MovedCopies.count()
         AtRest.list(this)
     }
 
@@ -114,6 +118,22 @@ internal class Moving<T : Any>(private val move: () -> T) :
 
     override fun forget() {
         known = null
+    }
+}
+
+/**
+ * How many surfaces and curves of moved bodies have been moved since the kernel was loaded, each a copy of its
+ * source's ([transformed]): what a test counts copies by. A placed solid is read through what it was placed from.
+ */
+@OptIn(ExperimentalAtomicApi::class)
+object MovedCopies {
+    private val shapes = AtomicLong(0L)
+
+    /** The surfaces and curves moved so far. */
+    val moved: Long get() = shapes.load()
+
+    internal fun count() {
+        shapes.fetchAndAdd(1L)
     }
 }
 

@@ -478,12 +478,13 @@ internal object HalvesHeld {
     private class Count {
         var now = 0L
         var most = 0L
+        var held = 0L
     }
 
     private val count = perThread { Count() }
 
-    /** The most held at once since [fromNow]. */
-    val most: Long get() = count.get().most
+    /** The most held at once since [fromNow], past what was held then: what earlier work on the thread still holds is not counted. */
+    val most: Long get() = count.get().let { it.most - it.held }
 
     fun made(pieces: Int) {
         val it = count.get()
@@ -497,6 +498,9 @@ internal object HalvesHeld {
 
     /** Counts the most held at once anew from what is held now. */
     fun fromNow() {
-        count.get().let { it.most = it.now }
+        count.get().let {
+            it.held = it.now
+            it.most = it.now
+        }
     }
 }

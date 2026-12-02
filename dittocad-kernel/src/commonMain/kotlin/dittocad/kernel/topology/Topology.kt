@@ -753,7 +753,14 @@ class Motion(val source: Body, val transform: Transform)
  * A solid: closed oriented faces, in one or more connected shells. An empty body is a valid result of a Boolean. One
  * made by moving another rigidly says so in its [motion].
  */
-class Body internal constructor(val faces: List<Face>, val motion: Motion?, known: Known?) {
+class Body internal constructor(val faces: List<Face>, val motion: Motion?, known: Known?, standing: Body? = null) {
+    /**
+     * This body as it stood before a rigid move made it, its faces named the same, where one did: what such a move keeps
+     * (names, sizes, how faces meet, how far edges stray) is read of that body, whose faces and their work every
+     * placement of it shares, and never moves this one's surfaces and curves.
+     */
+    val standing: Body? = standing
+
     // Its faces and edges looked up by name, by edge and by place, each made when first asked and let go at rest unless
     // the body is in use ([AtRest]): made again, the same, when next asked. The RC buggy's parts held 20 MB of them.
     private val lookups = ArrayList<TillRest<*>>()
@@ -847,7 +854,8 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
      * its own to the model's resolution; a file's lie as near as the system that wrote it put them.
      */
     val fit: Double by cached {
-        maxOf(faces.maxOfOrNull { face -> face.strays.values.maxOrNull() ?: 0.0 } ?: 0.0, edges.maxOfOrNull { it.endGap } ?: 0.0)
+        standing?.fit
+            ?: maxOf(faces.maxOfOrNull { face -> face.strays.values.maxOrNull() ?: 0.0 } ?: 0.0, edges.maxOfOrNull { it.endGap } ?: 0.0)
     }
 
     /**

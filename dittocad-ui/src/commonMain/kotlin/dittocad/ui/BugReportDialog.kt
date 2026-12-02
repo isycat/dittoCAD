@@ -62,6 +62,7 @@ fun BugReportDialog(reporting: BugReporting, draft: ReportDraft) {
     var description by remember { mutableStateOf("") }
     var crop by remember { mutableStateOf<Crop?>(null) }
     val save = { reporting.file(description, crop) }
+    ModalSurface({ reporting.cancel() })
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     val colors = MaterialTheme.colorScheme

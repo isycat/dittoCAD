@@ -163,6 +163,7 @@ fun SearchBox(
     focus: FocusRequester,
     modifier: Modifier = Modifier,
     onEmptyEscape: (() -> Unit)? = null,
+    height: Int = SEARCH_HEIGHT,
 ) = SearchField(
     query,
     onQuery,
@@ -176,7 +177,11 @@ fun SearchBox(
     },
     placeholder = placeholder,
     focusRequester = focus,
+    height = height,
 )
+
+/** A search box's height where nothing beside it sets another: compose-lib's. */
+private const val SEARCH_HEIGHT = 40
 
 /** Marks the box the settings are searched in. */
 const val SETTINGS_SEARCH = "settings-search"

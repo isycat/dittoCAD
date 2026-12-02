@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -68,18 +69,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.isPrimaryPressed
+import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.DialogAnswer
 import com.isycat.compose.components.SlimDialog
@@ -92,6 +96,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import kotlin.math.roundToInt
 
 /**
  * The file picker over the whole window while it asks (docs/ux-standards.md, File pickers): the window dimmed behind a
@@ -106,8 +111,11 @@ fun FilePickerView(picker: FilePicker) {
     val now = picker.asking ?: return
     val keysFor = LocalKeys.current
     val keys by rememberUpdatedState(keysFor)
-    // Escape and the keys that reach the window go to the picker alone while it shows: nothing behind it acts.
-    ClosesOnEscape(picker::back) { pressed -> picker.key(pressed, keys) || true }
+    // Escape, the keys that reach the window and the mouse's back and forward buttons go to the picker alone while it
+    // shows: nothing behind it acts (owner, 2026-12-02).
+    ModalSurface(picker::back, keys = { pressed -> picker.key(pressed, keys) || true }) { back ->
+        picker.act(if (back) PickerAction.BACK else PickerAction.FORWARD)
+    }
     val browser = now.browser
     // Closing, it gives the keyboard back to the window, so its shortcuts act at once: the field that had it is gone.
     val focusManager = LocalFocusManager.current
@@ -212,13 +220,16 @@ private fun Toolbar(picker: FilePicker, now: FilePicker.Asking, focus: Map<Picke
             if (!now.editingLocation) Steps(browser) { now.moveTo(PickerArea.LOCATION) }
         }
         Spacer(Modifier.width(4.dp))
+        // As tall as the location beside it, and as far from it as from the buttons after it.
         SearchBox(
             browser.query,
             browser::search,
             "Search this folder",
             focus.getValue(PickerArea.SEARCH),
             Modifier.width(SEARCH_WIDTH).onFocusChanged { if (it.hasFocus) now.moveTo(PickerArea.SEARCH) }.testTag(FILE_PICKER_SEARCH),
+            height = FIELD_HEIGHT.value.toInt(),
         )
+        Spacer(Modifier.width(4.dp))
         PanelButton(PickerAction.NEW_FOLDER.icon, said(PickerAction.NEW_FOLDER, keysFor), enabled = browser.folder != null) {
             picker.act(PickerAction.NEW_FOLDER)
         }
@@ -347,6 +358,8 @@ private fun Rows(now: FilePicker.Asking, focus: FocusRequester, modifier: Modifi
             list.scrollToItem(maxOf(0, cursor - visible.size + 2))
         }
     }
+    // The right button's menu on empty space: what is done in the folder itself.
+    var spaceMenu by remember { mutableStateOf<Offset?>(null) }
     Column(modifier.focusRequester(focus).focusable().testTag(FILE_PICKER_LIST)) {
         Row(Modifier.fillMaxWidth().height(HEADER_HEIGHT).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             SortHeader(browser, FileSort.NAME, "Name", Modifier.weight(1f).padding(start = 24.dp))
@@ -354,7 +367,11 @@ private fun Rows(now: FilePicker.Asking, focus: FocusRequester, modifier: Modifi
             SortHeader(browser, FileSort.SIZE, "Size", Modifier.width(SIZE_WIDTH), end = true)
         }
         HorizontalDivider(color = colors.outlineVariant)
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Box(
+            Modifier.weight(1f).fillMaxWidth().pointerPresses(browser) { step ->
+                if (step.kind == StepKind.PRESS && step.buttons.isSecondaryPressed) spaceMenu = step.position
+            },
+        ) {
             LazyColumn(Modifier.fillMaxSize(), state = list) {
                 itemsIndexed(rows, key = { _, row -> row.path.toString() }) { index, row ->
                     FileRow(now, row, index)
@@ -369,6 +386,76 @@ private fun Rows(now: FilePicker.Asking, focus: FocusRequester, modifier: Modifi
                 else -> "Only hidden files are here"
             }
             if (empty != null) Text(empty, Modifier.align(Alignment.Center).padding(24.dp), color = colors.onSurfaceVariant)
+            spaceMenu?.let { at -> RowMenu(now, null, at) { spaceMenu = null } }
+        }
+    }
+}
+
+/**
+ * The right button's menu on [row], or on the folder's empty space where it is null, at [at] within what was clicked:
+ * Open, Rename, New folder, Refresh, and hidden files shown or not; each row's letter runs it, as every right-click
+ * menu's does (docs/ux-standards.md §4), and its keys stand at its end.
+ */
+@Composable
+private fun RowMenu(now: FilePicker.Asking, row: FileEntry?, at: Offset, close: () -> Unit) {
+    val browser = now.browser
+    val keysFor = LocalKeys.current
+    val picker = now.picker
+    val rows: List<Triple<String, String?, () -> Unit>> = if (row != null) {
+        listOf(
+            Triple(if (row.folder) "Open" else now.request.confirm, null) {
+                browser.shown.indexOf(row).takeIf { it >= 0 }?.let(now::activate)
+                    ?: Unit
+            },
+            Triple(PickerAction.RENAME.title, keysFor(PickerAction.RENAME.id)) { picker.act(PickerAction.RENAME) },
+            Triple(PickerAction.NEW_FOLDER.title, keysFor(PickerAction.NEW_FOLDER.id)) { picker.act(PickerAction.NEW_FOLDER) },
+        )
+    } else {
+        listOf(
+            Triple(PickerAction.NEW_FOLDER.title, keysFor(PickerAction.NEW_FOLDER.id)) { picker.act(PickerAction.NEW_FOLDER) },
+            Triple(PickerAction.REFRESH.title, keysFor(PickerAction.REFRESH.id)) { picker.act(PickerAction.REFRESH) },
+            Triple(if (browser.showHidden) "Hide hidden files" else "Show hidden files", null) { browser.showHidden = !browser.showHidden },
+        )
+    }
+    val letters = mnemonicsOf(rows.map { it.first })
+    val run = { keys: String ->
+        val letter = keys.singleOrNull()?.uppercaseChar()
+        val chosen = rows.indices.firstOrNull { i -> letters[i]?.let { rows[i].first[it].uppercaseChar() } == letter }
+        chosen?.let {
+            close()
+            rows[it].third()
+        } != null
+    }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(focus) { runCatching { focus.requestFocus() } }
+    Box(Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }) {
+        DropdownMenu(
+            expanded = true,
+            onDismissRequest = close,
+            // Its letters reach it as every open menu's do, through the window's keys to the newest popup (ClosesOnEscape).
+            modifier = Modifier.focusRequester(focus).focusable().testTag(FILE_PICKER_MENU),
+        ) {
+            ClosesOnEscape(close, run)
+            rows.forEachIndexed { i, (title, keys, action) ->
+                MenuRow(
+                    title,
+                    onClick = {
+                        close()
+                        action()
+                    },
+                    letterAt = letters[i],
+                    trailing = keys?.let {
+                        {
+                            Text(
+                                it,
+                                Modifier.padding(start = 24.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                )
+            }
         }
     }
 }
@@ -398,73 +485,98 @@ private fun FileRow(now: FilePicker.Asking, row: FileEntry, index: Int) {
     val browser = now.browser
     val colors = MaterialTheme.colorScheme
     val selected = index == browser.cursor
+    val renaming = browser.edits.renaming == row.path
     val at by rememberUpdatedState(index)
     // When the row was last pressed: pressed again within a double click's time, it opens.
     var last by remember { mutableLongStateOf(0L) }
-    Row(
-        Modifier.fillMaxWidth().height(ROW_HEIGHT).padding(horizontal = 4.dp).clip(MaterialTheme.shapes.small)
-            .background(if (selected) colors.secondaryContainer else Color.Transparent)
-            .then(
-                if (selected &&
-                    now.area == PickerArea.LIST
-                ) {
-                    Modifier.border(1.dp, colors.primary, MaterialTheme.shapes.small)
-                } else {
-                    Modifier
-                },
-            )
-            .pointerPresses(row.path) { step ->
-                if (step.kind != StepKind.PRESS || !step.buttons.isPrimaryPressed) return@pointerPresses
-                if (step.uptimeMillis - last < viewConfiguration.doubleTapTimeoutMillis) {
-                    last = 0L
-                    now.activate(at)
-                } else {
-                    last = step.uptimeMillis
-                    browser.click(at)
-                    now.moveTo(PickerArea.LIST)
+    var menuAt by remember { mutableStateOf<Offset?>(null) }
+    Box {
+        Row(
+            Modifier.fillMaxWidth().height(ROW_HEIGHT).padding(horizontal = 4.dp).clip(MaterialTheme.shapes.small)
+                .background(if (selected) colors.secondaryContainer else Color.Transparent)
+                // Being renamed, the field's own outline is the one outline: none round it (owner, 2026-12-02).
+                .then(
+                    if (selected && !renaming && now.area == PickerArea.LIST) {
+                        Modifier.border(1.dp, colors.primary, MaterialTheme.shapes.small)
+                    } else {
+                        Modifier
+                    },
+                )
+                .pointerPresses(row.path) { step ->
+                    // Presses on the row being renamed are its field's: a double click selects a word, never opens the row.
+                    if (step.kind != StepKind.PRESS || browser.edits.renaming == row.path) return@pointerPresses
+                    // A press on another row leaves a rename, taking what was typed.
+                    browser.edits.leave()
+                    if (step.buttons.isSecondaryPressed) {
+                        browser.click(at)
+                        now.moveTo(PickerArea.LIST)
+                        menuAt = step.position
+                        step.consume()
+                        return@pointerPresses
+                    }
+                    if (!step.buttons.isPrimaryPressed) return@pointerPresses
+                    if (step.uptimeMillis - last < viewConfiguration.doubleTapTimeoutMillis) {
+                        last = 0L
+                        now.activate(at)
+                    } else {
+                        last = step.uptimeMillis
+                        browser.click(at)
+                        now.moveTo(PickerArea.LIST)
+                    }
                 }
+                .testTag(FILE_PICKER_ROW + row.name)
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                if (row.folder) Icons.Outlined.Folder else Icons.AutoMirrored.Outlined.InsertDriveFile,
+                null,
+                Modifier.size(16.dp),
+                tint = if (row.folder) colors.primary else colors.onSurfaceVariant,
+            )
+            Spacer(Modifier.width(8.dp))
+            if (renaming) {
+                val renameFocus = remember { FocusRequester() }
+                LaunchedEffect(Unit) { renameFocus.requestFocus() }
+                // Once it has had the keyboard, losing it takes what is typed, as Enter does (docs/ux-standards.md §8).
+                var had by remember { mutableStateOf(false) }
+                Field(
+                    browser.edits.renameText,
+                    { browser.edits.renameText = it },
+                    Modifier.weight(1f).focusRequester(renameFocus).onFocusChanged { state ->
+                        if (state.isFocused) {
+                            had = true
+                        } else if (had) {
+                            browser.edits.leave()
+                        }
+                    }.testTag(FILE_PICKER_RENAME),
+                )
+            } else {
+                Text(
+                    row.name,
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (row.hidden) colors.onSurfaceVariant else colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            .testTag(FILE_PICKER_ROW + row.name)
-            .padding(horizontal = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            if (row.folder) Icons.Outlined.Folder else Icons.AutoMirrored.Outlined.InsertDriveFile,
-            null,
-            Modifier.size(16.dp),
-            tint = if (row.folder) colors.primary else colors.onSurfaceVariant,
-        )
-        Spacer(Modifier.width(8.dp))
-        if (browser.edits.renaming == row.path) {
-            val renameFocus = remember { FocusRequester() }
-            LaunchedEffect(Unit) { renameFocus.requestFocus() }
-            Field(browser.edits.renameText, {
-                browser.edits.renameText = it
-            }, Modifier.weight(1f).focusRequester(renameFocus).testTag(FILE_PICKER_RENAME))
-        } else {
             Text(
-                row.name,
-                Modifier.weight(1f),
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (row.hidden) colors.onSurfaceVariant else colors.onSurface,
+                if (row.modified > 0) DATES.format(Instant.ofEpochMilli(row.modified)) else "",
+                Modifier.width(DATE_WIDTH),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                if (row.folder) "" else sizeOf(row.size),
+                Modifier.width(SIZE_WIDTH),
+                style = MaterialTheme.typography.bodySmall.copy(textAlign = TextAlign.End),
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
             )
         }
-        Text(
-            if (row.modified > 0) DATES.format(Instant.ofEpochMilli(row.modified)) else "",
-            Modifier.width(DATE_WIDTH),
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.onSurfaceVariant,
-            maxLines = 1,
-        )
-        Text(
-            if (row.folder) "" else sizeOf(row.size),
-            Modifier.width(SIZE_WIDTH),
-            style = MaterialTheme.typography.bodySmall.copy(textAlign = TextAlign.End),
-            color = colors.onSurfaceVariant,
-            maxLines = 1,
-        )
+        menuAt?.let { inRow -> RowMenu(now, row, inRow) { menuAt = null } }
     }
 }
 
@@ -613,6 +725,7 @@ const val FILE_PICKER_PLACE = "file-picker-place-"
 const val FILE_PICKER_LIST = "file-picker-list"
 const val FILE_PICKER_ROW = "file-picker-row-"
 const val FILE_PICKER_RENAME = "file-picker-rename"
+const val FILE_PICKER_MENU = "file-picker-menu"
 const val FILE_PICKER_NAME = "file-picker-name"
 const val FILE_PICKER_TYPE = "file-picker-type"
 const val FILE_PICKER_BUTTONS = "file-picker-buttons"

@@ -334,7 +334,11 @@ private class InParameters(
             }
             knots[k].across.normalized().let { if ((it dot along) < 0.0) -it else it }
         }
-        return Trace(knots.map { it.point }, tangents, closed, bends)
+        // Each knot's parameters on the spline, as the search in them found it, kept where the curve names the spline as
+        // the surface drawn over them: a point of the curve between knots is stepped to from there, and an edge along it
+        // is drawn on the spline through them, never searched for again. None past the spline's border.
+        val drawn = knots.map { knot -> knot.uv.takeIf { spline.spanHolds(it) } }.takeIf { meeting.drawn?.second === spline }
+        return Trace(knots.map { it.point }, tangents, closed, bends, drawn)
     }
 }
 

@@ -3,16 +3,45 @@ package dittocad.ui
 /**
  * Where in each of [labels], rows of one menu in order, the letter that picks it stands (docs/ux-standards.md §4): the
  * first letter of the first word whose first letter no row before it took, else the first letter of it no row before it
- * took; null where every letter of it is taken. Worked out from the labels as shown, so the keys follow the language
- * they are shown in: a translated menu has its own letters, with nothing to mark by hand.
+ * took. A row whose letters are all taken takes one from a row before it that can move to another of its own, in the
+ * same order of choice, so every row has a letter wherever the letters allow (adding Save as project took the P Add part
+ * had). Null only where no letter can be found for it. Worked out from the labels as shown, so the keys follow the
+ * language they are shown in: a translated menu has its own letters, with nothing to mark by hand.
  */
 fun mnemonicsOf(labels: List<String>): List<Int?> {
-    val taken = mutableSetOf<Char>()
-    return labels.map { label ->
+    val choices = labels.map { label ->
         val starts = label.indices.filter { at -> label[at].isLetter() && (at == 0 || !label[at - 1].isLetterOrDigit()) }
-        val letters = label.indices.filter { label[it].isLetter() }
-        (starts + letters).firstOrNull { label[it].uppercaseChar() !in taken }?.also { taken += label[it].uppercaseChar() }
+        (starts + label.indices.filter { label[it].isLetter() }).distinctBy { label[it].uppercaseChar() }
     }
+    val holder = mutableMapOf<Char, Int>()
+    val at = arrayOfNulls<Int>(labels.size)
+    fun letter(row: Int, choice: Int) = labels[row][choice].uppercaseChar()
+
+    // A letter for [row]: a free one in its order of choice, else one whose holder finds another, each row asked once.
+    fun place(row: Int, asked: MutableSet<Int>): Boolean {
+        choices[row].firstOrNull { letter(row, it) !in holder }?.let { choice ->
+            at[row] = choice
+            holder[letter(row, choice)] = row
+            return true
+        }
+        for (choice in choices[row]) {
+            val other = holder.getValue(letter(row, choice))
+            if (!asked.add(other)) continue
+            if (place(other, asked)) {
+                at[row] = choice
+                holder[letter(row, choice)] = row
+                return true
+            }
+        }
+        return false
+    }
+    labels.indices.forEach { row ->
+        if (choices[row].firstOrNull { letter(row, it) !in holder } != null) {
+            place(row, mutableSetOf(row))
+        }
+    }
+    labels.indices.filter { at[it] == null }.forEach { row -> place(row, mutableSetOf(row)) }
+    return at.toList()
 }
 
 /** [label] with its letter at [at] marked by an `&` before it, as an answer's or a hold menu row's is; as it is for none. */

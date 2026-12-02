@@ -396,7 +396,8 @@ The same underlined letters mark the rows of hold menus ([§3](#3-hold-menus)), 
 the title bar's hamburger, and the answers of a question over the window (Save, Don't save, Cancel: OpaqueQuestion's
 dialog), each from its label as shown. A right-click or hamburger
 menu's rows are commands whose titles carry no mark, so each row takes the first letter of a word in its title as shown
-that no row above it has, else any free letter of it, else none; the menu has the keyboard while open, and the letter
+that no row above it has, else any free letter of it, else one a row above it gives up by moving to another of its own
+(so a new row never leaves an old one without a letter), else none; the menu has the keyboard while open, and the letter
 runs the row and closes the menu; a row that cannot run now does nothing (MenuLettersTest). Since the letter is read from the title in the user's language, a
 translated menu marks its own letters with no table to keep.
 
@@ -1350,8 +1351,8 @@ a block a cut outside its element has changed), app `ScopedFeaturesTest` (fillet
 
 ## 16. File pickers
 
-Every file or folder dittoCAD asks for (Open, Save, Save as, Export, Import, a theme, a folder to export into or save a
-document folder in) is asked by one picker, `FilePicker`, drawn in dittoCAD's own window over everything else, never
+Every file or folder dittoCAD asks for (Open, Save, Save as, Save as project, Export, Import, a theme, a folder to export
+into) is asked by one picker, `FilePicker`, drawn in dittoCAD's own window over everything else, never
 the system's dialog: the same layout, keys and behaviour each time. `NoSystemFileDialogsTest` fails any module that
 uses a system file dialog (AWT's, Swing's, Windows' or a native library's). The browser's app is apart: a page cannot
 read the disk, and its file input is the only way a browser hands it a file.
@@ -1398,7 +1399,22 @@ read the disk, and its file input is the only way a browser hands it a file.
 - **Checked in the real window.** `--window-check --ui-edit file-pickers` saves, saves over (the replace question),
   exports with a folder dropped, chooses a folder and opens, all by keys, in the off-screen window, and saves each
   picker's picture.
-- **It is modal.** While it shows, every key and every drop is its own; nothing behind it runs.
+- **It is modal, as every dialog is.** While it shows, every key, every drop and the mouse's back and forward buttons
+  are its own; nothing behind it runs. The class is closed in one place (`ModalSurface`, `OpenPopups.modal`): every
+  dialog registers as modal, and while one is open the keymap, a tool's keys and holds, a question's letters and the
+  window's back and forward run nothing, by whatever path a key arrives (ModalKeysTest).
+- **The mouse's back and forward buttons go back and forward through its folders**, as Alt+Left and Alt+Right do,
+  never through the window's selection behind it (ModalKeysTest).
+- **A rename is one field in place.** F2, New folder or the right-click menu's Rename turns the row's name into a field
+  whose own outline is the only one round it (no row outline outside it). Presses in it are the field's: a double click
+  selects a word, never opens the row. Enter, a click anywhere else, another row, or another folder takes what is typed,
+  as leaving any field does ([§8](#8-confirm-cancel-back-out)); Escape puts the name back. A name refused says why in the
+  foot's line, and the row is renamed again (FilePickerRenameTest).
+- **The right button's menu**, on a row: Open (or the main button's word, for a file), Rename, New folder; on empty
+  space: New folder, Refresh, Show or Hide hidden files. Each row's underlined letter runs it, and its keys stand at its
+  end, as every right-click menu's do ([§4](#4-heads-up-questions-answer-by-key)).
+- **The toolbar lines up.** The search is as tall as the location beside it and stands as far from it as from the
+  buttons after it.
 - **What cannot be read says why.** A folder that cannot be read says so in the foot's line, and why; on macOS a
   refusal to read the desktop, documents or downloads says where to allow it (System Settings, Privacy & Security,
   Files and Folders). There is no Delete: the picker chooses files, it does not manage them.

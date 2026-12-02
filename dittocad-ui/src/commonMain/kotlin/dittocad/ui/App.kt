@@ -287,16 +287,17 @@ private fun Modifier.confirmOnPressOff(place: TypingPlace, home: FocusRequester)
 
 /**
  * The mouse's back and forward buttons, pressed anywhere in the window, step back and forward through where the user has
- * been, as the keys bound to the same commands do; nothing under the pointer sees the press.
+ * been, as the keys bound to the same commands do; nothing under the pointer sees the press. While a dialog or the file
+ * picker is open they are its own: the picker goes back and forward through its folders, and nothing behind it moves.
  */
 private fun Modifier.stepOnSideButtons(workspace: Workspace): Modifier = pointerPresses(workspace, PointerEventPass.Initial) { step ->
     if (step.kind != StepKind.PRESS) return@pointerPresses
-    val command = when (step.button) {
-        PointerButton.Back -> Commands.PREVIOUS
-        PointerButton.Forward -> Commands.NEXT
+    val back = when (step.button) {
+        PointerButton.Back -> true
+        PointerButton.Forward -> false
         else -> return@pointerPresses
     }
-    workspace.runCommand(command)
+    if (workspace.popups.modal) workspace.popups.step(back) else workspace.runCommand(if (back) Commands.PREVIOUS else Commands.NEXT)
     step.consume()
 }
 
@@ -305,6 +306,8 @@ private fun Modifier.stepOnSideButtons(workspace: Workspace): Modifier = pointer
  * with Ctrl or Alt reach the keymap, so typing never runs a command.
  */
 fun handleKey(workspace: Workspace, event: KeyEvent): Boolean {
+    // A dialog or the file picker open takes every key: nothing behind it runs (owner, 2026-12-02).
+    if (workspace.popups.modal) return modalKey(workspace, event)
     // Ctrl held while a handle waits shows the planes through the origin, to reach one.
     val ctrl = event.key == Key.CtrlLeft || event.key == Key.CtrlRight
     if (ctrl) workspace.front?.view?.reaching?.planes = event.type == KeyEventType.KeyDown
@@ -316,6 +319,17 @@ fun handleKey(workspace: Workspace, event: KeyEvent): Boolean {
         KeyEventType.KeyUp -> keyName(event.key)?.let { workspace.heldKeys.up(workspace, it) } == true
         else -> false
     }
+}
+
+/**
+ * A key reaching the window while a dialog or the file picker is open: Escape closes the newest popup, any other key
+ * goes to the newest popup alone. A key it does not take does nothing: the keymap, tools, holds and questions behind it
+ * never see it, and keys the platform handles itself, as Tab between a dialog's fields, are left to it.
+ */
+private fun modalKey(workspace: Workspace, event: KeyEvent): Boolean {
+    if (event.type != KeyEventType.KeyDown) return false
+    if (event.key == Key.Escape && !workspace.typing) return workspace.popups.closeNewest()
+    return keysOf(event)?.let(workspace.popups::keys) == true
 }
 
 /**
@@ -931,7 +945,7 @@ private fun QuittingDialog(workspace: Workspace, quit: () -> Unit) {
  */
 @Composable
 private fun Confirmation(title: String, question: String, detail: String, answers: List<DialogAnswer>, close: () -> Unit) {
-    ClosesOnEscape(close)
+    ModalSurface(close)
     // Every answer has a key: its underlined letter, from its label as shown (docs/ux-standards.md §4).
     val letters = mnemonicsOf(answers.map { it.label })
     SlimDialog(

@@ -3,6 +3,7 @@ package dittocad.render
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
@@ -215,5 +216,33 @@ class ModelViewTest {
         writeImage("hidden-whole", whole)
         val striped = (0 until width).sumOf { x -> (0 until height).count { y -> whole[x, y] != bareAlone[x, y] } }
         assertEquals(0, striped, "the plate selected whole, drilled through, hides nothing of itself")
+    }
+
+    /**
+     * A placed part's hidden faces are striped where the part is drawn, as its own faces are, never where its solid
+     * stands: report 180 had a selected part's stripes float over another part, where the part's solid stood.
+     */
+    @Test
+    fun aPlacedBodysHiddenFacesAreStripedWhereItIsDrawn() {
+        val plain = Look(List(scene.faces.size + 1) { null }, edges, 1.5)
+        val away = Vec3(250.0, -120.0, 40.0)
+        val mesh = Tessellator(0.02).mesh(plate).orThrow()
+        val standing = Scene(listOf(SceneBody("plate", plate, mesh, Rgb(150, 160, 175))))
+        val placed = Scene(listOf(SceneBody("plate", plate, mesh, Rgb(150, 160, 175), placement = Transform.translation(away))))
+        fun drawn(shown: Scene, seen: Camera, layers: List<HiddenLayer>) = ReadbackImage().imageOf(
+            ModelFrame(shown, emptyList(), plain, Framing(seen, width, height), Backdrop(BACKGROUND, null), layers),
+        ).pixels()
+        val bottom = standing.faces.first { plate.faces.minBy { f -> f.bounds.max.z }.name == it.face.name }
+        fun layer() = listOf(HiddenLayer(listOf(bottom), 0xff4c8dff.toInt(), 0.08f, 0.3f, 7f, 2f))
+        // The same view of each: the camera carried as the part is.
+        val there = camera.copy(target = camera.target + away)
+        val expected = drawn(standing, camera, layer())
+        val got = drawn(placed, there, layer())
+        writeImage("hidden-placed", got)
+        val bare = drawn(placed, there, emptyList())
+        fun changed(p: Pixels) = (0 until width).sumOf { x -> (0 until height).count { y -> p[x, y] != bare[x, y] } }
+        assertTrue(changed(got) > 5_000, "the placed plate's bottom is striped where the plate is drawn: ${changed(got)} pixels")
+        val differing = (0 until width).sumOf { x -> (0 until height).count { y -> got[x, y] != expected[x, y] } }
+        assertTrue(differing * 100 < changed(got), "$differing pixels differ from the plate drawn where it stands")
     }
 }

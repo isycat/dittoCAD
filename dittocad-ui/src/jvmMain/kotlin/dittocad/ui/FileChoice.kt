@@ -152,6 +152,7 @@ class RowEdits(private val browser: FileBrowser) {
         renameText = row.name
     }
 
+    /** Stops renaming, the name as it was: Escape. */
     fun stopRename() {
         renaming = null
     }
@@ -159,16 +160,45 @@ class RowEdits(private val browser: FileBrowser) {
     /** Renames the row being renamed to what is typed; what stands in the way is said, and it stays to type. */
     suspend fun commitRename() {
         val from = renaming ?: return
-        val to = FileBrowser.unquoted(renameText)
-        if (to == from.name) return stopRename()
+        if (renamed(from, renameText)) renaming = null
+    }
+
+    /**
+     * Leaves the rename any way but Escape: a click elsewhere, another row, another folder. What is typed is taken, as
+     * Enter takes it (docs/ux-standards.md §8, Leaving a field), the rename made off the interface's thread; where it is
+     * refused, the foot says why and the row is renamed again where it is still shown.
+     */
+    fun leave() {
+        val from = renaming ?: return
+        val typed = renameText
+        renaming = null
+        browser.launcher {
+            if (!renamed(from, typed) && browser.folder == from.parent) {
+                renaming = from
+                renameText = typed
+            }
+        }
+    }
+
+    /** [from] renamed to [typed]; whether it is, or needed nothing. */
+    private suspend fun renamed(from: Path, typed: String): Boolean {
+        val to = FileBrowser.unquoted(typed)
+        if (to == from.name) return true
         browser.problem = FileBrowser.nameProblem(to)
-        if (browser.problem != null) return
+        if (browser.problem != null) return false
         val target = from.resolveSibling(to)
-        withContext(browser.io) { runCatching { Files.move(from, target) } }.onSuccess {
-            renaming = null
-            browser.select(target)
-            browser.refresh()
-        }.onFailure { browser.problem = "${from.name} can't be renamed: ${FileBrowser.why(it, browser.os)}" }
+        return withContext(browser.io) { runCatching { Files.move(from, target) } }.fold(
+            onSuccess = {
+                // The row stays selected under its new name, where its folder is still the one open.
+                if (browser.folder == target.parent) browser.select(target)
+                browser.refresh()
+                true
+            },
+            onFailure = {
+                browser.problem = "${from.name} can't be renamed: ${FileBrowser.why(it, browser.os)}"
+                false
+            },
+        )
     }
 
     /** Makes a new folder in the open one, named New folder (or New folder 2 where that is taken), selected and being renamed. */

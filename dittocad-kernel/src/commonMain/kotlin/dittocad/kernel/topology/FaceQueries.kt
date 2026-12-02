@@ -510,18 +510,26 @@ internal class ParameterRim(
         }
 
         private fun piecesOf(face: Face, loop: Loop): Pair<List<Piece>, List<Drawn>> {
+            val surface = face.surface
+            val drawnAt = ArrayList<Vec2?>()
             val samples = loop.coedges.flatMap { coedge ->
+                val (from, to) = coedge.startParameter to coedge.endParameter
+                // Through the knots its trace found on this very surface, where it kept their parameters: none searched for.
+                val knots = (coedge.edge.curve as? IntersectionCurve)?.drawnKnots(surface, from, to, MAX_POLYLINE_STEPS)
                 // Gauged in no more pieces than an edge is drawn in: a file's rim of 1 399 control points running back and
                 // forth across a bore asked for 120 million, and the memory for them.
-                val steps = minOf(coedge.edge.curve.polylineSteps(coedge.startParameter, coedge.endParameter), MAX_POLYLINE_STEPS)
-                (0..steps).map { coedge to coedge.startParameter + (coedge.endParameter - coedge.startParameter) * it / steps }
+                val steps = minOf(coedge.edge.curve.polylineSteps(from, to), MAX_POLYLINE_STEPS)
+                val along = knots?.let { listOf(from to null) + it + (to to null) }
+                    ?: (0..steps).map { from + (to - from) * it / steps to null }
+                along.map { (t, uv) -> (coedge to t).also { drawnAt += uv } }
             }
             val period = face.surface.periodU
-            val points = samples.map { (coedge, t) -> coedge.edge.curve.point(t) }
+            val points = samples.mapIndexed { index, (coedge, t) -> drawnAt[index]?.let(surface::point) ?: coedge.edge.curve.point(t) }
             // Each point is searched for from the one before it along the edge, where the surface is a B-spline: taken where
             // it comes within the loosest fit a solid is read at.
-            val surface = face.surface
-            val raw = points.drop(1).runningFold(surface.parameters(points.first())) { before, p -> surface.parametersFrom(p, before) }
+            val raw = points.indices.drop(1).runningFold(surface.parameters(points.first())) { before, index ->
+                drawnAt[index] ?: surface.parametersFrom(points[index], before)
+            }
             // An edge's first sample is the vertex the edge before it ended at, and takes that one's parameters to the last bit.
             val placed = raw.indices.drop(1).runningFold(raw.first()) { previous, at ->
                 when {
@@ -623,7 +631,10 @@ private fun alongEdge(coedge: Coedge, surface: Surface): List<Vec2> {
         )
     }
     return coedge.edge.drawnOn(surface, coedge.forward) {
-        (0 until steps).map { surface.parameters(coedge.edge.curve.point(coedge.startParameter + span * it / steps)) }
+        // Through the knots its trace found on this very surface, where it kept their parameters: none searched for.
+        (coedge.edge.curve as? IntersectionCurve)?.drawnKnots(surface, coedge.startParameter, coedge.endParameter, MAX_POLYLINE_STEPS)
+            ?.let { knots -> listOf(surface.parameters(coedge.edge.curve.point(coedge.startParameter))) + knots.map { it.second } }
+            ?: (0 until steps).map { surface.parameters(coedge.edge.curve.point(coedge.startParameter + span * it / steps)) }
     }
 }
 

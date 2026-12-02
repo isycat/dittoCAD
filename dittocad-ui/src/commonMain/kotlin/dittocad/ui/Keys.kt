@@ -55,6 +55,8 @@ private const val ALT = "Alt"
  * nothing (report 649).
  */
 fun Workspace.runKeys(keys: String): Boolean {
+    // A dialog or the file picker open takes the keys: the keymap runs nothing behind it.
+    if (popups.modal) return popups.keys(keys)
     val scopes = keyScopes()
     if (keymap.commandFor(keys, scopes)?.let(::runCommand) == true) return true
     // The command the keys would run with something it acts on picked.

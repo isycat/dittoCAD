@@ -50,6 +50,7 @@ import dittocad.viewport.Sheet
 import dittocad.viewport.Smoothing
 import dittocad.viewport.drawnBox
 import dittocad.viewport.isAfter
+import dittocad.viewport.placementOf
 import dittocad.viewport.seenAfter
 import kotlinx.coroutines.CompletableDeferred
 import de.fabmax.kool.scene.Scene as KoolScene
@@ -919,6 +920,12 @@ private class GridNode : Node("grid") {
     }
 }
 
+/** A face's mesh and how the scene carries it to where it is drawn ([Scene.placementOf]); null: drawn where it stands. */
+private data class DrawnFace(val mesh: FaceMesh, val placement: Transform?) {
+    /** Whether it is the same mesh, placed the same. */
+    fun sameAs(other: DrawnFace): Boolean = mesh === other.mesh && placement == other.placement
+}
+
 /**
  * A hidden layer on the GPU: its faces' triangles, drawn only where they are behind what is drawn and the face seen
  * there, from [seen], is not one of them. One node, shader and mesh for as long as the layer is shown; a frame writes
@@ -936,7 +943,7 @@ private class HiddenNode(seen: Texture2d) : Node("hidden") {
     private var members = membersOf(1)
     private var rows = 1
     private var ids: List<Int>? = null
-    private var meshes: List<FaceMesh>? = null
+    private var meshes: List<DrawnFace>? = null
 
     init {
         shader.bindTexture2d(SEEN).set(seen)
@@ -964,7 +971,9 @@ private class HiddenNode(seen: Texture2d) : Node("hidden") {
         shownScene = scene
         shownFaces = layer.faces
         mark(layer.faces.map(scene::idOf), (scene.faceCount + 1 + STATE_ROW - 1) / STATE_ROW)
-        fill(layer.faces.mapNotNull(scene::meshOf))
+        // Each face where the scene draws it: a placed part's faces are its solid's own, carried by its placement, as
+        // its body is drawn; read where the solid stands, a part placed away showed its stripes there (report 180).
+        fill(layer.faces.mapNotNull { face -> scene.meshOf(face)?.let { DrawnFace(it, scene.placementOf(face.body)) } })
     }
 
     // The scene and faces last marked.
@@ -987,15 +996,18 @@ private class HiddenNode(seen: Texture2d) : Node("hidden") {
         members.uploadLazy(imageOf(marks, STATE_ROW, rows, TexFormat.R))
     }
 
-    /** Writes the triangles of [given], unless they are the meshes written last. */
-    private fun fill(given: List<FaceMesh>) {
+    /** Writes the triangles of [given] where they are drawn, unless they are the meshes written last, placed as then. */
+    private fun fill(given: List<DrawnFace>) {
         val written = meshes
-        if (written != null && written.size == given.size && written.indices.all { written[it] === given[it] }) return
+        if (written != null && written.size == given.size && written.indices.all { written[it].sameAs(given[it]) }) return
         meshes = given
         val geometry = faces.geometry
         geometry.clear()
-        given.forEach { face ->
-            val first = face.positions.map { place -> geometry.addVertex { set(HiddenCorner.position, place.toVec3f()) } }
+        given.forEach { (face, placement) ->
+            val first = face.positions.map { place ->
+                val drawn = placement?.point(place) ?: place
+                geometry.addVertex { set(HiddenCorner.position, drawn.toVec3f()) }
+            }
             face.triangles.forEach { geometry.addIndex(first[it]) }
         }
     }

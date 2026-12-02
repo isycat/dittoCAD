@@ -91,6 +91,7 @@ fun ExportDialog(workspace: Workspace, exporting: Exporting) {
             },
         )
     }
+    ModalSurface(close)
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     val colors = MaterialTheme.colorScheme

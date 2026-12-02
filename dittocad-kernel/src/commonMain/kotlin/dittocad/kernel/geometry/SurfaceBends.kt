@@ -4,6 +4,7 @@ import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.LargestOf
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.ValueTest
 import dittocad.kernel.math.Vec3
 import kotlin.math.max
@@ -16,9 +17,22 @@ import kotlin.math.sqrt
  * point. A piece is halved only when a search reaching it asks more than its own bound answers: most of a large surface
  * no trace comes near, and halving it all up front cost seconds a span about a spindle's point. What is read holds
  * nothing of the surface: a copy of it a thread traces on reads it as its own ([BSplineSurface.shapeRead]). Offset by
- * a distance along the normal, the same pieces are read as the offset's ([offset]).
+ * a distance along the normal, the same pieces are read as the offset's ([offset]). Moved without stretching, the same
+ * pieces are read as the moved surface's, each point asked taken back by [into] ([placed]): a solid moved, or a copy of
+ * one placed against it, bends as it did.
  */
-internal class SurfaceBends private constructor(private val pieces: SpanPieces, private val reading: Offset, val closings: List<Vec3>) {
+internal class SurfaceBends private constructor(
+    private val pieces: SpanPieces,
+    private val reading: Offset,
+    private val ownClosings: List<Vec3>,
+    private val into: Transform? = null,
+) {
+    /** The points its net closes to, where the surface now lies. */
+    val closings: List<Vec3> = into?.inverse()?.let { back -> ownClosings.map(back::point) } ?: ownClosings
+
+    /** [p] where the pieces read it: taken back as the surface was moved. */
+    private fun read(p: Vec3): Vec3 = into?.point(p) ?: p
+
     /**
      * A bound on the principal curvatures of the surface's points within [reach] of [p]: the most of the settled pieces
      * whose boxes come that near, proven; nothing where no point of the surface lies that near. One object for each
@@ -26,7 +40,8 @@ internal class SurfaceBends private constructor(private val pieces: SpanPieces, 
      */
     fun bound(p: Vec3, reach: Double): Double {
         TracingWork.bendSearches++
-        return pieces.tree.largestOf(p, reach + reading.reach, Asked(p, reach)).let { if (it > 0.0) it else 0.0 }
+        val at = read(p)
+        return pieces.tree.largestOf(at, reach + reading.reach, Asked(at, reach)).let { if (it > 0.0) it else 0.0 }
     }
 
     /**
@@ -46,9 +61,10 @@ internal class SurfaceBends private constructor(private val pieces: SpanPieces, 
      * own bound fits is not halved, and the first too sharp settled piece answers.
      */
     fun fits(p: Vec3, reach: Double, fits: ValueTest): Boolean = (reach + reading.reach).let { near ->
-        !pieces.tree.any(p, near, { false }) { at ->
-            nearest(pieces.hulls[at], p) <= near &&
-                !fitsIn(reading, pieces.root(at), p, reach, fits)
+        val q = read(p)
+        !pieces.tree.any(q, near, { false }) { at ->
+            nearest(pieces.hulls[at], q) <= near &&
+                !fitsIn(reading, pieces.root(at), q, reach, fits)
         }
     }
 
@@ -60,9 +76,10 @@ internal class SurfaceBends private constructor(private val pieces: SpanPieces, 
      */
     fun along(directions: List<Vec3>, p: Vec3, reach: Double, wanted: Double): BendAlong? {
         if (reading.distance != 0.0) return null
-        val found = AlongFound(directions, wanted)
-        pieces.tree.any(p, reach, { false }) { at ->
-            nearest(pieces.hulls[at], p) <= reach && !alongIn(reading, pieces.root(at), p, reach, found)
+        val found = AlongFound(into?.let { directions.map(it::direction) } ?: directions, wanted)
+        val q = read(p)
+        pieces.tree.any(q, reach, { false }) { at ->
+            nearest(pieces.hulls[at], q) <= reach && !alongIn(reading, pieces.root(at), q, reach, found)
         }
         return found.bend
     }
@@ -75,7 +92,15 @@ internal class SurfaceBends private constructor(private val pieces: SpanPieces, 
      * curvature as offset, rising with it, at an end of its bounds; each piece's points lie within the distance of its box, and its pieces are halved until its bend as offset is near what is found on
      * them as offset.
      */
-    fun offset(by: Double): SurfaceBends = SurfaceBends(pieces, Offset(pieces.piecing, by), closings)
+    fun offset(by: Double): SurfaceBends = SurfaceBends(pieces, Offset(pieces.piecing, by), ownClosings, into)
+
+    /**
+     * The bends of the surface moved by [move], read of the same pieces, or null where the move reflects it: moved
+     * rigidly, bends and distances are the same about each point moved.
+     */
+    fun placed(move: Transform): SurfaceBends? = move.takeUnless { it.reflects }?.inverse()?.let { back ->
+        SurfaceBends(pieces, reading, ownClosings, into?.let { it after back } ?: back)
+    }
 
     companion object {
         /** The bends of [surface], proven, span by span. */

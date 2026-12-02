@@ -120,8 +120,14 @@ internal class HeldBlends(
 ) {
     private val read = HashMap<Body, List<HeldBlend>>()
 
-    /** The blends the row holds on [body], among the [rows] of its part. */
-    fun of(body: Body): List<HeldBlend> = read.getOrPut(body) {
+    /**
+     * The blends the row holds on [body], among the [rows] of its part: of the body it stands moved from where a rigid
+     * move made it ([Body.standing]), since a blend's faces and sizes move with it. A file's solid placed in many parts
+     * is read once, its placed copies' surfaces never moved for it.
+     */
+    fun of(body: Body): List<HeldBlend> = readOn(body.standing ?: body)
+
+    private fun readOn(body: Body): List<HeldBlend> = read.getOrPut(body) {
         // A fillet's are read from the faces the row names, those beside them and those each round's reading looked
         // at: kept for a body a move made from this one where it made none of them anew ([Body.keptOrCarried]).
         if (definition.shape != BlendShape.FILLET) return@getOrPut heldBlendsOf(definition, body, tolerance, rows)

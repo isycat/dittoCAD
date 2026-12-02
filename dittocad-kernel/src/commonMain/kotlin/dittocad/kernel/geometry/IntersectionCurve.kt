@@ -33,6 +33,8 @@ class IntersectionCurve internal constructor(
      * stands in its place here. The trace names no surface of its own, so a curve put back holds no copy.
      */
     private val drawnOn: Surface? = null,
+    /** Which surface the trace's other knots' parameters hold on ([Trace.twin]), where it keeps them: the one not [drawnOn]. */
+    private val twinOn: Surface? = null,
 ) : Curve {
     private val meeting = Meeting(first, second)
 
@@ -114,7 +116,11 @@ class IntersectionCurve internal constructor(
         val knot = searched(trace.numbers.along, t, trace.numbers.count).takeIf { it >= 0 }
         knot?.let { atKnots[it] ?: touchingEnd(it) }?.let { return it }
         TracingWork.curvePoints += 1
-        return meeting.projectOnto(piece.position(at), piece.velocity(at), trace.points[piece.index], startOf(piece.index))
+        val near = piece.position(at)
+        return (
+            overBothFrom(near, at, piece)
+                ?: meeting.projectOnto(near, piece.velocity(at), trace.points[piece.index], startOf(piece.index))
+            )
             .also { point ->
                 found[slot] = Found(t, point)
                 knot?.let { atKnots[it] = point }
@@ -151,6 +157,60 @@ class IntersectionCurve internal constructor(
         val found = trace.numbers.drawnAt(index).takeIf { drawnOn === drawn } ?: drawn?.parameters(trace.points[index])
         starts[index] = found ?: NO_START
         return found
+    }
+
+    /**
+     * The knots strictly between [from] and [to], in order from [from], each with its parameter and its parameters on
+     * [surface], where the walk that traced it followed [surface]'s sheet and kept them ([Trace.drawn]): what it found as
+     * it went, nothing searched for again. A closed trace's knots are given at every turn the span runs over. Null where
+     * [surface] is not the one the knots' parameters hold on, any knot in the span lacks them, or the span holds more than
+     * [most]: then it is drawn as any curve is.
+     */
+    internal fun drawnKnots(surface: Surface, from: Double, to: Double, most: Int): List<Pair<Double, Vec2>>? {
+        val kept = keptOn(surface) ?: return null
+        val (low, high) = minOf(from, to) to maxOf(from, to)
+        val along = trace.numbers.along
+        val turn = trace.period
+        val turns = if (turn == null) 0..0 else floor(low / turn).toInt()..floor(high / turn).toInt()
+        val within = turns.asSequence().flatMap { round ->
+            (0 until trace.numbers.count).asSequence().map { index -> index to along[index] + round * (turn ?: 0.0) }
+        }.filter { (_, t) -> t > low && t < high }.take(most + 1).map { (index, t) -> kept(index)?.let { t to it } }.toList()
+        return within.takeIf { it.size <= most && null !in it }?.filterNotNull()?.let { if (from <= to) it else it.asReversed() }
+    }
+
+    /**
+     * The curve's point in the plane through [near] square to the guide at [at], stepped to over both its splines'
+     * parameters from those the trace kept at the knot [piece] begins at ([sheetsAt]), with neither spline searched for
+     * its nearest point. Null where the trace keeps no such pair, or the steps settle on none.
+     */
+    private fun overBothFrom(near: Vec3, at: Double, piece: TracePiece): Vec3? {
+        // From the knot it ends at where the one it begins at has none kept, as the seed a walk set out from has not.
+        val from = listOf(piece.index, trace.numbers.next(piece.index)).firstOrNull { sheetsAt(it) != null } ?: return null
+        val (onFirst, onSecond) = sheetsAt(from) ?: return null
+        return meeting.projectionOnSheets(near, piece.velocity(at), OnSheets(trace.points[from], onFirst, onSecond))?.point
+    }
+
+    /** Knot [index]'s parameters on [first] and on [second], where the trace keeps both ([Trace.twin]). */
+    private fun sheetsAt(index: Int): Pair<Vec2, Vec2>? {
+        val drawn = trace.numbers.drawnAt(index)
+        val twin = trace.numbers.twinAt(index)
+        return when {
+            drawn == null || twin == null -> null
+            drawnOn === first && twinOn === second -> drawn to twin
+            drawnOn === second && twinOn === first -> twin to drawn
+            else -> null
+        }
+    }
+
+    /** Knot [index]'s parameters on [surface], one of the curve's own two, where the trace keeps them there. */
+    private fun keptOn(surface: Surface): ((Int) -> Vec2?)? {
+        val numbers = trace.numbers
+        return when {
+            !numbers.drawn -> null
+            surface === drawnOn && (drawnOn === meeting.drawn?.second || twinOn != null) -> numbers::drawnAt
+            surface === twinOn && numbers.twinned -> numbers::twinAt
+            else -> null
+        }
     }
 
     override fun point(t: Double): Vec3 {
@@ -319,7 +379,7 @@ class IntersectionCurve internal constructor(
     }
 
     /** The same curve run the other way, the surfaces it lies on taken in the other order, so that its tangent turns with it. */
-    internal fun reversed(): IntersectionCurve = IntersectionCurve(second, first, trace.reversed(), drawnOn)
+    internal fun reversed(): IntersectionCurve = IntersectionCurve(second, first, trace.reversed(), drawnOn, twinOn)
 
     /**
      * The same curve on [first] and [second] in place of its own two surfaces, the same surfaces as values, as copies of
@@ -330,13 +390,17 @@ class IntersectionCurve internal constructor(
         first,
         second,
         trace,
-        when {
-            drawnOn == null -> null
-            drawnOn === this.first -> first
-            drawnOn === this.second -> second
-            else -> null
-        },
+        standing(drawnOn, first, second),
+        standing(twinOn, first, second),
     )
+
+    /** The one of [first] and [second] that stands where [surface] stood among this curve's own two. */
+    private fun standing(surface: Surface?, first: Surface, second: Surface): Surface? = when {
+        surface == null -> null
+        surface === this.first -> first
+        surface === this.second -> second
+        else -> null
+    }
 
     override fun transformed(transform: Transform) =
         IntersectionCurve(first.transformed(transform), second.transformed(transform), trace.transformed(transform))
@@ -606,6 +670,7 @@ internal class TraceNumbers(
     val closed: Boolean,
     private val bends: DoubleArray,
     private val sheet: DoubleArray?,
+    private val twinSheet: DoubleArray? = null,
 ) {
     /** How many knots it has. */
     val count: Int = at.size / AXES
@@ -632,6 +697,12 @@ internal class TraceNumbers(
 
     /** Knot [index]'s parameters on the surface drawn over them, where known. */
     fun drawnAt(index: Int): Vec2? = sheet?.let { uv -> uv[index * 2].takeIf { !it.isNaN() }?.let { Vec2(it, uv[index * 2 + 1]) } }
+
+    /** Whether its knots' parameters on the other surface its curve meets are kept too ([twinAt]). */
+    val twinned: Boolean get() = twinSheet != null
+
+    /** Knot [index]'s parameters on the other surface, where a walk over both kept them ([Trace.twin]). */
+    fun twinAt(index: Int): Vec2? = twinSheet?.let { uv -> uv[index * 2].takeIf { !it.isNaN() }?.let { Vec2(it, uv[index * 2 + 1]) } }
 
     /** Chord lengths from the first knot to each knot, and to the first again on a closed trace. */
     val along: DoubleArray = DoubleArray(pieceCount + 1).also { sums ->
@@ -692,6 +763,11 @@ internal class Trace private constructor(internal val numbers: TraceNumbers) {
          * is on either.
          */
         drawn: List<Vec2?>? = null,
+        /**
+         * The parameters of each knot on the other surface, where both are drawn over parameters and the walk followed
+         * both sheets: the curve names that surface too ([IntersectionCurve]). Only with [drawn].
+         */
+        twin: List<Vec2?>? = null,
     ) : this(
         TraceNumbers(
             coordinates(points.also { require(it.size >= 2 && tangents.size == it.size) { "a trace needs two knots with tangents" } }),
@@ -700,10 +776,8 @@ internal class Trace private constructor(internal val numbers: TraceNumbers) {
             curvatures.toDoubleArray().also {
                 require(it.size == if (closed) points.size else points.size - 1) { "a trace needs a curvature bound per piece" }
             },
-            drawn?.let { all ->
-                require(all.size == points.size) { "a trace's knots' parameters are one a knot" }
-                DoubleArray(all.size * 2) { all[it / 2]?.let { uv -> if (it % 2 == 0) uv.x else uv.y } ?: Double.NaN }
-            },
+            drawn?.let { sheetOf(it, points.size) },
+            twin?.takeIf { drawn != null }?.let { sheetOf(it, points.size) },
         ),
     )
 
@@ -728,6 +802,17 @@ internal class Trace private constructor(internal val numbers: TraceNumbers) {
             override val size: Int get() = numbers.count
 
             override fun get(index: Int): Vec2? = numbers.drawnAt(checked(index, numbers.count))
+        }
+    }
+
+    /** The knots' parameters on the other surface, where kept ([TraceNumbers.twinAt]). */
+    val twin: List<Vec2?>? = if (!numbers.twinned) {
+        null
+    } else {
+        object : AbstractList<Vec2?>() {
+            override val size: Int get() = numbers.count
+
+            override fun get(index: Int): Vec2? = numbers.twinAt(checked(index, numbers.count))
         }
     }
 
@@ -816,10 +901,17 @@ internal class Trace private constructor(internal val numbers: TraceNumbers) {
             closed,
             if (closed) curvatures.dropLast(1).reversed() + curvatures.last() else curvatures.reversed(),
             drawn?.reversed(),
+            twin?.reversed(),
         )
     }
 
     private companion object {
+        /** Knots' parameters on a surface as numbers, two a knot, NaN where one is not known. */
+        fun sheetOf(all: List<Vec2?>, count: Int): DoubleArray {
+            require(all.size == count) { "a trace's knots' parameters are one a knot" }
+            return DoubleArray(all.size * 2) { all[it / 2]?.let { uv -> if (it % 2 == 0) uv.x else uv.y } ?: Double.NaN }
+        }
+
         fun coordinates(of: List<Vec3>): DoubleArray = DoubleArray(of.size * TraceNumbers.AXES).also { all ->
             of.forEachIndexed { index, p ->
                 all[index * TraceNumbers.AXES] = p.x

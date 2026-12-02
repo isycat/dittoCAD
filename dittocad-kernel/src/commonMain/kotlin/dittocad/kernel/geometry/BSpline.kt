@@ -1453,7 +1453,15 @@ data class BSplineSurface(
         get() = shapeRead.sideBends ?: SideBends.read(this, basisU.samples, basisV.samples, closedU).also { shapeRead.sideBends = it }
 
     /** How sharply the surface bends, proven piece by piece of its knot spans, and the points its net closes to ([SurfaceBends.of]). */
-    internal val bends: SurfaceBends get() = shapeRead.bends ?: SurfaceBends.of(this).also { shapeRead.bends = it }
+    internal val bends: SurfaceBends get() = shapeRead.bends
+        ?: (movedFrom?.let { (from, move) -> from.bends.placed(move) } ?: SurfaceBends.of(this))
+            .also { shapeRead.bends = it }
+
+    /**
+     * The surface this one is a rigid move of, with the move: its bends are read of that one's pieces ([SurfaceBends.placed]),
+     * made once for every place a solid is moved to, and for a copy of it placed against it.
+     */
+    private var movedFrom: Pair<BSplineSurface, Transform>? = null
 
     /**
      * [distanceHessian]'s form along [along], `aᵀ H a`, worked number by number: a point's every step onto a curve two
@@ -2017,7 +2025,10 @@ data class BSplineSurface(
         return if (transform.reflects) {
             BSplineSurface(degreeU, degreeV, basisU.reversedKnots(), knotsV, moved.reversed(), weights?.reversed())
         } else {
-            copy(net = moved)
+            copy(net = moved).also {
+                it.movedFrom =
+                    movedFrom?.let { (from, before) -> from to (transform after before) } ?: (this to transform)
+            }
         }.also { it.fileAccuracy = fileAccuracy }
     }
 

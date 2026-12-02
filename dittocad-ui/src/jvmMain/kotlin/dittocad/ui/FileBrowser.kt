@@ -113,8 +113,12 @@ class FileBrowser(val request: PickerRequest, start: Path?, internal val io: Cor
         query = ""
         problem = null
         selectOnLoad = null
-        edits.stopRename()
+        // Going to another folder leaves a rename as a click elsewhere does: what was typed is taken.
+        edits.leave()
     }
+
+    /** Runs work that outlives a click, as a rename taken as the user leaves it; set by the picker that shows this. */
+    var launcher: (suspend () -> Unit) -> Unit = {}
 
     /** The folder open; null for the computer, its drives. */
     val folder: Path? get() = history.folder

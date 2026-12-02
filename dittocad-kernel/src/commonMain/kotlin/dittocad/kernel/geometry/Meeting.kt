@@ -214,13 +214,21 @@ internal class Meeting(val first: Surface, val second: Surface) {
 
     /** The curve's point in the plane through [near] square to [direction] by steps along each spline's sheet from [beside], as [projection] takes it. */
     private fun alongSheets(near: Vec3, direction: Vec3, beside: OnSheets): OnSheets? = if (splined) {
-        val (onFirst, onSecond) = Sheet(first, beside.point, kept = false, beside.first) to
-            Sheet(second, beside.point, kept = false, beside.second)
-        settled(near, inPlane(near, direction, onFirst, onSecond))?.takeIf(::settledOnBoth)?.let {
-            OnSheets(it, onFirst.uv, onSecond.uv)
-        }
+        overBoth(near, direction, beside, NEWTON_STEPS, SETTLED) ?: alongEachSheet(near, direction, beside)
     } else {
         null
+    }
+
+    /** The curve's point in the plane through [near] square to [direction] by steps along each spline's sheet from [beside], each a search for its nearest. */
+    private fun alongEachSheet(near: Vec3, direction: Vec3, beside: OnSheets): OnSheets? {
+        val (onFirst, onSecond) = Sheet(first, beside.point, kept = false, beside.first) to
+            Sheet(second, beside.point, kept = false, beside.second)
+        // A point within a settled step of a point of each sheet, each sheet's nearest found from where the steps left
+        // it, is no further from either, as its nearest over the whole spread would say: that spread is not searched.
+        val onSheets = { p: Vec3 -> (SETTLED * (1.0 + p.largestComponent)).let { onFirst.holds(p, it) && onSecond.holds(p, it) } }
+        return settled(near, inPlane(near, direction, onFirst, onSecond))?.takeIf { onSheets(it) || settledOnBoth(it) }?.let {
+            OnSheets(it, onFirst.uv, onSecond.uv)
+        }
     }
 
     /** Whether [p] lies on both surfaces, as each one's nearest over its whole spread says, as nearly as a settled step leaves it. */
@@ -235,6 +243,18 @@ internal class Meeting(val first: Surface, val second: Surface) {
     private fun onBoth(p: Vec3): Boolean =
         listOf(first, second).all { abs(it.signedDistance(p)) <= ROUNDED * (1.0 + p.largestComponent) } &&
             (first.gradient(p).normalized() cross second.gradient(p).normalized()).length > ROUNDED
+
+    /**
+     * Whether both surfaces are B-splines, neither answering by a formula: a walk along their curve keeps each knot's
+     * parameters on both ([Trace.twin]), and each point of it is found over both ([overBoth]).
+     */
+    val twinned: Boolean get() = first is BSplineSurface && second is BSplineSurface
+
+    /** The surface a trace's knots' parameters hold on ([Trace.drawn]): the one drawn over parameters, or the first of two B-splines. */
+    val drawnOn: Surface? get() = if (twinned) first else drawn?.second
+
+    /** The surface a trace's other knots' parameters hold on ([Trace.twin]): the second of two B-splines, else none. */
+    val twinOn: Surface? get() = if (twinned) second else null
 
     /** A surface that answers by a formula and one drawn over a B-spline's parameters, where the two met are those. */
     val drawn: Pair<Surface, Surface>? = listOf(first to second, second to first).firstNotNullOfOrNull { (one, other) ->
@@ -428,6 +448,17 @@ internal class Meeting(val first: Surface, val second: Surface) {
             val uv = spline.parametersNear(p, from, Double.POSITIVE_INFINITY, kept).also { on = it }
             gradient = spline.distanceGradient(p, uv)
             distance = (p - spline.point(uv)) dot spline.normal(uv)
+        }
+
+        /**
+         * Whether a point of the surface lies within [within] of [p]: on a spline followed along a sheet, its nearest to
+         * [p] found from the last; on any other, its signed distance in closed form.
+         */
+        fun holds(p: Vec3, within: Double): Boolean {
+            val spline = surface as? BSplineSurface
+            val from = on
+            if (spline == null || from == null) return abs(surface.signedDistance(p)) <= within
+            return spline.point(spline.parametersNear(p, from, Double.POSITIVE_INFINITY, kept)).distanceTo(p) <= within
         }
     }
 

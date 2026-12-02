@@ -2,6 +2,7 @@ package dittocad.kernel.blend
 
 import dittocad.kernel.boolean.disambiguated
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.construct.Heals
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.chainedLoops
 import dittocad.kernel.construct.smoothAlong
@@ -92,6 +93,7 @@ object Blends {
             )
         }
         val picked = if (chain) tangentChains(body, edges) else edges
+        overNarrowFaces(body, picked, radius, name, tolerance)?.let { return@outcomeOf it }
         val smooth = smoothOf(body, picked, tolerance)
         if (smooth.isEmpty()) {
             return@outcomeOf inside(body, picked, Section.Round(radius), tolerance) { blended(body, picked, it, name, tolerance) }
@@ -102,6 +104,21 @@ object Blends {
         }.distinct()
         if (rest.isEmpty()) return@outcomeOf resized
         inside(resized, rest, Section.Round(radius), tolerance) { blended(resized, rest, it, name, tolerance) }
+    }
+
+    /**
+     * Fillets of [picked] where they leave nothing of faces between them ([narrowFaces]): each ball rests on the faces
+     * beyond both edges of such a face, so the face comes off, those two meet where it was, and their edge is filleted in
+     * place of the two along it, with the rest of [picked]. Null where they leave something of every face.
+     */
+    private fun overNarrowFaces(body: Body, picked: List<Edge>, radius: Double, name: String, tolerance: Tolerance): Body? {
+        val narrow = narrowFaces(body, picked, radius, tolerance).takeIf { it.isNotEmpty() } ?: return null
+        val healed = Heals.deleteFaces(body, narrow.mapTo(HashSet()) { it.name }, tolerance).orFail()
+        val met = narrow.flatMap { face -> beside(body, face, picked).let { (a, b) -> edgesBetween(healed, a.name, b.name) } }
+        val rest = picked.filter { edge -> body.facesOn(edge).none { it in narrow } }.flatMap { edge ->
+            body.facesOn(edge).map { it.name }.let { (a, b) -> edgesBetween(healed, a, b) }
+        }
+        return fillet(healed, (met + rest).distinct(), radius, name, tolerance).orFail()
     }
 
     /**

@@ -630,7 +630,9 @@ data class Ruled(val first: Curve, val second: Curve, val within: ClosedFloating
  * A box holding this curve's points from [range]'s start to its end, where it is told in closed form: a line's, a
  * circle's or an ellipse's from its ends and its extremes along the axes, a chamfer's cut's from its edge's, as each of
  * its points lies its distance from the edge's point at the same parameter, and a cutter side's far curve's from its
- * contact's, as each point lies its lift from that one. Null for any other curve.
+ * contact's, as each point lies its lift from that one, and a ball's contact's from its spine's, as each point lies
+ * its spine's distance from the surface off it, and on a surface whose signed distance is the distance ([measures])
+ * that changes along the spine by no more than the spine moves. Null for any other curve.
  */
 internal fun Curve.boxOver(range: ClosedFloatingPointRange<Double>): Aabb? = when (this) {
     is Line, is Circle, is Ellipse -> {
@@ -640,9 +642,20 @@ internal fun Curve.boxOver(range: ClosedFloatingPointRange<Double>): Aabb? = whe
     }
     is NormalFoot -> edge.boxOver(range)?.grown(distance)
     is ChordSide -> contact.boxOver(range)?.grown(lift)
+    is ContactCurve -> spine.boxOver(range)?.takeIf { surface.measures }?.let { box ->
+        val offset = abs(surface.signedDistance(spine.point((range.start + range.endInclusive) / 2)))
+        box.grown(offset + box.min.distanceTo(box.max)).takeIf { offset.isFinite() }
+    }
     is IntersectionCurve -> boxOver(range)
     else -> null
 }
+
+/**
+ * Whether the surface's signed distance changes no faster than a point moves: a plane's, a cylinder's, a sphere's and
+ * a torus's is the distance from it, and a cone's is the distance from its axis less its radius at the height, over
+ * the length of its slant, whose gradient is of unit length.
+ */
+private val Surface.measures: Boolean get() = this is Plane || this is Cylinder || this is Sphere || this is Torus || this is Cone
 
 /**
  * For each of [axes], where the tangent's share along it changes sign, bracketed between [samples] + 1 evenly spread
