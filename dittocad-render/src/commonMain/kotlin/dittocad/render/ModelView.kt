@@ -14,6 +14,7 @@ import de.fabmax.kool.pipeline.ClearColorFill
 import de.fabmax.kool.pipeline.ComputePass
 import de.fabmax.kool.pipeline.DrawPipeline
 import de.fabmax.kool.pipeline.FilterMethod
+import de.fabmax.kool.pipeline.GpuPass
 import de.fabmax.kool.pipeline.ImageData
 import de.fabmax.kool.pipeline.MipMapping
 import de.fabmax.kool.pipeline.OffscreenPass2d
@@ -129,6 +130,14 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
     /** Where lines are culled on the GPU each frame before they are drawn: with [cullLines], else every line is drawn. */
     private val culling = if (cullLines) LineCulling(ComputePass("line culling").also(kool::addComputePass)) else null
 
+    /** Where batches are made of others on the GPU, before their lines are culled or anything draws them. */
+    private val joins = culling?.let { lines ->
+        BatchJoins(ComputePass("batch joins").also { pass -> kool.addComputePass(pass) }).also { lines.pass.dependsOn(it.pass) }
+    }
+
+    /** Has [pass], which draws the batches, drawn after the batches made of others are copied. */
+    private fun <P : GpuPass> afterJoins(pass: P): P = pass.also { joins?.let { j -> it.dependsOn(j.pass) } }
+
     /**
      * The meshes showing [scene] would join into batches on the calling thread, the frames': none where it is the scene
      * shown last, else those no batch holds, or all where the batches would be made again, less those joined ahead.
@@ -136,7 +145,7 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
     fun toJoin(scene: Scene): List<BodyMesh> =
         if (synced?.first === scene) emptyList() else packs.outsideRuns(batches.toJoin(meshesDrawnFor(scene)))
 
-    private val batches = Batches(model, packs, culling) { batch ->
+    private val batches = Batches(model, packs, culling, joins) { batch ->
         batch.shade(shaders.batch)
         batch.faces.drawGroupId = OPAQUE_FACES
         batch.edges.forEach { it.drawGroupId = OPAQUE_EDGES }
@@ -184,7 +193,7 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
         "glow",
     ).also {
         it.isEnabled = false
-        kool.addOffscreenPass(it)
+        kool.addOffscreenPass(afterJoins(it))
     }
     private val bloom = BloomBlur(kool::addOffscreenPass).also { it.isEnabled = false }
     private val noBloom = de.fabmax.kool.pipeline.SingleColorTexture(de.fabmax.kool.util.Color.BLACK)
@@ -194,7 +203,7 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
 
     private val seen = SeenFaces(model, { mesh -> if (mesh in batches.faces) shaders.batchSeen else null }).also {
         it.isEnabled = false
-        kool.addOffscreenPass(it)
+        kool.addOffscreenPass(afterJoins(it))
     }
 
     // After the pass of the faces seen, which the picture's hidden layers read: passes are drawn in the order added.
@@ -203,6 +212,7 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
     /** Adds [pass] to what is drawn each frame, after the lines it draws are culled. */
     private fun addPicture(pass: PicturePass) {
         culling?.let { pass.dependsOn(it.pass) }
+        afterJoins(pass)
         kool.addOffscreenPass(pass)
     }
 
@@ -231,6 +241,12 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
 
     /** How many body meshes this view has uploaded since it was made: one per body shown, and one per body changed. */
     val uploads: Int get() = batches.uploads + aloneUploads
+
+    /** How many batches the view draws its opaque bodies in. */
+    val batchCount: Int get() = batches.each.size
+
+    /** How many bodies have been copied on the GPU into batches made of others, none of them worked out again. */
+    val bodiesCopied: Int get() = joins?.bodiesCopied ?: 0
 
     /** How many lines the batches hold. */
     val linesHeld: Int get() {
@@ -303,6 +319,7 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
 
     /** Sets the view up to draw [frame]: what changed since the last frame uploaded, the rest kept. */
     fun show(frame: ModelFrame) {
+        batches.settle()
         val nodes = sync(frame.scene)
         val rebind = states.show(frame.scene, frame.look)
         syncSheets(frame.sheets)
@@ -481,7 +498,7 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
             val (source, motion) = placing.placed[index].let { it.source to it.motion }
             slots.put(placing.slots[index], motion, first, shown = !through)
             if (through) {
-                val node = spare[source]?.removeFirstOrNull() ?: BodyNode(source, shaders, packs.of(source)).also {
+                val node = spare[source]?.removeFirstOrNull() ?: BodyNode(source, shaders, packs.packOf(source)).also {
                     aloneUploads++
                     model.addNode(it)
                 }
@@ -761,13 +778,14 @@ private class BodyNode(val mesh: BodyMesh, private val shaders: BodyShaders, pac
     private var motion: Transform? = null
     private var centre = Vec3(0.0, 0.0, 0.0)
     private val faceValues = BodyValues()
-    private val faces = Mesh(IndexedVertexList(FaceCorner), faceValues.list, name = "faces").also {
-        it.geometry.addPacked(pack.faces, 0)
+
+    // The pack's own lists, let go once the GPU holds them: the body is not held twice.
+    private val faces = Mesh(pack.faces.apply { letsGoOnUpload = true }, faceValues.list, name = "faces").also {
         it.shader = shaders.through
     }
 
     // The body's lines, each held once; a mesh draws them all as instances of its own strip of four corners.
-    private val lines = MeshInstanceList(LineCorner, maxOf(1, pack.lines.numInstances)).also { it.addPacked(pack.lines, 0) }
+    private val lines = pack.lines.apply { letsGoOnUpload = true }
     private val edgeValues = LineValues()
     private val edges = Mesh(edgeValues.strip, lines, name = "edges").also { it.shader = shaders.lines }
 

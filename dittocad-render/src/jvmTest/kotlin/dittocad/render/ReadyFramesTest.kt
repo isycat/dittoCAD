@@ -40,7 +40,7 @@ class ReadyFramesTest {
 
     private val tasks = ArrayDeque<Runnable>()
     private var readies = 0
-    private val packs = KeptPacks()
+    private val packs = RunsAhead(kept = 2)
     private val ready = ReadyFrames(packs, tasks::addLast, 2) { readies++ }
 
     private fun runTasks() {

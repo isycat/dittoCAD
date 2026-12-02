@@ -12,23 +12,23 @@ private const val INDEX_BYTES = 4L
 private const val BYTES_IN_MB = 1L shl 20
 
 /**
- * The geometry the app's views and kept packs hold in memory for the GPU, counted by what holds it: each view's meshes
- * by name, and each [KeptPacks]' packs; every list counted once however many draws share it. What the GPU was given is
- * held here too unless let go, so this tells where the process's direct memory goes.
+ * The geometry the app's views and runs made ahead hold in memory for the GPU, counted by what holds it: each view's
+ * meshes by name, and each [RunsAhead]' runs waiting for their batches; every list counted once however many draws
+ * share it. What the GPU was given is held here too unless let go, so this tells where the process's direct memory goes.
  */
 object HeldGeometry {
     private val views = Collections.synchronizedMap(WeakHashMap<ModelView, String>())
-    private val kept = Collections.synchronizedMap(WeakHashMap<KeptPacks, Boolean>())
+    private val ahead = Collections.synchronizedMap(WeakHashMap<RunsAhead, Boolean>())
 
     internal fun view(view: ModelView, kind: String) {
         views[view] = kind
     }
 
-    internal fun packs(packs: KeptPacks) {
-        kept[packs] = true
+    internal fun runs(runs: RunsAhead) {
+        ahead[runs] = true
     }
 
-    /** Bytes held, by what holds them, largest first: a view's kind and mesh name, or the packs kept. */
+    /** Bytes held, by what holds them, largest first: a view's kind and mesh name, or the runs waiting. */
     fun held(): Map<String, Long> {
         val counted = IdentityHashMap<Any, Boolean>()
         val by = HashMap<String, Long>()
@@ -44,10 +44,10 @@ object HeldGeometry {
             node.children.toList().forEach { walk(kind, it) }
         }
         synchronized(views) { views.entries.toList() }.forEach { (view, kind) -> runCatching { view.roots.forEach { walk(kind, it) } } }
-        synchronized(kept) { kept.keys.toList() }.forEach { packs ->
-            packs.held().forEach { pack ->
-                count("packs kept, faces", pack.faces) { bytesOf(pack.faces) }
-                count("packs kept, lines", pack.lines) { bytesOf(pack.lines) }
+        synchronized(ahead) { ahead.keys.toList() }.forEach { runs ->
+            runs.held().forEach { run ->
+                count("runs waiting, faces", run.faces) { bytesOf(run.faces) }
+                run.lines.forEach { lines -> count("runs waiting, lines", lines) { bytesOf(lines) } }
             }
         }
         return by.filterValues { it > 0 }.entries.sortedByDescending { it.value }.associate { it.key to it.value }

@@ -56,14 +56,14 @@ class JoinsAsideTest {
         }
     }
 
-    private fun packed() = KeptPacks().also { packs -> meshes.forEach(packs::prepare) }
+    private fun packed() = RunsAhead()
 
     @Test
     fun aBigJoinIsJoinedAsideOnceWhileTheSceneShownLastStandsIn() {
         val packs = packed()
         val workers = Held()
         var readied = 0
-        val joins = JoinsAside(packs, workers, most = packs.weightOf(meshes.take(1))) { readied++ }
+        val joins = JoinsAside(packs, workers, most = weightOf(meshes.take(1))) { readied++ }
         val shownFirst = frame(Scene(bodies.take(1)))
         assertSame(shownFirst, joins.pass(shownFirst) { meshes.take(1) }, "a join of one body's mesh is the frames' thread's")
 

@@ -7,7 +7,6 @@ import dittocad.kernel.check.MassProperties
 import dittocad.kernel.construct.Heals
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.Solids
-import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -42,13 +41,14 @@ class FilletEndingOnAnEarlierFilletTest {
     @Test
     fun deletingTheEarlierFilletUnderAFootRoundRunningIntoItDeletesItAlone() = assertDeletesAlone(corner = false, foot = true)
 
+    /**
+     * Taken off alone, the r8 would leave the r4 stopped at its end, the sharp edge it rounds running on below it: the r4
+     * is never left so. Taken off as a fillet, as a file's fillet deleted is, the r4 comes off with it and goes back on
+     * what is left, as where its face is deleted.
+     */
     @Test
-    fun aFilletIsNeverLeftStoppedWhereTheOneTakenOffStoppedIt() {
-        val made = later(corner = true, foot = false)
-        // Taken off alone, the r8 would leave the r4 stopped at its end, the sharp edge it rounds running on below it.
-        val alone = Rounds.remove(made, setOf(big))
-        val said = (alone as? Outcome.Failed)?.failure?.said?.toString().orEmpty()
-        assertTrue(said.contains("would stop partway along the edge it rounds"), "taken off alone: $alone")
+    fun aFilletIsNeverLeftStoppedWhereTheOneTakenOffStoppedIt() = assertDeletesAlone(corner = true, foot = false) { made ->
+        Rounds.remove(made, setOf(big)).orThrow()
     }
 
     /**
@@ -64,9 +64,13 @@ class FilletEndingOnAnEarlierFilletTest {
         assertEquals(emptyList(), BodyCheck.findings(joined).map { it.message })
     }
 
-    private fun assertDeletesAlone(corner: Boolean, foot: Boolean) {
+    private fun assertDeletesAlone(
+        corner: Boolean,
+        foot: Boolean,
+        delete: (Body) -> Body = { made -> Heals.deleteFaces(made, setOf(big)).orThrow() },
+    ) {
         val made = later(corner, foot)
-        val deleted = Heals.deleteFaces(made, setOf(big)).orThrow()
+        val deleted = delete(made)
         assertEquals(emptyList(), BodyCheck.findings(deleted).map { it.message }, "the check")
         // The same as the r4 alone on the sharp block: its faces under the names that fillet gives them, a corner where
         // its rounds now meet included, and its volume.

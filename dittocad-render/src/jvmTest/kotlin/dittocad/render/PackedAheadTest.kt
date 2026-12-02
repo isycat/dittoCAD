@@ -45,8 +45,8 @@ class PackedAheadTest {
     private fun frame(scene: Scene) =
         ModelFrame(scene, emptyList(), look, Framing(camera.orbited(0.4, 0.3), WIDTH, HEIGHT), Backdrop(BACKGROUND, null), emptyList())
 
-    private fun prepareAside(packs: KeptPacks, scene: Scene) =
-        thread(name = "packing aside") { meshesDrawnFor(scene).forEach(packs::prepare) }.join()
+    private fun prepareAside(packs: RunsAhead, scene: Scene) =
+        thread(name = "packing aside") { packs.prepareRun(meshesDrawnFor(scene)) }.join()
 
     private fun pixelsOf(view: OffscreenView, vararg scenes: Scene): ByteArray {
         val pixels = Bitmap().apply { check(allocPixels(ImageInfo(WIDTH, HEIGHT, ColorType.BGRA_8888, ColorAlphaType.OPAQUE))) }
@@ -62,14 +62,14 @@ class PackedAheadTest {
      */
     @Test
     fun aBatchJoinedAheadIsJoinedByNoneOnTheFramesThread() {
-        val packs = KeptPacks()
+        val packs = RunsAhead()
         val scene = Scene(bodies)
         thread(name = "joining aside") { packs.prepareRun(meshesDrawnFor(scene)) }.join()
         OffscreenView(packs = packs).drawOnly(frame(scene))
         assertEquals(0, packs.joinedOnUse, "joined ahead")
         assertEquals(0, packs.madeOnUse, "packed as it was joined")
 
-        val unprepared = KeptPacks()
+        val unprepared = RunsAhead()
         OffscreenView(packs = unprepared).drawOnly(frame(scene))
         assertEquals(1, unprepared.joinedOnUse, "a batch nobody joined ahead is joined by the frames' thread")
     }
@@ -89,26 +89,11 @@ class PackedAheadTest {
     }
 
     @Test
-    fun aSceneOfMeshesPackedAheadMakesNoneOnTheFramesThread() {
-        val packs = KeptPacks()
-        val scene = Scene(bodies)
-        prepareAside(packs, scene)
-        OffscreenView(packs = packs).drawOnly(frame(scene))
-        assertEquals(0, packs.madeOnUse, "meshes packed ahead are only copied by the frames' thread")
-
-        // An edit: one new mesh, and the rest kept.
-        val edited = Scene(listOf(body(0, height = 55.0)) + bodies.drop(1))
-        val unprepared = KeptPacks()
-        OffscreenView(packs = unprepared).drawOnly(frame(edited))
-        assertEquals(BODIES, unprepared.madeOnUse, "meshes nobody packed ahead are packed by the frames' thread, one each")
-    }
-
-    @Test
     fun meshesCopiedFromPacksDrawAsMeshesMadeInPlace() {
         val scene = Scene(bodies)
-        val packs = KeptPacks()
+        val packs = RunsAhead(kept = 2)
         prepareAside(packs, scene)
-        // Drawn twice from the same packs, with an edit between that makes a second batch: every copy is whole.
+        // Drawn twice from the same runs, with an edit between that makes a second batch: every copy is whole.
         val edited = Scene(listOf(body(0, height = 55.0)) + bodies.drop(1))
         prepareAside(packs, edited)
         fun drawn(view: OffscreenView): ByteArray {
@@ -130,7 +115,7 @@ class PackedAheadTest {
     fun aRunJoinedForASceneEditedSinceJoinsOnlyTheEditOnTheFramesThread() {
         val scene = Scene(bodies)
         val edited = Scene(listOf(body(0, height = 55.0)) + bodies.drop(1))
-        val packs = KeptPacks()
+        val packs = RunsAhead()
         thread(name = "joining aside") { packs.prepareRun(meshesDrawnFor(scene)) }.join()
         val view = OffscreenView(packs = packs)
         assertEquals(listOf(edited.bodies[0].mesh), view.toJoin(edited), "what the frames' thread would join")
@@ -139,12 +124,13 @@ class PackedAheadTest {
     }
 
     /**
-     * Where an edit makes the batches over again, the view says it joins every mesh: what the frames' thread must not
-     * do itself for a big model. Each edit step before it joins only its own body.
+     * Where an edit makes the batches into one, the bodies kept are copied into it on the GPU and only the edit's own mesh
+     * is worked out: nothing of a mesh is kept in memory to make batches again from. Without culled lines, which keep
+     * them in storage, a batch cannot be copied, and every mesh is worked out again.
      */
     @Test
-    fun aViewSaysItJoinsEveryMeshWhereItMakesItsBatchesAgain() {
-        val view = OffscreenView()
+    fun anEditThatMakesTheBatchesIntoOneWorksOutOnlyItsOwnMesh() = listOf(true, false).forEach { culled ->
+        val view = OffscreenView(cullLines = culled)
         view.drawOnly(frame(Scene(bodies)))
         var remade = false
         var scene = bodies
@@ -153,10 +139,20 @@ class PackedAheadTest {
             scene = scene.toMutableList().also { it[step] = body(step, height = 55.0) }
             val edited = Scene(scene)
             val joins = view.toJoin(edited).size
-            if (joins == BODIES) remade = true else assertEquals(1, joins, "edit step $step")
+            if (joins == BODIES) remade = true else assertEquals(1, joins, "edit step $step, lines culled: $culled")
             view.drawOnly(frame(edited))
         }
-        assertTrue(remade, "the batches were made again within $BATCHES_ONCE_REMADE steps")
+        if (culled) {
+            assertTrue(view.bodiesCopied > 0, "the batches were made into one on the GPU")
+            assertEquals(BODIES + BATCHES_ONCE_REMADE, view.uploads, "every mesh worked out once, and no more")
+        } else {
+            assertTrue(remade, "the batches were made again within $BATCHES_ONCE_REMADE steps")
+        }
+        assertContentEquals(
+            pixelsOf(OffscreenView(cullLines = culled), Scene(scene)),
+            pixelsOf(view, Scene(scene)),
+            "lines culled: $culled",
+        )
     }
 
     /**
@@ -166,12 +162,12 @@ class PackedAheadTest {
      */
     @Test
     fun aBatchOfLinesDrawnAsInstancesWritesNoneOfTheirSlots() {
-        val run = BatchRun.of(bodies.map { it.mesh }, PacksMadeHere())
+        val run = PacksMadeHere().runOf(bodies.map { it.mesh })
         val lines = run.lines.single()
         val floats = lines.numInstances * LineCorner.structSize / Float.SIZE_BYTES
         fun read() = FloatArray(floats) { lines.instanceData.buffer.getFloat32(it * Float.SIZE_BYTES) }
         val before = read()
-        Offscreen.on { Batch(run, base = BODIES, culling = null) }
+        Offscreen.on { Batch.of(run, base = BODIES, culling = null) }
         assertContentEquals(before, read(), "the lines as joined")
     }
 }

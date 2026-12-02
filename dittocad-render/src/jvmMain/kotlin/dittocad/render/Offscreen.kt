@@ -149,6 +149,12 @@ class OffscreenView(
     /** How many body meshes have been uploaded since this was made. */
     val uploads: Int get() = view.uploads
 
+    /** How many batches the view draws its opaque bodies in. */
+    val batchCount: Int get() = view.batchCount
+
+    /** How many bodies the view copied on the GPU into batches made of others ([ModelView.bodiesCopied]). */
+    val bodiesCopied: Int get() = view.bodiesCopied
+
     /** Has the GPU time the view's passes from now on. */
     internal fun profileGpu() {
         val model = view

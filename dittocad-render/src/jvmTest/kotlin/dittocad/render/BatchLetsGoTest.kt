@@ -14,7 +14,7 @@ import kotlin.test.assertNull
 
 /**
  * A batch holds a body's slot when the body's mesh leaves the scene, for the mesh to show there again, but never the mesh
- * itself: one nothing else holds can never be shown again, and held so it kept its pack and the kernel's mesh. After a
+ * itself: one nothing else holds can never be shown again, and held so it kept the kernel's mesh. After a
  * chamfer edit of the RC buggy the packs kept went from 195 MB to 381 MB and stayed so at rest.
  */
 class BatchLetsGoTest {
@@ -25,8 +25,7 @@ class BatchLetsGoTest {
 
     @Test
     fun aMeshEditedAwayIsNotHeldByItsBatch() {
-        val packs = KeptPacks()
-        val batches = Batches(Node(), packs, null) {}
+        val batches = Batches(Node(), PacksMadeHere(), null, null) {}
         val kept = (0 until BODIES).map(::meshOf)
         val edited = WeakReference(meshOf(BODIES))
         batches.hold(kept + checkNotNull(edited.get()))
@@ -35,7 +34,6 @@ class BatchLetsGoTest {
         assertEquals(1, unused.size, "the edited body's old slot is left out")
         ManagementFactory.getMemoryMXBean().gc()
         assertNull(edited.get(), "the old mesh is let go")
-        assertEquals(now.size, packs.held().size, "the packs kept are the scene's")
     }
 
     private companion object {

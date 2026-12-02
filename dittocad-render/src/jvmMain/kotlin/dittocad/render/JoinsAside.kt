@@ -6,15 +6,15 @@ import dittocad.viewport.Scene
 import java.util.concurrent.Executor
 
 /**
- * Has the frames' thread join no big batch itself: where a frame's scene would join more than [most] corners and lines
- * into batches on it, they are joined on [workers] ([KeptPacks.prepareRun]) and the scene shown last stands in, seen as
+ * Has the frames' thread join no big batch itself: where a frame's scene would join more than [most] corners and triangles
+ * into batches on it, they are joined on [workers] ([RunsAhead.prepareRun]) and the scene shown last stands in, seen as
  * the frame asks, till they are; then [ready] is called, for the frame asked for last to be shown again. Asked on the
  * frames' thread as each frame is shown, of what the view holds then, so it is never wrong about what a scene joins:
  * the RC buggy's first turn had model frames of 538-668 ms joining its parts' meshes on that thread (2026-11-26).
  * A small join, as an edit step's, is done there, at once.
  */
 internal class JoinsAside(
-    private val packs: KeptPacks,
+    private val packs: RunsAhead,
     private val workers: Executor,
     private val most: Long,
     private val ready: () -> Unit,
@@ -50,7 +50,7 @@ internal class JoinsAside(
     private fun waitsFor(scene: Scene, last: ModelFrame?, toJoin: (Scene) -> List<BodyMesh>): Boolean {
         if ((last != null && last.scene === scene) || failed === scene) return false
         val meshes = toJoin(scene)
-        if (meshes.isEmpty() || packs.weightOf(meshes) <= most) return false
+        if (meshes.isEmpty() || weightOf(meshes) <= most) return false
         return joining || join(scene, meshes)
     }
 

@@ -140,8 +140,11 @@ class SurfaceView(private val surface: Component) {
         driver.show(Shown(ready.pass(frame), at, shown, System.nanoTime()))
     }
 
-    /** Each body mesh's faces and lines as the GPU takes them, made ahead on [packers] so the frames' thread only copies them. */
-    private val packs = KeptPacks()
+    /**
+     * Body meshes' runs as the GPU takes them, made ahead on [packers] so the frames' thread only uploads them: kept for a
+     * scene's shares and for those of the scene asked for before it.
+     */
+    private val packs = RunsAhead(kept = 2 * PACKERS)
     private val packers = Executors.newFixedThreadPool(PACKERS) { Thread(it, "dittoCAD packs").apply { isDaemon = true } }
 
     /** What [show] was asked for last. Guarded by [ready]. */
@@ -161,7 +164,7 @@ class SurfaceView(private val surface: Component) {
     /** How many batches' meshes were joined off the frames' thread, too many to join on it. */
     val joinedAside: Int get() = joins.joinedAside
 
-    /** How many body meshes the frames' thread made ready for the GPU itself, none being made ready ahead. */
+    /** How many bodies drawn alone, seen through, the frames' thread made ready for the GPU itself. */
     val packedOnFramesThread: Int get() = packs.madeOnUse
 
     /** How many batches' meshes the frames' thread joined itself, none being joined ahead for them. */
@@ -444,7 +447,7 @@ class SurfaceView(private val surface: Component) {
         /** How many times a frame its surface gave no texture for is shown again by itself, and how long after each. */
         const val TRIES = 40
 
-        /** The most corners and lines a frame joins into batches on the frames' thread: a few milliseconds' copying. */
+        /** The most corners and triangles a frame works out into batches on the frames' thread: a few milliseconds' work. */
         const val JOINED_ON_FRAMES_THREAD = 100_000L
         const val AGAIN_MILLIS = 25L
 

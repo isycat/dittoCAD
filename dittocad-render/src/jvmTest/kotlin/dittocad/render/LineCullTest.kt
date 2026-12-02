@@ -2,6 +2,8 @@ package dittocad.render
 
 import de.fabmax.kool.modules.ksl.KslComputeShader
 import de.fabmax.kool.pipeline.ComputePass
+import de.fabmax.kool.pipeline.GpuType
+import de.fabmax.kool.pipeline.StorageBuffer
 import dittocad.kernel.construct.Axis2
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
@@ -161,12 +163,12 @@ class LineCullTest {
      */
     @Test
     fun aSecondBatchGeneratesNoCullingProgram() {
-        val run = BatchRun.of(bodies.take(2).map { it.mesh }, PacksMadeHere())
+        val run = PacksMadeHere().runOf(bodies.take(2).map { it.mesh })
         val generated = Offscreen.on {
             val culling = LineCulling(ComputePass("culling"))
-            LineCuller(culling, run.lines.single(), 0)
+            LineCuller(culling, linesOf(run), run.lines.single().numInstances, 0)
             val before = KslComputeShader.programsGenerated
-            LineCuller(culling, run.lines.single(), 2)
+            LineCuller(culling, linesOf(run), run.lines.single().numInstances, 2)
             KslComputeShader.programsGenerated - before
         }
         assertEquals(0, generated, "programs generated for the second batch")
@@ -179,12 +181,12 @@ class LineCullTest {
      */
     @Test
     fun aSecondBatchBuildsNoCullingProgram() {
-        val run = BatchRun.of(bodies.take(2).map { it.mesh }, PacksMadeHere())
+        val run = PacksMadeHere().runOf(bodies.take(2).map { it.mesh })
         val built = Offscreen.on {
             val culling = LineCulling(ComputePass("culling"))
-            LineCuller(culling, run.lines.single(), 0)
+            LineCuller(culling, linesOf(run), run.lines.single().numInstances, 0)
             val before = KslComputeShader.programsBuilt
-            LineCuller(culling, run.lines.single(), 2)
+            LineCuller(culling, linesOf(run), run.lines.single().numInstances, 2)
             KslComputeShader.programsBuilt - before
         }
         assertEquals(0, built, "programs built for the second batch")
@@ -220,3 +222,8 @@ private const val PARTS = 5
 
 /** Edits made after the first, each a batch of its own. */
 private const val EDITS = 4
+
+/** [run]'s lines in storage, as a batch made of it holds them. */
+private fun linesOf(run: BatchRun) = StorageBuffer(GpuType.Float1, run.lines.single().numInstances * LINE_FLOATS).also {
+    it.uploadData = run.lines.single().instanceData.buffer
+}

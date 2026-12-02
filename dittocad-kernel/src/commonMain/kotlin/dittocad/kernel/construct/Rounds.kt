@@ -3,6 +3,7 @@ package dittocad.kernel.construct
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.coincident
 import dittocad.kernel.boolean.withSplitEdgesJoined
+import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.StoppedRounds
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
@@ -133,10 +134,16 @@ object Rounds {
      * [body] with the fillets [faces] taken off, each with the whole chain it runs on into: the faces each rounded meeting
      * again, as sharp as before it was rounded, every other face as it was and keeping its name. A face that is no fillet
      * is refused, saying which. A body's fillets are read once ([withSwept]), however many are taken off it in turn.
+     * Fillets laid over them after that keep them from coming off alone come off with them and are laid back on what is
+     * left ([removeFromUnder]), as they are where the faces are deleted ([Heals.deleteFaces]).
      */
     fun remove(body: Body, faces: Set<FaceName>, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> {
         RoundWork.removals++
-        return removeAmong(body, faces, tolerance) { withSwept(it, tolerance) }
+        val alone = removeAmong(body, faces, tolerance) { withSwept(it, tolerance) }
+        if (alone is Outcome.Done) return alone
+        val worked = tolerance.over(body)
+        return removeFromUnder(body, faces, tolerance)
+            ?.takeIf { laid -> laid.orNull()?.let { BodyCheck.soundSince(it, listOf(body), worked) } == true } ?: alone
     }
 
     /** [remove] among the fillets [found] on a body, read anew on what each fillet taken off leaves. */

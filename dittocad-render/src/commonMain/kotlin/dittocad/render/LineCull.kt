@@ -54,8 +54,6 @@ import de.fabmax.kool.pipeline.ComputePass
 import de.fabmax.kool.pipeline.GpuBuffer
 import de.fabmax.kool.pipeline.GpuType
 import de.fabmax.kool.pipeline.StorageBuffer
-import de.fabmax.kool.scene.MeshInstanceList
-import de.fabmax.kool.util.Float32Buffer
 import de.fabmax.kool.util.Int32Buffer
 
 /** A batch's lines on the GPU, [LINE_FLOATS] floats a line, as [LineCorner] has them. */
@@ -372,12 +370,8 @@ internal fun lineWriteShader() = KslComputeShader("dittoCAD line writes", shared
  * lines it culls ([LineCuller]).
  */
 internal class LineCulling(val pass: ComputePass) {
-    /**
-     * A culler for [lines], or null where they are too many to keep in one storage buffer ([MOST_LINES]), as one body's
-     * alone may be: they are then all drawn.
-     */
-    fun cullerFor(lines: MeshInstanceList<LineCorner>, base: Int): LineCuller? =
-        if (lines.numInstances > MOST_LINES) null else LineCuller(this, lines, base)
+    /** A culler for [count] lines in [lines], a batch's whose first slot is [base]. */
+    fun cullerFor(lines: GpuBuffer, count: Int, base: Int): LineCuller = LineCuller(this, lines, count, base)
 }
 
 /**
@@ -385,15 +379,10 @@ internal class LineCulling(val pass: ComputePass) {
  * in index order, with their count as the draw's arguments; and the line shader that draws those alone, pulling each by
  * the index listed.
  */
-internal class LineCuller(private val culling: LineCulling, lines: MeshInstanceList<LineCorner>, base: Int) {
-    val count = lines.numInstances
+internal class LineCuller(private val culling: LineCulling, val data: GpuBuffer, val count: Int, base: Int) {
     private val blocks = (count + BLOCK - 1) / BLOCK
     private val spans = (blocks + SPAN - 1) / SPAN
 
-    // The lines' own bytes given as they are, a line's floats in a row: copied by nobody on the frames' thread.
-    val data = storage(GpuType.Float1, count * LINE_FLOATS).also { buffer ->
-        buffer.uploadData = if (count > 0) lines.instanceData.buffer else Float32Buffer(LINE_FLOATS)
-    }
     private val keep = storage(GpuType.Int1, count)
     private val blockCount = storage(GpuType.Int1, blocks)
     private val blockStart = storage(GpuType.Int1, blocks)
@@ -487,7 +476,8 @@ internal class LineCuller(private val culling: LineCulling, lines: MeshInstanceL
 
     fun release() {
         tasks.forEach { culling.pass.removeAndReleaseTask(it) }
-        listOf(data, keep, blockCount, blockStart, spanSum, spanStart, visible, args).forEach { it.release() }
+        // The lines themselves are their batch's, released with it.
+        listOf(keep, blockCount, blockStart, spanSum, spanStart, visible, args).forEach { it.release() }
     }
 
     private companion object {
