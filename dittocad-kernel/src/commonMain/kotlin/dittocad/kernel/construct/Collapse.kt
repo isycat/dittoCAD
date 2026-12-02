@@ -28,7 +28,12 @@ import kotlin.math.abs
  * A flat face closes the same way, its rails given by [railOf]: the edges whose ends have not passed each other. Where
  * [railOf] says null of a face's edge, it is a rail where the face runs smoothly into one that stays.
  */
-internal class Collapse(given: Body, shutting: Set<Face>, private val railOf: ((Face, Edge) -> Boolean?)? = null) {
+internal class Collapse(
+    given: Body,
+    shutting: Set<Face>,
+    private val within: Double,
+    private val railOf: ((Face, Edge) -> Boolean?)? = null,
+) {
     // Pieces of one closing face a file parted along a line of it close as the one face they are.
     private val joined: Pair<Body, Set<Face>> = joinedPieces(given, shutting)
 
@@ -165,14 +170,19 @@ internal class Collapse(given: Body, shutting: Set<Face>, private val railOf: ((
         // face that stays and fillets that close.
         val along = coedges.filter { coedge -> alongRail(face, coedge.edge) }.let { rails -> if (rails.size == 1) emptyList() else rails }
         if (closeDouble(face, along) || closePiece(face)) return
-        val sides = if (along.isEmpty()) null else sides(face, along) ?: refuse(face, along.size)
-        val cut = sides?.cuts.orEmpty().values.flatten().toSet()
-        coedges.filterNot { it in along || it in cut }.forEach { coedge ->
+        val sides = if (along.isEmpty()) null else sides(face, along)?.let { handedOver(face, it) } ?: refuse(face, along.size)
+        val staying = sides?.let { it.cuts.values.flatten() + it.before + it.after }.orEmpty().toSet()
+        coedges.filterNot { it in along || it in staying }.forEach { coedge ->
             shrunk += coedge.edge
             join(coedge.startVertex, coedge.endVertex)
         }
-        val (kept, given) = sides?.let { it.kept to it.given } ?: return
-        rails[given.first().edge] = kept to given.first()
+        sides?.let(::closeAlong)
+    }
+
+    /** Closes a face along its [sides]: the face across the given rail goes on along the kept one, the ends between them shrunk. */
+    private fun closeAlong(sides: Sides) {
+        val (kept, given) = sides.kept to sides.given
+        rails[given.first().edge] = sides.after + kept + sides.before to given.first()
         spared += given.drop(1).map { it.edge }
         sides.cuts.forEach { (piece, stretch) -> cuts[piece.edge] = stretch }
         // Rails in one loop are joined end to end by what closes between them; a rail in a loop of its own, where the other's pieces meet.
@@ -181,9 +191,46 @@ internal class Collapse(given: Body, shutting: Set<Face>, private val railOf: ((
                 join(kept.first().startVertex, piece.endVertex)
             }
         } else {
-            join(kept.first().startVertex, given.last().endVertex)
-            join(kept.last().endVertex, given.first().startVertex)
+            join(kept.first().startVertex, (sides.after.lastOrNull() ?: given.last()).endVertex)
+            join(kept.last().endVertex, (sides.before.firstOrNull() ?: given.first()).startVertex)
         }
+    }
+
+    /**
+     * [sides] with the edges of [face] that run on from a rail along the surface of the face across it handed over to
+     * that face, which goes on past the rail and takes them over, the given side being that one: a round that takes a
+     * wall's whole height where a ledge comes up to the wall's edge meets the ledge on the wall's own surface, and the
+     * wall stands there again once it closes, its edge with the ledge where the round's was. Only a fillet's two rails,
+     * one each side, hand over so, and only on one side.
+     */
+    private fun handedOver(face: Face, sides: Sides): Sides {
+        if (sides.apart || sides.cuts.isNotEmpty() || (sides.kept + sides.given).size != 2) return sides
+        val (kept, given) = sides.kept.single() to sides.given.single()
+        val (keptOn, givenOn) = runOn(face, kept, given) to runOn(face, given, kept)
+        val (keeps, gives) = (keptOn.first + keptOn.second).isNotEmpty() to (givenOn.first + givenOn.second).isNotEmpty()
+        return when {
+            gives && !keeps -> Sides(listOf(kept), listOf(given), sides.cuts, false, givenOn.first, givenOn.second)
+            keeps && !gives -> Sides(listOf(given), listOf(kept), sides.cuts, false, keptOn.first, keptOn.second)
+            else -> sides
+        }
+    }
+
+    /**
+     * The edges of [face]'s loop either side of [rail], before it and after it as the loop runs, that lie on the surface
+     * of the face across it, up to the next rail, [other], or an edge that does not: none where they reach [other].
+     */
+    private fun runOn(face: Face, rail: Coedge, other: Coedge): Pair<List<Coedge>, List<Coedge>> {
+        val loop = face.loops.single { rail in it.coedges }.coedges
+        val across = facesOf.getValue(rail.edge).firstOrNull { it !== face } ?: return emptyList<Coedge>() to emptyList()
+        val on = { use: Coedge ->
+            use != other && facesOf.getValue(use.edge).none { it === across || (it in closing && it !== face) } &&
+                listOf(use.edge.startVertex.position, use.edge.midpoint, use.edge.endVertex.position)
+                    .all { abs(across.surface.signedDistance(it)) <= within }
+        }
+        val at = loop.indexOf(rail)
+        val after = (1 until loop.size).map { loop[(at + it) % loop.size] }.takeWhile(on)
+        val before = (1 until loop.size).map { loop[(at - it + loop.size) % loop.size] }.takeWhile(on).asReversed()
+        return if (after.size + before.size >= loop.size - 1) emptyList<Coedge>() to emptyList() else before to after
     }
 
     /**
@@ -299,9 +346,17 @@ internal class Collapse(given: Body, shutting: Set<Face>, private val railOf: ((
     /**
      * The rails of a closing face: the one [kept], and the one [given] up for it, in pieces, in the order their loop
      * runs them, where a face beside the closing one [cuts] into it across that rail alone: what it cut, by the piece
-     * before each cut. The two are [apart] where each runs a loop of its own.
+     * before each cut. The two are [apart] where each runs a loop of its own. The edges [before] and [after] the given
+     * rail as their loop runs it are those the face across it takes over ([handedOver]).
      */
-    private class Sides(val kept: List<Coedge>, val given: List<Coedge>, val cuts: Map<Coedge, List<Coedge>>, val apart: Boolean)
+    private class Sides(
+        val kept: List<Coedge>,
+        val given: List<Coedge>,
+        val cuts: Map<Coedge, List<Coedge>>,
+        val apart: Boolean,
+        val before: List<Coedge> = emptyList(),
+        val after: List<Coedge> = emptyList(),
+    )
 
     /** The [Sides] of [face], whose rails are [along]: the two of a fillet, or one and the pieces of the other. Null where they are neither. */
     private fun sides(face: Face, along: List<Coedge>): Sides? {

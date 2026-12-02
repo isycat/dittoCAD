@@ -12,15 +12,19 @@ import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.diagnostics.tried
 import dittocad.kernel.exact.Predicates
 import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Ellipse
+import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.runBack
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec2
@@ -758,12 +762,29 @@ private class BlendBuild(
     private fun reEnd(edge: Edge): Stretch {
         val from = joints[edge.startVertex]?.ends?.get(edge) ?: past[edge.startVertex]?.ends?.get(edge) ?: edge.startVertex
         val to = joints[edge.endVertex]?.ends?.get(edge) ?: past[edge.endVertex]?.ends?.get(edge) ?: edge.endVertex
-        val period =
-            edge.curve.period
-                ?: return Stretch(edge.curve, edge.curve.parameter(from.position), edge.curve.parameter(to.position), from, to)
+        val curve = reaching(edge, from, to)
+        val period = curve.period ?: return Stretch(curve, curve.parameter(from.position), curve.parameter(to.position), from, to)
         // Round a closed curve the span runs on from its start the way the edge did, through zero if the edge did.
-        val start = wrapped(edge.curve.parameter(from.position), edge.start - period / 2, period)
-        return Stretch(edge.curve, start, start + wrapped(edge.curve.parameter(to.position) - start, 0.0, period), from, to)
+        val start = wrapped(curve.parameter(from.position), edge.start - period / 2, period)
+        return Stretch(curve, start, start + wrapped(curve.parameter(to.position) - start, 0.0, period), from, to)
+    }
+
+    /**
+     * [edge]'s curve, or, where a joint moves an end of it past the curve's own span, as a file's B-spline edge runs only
+     * as far as the file drew it, its two faces' meeting traced through both its ends, run the way the edge ran.
+     */
+    private fun reaching(edge: Edge, from: Vertex, to: Vertex): Curve {
+        val curve = edge.curve
+        val moved = listOf(from, to).filter { it !== edge.startVertex && it !== edge.endVertex }
+        val past = moved.any { curve.point(curve.parameter(it.position)).distanceTo(it.position) > tolerance.linear }
+        val faces = body.facesOn(edge)
+        if (!past || curve.period != null || faces.size != 2) return curve
+        val traced = tried {
+            sectionNear(faces[0].surface, faces[1].surface, from.position, section.size, tolerance, listOf(from.position, to.position))
+        } ?: return curve
+        // A closed meeting is run round from the start the way the edge ran ([reEnd]); an open one is turned to run so.
+        val ahead = traced.period != null || traced.parameter(from.position) <= traced.parameter(to.position)
+        return if (ahead) traced else (traced as? IntersectionCurve)?.reversed() ?: runBack(traced) ?: curve
     }
 
     /**
@@ -782,7 +803,10 @@ private class BlendBuild(
         // An edge the blends either side take the whole of, meeting across it, has no length left and is gone ([MetAcross]).
         val met = reEndings.filterValues { abs(it.length) * it.curve.derivative(it.start).length <= tolerance.linear }.keys
         val crowded = spans.filter { (was, now) -> was !in met && now.length <= tolerance.linear }
-        val rimLimits = rims.values.associateWith { it.limit(chosen.toSet()) }
+        val carried = joints.values.flatMapTo(HashSet()) { joint ->
+            joint.ends.keys + joint.gone + joint.past?.let { it.ends.keys + it.gone }.orEmpty()
+        }
+        val rimLimits = rims.values.associateWith { it.limit(chosen.toSet(), carried) }
         val crowdedRims = rimLimits.filter { (rim, limit) -> limit - rim.size <= tolerance.linear }.keys
         if (crowded.isEmpty() && crowdedRims.isEmpty()) return
         val largest = spans.map { (was, now) -> (was.end - was.start) to now.length }

@@ -356,9 +356,12 @@ internal class Meeting(val first: Surface, val second: Surface) {
     /**
      * The curve's point in the plane through [near] square to [direction]; a failure where it is not settled on, which
      * says how long the last steps taken still were: steps that shrink too slowly, that go back and forth, and that
-     * wander are told apart by them.
+     * wander are told apart by them. A point already on both as nearly as a settled step leaves one is the curve's
+     * point, though no step settles from it: where the two all but touch, as at a corner two rounds both run out tangent
+     * to one face at, their normals lie as one and each step divides by the angle between them.
      */
     fun projectOnto(near: Vec3, direction: Vec3, beside: Vec3 = near, from: Vec2? = null): Vec3 = projection(near, direction, beside, from)
+        ?: near.takeIf(::settledOnBoth)
         ?: unsettled(near, stepping(near, inPlane(near, direction)).toList().takeLast(STEPS_SAID))
 
     /**

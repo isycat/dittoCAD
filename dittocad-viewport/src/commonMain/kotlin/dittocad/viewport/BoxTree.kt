@@ -34,8 +34,11 @@ internal class BoxTree(lows: DoubleArray, highs: DoubleArray) {
     // as lists of boxed numbers, a tree took 0.9 KB a box (2026-11-24).
     private val order = IntArray(count) { it }
     private val nodeCount = if (count == 0) 0 else nodesFor(count)
-    private val nodeLows = DoubleArray(nodeCount * AXES)
-    private val nodeHighs = DoubleArray(nodeCount * AXES)
+
+    // Each node's box in single precision, its low corner rounded down and its high one up, so it holds all it held in
+    // double: a ray finds every item it found, and the buggy's triangle trees' boxes took half their 32 MB at rest.
+    private val nodeLows = FloatArray(nodeCount * AXES)
+    private val nodeHighs = FloatArray(nodeCount * AXES)
     private val firsts = IntArray(nodeCount)
     private val sizes = IntArray(nodeCount)
     private val seconds = IntArray(nodeCount)
@@ -92,8 +95,8 @@ internal class BoxTree(lows: DoubleArray, highs: DoubleArray) {
         for (axis in 0 until AXES) {
             val origin = ray.origin.axis(axis)
             val direction = ray.direction.axis(axis)
-            val low = nodeLows[node * AXES + axis]
-            val high = nodeHighs[node * AXES + axis]
+            val low = nodeLows[node * AXES + axis].toDouble()
+            val high = nodeHighs[node * AXES + axis].toDouble()
             if (abs(direction) < PARALLEL) {
                 if (origin < low || origin > high) return Double.POSITIVE_INFINITY
             } else {
@@ -117,15 +120,15 @@ internal class BoxTree(lows: DoubleArray, highs: DoubleArray) {
             val node = grown++
             val at = node * AXES
             for (axis in 0 until AXES) {
-                nodeLows[at + axis] = Double.POSITIVE_INFINITY
-                nodeHighs[at + axis] = Double.NEGATIVE_INFINITY
-            }
-            for (index in from until until) {
-                val item = order[index] * AXES
-                for (axis in 0 until AXES) {
-                    nodeLows[at + axis] = min(nodeLows[at + axis], lows[item + axis])
-                    nodeHighs[at + axis] = max(nodeHighs[at + axis], highs[item + axis])
+                var low = Double.POSITIVE_INFINITY
+                var high = Double.NEGATIVE_INFINITY
+                for (index in from until until) {
+                    val item = order[index] * AXES
+                    low = min(low, lows[item + axis])
+                    high = max(high, highs[item + axis])
                 }
+                nodeLows[at + axis] = below(low)
+                nodeHighs[at + axis] = above(high)
             }
             firsts[node] = from
             sizes[node] = until - from
@@ -160,6 +163,19 @@ internal class BoxTree(lows: DoubleArray, highs: DoubleArray) {
                 corners[index * AXES + 2] = at.z
             }
             return corners
+        }
+
+        /** [value] in single precision, rounded down where it is not exact. */
+        private fun below(value: Double): Float = value.toFloat().let { if (it.toDouble() > value) -upFrom(-it) else it }
+
+        /** [value] in single precision, rounded up where it is not exact. */
+        private fun above(value: Double): Float = value.toFloat().let { if (it.toDouble() < value) upFrom(it) else it }
+
+        /** The float just above [value], a finite one: kotlin.math has none for floats on every platform. */
+        private fun upFrom(value: Float): Float = when {
+            value == 0f -> Float.MIN_VALUE
+            value > 0f -> Float.fromBits(value.toRawBits() + 1)
+            else -> Float.fromBits(value.toRawBits() - 1)
         }
 
         /** How many nodes a tree of [count] items has, halved as [build] halves them. */

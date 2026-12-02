@@ -17,9 +17,11 @@ import dittocad.kernel.construct.RoundWork
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.Swept
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.geometry.AtRest
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.CurveContact
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Forgettable
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
@@ -197,6 +199,33 @@ class Edge internal constructor(
         endVertex.position.distanceTo(curve.point(end)),
     ).also { endGapKept = it }
 
+    /**
+     * What lets go at rest of what is kept with this edge, its drawings, areas and sums ([AtRest]): made and listed the
+     * first time one is kept, and held by the edge alone, so it goes with the edge.
+     */
+    @Volatile
+    private var reads: EdgeReads? = null
+
+    /** What [AtRest] keeps of this edge in a body in use: what lets go of what is kept with it, where anything is. */
+    internal val readsHeld: Forgettable? get() = reads
+
+    private fun listed() {
+        if (reads == null) reads = EdgeReads(this).also(AtRest::list)
+    }
+
+    /** Lets go of the drawings, areas and sums kept with this edge: worked out again, the same, when next asked for. */
+    private fun forgetReads() {
+        reads = null
+        drawings = emptyList()
+        areas = emptyList()
+        sums = emptyList()
+        roughSums = emptyList()
+    }
+
+    private class EdgeReads(private val edge: Edge) : Forgettable {
+        override fun forget() = edge.forgetReads()
+    }
+
     /** What has been worked out of this edge on the surfaces of the faces it bounds, kept for the faces a cut makes of them. */
     @Volatile
     private var drawings: List<Drawing> = emptyList()
@@ -230,6 +259,7 @@ class Edge internal constructor(
     internal fun keep(summing: Summing, sum: EdgeSum) {
         val kept = { all: List<Pair<Summing, EdgeSum>> -> (all.filterNot { it.first.sameAs(summing) } + (summing to sum)).takeLast(KEPT) }
         if (summing.rough) roughSums = kept(roughSums) else sums = kept(sums)
+        listed()
     }
 
     /** Where the edge met the last few surfaces it was sought through ([contactWith]). */
@@ -246,7 +276,10 @@ class Edge internal constructor(
             Kept.count()
             return it.points
         }
-        return draw().also { drawings = (drawings + Drawing(surface, forward, it)).takeLast(KEPT) }
+        return draw().also {
+            drawings = (drawings + Drawing(surface, forward, it)).takeLast(KEPT)
+            listed()
+        }
     }
 
     /**
@@ -262,7 +295,10 @@ class Edge internal constructor(
             return it.area
         }
         val found = LoopArea(surface, forward, loop, (integrate ?: return null)())
-        uses.forEach { use -> use.edge.areas = (use.edge.areas + found).takeLast(KEPT) }
+        uses.forEach { use ->
+            use.edge.areas = (use.edge.areas + found).takeLast(KEPT)
+            use.edge.listed()
+        }
         return found.area
     }
 
@@ -349,7 +385,7 @@ fun Face.withLoops(loops: List<Loop>): Face = Face(surface, forward, loops, name
  * them ([withLoops]): its extent, its rim on its surface, how far its edges stray off it, and whether it is a fillet
  * along a curved edge or the ball where fillets meet.
  */
-internal class FaceWork(private val face: Face, private val moved: Moved? = null) {
+internal class FaceWork(private val face: Face, private val moved: Moved? = null) : Forgettable {
     /** What a face moved rigidly takes from the face it was moved from, moved: its rim, its edges' strays, its points inside. */
     class Moved(val rim: () -> ParameterRim, val strays: () -> Map<Edge, Double>, val interior: () -> List<Vec3>)
 
@@ -385,15 +421,57 @@ internal class FaceWork(private val face: Face, private val moved: Moved? = null
 
     val holding: Aabb get() = holdingKept ?: extentOf(face, face.box).also { holdingKept = it }
 
-    val rim: ParameterRim get() = rimKept ?: (moved?.rim?.invoke() ?: ParameterRim.of(face)).also { rimKept = it }
+    val rim: ParameterRim get() = rimKept ?: (moved?.rim?.invoke() ?: ParameterRim.of(face)).also {
+        rimKept = it
+        listed()
+    }
 
-    val tiles: List<Face> get() = tilesKept ?: tilesOf(face).also { tilesKept = it }
+    val tiles: List<Face> get() = tilesKept ?: tilesOf(face).also {
+        tilesKept = it
+        listed()
+    }
 
     val roundTheTube: Boolean get() = roundKept ?: goesRoundTheTube(face).also { roundKept = it }
 
-    val strays: Map<Edge, Double> get() = straysKept ?: (moved?.strays?.invoke() ?: straysOf(face)).also { straysKept = it }
+    val strays: Map<Edge, Double> get() = straysKept ?: (moved?.strays?.invoke() ?: straysOf(face)).also {
+        straysKept = it
+        listed()
+    }
 
-    val interior: List<Vec3> get() = interiorKept ?: (moved?.interior?.invoke() ?: interiorOf(face)).also { interiorKept = it }
+    val interior: List<Vec3> get() = interiorKept ?: (moved?.interior?.invoke() ?: interiorOf(face)).also {
+        interiorKept = it
+        listed()
+    }
+
+    /** How the face's latest mesh lies in its chart, kept by [AtRest] while the face's body is in use ([Face.keepsLaid]). */
+    @Volatile
+    var laidHeld: Forgettable? = null
+
+    /** Whether its rim is kept now: what a test of letting go at rest asks. */
+    internal val rimKnown: Boolean get() = rimKept != null
+
+    // Whether what is kept is listed to be let go at rest ([AtRest]): once, from the first kept till it is let go.
+    @Volatile
+    private var listedAtRest = false
+
+    private fun listed() {
+        if (listedAtRest) return
+        listedAtRest = true
+        AtRest.list(this)
+    }
+
+    /**
+     * Lets go of the face's rim, its tiles, its edges' strays and its points inside, the largest of what is kept, worked
+     * out again, the same, when next asked for: let go at rest unless its body is in use ([AtRest]). Its extent and what
+     * it was read as stay: they are small, and what it was read as is what the fillets it holds were found by.
+     */
+    override fun forget() {
+        listedAtRest = false
+        rimKept = null
+        tilesKept = null
+        straysKept = null
+        interiorKept = null
+    }
 
     val swept: Swept? get() = (
         sweptKept ?: Found(
@@ -507,6 +585,14 @@ class Face internal constructor(
     private var given: FaceWork? = null
 
     private val work: FaceWork get() = workKept ?: (given ?: FaceWork(this)).also { workKept = it }
+
+    /** What is worked out of the face's surface and loops, where any of it is: what [AtRest] keeps of a body in use. */
+    internal val workHeld: FaceWork? get() = workKept ?: given
+
+    /** Takes [laid], how the face's latest mesh lies in its chart, as what [AtRest] keeps of it while its body is in use. */
+    internal fun keepsLaid(laid: Forgettable) {
+        work.laidHeld = laid
+    }
 
     /** Takes what was worked out of [face], a face on the same surface, the same way round, with the same loops. */
     internal fun shareWork(face: Face) {
@@ -668,6 +754,15 @@ class Motion(val source: Body, val transform: Transform)
  * made by moving another rigidly says so in its [motion].
  */
 class Body internal constructor(val faces: List<Face>, val motion: Motion?, known: Known?) {
+    // Its faces and edges looked up by name, by edge and by place, each made when first asked and let go at rest unless
+    // the body is in use ([AtRest]): made again, the same, when next asked. The RC buggy's parts held 20 MB of them.
+    private val lookups = ArrayList<TillRest<*>>()
+
+    private fun <T : Any> tillRest(make: () -> T): TillRest<T> = TillRest(make).also { lookups += it }
+
+    /** What [AtRest] keeps of this body's lookups while it is in use. */
+    internal val lookupsHeld: List<Forgettable> get() = lookups
+
     constructor(faces: List<Face>, motion: Motion? = null) : this(faces, motion, null)
 
     /** Its edges and vertices in their order, where whatever made it knows them, as a move of a body does. */
@@ -809,7 +904,7 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     fun facesBeside(face: Face): Set<Face> = face.edges.flatMapTo(HashSet()) { facesOf[it].orEmpty() }.apply { remove(face) }
 
     /** Each edge with the faces it lies on, gathered once for the solid: a move, its check and its shells each ask. */
-    internal val facesOf: Map<Edge, List<Face>> by cached {
+    internal val facesOf: Map<Edge, List<Face>> by tillRest {
         LinkedHashMap<Edge, MutableList<Face>>().also { of ->
             faces.forEach { face ->
                 face.edges.forEach {
@@ -821,7 +916,7 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     }
 
     /** Each edge with its uses, each by the face whose loop holds it, gathered once for the solid: a blend of it asks. */
-    internal val usesOf: Map<Edge, List<Pair<Face, Coedge>>> by cached {
+    internal val usesOf: Map<Edge, List<Pair<Face, Coedge>>> by tillRest {
         LinkedHashMap<Edge, MutableList<Pair<Face, Coedge>>>().also { of ->
             faces.forEach { face ->
                 face.loops.forEach { loop -> loop.coedges.forEach { of.getOrPut(it.edge) { ArrayList(2) } += face to it } }
@@ -867,7 +962,7 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     }
 
     // Where each face comes in the body.
-    private val order: Map<Face, Int> by cached {
+    private val order: Map<Face, Int> by tillRest {
         HashMap<Face, Int>(faces.size * 2).also { at -> faces.forEachIndexed { i, face -> at[face] = i } }
     }
 
@@ -879,10 +974,10 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
 
     // The faces by their own names and by every name they answer to, each in the body's order: made once for a body,
     // so finding a face by name costs the same in a body of ten faces and of ten thousand.
-    private val called: Map<FaceName, List<Face>> by cached { faces.groupBy { it.name } }
+    private val called: Map<FaceName, List<Face>> by tillRest { faces.groupBy { it.name } }
     private val ownNamed: Map<FaceName, Face> by cached { faces.asReversed().associateBy { it.name } }
 
-    private val answering: Map<FaceName, List<Face>> by cached {
+    private val answering: Map<FaceName, List<Face>> by tillRest {
         HashMap<FaceName, MutableList<Face>>().also { by ->
             faces.forEach { face -> face.origins.forEach { by.getOrPut(it) { ArrayList() } += face } }
         }

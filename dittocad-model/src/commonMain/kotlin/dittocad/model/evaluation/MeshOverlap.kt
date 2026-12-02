@@ -8,6 +8,8 @@ import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.xAt
 import dittocad.kernel.mesh.yAt
 import dittocad.kernel.mesh.zAt
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -45,6 +47,28 @@ internal object MeshOverlap {
             met
         }
         return met || other.holdsAnyOf(one) || one.holdsAnyOf(other)
+    }
+
+    /**
+     * Which faces of [one]'s mesh come within [near] of which of [other]'s, by their places in each mesh's faces, the
+     * first in the high half of each number: every pair of triangles the two trees hold within [near] of each other
+     * looked at, but for those of a pair of faces already found.
+     */
+    fun facesNear(one: Placed, other: Placed, near: Double, room: Room = Room()): Set<Long> {
+        val found = HashSet<Long>()
+        if (!one.box.overlaps(other.box, 2 * near)) return found
+        val into = other.back after one.at
+        val (mine, theirs) = room.mine to room.theirs
+        one.tree.overlapping(other.tree, near, into, room.walk) { a, b ->
+            val pair = one.triangles.faceOf(a).toLong() shl Int.SIZE_BITS or other.triangles.faceOf(b).toLong()
+            if (pair !in found) {
+                one.cornersInto(a, into, mine)
+                other.cornersInto(b, Transform.IDENTITY, theirs)
+                if (TriangleGap.within(mine, theirs, near)) found += pair
+            }
+            false
+        }
+        return found
     }
 
     /**
@@ -95,11 +119,23 @@ internal object MeshOverlap {
         /** The mesh's first corner in its own frame, where it has one. */
         val first: Vec3?
 
+        /** The face of each triangle, by its place in the mesh's faces. */
+        private val faceOf: IntArray
+
+        /** The names of the faces of the mesh, by their places in its faces. */
+        val names: List<FaceName> = mesh.faces.map { it.face.name }
+
+        /** The faces the mesh has triangles of. */
+        val shown: Set<Face> = mesh.faces.filter { it.triangles.isNotEmpty() }.mapTo(HashSet()) { it.face }
+
         init {
             val all = mesh.faces.sumOf { it.triangles.size }
             corners = DoubleArray(all * AXES)
+            faceOf = IntArray(all / CORNERS)
             var next = 0
-            mesh.faces.forEach { face ->
+            var triangle = 0
+            mesh.faces.forEachIndexed { at, face ->
+                repeat(face.triangles.size / CORNERS) { faceOf[triangle++] = at }
                 val points = face.positions
                 face.triangles.forEach { index ->
                     corners[next++] = points.xAt(index)
@@ -112,6 +148,9 @@ internal object MeshOverlap {
             tree = BoxTree(List(count) { triangleBox(it) })
             first = if (count == 0) null else Vec3(corners[0], corners[1], corners[2])
         }
+
+        /** The place in the mesh's faces of the face triangle [t] is of. */
+        fun faceOf(t: Int): Int = faceOf[t]
 
         private fun triangleBox(t: Int): Aabb {
             val base = t * TRIANGLE

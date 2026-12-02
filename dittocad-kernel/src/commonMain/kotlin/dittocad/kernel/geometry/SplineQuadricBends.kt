@@ -92,6 +92,9 @@ internal class SplineQuadricBends private constructor(
         }
     }
 
+    /** The piece of [patch], a patch of this spline's or of what it carries on to past its border ([slopeStrips]), made anew. */
+    fun pieceOf(patch: SpanPatch): CrossingPiece = CrossingPiece.of(patch, levels)
+
     /** The pieces of the spans whose boxes meet [box], each a whole span, made once and kept for every ask. */
     fun spansMeeting(box: Aabb): List<CrossingPiece> = tree.overlapping(box, 0.0).map(::root)
 
@@ -264,6 +267,7 @@ internal class CrossingPiece(val patch: SpanPatch, val f: Array<DoubleArray>, va
 
     /** Lets go of its halves, made again when next asked for. */
     fun letGoOfHalves() {
+        halves?.let { HalvesHeld.letGo(it.sumOf(CrossingPiece::held)) }
         halves = null
     }
 
@@ -280,7 +284,10 @@ internal class CrossingPiece(val patch: SpanPatch, val f: Array<DoubleArray>, va
         val (lowF, highF) = halvedGrid(f, alongU)
         // Each of de Casteljau's steps rounds each coefficient once more, by no more than the largest's ulp each.
         val more = rounding + f.size.toDouble() * f.first().size * largest(f).ulp
-        arrayOf(CrossingPiece(low, lowF, more), CrossingPiece(high, highF, more)).also { halves = it }
+        arrayOf(CrossingPiece(low, lowF, more), CrossingPiece(high, highF, more)).also {
+            halves = it
+            HalvesHeld.made(it.size)
+        }
     }
 
     companion object {
@@ -333,9 +340,6 @@ private fun bendOf(patch: SpanPatch, f: Array<DoubleArray>, rounding: Double): D
     val firstOff = m.of(2, 0) * hu + m.of(1, 1) * hv
     val secondOff = m.of(1, 1) * hu + m.of(0, 2) * hv
     val off = hypot(firstOff * a, firstOff * b + secondOff * c)
-    // |S_yy(t, t)| for a unit t in y: w = R⁻¹ t has |w_u| ≤ √(a² + b²) and |w_v| ≤ c.
-    val across = hypot(a, b)
-    val second = m.of(2, 0) * across * across + 2 * m.of(1, 1) * across * c + m.of(0, 2) * c * c
     val forms = SecondForms(f, 2 * hu, 2 * hv, rounding)
     // F's gradient in y at the middle, R⁻ᵀ ∇_w F, and its second derivatives' sizes in y, R⁻ᵀ H R⁻¹ by entries' sizes.
     val (gu, gv) = a * forms.u to beta * forms.u + c * forms.v
@@ -352,7 +356,16 @@ private fun bendOf(patch: SpanPatch, f: Array<DoubleArray>, rounding: Double): D
     val taken = hessian * reach
     val least = gradient - taken - gradientOff - (gradient + taken) * f.size * 1.0.ulp
     if (!(off < 1.0 && least > 0.0)) return Double.POSITIVE_INFINITY
-    val bend = ((1.0 + off) * hessian / least + second) / ((1.0 - off) * (1.0 - off))
+    // |S_yy(t, t)| for the curve's unit tangent t in y, square to F's gradient there: (−g₂, g₁) over its length, each
+    // part of the gradient within what it strays over the piece of the middle's. w = R⁻¹ t has |w_u| ≤ a |t₁| + b |t₂|
+    // and |w_v| ≤ c |t₂|: a curve along a straight ruling bends by none of the surface's bend across it.
+    val stray = taken + gradientOff
+    val (t1, t2) = min(1.0, (abs(gv) + stray) / least) to min(1.0, (abs(gu) + stray) / least)
+    val (wu, wv) = a * t1 + b * t2 to c * t2
+    val second = m.of(2, 0) * wu * wu + 2 * m.of(1, 1) * wu * wv + m.of(0, 2) * wv * wv
+    // The level curve bends by |t·H t| over the gradient, H taken along that same tangent alone.
+    val along = min(hessian, uu * t1 * t1 + 2 * uv * t1 * t2 + vv * t2 * t2)
+    val bend = ((1.0 + off) * along / least + second) / ((1.0 - off) * (1.0 - off))
     return bend * (1.0 + f.size * f.first().size * 1.0.ulp)
 }
 
@@ -411,7 +424,7 @@ private fun atMiddle(values: DoubleArray): Double {
  * and (p, q), the product's (m + p, n + q), each coefficient the sum of the pairs' products weighted by their binomials
  * over the product's.
  */
-private fun bernsteinProduct(a: Array<DoubleArray>, b: Array<DoubleArray>): Array<DoubleArray> {
+internal fun bernsteinProduct(a: Array<DoubleArray>, b: Array<DoubleArray>): Array<DoubleArray> {
     val (m, n) = a.lastIndex to a.first().lastIndex
     val (p, q) = b.lastIndex to b.first().lastIndex
     val (bm, bn, bp, bq) = listOf(binomials(m), binomials(n), binomials(p), binomials(q))
@@ -455,4 +468,35 @@ private fun nearest(box: Aabb, p: Vec3): Double {
     val y = maxOf(box.min.y - p.y, 0.0, p.y - box.max.y)
     val z = maxOf(box.min.z - p.z, 0.0, p.z - box.max.z)
     return sqrt(x * x + y * y + z * z)
+}
+
+/**
+ * How many halves of crossing pieces the calling thread holds now, and the most it held at once since [fromNow]: counted
+ * memory, as [TracingWork] counts work. Read between two points of one thread's work.
+ */
+internal object HalvesHeld {
+    private class Count {
+        var now = 0L
+        var most = 0L
+    }
+
+    private val count = perThread { Count() }
+
+    /** The most held at once since [fromNow]. */
+    val most: Long get() = count.get().most
+
+    fun made(pieces: Int) {
+        val it = count.get()
+        it.now += pieces
+        it.most = max(it.most, it.now)
+    }
+
+    fun letGo(pieces: Int) {
+        count.get().now -= pieces
+    }
+
+    /** Counts the most held at once anew from what is held now. */
+    fun fromNow() {
+        count.get().let { it.most = it.now }
+    }
 }

@@ -3,6 +3,9 @@ package dittocad.kernel.mesh
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 
+// x, y and z.
+private const val AXES = 3
+
 /**
  * Points kept as their numbers, x, y and z of each in turn, each read a vector made anew: a mesh's points and normals
  * kept as vectors took 44 bytes a point for its 24 of numbers, 1.6 million points and as many normals of the RC buggy's
@@ -25,9 +28,14 @@ internal class PackedPoints private constructor(private val numbers: DoubleArray
     fun z(index: Int): Double = numbers[index * AXES + 2]
 
     companion object {
-        /** [points] kept as numbers; those kept so already, or moved as their reader reads them ([MovedPoints]), as they are. */
-        fun of(points: List<Vec3>): List<Vec3> = if (points is PackedPoints || points is MovedPoints) {
+        /**
+         * [points] kept as numbers; those kept so already, or moved as their reader reads them ([MovedPoints]), as they are;
+         * and the same point throughout, as a plane face's normals are, kept once ([SamePoints]).
+         */
+        fun of(points: List<Vec3>): List<Vec3> = if (points is PackedPoints || points is MovedPoints || points is SamePoints) {
             points
+        } else if (points.size > 1 && points.all { it == points[0] }) {
+            SamePoints(points[0], points.size)
         } else {
             PackedPoints(
                 DoubleArray(points.size * AXES).also { numbers ->
@@ -39,30 +47,87 @@ internal class PackedPoints private constructor(private val numbers: DoubleArray
                 },
             )
         }
+    }
+}
 
-        private const val AXES = 3
+/**
+ * Directions, a mesh's normals, kept as single-precision numbers, x, y and z of each in turn, each read a vector made
+ * anew: a unit direction needs no more than single precision's seven digits to light and to pick by, and kept in double
+ * the RC buggy's curved faces' normals took 21 MB at rest (2026-12-02).
+ */
+internal class PackedDirections private constructor(private val numbers: FloatArray) :
+    AbstractList<Vec3>(),
+    RandomAccess {
+    override val size: Int get() = numbers.size / AXES
+
+    override fun get(index: Int): Vec3 = Vec3(x(index), y(index), z(index))
+
+    fun x(index: Int): Double = numbers[index * AXES].toDouble()
+
+    fun y(index: Int): Double = numbers[index * AXES + 1].toDouble()
+
+    fun z(index: Int): Double = numbers[index * AXES + 2].toDouble()
+
+    companion object {
+        /** [directions] kept as single-precision numbers, or once where they are all the same ([SamePoints]). */
+        fun of(directions: List<Vec3>): List<Vec3> = if (directions is PackedDirections || directions is MovedPoints ||
+            directions is SamePoints
+        ) {
+            directions
+        } else if (directions.size > 1 && directions.all { it == directions[0] }) {
+            SamePoints(directions[0], directions.size)
+        } else {
+            PackedDirections(
+                FloatArray(directions.size * AXES).also { numbers ->
+                    directions.forEachIndexed { index, direction ->
+                        numbers[index * AXES] = direction.x.toFloat()
+                        numbers[index * AXES + 1] = direction.y.toFloat()
+                        numbers[index * AXES + 2] = direction.z.toFloat()
+                    }
+                },
+            )
+        }
     }
 }
 
 /** The x of the point at [index] of these, read with no vector made for it where they are kept as numbers. */
 fun List<Vec3>.xAt(index: Int): Double = when (this) {
     is PackedPoints -> x(index)
+    is PackedDirections -> x(index)
     is MovedPoints -> x(index)
+    is SamePoints -> point.x
     else -> this[index].x
 }
 
 /** The y of the point at [index] of these, as [xAt] reads the x. */
 fun List<Vec3>.yAt(index: Int): Double = when (this) {
     is PackedPoints -> y(index)
+    is PackedDirections -> y(index)
     is MovedPoints -> y(index)
+    is SamePoints -> point.y
     else -> this[index].y
 }
 
 /** The z of the point at [index] of these, as [xAt] reads the x. */
 fun List<Vec3>.zAt(index: Int): Double = when (this) {
     is PackedPoints -> z(index)
+    is PackedDirections -> z(index)
     is MovedPoints -> z(index)
+    is SamePoints -> point.z
     else -> this[index].z
+}
+
+/**
+ * [size] points all at [point], kept once: a plane face's normals, the same at every corner of its mesh, took 24 bytes
+ * a corner.
+ */
+internal class SamePoints(val point: Vec3, override val size: Int) :
+    AbstractList<Vec3>(),
+    RandomAccess {
+    override fun get(index: Int): Vec3 {
+        if (index !in 0 until size) throw IndexOutOfBoundsException("point $index of $size")
+        return point
+    }
 }
 
 /** Places in a plane kept as their numbers, x and y of each in turn: kept as vectors a place took 36 bytes for its 16. */

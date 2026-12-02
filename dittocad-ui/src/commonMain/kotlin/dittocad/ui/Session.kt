@@ -232,6 +232,12 @@ class Session(
     /** The search for collisions under way or left for [searchCollisions], if any: a later one stands for it. */
     internal var collisionSearch: Colliding.Search? = null
 
+    /**
+     * The search ended whose collisions left unmeasured are measured one at a time, the least work first, while nothing
+     * else runs: no edit worked out, no drag, no search ([Colliding.Search.measuringAll]).
+     */
+    internal var collisionMeasuring: Colliding.Search? = null
+
     /** What evaluating [part] found. */
     val evaluation: Evaluation get() = resultOf(active).evaluation
 
@@ -1069,7 +1075,7 @@ class Session(
         // From the search under way, if any, which it is dropped for; else the collisions last found.
         val search = Colliding.Search(
             made, evaluationOf, placing, colliding.takeIf { collisionSearch == null }, meshOf = meshOf, meshTolerance = CHORD_TOLERANCE,
-            width = 1, onOwnThreads = true, madeFrom = parts.takeIf { !skips.moved }, previous = collisionSearch,
+            width = 1, onOwnThreads = true, madeFrom = parts.takeIf { !skips.moved }, previous = collisionSearch ?: collisionMeasuring,
         )
         dropCollisionSearch(search)
         collisionSearch = search
@@ -1099,12 +1105,35 @@ class Session(
         told.after(asked, colliding?.collisions?.size ?: 0)
         if (asked.done) {
             collisionSearch = null
-            collisionPairsAsked += asked.asked
+            collisionPairsAsked += asked.uncounted()
             collisionPartsHeld += asked.partsHeld
             collisionPartsTallied += asked.partsTallied
             if (!evaluating) atRest()
+            if (asked.unmeasured > 0) {
+                collisionMeasuring = asked
+                asked.measuringAll = true
+                measureOn(asked)
+            }
         } else if (!evaluating && !gesturing) {
             evaluations.runBehind(asked::step) { searchOn(it, told) }
+        }
+    }
+
+    /**
+     * The collisions [measuring] left unmeasured, measured one after another behind the engine while nothing else runs,
+     * each shown as it is measured: an edit, a drag or a search started stops it, and the search after takes over what
+     * it measured ([Colliding.Search]).
+     */
+    private fun measureOn(measuring: Colliding.Search) {
+        if (collisionMeasuring !== measuring) return
+        measuring.toShow(colliding)?.let { colliding = it }
+        measuring.partsResting().forEach { part -> if (part != active) resultOf(part).evaluation.bodies.values.forEach(Body::letGoOfReads) }
+        if (measuring.done) {
+            collisionMeasuring = null
+            collisionPairsAsked += measuring.uncounted()
+            if (!evaluating) atRest()
+        } else if (!evaluating && !gesturing && collisionSearch == null) {
+            evaluations.runBehind(measuring::step) { measureOn(it) }
         }
     }
 

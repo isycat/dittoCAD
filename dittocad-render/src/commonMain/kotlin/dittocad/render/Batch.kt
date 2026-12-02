@@ -258,6 +258,12 @@ internal class Batch(layout: BatchLayout, val base: Int, culling: LineCulling?, 
         }
     }
 
+    /**
+     * Stops culling the batch's lines: it is drawn no more, but kept till the copies from it have run. Its cullers bound
+     * the slots as they were, which a texture of more rows may replace before then.
+     */
+    fun stopCulling() = parts.forEach { it.stopCulling() }
+
     override fun doRelease() {
         parts.forEach { it.release() }
         vertices.release()
@@ -309,8 +315,16 @@ private class LinePart(val count: Int, given: MeshInstanceList<LineCorner>?, cul
         for (corner in STRIP_TRIANGLES) addIndex(corner)
     }
 
+    private var culling = culler != null
+
+    /** Takes the culler's work out of the pass, once. */
+    fun stopCulling() {
+        if (culling) culler?.release()
+        culling = false
+    }
+
     fun release() {
-        culler?.release()
+        stopCulling()
         data?.release()
     }
 }
@@ -584,10 +598,11 @@ internal class Batches(
         faces = all.map { it.faces }.toSet()
     }
 
-    /** Takes [batch] out of what is drawn and frees its slots: released now, or once copied from ([BatchJoins.settle]). */
+    /** Takes [batch] out of what is drawn and culled, and frees its slots: released now, or once copied from ([BatchJoins.settle]). */
     private fun leave(batch: Batch) {
         all -= batch
         parent.removeNode(batch)
+        batch.stopCulling()
         give(batch.base, batch.held.size)
         faces = all.map { it.faces }.toSet()
     }

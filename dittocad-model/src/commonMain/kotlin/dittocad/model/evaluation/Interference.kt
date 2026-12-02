@@ -2,6 +2,7 @@ package dittocad.model.evaluation
 
 import dittocad.kernel.Tasks
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.boolean.FacesNear
 import dittocad.kernel.boolean.lessTouching
 import dittocad.kernel.boolean.likelyWork
 import dittocad.kernel.check.MassProperties
@@ -13,6 +14,7 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.letGoOfReads
 import dittocad.kernel.topology.provenInside
 import dittocad.kernel.topology.transformed
@@ -432,9 +434,13 @@ object Interference {
             val overlap = by.placedOf(a).flatMap { (ownOne, one) ->
                 by.placedOf(b).filter { (ownOther, other) ->
                     boxOf(b, ownOther, other).overlaps(boxOf(a, ownOne, one)) && mayMeet(a, ownOne, b, ownOther, by.room)
-                }.mapNotNull { (_, other) ->
+                }.mapNotNull { (ownOther, other) ->
                     exactSoFar.incrementAndFetch()
-                    when (val met = Booleans.intersect(one, other, split = split, going = going) ?: return CollisionAnswer.Dropped) {
+                    val near = facesNear(a to ownOne, one, b to ownOther, other, by.room)
+                    when (
+                        val met =
+                            Booleans.intersect(one, other, split = split, near = near, going = going) ?: return CollisionAnswer.Dropped
+                    ) {
                         is Outcome.Done -> met.value.lessTouching(one, other).takeIf { !it.isEmpty }
                         is Outcome.Failed -> return CollisionAnswer.Refused(met.failure)
                     }
@@ -459,6 +465,37 @@ object Interference {
             // Kept on copies of their surfaces with nothing found on them: an answer is kept as long as its two parts stand
             // unchanged, and on the searched surfaces it held all that the search found there, every pair's, for good.
             return CollisionAnswer.Compared(collisionOf(a, b, above), threads.map(Body::unsearched), collisionOf(a, b, below))
+        }
+
+        /**
+         * Which faces of [one] and [other], placed bodies of the two parts each as its part has it, come near enough each
+         * other for their intersection to meet them, as the two meshes show: each mesh lies within its tolerance of its
+         * solid, so two faces that come within the reach asked ([Booleans.reachOf]) have triangles within that and both
+         * tolerances of each other. Null where either has no mesh, or the meshes' tolerance is not known.
+         */
+        @OptIn(ExperimentalAtomicApi::class)
+        private fun facesNear(
+            one: Pair<PartId, Body>,
+            placedOne: Body,
+            other: Pair<PartId, Body>,
+            placedOther: Body,
+            room: MeshOverlap.Room,
+        ): FacesNear? {
+            if (meshTolerance <= 0.0) return null
+            val first = meshes.getValue(one.first).getValue(one.second).get() ?: return null
+            val second = meshes.getValue(other.first).getValue(other.second).get() ?: return null
+            val reach = Booleans.reachOf(placedOne, placedOther)
+            val (ofOne, ofOther) = first.triangles to second.triangles
+            val pairs = MeshOverlap.facesNear(first, second, near + reach, room).mapTo(HashSet()) { pair ->
+                ofOne.names[(pair ushr Int.SIZE_BITS).toInt()] to ofOther.names[pair.toInt()]
+            }
+            return FacesNear(reach, pairs, seen(ofOne, one.second), seen(ofOther, other.second))
+        }
+
+        // The names of the faces of [body] its mesh's [triangles] show: those whose every face of the body has triangles there.
+        private fun seen(triangles: MeshOverlap.Triangles, body: Body): Set<FaceName> {
+            val unshown = body.faces.filter { it !in triangles.shown }.mapTo(HashSet()) { it.name }
+            return body.faces.mapTo(HashSet()) { it.name } - unshown
         }
 
         private fun collisionOf(a: PartId, b: PartId, pieces: List<Pair<Body, MassProperties>>): Collision? = pieces.takeIf {

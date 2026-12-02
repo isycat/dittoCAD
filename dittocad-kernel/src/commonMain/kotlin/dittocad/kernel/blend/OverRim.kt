@@ -222,13 +222,43 @@ internal class OverRims private constructor(
             vertex in split.handovers -> handedOver(vertex, here)
             vertex in split.caps -> capped(vertex, rolls.getValue(here.single()))
             here.size == 2 -> metOverRims(vertex, rolls.getValue(here[0]), rolls.getValue(here[1]))
-            else -> fail(
+            else -> cutBySide(vertex, rolls.getValue(here.single())) ?: fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
                 "a fillet rolling over the top of a wall ending at this corner is not built yet",
                 listOf(vertex.position),
                 rolls.getValue(here.first()).let { listOf(it.floor.name, it.wall.name) },
             )
         }
+    }
+
+    /**
+     * Where a stretch rolled over a rim ends at a corner of its floor, its wall and a third face the rim also ends on, as
+     * a bar's side cutting a step along its end: the ball's surface is cut by the third face, from where its contact on
+     * the floor crosses that face to the rim's end, and the wall's edge with that face lies under the blend. Null at any
+     * other corner.
+     */
+    private fun cutBySide(vertex: Vertex, roll: OverRoll): Joint? {
+        val edges = body.edgesEnding(vertex)
+        val faces = body.facesAt[vertex].orEmpty()
+        val side = faces.singleOrNull { it !== roll.floor && it !== roll.wall }?.takeIf { faces.size == CORNER_FACES } ?: return null
+        val across = edges.singleOrNull { edge -> body.usesOf[edge].orEmpty().map { it.first }.let { roll.floor in it && side in it } }
+        val up = edges.singleOrNull { edge -> body.usesOf[edge].orEmpty().map { it.first }.let { roll.wall in it && side in it } }
+        val top = up?.let { if (it.startVertex === vertex) it.endVertex else it.startVertex }
+            ?.takeIf { it === roll.rim.startVertex || it === roll.rim.endVertex }
+        val met = across?.let { crossing(roll.floorContact, roll.floorContact.parameter(vertex.position), side.surface, tolerance) }
+        if (top == null || met == null) return null
+        val onFloor = Vertex(roll.floorContact.point(met))
+        val centres = listOf(onFloor.position + roll.floor.normalAt(onFloor.position) * radius, roll.centreAt(top.position))
+        val ends = listOf(onFloor.position, top.position)
+        val section = sectionNear(roll.surfaceOver(centres), side.surface, top.position, radius, tolerance, ends)
+        val end = along(section, onFloor, top, vertex.position)
+        return Joint(
+            ends = mapOf(checkNotNull(across) to onFloor),
+            contacts = mapOf((roll.edge to roll.floor) to onFloor, (roll.edge to roll.wall) to top),
+            links = mapOf(side to listOf(end)),
+            blendEnds = mapOf(roll.edge to listOf(end)),
+            gone = setOf(up),
+        )
     }
 
     /** At a split where the ball comes to the rim: both stretches end on the ball's arc from the floor to the rim's split. */

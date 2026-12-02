@@ -5,14 +5,19 @@ import dittocad.kernel.check.MassProperties
 import dittocad.kernel.check.boundedArea
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Line
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.transformed
 import kotlin.math.abs
+import kotlin.math.sqrt
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.fail
@@ -111,4 +116,26 @@ fun assertMovesBack(body: Body, face: FaceName, by: Double, moved: Body, relativ
         assertTrue(nearest <= near, "$what a corner at ${vertex.position} is $nearest mm from the nearest it has")
     }
     assertNear(MassProperties.of(body).volume, MassProperties.of(again).volume, relative, "$what its volume")
+}
+
+/** [face], an arc of a cylinder between two straight rails, either running on as an edge along its line, on the same arc written as a rational B-spline spanning the face alone. */
+fun splinedArc(face: Face): Face {
+    val cylinder = face.surface as Cylinder
+    val axis = cylinder.frame.z
+    val along = { p: Vec3 -> (p - cylinder.frame.origin) dot axis }
+    val rails = face.edges.filter { it.curve is Line }
+    // From the axis to each rail: an edge along a rail's line, beyond where the rail ends, runs from the same spoke.
+    val spokes = rails.map { rail -> rail.startVertex.position.let { it - cylinder.frame.origin - axis * along(it) } }
+        .let { all -> listOf(all.first(), all.maxBy { it.distanceTo(all.first()) }) }
+    val ends = rails.flatMap { listOf(it.startVertex.position, it.endVertex.position) }.map(along)
+    val cosine = (spokes[0] dot spokes[1]) / (spokes[0].length * spokes[1].length)
+    val net = listOf(ends.min(), ends.max()).map { t ->
+        val centre = cylinder.frame.origin + axis * t
+        listOf(centre + spokes[0], centre + (spokes[0] + spokes[1]) / (1.0 + cosine), centre + spokes[1])
+    }
+    val weights = List(2) { listOf(1.0, sqrt((1.0 + cosine) / 2.0), 1.0) }
+    val surface = BSplineSurface(1, 2, listOf(0.0, 0.0, 1.0, 1.0), listOf(0.0, 0.0, 0.0, 1.0, 1.0, 1.0), net, weights)
+    val middle = face.edges.first().midpoint
+    val outward = (surface.normal(surface.parameters(middle)) dot face.normalAt(middle)) > 0.0
+    return Face(surface, outward, face.loops, face.name)
 }

@@ -10,6 +10,7 @@ import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -58,7 +59,7 @@ class SplitFilletMoveTest {
     fun thePiecesCloseToTheOneEdgeTheyRounded() {
         val whole = grooved()
         val split = lengthwise(whole, whole.faces.single { it.surface is Cylinder }.name)
-        val closed = Collapse(split, split.faces.filter { it.surface is Cylinder }.toSet()).result()
+        val closed = Collapse(split, split.faces.filter { it.surface is Cylinder }.toSet(), Tolerance.DEFAULT.linear).result()
         val ends = closed.faces.filter { face -> (face.surface as? Plane)?.let { abs(it.frame.z.x) > 0.99 } == true }
         val corners = ends.map { end -> end.edges.flatMap { listOf(it.startVertex, it.endVertex) }.toSet() }
         assertEquals(emptySet(), corners.first().intersect(corners.last()), "corners shared by the round's two ends")

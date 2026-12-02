@@ -249,3 +249,11 @@ internal fun DoubleArray.put(x: Double, y: Double, z: Double) {
     this[1] = y
     this[2] = z
 }
+
+/** [curve] run the other way, its parameter negated: a line, a circle or an ellipse; null for any other. */
+internal fun runBack(curve: Curve): Curve? = when (curve) {
+    is Line -> Line(curve.origin, -curve.direction)
+    is Circle -> Circle(Frame(curve.frame.origin, curve.frame.x, -curve.frame.y), curve.radius)
+    is Ellipse -> Ellipse(Frame(curve.frame.origin, curve.frame.x, -curve.frame.y), curve.major, curve.minor)
+    else -> null
+}

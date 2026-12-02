@@ -18,18 +18,26 @@ import kotlin.math.abs
  * monotone parameter, exact on the spline, and its bend is the piece's proven bound ([CrossingPiece]): no point of
  * space is searched for its nearest on the spline, and no cell of space is covered.
  *
+ * Where the quadric comes within as far past the spline's border as a curve is followed there, the curve is traced on
+ * past it the same way, over strips of the spline's slope carried on ([slopeStrips]), which are polynomial too. Where a
+ * corner of the spline lies on the quadric and the two touch there, the pieces about it are halved to the smallest size
+ * a cell of the region has, and a branch that comes to that corner ends at it; a corner no branch comes to is a point
+ * the two share alone.
+ *
  * Arcs are joined where they meet on a side two pieces share, into branches that end where they leave the region's
- * bounds. Null where the pair is not a B-spline of positive weights and such a quadric, the spline closes round on
- * itself or to a point, the quadric may come within as far past the spline's border as a curve is followed there
- * (the spline's slope carried on), or some piece is neither of the two at the smallest size a cell of the region has,
- * as where the surfaces touch: the pair is then traced in space ([tracedBranches]).
+ * bounds, run as far past the border as curves are followed there, or come to such a corner. Null where the pair is not
+ * a B-spline of positive weights and such a quadric, the spline closes round on itself or to a point, it is rational and
+ * the quadric comes near its border, or some piece is neither of the two at the smallest size a cell of the region has,
+ * as where the surfaces touch elsewhere: the pair is then traced in space ([tracedBranches]).
  */
 internal fun splineQuadricBranches(a: Surface, b: Surface, region: Aabb, past: Double? = null): SurfaceIntersection.Curves? {
     val bends = SplineQuadricBends.of(a, b) ?: return null
     val spline = a as? BSplineSurface ?: b as BSplineSurface
     val meeting = Meeting(a, b)
-    if (closedOn(meeting, region).isNotEmpty()) return null
-    return tried { InParameters(meeting, spline, bends, region, past).curves() }.also {
+    val closed = closedOn(meeting, region)
+    val corners = spline.cornerParameters().zip(spline.corners())
+    if (closed.any { at -> corners.none { it.second == at } }) return null
+    return tried { InParameters(meeting, spline, bends, region, past, corners.filter { it.second in closed }).curves() }.also {
         if (it == null) SplineQuadricWork.unsettled++ else SplineQuadricWork.settled++
     }
 }
@@ -56,6 +64,8 @@ private class InParameters(
     private val bends: SplineQuadricBends,
     private val region: Aabb,
     past: Double?,
+    /** The spline's corners that lie on the quadric where the two touch ([closedOn]), each with its parameters. */
+    private val touching: List<Pair<Vec2, Vec3>>,
 ) {
     private val reach = region.size.length
 
@@ -66,6 +76,15 @@ private class InParameters(
     private val quadric = if (meeting.first === spline) meeting.second else meeting.first
     private val arcs = ArrayList<Arc>()
 
+    /** The pieces at the corners the two touch at, each with its corner, that branches end in. */
+    private val stops = ArrayList<Pair<ParameterSpan, Pair<Vec2, Vec3>>>()
+
+    /** How near two ends' parameters are the same end ([Joined]). */
+    private val sameEnd = (spline.spanU.endInclusive - spline.spanU.start + spline.spanV.endInclusive - spline.spanV.start) * SMALLEST_CELL
+
+    /** The strips past the spline's border the curve is traced over, where the quadric comes near it. */
+    private var strips: SlopeStrips? = null
+
     fun curves(): SurfaceIntersection.Curves? = try {
         traced()
     } finally {
@@ -73,31 +92,112 @@ private class InParameters(
     }
 
     private fun traced(): SurfaceIntersection.Curves? {
-        // A span that closes to a point bends without bound there: the pair is traced in space, which tells the point.
-        val spans = bends.spansMeeting(bounds).takeIf { all ->
-            all.none { it.patch.closingPoints().isNotEmpty() } &&
-                all.all(::clearPastBorder)
+        val branches = pieces()?.takeIf { it.all(::settled) }?.let { Joined(arcs, spline, ::mayEnd).branches() }?.map(::ended)
+        val found = branches?.map(::runs)?.takeIf { null !in it }?.flatMap { it.orEmpty() } ?: return null
+        val reached = branches.flatMap { listOf(it.knots.first().point, it.knots.last().point) }
+        return SurfaceIntersection.Curves(
+            found.map { IntersectionCurve(meeting.first, meeting.second, it, meeting.drawn?.second) },
+            touching.map { it.second }.filter { it !in reached },
+        )
+    }
+
+    /**
+     * The spans meeting the bounds, with the strips past the border where the quadric comes near it; null where a span
+     * closes to a point, which bends without bound there and is traced in space, which tells the point, or the strips
+     * are not made.
+     */
+    private fun pieces(): List<CrossingPiece>? {
+        val spans = bends.spansMeeting(bounds)
+        return when {
+            spans.any { it.patch.closingPoints().isNotEmpty() } -> null
+            spans.all(::clearPastBorder) -> spans
+            else -> pastBorder(spans)?.let { spans + it }
         }
-        val traces = if (spans?.all(::settled) == true) Joined(arcs, spline, bounds).branches()?.map(::runs) else null
-        return traces?.takeIf { null !in it }?.let { found ->
-            SurfaceIntersection.Curves(
-                found.flatMap {
-                    it.orEmpty()
-                }.map { IntersectionCurve(meeting.first, meeting.second, it, meeting.drawn?.second) },
-            )
-        }
+    }
+
+    /**
+     * The pieces of the strips past the spline's border, along every side of it the spans meeting the bounds reach;
+     * null where the spline is rational, whose slope carried on is no polynomial, or the strips are not made.
+     */
+    private fun pastBorder(spans: List<CrossingPiece>): List<CrossingPiece>? {
+        if (spline.weights != null) return null
+        val sides = listOfNotNull(
+            BorderSide(acrossU = true, high = false).takeIf { spline.periodU == null },
+            BorderSide(acrossU = true, high = true).takeIf { spline.periodU == null },
+            BorderSide(acrossU = false, high = false).takeIf { spline.periodV == null },
+            BorderSide(acrossU = false, high = true).takeIf { spline.periodV == null },
+        )
+        val made = slopeStrips(spline, spans.map { it.patch }, sides, outTo) ?: return null
+        strips = made
+        return made.patches.map(bends::pieceOf)
+    }
+
+    /**
+     * Whether an arc's end that meets no other may end a branch: outside the bounds, on the far end of a strip past the
+     * border, as far out as curves are followed there, or in a piece at a corner the two touch at.
+     */
+    private fun mayEnd(knot: ArcKnot, same: Double): Boolean =
+        !bounds.contains(knot.point, 0.0) || strips?.atFarEnd(knot.uv.x, knot.uv.y, same) == true || stopOf(knot, same) != null
+
+    private fun stopOf(knot: ArcKnot, same: Double): Pair<ParameterSpan, Pair<Vec2, Vec3>>? = stops.firstOrNull { (span, _) ->
+        knot.uv.x >= span.fromU - same && knot.uv.x <= span.toU + same && knot.uv.y >= span.fromV - same && knot.uv.y <= span.toV + same
+    }
+
+    /** [branch] with each end that lies in a piece at a corner the two touch at carried on to that corner. */
+    private fun ended(branch: Branch): Branch {
+        if (branch.closed || stops.isEmpty()) return branch
+        val first = stopOf(branch.knots.first(), sameEnd)?.second
+        val last = stopOf(branch.knots.last(), sameEnd)?.second
+        if (first == null && last == null) return branch
+        val knots = listOfNotNull(first?.let { cornerKnot(it, branch.knots.first()) }) + branch.knots +
+            listOfNotNull(last?.let { cornerKnot(it, branch.knots.last()) })
+        val bends = listOfNotNull(first?.let { branch.bends.first() }) + branch.bends + listOfNotNull(last?.let { branch.bends.last() })
+        return Branch(knots, bends, false)
+    }
+
+    // The corner as a knot, its way along the curve the knot beside's: where the two touch, their normals' cross is nought.
+    private fun cornerKnot(corner: Pair<Vec2, Vec3>, beside: ArcKnot): ArcKnot = ArcKnot(corner.first, corner.second, beside.across)
+
+    /**
+     * Whether [knot] lies further past the spline's border than curves are followed there: from its foot on the border,
+     * the point of the spline at its parameters brought within the spans, which past a border it lies out from square
+     * to the border in the tangent plane there ([slopeStrips]).
+     */
+    private fun pastReach(knot: ArcKnot): Boolean {
+        val foot = spline.footOf(knot.uv)
+        return foot != knot.uv && knot.point.distanceTo(spline.point(foot)) > outTo
+    }
+
+    /**
+     * Whether [knot], past the spline's border, lies off the slope carried on from the border point nearest it: where
+     * that nearest point jumps to another stretch of the border, as across the gap between a thread's turns, a strip
+     * carried on from one stretch holds no point of the surface.
+     */
+    private fun offTheSlope(knot: ArcKnot): Boolean =
+        !spline.spanHolds(knot.uv) && abs(spline.signedDistance(knot.point)) > Tolerance.DEFAULT.linear
+
+    /** Whether [piece], no larger than the smallest cell, holds a corner the two touch at: a branch that comes to it ends there. */
+    private fun stopsAt(piece: CrossingPiece): Boolean {
+        if (piece.size > smallest) return false
+        val corner = touching.firstOrNull { piece.box.contains(it.second, smallest) } ?: return false
+        stops += piece.patch.span to corner
+        return true
     }
 
     /**
      * Whether no point of the quadric lies within [outTo] of [piece] where it is on the spline's border, so that no curve
      * runs on past the border there or lies wholly past it: the quadric is further from the middle of the piece's box
-     * than half its diagonal and that, else the piece is halved, to the smallest size a cell of the region has.
+     * than half its diagonal and that. Else, on a rational spline, whose slope carried on is traced over no strips
+     * ([pastBorder]), the piece is halved, to the smallest size a cell of the region has; on any other, the curve is
+     * traced past the border instead, which costs a strip a span where halving to the smallest cells took the most of
+     * a trace's work.
      */
     private fun clearPastBorder(piece: CrossingPiece): Boolean {
         val box = piece.patch.hull()
         return when {
             !onBorder(piece.patch.span) || !box.overlaps(bounds, outTo) -> true
             abs(quadric.signedDistance(box.center)) > box.size.length / 2 + outTo -> true
+            spline.weights == null -> false
             else -> piece.size > smallest && piece.halves()?.all(::clearPastBorder) == true
         }
     }
@@ -110,7 +210,8 @@ private class InParameters(
     /**
      * Whether [piece] and its halves are settled: each holds none of the curve, lies clear of the bounds, or holds it as
      * arcs across it, found. A piece whose curve needs more knots than its halves' together, as where its bound on the
-     * bend is far above the curve's own, is halved too.
+     * bend is far above the curve's own, is halved too. Its halves are let go once it is settled: what they found is
+     * kept as arcs, and a trace that held every piece it halved to its end held 350 MB in one pair of a collision search.
      */
     private fun settled(piece: CrossingPiece): Boolean {
         stillWanted()
@@ -119,9 +220,10 @@ private class InParameters(
         val monotone = if (nappe == true) monotone(piece) else null
         return when {
             nappe == false -> true
-            monotone != null && piece.bend.isFinite() && !worthHalving(piece) -> arcsOf(piece, monotone)
-            else -> piece.size > smallest && piece.halves()?.all(::settled) == true
-        }
+            monotone != null && piece.bend.isFinite() && !worthHalving(piece) -> arcsOf(piece, monotone) || stopsAt(piece)
+            piece.size > smallest -> piece.halves()?.all(::settled) == true
+            else -> stopsAt(piece)
+        }.also { piece.letGoOfHalves() }
     }
 
     /** Whether the knots [piece] needs are more than its halves need together, and the one between them. */
@@ -205,13 +307,15 @@ private class InParameters(
     /** Each branch cut where it leaves the bounds, each cut end kept with the knot outside; those that never come into the region left out. */
     private fun runs(branch: Branch): List<Trace>? {
         val count = branch.knots.size
-        val inside = branch.knots.map { bounds.contains(it.point, 0.0) }
+        val off = branch.knots.map(::offTheSlope)
+        val inside = branch.knots.indices.map { k -> bounds.contains(branch.knots[k].point, 0.0) && !pastReach(branch.knots[k]) && !off[k] }
         if (branch.closed && inside.all { it }) return listOf(made(branch, (0 until count).toList(), true))
         // A closed branch that leaves the bounds is cut at a knot outside them, and run from there round to it.
         val start = if (branch.closed) inside.indexOfFirst { !it } else 0
         val order = if (branch.closed) (0..count).map { (start + it) % count } else (0 until count).toList()
         return stretchesInside(order.map { inside[it] }).mapNotNull { (from, to) ->
-            order.subList(from, to + 1).takeIf { indices ->
+            // A knot off the slope carried on has no point of the curve: a stretch is not widened to it.
+            order.subList(from, to + 1).dropWhile { off[it] }.dropLastWhile { off[it] }.takeIf { indices ->
                 indices.size > 1 &&
                     indices.zipWithNext().any { (i, j) -> Aabb.of(listOf(branch.knots[i].point, branch.knots[j].point)).overlaps(region) }
             }?.let { made(branch, it, false) }
@@ -307,7 +411,7 @@ private fun stretchesAcross(c: Array<DoubleArray>, r: Double, shortest: Double):
  * ends the branch, and lies outside the bounds the pieces were looked at within; an end with
  * more than one other is not told apart, and nothing is joined.
  */
-private class Joined(private val arcs: List<Arc>, private val spline: BSplineSurface, private val bounds: Aabb) {
+private class Joined(private val arcs: List<Arc>, private val spline: BSplineSurface, private val mayEnd: (ArcKnot, Double) -> Boolean) {
     private class End(val arc: Int, val last: Boolean) {
         override fun equals(other: Any?) = other is End && other.arc == arc && other.last == last
 
@@ -350,8 +454,8 @@ private class Joined(private val arcs: List<Arc>, private val spline: BSplineSur
         return low
     }
 
-    /** Whether an end that meets no other may end a branch: outside the bounds. */
-    private fun mayEnd(end: End): Boolean = !bounds.contains(knotOf(end).point, 0.0)
+    /** Whether an end that meets no other may end a branch ([InParameters.mayEnd]). */
+    private fun mayEnd(end: End): Boolean = mayEnd(knotOf(end), sameEnd)
 
     /** The branches, or null where ends are not told apart or one meets none where it may not end. */
     fun branches(): List<Branch>? = tried {
@@ -410,9 +514,18 @@ private fun roots(b: DoubleArray, r: Double, shortest: Double, from: Double, to:
         b.all { it > r } || b.all { it < -r } -> emptyList()
         changes == 1 && b.all { abs(it) > r } -> listOf(from + (to - from) * signChange(b))
         middle <= from || middle >= to || to - from <= shortest -> null
-        else -> halvedLine(b).let { (low, high) -> roots(low, r, shortest, from, middle) to roots(high, r, shortest, middle, to) }
-            .let { (first, second) -> if (first == null || second == null) null else first + second }
+        else -> bothHalves(halvedLine(b), r, shortest, from, to)
     }
+}
+
+/**
+ * The roots of both halves ([roots]), the second searched only once the first is told: a polynomial nought along all
+ * of a side is told in neither, and searching both before asking halved it four million times.
+ */
+private fun bothHalves(halves: Pair<DoubleArray, DoubleArray>, r: Double, shortest: Double, from: Double, to: Double): List<Double>? {
+    val middle = (from + to) / 2
+    val first = roots(halves.first, r, shortest, from, middle) ?: return null
+    return roots(halves.second, r, shortest, middle, to)?.let { first + it }
 }
 
 /**
@@ -522,3 +635,12 @@ private fun monotone(piece: CrossingPiece): Boolean? {
         else -> null
     }
 }
+
+/** [uv] brought within the spline's spans along each way it does not close round: its foot on the border, where it lies past it. */
+private fun BSplineSurface.footOf(uv: Vec2): Vec2 = Vec2(
+    if (periodU == null) uv.x.coerceIn(spanU.start, spanU.endInclusive) else uv.x,
+    if (periodV == null) uv.y.coerceIn(spanV.start, spanV.endInclusive) else uv.y,
+)
+
+/** Whether [uv] lies within the spline's spans, not past its border. */
+private fun BSplineSurface.spanHolds(uv: Vec2): Boolean = footOf(uv) == uv

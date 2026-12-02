@@ -3,7 +3,9 @@ package dittocad.kernel
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.HalvesHeld
 import dittocad.kernel.geometry.IntersectionCurve
+import dittocad.kernel.geometry.PAST_BORDER
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.RegionTraces
 import dittocad.kernel.geometry.SpanPatchWork
@@ -12,6 +14,7 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.TracingWork
+import dittocad.kernel.geometry.beyond
 import dittocad.kernel.geometry.splineQuadricBranches
 import dittocad.kernel.geometry.tracedBranches
 import dittocad.kernel.math.Aabb
@@ -56,7 +59,10 @@ class SplineQuadricTraceTest {
     /** A region well within the sheet's border, as where faces on the sheet meet a quadric clear of its sides. */
     private val within = Aabb(Vec3(SIDE / 4, SIDE / 4, -3.0), Vec3(SIDE * 3 / 4, SIDE * 3 / 4, 3.0))
 
-    /** Every knot of [curves] in [box] lies on both surfaces, and on one of [others], as near as the two's traces keep to it. */
+    /**
+     * Every knot of [curves] in [box] lies on both surfaces, and on one of [others], as near as the two's traces keep to
+     * it, where both follow it: past a border, each follows a curve as far as the margin and one knot or step more.
+     */
     private fun sameBranches(curves: List<IntersectionCurve>, others: List<IntersectionCurve>, a: Surface, b: Surface, box: Aabb) {
         assertEquals(others.size, curves.size, "as many branches")
         curves.forEach { curve ->
@@ -66,9 +72,10 @@ class SplineQuadricTraceTest {
                     assertTrue(abs(a.signedDistance(p)) <= Tolerance.DEFAULT.linear, "$p on the first")
                     assertTrue(abs(b.signedDistance(p)) <= Tolerance.DEFAULT.linear, "$p on the second")
                     assertTrue(
-                        others.any {
-                            it.trace.passes(p, it.errorBound + curve.errorBound + Tolerance.DEFAULT.linear)
-                        },
+                        listOf(a, b).any { it.beyond(p) > box.size.length * PAST_BORDER } ||
+                            others.any {
+                                it.trace.passes(p, it.errorBound + curve.errorBound + Tolerance.DEFAULT.linear)
+                            },
                         "$p on a branch walked",
                     )
                 }
@@ -104,12 +111,16 @@ class SplineQuadricTraceTest {
     fun aTiltedPlaneMeetsTheSheetInTheBranchesAWalkFinds() = matches(Plane(Frame.fromZ(Vec3(4.0, 4.0, 0.2), Vec3(0.2, -0.1, 1.0))), within)
 
     /**
-     * Where the curve runs on past the sheet's border, along its slope carried on, or may lie there wholly, the pair is
-     * left to the search in space, which follows the curve out there.
+     * Where the curve runs on past the sheet's border, along its slope carried on, it is traced on out there in the
+     * strips of that slope, polynomial as the spans are: the branches a walk in space follows out there.
      */
     @Test
-    fun aPlaneAcrossTheSheetsBorderIsLeftToTheSearchInSpace() =
-        assertNull(splineQuadricBranches(sheet, Plane(Frame.fromZ(Vec3(4.0, 4.0, 0.2), Vec3(0.2, -0.1, 1.0))), region))
+    fun aPlaneAcrossTheSheetsBorderMeetsItPastTheBorderAsAWalkFinds() =
+        matches(Plane(Frame.fromZ(Vec3(4.0, 4.0, 0.2), Vec3(0.2, -0.1, 1.0))))
+
+    /** A cylinder whose wall runs across the sheet's corner meets it there and on past both its borders, as a walk finds. */
+    @Test
+    fun aCylinderAcrossTheSheetsCornerMeetsItPastBothBorders() = matches(Cylinder(Frame(Vec3(0.0, 0.0, 0.0), Vec3.X, Vec3.Y), 1.5))
 
     /**
      * A bore written as a B-spline closed round its circle, a pin through it square to its axis, clear of its rims: a
@@ -180,5 +191,21 @@ class SplineQuadricTraceTest {
         assertNotNull(sheet.bends)
         assertNotNull(splineQuadricBranches(sheet, Plane(Frame.fromZ(Vec3(4.0, 4.0, 0.2), Vec3.Z)), within))
         assertEquals(1L, SpanPatchWork.made - made, "the spans made into patches once")
+    }
+
+    /**
+     * A piece's halves are let go once the piece is settled, its arcs found: one trace held every piece it halved until
+     * it ended, 350 MB of them in one pair of the RC buggy's front suspension's collision search. Held at once, now, are
+     * the halves along the one way down being settled, two a level.
+     */
+    @Test
+    fun aTraceHoldsOnlyTheHalvesItIsSettling() {
+        val pin = Cylinder(Frame(Vec3(3.0, 5.0, 0.0), Vec3.X, Vec3.Y), 1.5)
+        SplineQuadricBends.of(sheet, pin)?.letGoOfHalves()
+        HalvesHeld.fromNow()
+        val pieces = TracingWork.pieces
+        assertNotNull(splineQuadricBranches(sheet, pin, region))
+        val halved = TracingWork.pieces - pieces
+        assertTrue(HalvesHeld.most < halved / SPANS, "${HalvesHeld.most} of $halved halves held at once")
     }
 }

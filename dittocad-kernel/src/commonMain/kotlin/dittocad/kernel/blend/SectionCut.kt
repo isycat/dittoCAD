@@ -68,6 +68,97 @@ internal class Wedge(
     fun beyond(reach: Double): Vec3 = start - ((onFirst - start) + (onSecond - start)).normalized() * reach
 }
 
+/** The side a sweep makes from the third piece of its section's path. */
+private const val BLEND_SIDE = "side2"
+
+/** What a swept section's faces are named after the blend: its sides, the blend's own among them, and its ends. */
+private const val SIDE = "side"
+
+/** What a Boolean puts between a split face's name and the faces round the piece. */
+private const val SPLIT_MARK = "~"
+
+/**
+ * A side wall one of the convex blends' cutters has left in [cut], with its blend: the cut ran on past an end of its
+ * edge into the solid there, as into an upright the edge ends on beside a short round, and took a notch out of it.
+ * The walls stand on the blend's contacts and lie outside the solid wherever the cut takes only the corner it rounds.
+ * The cutters' faces are named after [blendName] of their blend's wedge. Only [wedges] swept piece by piece, which a
+ * cut held at its ends can end short: a chain's cutter stands its sides square to the chord, so on a curved face they
+ * may leave a skin under it that is no wall. Null where none is left.
+ */
+private fun wallLeft(cut: Body, wedges: List<Wedge>, blendName: (Wedge) -> FaceName): Pair<Wedge, Face>? =
+    cut.faces.firstNotNullOfOrNull { face ->
+        // The faces' names past the blend's own, which may hold split marks of the faces it was named after.
+        wedges.firstNotNullOfOrNull { wedge ->
+            face.name.value.removePrefix("${blendName(wedge).value}.")
+                .takeIf { it !== face.name.value && it.startsWith(SIDE) && it.substringBefore(SPLIT_MARK) != BLEND_SIDE }
+                ?.let { wedge to face }
+        }
+    }
+
+/** Fails for [wall], left by [wedge]'s cutter ([wallLeft]). */
+private fun notched(wedge: Wedge, wall: Face): Nothing = fail(
+    FailureKind.UNSUPPORTED_GEOMETRY,
+    "the ${wedge.noun} of the edge between ${wedge.first.name.value} and ${wedge.second.name.value} cut away as one piece " +
+        "runs on past the edge's end into the solid there, and would cut a notch into it",
+    listOf(wall.bounds.center),
+    listOf(wedge.first.name, wedge.second.name),
+    remedy = "use a ${wedge.noun} that ends within the faces at the edge's ends",
+)
+
+/**
+ * The flat faces at the ends of a convex [wedge]'s edge, other than its two, that face on along it out of the edge: a
+ * cut held at its ends ends on them, as a sweep's blend ends where a third face's plane cuts it. None for a concave one.
+ */
+private fun heldEnds(body: Body, wedge: Wedge, tolerance: Tolerance): List<Face> = if (wedge.concave) {
+    emptyList()
+} else {
+    val edge = wedge.edge
+    listOf(
+        edge.startVertex to -edge.curve.derivative(edge.start),
+        edge.endVertex to edge.curve.derivative(edge.end),
+    ).flatMap { (vertex, out) ->
+        body.facesAt[vertex].orEmpty().filter { face ->
+            face !== wedge.first && face !== wedge.second && face.surface is Plane &&
+                (outwardNormal(face) dot out.normalized()) > tolerance.angular
+        }
+    }.distinct()
+}
+
+/**
+ * Where the straight way from [from], on [face]'s edge, to [to], off the face, leaves it: by halving, the face's own
+ * answer at each step. The face answers within [tolerance], so the point lies within that of the face's edge there,
+ * which for a file's solid is far more than a millionth of a millimetre.
+ */
+private fun leftAt(face: Face, from: Vec3, to: Vec3, tolerance: Tolerance): Vec3 =
+    (0 until HALVINGS).fold(0.0 to 1.0) { (inside, outside), _ ->
+        val middle = (inside + outside) / 2
+        if (face.locate(from + (to - from) * middle, tolerance) == Containment.OUTSIDE) inside to middle else middle to outside
+    }.let { (inside, _) -> from + (to - from) * inside }
+
+/** How often the way from an edge to a contact off its face is halved to find where it leaves the face. */
+private const val HALVINGS = 50
+
+/**
+ * Whether the line of straight [piece] runs on past [end] across a face of this body: one of the edge's faces goes
+ * on there and the other has turned away from the body, as a wall does that runs on smoothly into a round turning
+ * outwards. The edge has ended and its blend ends with it, square to it: swept on, the section would cut a groove
+ * along the face for as long as the body goes on under it. Past an end where the line leaves the body, or runs on
+ * along an edge between the same two surfaces, the blend runs on.
+ */
+private fun Body.endsInFace(piece: Wedge, end: Vertex, tolerance: Tolerance): Boolean {
+    val direction = (piece.edge.curve as Line).direction
+    val far = if (end === piece.edge.startVertex) piece.edge.endVertex else piece.edge.startVertex
+    val past = end.position + direction * (piece.size * if (((end.position - far.position) dot direction) > 0.0) 1.0 else -1.0)
+    val on = faces.filter { face ->
+        face.bounds.contains(past, tolerance.linear) && abs(face.surface.signedDistance(past)) <= tolerance.linear &&
+            face.locate(past, tolerance) != Containment.OUTSIDE
+    }
+    val sameEdge = on.size == 2 && listOf(piece.first, piece.second).all { own ->
+        on.any { it.surface.coincidesWith(own.surface, tolerance, past) }
+    }
+    return on.isNotEmpty() && !sameEdge
+}
+
 /**
  * Blends on convex edges, made by cutting away what each blend removes: its section, the corner between the two
  * contacts and the blend's own line or arc, swept along a straight edge or turned round a circular one. Where a blend
@@ -85,6 +176,8 @@ internal class SectionCut private constructor(
     private val radius: Double?,
     private val name: String,
     private val tolerance: Tolerance,
+    /** Whether each convex blend's cut stops at the flat faces its edge's ends stand on, facing on along it ([heldEnds]). */
+    private val heldAtEnds: Boolean = false,
 ) {
     /** The chains of edges whose section changes along them, each cut whole ([smoothChains]). */
     private val chains: List<List<Wedge>> = smoothChains(wedges)
@@ -112,7 +205,7 @@ internal class SectionCut private constructor(
      */
     private fun pastEnd(piece: Wedge, end: Vertex): Double {
         val line = piece.edge.curve as? Line ?: return if (runsOut(body, piece, end, tolerance)) piece.size else 0.0
-        if (endsInFace(piece, end)) return 0.0
+        if (body.endsInFace(piece, end, tolerance)) return 0.0
         val other = if (piece.edge.startVertex === end) piece.edge.endVertex else piece.edge.startVertex
         val sign = if (((end.position - other.position) dot line.direction) > 0.0) 1.0 else -1.0
         val along = { p: Vec3 -> ((p - end.position) dot line.direction) * sign }
@@ -283,7 +376,16 @@ internal class SectionCut private constructor(
     }
 
     /** The body blended: empty where the blend has grown so far past its faces that it leaves nothing of the body. */
-    fun result(): Body = named(ownNamed(roundRims() ?: pieceByPiece()))
+    fun result(): Body = named(held())
+
+    /**
+     * The body cut, its blends' own faces named. A cut run on past an edge's end into the solid there, which would
+     * notch it, is made again held to the faces the edge's ends stand on, where the blends end as a sweep's would.
+     */
+    private fun held(): Body = ownNamed(roundRims() ?: pieceByPiece()).let { cut ->
+        val (wedge, wall) = wallLeft(cut, runs.flatten(), ::blendName) ?: return cut
+        if (heldAtEnds) notched(wedge, wall) else SectionCut(body, wedges, radius, name, tolerance, heldAtEnds = true).held()
+    }
 
     /**
      * The body less one cutter for each whole rim the chosen edges make ([RimSweep]); null where they are not whole
@@ -558,28 +660,7 @@ internal class SectionCut private constructor(
     }
 
     /** Whether the cut of straight [piece] goes no further along its line than [end]. */
-    private fun stopsAt(piece: Wedge, end: Vertex): Boolean = turnsInto(piece, end) || endsInFace(piece, end)
-
-    /**
-     * Whether the line of straight [piece] runs on past [end] across a face of the body: one of the edge's faces goes
-     * on there and the other has turned away from the body, as a wall does that runs on smoothly into a round turning
-     * outwards. The edge has ended and its blend ends with it, square to it: swept on, the section would cut a groove
-     * along the face for as long as the body goes on under it. Past an end where the line leaves the body, or runs on
-     * along an edge between the same two surfaces, the blend runs on.
-     */
-    private fun endsInFace(piece: Wedge, end: Vertex): Boolean {
-        val direction = (piece.edge.curve as Line).direction
-        val far = if (end === piece.edge.startVertex) piece.edge.endVertex else piece.edge.startVertex
-        val past = end.position + direction * (piece.size * if (((end.position - far.position) dot direction) > 0.0) 1.0 else -1.0)
-        val on = body.faces.filter { face ->
-            face.bounds.contains(past, tolerance.linear) && abs(face.surface.signedDistance(past)) <= tolerance.linear &&
-                face.locate(past, tolerance) != Containment.OUTSIDE
-        }
-        val sameEdge = on.size == 2 && listOf(piece.first, piece.second).all { own ->
-            on.any { it.surface.coincidesWith(own.surface, tolerance, past) }
-        }
-        return on.isNotEmpty() && !sameEdge
-    }
+    private fun stopsAt(piece: Wedge, end: Vertex): Boolean = turnsInto(piece, end) || body.endsInFace(piece, end, tolerance)
 
     /**
      * Whether straight [piece] runs on smoothly at [end] into an arc blended with it, whose own cutter takes over there:
@@ -847,8 +928,11 @@ internal class SectionCut private constructor(
      * ([overrun]). The blend keeps its surface there and ends on that face: what is added past an outside corner would
      * stand proud of the face round it, and what is cut away past an inside corner would be a slit down into it.
      */
-    private fun within(swept: Body, wedge: Wedge): Body = overrun(wedge).fold(swept) { left, face ->
-        made(Booleans.intersect(left, sideOf(face, left, wedge), tolerance))
+    private fun within(swept: Body, wedge: Wedge): Body {
+        val ends = heldEnds(body, wedge, tolerance).takeIf { heldAtEnds }.orEmpty()
+        return (overrun(wedge) + ends).fold(swept) { left, face ->
+            made(Booleans.intersect(left, sideOf(face, left, wedge, wedge.concave || face in ends), tolerance))
+        }
     }
 
     /**
@@ -859,21 +943,15 @@ internal class SectionCut private constructor(
     private fun overrun(wedge: Wedge): List<Face> = listOf(wedge.first to wedge.onFirst, wedge.second to wedge.onSecond)
         .flatMap { (face, on) ->
             runs(wedge, on).filter { (_, contact) -> face.locate(contact, tolerance) == Containment.OUTSIDE }.flatMap { (from, contact) ->
-                val left = leftAt(face, from, contact)
+                val left = leftAt(face, from, contact, tolerance)
                 val outward = if (wedge.concave) 1.0 else -1.0
                 body.faces.filter { beyond ->
                     val wrongSide = { ((contact - planeOf(beyond).frame.origin) dot outwardNormal(beyond)) * outward }
                     beyond !== wedge.first && beyond !== wedge.second && beyond.surface is Plane && wrongSide() > tolerance.linear &&
-                        beyond.edges.any { it in face.edges && it.distanceTo(left) <= LEFT_AT }
+                        beyond.edges.any { it in face.edges && it.distanceTo(left) <= LEFT_AT + tolerance.linear }
                 }
             }
         }.distinct()
-
-    /** Where the straight way from [from], on [face]'s edge, to [to], off the face, leaves it: by halving, the face's own answer at each step. */
-    private fun leftAt(face: Face, from: Vec3, to: Vec3): Vec3 = (0 until HALVINGS).fold(0.0 to 1.0) { (inside, outside), _ ->
-        val middle = (inside + outside) / 2
-        if (face.locate(from + (to - from) * middle, tolerance) == Containment.OUTSIDE) inside to middle else middle to outside
-    }.let { (inside, _) -> from + (to - from) * inside }
 
     /** [on], a contact of [wedge] at its edge's start, carried along the edge to its start, its middle and its end, each with the edge's point there. */
     private fun runs(wedge: Wedge, on: Vec3): List<Pair<Vec3, Vec3>> {
@@ -886,13 +964,13 @@ internal class SectionCut private constructor(
         return stations.map { it to circle.frame.origin + (it - circle.frame.origin) * (out.length / circle.radius) + up }
     }
 
-    /** A box that holds all of [held] on one side of [face]'s plane, behind it for a blend added and before it for one cut away. */
-    private fun sideOf(face: Face, held: Body, wedge: Wedge): Body {
+    /** A box that holds all of [held] on one side of [face]'s plane: [behind] it, as for a blend added, or before it, as for one cut away. */
+    private fun sideOf(face: Face, held: Body, wedge: Wedge, behind: Boolean = wedge.concave): Body {
         val out = outwardNormal(face)
         val reach = held.bounds.size.length
         val centre = held.bounds.center.let { it - out * ((it - planeOf(face).frame.origin) dot out) }
         val frame = Frame.fromZ(centre, out)
-        val origin = centre - (frame.x + frame.y) * reach - if (wedge.concave) out * (2 * reach) else Vec3.ZERO
+        val origin = centre - (frame.x + frame.y) * reach - if (behind) out * (2 * reach) else Vec3.ZERO
         val box = Vec3(2 * reach, 2 * reach, 2 * reach)
         return made(Solids.box(box, "${blendName(wedge).value}.$WITHIN", Frame(origin, frame.x, frame.y), tolerance))
     }
@@ -967,16 +1045,10 @@ internal class SectionCut private constructor(
     }
 
     companion object {
-        /** The side a sweep makes from the third piece of its section's path. */
-        private const val BLEND_SIDE = "side2"
-
         /** The ends of a swept section, as the sweep names them, and what an end a fill leaves open in a pocket is named after the blend. */
         private const val PRISM_START = "bottom"
         private const val PRISM_END = "top"
         private const val END = "end"
-
-        /** What a Boolean puts between a split face's name and the faces round the piece. */
-        private const val SPLIT_MARK = "~"
 
         /** What a blend's own pieces are named after while its cutter is made. */
         private const val CUT = "cut"
@@ -1001,8 +1073,7 @@ internal class SectionCut private constructor(
         /** What the faces of a box that keeps a blend within a face it has grown past are named after the blend. */
         private const val WITHIN = "within"
 
-        /** How often the way from an edge to a contact off its face is halved to find where it leaves the face, and how near an edge that is. */
-        private const val HALVINGS = 50
+        /** How near an edge a contact off its face leaves the face ([leftAt]). */
         private const val LEFT_AT = 1e-6
 
         /** How many ways of turning a corner's ball are tried. */

@@ -188,16 +188,18 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: 
 
     /**
      * The largest setback that leaves both faces a width: the plane's room across to its other edges, the wall's along the
-     * axis, halved towards an edge that [moving] also blends, and inside the circle no more than its radius.
+     * axis, halved towards an edge that [moving] also blends, and inside the circle no more than its radius. An edge of
+     * the wall that the blend's ends carry on or cover, [carried], leaves it room: the blend runs on over it and is cut
+     * by the faces past it there, as a rim round is where the wall stands only a little way up out of a step.
      */
-    fun limit(moving: Set<Edge>): Double {
+    fun limit(moving: Set<Edge>, carried: Set<Edge>): Double {
         val ends = setOf(edge.startVertex, edge.endVertex)
         val beside = { other: Edge -> other !== edge && (edge.isClosed || (other.startVertex !in ends && other.endVertex !in ends)) }
         val across = plane.edges.filter { edge.isClosed && it !== edge }.map { other ->
             val (near, far) = distances(other)
             (if (outward > 0.0) near - radius else radius - far) / (if (other in moving) 2.0 else 1.0)
         }
-        val along = wall.edges.filter { beside(it) && overArc(it) }.map { other ->
+        val along = wall.edges.filter { beside(it) && it !in carried && overArc(it) }.map { other ->
             other.heights().min() / (if (other in moving) 2.0 else 1.0)
         }
         return (across + along + listOfNotNull(radius.takeIf { outward < 0.0 && !closesToApex })).minOrNull() ?: Double.MAX_VALUE

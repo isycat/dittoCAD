@@ -2,6 +2,7 @@ package dittocad.render
 
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.Tessellator
 import dittocad.viewport.Backdrop
@@ -153,6 +154,28 @@ class PackedAheadTest {
             pixelsOf(view, Scene(scene)),
             "lines culled: $culled",
         )
+    }
+
+    /**
+     * Batches copied from in a frame cull nothing more: a join whose new batch takes slots past the texture's last row
+     * makes the slots a new texture, and the batches left, kept till the copies ran, bound the one released
+     * (RC_Buggy_2_front_suspension's edits, 2026-12-02: "body slots 1 is already released").
+     */
+    @Test
+    fun batchesCopiedFromCullNothingOnceTheSlotsGrow() {
+        val view = OffscreenView()
+        // Each mesh drawn again further up, as an instance is: no two bodies stand in the same place.
+        var scene = List(SLOTS_PER_ROW - BODIES) { at ->
+            val source = bodies[at % BODIES]
+            val up = Transform.translation(Vec3(0.0, 0.0, (at / BODIES) * 50.0))
+            SceneBody("${source.id} $at", source.body, source.mesh, source.color, placement = up)
+        }
+        view.drawOnly(frame(Scene(scene)))
+        for (step in 1..BATCHES_ONCE_REMADE) {
+            scene = scene.toMutableList().also { it[step] = body(step, height = 55.0) }
+            view.drawOnly(frame(Scene(scene)))
+        }
+        assertTrue(view.bodiesCopied > SLOTS_PER_ROW / 2, "the batches were made into one on the GPU, past the slots' first row")
     }
 
     /**

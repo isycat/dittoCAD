@@ -10,6 +10,7 @@ import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.diagnostics.refusingFaults
 import dittocad.kernel.exact.Predicates
+import dittocad.kernel.geometry.AtRest
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.ChordSide
@@ -21,6 +22,7 @@ import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.EasedSpine
 import dittocad.kernel.geometry.Ellipse
+import dittocad.kernel.geometry.Forgettable
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.MitreSeam
@@ -78,7 +80,7 @@ import kotlin.math.tan
 
 /**
  * Triangles of one face in model space; triangles wind counterclockwise about the outward normal. Its [positions] and
- * [normals] are kept as their numbers ([PackedPoints]), each read a vector made anew.
+ * [normals] are kept as their numbers ([PackedPoints], [PackedDirections]), each read a vector made anew.
  */
 class FaceMesh internal constructor(
     val face: Face,
@@ -87,15 +89,24 @@ class FaceMesh internal constructor(
     val triangles: IntArray,
     /** Whether this mesh was made from another's while a drag went on ([Tessellator.mesh]): it is no mesh at rest. */
     val passing: Boolean,
-    /** How the mesh lies in the chart it was made in, where it keeps that: what a step of a drag patches it by. */
-    internal val laid: Laid?,
+    laid: Laid?,
 ) {
     constructor(face: Face, positions: List<Vec3>, normals: List<Vec3>, triangles: IntArray, passing: Boolean = false) :
         this(face, positions, normals, triangles, passing, null)
 
+    // Let go at rest unless the face's body is in use ([AtRest]): a mesh no drag patches is made anew if it ever is.
+    private val laidKept: KeptLaid? = laid?.let { KeptLaid(it).also(face::keepsLaid) }
+
+    /**
+     * How the mesh lies in the chart it was made in, where it keeps that: what a step of a drag patches it by. Let go at
+     * rest unless its face's body is in use, as what is worked out of the face is: null then, and a patch makes the mesh
+     * anew.
+     */
+    internal val laid: Laid? get() = laidKept?.laid
+
     val positions: List<Vec3> = PackedPoints.of(positions)
 
-    val normals: List<Vec3> = PackedPoints.of(normals)
+    val normals: List<Vec3> = PackedDirections.of(normals)
 
     // The box a mesh this one keeps the points of found already.
     private var boxKept: Aabb? = null
@@ -130,7 +141,10 @@ class FaceMesh internal constructor(
 internal const val TRIANGLE_CORNERS = 3
 
 /** The points along one edge, shared by the meshes of both faces it bounds. */
-class EdgePolyline(val edge: Edge, val points: List<Vec3>)
+class EdgePolyline(val edge: Edge, points: List<Vec3>) {
+    /** Kept as their numbers ([PackedPoints]): kept as vectors, the RC buggy's edges' points took 16 MB at rest (2026-12-02). */
+    val points: List<Vec3> = PackedPoints.of(points)
+}
 
 /**
  * A body's display mesh: its faces' and its edges'. One that is another mesh moved rigidly, as a moved body's is, says
@@ -1865,4 +1879,19 @@ private fun nearestGap(p: Vec2, a: Vec2, b: Vec2): Double {
     val dx = p.x - (a.x + ux * t)
     val dy = p.y - (a.y + uy * t)
     return sqrt(dx * dx + dy * dy)
+}
+
+/** A mesh's [laid], listed to be let go at rest unless its face's body is in use ([AtRest]). */
+internal class KeptLaid(laid: Laid) : Forgettable {
+    @Volatile
+    var laid: Laid? = laid
+        private set
+
+    init {
+        AtRest.list(this)
+    }
+
+    override fun forget() {
+        laid = null
+    }
 }

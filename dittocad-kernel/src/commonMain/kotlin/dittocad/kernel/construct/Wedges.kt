@@ -7,7 +7,9 @@ import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.TWO_PI
@@ -21,6 +23,7 @@ import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.locate
 import kotlin.math.abs
 
@@ -45,9 +48,10 @@ internal object Wedges {
         }
         val left = made.faces.filter { it.name in chain }
         if (left.isNotEmpty()) unsupported(rounds, "the fillet's faces ${left.joinToString { it.name.value }} were left after filling it")
-        val strays = made.faces.filter { it.name.value.startsWith(PREFIX) }
+        val ended = made.faces.map { face -> endOf(face, rounds, byName) ?: face }
+        val strays = ended.filter { it.name.value.startsWith(PREFIX) }
         if (strays.isNotEmpty()) unsupported(rounds, "filling the fillet left faces of its own where the solid had none")
-        return Body(named(made.faces, body.faces.map { it.name }.filter { it !in chain }, emptyList()), null)
+        return Body(named(ended, body.faces.map { it.name }.filter { it !in chain }, emptyList()), null)
     }
 
     /**
@@ -66,7 +70,9 @@ internal object Wedges {
         val corners = was.faces.filter { it.name in chain && it.surface is Sphere }.map { ball ->
             cornerOf(ball, rounds, wasByName, convex).let { faces -> Corner(ball.name, faces, cornerPoint(faces, byName), radius) }
         }
-        val sharpSolid = Sharp(sharp, byName, tolerance)
+        val holeFaces = if (convex) emptySet() else crossing(was, rounds).filter { (_, hole) -> hole }.mapTo(HashSet()) { it.first.name }
+        val laid = rounds.flatMapTo(HashSet()) { it.sides.first + it.sides.second }
+        val sharpSolid = Sharp(sharp, byName, tolerance, holeFaces, laid)
         // Pieces of one fillet that holes part it in round one edge: one wedge fills it. Each runs up to the cube of a
         // ball it ends at and no further: the two meet on the plane through the ball's middle across the fillet, where the
         // ball and the fillet's cylinder meet along one circle, and neither runs on beside the other, tangent to it.
@@ -91,7 +97,15 @@ internal object Wedges {
                 within?.let { Booleans.subtract(cut, it, tolerance).orFail() } ?: cut
             }
         }
-        val renamed = named(made.faces, was.faces.map { it.name }.filter { it !in chain }, rounds)
+        // A name no face of [sharp] bears or answers to is gone with what was taken off. A face answering to a name it
+        // does not bear takes it back only as what that face became, lying as it lay: the flat end a full round left
+        // answers to the round's name, but is no round, and that round is gone.
+        val gone = { name: FaceName ->
+            val face = byName[name]?.takeIf { it.name != name }
+            val was = wasByName[name]
+            face != null && was != null && was.surface::class != face.surface::class
+        }
+        val renamed = named(made.faces, was.faces.map { it.name }.filter { it !in chain && it in byName && !gone(it) }, rounds)
         if (renamed.any {
                 it.name.value.startsWith(PREFIX)
             }
@@ -110,7 +124,8 @@ internal object Wedges {
         val byName = sharp.byName
         val edges = round.pairs().flatMap { (a, b) -> Blends.edgesBetween(sharp.body, a, b) }
         if (edges.isEmpty()) unsupported(listOf(round), "the faces it rounded no longer meet")
-        if (rim != null) return ringAt(round, edges, sharp, rim, radius)
+        // A rim that went straight, as the flat end a full round left, is laid back along it as a straight fillet.
+        if (rim != null && edges.any { it.curve !is Line }) return ringAt(round, edges, sharp, rim, radius)
         val sides = listOf(round.sides.first, round.sides.second).map { side ->
             side.firstNotNullOfOrNull { byName[it]?.takeIf { face -> face.surface is Plane } }
                 ?: unsupported(listOf(round), "a fillet between faces that are not flat")
@@ -124,10 +139,17 @@ internal object Wedges {
         val r = signOf(round.arc.convex) * radius
         val inward = (n1 + n2) * (r / (1.0 + (n1 dot n2)))
         val ends = corners.mapNotNull { it.across(start - inward, direction, sharp.tolerance) }
+        // Where no ball ends it, the fillet runs on past the end of its edge as far as the face there slants away from it.
+        val reach = { at: Double, way: Vec3 ->
+            val corner = start + direction * at
+            val lines = listOf(corner, corner - inward + n1 * r, corner - inward + n2 * r)
+            val vertex = edges.flatMap { listOf(it.startVertex, it.endVertex) }.minBy { it.position.distanceTo(corner) }
+            sharp.runOn(vertex, way, lines, round, radius)
+        }
         val from = ends.filter { abs(it - along.min() - radius) <= ON * maxOf(1.0, radius) + sharp.tolerance.linear }.maxOrNull()
-            ?: along.min()
+            ?: (along.min() - reach(along.min(), -direction))
         val to = ends.filter { abs(along.max() - radius - it) <= ON * maxOf(1.0, radius) + sharp.tolerance.linear }.minOrNull()
-            ?: along.max()
+            ?: (along.max() + reach(along.max(), direction))
         val corner = start + direction * from
         val centre = corner - inward
         val length = to - from
@@ -135,7 +157,7 @@ internal object Wedges {
         val middles = edges.flatMap(::samples).map { it - inward }
         sharp.fits(round, round.sides.first.mapNotNull { byName[it] }, middles.map { it + n1 * r })
         sharp.fits(round, round.sides.second.mapNotNull { byName[it] }, middles.map { it + n2 * r })
-        val wedge = prism(Span(centre, direction, length), n1 to n2, r, round.face)
+        val wedge = prism(Span(centre, direction, length), n1 to n2, r, round.face, null)
         val axis = Frame(centre - direction * radius, n1, direction cross n1)
         return wedge to
             Booleans.subtract(wedge, Solids.cylinder(radius, length + 2 * radius, "$ROUND${round.face.value}", axis).orFail()).orFail()
@@ -203,8 +225,54 @@ internal object Wedges {
     private fun prismOf(round: Round, byName: Map<FaceName, Face>, balls: List<Vec3>): Body {
         val face = byName.getValue(round.face)
         (face.surface as? Torus)?.let { return ringOf(round, it, byName) }
-        val cylinder = face.surface as? Cylinder ?: unsupported(listOf(round), "a fillet round a curved edge")
-        val axis = cylinder.frame
+        val (n1, n2) = sectionOf(round, byName)
+        val axis = (face.surface as Cylinder).frame
+        val along = face.edges.flatMap(::samples).map { (it - axis.origin) dot axis.z }
+        // Into the cube of each ball it ends at, so the two overlap and no face is left between them.
+        val ends = balls.map { (it - axis.origin) dot axis.z }
+        val far = farOf(face, axis, n1, n2)
+        val r = signOf(round.arc.convex) * round.radius
+        // A full round's flat end runs on along its axis as far as a face slanting across its end leaves it short.
+        val trims = if (far == null) emptyList() else trimsOf(round, face, byName)
+        val section = sectionOf(axis.z, n1 to n2, r, far)
+        // A trim ends the round at an end its edge with the round reaches.
+        val reaching = { end: Double ->
+            trims.filter { trim ->
+                trim.edges.filter { it in face.edges }.flatMap(::samples).any {
+                    abs(((it - axis.origin) dot axis.z) - end) <=
+                        ON * round.radius
+                }
+            }
+        }
+        val low = reaching(along.min())
+        val high = reaching(along.max())
+        val runOn = { at: Double, way: Vec3, them: List<Face> -> runOn(axis.origin + axis.z * at, way, section, them) }
+        val from =
+            along.min() - if (ends.any { abs(it - along.min()) <= ON * round.radius }) round.radius else runOn(along.min(), -axis.z, low)
+        val to =
+            along.max() + if (ends.any { abs(it - along.max()) <= ON * round.radius }) round.radius else runOn(along.max(), axis.z, high)
+        val span = Span(axis.origin + axis.z * from, axis.z, to - from)
+        val whole = trims.fold(prism(span, n1 to n2, r, round.face, far)) { piece, trim ->
+            val ended = listOfNotNull(
+                (axis.origin + axis.z * along.min() to -axis.z).takeIf { trim in low },
+                (axis.origin + axis.z * along.max() to axis.z).takeIf { trim in high },
+            ).fold(piece) { ending, (at, way) -> endedAt(ending, trim, at, way) }
+            notched(ended, trim, axis)
+        }
+        if (!round.arc.convex) return whole
+        // Round an outside edge only what lies past the round is filled: a hole that runs under it, inside the solid, stays.
+        val inside = Frame(span.from - span.direction * round.radius, n1, span.direction cross n1)
+        val cylinder = Solids.cylinder(round.radius, span.length + 2 * round.radius, "$ROUND${round.face.value}", inside).orFail()
+        return Booleans.subtract(whole, cylinder).orFail()
+    }
+
+    /**
+     * The normals of the two flat faces [round] runs between, each where a rail of it lies, square to the axis of its
+     * cylinder: a fillet round a curved edge, or between faces that are not flat, is refused.
+     */
+    private fun sectionOf(round: Round, byName: Map<FaceName, Face>): Pair<Vec3, Vec3> {
+        val face = byName.getValue(round.face)
+        val axis = (face.surface as? Cylinder ?: unsupported(listOf(round), "a fillet round a curved edge")).frame
         val normals = listOf(round.sides.first, round.sides.second).map { side ->
             val planes = side.mapNotNull { byName[it]?.surface as? Plane }
             if (planes.size != side.size) unsupported(listOf(round), "a fillet between faces that are not flat")
@@ -215,12 +283,49 @@ internal object Wedges {
             )
         }
         val (n1, n2) = normals.map { (it - axis.z * (it dot axis.z)).normalized() }
-        val along = face.edges.flatMap(::samples).map { (it - axis.origin) dot axis.z }
-        // Into the cube of each ball it ends at, so the two overlap and no face is left between them.
-        val ends = balls.map { (it - axis.origin) dot axis.z }
-        val from = along.min() - if (ends.any { abs(it - along.min()) <= ON * round.radius }) round.radius else 0.0
-        val to = along.max() + if (ends.any { abs(it - along.max()) <= ON * round.radius }) round.radius else 0.0
-        return prism(Span(axis.origin + axis.z * from, axis.z, to - from), n1 to n2, signOf(round.arc.convex) * round.radius, round.face)
+        return n1 to n2
+    }
+
+    /**
+     * Where [face], a round about [axis] between faces facing [n1] and [n2], is a full round, the way from its axis to
+     * the middle of its arc, its far point: a round whose walls would meet further past that point than they lie apart
+     * across it, or never meet. Taken off, it leaves a flat end there (decided 2026-12-02). Null where it is not one.
+     */
+    private fun farOf(face: Face, axis: Frame, n1: Vec3, n2: Vec3): Vec3? {
+        // Each times 1 + n1.n2 / radius: how far past the arc's middle the walls meet, and how far apart its rails lie.
+        val closes = (n1 + n2).length - (1.0 + (n1 dot n2))
+        val across = (n1 - n2).length * (1.0 + (n1 dot n2))
+        if (closes <= across && (n1 + n2).length > PARALLEL) return null
+        val middle = (axis.z cross (n1 - n2)).normalized()
+        return if (face.edges.flatMap(::samples).sumOf { (it - axis.origin) dot middle } < 0.0) -middle else middle
+    }
+
+    /**
+     * [face] named as the flat end a full round of [rounds] leaves at its far point ([farOf]), where it is that end of
+     * the round's wedge: the round's name with [END] after it, answering to the round's own too, so that what was laid
+     * over the round's edges goes back on the end's. Null where it is no such end.
+     */
+    private fun endOf(face: Face, rounds: List<Round>, byName: Map<FaceName, Face>): Face? {
+        val plane = face.surface as? Plane ?: return null
+        val round = rounds.firstOrNull { face.name.value.startsWith("$PREFIX${it.face.value}.") } ?: return null
+        val axis = (byName[round.face]?.surface as? Cylinder)?.frame ?: return null
+        val (n1, n2) = sectionOf(round, byName)
+        val far = farOf(byName.getValue(round.face), axis, n1, n2) ?: return null
+        if (abs(abs(plane.frame.z dot far) - 1.0) > SAME) return null
+        return Face(face.surface, face.forward, face.loops, FaceName("${round.face.value}$END"), face.origins + round.face)
+    }
+
+    /** Whether any of [rounds] on [body] is a full round, one that comes off as a flat end at its far point ([farOf]). */
+    fun anyFull(body: Body, rounds: List<Round>): Boolean {
+        val byName = body.faces.associateBy { it.name }
+        return rounds.any { round ->
+            val face = byName[round.face] ?: return@any false
+            val cylinder = face.surface as? Cylinder ?: return@any false
+            val sides = listOf(round.sides.first, round.sides.second)
+            if (sides.any { side -> side.any { byName[it]?.surface !is Plane } }) return@any false
+            val (n1, n2) = outcomeOf { sectionOf(round, byName) }.orNull() ?: return@any false
+            farOf(face, cylinder.frame, n1, n2) != null
+        }
     }
 
     /** The ring that fills [round], a fillet all the way round a rim on [torus], out to the sharp edge it rounds. */
@@ -311,7 +416,36 @@ internal object Wedges {
     }
 
     /** The solid a fillet goes back on, its faces by every name they answer to. */
-    private class Sharp(val body: Body, val byName: Map<FaceName, Face>, val tolerance: Tolerance) {
+    private class Sharp(
+        val body: Body,
+        val byName: Map<FaceName, Face>,
+        val tolerance: Tolerance,
+        val holes: Set<FaceName> = emptySet(),
+        val laid: Set<FaceName> = emptySet(),
+    ) {
+        /**
+         * How far past [at], the end of a fillet's edge, its wedge runs on [way] along [lines], its corner and rails,
+         * to where each crosses a face that ends it there, other than the faces [laid] fillets round: a face slanting away, as a
+         * drafted wall's foot, leaves the wedge's square end short of it, or a cone across it. It runs on only where
+         * what lies past that face is what the wedge makes, material where it fills an inside corner and none where
+         * it cuts an outside edge; into one of [holes] it runs a radius further, the hole cut through it again.
+         */
+        fun runOn(at: Vertex, way: Vec3, lines: List<Vec3>, round: Round, radius: Double): Double {
+            val meeting = body.faces.filter { face ->
+                face.origins.none { it in laid } && face.edges.any { it.startVertex === at || it.endVertex === at }
+            }
+            return meeting.maxOfOrNull { face ->
+                val normal = face.normalAt(at.position)
+                val slant = normal dot way
+                val hole = face.name in holes
+                if (slant == 0.0 || (!hole && (slant < 0.0) == round.arc.convex)) {
+                    0.0
+                } else {
+                    lines.maxOf { ((at.position - it) dot normal) / slant } + (if (hole) radius else 0.0)
+                }
+            }?.coerceAtLeast(0.0) ?: 0.0
+        }
+
         /** Refuses [round] where none of [at], places its fillet would touch one of [faces], lies on any of them: no room for it. */
         fun fits(round: Round, faces: List<Face>, at: List<Vec3>) {
             if (at.all { place -> faces.all { it.locate(place, tolerance) == Containment.OUTSIDE } }) {
@@ -337,14 +471,103 @@ internal object Wedges {
      * The prism along [axis] whose section runs from the axis out to the two faces, facing
      * [normals], a radius [r] away, and on to the corner where they meet; [r] is negative in an inside corner.
      */
-    private fun prism(axis: Span, normals: Pair<Vec3, Vec3>, r: Double, name: FaceName): Body {
-        val (n1, n2) = normals
+    private fun prism(axis: Span, normals: Pair<Vec3, Vec3>, r: Double, name: FaceName, far: Vec3?): Body {
+        val (n1, _) = normals
         val frame = Frame(axis.from, n1, axis.direction cross n1)
         fun local(v: Vec3) = Vec2(v dot frame.x, v dot frame.y)
-        val corner = (n1 + n2) * (r / (1.0 + (n1 dot n2)))
-        val profile = Profile.polygon(listOf(Vec2(0.0, 0.0), local(n1 * r), local(corner), local(n2 * r)))
+        val profile = Profile.polygon(sectionOf(axis.direction, normals, r, far).map(::local))
         return Solids.extrude(profile, frame, axis.length, "$PREFIX${name.value}").orFail()
     }
+
+    /**
+     * The section of [prism] about an axis running [direction], from the axis: out to the two faces facing [normals] a
+     * radius [r] away and on to the corner where they meet, or where the round is a full one, along each wall carried
+     * on to the flat end square to [far] at its far point.
+     */
+    private fun sectionOf(direction: Vec3, normals: Pair<Vec3, Vec3>, r: Double, far: Vec3?): List<Vec3> {
+        val (n1, n2) = normals
+        val section = if (far == null) {
+            listOf(n1 * r, (n1 + n2) * (r / (1.0 + (n1 dot n2))), n2 * r)
+        } else {
+            val walls = listOf(n1, n2).map { n ->
+                val rail = n * r
+                val way = (direction cross n).normalized().let { if ((it dot far) < 0.0) -it else it }
+                rail + way * ((abs(r) - (rail dot far)) / (way dot far))
+            }
+            listOf(n1 * r, walls[0], walls[1], n2 * r)
+        }
+        return listOf(Vec3.ZERO) + section
+    }
+
+    /**
+     * [piece], a full round's wedge run on [way] past [at], an end of its axis, less what lies there past [trim], a flat
+     * face slanting back across that end: the wedge ends on it, as the round did.
+     */
+    private fun endedAt(piece: Body, trim: Face, at: Vec3, way: Vec3): Body {
+        val plane = trim.surface as Plane
+        val normal = trim.normalAt(trim.edges.first().midpoint)
+        if ((normal dot way) > -PARALLEL) return piece
+        val reach = (piece.bounds.max - piece.bounds.min).length
+        val square = Frame.fromZ(at, way)
+        val beyond = Solids.box(
+            Vec3(2 * reach, 2 * reach, reach),
+            "$HOLE${trim.name.value}",
+            Frame(at - square.x * reach - square.y * reach, square.x, square.y),
+        ).orFail()
+        val u = plane.frame.x
+        val v = u cross normal
+        val past = Solids.box(
+            Vec3(2 * reach, 2 * reach, reach),
+            "$HOLE${trim.name.value}",
+            Frame(plane.frame.origin - u * reach - v * reach, u, v),
+        ).orFail()
+        return Booleans.subtract(piece, Booleans.intersect(beyond, past).orFail()).orFail()
+    }
+
+    /**
+     * [piece], a full round's wedge, less what lies behind [trim], a flat face the round about [axis] meets along a line
+     * running with it, along the stretch of the axis the trim spans: the round stops at that line, nothing past it
+     * filled, as a ledge under it cut the round off there.
+     */
+    private fun notched(piece: Body, trim: Face, axis: Frame): Body {
+        val plane = trim.surface as Plane
+        val normal = trim.normalAt(trim.edges.first().midpoint)
+        if (abs(normal dot axis.z) > PARALLEL) return piece
+        val reach = (piece.bounds.max - piece.bounds.min).length + (trim.bounds.max - trim.bounds.min).length
+        val along = trim.edges.flatMap(::samples).map { (it - axis.origin) dot axis.z }
+        val slab = Solids.box(
+            Vec3(2 * reach, 2 * reach, along.max() - along.min()),
+            "$HOLE${trim.name.value}",
+            Frame(axis.origin + axis.z * along.min() - axis.x * reach - axis.y * reach, axis.x, axis.y),
+        ).orFail()
+        val u = plane.frame.x
+        val v = u cross normal
+        val behind = Solids.box(
+            Vec3(2 * reach, 2 * reach, reach),
+            "$HOLE${trim.name.value}",
+            Frame(plane.frame.origin - u * reach - v * reach, u, v),
+        ).orFail()
+        return Booleans.subtract(piece, Booleans.intersect(slab, behind).orFail()).orFail()
+    }
+
+    /** The flat faces that end or notch [face], a full round, other than those it runs between: what it fills stops at each. */
+    private fun trimsOf(round: Round, face: Face, byName: Map<FaceName, Face>): List<Face> {
+        val sides = round.sides.first + round.sides.second
+        return byName.values.distinct().filter { other ->
+            other !== face && other.name !in sides && other.surface is Plane && other.edges.any { it in face.edges }
+        }
+    }
+
+    /**
+     * How far past [at], an end of a full round's axis, its wedge of [section] runs on [way] to the last of [trims]
+     * that slants back across that end, the solid past it: none where none does.
+     */
+    private fun runOn(at: Vec3, way: Vec3, section: List<Vec3>, trims: List<Face>): Double = trims.maxOfOrNull { trim ->
+        val plane = trim.surface as Plane
+        val normal = trim.normalAt(trim.edges.first().midpoint)
+        val slant = normal dot way
+        if (slant > -PARALLEL) 0.0 else section.maxOf { ((plane.frame.origin - (at + it)) dot normal) / slant }
+    }?.coerceAtLeast(0.0) ?: 0.0
 
     private fun ballOf(ball: Face, rounds: List<Round>, byName: Map<FaceName, Face>, convex: Boolean, tolerance: Tolerance): Body {
         val sphere = ball.surface as Sphere
@@ -402,7 +625,7 @@ internal object Wedges {
      */
     private fun crossingHoles(body: Body, rounds: List<Round>, past: Double?, tolerance: Tolerance): List<Body> =
         crossing(body, rounds).filter { (_, hole) -> hole }.map { (face, _) ->
-            cylinderAlong(face, past ?: (body.bounds.let { (it.max - it.min).length } * 2), HOLE, tolerance)
+            solidAlong(face, past ?: (body.bounds.let { (it.max - it.min).length } * 2), HOLE, tolerance)
         }
 
     /**
@@ -411,7 +634,7 @@ internal object Wedges {
      * on over whatever the fillet left.
      */
     private fun crossingBosses(body: Body, rounds: List<Round>, past: Double, tolerance: Tolerance): List<Body> =
-        crossing(body, rounds).filter { (_, hole) -> !hole }.map { (face, _) -> cylinderAlong(face, past, BOSS, tolerance) }
+        crossing(body, rounds).filter { (_, hole) -> !hole }.map { (face, _) -> solidAlong(face, past, BOSS, tolerance) }
 
     /**
      * Whether a round rail or pin was joined on across [rounds] of [body] after they were made: blending their edges again
@@ -434,17 +657,49 @@ internal object Wedges {
         // A piece of the chain not among [rounds], as one that rounded an edge of a fillet taken off with it, is not put
         // back: what it ran along says nothing of what crosses the rest.
         val back = rounds.mapTo(HashSet()) { it.face }
+        // A face the chain rounds, as a shoulder a fillet runs along, ends a piece of it but crosses none.
+        val rounded = rounds.flatMapTo(HashSet()) { it.sides.first + it.sides.second }
         return body.faces.filter { it.name in chain && (it.name in back || it.surface is Sphere) }.flatMap { face ->
             face.edges.filter { it !in rails }.flatMap { edge -> neighbours[edge].orEmpty() }
-        }.filter { it.name !in chain && it.surface !is Plane }.distinct().map { face ->
-            val cylinder = face.surface as? Cylinder
+        }.filter { it.name !in chain && it.name !in rounded && it.surface !is Plane }.distinct().map { face ->
+            val axis =
+                axisOf(face) ?: unsupported(rounds, "a face crossing the fillet, ${face.name.value}, that is not a round hole or rail")
             val point = face.edges.first().midpoint
-            val axial = cylinder?.let { (point - it.frame.origin) - it.frame.z * ((point - it.frame.origin) dot it.frame.z) }
-            if (cylinder == null || axial == null) {
-                unsupported(rounds, "a face crossing the fillet, ${face.name.value}, that is not a round hole or rail")
-            }
-            face to ((face.normalAt(point) dot axial) < 0)
+            val out = (point - axis.origin) - axis.z * ((point - axis.origin) dot axis.z)
+            face to ((face.normalAt(point) dot out) < 0)
         }
+    }
+
+    /** The axis of [face], a round hole's or rail's wall: straight, or drafted as a cone; null where it is neither. */
+    private fun axisOf(face: Face): Frame? = when (val surface = face.surface) {
+        is Cylinder -> surface.frame
+        is Cone -> surface.frame
+        else -> null
+    }
+
+    /** The whole cylinder or cone [face] lies on ([axisOf]), run on [past] the ends of the face along its axis, named after it with [prefix]. */
+    private fun solidAlong(face: Face, past: Double, prefix: String, tolerance: Tolerance): Body =
+        (face.surface as? Cone)?.let { coneAlong(face, it, past, prefix, tolerance) } ?: cylinderAlong(face, past, prefix, tolerance)
+
+    /** The whole cone [face] lies on, run on [past] the ends of the face along its axis, but never past its point: there it ends. */
+    private fun coneAlong(face: Face, cone: Cone, past: Double, prefix: String, tolerance: Tolerance): Body {
+        val axis = cone.frame
+        val along = face.edges.flatMap(::samples).map { (it - axis.origin) dot axis.z }
+        val tip = if (cone.slope == 0.0) null else -cone.radius / cone.slope
+        val low = tip?.takeIf { it > along.min() - past && it < along.min() } ?: (along.min() - past)
+        val high = tip?.takeIf { it < along.max() + past && it > along.max() } ?: (along.max() + past)
+        val outline = listOf(low, high).map { Vec2(cone.radius + cone.slope * it, it) }
+            .let { (from, to) -> listOf(Vec2(0.0, low), from, to, Vec2(0.0, high)) }
+            .distinct()
+        return Solids.revolve(
+            Profile.polygon(outline),
+            Frame(axis.origin, axis.x, axis.z),
+            UPRIGHT,
+            TWO_PI,
+            "$prefix${face.name.value}",
+            tolerance,
+        )
+            .orFail()
     }
 
     /** The whole cylinder [face] lies on, run on [past] the ends of the face along its axis, named after it with [prefix]. */
@@ -471,6 +726,9 @@ internal object Wedges {
     )
 
     private const val PREFIX = "wedge:"
+
+    /** What follows a full round's name in that of the flat end it leaves. */
+    private const val END = ".end"
     private const val ROUND = "round:"
     private const val HOLE = "hole:"
     private const val BOSS = "boss:"

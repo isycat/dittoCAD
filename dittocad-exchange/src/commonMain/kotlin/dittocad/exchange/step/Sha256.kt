@@ -1,7 +1,7 @@
 package dittocad.exchange.step
 
 /** SHA-256 (FIPS 180-4) of [bytes], as 64 lowercase hex digits: the same on every platform, with nothing to load. */
-internal fun sha256(bytes: ByteArray): String {
+fun sha256(bytes: ByteArray): String {
     val hash = INITIAL.copyOf()
     val bits = bytes.size.toLong() * Byte.SIZE_BITS
     val padded = ByteArray(((bytes.size + 1 + LENGTH_BYTES + BLOCK - 1) / BLOCK) * BLOCK)

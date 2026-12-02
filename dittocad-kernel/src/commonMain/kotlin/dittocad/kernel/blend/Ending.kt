@@ -82,7 +82,12 @@ internal fun Corners.cutEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, f
     ?: if (faces.size > CORNER_FACES && turns.size == faces.size) {
         fannedEnd(vertex, ending, turns, tolerance)
     } else {
-        thirdFaceEnd(vertex, ending, turns, faces)
+        // A contact that crosses the third face only past the far end of its edge with it runs on over that edge, as a
+        // drafted boss's rim round does over a facet cut a degree lower than its top, on to the face beyond.
+        when (val made = outcomeOf { thirdFaceEnd(vertex, ending, turns, faces) }) {
+            is Outcome.Done -> made.value
+            is Outcome.Failed -> overShortEdge(vertex, ending, turns, faces) ?: throw FailureException(made.failure)
+        }
     }
 
 /**
@@ -202,6 +207,41 @@ private fun Corners.endsOn(
 }
 
 /**
+ * A blend at a corner of three faces whose contact on one of its two crosses the third face only past the far end of
+ * the short edge between them, onto a fourth face there, as a gusset's round whose foot stands on an upright's rounded
+ * edge runs on onto the upright's flat face ([overCrease]); null where the corner is no such one.
+ */
+internal fun Corners.overShortEdge(vertex: Vertex, ending: Ending, turns: List<Turn>, faces: List<Face>): Joint? {
+    if (faces.size != CORNER_FACES || turns.size != CORNER_FACES || ending.surface is Ruled) return null
+    val z = faces.single { it !== ending.first && it !== ending.second }
+    if (smoothInto(z, vertex, ending, tolerance) != null) return null
+    return listOf(ending.first, ending.second).firstNotNullOfOrNull { f ->
+        val other = if (f === ending.first) ending.second else ending.first
+        val g = between(turns, f, z)
+        val far = g.otherVertex(vertex) ?: return@firstNotNullOfOrNull null
+        val beyond = turnsAt(far)
+        val w = beyond.map(Turn::face).distinct().takeIf { it.size == CORNER_FACES && f in it && z in it }
+            ?.single { it !== f && it !== z } ?: return@firstNotNullOfOrNull null
+        val atOther = endOnOther(vertex, ending, between(turns, other, z), other, z) ?: return@firstNotNullOfOrNull null
+        overCreaseJoint(
+            vertex,
+            ending,
+            z,
+            Crease(f, g, far, w, between(beyond, f, w), between(beyond, z, w)),
+            between(turns, other, z) to Vertex(atOther),
+        )
+    }
+}
+
+/**
+ * Where [ending]'s contact on [other] crosses [z]: on [edge], the edge between them, or on its line run on back past
+ * [vertex], which the blend opens up to it; null where it crosses elsewhere or nowhere.
+ */
+private fun Corners.endOnOther(vertex: Vertex, ending: Ending, edge: Edge, other: Face, z: Face): Vec3? =
+    tried { crossingNear(ending.contactOn(other), z.surface, vertex.position, ending.size, tolerance) }
+        ?.takeIf { at -> edge.distanceTo(at) <= fit.linear || edge.runsBackTo(vertex, at, fit) }
+
+/**
  * A blend ending on [z] whose contact on one of its own two faces, `f`, crosses [z]'s surface only past the far end of
  * the short edge `g` between `f` and [z], where a fourth face `w` meets both across a crease: a rib's round ending on a
  * shoulder whose flat face turns into a cone a little way inside the rib's wall. The blend runs on over the crease: its
@@ -212,19 +252,29 @@ private fun Corners.endsOn(
  */
 private fun Corners.overCrease(vertex: Vertex, ending: Ending, turns: List<Turn>, z: Face, ends: Map<Face, Vertex>): Joint? {
     val crease = creaseBeyond(vertex, ending, turns, z, ends) ?: return null
+    val other = if (crease.f === ending.first) ending.second else ending.first
+    return overCreaseJoint(vertex, ending, z, crease, between(turns, other, z) to ends.getValue(other))
+}
+
+/** [overCrease]'s joint over [crease], the blend's contact on its other face ending on [z] on the edge between them, at the vertex [onOther] gives with it. */
+private fun Corners.overCreaseJoint(vertex: Vertex, ending: Ending, z: Face, crease: Crease, onOther: Pair<Edge, Vertex>): Joint? {
+    val atOther = onOther.second
     val (far, f, w) = Triple(crease.far, crease.f, crease.w)
     // Each edge from the far end runs on to its new end, shortened or, where the blend opens the crease, carried on past it.
     val reach = ending.size * SECTION_REACH
     val fits = { point: Vec3 -> point.distanceTo(far.position) in tolerance.linear..reach }
-    val onF = tried { crossingNear(ending.contactOn(f), w.surface, far.position, ending.size, tolerance) }?.takeIf(fits)
-    val onK = tried { crossingNear(crease.k.curve, ending.surface, far.position, ending.size, tolerance) }?.takeIf(fits)
+    // The contact on f may cross w's surface round past w too: the end is where it crosses on their edge h.
+    val onF = tried { crossings(ending.contactOn(f), w.surface, far.position, ending.size, tolerance) }
+        ?.filter { crease.h.distanceTo(it) <= fit.linear }?.minByOrNull { it.distanceTo(far.position) }?.takeIf(fits)
+    val onK = tried { crossingNear(crease.k.curve, ending.surface, far.position, ending.size, tolerance) }
+        ?.takeIf(fits)
     if (onF == null || onK == null) return null
     val other = if (f === ending.first) ending.second else ending.first
-    val (atF, atK, atOther) = Triple(Vertex(onF), Vertex(onK), ends.getValue(other))
+    val (atF, atK) = Vertex(onF) to Vertex(onK)
     val onZ = along(capCurve(ending, z.surface, atOther.position to onK, tolerance), atOther, atK, vertex.position)
     val onW = along(capCurve(ending, w.surface, onK to onF, tolerance), atK, atF, far.position)
     return Joint(
-        ends = mapOf(between(turns, other, z) to atOther),
+        ends = mapOf(onOther),
         contacts = mapOf((ending.edge to other) to atOther, (ending.edge to f) to atF),
         links = mapOf(z to listOf(onZ)),
         blendEnds = mapOf(ending.edge to listOf(onZ, onW)),
@@ -249,6 +299,13 @@ private fun Corners.creaseBeyond(vertex: Vertex, ending: Ending, turns: List<Tur
     val w = beyond.map(Turn::face).distinct().takeIf { it.size == CORNER_FACES && f in it && z in it }
         ?.single { it !== f && it !== z } ?: return null
     return Crease(f, g, far, w, between(beyond, f, w), between(beyond, z, w))
+}
+
+/** Whether [at] lies on this edge's curve run on back past its end [vertex], the way the edge does not go. */
+internal fun Edge.runsBackTo(vertex: Vertex, at: Vec3, tolerance: Tolerance): Boolean {
+    val t = curve.parameter(at)
+    val back = if (vertex === startVertex) t < start else t > end
+    return back && curve.point(t).distanceTo(at) <= tolerance.linear
 }
 
 /** [edge]'s end other than [vertex]; null where both its ends are [vertex]. */
@@ -530,8 +587,10 @@ internal fun sectionNear(
     through: List<Vec3> = listOf(near),
 ): Curve {
     val box = Vec3(1.0, 1.0, 1.0) * (size * SECTION_REACH)
-    // The ends it runs between are known: the branch through them is followed from one, the box not searched.
-    val meeting = meetingThrough(surface, other, tolerance, Aabb(near - box, near + box), through)
+    // The ends it runs between are known: the branch through them is followed from one, the box not searched. The box
+    // holds them all, however far apart: a face that cuts a blend aslant cuts it along a curve many times its size.
+    val reach = through.fold(Aabb(near - box, near + box)) { held, at -> held.union(Aabb(at - box, at + box)) }
+    val meeting = meetingThrough(surface, other, tolerance, reach, through)
     val off = { curve: Curve -> through.maxOf { curve.point(curve.parameter(it)).distanceTo(it) } }
     return (meeting as? SurfaceIntersection.Curves)?.curves?.minByOrNull(off) ?: fail(
         FailureKind.UNSUPPORTED_GEOMETRY,
@@ -540,7 +599,7 @@ internal fun sectionNear(
     )
 }
 
-private const val CORNER_FACES = 3
+internal const val CORNER_FACES = 3
 private const val MEETING_STEPS = 64
 private const val CROSSING_REACH = 1000.0
 private const val SECTION_REACH = 4.0

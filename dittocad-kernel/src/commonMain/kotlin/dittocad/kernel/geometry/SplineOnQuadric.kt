@@ -3,9 +3,10 @@ package dittocad.kernel.geometry
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 /**
- * Whether every point of this surface lies within the tolerance of [quadric], a plane, a cylinder or a sphere, proven:
+ * Whether every point of this surface lies within the tolerance of [quadric], a plane, a cylinder, a sphere or a cone, proven:
  * a file writes a cylinder's wall as a B-spline that lies on it to the file's accuracy, and the two meet over the whole
  * patch, not in a curve ([Keeping]). Faces on it may [reach] past its border, where it runs on along its slope. Given
  * [near], only its points within that box are asked after.
@@ -19,8 +20,8 @@ internal fun BSplineSurface.liesOn(quadric: Surface, tolerance: Tolerance, reach
  * lying on a pin's cylinder, rests on that cylinder along the wall's edge and leaves it, and was searched for a curve
  * all along that edge, several times over and seconds each, its curves ending off the vertices made where they stop.
  */
-internal fun BSplineSurface.keepsToOneSideOf(quadric: Surface, tolerance: Tolerance, reach: Double = 0.0): Boolean =
-    Keeping.of(this, quadric, tolerance.linear, reach, null)?.let { keeping -> keeping.sides.any(keeping::keeps) } ?: false
+internal fun BSplineSurface.keepsToOneSideOf(quadric: Surface, tolerance: Tolerance, reach: Double = 0.0, near: Aabb? = null): Boolean =
+    Keeping.of(this, quadric, tolerance.linear, reach, near)?.let { keeping -> keeping.sides.any(keeping::keeps) } ?: false
 
 /**
  * Whether no point of this surface within [near] lies further than the tolerance past [quadric] against its normal, the
@@ -120,7 +121,7 @@ private class Keeping(
     fun keeps(side: Int): Boolean {
         val pieces = grid ?: return false
         val form = { within: Double -> quadric.forms(within)?.get(side) }
-        val all = { kept: Form? ->
+        val all = { kept: KeptSide? ->
             kept != null && pieces.indices.all { i -> pieces[i].indices.all { j -> clear(i, j) || holds(moved(i, j), kept) } }
         }
         if (reach <= 0.0) return all(form(t))
@@ -130,9 +131,9 @@ private class Keeping(
             (tilt > 0.0 && all(form(t / 2)) && borders.all { (rim, next) -> rimKeeps(rim, next, anyTilt, tilt) })
     }
 
-    private fun holds(patch: List<List<Homogeneous>>, form: Form): Boolean {
+    private fun holds(patch: List<List<Homogeneous>>, form: KeptSide): Boolean {
         if (away(patch.flatten())) return true
-        val coefficients = product(patch, form)
+        val coefficients = form.over(patch)
         if (coefficients.all { row -> row.all { it >= 0.0 } }) return true
         val (first, last) = coefficients.first() to coefficients.last()
         val corners = listOf(first.first(), first.last(), last.first(), last.last())
@@ -144,9 +145,9 @@ private class Keeping(
      * Whether the surface carried past [rim], [next] the row within, keeps the side: off it on the kept side by the
      * reach ([far]), or tilted by less than [tilt].
      */
-    private fun rimKeeps(rim: List<Homogeneous>, next: List<Homogeneous>, far: Form?, tilt: Double): Boolean {
+    private fun rimKeeps(rim: List<Homogeneous>, next: List<Homogeneous>, far: KeptSide?, tilt: Double): Boolean {
         if (away(rim + next)) return true
-        val off = far?.let { product(listOf(rim), it).first() }
+        val off = far?.over(listOf(rim))?.first()
         val turned = turn(rim, next, tilt)
         if (off?.all { it >= 0.0 } == true || turned.all { it >= 0.0 }) return true
         val ends = listOf(0 to 0, turned.lastIndex to (off?.lastIndex ?: 0))
@@ -176,52 +177,159 @@ private class Keeping(
 
     companion object {
         fun of(surface: BSplineSurface, quadric: Surface, t: Double, reach: Double, near: Aabb?): Keeping? =
-            Levels.of(quadric)?.let { Keeping(surface, it, t, reach, near) }?.takeIf { it.sides.isNotEmpty() }
+            Levels.of(quadric, surface.bezierRead)?.let { Keeping(surface, it, t, reach, near) }?.takeIf { it.sides.isNotEmpty() }
     }
 }
 
+/** A value that is at or above nought at a point on one side of a surface: its Bernstein coefficients over a Bézier patch. */
+private fun interface KeptSide {
+    fun over(patch: List<List<Homogeneous>>): List<DoubleArray>
+}
+
+/** The side where [form], a quadratic form of homogeneous points, is at or above nought. */
+private fun sideOf(form: Form) = KeptSide { product(it, form) }
+
 /**
- * A plane, a cylinder or a sphere in its own frame: its implicit forms, the gradient of its implicit value at a
- * homogeneous point, and how sharply it bends.
+ * A plane, a cylinder, a sphere, a cone or a torus in its own frame: its implicit forms, the gradient of its implicit
+ * value at a homogeneous point, and how sharply it bends.
  */
-private class Levels(val frame: (Vec3) -> Vec3, private val radius: Double?, private val ball: Boolean) {
+private class Levels(
+    val frame: (Vec3) -> Vec3,
+    /** The values a point within a distance of the surface keeps at or above nought, outside first; null where none are told. */
+    private val formsWithin: (Double) -> List<KeptSide>?,
+    /** The gradient of its implicit value at the homogeneous points given, x·w, y·w, z·w and w, a positive multiple of it. */
+    private val gradientAt: (List<Bernstein>) -> List<Bernstein>,
+    /** How sharply it bends at most at points within a distance of it. */
+    private val bendWithin: (Double) -> Double,
+    /** Whether its normal points up, as a plane's, rather than out. */
+    private val up: Boolean = false,
+) {
     /**
      * The forms a point within [t] of the quadric keeps at or above nought, homogeneous: a plane's height between −[t]
-     * and [t], a round one's squared distance from its axis or centre between those of its radius less and more [t].
-     * Null where [t] reaches past the axis or centre.
+     * and [t], a round one's squared distance from its axis or centre between those of its radius less and more [t], a
+     * cone's from its axis between those of its radius at the point's height less and more [t] across its slope, a
+     * torus's from its middle circle between its minor radius less and more [t]. Null where [t] reaches past the axis or
+     * centre.
      */
-    fun forms(t: Double): List<Form>? {
-        val r = radius ?: return listOf(-1.0, 1.0).map { sign -> Form { a, b -> sign * (a.z * b.w + a.w * b.z) / 2 + t * a.w * b.w } }
-        if (abs(t) >= r) return null
-        val (low, high) = (r - t) * (r - t) to (r + t) * (r + t)
-        val square = { a: Homogeneous, b: Homogeneous -> a.x * b.x + a.y * b.y + if (ball) a.z * b.z else 0.0 }
-        return listOf(Form { a, b -> square(a, b) - low * a.w * b.w }, Form { a, b -> high * a.w * b.w - square(a, b) })
-    }
+    fun forms(t: Double): List<KeptSide>? = formsWithin(t)
 
-    /** The gradient of its implicit value at the homogeneous points [c], x·w, y·w, z·w and w, a positive multiple of it. */
-    fun gradient(c: List<Bernstein>): List<Bernstein> = if (radius ==
-        null
-    ) {
-        listOf(Bernstein.ZERO, Bernstein.ZERO, Bernstein.ONE)
-    } else {
-        listOf(c[0], c[1], if (ball) c[2] else Bernstein.ZERO)
-    }
+    fun gradient(c: List<Bernstein>): List<Bernstein> = gradientAt(c)
 
     /**
      * Which of its [forms] holds of the side its own normal points to where [natural]: a plane's normal points up, its
-     * height above −t the second; a round one's out, its squared distance above its radius less t the first.
+     * height above −t the second; a round one's and a cone's out, the first.
      */
-    fun side(natural: Boolean): Int = if ((radius == null) == natural) 1 else 0
+    fun side(natural: Boolean): Int = if (up == natural) 1 else 0
 
     /** How sharply it bends at most, its points within [t] of it: none for a plane. */
-    fun bend(t: Double): Double = radius?.let { if (t < it) 1 / (it - t) else Double.POSITIVE_INFINITY } ?: 0.0
+    fun bend(t: Double): Double = bendWithin(t)
 
     companion object {
-        fun of(quadric: Surface): Levels? = when (quadric) {
-            is Plane -> Levels(quadric.frame::toLocal, null, false)
-            is Cylinder -> Levels(quadric.frame::toLocal, quadric.radius, false)
-            is Sphere -> Levels(quadric.frame::toLocal, quadric.radius, true)
-            is Torus, is Cone, is Pipe, is Ruled, is SetbackPatch, is BSplineSurface, is OffsetSurface -> null
+        fun of(quadric: Surface, surface: BezierPatches): Levels? = when (quadric) {
+            is Plane -> Levels(
+                quadric.frame::toLocal,
+                { t -> listOf(-1.0, 1.0).map { sign -> sideOf { a, b -> sign * (a.z * b.w + a.w * b.z) / 2 + t * a.w * b.w } } },
+                { listOf(Bernstein.ZERO, Bernstein.ZERO, Bernstein.ONE) },
+                { 0.0 },
+                up = true,
+            )
+            is Cylinder -> round(quadric.frame::toLocal, quadric.radius, false)
+            is Sphere -> round(quadric.frame::toLocal, quadric.radius, true)
+            is Cone -> cone(quadric, surface)
+            is Torus -> torus(quadric)
+            is Pipe, is Ruled, is SetbackPatch, is BSplineSurface, is OffsetSurface -> null
+        }
+
+        private fun round(frame: (Vec3) -> Vec3, radius: Double, ball: Boolean): Levels {
+            val square = { a: Homogeneous, b: Homogeneous -> a.x * b.x + a.y * b.y + if (ball) a.z * b.z else 0.0 }
+            return Levels(
+                frame,
+                { t ->
+                    if (abs(t) >= radius) {
+                        null
+                    } else {
+                        val (low, high) = (radius - t) * (radius - t) to (radius + t) * (radius + t)
+                        listOf(sideOf { a, b -> square(a, b) - low * a.w * b.w }, sideOf { a, b -> high * a.w * b.w - square(a, b) })
+                    }
+                },
+                { c -> listOf(c[0], c[1], if (ball) c[2] else Bernstein.ZERO) },
+                { t -> if (t < radius) 1 / (radius - t) else Double.POSITIVE_INFINITY },
+            )
+        }
+
+        /**
+         * A cone's, of radius r at its frame's origin and slope k: a point within t of it lies off its axis by its radius
+         * at the point's height, h = r + k z, less and more t √(1 + k²), on its own nappe. The quadric's form holds both
+         * nappes, so a cone is told only of a [surface] whose every point, and every point as far past its border as a
+         * reach that keeps its height above that of the apex, has h above nought: its points' h, a linear form, are above
+         * the least of its net's. The cone bends by at most one over the least radius there.
+         */
+        private fun cone(cone: Cone, surface: BezierPatches): Levels? {
+            val (r, k) = cone.radius to cone.slope
+            val frame = cone.frame::toLocal
+            val least = surface.patches?.minOfOrNull { row ->
+                row.minOf { patch -> patch.minOf { line -> line.minOf { r + k * frame(it.point).z } } }
+            } ?: return null
+            if (least <= 0.0) return null
+            val across = sqrt(1 + k * k)
+            val height = { a: Homogeneous -> r * a.w + k * a.z }
+            val square = { a: Homogeneous, b: Homogeneous -> a.x * b.x + a.y * b.y }
+            return Levels(
+                frame,
+                { t ->
+                    val off = t * across
+                    if (off >= least) {
+                        null
+                    } else {
+                        listOf(
+                            sideOf { a, b -> square(a, b) - (height(a) - off * a.w) * (height(b) - off * b.w) },
+                            sideOf { a, b -> (height(a) + off * a.w) * (height(b) + off * b.w) - square(a, b) },
+                        )
+                    }
+                },
+                { (x, y, z, w) -> listOf(x, y, (w * r + z * k) * -k) },
+                { t -> (least - t * (abs(k) + across)).let { if (it > 0.0) 1 / it else Double.POSITIVE_INFINITY } },
+            )
+        }
+
+        /**
+         * A torus's, of major radius R and minor r: a point lies within a of its middle circle where
+         * T_a = (x² + y² + z² + R² − a²)² − 4 R² (x² + y²) is at or below nought, which is ((ρ − R)² + z² − a²) times
+         * ((ρ + R)² + z² − a²), the latter above nought for a below R. So a point within t of it has T at r − t at or above
+         * nought, and T at r + t at or below, for r + t below R. It bends by at most one over the least of its minor radius
+         * and its inner radius there.
+         */
+        private fun torus(torus: Torus): Levels? {
+            val (big, small) = torus.major to torus.minor
+            if (small >= big) return null
+            val axial = Form { a, b -> a.x * b.x + a.y * b.y }
+            val weight = Form { a, b -> a.w * b.w }
+            val value = { a: Double, patch: List<List<Homogeneous>> ->
+                val shift = big * big - a * a
+                val around = product(patch, { p, q -> p.x * q.x + p.y * q.y + p.z * q.z + shift * p.w * q.w }).toTypedArray()
+                val squared = bernsteinProduct(around, around)
+                val ring = bernsteinProduct(product(patch, axial).toTypedArray(), product(patch, weight).toTypedArray())
+                List(squared.size) { i -> DoubleArray(squared[i].size) { j -> squared[i][j] - 4 * big * big * ring[i][j] } }
+            }
+            return Levels(
+                torus.frame::toLocal,
+                { t ->
+                    if (t >= small || small + t >= big) {
+                        null
+                    } else {
+                        listOf(
+                            KeptSide { patch -> value(small - t, patch) },
+                            KeptSide { patch -> value(small + t, patch).map { row -> DoubleArray(row.size) { -row[it] } } },
+                        )
+                    }
+                },
+                { (x, y, z, w) ->
+                    val around = x * x + y * y + z * z + w * w * (big * big - small * small)
+                    val ring = around - w * w * (2 * big * big)
+                    listOf(x * ring, y * ring, z * around)
+                },
+                { t -> if (t < small && small + t < big) 1 / minOf(small - t, big - small - t) else Double.POSITIVE_INFINITY },
+            )
         }
     }
 }

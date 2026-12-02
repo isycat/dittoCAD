@@ -2,6 +2,7 @@ package dittocad.kernel.geometry
 
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.heldAtRest
+import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -13,8 +14,8 @@ internal interface Forgettable {
 
 /**
  * What was worked out since the document last came to rest and may be let go then: what searches read of surfaces'
- * shapes ([ShapeRead]), and the surfaces and curves of volumes moved where an assembly places them, moved as each was
- * first read. Let go at rest but those of the parts in use, it is worked out again, the same, when next asked for;
+ * shapes ([ShapeRead]), the surfaces and curves of volumes moved where an assembly places them, moved as each was
+ * first read, and what was worked out of faces and kept with edges (their rims, drawings and sums). Let go at rest but those of the parts in use, it is worked out again, the same, when next asked for;
  * what the model holds, its own surfaces and curves, is never let go. Nothing is looked at that nothing worked out.
  *
  * Each is listed weakly, so one nothing else holds is collected with what holds it, and the list is swept of those gone
@@ -30,13 +31,28 @@ object AtRest {
     // How many are listed, and how many were still held when it was last swept.
     private val listed = AtomicInt(0)
     private val held = AtomicInt(0)
+    private val sweeping = AtomicBoolean(false)
 
     /** How many are listed, those let go by everything else and not swept yet among them: what a test counts. */
     internal val count: Int get() = listed.load()
 
+    // How many of those listed sweeps have looked at, all told.
+    private val looked = AtomicInt(0)
+
+    /** How many of those listed the sweeps have looked at since the app started: what a test of their work counts. */
+    internal val sweptOver: Int get() = looked.load()
+
     internal fun list(kept: Forgettable) {
         push(Weak(kept))
-        if (listed.fetchAndAdd(1) + 1 > 2 * held.load()) sweep()
+        // One sweeps at a time: sweeps racing each other each took a part of the list, so each counted few held, and the
+        // next listing swept again, the whole list looked at again for nearly every one listed.
+        if (listed.fetchAndAdd(1) + 1 > 2 * held.load() && sweeping.compareAndSet(false, true)) {
+            try {
+                sweep()
+            } finally {
+                sweeping.store(false)
+            }
+        }
     }
 
     private fun push(kept: Weak<Forgettable>) {
@@ -62,6 +78,7 @@ object AtRest {
         }
         held.store(kept)
         listed.fetchAndAdd(-dropped)
+        looked.fetchAndAdd(kept + dropped)
     }
 
     /**

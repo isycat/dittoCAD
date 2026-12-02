@@ -493,14 +493,18 @@ object BodyCheck {
     }
 
     /**
-     * What one face's own check found: how far its edges stray from its surface, its boundary crossing itself, and the
-     * [area] its boundary bounds, if that is asked of it.
+     * What one face's own check found: its boundary crossing itself, and the [area] its boundary bounds, if that is asked
+     * of it; how far its edges stray from its surface is the face's own ([Face.strays]), read from it, so it is let go
+     * at rest with what else is worked out of the face, not held here: the RC buggy's front suspension held 3 MB of
+     * strays here at rest (2026-12-02).
      */
-    internal class Alone(val face: Face, val strays: Map<Edge, Double>, val crossing: Finding?, val area: Double?)
+    internal class Alone(val face: Face, val crossing: Finding?, val area: Double?) {
+        val strays: Map<Edge, Double> get() = face.strays
+    }
 
     internal fun alone(face: Face): Alone {
         CheckWork.faces++
-        return Alone(face, face.strays, simpleBoundary(face), boundedArea(face))
+        return Alone(face, simpleBoundary(face), boundedArea(face))
     }
 
     private fun closedLoops(body: Body): List<Finding> = body.faces.flatMap { face ->

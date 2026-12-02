@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.HoverTooltip
+import dittocad.model.evaluation.Collision
 
 /**
  * Something the user may want to know of where nothing failed, in [words]: two parts that overlap, a pair of parts not
@@ -47,12 +48,12 @@ internal class Warning(val words: String, val pick: (() -> Unit)? = null) {
 }
 
 /**
- * The document's warnings, largest overlap first: where parts collide (but those whose overlaps are ignored), and the pairs
+ * The document's warnings, largest overlap first, those not yet measured after in the order found: where parts collide (but those whose overlaps are ignored), and the pairs
  * of parts not compared, still or because the kernel could not, and the features paused on a face gone. Warnings are never written on the model; they wait
  * behind the warning sign at the view's foot (report 573).
  */
 internal fun Session.warnings(): List<Warning> =
-    collisions().sortedByDescending { it.volume }.map { collision -> Warning(collisionInWords(collision)) { showCollision(collision) } } +
+    collisions().sortedWith(LARGEST_MEASURED_FIRST).map { collision -> Warning(collisionInWords(collision)) { showCollision(collision) } } +
         listOfNotNull(stillComparing()?.let(::Warning)) + notCompared().map(::Warning) + pausedWarnings()
 
 /**
@@ -160,3 +161,6 @@ const val WARNINGS_TITLE = "Warnings"
 
 private val WARNING_ICON = 15.dp
 private val WARNINGS_WIDTH = 420.dp
+
+// Collisions by volume, the largest first, those not yet measured after them, each kept in its place among its kind.
+private val LARGEST_MEASURED_FIRST = compareBy<Collision> { it.volume.isNaN() }.thenByDescending { it.volume }

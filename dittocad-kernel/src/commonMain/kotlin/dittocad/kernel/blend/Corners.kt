@@ -30,10 +30,12 @@ import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Coedge
+import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.locate
 import dittocad.numbers.Message
 import kotlin.math.PI
 import kotlin.math.abs
@@ -276,10 +278,11 @@ internal class Corners(
         }
         val (onX, onY) = between(x, z) to between(y, z)
         val reached =
-            outcomeOf { listOf(x to onX, y to onY).map { (face, edge) -> Vertex(reachOn(sweep.contact(face), edge, z, vertex, sweep)) } }
+            outcomeOf { listOf(x to onX, y to onY).map { (face, edge) -> Vertex(reachOn(face, edge, z, vertex, sweep)) } }
         val (endX, endY) = when (reached) {
             is Outcome.Done -> reached.value
-            is Outcome.Failed -> return faded(vertex, turns, edges, faces) ?: stoppedEnd(vertex, sweep.ending, z, onX, onY)
+            is Outcome.Failed -> return faded(vertex, turns, edges, faces) ?: overShortEdge(vertex, sweep.ending, turns, faces)
+                ?: stoppedEnd(vertex, sweep.ending, z, onX, onY)
                 ?: throw FailureException(reached.failure)
         }
         val ends = listOf(endX.position, endY.position)
@@ -293,8 +296,15 @@ internal class Corners(
         )
     }
 
-    /** Where [contact] reaches [edge] on the face beside [third]: the two lines' meeting, or where the contact crosses [third]'s surface on the edge. */
-    private fun reachOn(contact: Line, edge: Edge, third: Face, vertex: Vertex, sweep: Sweep): Vec3 {
+    /**
+     * Where the blend's contact on [face] reaches [edge] on the face beside [third]: the two lines' meeting, or where the
+     * contact crosses [third]'s surface on the edge, the nearest crossing. Where the blend's edge runs into [third] as
+     * into a wall, that face turned back towards it, the contact may first cross [third]'s surface on [face] short of
+     * [vertex], on the edge's curve run on back past it: as a rib's round does a boss's wall it runs into flush with the
+     * boss's top. The blend ends there, and is carried on to it, where that crossing is nearer than any on the edge.
+     */
+    private fun reachOn(face: Face, edge: Edge, third: Face, vertex: Vertex, sweep: Sweep): Vec3 {
+        val contact = sweep.contact(face)
         if (edge.curve is Line) return meet(contact, lineOf(edge), tolerance)
         val around = contact.parameter(vertex.position)
         val reach = sweep.setback * REACH_IN_SETBACKS
@@ -305,7 +315,9 @@ internal class Corners(
             third.surface,
             tolerance,
         ).parameters.map(contact::point)
-        crossings.filter { edge.distanceTo(it) <= tolerance.linear }.minByOrNull { it.distanceTo(vertex.position) }?.let { return it }
+        val back = backOn(crossings, face, edge, vertex, tolerance).takeIf { walls(third, sweep, vertex, tolerance) }
+        (crossings.filter { edge.distanceTo(it) <= tolerance.linear } + listOfNotNull(back))
+            .minByOrNull { it.distanceTo(vertex.position) }?.let { return it }
         // The contact crosses the face beyond, only past the edge it should end on: the blend is wider than the faces there.
         if (crossings.isNotEmpty()) {
             fail(
@@ -889,6 +901,15 @@ private fun surfaceCrossing(sweep: Sweep, line: Line, vertex: Vertex, tolerance:
 }
 
 private const val REACH_IN_SETBACKS = 1000.0
+
+/** Whether [sweep]'s edge runs into [third] at [vertex] as into a wall: that face turned back along the edge towards it. */
+private fun walls(third: Face, sweep: Sweep, vertex: Vertex, tolerance: Tolerance): Boolean =
+    (third.normalAt(vertex.position) dot (sweep.edge.midpoint - vertex.position).normalized()) > tolerance.angular
+
+/** The nearest of [crossings] to [vertex] that lies in [face] on [edge]'s curve run on back past [vertex]; null where none does. */
+private fun backOn(crossings: List<Vec3>, face: Face, edge: Edge, vertex: Vertex, tolerance: Tolerance): Vec3? =
+    crossings.filter { at -> edge.runsBackTo(vertex, at, tolerance) && face.locate(at, tolerance) != Containment.OUTSIDE }
+        .minByOrNull { it.distanceTo(vertex.position) }
 
 /**
  * A convex and a concave fillet sharing face `s`, where the other face `y` of one of them (the wrapper) is square to the

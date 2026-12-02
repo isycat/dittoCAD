@@ -2028,7 +2028,9 @@ data class BSplineSurface(
      * Each pair of neighbours of a spread of the surface's points, those along u and those along v: how far apart they
      * lie, and how far their normals. Along a way its pieces are straight the spread is their ends alone.
      */
-    private val turns: Pair<Gaps, Gaps> by lazy {
+    private val turns: Pair<Gaps, Gaps> get() = shapeRead.turns ?: turnsOf().also { shapeRead.turns = it }
+
+    private fun turnsOf(): Pair<Gaps, Gaps> {
         val (us, vs) = basisU.stations to basisV.stations
         val values = us.map { i -> vs.map { j -> spreadAt(i, j) } }
         // Where the derivatives cross to nothing, at a side closed to a point, the normal is asked for as ever.
@@ -2037,7 +2039,7 @@ data class BSplineSurface(
         }
         val apart = { i: Int, j: Int, k: Int, l: Int -> values[i][j].point.distanceTo(values[k][l].point) }
         val turned = { i: Int, j: Int, k: Int, l: Int -> normals[i][j].distanceTo(normals[k][l]) }
-        Gaps(us.size - 1, vs.size) { far, i, j -> if (far) apart(i, j, i + 1, j) else turned(i, j, i + 1, j) } to
+        return Gaps(us.size - 1, vs.size) { far, i, j -> if (far) apart(i, j, i + 1, j) else turned(i, j, i + 1, j) } to
             Gaps(vs.size - 1, us.size) { far, j, i -> if (far) apart(i, j, i, j + 1) else turned(i, j, i, j + 1) }
     }
 
@@ -2509,7 +2511,7 @@ private fun strides(
  * the two points lie and how far their normals, kept as plain numbers, as [measure] gives them for the gap, the station
  * and whether the distance apart (true) or the turn is asked for.
  */
-private class Gaps(val count: Int, private val width: Int, measure: (Boolean, Int, Int) -> Double) {
+internal class Gaps(val count: Int, private val width: Int, measure: (Boolean, Int, Int) -> Double) {
     private val apart = DoubleArray(count * width) { measure(true, it / width, it % width) }
     private val turned = DoubleArray(count * width) { measure(false, it / width, it % width) }
 

@@ -1,5 +1,7 @@
 package dittocad.viewport
 
+import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Vec3
 import java.lang.reflect.Modifier
 import java.util.IdentityHashMap
 import kotlin.test.Test
@@ -19,6 +21,29 @@ class BoxTreeKeepsNodesTest {
         assertTrue(held.keys.none { it === lows || it === highs }, "the corners given are kept")
         val bytes = held.values.sum()
         assertTrue(bytes < (lows.size + highs.size) * Double.SIZE_BYTES, "$bytes bytes kept for $ITEMS boxes")
+    }
+
+    /**
+     * Its nodes' boxes take half what boxes in double precision take, rounded outward: a box whose sides lie between two
+     * single-precision numbers is still entered by a ray that grazes it, and missed by one that passes just outside.
+     */
+    @Test
+    fun nodesTakeHalfAndStillHoldWhatTheyHeld() {
+        val lows = DoubleArray(ITEMS * BoxTree.AXES) { it.toDouble() }
+        val highs = DoubleArray(ITEMS * BoxTree.AXES) { it + 1.0 }
+        val held = arraysHeld(BoxTree(lows, highs)).keys
+        assertTrue(held.none { it is DoubleArray } && held.any { it is FloatArray }, "its nodes' boxes kept in single precision")
+        // A side at 0.1 lies between two floats; a ray along it, at exactly 0.1, enters the box.
+        val box = Aabb(Vec3(0.1, 0.1, 0.1), Vec3(1.1, 1.1, 1.1))
+        val tree = BoxTree(listOf(box))
+        fun found(origin: Vec3): Boolean {
+            var hit = false
+            tree.entered(Ray(origin, Vec3.Z), { Double.POSITIVE_INFINITY }, { hit = true })
+            return hit
+        }
+        assertTrue(found(Vec3(0.1, 0.1, -5.0)), "a ray along its low corner enters it")
+        assertTrue(found(Vec3(1.1, 1.1, -5.0)), "a ray along its high corner enters it")
+        assertTrue(!found(Vec3(1.2, 1.2, -5.0)), "a ray beside it misses")
     }
 
     private companion object {

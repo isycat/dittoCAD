@@ -73,6 +73,17 @@ internal class ShapeRead : Forgettable {
             if (value != null) listed()
         }
 
+    /**
+     * How far apart a spread of its points lie, and how far their normals turn, along u and along v: what its meshes'
+     * strides are read from. Held for good, the RC buggy's front suspension kept 4.5 MB of them at rest (2026-12-02).
+     */
+    @Volatile
+    var turns: Pair<Gaps, Gaps>? = null
+        set(value) {
+            field = value
+            if (value != null) listed()
+        }
+
     // Whether it is on the list of those read since they were last let go ([AtRest]).
     @Volatile
     private var onList = false
@@ -94,6 +105,7 @@ internal class ShapeRead : Forgettable {
         spans = null
         along = null
         crossings = null
+        turns = null
     }
 }
 

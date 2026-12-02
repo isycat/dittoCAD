@@ -75,6 +75,7 @@ internal class Arrangement(
     own: Tolerance = tolerance,
     private val going: () -> Boolean = { true },
     private val split: Tasks = Tasks.ONE_BY_ONE,
+    near: FacesNear? = null,
 ) {
     private val vertices = VertexTable(tolerance)
     private val registry by lazy { EdgeRegistry(tolerance, own, strays) }
@@ -97,7 +98,11 @@ internal class Arrangement(
 
     /** The corner of either solid [p] cannot be told from ([atCorner]), where it lies further off it than the tolerance. */
     private fun cornerAt(p: Vec3): Vertex? = cornerTable.find(p)?.takeIf { atCorner(p, it, leavingCorners[it].orEmpty()) }
-    private val met = overlapping(target.faces, tool.faces, tolerance.linear, Face::extent, Face::extent)
+
+    // The pairs of faces met: those whose boxes meet, but for those [near] shows lie apart.
+    private val met = overlapping(target.faces, tool.faces, tolerance.linear, Face::extent, Face::extent).let { boxed ->
+        near?.let { boxed.filter { (face, other) -> it.mayMeet(face, other) } } ?: boxed
+    }
 
     /** The faces either side of each edge of either solid. */
     private val edgeFaces: Map<Edge, List<Face>> = target.facesOf + tool.facesOf
@@ -913,7 +918,9 @@ internal class Arrangement(
      * through one beyond them is outside a face all along, so leaving it out changes nothing.
      */
     private fun stopsOn(curve: Curve, face: Face, other: Face, crossings: List<Vec3>): List<Pair<Double, Vertex>>? {
-        val passed = stopCandidates(curve, face, other, crossings).flatMap { stopsAt(curve, it, face, other) }.sortedBy { it.t }
+        // Where an end stops beside more than one vertex, the nearest takes it.
+        val passed = stopCandidates(curve, face, other, crossings).flatMap { stopsAt(curve, it, face, other) }
+            .groupBy(Stop::t).map { (_, alike) -> alike.minBy(Stop::off) }.sortedBy { it.t }
         val stops = oncePerPlace(curve, passed)
             .onEach { if (it.off > tolerance.linear) stoppedOff[it.vertex] = maxOf(stoppedOff[it.vertex] ?: 0.0, it.off) }
             .map { it.t to it.vertex }
@@ -1027,7 +1034,10 @@ internal class Arrangement(
         val from = heldAt(vertex).takeIf { off <= it } ?: heldFrom(vertex, curve, near)
         val reached = off <= from || onBoth(face.surface, other.surface, vertex, from, near)
         val onItsFaces = off <= tolerance.linear || onTheirSurfaces(vertex, from, face, other)
-        return listOfNotNull(Stop(t, vertex, off).takeIf { reached && onItsFaces })
+        val heldTo = { end: Vec3 -> if (end.distanceTo(vertex.position) <= reachOf(vertex)) heldFrom(vertex, curve, end) else 0.0 }
+        val past = { end: Vec3 -> listOf(face, other).any { it.locate(end, tolerance) == Containment.OUTSIDE } }
+        val back by lazy { endsBeside(curve, vertex.position, t, heldTo, past).map { (end, endOff) -> Stop(end, vertex, endOff) } }
+        return listOfNotNull(Stop(t, vertex, off).takeIf { reached && onItsFaces }).flatMap { listOf(it) + back }
     }
 
     /**
@@ -1105,6 +1115,29 @@ internal class Arrangement(
             Cut(face, edge, other.name).takeIf { inFace == Containment.INSIDE },
             Cut(other, edge, face.name).takeIf { inOther == Containment.INSIDE },
         )
+    }
+}
+
+/**
+ * Where an open traced [curve] that leaves [at] at [t] ends beside it again, by the end's parameter and how far off it
+ * lies: an end the curve comes back to from further off, carried on [past] a face's border, no further off than the curve may
+ * pass the point and stop there ([held]). A spring's wire seated on a screw's shank dips into the shank along the line
+ * it touches on, and the curve where the two meet leaves the wire's end corner, crosses its seam and comes back to end a
+ * few microns from the corner, past the wire's end, whose edge only touches the shank: stopped only where it left, its
+ * last piece cut nothing.
+ */
+private fun endsBeside(curve: Curve, at: Vec3, t: Double, held: (Vec3) -> Double, past: (Vec3) -> Boolean): List<Pair<Double, Double>> {
+    val traced = (curve as? IntersectionCurve)?.takeIf { it.period == null } ?: return emptyList()
+    // The trace's own knots and points are read, as found: a point asked between them is settled anew.
+    val points = traced.trace.points
+    val knots = traced.knots.take(points.size)
+    return listOf(0, points.lastIndex).filter { knots[it] != t }.mapNotNull { end ->
+        val point = points[end]
+        val off = point.distanceTo(at)
+        val span = minOf(t, knots[end])..maxOf(t, knots[end])
+        // A curve that runs on from the point to end beside it comes no further from it on the way than its end.
+        val left = { points.indices.any { knots[it] in span && points[it].distanceTo(at) > off } }
+        (knots[end] to off).takeIf { past(point) && left() && off <= held(point) }
     }
 }
 

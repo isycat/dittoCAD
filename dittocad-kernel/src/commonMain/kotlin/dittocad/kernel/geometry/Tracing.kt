@@ -126,9 +126,12 @@ internal fun closedOn(meeting: Meeting, region: Aabb): List<Vec3> = meeting.draw
 }.orEmpty()
 
 /** The corners of a B-spline's span, along each way it does not close round. */
-private fun BSplineSurface.corners(): List<Vec3> {
+internal fun BSplineSurface.corners(): List<Vec3> = cornerParameters().map(::point)
+
+/** The parameters of a B-spline's corners ([corners]). */
+internal fun BSplineSurface.cornerParameters(): List<Vec2> {
     if (periodU != null || periodV != null) return emptyList()
-    return listOf(spanU.start, spanU.endInclusive).flatMap { u -> listOf(spanV.start, spanV.endInclusive).map { v -> point(Vec2(u, v)) } }
+    return listOf(spanU.start, spanU.endInclusive).flatMap { u -> listOf(spanV.start, spanV.endInclusive).map { v -> Vec2(u, v) } }
 }
 
 /** Those of [closed] that none of [curves] ends at: a point a surface closes to that no curve comes to is all the surfaces share there. */
@@ -160,14 +163,26 @@ internal object RegionTraces {
 
 /**
  * The one branch of the curve where [a] and [b] meet that passes nearest [near], followed through [region] from there
- * without covering the region in cells: as a file's edge between them is laid on the branch it stands for. Null where
+ * without covering the region in cells: as a file's edge between them is laid on the branch it stands for. A branch
+ * that heads for one of [ends], points where the two touch that the caller knows the curve ends at, ends there, as at
+ * a point a surface closes to: the steps towards it shrink with the angle the two cross at and none reaches it. It is
+ * followed [past] a border further than a search would go, as far as points it must reach lie out there. Null where
  * no point of the curve is settled on near [near], or the branch cannot be followed from it.
  */
-internal fun branchNear(a: Surface, b: Surface, near: Vec3, region: Aabb): IntersectionCurve? {
+internal fun branchNear(
+    a: Surface,
+    b: Surface,
+    near: Vec3,
+    region: Aabb,
+    ends: List<Vec3> = emptyList(),
+    past: Double = 0.0,
+): IntersectionCurve? {
     val meeting = Meeting(a, b)
     val seed = meeting.nearest(near) ?: return null
     TracingWork.followed++
-    return Marcher(meeting, region, closedOn(meeting, region)).trace(seed)?.let { IntersectionCurve(a, b, it, meeting.drawn?.second) }
+    return Marcher(meeting, region, closedOn(meeting, region) + ends, past).trace(seed)?.let {
+        IntersectionCurve(a, b, it, meeting.drawn?.second)
+    }
 }
 
 /** The branches followed so far in one search of [region], each from the first seed found on it: they grow with the search and end with it. */
@@ -1030,13 +1045,21 @@ private class Cover(
  * Walks a branch from a seed with steps whose bend is proven, both ways, until it closes or leaves the region. Past a
  * surface's border it leaves at [PAST_BORDER] of the region's size, or sooner where it can go no further: the nearest
  * point of a surface that comes round near itself, as a spring's coils do, jumps from one part of its border to
- * another out there, and the curve followed ends in mid air, within [NEAR_JUMP] of the margin of the jump.
+ * another out there, and the curve followed ends in mid air, within [NEAR_JUMP] of the margin of the jump. A caller
+ * whose points of the curve lie further out than that, as a moved edge's corners on a B-spline round carried on past
+ * its end, has it followed that much further.
  */
-internal class Marcher(private val meeting: Meeting, private val region: Aabb, private val closed: List<Vec3> = emptyList()) {
+internal class Marcher(
+    private val meeting: Meeting,
+    private val region: Aabb,
+    private val closed: List<Vec3> = emptyList(),
+    past: Double = 0.0,
+) {
     private val a = meeting.first
     private val b = meeting.second
     private val reach = region.size.length
     private val margin = reach * PAST_BORDER
+    private val leaves = margin + past
     private val bounds = Aabb(region.min - Vec3(reach, reach, reach) * MARGIN, region.max + Vec3(reach, reach, reach) * MARGIN)
 
     /** The branch through [seed], or null where it can be followed neither way: a seed past a border, where the curve ends. */
@@ -1161,7 +1184,7 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
      * region looks, as two equal fillets whose spines cross do below the face they share, and no step reaches the point.
      */
     private fun left(at: OnSheets, from: Vec3): Boolean = at.point.let { p ->
-        meeting.beyond(p) > margin || outside(p).let { it > 0.0 && it >= outside(from) } ||
+        meeting.beyond(p) > leaves || outside(p).let { it > 0.0 && it >= outside(from) } ||
             (!region.contains(p, 0.0) && meeting.crossingSine(at) < NEARLY_TOUCHING)
     }
 

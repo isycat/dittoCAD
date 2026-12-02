@@ -117,10 +117,7 @@ internal class CornerSplits(
         if (round.size > SPLIT) return peel(corner, round)
         val tries = listOf(0, 1).map { i -> placings(listOf(i, i + 1, i + 2, i + 3).map { round[it % round.size] }, corner) }
         val ways = tries.mapNotNull { wayAcross(corner, it) }
-        // Where both ways meet, the way whose corners lie each on its own faces' side of the smooth seams there, then
-        // the way whose corners the fourth faces keep.
-        val way = ways.maxByOrNull { (if (sided(corner, it)) 2 else 0) + (if (it.one.second && it.other.second) 1 else 0) }
-            ?: halfWay(corner, tries) ?: refuse(corner)
+        val way = ways.maxByOrNull { worth(corner, it) } ?: halfWay(corner, tries) ?: refuse(corner)
         val (a, b, c, d) = way.across
         val (one, other) = Vertex(way.one.first) to Vertex(way.other.first)
         // Each edge at the corner lies between two faces next to each other round it: those beside B go to the first
@@ -187,6 +184,32 @@ internal class CornerSplits(
             val normal = alone.normalAt(corner.position)
             val across = (normal cross along).let { if ((it dot leavingAt(beside, corner)) < 0.0) -it else it }
             ((off - onSeam) dot across) >= -tolerance.linear
+        }
+    }
+
+    /**
+     * How well [way] splits [corner], where both ways meet: first the way whose corners lie each on its own faces' side
+     * of the smooth seams there, then the way that leaves every edge there running on as it ran ([onward]), then the
+     * way whose corners the fourth faces keep.
+     */
+    private fun worth(corner: Vertex, way: Way): Int =
+        listOf(sided(corner, way), onward(corner, way), way.one.second && way.other.second).fold(0) { worth, holds ->
+            worth * 2 + if (holds) 1 else 0
+        }
+
+    /**
+     * Whether [way] leaves each edge at [corner] running on towards its new corner the way it ran towards the corner,
+     * from its other end: a way that takes a corner back past an edge's other end, as a plate's flank and its floor a
+     * degree apart meeting the side wall the round between them came off, crossed far along their meeting by the
+     * plate's round outside, closes that edge up where the other way leaves it as it ran.
+     */
+    private fun onward(corner: Vertex, way: Way): Boolean {
+        val b = way.across[1]
+        return edgesAt(corner).all { edge ->
+            if (edge.isClosed) return@all true
+            val far = (if (edge.startVertex === corner) edge.endVertex else edge.startVertex).position
+            val to = if (b in facesOf.getValue(edge)) way.one.first else way.other.first
+            ((to - far) dot (corner.position - far)) > 0.0
         }
     }
 

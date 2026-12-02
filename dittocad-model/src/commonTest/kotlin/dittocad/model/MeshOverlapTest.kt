@@ -54,6 +54,22 @@ class MeshOverlapTest {
         assertFalse(MeshOverlap.provenDeep(one, flush, CHORD) { true }, "flush faces hold no point deep in both")
     }
 
+    /**
+     * Of two cubes face to face, the second slid along the face they share, the faces that come near are those at the
+     * shared face: the first's far side and the second's are in no pair, and the shared faces are.
+     */
+    @Test
+    fun facesNearAreThoseWhereTwoMeshesTouch() {
+        val (one, other) = MeshOverlap.Placed(cube, Transform.IDENTITY) to
+            MeshOverlap.Placed(cube, Transform.translation(Vec3(10.0, 2.0, 3.0)))
+        val faces = cube.faces.map { it.face }
+        val at = { x: Double -> faces.indexOfFirst { face -> face.bounds.let { it.min.x == x && it.max.x == x } } }
+        val pairs = MeshOverlap.facesNear(one, other, near).map { (it ushr Int.SIZE_BITS).toInt() to it.toInt() }
+        assertTrue(at(10.0) to at(0.0) in pairs, "the shared faces")
+        assertTrue(pairs.none { (mine, _) -> mine == at(0.0) }, "the first's far side")
+        assertTrue(pairs.none { (_, theirs) -> theirs == at(10.0) }, "the second's far side")
+    }
+
     private companion object {
         const val CHORD = 0.02
     }

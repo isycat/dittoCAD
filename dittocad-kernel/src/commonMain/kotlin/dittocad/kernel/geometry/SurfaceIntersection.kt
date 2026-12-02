@@ -280,16 +280,26 @@ private fun aboutAConesAxis(a: Surface, b: Surface, tolerance: Tolerance): Surfa
  * The branch where [a] and [b] meet that runs through [near], a point of both where they cross, followed through
  * [region] from there with no search of the region for every branch: as a moved edge's curve, which runs through its
  * corners, is found first. Null where the pair has a closed form or is traced in smooth pieces, where the two lie near
- * level with each other at [near], and where no branch is followed from it; the region is then searched.
+ * level with each other at [near], and where no branch is followed from it; the region is then searched. The branch
+ * ends at any of [ends], points the two touch at that it is known to end at, and is followed [past] a border as far
+ * as points it must reach lie out there ([branchNear]).
  */
-internal fun tracedThrough(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb, near: Vec3): IntersectionCurve? {
+internal fun tracedThrough(
+    a: Surface,
+    b: Surface,
+    tolerance: Tolerance,
+    region: Aabb,
+    near: Vec3,
+    ends: List<Vec3> = emptyList(),
+    past: Double = 0.0,
+): IntersectionCurve? {
     val traced = { s: Surface -> s is BSplineSurface || s is OffsetSurface }
     val crossing = { (a.gradient(near).normalized() cross b.gradient(near).normalized()).length >= CROSSING }
     return when {
         !traced(a) && !traced(b) -> null
         smoothPieces(a).size > 1 || smoothPieces(b).size > 1 -> null
         !crossing() || a.coincidesWith(b, tolerance, region.center) -> null
-        else -> branchNear(a, b, near, region)
+        else -> branchNear(a, b, near, region, ends, past)
     }
 }
 
@@ -307,9 +317,12 @@ private fun proven(past: Double?, tolerance: Tolerance, holds: (Double) -> Boole
 private fun Surface.liesOnQuadric(quadric: Surface, tolerance: Tolerance, reach: Double): Boolean =
     this is BSplineSurface && liesOn(quadric, tolerance, reach)
 
-/** Whether [a] is a B-spline that keeps to one side of [b], a quadric, crossing it nowhere ([keepsToOneSideOf]). */
-private fun beside(a: Surface, b: Surface, tolerance: Tolerance, reach: Double): Boolean =
-    a is BSplineSurface && a.keepsToOneSideOf(b, tolerance, reach)
+/**
+ * Whether [a] is a B-spline that keeps to one side of [b], a quadric, crossing it nowhere within [region] ([keepsToOneSideOf]):
+ * where it runs on past its border by [reach], from as far out as that.
+ */
+private fun beside(a: Surface, b: Surface, tolerance: Tolerance, reach: Double, region: Aabb): Boolean =
+    a is BSplineSurface && a.keepsToOneSideOf(b, tolerance, reach, region.grown(reach))
 
 /** Branches traced within [region], for a pair with no closed form. */
 private fun traced(
@@ -325,7 +338,7 @@ private fun traced(
     a.coincidesWith(b, tolerance, region.center) ||
         proven(past, tolerance) { a.liesOnQuadric(b, tolerance, it) || b.liesOnQuadric(a, tolerance, it) } ->
         SurfaceIntersection.Coincident
-    proven(past, tolerance) { beside(a, b, tolerance, it) || beside(b, a, tolerance, it) } -> NO_CURVES
+    proven(past, tolerance) { beside(a, b, tolerance, it, region) || beside(b, a, tolerance, it, region) } -> NO_CURVES
     else -> intersectionOrGap {
         val smooth = smoothPieces(a).size == 1 && smoothPieces(b).size == 1
         smooth.takeIf { it }?.let { splineQuadricBranches(a, b, region, past) }

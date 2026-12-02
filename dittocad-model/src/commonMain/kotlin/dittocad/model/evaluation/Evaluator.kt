@@ -233,6 +233,9 @@ class Evaluator(
     internal fun solidsOf(part: Part, step: PackedText, leave: Boolean = false): List<ImportedSolid> =
         evaluatorOf(part.id).stepFiles.solidsOf(step, leave)
 
+    /** The keys each part's results are kept by: what a test of their size reads. */
+    internal val keptBy: Map<PartId, Set<String>> get() = parts.mapValues { it.value.cache.keys }
+
     private fun evaluatorOf(part: PartId): PartEvaluator = parts.getOrPut(part) { PartEvaluator(tolerance, scripts, tasks) }
 
     /** The solids of the STEP file [step] that [part] holds, where they are read already ([readAhead]); null where not. Reads nothing. */
@@ -731,6 +734,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
 
         /** For each fillet row, the others it may be made together with where they meet ([meetingRows]). */
         val meeting: Map<FeatureId, List<Feature>> by lazy { meetingRows(part) }
+
+        /** What decides the rows each fillet row meets ([PartEvaluator.joinedOf]), by row, once worked out for this evaluation. */
+        var joined: Map<FeatureId, String>? = null
 
         /** The rows that meet others, by id. */
         val met: Set<FeatureId> by lazy { meeting.values.flatMapTo(HashSet()) { rows -> rows.map { it.id } } }
@@ -1392,9 +1398,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val definition = (feature.definition as? SketchFeature)?.let { "sketch " + fronts.sketchTexts.of(feature.id, it.sketch) }
             ?: feature.definition
         // A fillet is made with the fillet rows it meets ([joins]): their edges and sizes decide what it makes too.
-        val joined = run.meeting[feature.id].orEmpty().map { other ->
-            listOf(other.id, other.definition) + referencedNames(other).filter { it in run.parameters }.sorted()
-                .map { "$it=${run.parameters.getValue(it).key}" }
+        val joined = run.takeIf { feature.id in it.meeting }?.let {
+            (it.joined ?: joinedOf(it.part, it.parameters, ::referencedNames).also { met -> it.joined = met })[feature.id]
         }
         val parts = listOf(
             feature.id, definition, feature.apart, read, sketched, feature.faceRotations, feature.faceLocations,

@@ -99,10 +99,14 @@ internal object RoundReading {
      * A face read as a fillet, [round], at [tolerance], with the faces beside each edge the reading [asked] of: a body that
      * holds the face, and the same faces beside each of those edges, as a move keeps what it does not reach, reads it so.
      */
-    internal class Read(val round: Round?, private val tolerance: Tolerance, private val asked: Map<Edge, List<Face>>, body: Body) {
-        // The faces beside the edges asked of, and the body last seen to hold them so: one made from it by a move that
-        // kept them all holds them too, found from what the move made anew alone.
-        val faces: Set<Face> = asked.values.flatMapTo(HashSet()) { it }
+    internal class Read(val round: Round?, private val tolerance: Tolerance, asked: Map<Edge, List<Face>>, body: Body) {
+        // The edges asked of and the faces beside each, side by side: the faces' lists are the body's own, shared, and a
+        // map and a set of them per face read took 17 MB of the RC buggy's at rest (2026-12-02).
+        private val edges: Array<Edge> = asked.keys.toTypedArray()
+        private val beside: Array<List<Face>> = Array(edges.size) { asked.getValue(edges[it]) }
+
+        /** The faces beside the edges asked of. */
+        val faces: Set<Face> get() = beside.flatMapTo(HashSet()) { it }
 
         // Told by its answers ([Body.Descent]), which hold nothing of the body itself.
         @Volatile
@@ -113,10 +117,10 @@ internal object RoundReading {
             val held = heldIn
             if (held === body.answers) return true
             val descent = body.descent
-            if (descent != null && descent.from === held && descent.gone.none { it in faces }) return true
-            return asked.all { (edge, faces) ->
+            if (descent != null && descent.from === held && beside.none { faces -> faces.any { it in descent.gone } }) return true
+            return edges.indices.all { at ->
                 RoundWork.edgesRechecked++
-                sameFaces(facesOf[edge].orEmpty(), faces)
+                sameFaces(facesOf[edges[at]].orEmpty(), beside[at])
             }.also { if (it) heldIn = body.answers }
         }
 

@@ -1005,6 +1005,7 @@ class PartView(internal val session: Session) {
         parametersShown = false
         selection = picked
         session.retargetTool()
+        session.measurePicked()
     }
 
     /**

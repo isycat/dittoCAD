@@ -41,6 +41,18 @@ class ShapeForgottenJvmTest {
         assertNull(kept.shapeRead.bends, "kept before, listed still, and let go once no longer kept")
     }
 
+    /** How far a spread of its points lie apart and turn, what meshes' strides are read from, is let go and read again the same. */
+    @Test
+    fun howASurfacesSpreadTurnsIsLetGoAndReadAgainTheSame() {
+        val gone = surface(0.0)
+        val strides = { gone.strides(true, 0.0).map { listOf(it.from, it.to, it.length, it.bend) } }
+        val before = strides()
+        assertNotNull(gone.shapeRead.turns, "read once")
+        AtRest.forgetAllBut(emptySet<Forgettable>())
+        assertNull(gone.shapeRead.turns, "let go at rest")
+        assertEquals(before, strides(), "read again, the same")
+    }
+
     private companion object {
         const val DEGREE = 3
         const val SPANS = 6

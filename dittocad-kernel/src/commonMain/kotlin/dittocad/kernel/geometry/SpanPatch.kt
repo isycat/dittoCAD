@@ -362,6 +362,26 @@ internal object SpanPatchWork {
     var made = 0L
 }
 
+/** The control point (i, j) of a patch of weight one all over ([polynomialPatch]). */
+internal fun SpanPatch.controlPoint(i: Int, j: Int): Vec3 = ((i * (degreeV + 1) + j) * HOMOGENEOUS).let { k ->
+    Vec3(weighted[k], weighted[k + 1], weighted[k + 2])
+}
+
+/** The patch of degrees [degreeU] by [degreeV] over [span] whose control point (i, j) is [at] of them, of weight one. */
+internal fun polynomialPatch(degreeU: Int, degreeV: Int, span: ParameterSpan, at: (Int, Int) -> Vec3): SpanPatch {
+    val weighted = DoubleArray((degreeU + 1) * (degreeV + 1) * HOMOGENEOUS)
+    for (i in 0..degreeU) {
+        for (j in 0..degreeV) {
+            val (p, k) = at(i, j) to (i * (degreeV + 1) + j) * HOMOGENEOUS
+            weighted[k] = p.x
+            weighted[k + 1] = p.y
+            weighted[k + 2] = p.z
+            weighted[k + AXES] = 1.0
+        }
+    }
+    return SpanPatch(degreeU, degreeV, span, weighted)
+}
+
 /** This surface's knot spans, each a rational Bézier patch, row by row along u: every span of nonzero length once. */
 internal fun BSplineSurface.spanPatches(): List<SpanPatch> {
     SpanPatchWork.made++

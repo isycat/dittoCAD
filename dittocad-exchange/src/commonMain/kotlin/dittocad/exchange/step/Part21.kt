@@ -111,6 +111,12 @@ private class Stretch(val instances: List<StepEntity>, val end: Int)
 
 /** A reader of the exchange structure's text from [at] on: comments skipped, instances parsed into their records. */
 private class Parser(private val text: String, private var at: Int = 0) {
+    // Names, enumerations and texts read once a stretch, each kept once: a file writes the same few thousands of times
+    // over, and the RC buggy's front suspension held a name, an empty text and a .T. for every instance as it was read.
+    private val names = HashMap<String, String>()
+    private val enumerations = HashMap<String, StepValue.Enumeration>()
+    private val texts = HashMap<String, StepValue.Text>()
+
     fun file(tasks: Tasks): StepFile {
         expectWord("ISO-10303-21")
         expect(';')
@@ -215,18 +221,19 @@ private class Parser(private val text: String, private var at: Int = 0) {
 
     private fun parameters(): List<StepValue> {
         expect('(')
-        val values = ArrayList<StepValue>()
         skipSpace()
         if (peek() == ')') {
             at++
-            return values
+            return emptyList()
         }
+        val values = ArrayList<StepValue>()
         while (true) {
             values += value()
             skipSpace()
             when (val next = text.getOrNull(at++)) {
                 ',' -> continue
-                ')' -> return values
+                // Kept as long as the file is read: no room left over for values never read.
+                ')' -> return values.also { it.trimToSize() }
                 else -> fail("expected , or ) but found ${next ?: "the end"}")
             }
         }
@@ -236,7 +243,7 @@ private class Parser(private val text: String, private var at: Int = 0) {
         skipSpace()
         val c = peek() ?: fail("the file ends inside an entity")
         return when {
-            c == '\'' -> StepValue.Text(string())
+            c == '\'' -> string().let { read -> texts.getOrPut(read) { StepValue.Text(read) } }
             c == '#' -> {
                 at++
                 StepValue.Reference(natural())
@@ -245,7 +252,7 @@ private class Parser(private val text: String, private var at: Int = 0) {
                 at++
                 val name = keyword()
                 expect('.')
-                StepValue.Enumeration(name)
+                enumerations.getOrPut(name) { StepValue.Enumeration(name) }
             }
             c == '$' -> StepValue.Unset.also { at++ }
             c == '*' -> StepValue.Derived.also { at++ }
@@ -455,7 +462,8 @@ private class Parser(private val text: String, private var at: Int = 0) {
         val start = at
         while (peek()?.let { it.isLetterOrDigit() || it == '_' || it == '-' } == true) at++
         if (start == at) fail("expected a name")
-        return text.substring(start, at).uppercase()
+        val name = text.substring(start, at).uppercase()
+        return names.getOrPut(name) { name }
     }
 
     /** An instance's number: the digits at the cursor. */

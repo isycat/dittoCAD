@@ -76,6 +76,7 @@ object Booleans {
         tool: Body,
         tolerance: Tolerance = Tolerance.DEFAULT,
         split: Tasks = ambientTraces() ?: Tasks.ONE_BY_ONE,
+        near: FacesNear? = null,
         going: () -> Boolean,
     ): Outcome<Body>? = intersecting.let { told ->
         told?.invoke(true)
@@ -85,7 +86,17 @@ object Booleans {
                     outcomeOf {
                         refusingFaults(emptyList(), INTERSECTION_STOPPED) {
                             val within = tolerance.meeting(target, tool)
-                            BooleanOperation(BooleanKind.INTERSECTION, target, tool, within, tolerance, going = going, split = split).run()
+                            BooleanOperation(
+                                BooleanKind.INTERSECTION,
+                                target,
+                                tool,
+                                within,
+                                tolerance,
+                                going = going,
+                                split = split,
+                                near = near,
+                            )
+                                .run()
                         }
                     }
                 }
@@ -97,6 +108,14 @@ object Booleans {
 
     fun apply(kind: BooleanKind, target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
         apply(kind, target, tool, tolerance, emptySet())
+
+    /**
+     * How near a face of [target] and one of [tool] must be shown to come ([FacesNear.within]) for their intersection
+     * to be told which pairs of faces it need not meet: as far as a face may lie off the other solid and still be
+     * arranged against it.
+     */
+    fun reachOf(target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT): Double =
+        farReach(tolerance.meeting(target, tool), target, tool)
 
     /** [apply], keeping faces that answer to different names of [apart] apart as the target's own are kept. */
     internal fun apply(kind: BooleanKind, target: Body, tool: Body, tolerance: Tolerance, apart: Set<FaceName>): Outcome<Body> =
@@ -198,7 +217,11 @@ private class BooleanOperation(
     val going: () -> Boolean = { true },
     /** How the traces of surfaces met are shared out ([Arrangement]): as the thread says ([sharingTraces]), or one after another. */
     val split: Tasks = ambientTraces() ?: Tasks.ONE_BY_ONE,
+    /** Which pairs of faces may come near ([FacesNear]): no others are met. Taken only where it reaches as far as [farReach]. */
+    near: FacesNear? = null,
 ) {
+    private val near = near?.takeIf { it.within >= farReach(tolerance, target, tool) }
+
     /** What the tool holds of the target, lump by lump, each closed by the tool's faces within the target. Known once [run]. */
     var taken: List<Body> = emptyList()
         private set
@@ -223,7 +246,7 @@ private class BooleanOperation(
         val (cutTarget, cutTool) = listOf(nearTarget, nearTool).map { body ->
             cutTilesIn(body)
         }
-        val arrangement = Arrangement(cutTarget, cutTool, tolerance, asked, going, split)
+        val arrangement = Arrangement(cutTarget, cutTool, tolerance, asked, going, split, near)
         BooleanWork.count(arrangement.pairs)
         BooleanWork.arranged(cutTarget.faces.size + cutTool.faces.size)
         if (parted(nearTarget, target, far, arrangement) || parted(nearTool, tool, far, arrangement)) return null
@@ -294,7 +317,7 @@ private class BooleanOperation(
      * two parts of hundreds of faces each that collide where they touch were intersected whole.
      */
     private fun farFaces(solid: Body, other: Body): Set<Face> {
-        val margin = FAR_MARGIN * maxOf(tolerance.linear, target.fit, tool.fit)
+        val margin = farReach(tolerance, target, tool)
         val reach = other.extent
         val far = solid.faces.filterTo(HashSet()) { !it.extent.overlaps(reach, margin) }
         return if (far.size == solid.faces.size) emptySet() else far
@@ -610,7 +633,7 @@ private class BooleanOperation(
         )
     }
 
-    private companion object {
+    companion object {
         const val SAMPLE_LIMIT = 16
 
         /** Into how many steps each edge of a face is cut to see whether the other solid passes through the face. */
@@ -624,6 +647,10 @@ private class BooleanOperation(
         const val FAR_MARGIN = 100.0
     }
 }
+
+/** How far off a solid a face of the other may lie and still be reached by what arranging the two finds ([FAR_MARGIN]). */
+private fun farReach(tolerance: Tolerance, target: Body, tool: Body): Double =
+    BooleanOperation.FAR_MARGIN * maxOf(tolerance.linear, target.fit, tool.fit)
 
 /** What an intersection says where a fault of the kernel's own stopped it. */
 private const val INTERSECTION_STOPPED = "the intersection stopped"

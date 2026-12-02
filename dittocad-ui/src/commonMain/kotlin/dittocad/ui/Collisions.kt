@@ -108,10 +108,12 @@ internal fun Session.collisionBodies(): List<SceneBody> {
  * ([Evaluations.hasBesides]): as a test asks for the collisions it checks.
  */
 internal fun Session.searchCollisions() {
-    val search = collisionSearch ?: return
+    val search = collisionSearch ?: collisionMeasuring ?: return
+    collisionMeasuring = null
+    search.measuringAll = true
     while (!search.done) search.step()
     collisionSearch = null
-    collisionPairsAsked += search.asked
+    collisionPairsAsked += search.uncounted()
     collisionPartsHeld += search.partsHeld
     colliding = search.found()
     // Come to rest as a search behind the engine ends: what was worked out for it let go but the open part's.
@@ -124,10 +126,12 @@ internal fun Session.searchCollisions() {
  * is counted.
  */
 internal fun Session.dropCollisionSearch(next: Colliding.Search?) {
+    collisionMeasuring?.takeIf { it !== next }?.drop(next)
+    collisionMeasuring = null
     val search = collisionSearch ?: return
     collisionSearch = null
     search.drop(next)
-    collisionPairsAsked += search.asked
+    collisionPairsAsked += search.uncounted()
     collisionPartsHeld += search.partsHeld
 }
 
@@ -139,16 +143,29 @@ internal fun Session.pickedCollision(): Collision? = partsToJoin()?.let { (a, b)
     (collisions() + thinnerOverlaps()).firstOrNull { setOf(it.a, it.b) == setOf(a, b) }
 }
 
-/** Picks the two parts of [collision] whole, so its overlap is drawn, and frames them. */
+/** Picks the two parts of [collision] whole, so its overlap is drawn, and frames them; measured first if it is not yet. */
 internal fun Session.showCollision(collision: Collision) {
     view.select(Selection.Rows(listOf(Selection.Part(collision.a), Selection.Part(collision.b))))
     view.frameSelection()
+    measureFirst(collision)
 }
+
+/** Has the collision picked, if any, measured before any other where it is not yet ([Colliding.Search.measureFirst]). */
+internal fun Session.measurePicked() {
+    pickedCollision()?.let(::measureFirst)
+}
+
+private fun Session.measureFirst(collision: Collision) {
+    if (collision.volume.isNaN()) (collisionSearch ?: collisionMeasuring)?.measureFirst(collision.a to collision.b)
+}
+
+/** How a collision not yet measured is said: that its two parts overlap, by how much still being worked out. */
+internal const val MEASURING_SAYS = ", by how much still being measured"
 
 /** [collision] in words: its two parts and how much space they share. */
 internal fun Session.collisionInWords(collision: Collision): String =
     "${document.part(collision.a).name} and ${document.part(collision.b).name} overlap" +
-        if (collision.volume.isNaN()) "" else " by ${Units.shown.volume(collision.volume)}"
+        if (collision.volume.isNaN()) MEASURING_SAYS else " by ${Units.shown.volume(collision.volume)}"
 
 /** The collisions of [part] in words, each with the other part and how much space they share. */
 internal fun Session.collisionsOf(part: PartId?): List<String> =
@@ -317,7 +334,31 @@ internal class Colliding private constructor(
         val pairs: Int get() = candidates.pairs.size
 
         /** How many of the [pairs] are still to be answered or being answered, as far as told: none before they are found. */
-        val left: Int get() = if (begun) ask.size + measure.size + inFlight.size else 0
+        val left: Int get() = if (begun) ask.size + (if (measuringAll) measure.size else 0) + inFlight.size else 0
+
+        /** How many collisions found are still to be measured: none before the pairs are found. */
+        val unmeasured: Int get() = if (begun) measure.size + inFlight.values.count { it.second == MEASURE } else 0
+
+        /**
+         * Whether every collision found is measured, the least likely work first ([Interference.Candidates.likelyWork]),
+         * as while nothing else runs, or a test asks for every collision's volume. Else a collision is measured only once
+         * shown or picked ([measureFirst]): proving that two parts overlap is cheap, measuring by how much was most of the
+         * RC buggy's search (decisions, 2026-12-02).
+         */
+        @Volatile
+        var measuringAll = false
+
+        // The collisions to be measured before any pair is asked: those shown or picked, written on the window's thread.
+        @Volatile
+        private var firstMeasures: Set<Pair<PartId, PartId>> = emptySet()
+
+        /** Has the collision of [pair], once found, measured before any other pair is asked. */
+        fun measureFirst(pair: Pair<PartId, PartId>) {
+            firstMeasures = firstMeasures + pair
+        }
+
+        // How much work measuring each collision is likely to take, read once.
+        private val measureWork = HashMap<Pair<PartId, PartId>, Long>()
 
         @Volatile
         private var wanted = true
@@ -354,8 +395,14 @@ internal class Colliding private constructor(
         var asked = 0
             private set
 
-        /** Whether every pair has its answer, or the search was dropped. */
-        val done: Boolean get() = !wanted || (ask.isEmpty() && measure.isEmpty() && inFlight.isEmpty())
+        // How many of the pairs [asked] were counted already ([uncounted]).
+        private var counted = 0
+
+        /** How many pairs were asked since this was last asked: a search measuring after it ended is counted once more, for those alone. */
+        fun uncounted(): Int = (asked - counted).also { counted = asked }
+
+        /** Whether every pair has its answer, and every collision wanted measured is ([measuringAll]), or the search was dropped. */
+        val done: Boolean get() = !wanted || (ask.isEmpty() && inFlight.isEmpty() && measure.none { measuringAll || it in firstMeasures })
 
         /** Whether every pair has its yes or no, and only collisions' measures are left: what is found so far is worth showing. */
         val settling: Boolean get() = ask.isEmpty() && inFlight.values.none { it.second == ASK }
@@ -404,8 +451,7 @@ internal class Colliding private constructor(
             if (!wanted) return@also
             candidates.workers(width)
             while (inFlight.size < width) {
-                val stage = nextStage()
-                val pair = queueOf(stage).removeFirstOrNull() ?: break
+                val (pair, stage) = next() ?: break
                 start((0 until width).first { it !in inFlight }, pair, stage)
             }
             if (inFlight.isEmpty()) return@also
@@ -421,8 +467,19 @@ internal class Colliding private constructor(
             asking.letGo[worker] = asking.gone.size
         }
 
-        /** Which pairs to ask next: a pair's yes or no first; a collision's measure once every pair has its answer. */
-        private fun nextStage(): Int = if (ask.isNotEmpty()) ASK else MEASURE
+        /**
+         * The pair to ask next, and of which stage: a collision shown or picked measured first, then a pair's yes or no,
+         * then, where every collision is wanted measured ([measuringAll]), the one likely the least work.
+         */
+        private fun next(): Pair<Pair<PartId, PartId>, Int>? {
+            val first = firstMeasures
+            val shown = measure.firstOrNull { it in first }
+            val pair = shown ?: ask.firstOrNull() ?: measure.takeIf { measuringAll }?.minByOrNull { pair ->
+                measureWork.getOrPut(pair) { candidates.likelyWork(pair) }
+            }
+            val stage = if (shown == null && pair != null && ask.firstOrNull() == pair) ASK else MEASURE
+            return pair?.let { (if (stage == ASK) ask.removeFirst() else it.also(measure::remove)) to stage }
+        }
 
         private fun queueOf(stage: Int): ArrayDeque<Pair<PartId, PartId>> = if (stage == ASK) ask else measure
 

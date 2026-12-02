@@ -1,5 +1,7 @@
 package dittocad.model.evaluation
 
+import dittocad.code.units.Quantity
+import dittocad.exchange.step.sha256
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.ElementId
@@ -30,6 +32,29 @@ internal fun meetingRows(part: Part): Map<FeatureId, List<Feature>> {
         }
     }.toMap().filterValues { it.isNotEmpty() }
 }
+
+/**
+ * The fillet rows of [part] that may be made with others ([joinable]) in the groups that may meet ([meetingRows]): each
+ * row's meeting rows are worked out of its group alone, so what its group holds decides them.
+ */
+internal fun meetingGroups(part: Part): List<List<Feature>> =
+    part.features.filter(::joinable).takeIf { it.size >= 2 }?.let(::reachingGroups).orEmpty()
+
+/**
+ * For each fillet row of [part] that meets others, its group's rows written out, their edges, sizes and the values of
+ * [parameters] they read ([reads]), as one digest: the rows it meets are worked out of its group alone, so the digest
+ * decides them. Written out whole in each row's key, a part of a hundred meeting fillets kept every row's definition in
+ * every other's key, 5 MB of keys for one part of the RC buggy's front suspension (2026-12-02).
+ */
+internal fun joinedOf(part: Part, parameters: Map<String, Quantity>, reads: (Feature) -> Set<String>): Map<FeatureId, String> =
+    meetingGroups(part).flatMap { group ->
+        val written = group.joinToString("\n") { row ->
+            (listOf(row.id, row.definition) + reads(row).filter { it in parameters }.sorted().map { "$it=${parameters.getValue(it).key}" })
+                .toString()
+        }
+        val digest = "rows met " + sha256(written.encodeToByteArray())
+        group.map { it.id to digest }
+    }.toMap()
 
 /** [rows] in groups of one element whose picks reach a face in common, or through others that do; a whole volume's every face. */
 private fun reachingGroups(rows: List<Feature>): List<List<Feature>> {

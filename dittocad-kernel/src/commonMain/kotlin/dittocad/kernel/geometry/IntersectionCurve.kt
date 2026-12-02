@@ -112,7 +112,7 @@ class IntersectionCurve internal constructor(
         val slot = slotFor(t.hashCode(), FOUND_SLOT_BITS)
         found[slot]?.takeIf { it.t == t }?.let { return it.point }
         val knot = searched(trace.numbers.along, t, trace.numbers.count).takeIf { it >= 0 }
-        knot?.let { atKnots[it] }?.let { return it }
+        knot?.let { atKnots[it] ?: touchingEnd(it) }?.let { return it }
         TracingWork.curvePoints += 1
         return meeting.projectOnto(piece.position(at), piece.velocity(at), trace.points[piece.index], startOf(piece.index))
             .also { point ->
@@ -120,6 +120,16 @@ class IntersectionCurve internal constructor(
                 knot?.let { atKnots[it] = point }
             }
     }
+
+    /**
+     * The trace's point at knot [index] where it is an end of it at which the two surfaces all but touch, as at a corner
+     * where two rounds both run out tangent to one face: square to the curve the two lie level with each other there,
+     * and a projection onto both slides along them, a step over the square of the angle they cross at. The end the trace
+     * came to, which it settled on or a corner it was sent to end at, is the curve's point; null where it is not such an end.
+     */
+    private fun touchingEnd(index: Int): Vec3? = trace.points[index].takeIf { end ->
+        !trace.closed && (index == 0 || index == trace.points.size - 1) && meeting.crossingSine(end) < CROSSING
+    }?.also { atKnots[index] = it }
 
     /**
      * The curve's point at each of its [knots], once found: a search for where it meets a surface starts from its knots
@@ -164,6 +174,9 @@ class IntersectionCurve internal constructor(
     /** [derivative] at the curve's point [p], [at] within the trace on its [piece], where the surfaces' gradients are [na] and [nb]. */
     private fun velocityOn(at: Double, piece: TracePiece, p: Vec3, na: Vec3, nb: Vec3): Vec3 {
         val guide = piece.velocity(at)
+        // Where the two all but touch, their normals crossed are rounding and no way at all: the trace's own way, which
+        // it came to the point along, is the curve's there.
+        if ((na cross nb).length <= TOUCHING_SINE * na.length * nb.length) return guide
         val tangent = meeting.tangentAt(p, guide, na, nb)
         return tangent * (((guide dot guide) - piece.offAlongAcceleration(at, p)) / (tangent dot guide))
     }

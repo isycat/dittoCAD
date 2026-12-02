@@ -1,0 +1,105 @@
+package dittocad.kernel.geometry
+
+import dittocad.kernel.math.Vec3
+
+/*
+ * A B-spline surface run on past its sides as its slope carried on: past a side the kernel takes a spline's surface to
+ * be the lines along its slope across that side ([beyond]), and a face that comes to reach out there, as a file's round
+ * once what it ran into is taken off, is given a surface whose own span holds it. Each run-on piece is straight along
+ * the way across the side, one piece of the surface's degree that starts on the side with the slope it had there: the
+ * surface inside its old span, and its parameters there, are as they were.
+ */
+
+/**
+ * This surface run on past each side that one of [points] lies more than [within] past, as far as that point lies past
+ * it; null where none does, or a side asked cannot be run on so: one not clamped, one a surface closes round, or a
+ * rational one whose weights change across the side.
+ */
+fun BSplineSurface.ranOnTo(points: List<Vec3>, within: Double): BSplineSurface? {
+    val reach = DoubleArray(Side.entries.size)
+    points.filter { beyond(it) > within }.forEach { p -> reachedBy(p, within, reach) }
+    if (reach.none { it > 0.0 && it.isFinite() }) return null
+    return Side.entries.fold(this as BSplineSurface?) { surface, side ->
+        val by = reach[side.ordinal]
+        if (by > 0.0) surface?.let { ranOnAt(it, side, by) } else surface
+    }
+}
+
+/** [surface] run on [by] of its parameters past [side] of its span. */
+private fun ranOnAt(surface: BSplineSurface, side: Side, by: Double): BSplineSurface? = when (side) {
+    Side.START_U -> surface.ranOnAtStartU(by)
+    Side.END_U -> surface.ranOnAtEndU(by)
+    Side.START_V -> surface.transposed().ranOnAtStartU(by)?.transposed()
+    Side.END_V -> surface.transposed().ranOnAtEndU(by)?.transposed()
+}
+
+/**
+ * How far, in its parameters, [p] lies out past each side of this surface's span it lies more than [within] past,
+ * each kept in [reach] by the side's place where it is the furthest yet: past a side only where it lies out across
+ * that side, not along it.
+ */
+private fun BSplineSurface.reachedBy(p: Vec3, within: Double, reach: DoubleArray) {
+    val uv = parameters(p)
+    val off = p - point(uv)
+    val (su, sv) = derivatives(uv)
+    val (alongU, alongV) = (off dot su) / (su dot su) to (off dot sv) / (sv dot sv)
+    val sides = mapOf(
+        Side.START_U to Triple(periodU == null && uv.x <= spanU.start, -alongU, su),
+        Side.END_U to Triple(periodU == null && uv.x >= spanU.endInclusive, alongU, su),
+        Side.START_V to Triple(periodV == null && uv.y <= spanV.start, -alongV, sv),
+        Side.END_V to Triple(periodV == null && uv.y >= spanV.endInclusive, alongV, sv),
+    )
+    sides.forEach { (side, past) ->
+        val (at, out, slope) = past
+        if (at && out * slope.length > within) reach[side.ordinal] = maxOf(reach[side.ordinal], out)
+    }
+}
+
+/** Whether u's knots are clamped at its start, its first [degreeU] + 1 one knot. */
+private fun BSplineSurface.clampedAtStartU() = knotsU.take(degreeU + 1).distinct().size == 1
+
+/** Whether u's knots are clamped at its end, its last [degreeU] + 1 one knot. */
+private fun BSplineSurface.clampedAtEndU() = knotsU.takeLast(degreeU + 1).distinct().size == 1
+
+/** Whether the weights of rows [a] and [b] of the net are one: a rational surface runs straight across them where they are. */
+private fun BSplineSurface.weighedAlike(a: Int, b: Int): Boolean = weights?.let { w -> w[a] == w[b] } ?: true
+
+/**
+ * This surface run on [length] of its u past the end of its span: a piece whose rows of points lie along each column's
+ * slope at the end, evenly, so the piece is straight across and leaves the end with the slope the surface had there.
+ */
+private fun BSplineSurface.ranOnAtEndU(length: Double): BSplineSurface? {
+    val n = net.size - 1
+    val p = degreeU
+    if (n < 1 || !clampedAtEndU() || !weighedAlike(n, n - 1)) return null
+    val end = knotsU.last()
+    val rate = p / (end - knotsU[n])
+    val slopes = net[n].indices.map { j -> (net[n][j] - net[n - 1][j]) * rate }
+    val rows = (1..p).map { k -> net[n].indices.map { j -> net[n][j] + slopes[j] * (length * k / p) } }
+    return BSplineSurface(
+        degreeU,
+        degreeV,
+        knotsU.dropLast(1) + List(p + 1) { end + length },
+        knotsV,
+        net + rows,
+        weights?.let { w -> w + List(p) { w[n] } },
+    )
+}
+
+/** This surface run on [length] of its u before the start of its span, as [ranOnAtEndU] runs it on past its end. */
+private fun BSplineSurface.ranOnAtStartU(length: Double): BSplineSurface? {
+    val p = degreeU
+    if (net.size < 2 || !clampedAtStartU() || !weighedAlike(0, 1)) return null
+    val start = knotsU.first()
+    val rate = p / (knotsU[p + 1] - start)
+    val slopes = net[0].indices.map { j -> (net[1][j] - net[0][j]) * rate }
+    val rows = (p downTo 1).map { k -> net[0].indices.map { j -> net[0][j] - slopes[j] * (length * k / p) } }
+    return BSplineSurface(
+        degreeU,
+        degreeV,
+        List(p + 1) { start - length } + knotsU.drop(1),
+        knotsV,
+        rows + net,
+        weights?.let { w -> List(p) { w[0] } + w },
+    )
+}

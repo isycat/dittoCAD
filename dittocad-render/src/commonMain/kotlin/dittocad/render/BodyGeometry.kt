@@ -103,11 +103,12 @@ internal object BodyGeometry {
                 sides.outline = false
                 return@forEach
             }
-            for (index in 0 until edge.points.size - 1) {
-                val from = edge.points[index]
-                sides.a(a, bounded.normalsOf(a), bounded.cornerAt(a, from))
-                sides.b(b, bounded.normalsOf(b), bounded.cornerAt(b, from))
-                line(from, edge.points[index + 1], sides)
+            // Read point by point from the numbers the edge's points are kept as, no vector made.
+            val points = edge.points
+            for (index in 0 until points.size - 1) {
+                sides.a(a, bounded.normalsOf(a), bounded.cornerAt(a, points, index))
+                sides.b(b, bounded.normalsOf(b), bounded.cornerAt(b, points, index))
+                line(points, index, index + 1, sides)
             }
             sides.smooth = false
         }
@@ -330,11 +331,14 @@ private class EdgeFaces(private val mesh: BodyMesh) {
 
     private fun sideKey(a: Int, b: Int): Long = (minOf(a, b).toLong() shl INDEX_BITS) or maxOf(a, b).toLong()
 
-    /** Face number [face]'s corner at [place], or -1 where it is no face or has no corner there. */
-    fun cornerAt(face: Int, place: Vec3): Int {
+    /**
+     * Face number [face]'s corner at the point at [index] of [points], read from their numbers with no vector made, or -1
+     * where it is no face or has no corner there.
+     */
+    fun cornerAt(face: Int, points: List<Vec3>, index: Int): Int {
         if (face < 0) return -1
         val known = corners[face] ?: PlaceIndex(mesh.faces[face].positions).also { corners[face] = it }
-        return known.at(place)
+        return known.at(points.xAt(index), points.yAt(index), points.zAt(index))
     }
 
     /** Face number [face]'s normals at its corners, or none where it is no face. */
@@ -379,6 +383,9 @@ private class PlaceIndex(private val places: List<Vec3>) {
 
     /** The index of [place], or -1 where it is none of the places. */
     fun at(place: Vec3): Int = slots[slotOf(place.x, place.y, place.z)]
+
+    /** The index of the place at [x], [y] and [z], or -1 where it is none of the places. */
+    fun at(x: Double, y: Double, z: Double): Int = slots[slotOf(x, y, z)]
 
     /**
      * The slot the place at [x], [y] and [z] is in, or the empty one it would go in: hashed and compared as a [Vec3] is,

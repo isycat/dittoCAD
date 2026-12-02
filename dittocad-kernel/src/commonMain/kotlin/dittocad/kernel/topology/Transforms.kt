@@ -117,21 +117,30 @@ internal class Moving<T : Any>(private val move: () -> T) :
     }
 }
 
-/** What [AtRest] keeps of this body: its moved surfaces and curves, and what its surfaces and curves read of their shapes. */
+/**
+ * What [AtRest] keeps of this body: its lookups, what is worked out of its faces and kept with its edges, its moved
+ * surfaces and curves, and what its surfaces and curves read of their shapes.
+ */
 internal fun Body.heldAtRest(into: MutableSet<Forgettable>) {
+    into += lookupsHeld
     for (face in faces) {
+        face.workHeld?.let {
+            into += it
+            it.laidHeld?.let(into::add)
+        }
         (face.surfaceHeld as? Forgettable)?.let(into::add)
         if (face.surfaceKnown) (face.surface as? BSplineSurface)?.let { into += it.shapeRead }
     }
     for (edge in edges) {
+        edge.readsHeld?.let(into::add)
         (edge.curveHeld as? Forgettable)?.let(into::add)
         if (edge.curveHeld.isInitialized()) (edge.curve as? BSplineCurve)?.readKept?.let(into::add)
     }
 }
 
 /**
- * Lets go of what was read of this body's shapes, and what was moved of its surfaces and curves: read again, the same,
- * when next asked for. A collision search lets go of a part's once no pair left reads it.
+ * Lets go of what was read of this body's shapes, what was moved of its surfaces and curves, and what was worked out of
+ * its faces and kept with its edges: worked out again, the same, when next asked for. A collision search lets go of a part's once no pair left reads it.
  */
 fun Body.letGoOfReads() {
     val held = HashSet<Forgettable>()
@@ -157,3 +166,25 @@ private val Transform.isRigid: Boolean
 
 // How near to right angles and unit length a rigid motion's rows are, far below anything a mesh shows.
 private const val RIGID = 1e-12
+
+/**
+ * A value made when first asked, by whichever thread asks first (two at once make it alike, and either is kept), and
+ * listed to be let go at rest ([AtRest]): made again, the same, when next asked.
+ */
+internal class TillRest<T : Any>(private val make: () -> T) :
+    Lazy<T>,
+    Forgettable {
+    @Volatile
+    private var known: T? = null
+
+    override val value: T get() = known ?: make().also {
+        known = it
+        AtRest.list(this)
+    }
+
+    override fun isInitialized(): Boolean = known != null
+
+    override fun forget() {
+        known = null
+    }
+}

@@ -17,25 +17,28 @@ import dittocad.kernel.topology.withLoops
 /**
  * A blended body where blends meet across a face they leave nothing of, as a rib's two top edges rounded by half its
  * width: their contacts on the face lie on one line, the face's edges between them have no length, and each joint made
- * its own corner where they meet. Corners at one place are one ([Vertex]); an edge of no length is no edge; two edges
- * between the same corners along one curve are one; a face left bounded by nothing but such edges, each used both
- * ways, is gone. Two blends of one surface left sharing an edge there are one face, the round that fills the way
- * between the walls: under the first's name, answering to both. A body with no such place is [body] itself.
+ * its own corner where they meet. A corner a blend made at one place with another is one with it ([Vertex]); an edge of
+ * no length is no edge; two edges between the same corners along one curve, each running through the other's middle,
+ * are one; a face left bounded by nothing but such edges, each used both ways, is gone. Two blends of one surface left
+ * sharing an edge there are one face, the round that fills the way between the walls: under the first's name,
+ * answering to both. A body with no such place is [body] itself.
  */
 internal class MetAcross(private val body: Body, private val made: Set<FaceName>, private val tolerance: Tolerance) {
     private val corners: Map<Vertex, Vertex> = run {
-        val all = body.faces.flatMap { face -> face.edges.flatMap { listOf(it.startVertex, it.endVertex) } }.distinct()
+        val ends = { faces: List<Face> -> faces.flatMap { face -> face.edges.flatMap { listOf(it.startVertex, it.endVertex) } }.distinct() }
+        val blends = ends(body.faces.filter { it.name in made })
         // Corners fall in cells a tolerance wide: one within a tolerance of another lies in its cell or a neighbour.
         val cells = HashMap<Triple<Long, Long, Long>, MutableList<Vertex>>()
         val cellOf = { v: Vertex -> v.position.let { Triple(cell(it.x), cell(it.y), cell(it.z)) } }
-        all.associateWith { vertex ->
+        val nearest = { vertex: Vertex ->
             val (x, y, z) = cellOf(vertex)
-            val near = (-1L..1L).flatMap { i ->
-                (-1L..1L).flatMap { j -> (-1L..1L).flatMap { k -> cells[Triple(x + i, y + j, z + k)].orEmpty() } }
-            }
-            near.firstOrNull { it.position.distanceTo(vertex.position) <= tolerance.linear }
-                ?: vertex.also { cells.getOrPut(Triple(x, y, z)) { ArrayList() } += it }
+            (-1L..1L).flatMap { i -> (-1L..1L).flatMap { j -> (-1L..1L).flatMap { k -> cells[Triple(x + i, y + j, z + k)].orEmpty() } } }
+                .firstOrNull { it.position.distanceTo(vertex.position) <= tolerance.linear }
         }
+        // Only where a blend made a corner do corners come together: two the body already had apart, as either end of
+        // a file's sliver edge, stay apart.
+        val welded = blends.associateWith { vertex -> nearest(vertex) ?: vertex.also { cells.getOrPut(cellOf(it)) { ArrayList() } += it } }
+        ends(body.faces).associateWith { vertex -> welded[vertex] ?: nearest(vertex) ?: vertex }
     }
 
     private fun cell(value: Double): Long = kotlin.math.floor(value / tolerance.linear).toLong()
@@ -78,10 +81,11 @@ internal class MetAcross(private val body: Body, private val made: Set<FaceName>
     private fun keptUse(edge: Edge): Coedge? = edges.getOrPut(edge) {
         val (from, to) = corners.getValue(edge.startVertex) to corners.getValue(edge.endVertex)
         if (from === to && !edge.isClosed && edge.midpoint.distanceTo(from.position) <= tolerance.linear) return@getOrPut null
+        // One edge only where each runs through the other's middle within its span: the two halves of a circle between
+        // the same two corners lie on one curve and are two edges.
         val same = keptEdges.firstOrNull { other ->
             ((other.startVertex === from && other.endVertex === to) || (other.startVertex === to && other.endVertex === from)) &&
-                other.midpoint.distanceTo(edge.curve.point(edge.curve.parameter(other.midpoint))) <= tolerance.linear &&
-                edge.midpoint.distanceTo(other.curve.point(other.curve.parameter(edge.midpoint))) <= tolerance.linear
+                at(edge, other.midpoint) != null && at(other, edge.midpoint) != null
         }
         when {
             same != null -> Coedge(same, same.startVertex === from)

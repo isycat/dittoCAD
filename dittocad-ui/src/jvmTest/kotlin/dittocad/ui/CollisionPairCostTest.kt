@@ -40,12 +40,13 @@ class CollisionPairCostTest {
     }
 
     /**
-     * Cubes whose meshes show them deep in each other collision before a Boolean is run for them: each said to overlap at once, how
-     * much measured once every pair has its answer, as much as measured outright. The RC buggy's search spent nine
-     * tenths of its time making the overlap of parts its meshes already showed collided.
+     * Cubes whose meshes show them deep in each other collide before a Boolean is run for them: each said to overlap at
+     * once, and how much measured only once wanted, as much as measured outright: one shown or picked first, the rest
+     * when every one is wanted, as while nothing else runs (decisions, 2026-12-02). The RC buggy's search spent nine
+     * tenths of its time making the overlap of parts its meshes already showed collided, and then four tenths measuring.
      */
     @Test
-    fun aCollisionItsMeshesShowIsToldBeforeItIsMeasured() {
+    fun aCollisionItsMeshesShowIsToldAtOnceAndMeasuredOnlyOnceWanted() {
         val opened = Session(row(4), "row")
         val meshOf = { id: PartId, body: dittocad.kernel.topology.Body -> opened.resultOf(id).meshes.byBody[body]?.first }
         val search = Colliding.Search(
@@ -57,12 +58,25 @@ class CollisionPairCostTest {
             meshTolerance = Session.CHORD_TOLERANCE,
         )
         val start = Booleans.runs
-        while (!search.settling) search.step()
+        while (!search.done) search.step()
         // Each cube only touches the one two along, which only the kernel tells from a thin overlap.
         assertEquals(start + 2, Booleans.runs, "no Boolean for what the meshes show, one for each pair that only touches")
         val told = search.found().collisions
         assertEquals(3, told.size, "each cube said to collide with the one before")
         assertTrue(told.all { it.volume.isNaN() }, "how much not yet measured")
+        assertEquals(3, search.unmeasured)
+        val picked = told[1]
+        search.measureFirst(picked.a to picked.b)
+        while (!search.done) search.step()
+        assertEquals(start + 2 + 1, Booleans.runs, "the collision picked measured, and no other")
+        assertEquals(
+            listOf(500.0),
+            search.found().collisions.map { it.volume }.filterNot(Double::isNaN).map {
+                kotlin.math.round(it * 1e6) /
+                    1e6
+            },
+        )
+        search.measuringAll = true
         while (!search.done) search.step()
         assertEquals(start + 2 + 3, Booleans.runs, "each collision measured once")
         assertEquals(List(3) { 500.0 }, search.found().collisions.map { it.volume }.map { kotlin.math.round(it * 1e6) / 1e6 })

@@ -1219,8 +1219,8 @@ private const val SIDE_HALVINGS = 40
 
 /**
  * The marks at which [run] passes from one piece of [patch] to the next, each found between the two knots of the run
- * whose points lie either side of the line between the pieces. A run along such a line, its points on it as nearly as
- * [ON_BREAK] of the patch's span, passes none there.
+ * whose points lie either side of the line between the pieces, or at a knot on that line. A run along such a line, its
+ * points on it as nearly as [ON_BREAK] of the patch's span, passes none there.
  */
 private fun pieceChanges(run: Run, patch: BSplineSurface, feet: List<Vec2>): List<Double> {
     val ways = listOf(
@@ -1229,11 +1229,17 @@ private fun pieceChanges(run: Run, patch: BSplineSurface, feet: List<Vec2>): Lis
     )
     return ways.flatMap { way ->
         val near = (way.breaks.last() - way.breaks.first()) * ON_BREAK
-        run.marks.indices.zipWithNext().flatMap { (from, to) ->
+        val onBreak = feet.map { foot -> way.breaks.firstOrNull { abs(way.near(way.of(foot), it) - it) <= near } }
+        // A knot on a line between pieces, as a trace's knots are where it was traced piece by piece, is where the run
+        // passes from one to the next, unless the knots either side lie on that line too and the run runs along it.
+        val atKnots = (1 until feet.lastIndex).filter { k ->
+            onBreak[k] != null && onBreak[k - 1] != onBreak[k] && onBreak[k + 1] != onBreak[k]
+        }.map { run.marks[it] }
+        atKnots + run.marks.indices.zipWithNext().flatMap { (from, to) ->
             val start = way.of(feet[from])
             val end = way.near(way.of(feet[to]), start)
             between(way.breaks, start, end, way.period).drop(1).dropLast(1)
-                .filter { abs(start - it) > near || abs(end - it) > near }
+                .filter { abs(start - it) > near && abs(end - it) > near }
                 .map { level ->
                     monotoneRoot({ way.near(way.of(patch.parameters(run.at(it).point)), level) - level }, run.marks[from], run.marks[to])
                 }

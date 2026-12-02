@@ -167,3 +167,19 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
   drawn on a face's plane is linked to that spot of the face's plane, past the face's edges too.
 - **Construction held only by one sketch's points is listed under that sketch,** found from its links, with nothing
   stored (decision 6).
+
+## 2026-12-02
+
+### Decided by Fable while the owner was away; hers to reverse
+
+- **A full round comes off as a flat end at its far point.** A full round is one round from wall to wall whose walls
+  would meet further past it than they lie apart across it, or never meet: a slot's round end, a rib's round top.
+  Deleting it leaves a flat end through the round's far point, square to the line halfway between its walls, and each
+  wall carried on along its own surface to that end. A rib whose walls lean keeps their lean; the walls are not run
+  on to wherever they would meet.
+- **A collision is listed as soon as it is proven, and measured only once wanted.** The search proves two parts
+  overlap from a point proven inside both, and lists them at once, its volume shown as still being measured. Its volume
+  and overlap are worked out when the collision is shown or picked, before anything else, and otherwise one at a time
+  while nothing else runs, the least work first. The warnings list the measured largest first and the rest after them in
+  the order found, each moving into place as it is measured. Measuring every collision was about 40% of the RC buggy's
+  search.

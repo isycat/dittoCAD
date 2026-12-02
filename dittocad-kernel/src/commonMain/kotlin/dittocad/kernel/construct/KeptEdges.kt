@@ -26,6 +26,7 @@ internal class KeptEdges(
     private val edgesAt: Map<Vertex, List<Edge>>,
     private val made: MadeAnew,
     private val tolerance: Tolerance,
+    private val fileLoose: (Curve) -> Double = { 0.0 },
 ) {
     /** The curves of [whole]'s edges, each with the names of the two faces it lay between. */
     private val curvesBetween: Map<Curve, List<Set<FaceName>>> by lazy {
@@ -57,7 +58,10 @@ internal class KeptEdges(
         val faces = facesAt.getValue(vertex)
         val edges = edgesAt.getValue(vertex)
         if (faces.size < CORNER_FACES || !faces.all(stays) || !edges.all(::kept)) return false
-        val reach = { edge: Edge -> maxOf(tolerance.linear, strayOf(edge)) }
+        // An edge lies off its faces as loosely as the file wrote its curve, and no more: a curve that lay between other
+        // faces, as a fillet's rail left between the faces it rounded once it closed up, lies off them by the fillet's
+        // depth, which places no corner.
+        val reach = { edge: Edge -> maxOf(tolerance.linear, minOf(strayOf(edge), looseReach(fileLoose(edge.curve)))) }
         // Each edge's curve reaches the corner at its own end there: one whose corner the closing moved has to be met anew.
         val reached = edges.all { edge ->
             listOf(edge.startVertex to edge.start, edge.endVertex to edge.end).filter { it.first === vertex }
