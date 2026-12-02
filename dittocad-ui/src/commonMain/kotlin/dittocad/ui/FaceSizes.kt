@@ -1,3 +1,6 @@
+// It works a face's main sizes out where its solid stands, then draws them where its key is ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import androidx.compose.runtime.snapshots.Snapshot
@@ -21,6 +24,8 @@ import dittocad.model.evaluation.makerOf
 import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
+import dittocad.viewport.drawnWith
 import kotlin.concurrent.Volatile
 import kotlin.math.PI
 import kotlin.math.abs
@@ -42,7 +47,7 @@ fun mainSizes(key: FaceKey, over: (Vec3) -> Over, up: Vec3, notation: Notation):
 
 /** [mainSizes], found once: only where each goes is chosen for what a view draws it over and which way is up. */
 internal fun mainSizesPlaced(key: FaceKey, notation: Notation): ((over: (Vec3) -> Over, up: Vec3) -> List<Annotation>)? =
-    mainGroups(key, notation).takeIf { it.isNotEmpty() }?.let { groups ->
+    mainGroups(key, notation).takeIf { it.isNotEmpty() }?.map { it.drawnWith(key) }?.let { groups ->
         { over, up -> groups.map { best(it.options, over, up, emptySet()) } }
     }
 
@@ -57,7 +62,7 @@ fun mainSizesOf(faces: List<FaceKey>, over: (Vec3) -> Over, up: Vec3, notation: 
 internal fun mainSizesOfPlaced(faces: List<FaceKey>, notation: Notation): (over: (Vec3) -> Over, up: Vec3) -> List<Annotation> {
     val shared = faces.flatMap { it.face.edges.distinct() }.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
     val merged = mutableListOf<MainSize>()
-    faces.flatMap { mainGroups(it, notation) }.forEach { group ->
+    faces.flatMap { face -> mainGroups(face, notation).map { it.drawnWith(face) } }.forEach { group ->
         val same = merged.indexOfFirst { kept -> kept.options.any { (edge, _) -> edge != null && group.options.any { it.first === edge } } }
         if (same < 0) merged += group else merged[same] = MainSize(merged[same].counts, merged[same].options + group.options)
     }
@@ -65,7 +70,10 @@ internal fun mainSizesOfPlaced(faces: List<FaceKey>, notation: Notation): (over:
 }
 
 /** One of a face's main sizes: how much of its outline it counts for, and each edge it can be drawn on with its size there. */
-internal class MainSize(val counts: Double, val options: List<Pair<Edge?, Annotation>>)
+internal class MainSize(val counts: Double, val options: List<Pair<Edge?, Annotation>>) {
+    /** These sizes, worked out where [key]'s solid stands, drawn where [key] is. */
+    fun drawnWith(key: FaceKey) = MainSize(counts, options.map { (edge, size) -> edge to size.drawnWith(key) })
+}
 
 /**
  * [key]'s main sizes, before each is given its place: the same whichever way the view looks, so the last few are kept
@@ -304,7 +312,7 @@ fun Session.faceSizeFields(face: FaceKey): List<Pair<Annotation, DrivenSize?>> {
         )
     }.orEmpty()
     // A curved face's sizes are those of its feature that lie on it: a cylinder's radius and height.
-    val own = (face.face.surface as? Plane)?.let { mainSizes(face, { Over.AIR }, camera.up, Units.shown) }
+    val own = face.takeIf { it.isOn(Plane::class) }?.let { mainSizes(view.shown.asDrawn(it), { Over.AIR }, camera.up, Units.shown) }
         ?: return driven.map { it.annotation to it }
     // A blend's face: the blend's size, then the face's own sizes it does not stand for.
     if (feature?.definition is BlendFeature) {

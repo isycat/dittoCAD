@@ -11,6 +11,7 @@ import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.math.nearest
 import dittocad.kernel.topology.LOOSEST_FIT
+import dittocad.kernel.topology.MovedCopies
 import kotlin.concurrent.Volatile
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -29,6 +30,11 @@ internal object BasisWork {
     /** The times a curve was measured at a parameter for its chords: its point, how fast it moves and how much it bends. */
     var bent: Long = 0L
 }
+
+/** How many times the nearest point of a B-spline curve to another was searched for, over the process's life: counted, never timed. */
+@kotlin.concurrent.Volatile
+var splineNearestSought = 0L
+    private set
 
 /**
  * Stretches of a parameter end to end, stretch i from [start] to [end], read as numbers: a search reads its stretch's
@@ -705,8 +711,9 @@ data class BSplineCurve(val degree: Int, val knots: List<Double>, val points: Li
     private class Jet(val point: Vec3, val first: Vec3, val second: Vec3)
 
     /** How many times the curve has been evaluated: the work asked of it, the same on every machine. */
-    var evaluations = 0L
-        private set
+    val evaluations: Long get() = evaluated.count
+
+    private val evaluated = WorkCounted()
 
     /**
      * The sums at [t] of the control points and of their weights, each under the basis functions derived up to
@@ -714,7 +721,7 @@ data class BSplineCurve(val degree: Int, val knots: List<Double>, val points: Li
      * next evaluation ([evaluationScratch]). Every point of the curve comes through here.
      */
     private fun sums(t: Double, order: Int, before: Boolean = false): DoubleArray {
-        evaluations++
+        evaluated.add()
         val functions = (order + 1) * HOMOGENEOUS
         val sums = evaluationScratch(functions + (order + 1) * basis.width)
         val span = basis.fill(t, order, before, sums, functions)
@@ -799,10 +806,20 @@ data class BSplineCurve(val degree: Int, val knots: List<Double>, val points: Li
 
         val measured: Measured by lazy(LazyThreadSafetyMode.PUBLICATION) { Measured() }
 
+        override val inUse: Boolean get() = uses > 0 || heldBy?.inUse == true
+
         override fun forget() {
             if (readNow === this) readNow = null
         }
     }
+
+    /** How many edges of bodies in use hold the curve as given ([AtRest.comeToRest]): counted at rest alone. */
+    @Volatile
+    internal var uses = 0
+
+    /** The move that made the curve, where it was moved as first read: what is read of it is kept while that is in use. */
+    @Volatile
+    internal var heldBy: Forgettable? = null
 
     @Volatile
     private var readNow: CurveRead? = null
@@ -828,6 +845,7 @@ data class BSplineCurve(val degree: Int, val knots: List<Double>, val points: Li
      * back holds a nearest on each of its turns. The nearest is kept.
      */
     override fun parameter(p: Vec3): Double {
+        splineNearestSought++
         val start = nearestSeed(p)
         val first = refined(p, start)
         val gap = point(first).distanceTo(p)
@@ -952,7 +970,10 @@ data class BSplineCurve(val degree: Int, val knots: List<Double>, val points: Li
         return t
     }
 
-    override fun transformed(transform: Transform) = BSplineCurve(degree, knots, points.map(transform::point), weights)
+    override fun transformed(transform: Transform): BSplineCurve {
+        MovedCopies.countNet()
+        return BSplineCurve(degree, knots, points.map(transform::point), weights)
+    }
 
     /** Where the height along [axis] turns between two of a spread of parameters; a piece of degree 3 turns twice at most. */
     override fun extremes(axis: Vec3): List<Double> = extremesKnown[axis] ?: extremesAlong(axis).also { extremesKnown += axis to it }
@@ -1343,9 +1364,9 @@ data class BSplineSurface(
      * How many times the surface has been evaluated, and the pieces made of it that are asked in its stead: the work
      * asked of it, the same on every machine.
      */
-    val evaluations: Long get() = asked + made().sumOf { it.evaluations }
+    val evaluations: Long get() = asked.count + made().sumOf { it.evaluations }
 
-    private var asked = 0L
+    private val asked = WorkCounted()
 
     /** The surfaces made of this one so far and asked in its stead: the surface parted, or else its smooth pieces. */
     private fun made(): List<BSplineSurface> = when {
@@ -1369,7 +1390,7 @@ data class BSplineSurface(
      */
     private fun sums(atU: Double, v: Double, order: Int, beforeU: Boolean = false, beforeV: Boolean = false): DoubleArray {
         val u = if (closedU && (atU < basisU.from || atU > basisU.to)) wrapped(atU, basisU.from, basisU.to - basisU.from) else atU
-        asked++
+        asked.add()
         val inV = IN_U + (order + 1) * basisU.width
         val rows = inV + (order + 1) * basisV.width
         val rowSums = (degreeU + 1) * (order + 1) * HOMOGENEOUS
@@ -1426,13 +1447,14 @@ data class BSplineSurface(
      * What [runOnPastBorders] last made of this surface, and for how far and to what tolerance: each step of a drag of a
      * face beside it asks again, and a surface made anew has every bend and search worked out again.
      */
+    @Volatile
     internal var runOnKnown: Pair<Pair<Double, Tolerance>, BSplineSurface>? = null
 
     /**
      * The branches this surface was followed along where it meets another, by the two surfaces: two faces that both stay
      * through a move meet where they met, and each trial move of a range would follow them again ([Shells.moveRange]).
      */
-    internal val metKept = HashMap<Set<Surface>, MutableList<Curve>>()
+    internal val met = MetKept()
 
     /** How it bends, read once of its shape and shared with every copy of it a thread traces on ([unshared]). */
     internal var shapeRead = ShapeRead()
@@ -1693,8 +1715,9 @@ data class BSplineSurface(
     private fun found(p: Vec3): FoundNearest = last.of(p) ?: nearest(p).also(last::keep)
 
     /** How many nearest points have been searched for from the whole spread: the work [parametersNear] spares. */
-    internal var searches = 0L
-        private set
+    internal val searches: Long get() = searched.count
+
+    private val searched = WorkCounted()
 
     /**
      * The parameters of [p], searched for first from [near], as a point beside it along an edge has them: where that
@@ -1712,7 +1735,7 @@ data class BSplineSurface(
      */
     private fun nearest(p: Vec3): FoundNearest {
         stillWanted()
-        searches++
+        searched.add()
         val seed = nearestSeed(p)
         val first = searchedFrom(p, seed.uv)
         val gap = steppings.settledGap(first.x, first.y) { point(first).distanceTo(p) }
@@ -1792,8 +1815,9 @@ data class BSplineSurface(
     }
 
     /** How many of the spread searches for a nearest have modelled where a step from each heads: the most a far point asks. */
-    internal var modelled = 0L
-        private set
+    internal val modelled: Long get() = headsModelled.count
+
+    private val headsModelled = WorkCounted()
 
     /**
      * The search to start from the [i]-th of the spread along u and the [j]-th along v, the part of the surface beside
@@ -1812,7 +1836,7 @@ data class BSplineSurface(
 
     /** Into [dip], where a step from the [i]-th of the spread along u and the [j]-th along v heads for [p]; nowhere past [MODEL_REACH] steps. */
     private fun heads(i: Int, j: Int, p: Vec3, dip: Dip) {
-        modelled++
+        headsModelled.add()
         val startU = basisU.samples[i]
         val startV = basisV.samples[j]
         val value = spreadAt(i, j)
@@ -2021,6 +2045,7 @@ data class BSplineSurface(
      * normal, the derivatives crossed, round; u run the other way turns it back.
      */
     override fun transformed(transform: Transform): BSplineSurface {
+        MovedCopies.countNet()
         val moved = net.map { it.map(transform::point) }
         return if (transform.reflects) {
             BSplineSurface(degreeU, degreeV, basisU.reversedKnots(), knotsV, moved.reversed(), weights?.reversed())
@@ -2865,8 +2890,9 @@ private class KeptLevel {
     private var seenV = Double.NaN
     private var seenKey = -1
 
-    var summed = 0L
-        private set
+    val summed: Long get() = rowsSummed.count
+
+    private val rowsSummed = WorkCounted()
 
     /** Into [sums] from [at], the row sums at [v] that [key] names where this thread keeps them: whether it does. */
     fun read(sums: DoubleArray, v: Double, key: Int, at: Int): Boolean {
@@ -2878,7 +2904,7 @@ private class KeptLevel {
 
     /** The row sums at [v] that [key] names, just summed into the [size] places of [sums] from [at]: kept if asked twice running. */
     fun summed(sums: DoubleArray, v: Double, key: Int, at: Int, size: Int) {
-        summed++
+        rowsSummed.add()
         if (seenV == v && seenKey == key) {
             val thread = evaluatingThread()
             (level?.takeIf { it.owner === thread } ?: LevelRows(thread).also { level = it }).keep(v, key, sums, at, size)

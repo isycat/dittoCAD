@@ -1,6 +1,12 @@
+// It checks solids where they stand ([InPart]).
+// It checks where bodies are drawn from where they stand.
+@file:OptIn(MeshPlacing::class, InPart::class)
+
 package dittocad.desktop
 
 import dittocad.ui.frame
+import dittocad.viewport.InPart
+import dittocad.viewport.MeshPlacing
 import dittocad.viewport.Picking
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Image

@@ -57,6 +57,8 @@ val appJvmOptions = listOf(
     "-XX:MaxHeapFreeRatio=30",
     "-XX:MinHeapFreeRatio=10",
     "-XX:G1PeriodicGCInterval=5000",
+    // No hsperfdata file in the system's temporary folder for each run: nothing reads it.
+    "-XX:-UsePerfData",
 )
 
 application {
@@ -92,6 +94,17 @@ tasks.processResources {
 tasks.test {
     // Off-screen rendering only: the tests draw into images and never open a window.
     systemProperty("java.awt.headless", "true")
+}
+
+// Every JVM the build starts with the app's classes finds wgpu's library where the root build puts it: started without,
+// wgpu4k extracts its own copy into the first folder of java.library.path, the JDK's own bin, which every later JVM on
+// that JDK then loads in place of the build's.
+listOf(tasks.withType<Test>(), tasks.withType<JavaExec>()).forEach { started ->
+    started.configureEach {
+        dependsOn(rootProject.tasks.named("wgpuLibrary"))
+        val wgpu = rootProject.layout.buildDirectory.dir("native/wgpu").get().asFile.path
+        (this as JavaForkOptions).systemProperty("java.library.path", wgpu)
+    }
 }
 
 /** Renders the window's content off-screen to images, without opening a window: `gradlew :dittocad-desktop:snapshot`. */

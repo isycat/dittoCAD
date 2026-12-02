@@ -46,7 +46,8 @@ class PartSwitchWorkTest {
         val document = documentOf(parts)
         val engineRuns = Executors.newSingleThreadExecutor()
         val handed = ConcurrentLinkedQueue<() -> Unit>()
-        val session = Session(document, "blocks", null, EngineThread(deliver = { handed.add(it) }, engine = engineRuns))
+        val engines = EngineThread(deliver = { handed.add(it) }, engine = engineRuns)
+        val session = Session(document, "blocks", null, engines)
         val settle = { while (session.evaluating || handed.isNotEmpty()) handed.poll()?.invoke() ?: Thread.sleep(1) }
         settle()
         session.view.enterPart(null)
@@ -67,7 +68,7 @@ class PartSwitchWorkTest {
         val before = allocated()
         repeat(SWITCHES) { switch() }
         val bytes = (allocated() - before) / SWITCHES
-        engineRuns.shutdown()
+        engines.close()
         return bytes
     }
 

@@ -436,7 +436,10 @@ number, kept for each part with the document: saved with it, and found again by 
   Setting it with nothing selected empties it, and its name goes with it.
 - **1 to 9** selects the group, replacing the selection. **Shift+1 to Shift+9** adds it to the selection, where the
   two can be picked together (faces, edges and vertices together; volumes and elements together). Pressing the number
-  of the group that is selected already frames the view on it. A number whose group holds nothing does nothing.
+  of the group that is selected already frames the view on it, first entering the lowest edit context that holds
+  everything in the group where another is open: the element its picks were made in, the part where they were made in
+  several, the document looked at whole for a group of parts. A feature open in its own context stays open
+  (GroupContextTest). A number whose group holds nothing does nothing.
 - A group holds its picks by reference, as the selection does: they follow edits, and a pick whose face or element is
   gone drops out of the group; a group left with nothing goes.
 - While a group is selected, its name shows in the heads-up place as editable text with a pencil
@@ -447,7 +450,7 @@ number, kept for each part with the document: saved with it, and found again by 
 - The standard views are on the number pad: Num 1 front (Ctrl+Num 1 back), Num 3 right (Ctrl+Num 3 left), Num 7 top
   (Ctrl+Num 7 bottom), Num 0 isometric.
 
-Held by SelectionGroupTest.
+Held by SelectionGroupTest and GroupContextTest.
 
 ## 8. Confirm, cancel, back out
 
@@ -817,8 +820,15 @@ Already built, each held by its test:
   Every other preference kept between runs (which sizes a face shows, when handles show, edge smoothing, selection
   through objects) is in Settings, View, and not in the menu (report 499): WindowContentTest, ViewSettingsTest.
 - F12 (Report a bug) takes a screenshot of the window's own pixels, before anything opens over it, then a dialog shows
-  it to crop by a drag (a click keeps all of it) with the description field already taking the keys; Ctrl+Enter saves,
-  Escape closes. The report goes in a numbered folder where Settings, Bug reports, says, and a notice names it:
+  it to mark up, with the description field already taking the keys; Ctrl+Enter saves, Escape closes. Its bar holds
+  the markup tools, one letter each while a report is open (the **In a bug report** key scope, narrowest of all): select
+  (S), crop (C), pen (P), highlighter (H), arrow (A), rectangle (R), ellipse (E), text (T), pixelate (X) and redact
+  (D), then the colours, three widths, Delete, Undo and Redo. A drag draws; the mark drawn stays picked, its handles
+  reshape it and a drag on it moves it, with any tool. Shift keeps a box square and a line at 45° steps. Text is typed
+  where clicked, Enter ends it. Every change is one undo step of the report's own, named in Undo's tooltip. Escape
+  ends the text being typed, then takes back a drag, then lets go of the mark picked, then closes. The marks are drawn
+  into the filed screenshot by the code that drew them in the dialog; report.md lists them, and a report marked with
+  neither pixelate nor redact keeps the unmarked picture too: ReportMarkupTest. The report goes in a numbered folder where Settings, Bug reports, says, and a notice names it:
   BugReportTest (owner, 2026-11-16).
 
 - **Warnings wait behind one sign** (report 573). Something worth
@@ -1136,11 +1146,14 @@ has a test:
   title) is not said again in another place. The editing path starts at the part: the document's name is on its tab,
   and the way back out to it is the path's close button and Escape (WindowContentTest).
 - **A panel's header adds only to what the panel lists**. Beside its title, a panel's header has only the one plus that adds to what it
-  lists: the elements panel's plus offers Add part and Add assembly (an element holding what is put in it, at the top of the part). Commands that make something with a place of
-  its own (New drawing, which opens its sheet in a tab; New document) are in the menu behind the hamburger, with their
-  keys and in the palette (WindowContentTest). The hamburger holds the app's and the document's commands alone: no tool that
-  models (a solid, construction geometry, a sketch, an element, Delete, a view command) is in it; those are on the
-  toolbar, in hold menus, beside the selection, on their keys and in the palette (owner report 657).
+  lists: the elements panel's plus offers Add part and Add assembly (an element holding what is put in it, at the top of the part). New drawing is on its key and in the palette.
+- **The hamburger holds files and the app** (owner, 2026-12-02, replacing her 2026-11-16 placement of New drawing and
+  Add part there): New document, Open, Save, Save as, Save as Project Folder, Export, Print, Close tab; the imports;
+  the palette, Settings and Report a bug. Nothing that is on the title bar already (Undo, Redo, the new tab's +), and
+  nothing that models (a solid, construction geometry, a sketch, an element, a part, a drawing, Delete, a view
+  command): those are on the toolbar, in hold menus, beside the selection, on their keys and in the palette (owner
+  report 657). With no document in front, as on the start tab, it lists only what runs there: Save, Export, Print and
+  the like are not shown, never shown greyed (AppMenuTest).
 
 - **A list of items, each deleted on its own** (reports 584, 672). A list has a heading (a face's "Face adjustments").
   Each item is a bounded card, headed by its title in the title style (never grey caption text), with an icon alone

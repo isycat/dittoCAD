@@ -72,7 +72,7 @@ internal class LeaningWalls(private val body: Body, private val thickness: Doubl
 
     private fun flatWall(opened: Face, wall: Face, name: (FaceName) -> String): Wall {
         val edge = opened.edges.single { wall in facesOf.getValue(it) }
-        val out = wall.normalAt(edge.midpoint)
+        val out = wall.normalAtMiddleOf(edge)
         val along = (edge.endVertex.position - edge.startVertex.position).normalized()
         val across = out cross along
         val middle = wall.loops.flatMap { loop -> loop.coedges.map { it.startVertex.position } }.let { corners ->
@@ -86,13 +86,13 @@ internal class LeaningWalls(private val body: Body, private val thickness: Doubl
         // A face that runs smoothly on from the leaning one, as a chamfer's cone round a corner, ends the wall where it
         // begins; one that turns back into the body would have the block cut what is not under the leaning face.
         others.firstOrNull { (other, beyond) ->
-            val normal = beyond.normalAt(other.midpoint)
+            val normal = beyond.normalAtMiddleOf(other)
             (out dot normal) < 1.0 - SMOOTH_NORMALS && ((middle - other.midpoint) dot normal) >= 0.0
         }?.let { refuse(opened, wall, "meets ${it.second.name} in an edge that does not stand out of the body") }
-        val cosine = out dot opened.normalAt(edge.midpoint)
-        val sine = (out cross opened.normalAt(edge.midpoint)).length
+        val cosine = out dot opened.normalAtMiddleOf(edge)
+        val sine = (out cross opened.normalAtMiddleOf(edge)).length
         val towards = thickness * (1.0 + maxOf(0.0, cosine / sine))
-        val spread = others.maxOfOrNull { (other, beyond) -> halfTangent(out dot beyond.normalAt(other.midpoint)) } ?: 0.0
+        val spread = others.maxOfOrNull { (other, beyond) -> halfTangent(out dot beyond.normalAtMiddleOf(other)) } ?: 0.0
         val away = thickness * (1.0 + spread)
         val corners = wall.loops.flatMap { loop -> loop.coedges.map { it.startVertex.position - edge.midpoint } }
         val up = if (((edge.midpoint - middle) dot across) > 0.0) 1.0 else -1.0

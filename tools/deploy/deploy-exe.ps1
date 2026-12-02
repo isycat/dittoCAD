@@ -81,7 +81,7 @@ $java = "$img\runtime\bin\java.exe"
 # As the app's own options (appJvmOptions in dittocad-desktop/build.gradle.kts), so what is trained is what runs.
 $scratchHome = Join-Path $home_ 'home'
 New-Item -ItemType Directory -Force $scratchHome | Out-Null
-$jvm = @('-Djpackage.app-version=1.0', "-Duser.home=$scratchHome", '--enable-native-access=ALL-UNNAMED', '-XX:+ExplicitGCInvokesConcurrent', '-XX:GCTimeRatio=4', '-XX:MaxHeapFreeRatio=30', '-XX:MinHeapFreeRatio=10', '-XX:G1PeriodicGCInterval=5000')
+$jvm = @('-Djpackage.app-version=1.0', "-Duser.home=$scratchHome", '--enable-native-access=ALL-UNNAMED', '-XX:+ExplicitGCInvokesConcurrent', '-XX:GCTimeRatio=4', '-XX:MaxHeapFreeRatio=30', '-XX:MinHeapFreeRatio=10', '-XX:G1PeriodicGCInterval=5000', '-XX:-UsePerfData')
 $model = Join-Path $home_ 'smoke-model.dittocad'
 Copy-Item -Force "$wt\samples\sample-model.dittocad" $model
 $quoted = @($stepFiles | ForEach-Object { "`"$_`"" })
@@ -153,7 +153,7 @@ foreach ($e in $runs | Where-Object { $_.Edits.Count -gt 0 }) {
 }
 # Edits made in the real window, off every screen and never focused (WindowEdits.kt): each in a process of its own,
 # on probation until it has passed on this PC, as the edits above are.
-$windowEdits = @('fillet-enter', 'menu-escape', 'bug-report', 'file-pickers')
+$windowEdits = @('fillet-enter', 'menu-escape', 'bug-report', 'report-markup', 'file-pickers')
 foreach ($w in $windowEdits) {
     $failure = Run-Java "window-edit-$w" 300 ($cp + @('--window-check', '--ui-edit', $w))
     $log = Join-Path $home_ "window-edit-$w.log"

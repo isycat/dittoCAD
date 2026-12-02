@@ -101,7 +101,9 @@ private class FaceDrag(
         return when {
             new.isNotEmpty() -> "NO" to new.joinToString("; ") { it.said.toString() }
             face.surface !is Plane -> "OK" to ""
-            now == null -> "NO" to "the face is not there after the drag"
+            // Dragged past the material beside it, as a notch's wall dragged across the notch fills it, the face is
+            // gone from a sound solid: made.
+            now == null -> "OK" to "the face is gone, the solid sound"
             (now.surface as? Plane)?.let { abs(it.signedDistance(at + normal * distance)) <= LOOSEST_FIT } == true -> "OK" to ""
             else -> "WRONG" to "the face does not lie where it was dragged"
         }

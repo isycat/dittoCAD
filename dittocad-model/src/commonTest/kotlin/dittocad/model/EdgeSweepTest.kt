@@ -68,7 +68,7 @@ class EdgeSweepTest {
         // A disc of radius 2 square to the rim where it crosses the XZ plane: round it, a torus.
         val (part, sweep) = swept(solid, disc(2.0, rim.first, rim.second, SketchPlane.XZ), listOf(top))
         assertNear(2 * PI * 20.0 * PI * 4.0, MassProperties.of(bodyOf(part, sweep)).volume, "the torus")
-        assertEquals(part, DocumentFormat.decode(DocumentFormat.encode(Document.of(part))).parts.single(), "reads back as written")
+        assertEquals(part, DocumentFormat.decode(jsonOf(Document.of(part))).parts.single(), "reads back as written")
     }
 
     /** Where the puck's top rim starts, in the XZ plane's coordinates: x across, the model's z up. */
@@ -111,7 +111,7 @@ class EdgeSweepTest {
         val (pathed, path) = drawn.adding("path", SketchFeature(disc(5.0, 0.0, 0.0, SketchPlane.XZ)))
         val curve = (pathed.feature(path).definition as SketchFeature).sketch.curves.single().id
         val (part, _) = pathed.adding("swept", SweepFeature(ProfileDefinition.Sketched(profile), PathReference.Curves(path, listOf(curve))))
-        val now = DocumentFormat.encode(Document.of(part))
+        val now = jsonOf(Document.of(part))
         val kind = Regex(""""kind": "curves",\s*""")
         assertTrue(kind.containsMatchIn(now), "a path says its kind now")
         val before = now.replace(kind, "").replace(Regex(""""version": \d+"""), "\"version\": 130")

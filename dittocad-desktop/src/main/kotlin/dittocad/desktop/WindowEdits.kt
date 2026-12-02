@@ -1,3 +1,6 @@
+// It checks solids where they stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.desktop
 
 import androidx.compose.ui.graphics.ImageBitmap
@@ -11,6 +14,8 @@ import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.ui.Workspace
 import dittocad.ui.change
+import dittocad.ui.newDocument
+import dittocad.viewport.InPart
 import java.awt.Component
 import java.awt.Container
 import java.awt.event.FocusEvent
@@ -24,7 +29,7 @@ internal const val MENU_ESCAPE = "menu-escape"
 internal const val BUG_REPORT = "bug-report"
 
 /** The edits `--window-check --ui-edit <name>` makes in the real window, in place of the window check's own steps. */
-internal val WINDOW_EDITS = setOf(FILLET_ENTER, MENU_ESCAPE, BUG_REPORT, FILE_PICKERS, OWNER_LOOK)
+internal val WINDOW_EDITS = setOf(FILLET_ENTER, MENU_ESCAPE, BUG_REPORT, REPORT_MARKUP, FILE_PICKERS, OWNER_LOOK)
 
 /**
  * The component of [window] the interface hears keys on, as the system hands them over where the window has the

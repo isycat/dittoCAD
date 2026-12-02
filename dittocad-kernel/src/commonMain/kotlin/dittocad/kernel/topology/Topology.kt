@@ -10,11 +10,13 @@ import dittocad.kernel.check.measureOf
 import dittocad.kernel.construct.BallAnew
 import dittocad.kernel.construct.Bores
 import dittocad.kernel.construct.CarriedFace
+import dittocad.kernel.construct.ChamfersRead
 import dittocad.kernel.construct.FaceWalk
 import dittocad.kernel.construct.Round
 import dittocad.kernel.construct.RoundReading
 import dittocad.kernel.construct.RoundWork
 import dittocad.kernel.construct.Rounds
+import dittocad.kernel.construct.RoundsRead
 import dittocad.kernel.construct.Swept
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.AtRest
@@ -26,6 +28,7 @@ import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.curveSurfaceContact
+import dittocad.kernel.geometry.isSearched
 import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
@@ -33,6 +36,7 @@ import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.mesh.KeptLaid
 import kotlin.concurrent.Volatile
 
 /**
@@ -172,7 +176,11 @@ class Edge internal constructor(
 
     val isClosed: Boolean get() = startVertex === endVertex
 
-    val midpoint: Vec3 get() = curve.point((start + end) / 2)
+    /** The point halfway along its parameters, worked out once: read again and again as faces are compared. */
+    val midpoint: Vec3 get() = midpointKept ?: curve.point((start + end) / 2).also { midpointKept = it }
+
+    @Volatile
+    private var midpointKept: Vec3? = null
 
     // What is worked out of the edge the first time it is asked, kept in fields of its own rather than in a lazy value
     // each ([cached]): a lazy value and the function it holds cost more than the value kept, and the RC buggy's edges and
@@ -189,7 +197,7 @@ class Edge internal constructor(
 
     /** Tight bounds, from the edge's ends and the curve's axis extremes within its span. */
     val bounds: Aabb get() = boundsKept ?: run {
-        val extremes = curve.extremes(listOf(Vec3.X, Vec3.Y, Vec3.Z), start, end)
+        val extremes = curve.outermost(listOf(Vec3.X, Vec3.Y, Vec3.Z), start, end)
         Aabb.of(listOf(startVertex.position, endVertex.position) + extremes.map(curve::point))
     }.also { boundsKept = it }
 
@@ -223,8 +231,14 @@ class Edge internal constructor(
     }
 
     private class EdgeReads(private val edge: Edge) : Forgettable {
+        override val inUse: Boolean get() = edge.uses > 0
+
         override fun forget() = edge.forgetReads()
     }
+
+    /** How many bodies in use hold it ([AtRest.comeToRest]): counted at rest alone. */
+    @Volatile
+    internal var uses = 0
 
     /** What has been worked out of this edge on the surfaces of the faces it bounds, kept for the faces a cut makes of them. */
     @Volatile
@@ -385,7 +399,13 @@ fun Face.withLoops(loops: List<Loop>): Face = Face(surface, forward, loops, name
  * them ([withLoops]): its extent, its rim on its surface, how far its edges stray off it, and whether it is a fillet
  * along a curved edge or the ball where fillets meet.
  */
-internal class FaceWork(private val face: Face, private val moved: Moved? = null) : Forgettable {
+internal class FaceWork(internal val face: Face, private val moved: Moved? = null) : Forgettable {
+    /** How many faces of bodies in use made from [face] share it ([Face.workShared]): counted at rest alone. */
+    @Volatile
+    var sharers = 0
+
+    override val inUse: Boolean get() = face.uses > 0 || sharers > 0
+
     /** What a face moved rigidly takes from the face it was moved from, moved: its rim, its edges' strays, its points inside. */
     class Moved(val rim: () -> ParameterRim, val strays: () -> Map<Edge, Double>, val interior: () -> List<Vec3>)
 
@@ -443,6 +463,33 @@ internal class FaceWork(private val face: Face, private val moved: Moved? = null
         listed()
     }
 
+    // The normals at the middles of edges asked ([Face.normalAtMiddleOf]), edge and normal in turn, by the edge itself.
+    @Volatile
+    private var middlesKept: Array<Any>? = null
+
+    /**
+     * The face's outward normal at the middle of [edge]: a search on its surface the first time, kept after. Reading a
+     * file's fillets and chamfers asks it of each face again and again across the same edges.
+     */
+    fun normalAtMiddleOf(edge: Edge): Vec3 {
+        val kept = middlesKept
+        if (kept != null) {
+            for (at in kept.indices step 2) if (kept[at] === edge) return kept[at + 1] as Vec3
+        }
+        val normal = face.normalAt(edge.midpoint)
+        // Written over whole: a thread that loses its race to another's only leaves a normal to be found again.
+        val size = kept?.size ?: 0
+        middlesKept = Array(size + 2) { at ->
+            when {
+                at < size -> checkNotNull(kept)[at]
+                at == size -> edge
+                else -> normal
+            }
+        }
+        listed()
+        return normal
+    }
+
     /** How the face's latest mesh lies in its chart, kept by [AtRest] while the face's body is in use ([Face.keepsLaid]). */
     @Volatile
     var laidHeld: Forgettable? = null
@@ -471,6 +518,7 @@ internal class FaceWork(private val face: Face, private val moved: Moved? = null
         tilesKept = null
         straysKept = null
         interiorKept = null
+        middlesKept = null
     }
 
     val swept: Swept? get() = (
@@ -590,9 +638,18 @@ class Face internal constructor(
     internal val workHeld: FaceWork? get() = workKept ?: given
 
     /** Takes [laid], how the face's latest mesh lies in its chart, as what [AtRest] keeps of it while its body is in use. */
-    internal fun keepsLaid(laid: Forgettable) {
+    internal fun keepsLaid(laid: KeptLaid) {
+        val work = work
+        laid.heldBy = work
         work.laidHeld = laid
     }
+
+    /** The work this face shares with the face it was made again from, where it does ([shareWork]). */
+    internal val workShared: FaceWork? get() = given?.takeIf { it.face !== this }
+
+    /** How many bodies in use hold it ([AtRest.comeToRest]): counted at rest alone. */
+    @Volatile
+    internal var uses = 0
 
     /** Takes what was worked out of [face], a face on the same surface, the same way round, with the same loops. */
     internal fun shareWork(face: Face) {
@@ -733,6 +790,12 @@ class Face internal constructor(
         uncrossed = tolerance to walls
     }
 
+    /**
+     * The outward unit normal at the middle of [edge], one of the face's or one it shares with a face beside it: where
+     * the surface's parameters are a search, kept for the face after the first time ([FaceWork.normalAtMiddleOf]).
+     */
+    fun normalAtMiddleOf(edge: Edge): Vec3 = if (surface.isSearched) work.normalAtMiddleOf(edge) else normalAt(edge.midpoint)
+
     /** The outward unit normal at [p], a point on the face. */
     fun normalAt(p: Vec3): Vec3 {
         val natural = surface.normal(surface.parameters(p))
@@ -765,7 +828,11 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     // the body is in use ([AtRest]): made again, the same, when next asked. The RC buggy's parts held 20 MB of them.
     private val lookups = ArrayList<TillRest<*>>()
 
-    private fun <T : Any> tillRest(make: () -> T): TillRest<T> = TillRest(make).also { lookups += it }
+    private fun <T : Any> tillRest(make: () -> T): TillRest<T> = TillRest(this, make).also { lookups += it }
+
+    /** How many times it is held in use ([AtRest.comeToRest]): counted at rest alone. */
+    @Volatile
+    internal var uses = 0
 
     /** What [AtRest] keeps of this body's lookups while it is in use. */
     internal val lookupsHeld: List<Forgettable> get() = lookups
@@ -886,7 +953,10 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     }
 
     /** Its fillets as read at a tolerance, along curved edges too or not, kept for each of the last few asked ([Rounds]). */
-    internal val roundsRead = KeptAmong<List<Round>>()
+    internal val roundsRead = KeptAmong<RoundsRead>()
+
+    /** Its faces each read as a chamfer alone at a tolerance, where its chamfers were read whole ([Chamfers]). */
+    internal val chamfersRead = KeptAmong<ChamfersRead>()
 
     /** The solid's volume, surface area and centroid, integrated once however often they are asked for. */
     val properties: MassProperties by cached { MassProperties.of(this) }

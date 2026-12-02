@@ -1,3 +1,7 @@
+// It checks solids where they stand ([InPart]).
+// It checks where bodies are drawn from where they stand.
+@file:OptIn(MeshPlacing::class, InPart::class)
+
 package dittocad.desktop
 
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -52,6 +56,8 @@ import dittocad.ui.sketchOf
 import dittocad.ui.update
 import dittocad.ui.withCircle
 import dittocad.viewport.Camera
+import dittocad.viewport.InPart
+import dittocad.viewport.MeshPlacing
 import dittocad.viewport.Picking
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.Bitmap
@@ -226,7 +232,7 @@ internal class UiRun(
         documentFiles = DesktopFiles(),
         evaluations = if (behind) EngineThread() else EvaluateNow,
         modelDrawing = drawing,
-        slicerLauncher = DesktopSlicers(),
+        slicerLauncher = DesktopSlicers(sent = checkFolder("slicer").toFile()),
     )
     private lateinit var scene: ImageComposeScene
     private var time = 0L

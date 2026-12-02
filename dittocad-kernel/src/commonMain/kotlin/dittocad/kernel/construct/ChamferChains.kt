@@ -65,11 +65,20 @@ internal object ChamferChains {
      * The stretches of the chamfer that turns round corners [face] is one of, cut the one distance back from the edge all
      * along; null where it is none.
      */
-    fun stretchesOf(body: Body, face: FaceName, tolerance: Tolerance): List<Chamfer>? {
+    fun stretchesOf(
+        body: Body,
+        face: FaceName,
+        tolerance: Tolerance,
+        read: MutableMap<FaceName, Chamfer?> = HashMap(),
+        work: WedgeWork? = null,
+    ): List<Chamfer>? {
         val fine = tolerance.over(body)
         val strip = body.facesCalled(face).singleOrNull()?.let { Strips.chainOf(body, it) }?.takeIf { it.size > 1 }
-        val stretches = strip?.mapNotNull { ChamferMoves.stretchOf(body, it.name, tolerance) }?.takeIf { it.size == strip.size }
-        val size = stretches?.first()?.distances?.first ?: return null
+        // Each face of the strip read once, kept in [read] for the other faces of the strip that ask for it again.
+        val stretchOf = { piece: Face -> read.getOrPut(piece.name) { ChamferMoves.stretchOf(body, piece.name, tolerance, work) } }
+        // The first face of the strip that is no stretch ends the reading: the rest are not read.
+        val stretches = strip?.map { stretchOf(it) ?: return null } ?: return null
+        val size = stretches.first().distances.first
         return stretches.takeIf { all -> all.all { stretch -> stretch.distances.toList().all { abs(it - size) <= fine.linear * EVEN } } }
     }
 

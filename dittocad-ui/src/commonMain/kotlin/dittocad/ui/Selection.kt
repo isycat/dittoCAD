@@ -1,3 +1,6 @@
+// It names and bounds picks where their solids stand, drawn where their keys are ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import dittocad.kernel.geometry.BSplineSurface
@@ -46,12 +49,12 @@ import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.partsWithin
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
 import dittocad.viewport.VertexKey
+import dittocad.viewport.drawnAt
 import dittocad.viewport.drawnBox
-import dittocad.viewport.drawnPosition
-import dittocad.viewport.placementOf
 
 /**
  * What the user has picked: faces, edges or vertices in the viewport, a part as a whole, or a body, a feature or an
@@ -194,19 +197,19 @@ private fun pickedBoundsOf(session: Session, selection: Selection): Aabb? {
     val faces = highlightedFaces(session, selection).mapNotNull { key ->
         val mesh = scene.body(key.body)?.mesh ?: return@mapNotNull null
         mesh.faceIndex[key.face]?.let { mesh.faces[it].positions }?.takeIf { it.isNotEmpty() }
-            ?.let { boundsOf(it, scene.placementOf(key.body)) }
+            ?.let { boundsOf(it, scene.asDrawn(key)) }
     }
     // Each where it is drawn: a part placed among others draws its solid's own volume and mesh moved.
-    val vertices = picks.vertices.map { scene.drawnPosition(it).let { at -> Aabb(at, at) } }
-    return (picks.edges.map { scene.drawnBox(it.body, it.edge.bounds) } + vertices + faces).reduceOrNull(Aabb::union)
+    val vertices = picks.vertices.map { scene.asDrawn(it).position.let { at -> Aabb(at, at) } }
+    return (picks.edges.map { scene.asDrawn(it).bounds } + vertices + faces).reduceOrNull(Aabb::union)
 }
 
-/** The box about [points], each carried by [placed] where there is one, in one pass over them. */
-private fun boundsOf(points: List<Vec3>, placed: Transform?): Aabb {
+/** The box about [points] of [key]'s face, each where [key] is drawn, in one pass over them. */
+private fun boundsOf(points: List<Vec3>, key: FaceKey): Aabb {
     var (lowX, lowY, lowZ) = Triple(Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY)
     var (highX, highY, highZ) = Triple(Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY)
     for (own in points) {
-        val point = placed?.point(own) ?: own
+        val point = key.drawnAt(own)
         lowX = minOf(lowX, point.x)
         lowY = minOf(lowY, point.y)
         lowZ = minOf(lowZ, point.z)
@@ -273,7 +276,7 @@ private fun vertexInWords(session: Session, vertex: VertexKey): String =
 /** What an edge is, in words: a straight edge, a circle, an arc, or an edge along some other curve. */
 fun edgeKind(edge: EdgeKey): String = when (edge.edge.curve) {
     is Line -> "edge"
-    is Circle -> if (edge.edge.isClosed) "circle" else "arc"
+    is Circle -> if (edge.isClosed) "circle" else "arc"
     else -> "curved edge"
 }
 

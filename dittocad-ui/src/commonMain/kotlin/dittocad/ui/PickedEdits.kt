@@ -1,3 +1,6 @@
+// It names a face's edges to the part's features where its solid stands ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import dittocad.kernel.math.Vec3
@@ -6,6 +9,7 @@ import dittocad.model.document.BlendShape
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureId
+import dittocad.viewport.InPart
 import kotlin.math.abs
 
 /**
@@ -64,7 +68,7 @@ fun Session.chamferPickedEdge(size: String): FeatureId? {
     val face = (view.selection as? Selection.Faces)?.faces?.singleOrNull() ?: return null
     val body = view.shown.body(face.body)?.body ?: return null
     val beside = body.faces.firstOrNull { other -> other !== face.face && other.edges.any { it in face.face.edges } } ?: return null
-    val edge = EdgeReference(FaceReference(face.face.name.value), FaceReference(beside.name.value))
+    val edge = EdgeReference(FaceReference(face.name.value), FaceReference(beside.name.value))
     // By its own id, never by its place: one that fails as it is made is not kept (report 308), and the part's last
     // feature is then another (report 406).
     val made = add("Chamfer", BlendFeature(listOf(edge), size, BlendShape.CHAMFER))

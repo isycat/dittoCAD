@@ -6,6 +6,7 @@ import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
@@ -475,7 +476,16 @@ internal class SectionCut private constructor(
         is Outcome.Failed -> throw FailureException(outcome.failure)
     }
 
-    private fun Body.less(cutter: Body): Body = made(Booleans.subtract(this, cutter, tolerance))
+    private fun Body.less(cutter: Body): Body =
+        cutLast?.takeIf { (cut, tool) -> cut === this && tool === cutter }?.third ?: made(Booleans.subtract(this, cutter, tolerance))
+
+    /**
+     * The last body a tool was asked to hold lumps of ([heldBy]), the tool, and the body less the tool: both come of the
+     * one Boolean, and the tool is most often the cutter then taken from that body. Each of a line's or a circle's
+     * pieces of a fillet otherwise arranged the body against the same tool twice, once to see what it held and again
+     * to cut it.
+     */
+    private var cutLast: Triple<Body, Body, Body>? = null
 
     private fun cutters(body: Body, pieces: List<Wedge>): List<Body> {
         if (body.isEmpty) return emptyList()
@@ -573,11 +583,11 @@ internal class SectionCut private constructor(
      * the lumps are those [tool] holds of the body before any cut.
      */
     private fun heldBy(cut: Body, tool: Body, pieces: List<Wedge>): Pair<List<Body>, List<List<Int>>> {
-        val held = made(Booleans.intersect(cut, tool, tolerance))
-        val lumps = held.shells.map { shell -> Body(shell) }
+        val (less, lumps) = made(Booleans.subtractSeeingTaken(cut, tool, tolerance))
+        cutLast = Triple(cut, tool, less)
         val on = foundOn(lumps, pieces)
         if (on.none { it.isEmpty() }) return lumps to on
-        return lumpsOf(if (cut === body) held else made(Booleans.intersect(body, tool, tolerance)), pieces)
+        return if (cut === body) lumps to lumpsOn(lumps, pieces) else lumpsOf(made(Booleans.intersect(body, tool, tolerance)), pieces)
     }
 
     /** For each of [pieces] the [lumps] it lies on, at any of a few points along it: none where it lies on none. */
@@ -630,7 +640,12 @@ internal class SectionCut private constructor(
         val wedge = pieces.first()
         val direction = (wedge.edge.curve as Line).direction
         val along = { p: Vec3 -> (p - wedge.start) dot direction }
-        val (lumps, on) = heldBy(body, prism(wedge, direction, low, high), pieces)
+        val whole = prism(wedge, direction, low, high)
+        val (lumps, on) = heldBy(body, whole, pieces)
+        // One lump, its pieces running on to no end: the section through the whole body holds that lump alone, as the
+        // cutter over the lump's own reach would, and has been cut from the body already.
+        val free = pieces.none { piece -> listOf(piece.edge.startVertex, piece.edge.endVertex).any { stopsAt(piece, it) } }
+        if (free && lumps.size == 1 && on.all { it == listOf(0) }) return listOf(whole)
         val spans = lumps.map { lump -> lump.bounds.corners.map(along).let { it.min() to it.max() } }
         // A lump another of a corner's fillets runs through is that fillet's to cut, and may lie beside this one's.
         val beside = besideCorner(pieces)
@@ -983,7 +998,8 @@ internal class SectionCut private constructor(
     private fun ring(wedge: Wedge): Body {
         val circle = wedge.edge.curve as Circle
         val frame = Frame(circle.frame.origin, (wedge.start - circle.frame.origin).normalized(), circle.frame.z)
-        if (listOf(wedge.onFirst, wedge.onSecond).any { ((it - frame.origin) dot frame.x) < -tolerance.linear }) pastAxis(wedge, circle)
+        val past = listOf(wedge.onFirst, wedge.onSecond).maxOf { -((it - frame.origin) dot frame.x) }
+        if (past > tolerance.linear) pastAxis(wedge, circle, past)
         val blend = blendName(wedge)
         val inward = (wedge.start - wedge.outside) dot frame.x
         val reach = if (inward > circle.radius * HALF) wedge.size * circle.radius * HALF / inward else wedge.size
@@ -991,18 +1007,24 @@ internal class SectionCut private constructor(
         return within(made(Solids.revolve(section, frame, UPRIGHT, TWO_PI, blend.value, tolerance)).blendNamed(blend), wedge)
     }
 
-    /** A blend round [circle] wider than the circle: its contact on the face inside the circle would lie past the circle's centre. */
-    private fun pastAxis(wedge: Wedge, circle: Circle): Nothing = fail(
-        FailureKind.INVALID_INPUT,
-        Message.say(
-            "the ${wedge.noun} of {} is larger than the radius of {} of the edge between ${wedge.first.name} and " +
-                "${wedge.second.name}: it leaves nothing of the face inside that edge",
-            Message.Size.Length(wedge.size),
-            Message.Size.Length(circle.radius),
+    /**
+     * A blend round [circle] wider than the circle: its contact on the face inside the circle would lie [past] the
+     * circle's centre, by as much as it is short of fitting.
+     */
+    private fun pastAxis(wedge: Wedge, circle: Circle, past: Double): Nothing = throw FailureException(
+        Failure(
+            FailureKind.INVALID_INPUT,
+            Message.say(
+                "the ${wedge.noun} of {} is larger than the radius of {} of the edge between ${wedge.first.name} and " +
+                    "${wedge.second.name}: it leaves nothing of the face inside that edge",
+                Message.Size.Length(wedge.size),
+                Message.Size.Length(circle.radius),
+            ),
+            at = listOf(wedge.edge.midpoint),
+            faces = listOf(wedge.first.name, wedge.second.name),
+            fix = Message.say("use a ${wedge.noun} under {}", Message.Size.Length(circle.radius)),
+            short = past,
         ),
-        at = listOf(wedge.edge.midpoint),
-        faces = listOf(wedge.first.name, wedge.second.name),
-        fix = Message.say("use a ${wedge.noun} under {}", Message.Size.Length(circle.radius)),
     )
 
     /** The face the section's closing side swept takes the blend's name. */

@@ -59,12 +59,12 @@ internal fun Session.primitivePicks(): PrimitivePicks? {
     val shown = datums.map { evaluation.datums[it] }
     val sketched = rows.filterIsInstance<Selection.SketchedPoints>().sumOf { it.points.size }
     val points = picks.sumOf { it.vertices.size } + rounds.size + shown.size + sketched
-    val placeable = faces.all { it.face.surface is Plane } && rounds.all { it.edge.curve is Circle } &&
+    val placeable = faces.all { it.isOn(Plane::class) } && rounds.all { it.isAlong(Circle::class) } &&
         shown.all { it is DatumGeometry.Point }
     val onePlace = faces.size <= 1 && points <= 1 && faces.size + points > 0
     if (!placeable || !onePlace) return null
     return PrimitivePicks(faces.singleOrNull()) {
-        rounds.singleOrNull()?.let { centreAt(active, BodyId(it.body), (it.edge.curve as Circle).frame.origin, evaluation.bodies) }
+        rounds.singleOrNull()?.centreAnchor(active, evaluation.bodies)
             ?: pickedPlaces().points.singleOrNull()
     }
 }
@@ -86,8 +86,8 @@ internal fun Session.primitivePlace(definition: FeatureDefinition): ((FeatureId)
  */
 private fun Session.standingOn(level: ElementId?, face: FaceKey?, point: Anchor?): ((FeatureId) -> TiedPlace)? {
     val bodies = evaluation.bodies
-    val plane = face?.let { planeOf(FaceReference(it.face.name.value), listOfNotNull(bodies[BodyId(it.body)])) }
-    val at = point ?: face?.let { Anchor.Centroid(active, listOf(linkTo(BodyId(it.body), it.face.name))) }
+    val plane = face?.let { planeOf(FaceReference(it.name.value), listOfNotNull(bodies[BodyId(it.body)])) }
+    val at = point ?: face?.let { Anchor.Centroid(active, listOf(linkTo(BodyId(it.body), it.name))) }
     val where = at?.point(bodies, evaluation.datums, SketchPoints.of(evaluation.sketches))
     val facing = if (face != null && plane != null) facingTies(face, plane) else emptyList()
     val unfaced = face != null && facing.isEmpty()
@@ -102,7 +102,7 @@ private fun Session.standingOn(level: ElementId?, face: FaceKey?, point: Anchor?
 
 /** The ties that stand a solid on [face], lying in [plane]: its Z out of the face, its X along the face's; none where unnamed. */
 private fun Session.facingTies(face: FaceKey, plane: Frame): List<Tie> {
-    fun on(point: Vec3) = facePointAt(active, BodyId(face.body), face.face, point, evaluation.bodies)
+    fun on(point: Vec3) = face.anchorInPart(active, point, evaluation.bodies)
     val foot = on(plane.origin) ?: return emptyList()
     val along = on(plane.origin + plane.x) ?: return emptyList()
     return listOf(Tie(listOf(HandleNames.FACING), foot), Tie(listOf(HandleNames.AIMING), along))
@@ -125,8 +125,8 @@ internal fun placesByPick(definition: FeatureDefinition?): Boolean =
 internal fun Session.placeInputAt(feature: FeatureId, definition: FeatureDefinition, pick: Pick?): Input.Place? {
     if (!placesByPick(definition)) return null
     val body = when (pick) {
-        is Pick.OnFace -> pick.key.body.takeIf { pick.key.face.surface is Plane }
-        is Pick.OnEdge -> pick.key.body.takeIf { pick.key.edge.curve is Circle }
+        is Pick.OnFace -> pick.key.body.takeIf { pick.key.isOn(Plane::class) }
+        is Pick.OnEdge -> pick.key.body.takeIf { pick.key.isAlong(Circle::class) }
         is Pick.OnVertex -> pick.key.body
         is Pick.OnDatum -> return pick.takeIf { pick.feature != feature && evaluation.datums[pick.feature] is DatumGeometry.Point }
             ?.let(Input::Place)
@@ -144,8 +144,8 @@ internal fun Session.placeAt(feature: FeatureId, pick: Pick) {
     val bodies = evaluation.bodies
     val point: Anchor? = when (pick) {
         is Pick.OnFace -> null
-        is Pick.OnEdge -> centreAt(active, BodyId(pick.key.body), (pick.key.edge.curve as Circle).frame.origin, bodies)
-        is Pick.OnVertex -> cornerAt(active, BodyId(pick.key.body), pick.key.vertex.position, bodies)
+        is Pick.OnEdge -> pick.key.centreAnchor(active, bodies)
+        is Pick.OnVertex -> pick.key.anchor(active, bodies)
         is Pick.OnDatum -> Anchor.Construction(active, pick.feature)
     }
     val owner = HandleOwner.Feature(feature)

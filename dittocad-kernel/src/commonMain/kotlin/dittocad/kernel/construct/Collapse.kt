@@ -245,7 +245,7 @@ internal class Collapse(
         val (middle, reach) = middleOf(face, along) ?: return false
         val inMiddle = { rail: Coedge ->
             middle != null &&
-                (rail.edge in touches || face.normalAt(rail.edge.midpoint).distanceTo(middle) <= reach)
+                (rail.edge in touches || face.normalAtMiddleOf(rail.edge).distanceTo(middle) <= reach)
         }
         val stretches = stretchesOf(loop, along)
         // A full round with no side of its own closes only as a piece of a run that has one.
@@ -270,7 +270,7 @@ internal class Collapse(
      * alone among them, and none where its side is elsewhere along its rib; null where it is not two fillets in one.
      */
     private fun middleOf(face: Face, along: List<Coedge>): Pair<Vec3?, Double>? {
-        val loose = grouped(along.map { face.normalAt(it.edge.midpoint) })
+        val loose = grouped(along.map { face.normalAtMiddleOf(it.edge) })
         if (fullRound(loose)) return loose.singleOrNull { place -> loose.none { (it dot place) < OPPOSITE - 1.0 } } to LOOSE
         val places = placesOf(face, along)
         if (places.size != DOUBLE || face.surface !is Cylinder) return null
@@ -279,7 +279,7 @@ internal class Collapse(
 
     /** The places of its section [face]'s rails [along] lie at: their normals, one for each place. */
     private fun placesOf(face: Face, along: List<Coedge>): List<Vec3> = along.fold(emptyList()) { found, rail ->
-        face.normalAt(rail.edge.midpoint).let { at -> if (found.any { it.distanceTo(at) <= SIDE }) found else found + at }
+        face.normalAtMiddleOf(rail.edge).let { at -> if (found.any { it.distanceTo(at) <= SIDE }) found else found + at }
     }
 
     /**
@@ -313,11 +313,11 @@ internal class Collapse(
      */
     private val ribPieces: Set<Face> by lazy {
         val seeds = closing.filter { face ->
-            val places = grouped(railsOf(face).map { face.normalAt(it.edge.midpoint) })
+            val places = grouped(railsOf(face).map { face.normalAtMiddleOf(it.edge) })
             face.loops.size == 1 && places.size == DOUBLE && fullRound(places)
         }
         seeds.flatMapTo(HashSet()) { seed ->
-            val normals = railsOf(seed).filter { it.edge !in touches }.associateWith { seed.normalAt(it.edge.midpoint) }
+            val normals = railsOf(seed).filter { it.edge !in touches }.associateWith { seed.normalAtMiddleOf(it.edge) }
             val walls = normals.filter { (_, n) -> normals.values.any { (it dot n) < OPPOSITE - 1.0 } }.keys
                 .flatMapTo(HashSet()) { rail -> facesOf.getValue(rail.edge).filter { it !== seed } }
             generateSequence(setOf(seed)) { found ->
@@ -620,7 +620,7 @@ private fun touchIn(body: Body, closing: Set<Face>, rail: (Face, Edge, Map<Edge,
     val facesAt = facesAtVertices(body)
     val facesOf = facesOfEdges(body)
     return closing.asSequence().filter { it.loops.size == 1 }.flatMap { round ->
-        val walls = round.edges.filter { rail(round, it, facesOf) }.map { round.normalAt(it.midpoint) }
+        val walls = round.edges.filter { rail(round, it, facesOf) }.map { round.normalAtMiddleOf(it) }
             .fold(emptyList<Vec3>()) { found, at -> if (found.any { it.distanceTo(at) <= TOUCH }) found else found + at }
         round.loops.single().coedges.asSequence().mapNotNull { into ->
             val corner = into.endVertex

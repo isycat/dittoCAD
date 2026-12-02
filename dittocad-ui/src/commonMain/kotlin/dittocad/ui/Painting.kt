@@ -1,3 +1,7 @@
+// It paints the bodies of solids where they stand ([InPart]).
+// It paints the bodies a scene draws, where they are drawn from where they stand.
+@file:OptIn(MeshPlacing::class, InPart::class)
+
 package dittocad.ui
 
 import dittocad.exchange.step.Colour
@@ -12,6 +16,8 @@ import dittocad.model.document.Part
 import dittocad.model.evaluation.BodyMaterials
 import dittocad.model.evaluation.Evaluation
 import dittocad.viewport.Finish
+import dittocad.viewport.InPart
+import dittocad.viewport.MeshPlacing
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody

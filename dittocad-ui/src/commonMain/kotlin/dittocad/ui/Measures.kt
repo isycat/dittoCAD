@@ -1,3 +1,6 @@
+// It measures areas and lengths, the same wherever a solid is drawn ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import dittocad.kernel.check.areaMoments
@@ -5,6 +8,7 @@ import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.topology.Edge
 import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
 import kotlin.math.PI
 import kotlin.math.sqrt
 

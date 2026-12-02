@@ -1557,8 +1557,10 @@ data class Document(
         // angle, a plain one. Neither is converted on open: files in the repository are written in the form itself.
         // Version 142 an extrusion's regular polygon, by its radius, sides and angle. Version 143 a polygon no longer held
         // regular, its walls' lengths. Version 144 a sketch's points flat or free, in one list; its points and lines held to
-        // the model by ordinary links; no space block. Version 145 a parameter's optional min and max.
-        const val VERSION = 146
+        // the model by ordinary links; no space block. Version 145 a parameter's optional min and max. Version 146 a
+        // document's overlaps ignored. Version 147 files YAML, never JSON (a JSON file is YAML and reads as before), and a
+        // project's own file saying so; no new kind.
+        const val VERSION = 147
 
         /** The overlap warning threshold a document has until it is set: every overlap is warned of. */
         const val NO_THRESHOLD = "0 mm"

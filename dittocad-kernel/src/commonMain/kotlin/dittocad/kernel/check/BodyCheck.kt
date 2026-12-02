@@ -86,6 +86,10 @@ object CheckWork {
      */
     var piercingPairs: Long = 0L
         internal set
+
+    /** How many points along edges have been asked which side of a face's surface they lie on, seeking one passing through it. */
+    var sides: Long = 0L
+        internal set
 }
 
 /** Structural and geometric checks every solid must pass. An empty list means the body is a valid closed solid. */

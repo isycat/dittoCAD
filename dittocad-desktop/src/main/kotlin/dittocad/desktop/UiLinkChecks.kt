@@ -1,3 +1,6 @@
+// It checks solids where they stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.desktop
 
 import dittocad.kernel.geometry.Line
@@ -15,6 +18,7 @@ import dittocad.ui.change
 import dittocad.ui.dragMoveArrow
 import dittocad.ui.turnPickedFace
 import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
 import java.awt.event.KeyEvent
 import kotlin.math.abs
 

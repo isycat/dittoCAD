@@ -74,6 +74,7 @@ fun DittoTitleBar(workspace: Workspace, window: TitleBarWindow?, icon: Painter?)
                 is Tab.Drawing -> drawingTitle(tab) to Icons.Outlined.Architecture
                 Tab.Start -> START_TITLE to Icons.Outlined.Home
                 Tab.Settings -> SETTINGS_TITLE to Icons.Outlined.Settings
+                is Tab.Reading -> tab.name to Icons.Outlined.ViewInAr
             }
             TitleBarTab(
                 title,
@@ -146,12 +147,24 @@ private data class UndoWords(
 const val START_TITLE = "Start"
 const val SETTINGS_TITLE = "Settings"
 
-/** The menu behind the hamburger: every command in [Commands.MENU]'s groups, each with the keys that run it. */
+/**
+ * The menu behind the hamburger: every command in [Commands.MENU]'s groups, each with the keys that run it. With no
+ * document in front, as on the start tab, it lists only what can run there: what acts on a document is not offered
+ * where there is none (owner, 2026-12-02).
+ */
 @Composable
 private fun AppMenu(expanded: Boolean, workspace: Workspace, close: () -> Unit) {
     if (!expanded) return
     // Its rows take letters as the right button's menu's do (docs/ux-standards.md §4).
-    LetteredMenu(workspace, Commands.MENU.map { group -> group.map { id -> workspace.commandsById.getValue(id) } }, close)
+    LetteredMenu(workspace, appMenuGroups(workspace), close)
+}
+
+/** The groups of rows of the menu behind the hamburger, as [AppMenu] lists them. */
+internal fun appMenuGroups(workspace: Workspace): List<List<Command>> {
+    val noDocument = workspace.front == null
+    return Commands.MENU.map { group ->
+        group.filter { id -> !noDocument || workspace.available(id) }.map { id -> workspace.commandsById.getValue(id) }
+    }.filter { it.isNotEmpty() }
 }
 
 /** A command's menu row: its icon and title, and the keys that do the same at the end; a click runs it. */

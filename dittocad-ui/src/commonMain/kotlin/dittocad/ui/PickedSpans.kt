@@ -1,3 +1,6 @@
+// It works out sizes where the first pick's solid stands and draws them where the pick is ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import dittocad.kernel.geometry.Circle
@@ -6,8 +9,9 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.model.evaluation.Problem
 import dittocad.viewport.Annotation
+import dittocad.viewport.InPart
+import dittocad.viewport.inPartOf
 import dittocad.viewport.placedBy
-import dittocad.viewport.placementOf
 import kotlin.math.abs
 
 /**
@@ -66,16 +70,16 @@ private fun Session.pickedSpan(): Pair<String, Annotation>? = pickedSpanShown()?
 
 /** [pickedSpan], found once: a whole circle's radius drawn square to each view. Null where nothing picked is one. */
 internal fun Session.pickedSpanShown(): ByView<Pair<String, Annotation>?>? = when (val picked = view.selection) {
-    is Selection.Edges -> picked.edges.singleOrNull()?.takeIf { it.edge.curve is Line || it.edge.curve is Circle }?.let { key ->
-        val faces = view.shown.facesOf(key.body).filter { it.face.name in key.faces }
-        val sizes = edgeSizesFacing(listOf(key), { faces }, Units.onModel, view.shown::placementOf)
+    is Selection.Edges -> picked.edges.singleOrNull()?.takeIf { it.isAlong(Line::class) || it.isAlong(Circle::class) }?.let { key ->
+        val faces = view.shown.facesOf(key.body).filter { it.name in key.faces }
+        val sizes = edgeSizesFacing(listOf(view.shown.asDrawn(key)), { faces }, Units.onModel)
         ByView { view ->
             sizes(view.camera.facing).singleOrNull()?.takeIf { it is Annotation.Span || it is Annotation.Radius }?.let { key.body to it }
         }
     }
     is Selection.Vertices -> picked.vertices.takeIf { it.size == 2 && it[0].body == it[1].body }?.let { corners ->
         unturned(
-            (vertexSizes(corners, Units.onModel, view.shown::placementOf).singleOrNull() as? Annotation.Span)?.let {
+            (vertexSizes(corners.map(view.shown::asDrawn), Units.onModel).singleOrNull() as? Annotation.Span)?.let {
                 corners[0].body to
                     it
             },
@@ -86,8 +90,8 @@ internal fun Session.pickedSpanShown(): ByView<Pair<String, Annotation>?>? = whe
 
 /** The move that sets [size] on [body]: of the flat face that ends a span, or of the round face a radius is of. */
 private fun Session.moveOf(body: String, drawn: Annotation): SpanMove? =
-    when (val size = drawn.placedBy(view.shown.placementOf(body)?.inverse())) {
-        // Drawn where its volume is placed, found where the volume stands.
+    // Drawn where its volume is placed, found where the volume stands: each of the body's faces is drawn alike.
+    when (val size = view.shown.facesOf(body).firstOrNull()?.let(drawn::inPartOf) ?: drawn) {
         is Annotation.Span -> spanEnd(body, size)
         is Annotation.Radius -> roundMoveOf(body, size)
         else -> null
@@ -96,7 +100,7 @@ private fun Session.moveOf(body: String, drawn: Annotation): SpanMove? =
 /** The flat face of [body] that ends [span] squarely, at its far end or else its near one, and its move there. */
 private fun Session.spanEnd(body: String, span: Annotation.Span): SpanMove? {
     if (toolOf(body) != null) return null
-    val faces = view.shown.facesOf(body).filter { it.face.surface is Plane }
+    val faces = view.shown.facesOf(body).filter { it.isOn(Plane::class) }
     fun at(from: Vec3, to: Vec3) =
         faces.filter { abs((it.face.surface as Plane).signedDistance(to)) <= ON_END }.firstNotNullOfOrNull { spanMove(it, from, to) }
     return at(span.from, span.to) ?: at(span.to, span.from)

@@ -176,11 +176,11 @@ class FreeSketchPointsTest {
     fun aFlatPointIsSavedAsTwoNumbersAndAFreeOneAsThree() {
         val (part, _, _) = post()
         val flat = Part().adding("flat", SketchFeature(SketchDefinition().addingPoint(1.0, 2.0).first)).first
-        val text = DocumentFormat.encode(Document.of(flat))
+        val text = jsonOf(Document.of(flat))
         assertTrue("\"z\"" !in text, "a flat point has no height in the file")
         val both = Document.of(part)
-        assertTrue("\"z\"" in DocumentFormat.encode(both), "a free point keeps its height")
-        assertEquals(both.parts, DocumentFormat.decode(DocumentFormat.encode(both)).parts)
+        assertTrue("\"z\"" in jsonOf(both), "a free point keeps its height")
+        assertEquals(both.parts, DocumentFormat.decode(jsonOf(both)).parts)
     }
 
     @Test

@@ -14,6 +14,7 @@ import dittocad.viewport.Camera
 import dittocad.viewport.FaceKey
 import java.util.concurrent.Executor
 import kotlin.math.PI
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -28,6 +29,9 @@ class SketchLinkDragStepTest {
     private val waiting = ArrayDeque<Runnable>()
     private val handed = ArrayDeque<() -> Unit>()
     private val engine = EngineThread(deliver = handed::addLast, engine = Executor(waiting::addLast))
+
+    @AfterTest
+    fun closeEngine() = engine.close()
 
     private fun runEngine() {
         while (waiting.isNotEmpty() || handed.isNotEmpty()) {

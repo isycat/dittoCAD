@@ -25,6 +25,7 @@ import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.ui.SketchCommands
 import dittocad.ui.change
+import dittocad.ui.newDocument
 import dittocad.ui.regionAt
 import dittocad.viewport.Camera
 import java.awt.event.KeyEvent

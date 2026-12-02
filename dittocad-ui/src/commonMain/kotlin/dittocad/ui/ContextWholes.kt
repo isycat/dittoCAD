@@ -69,7 +69,7 @@ internal fun Session.repeatInputAt(feature: FeatureId, definition: FeatureDefini
     val body = bodyAt(pick) ?: return null
     toolOf(body.value)?.let { return it.takeIf { tool -> tool != feature }?.let(Input::Source) }
     if (definition.targets != null) {
-        val maker = (pick as? Pick.OnFace)?.key?.face?.name?.let(::makerOf)
+        val maker = (pick as? Pick.OnFace)?.key?.name?.let(::makerOf)
         return maker?.takeIf { it != feature && evaluation.tools[it] != null }?.let(Input::Source)
     }
     return body.takeIf { it.creator != feature }?.let { Input.Source(it.creator, it) }

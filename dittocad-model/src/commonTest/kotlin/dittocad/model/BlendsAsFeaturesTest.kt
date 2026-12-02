@@ -3,10 +3,17 @@ package dittocad.model
 import dittocad.exchange.step.StepExport
 import dittocad.exchange.step.StepSolid
 import dittocad.kernel.check.facesMeasured
+import dittocad.kernel.construct.Profile
+import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.RoundWork
+import dittocad.kernel.construct.Segment
+import dittocad.kernel.construct.Solids
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
@@ -17,6 +24,8 @@ import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceLocation
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureId
 import dittocad.model.document.FrozenLoop
@@ -24,7 +33,10 @@ import dittocad.model.document.FrozenSegment
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.locatingFace
+import dittocad.model.document.locationHolderOf
 import dittocad.model.evaluation.Evaluator
+import dittocad.model.evaluation.levelFor
 import dittocad.model.evaluation.removing
 import dittocad.model.evaluation.withBlendsAsFeatures
 import dittocad.model.evaluation.withHeldBlendsOff
@@ -144,6 +156,59 @@ class BlendsAsFeaturesTest {
         val edited = read.updating(row) { it.copy(definition = (it.definition as BlendFeature).copy(size = "2 mm")) }
         val expected = bodyOf(start.adding("round", BlendFeature(topEdges, "2 mm")).first).properties.volume
         assertSameVolume(expected, bodyOf(edited).properties.volume)
+    }
+
+    /** A 20 mm long rib [half] each side of x 0, standing 15 mm to where one full round of [half] spans its top. */
+    private fun roundTopped(half: Double): Body {
+        val outline = Profile(
+            ProfileLoop.Path(
+                Vec2(-half, 0.0),
+                listOf(
+                    Segment.LineTo(Vec2(half, 0.0)),
+                    Segment.LineTo(Vec2(half, 15.0)),
+                    Segment.ArcTo(Vec2(-half, 15.0), Vec2(0.0, 15.0), true),
+                    Segment.LineTo(Vec2(-half, 0.0)),
+                ),
+            ),
+        )
+        return Solids.extrude(outline, Frame(Vec3.ZERO, Vec3.X, Vec3.Z), 20.0, "rib").orThrow()
+    }
+
+    /** A file's full round given another radius moves the rib's walls with it: the rib is twice the radius thick. */
+    @Test
+    fun aHeldFullRoundsSizeSetsTheWallsThickness() {
+        val read = opened(roundTopped(5.0))
+        val row = read.rows().single()
+        for (size in listOf(7.0, 3.0)) {
+            val edited = read.updating(row) { it.copy(definition = (it.definition as BlendFeature).copy(size = "$size mm")) }
+            assertSameVolume(roundTopped(size).properties.volume, bodyOf(edited).properties.volume)
+        }
+    }
+
+    /**
+     * A wall of a file's full round dragged lands exactly where it was dragged, both ways: the round follows the walls,
+     * its radius half the rib's new thickness. Only a radius set in the row moves the walls.
+     */
+    @Test
+    fun aWallOfAHeldFullRoundLandsWhereItWasDragged() {
+        val read = opened(roundTopped(5.0))
+        val evaluator = Evaluator()
+        val base = evaluator.evaluate(read)
+        val body = base.bodies.values.single()
+        val wall = body.faces.single { face ->
+            face.surface is Plane && (face.normalAt(face.edges.first().midpoint) dot Vec3.X) > 1.0 - 1e-9
+        }
+        for (by in listOf(0.5, -0.5)) {
+            val reference = FaceReference(wall.name.value)
+            val location = FaceLocation(reference, listOf("$by mm", "0 mm", "0 mm"))
+            val scope = read.locationHolderOf(reference)?.element ?: read.levelFor(FaceMoveFeature(reference, "0 mm"), null, base)
+            val after = evaluator.evaluate(read.locatingFace(location, scope))
+            assertTrue(after.problems.isEmpty(), "${after.problems}")
+            val now = after.bodies.values.single()
+            val moved = now.faceNamed(wall.name)?.surface as Plane
+            assertEquals(5.0 + by, moved.signedDistance(Vec3.ZERO).let(::abs), 1e-6, "the wall where it was dragged")
+            assertSameVolume(roundTopped(5.0 + by / 2).properties.volume, now.properties.volume)
+        }
     }
 
     @Test

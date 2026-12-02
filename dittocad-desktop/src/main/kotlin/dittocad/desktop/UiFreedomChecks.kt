@@ -12,6 +12,7 @@ import dittocad.ui.SKETCH_FREEDOM
 import dittocad.ui.SketchCommands
 import dittocad.ui.SketchItem
 import dittocad.ui.change
+import dittocad.ui.newDocument
 import dittocad.ui.openSketch
 import java.awt.event.KeyEvent
 

@@ -13,6 +13,7 @@ import dittocad.ui.SWITCH_FIELD
 import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.ui.change
+import dittocad.ui.newDocument
 import java.awt.event.KeyEvent
 import kotlin.math.abs
 

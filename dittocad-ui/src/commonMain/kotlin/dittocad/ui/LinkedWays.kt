@@ -14,6 +14,9 @@ import dittocad.model.evaluation.linkTo
 import dittocad.model.evaluation.point
 import dittocad.model.evaluation.whole
 import dittocad.viewport.EdgeKey
+import dittocad.viewport.edgesWith
+import dittocad.viewport.inPart
+import dittocad.viewport.inPartAlong
 
 /**
  * More construction ways linked to the model geometry they were placed from, by the link kinds every construction
@@ -24,19 +27,19 @@ internal object LinkedWays {
     /** The point where the three flat faces picked meet, linked to them; [fixed] where they are not all that is picked. */
     fun whereFacesMeet(session: Session, at: Vec3, fixed: Datum): Datum {
         val faces = (session.view.selection as? Selection.Faces)?.faces
-            ?.takeIf { picked -> picked.size == THREE && picked.all { it.face.surface is Plane && toolOf(it.body) == null } }
+            ?.takeIf { picked -> picked.size == THREE && picked.all { it.isOn(Plane::class) && toolOf(it.body) == null } }
             ?: return fixed
-        val corner = Anchor.Corner(session.active, faces.map { linkTo(BodyId(it.body), it.face.name) }.distinct(), listOf(at.x, at.y, at.z))
+        val corner = Anchor.Corner(session.active, faces.map { linkTo(BodyId(it.body), it.name) }.distinct(), listOf(at.x, at.y, at.z))
         return listOf(corner.whole(), corner).firstOrNull { found(session, it, at) }?.let { Datum.Between(listOf(it)) } ?: fixed
     }
 
     /** The line where the two flat faces picked meet along an edge they share, linked to its ends; [fixed] otherwise. */
     fun whereTwoFacesMeet(session: Session, fixed: Datum): Datum {
         val (a, b) = (session.view.selection as? Selection.Faces)?.faces
-            ?.takeIf { picked -> picked.size == 2 && picked.all { it.face.surface is Plane } && picked[0].body == picked[1].body }
+            ?.takeIf { picked -> picked.size == 2 && picked.all { it.isOn(Plane::class) } && picked[0].body == picked[1].body }
             ?: return fixed
-        val edge = a.face.edges.firstOrNull { it in b.face.edges && it.curve is Line } ?: return fixed
-        return ends(session, EdgeKey(a.body, edge, emptySet()))?.let { Datum.Through(it, Direction.BOTH) } ?: fixed
+        val edge = session.view.shown.asDrawn(a).edgesWith(b).firstOrNull { it.isAlong(Line::class) } ?: return fixed
+        return ends(session, edge)?.let { Datum.Through(it, Direction.BOTH) } ?: fixed
     }
 
     /**
@@ -45,7 +48,7 @@ internal object LinkedWays {
      */
     fun throughTwoEdges(session: Session, fixed: Datum): Datum {
         val (a, b) = (session.view.selection as? Selection.Edges)?.edges
-            ?.takeIf { picked -> picked.size == 2 && picked.all { it.edge.curve is Line } }
+            ?.takeIf { picked -> picked.size == 2 && picked.all { it.isAlong(Line::class) } }
             ?: return fixed
         val first = ends(session, a) ?: return fixed
         val other = ends(session, b) ?: return fixed
@@ -63,22 +66,26 @@ internal object LinkedWays {
 
     // The plane [ofCircle] places, where the circle is found again by its centre and two places along it; null otherwise.
     private fun circlePlane(session: Session): Datum? {
-        val key = (session.view.selection as? Selection.Edges)?.edges?.singleOrNull()
-        val circle = key?.edge?.curve as? Circle ?: return null
+        val key = (session.view.selection as? Selection.Edges)?.edges?.singleOrNull()?.let(session.view.shown::asDrawn)
+        val circle = key?.analytic as? Circle ?: return null
         val bodies = session.evaluation.bodies
-        val centre = centreAt(session.active, BodyId(key.body), circle.frame.origin, bodies)
-        val on = edgePointAt(session.active, BodyId(key.body), key.edge.midpoint, LINKED, bodies)
+        // The circle in its part, where what names it stands.
+        val (origin, normal) = key.inPart(circle.frame.origin) to key.inPartAlong(circle.frame.z)
+        val centre = centreAt(session.active, BodyId(key.body), origin, bodies)
+        val on = edgePointAt(session.active, BodyId(key.body), key.inPart(key.midpoint), LINKED, bodies)
         val places = listOfNotNull(centre) + listOf(0.0, QUARTER).mapNotNull { along -> on?.copy(along = along) }
-        val points = places.mapNotNull { it.point(bodies) }.takeIf { it.size == THREE && it[0].distanceTo(circle.frame.origin) <= LINKED }
+        val points = places.mapNotNull { it.point(bodies) }.takeIf { it.size == THREE && it[0].distanceTo(origin) <= LINKED }
             ?: return null
-        val facing = ((points[1] - points[0]) cross (points[2] - points[0])) dot circle.frame.z
+        val facing = ((points[1] - points[0]) cross (points[2] - points[0])) dot normal
         return Datum.Through(if (facing > 0) places else listOf(places[0], places[2], places[1]))
     }
 
     // The two ends of straight edge [key], each named by the faces the edge parts, in the order its curve runs.
     private fun ends(session: Session, key: EdgeKey): List<Anchor.OnEdge>? {
         val bodies = session.evaluation.bodies
-        val (start, end) = key.edge.startVertex.position to key.edge.endVertex.position
+        // Its ends in its part, where the features that name them stand.
+        val drawn = session.view.shown.asDrawn(key)
+        val (start, end) = drawn.inPart(drawn.startPosition) to drawn.inPart(drawn.endPosition)
         val on = edgePointAt(session.active, BodyId(key.body), (start + end) / 2.0, LINKED, bodies) ?: return null
         val both = listOf(on.copy(along = 0.0), on.copy(along = 1.0))
             .sortedBy { anchor -> anchor.point(bodies)?.distanceTo(start) ?: Double.POSITIVE_INFINITY }

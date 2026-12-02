@@ -8,9 +8,6 @@ import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.SketchPoints
-import dittocad.viewport.drawnAt
-import dittocad.viewport.drawnPosition
-import dittocad.viewport.drawnSurface
 import kotlin.math.abs
 
 /**
@@ -137,8 +134,8 @@ internal fun Session.constructionInputs(): ConstructionInputs {
     }
     val datumIds = (picks.datums + rows.mapNotNull { (it as? Selection.Feature)?.id }.filter { it in evaluation.datums }).distinct()
     val datums = datumIds.map { evaluation.datums[it] }
-    val straight = picks.edges.filter { it.edge.curve is Line }
-    val flat = picks.faces.filter { it.face.surface is Plane }
+    val straight = picks.edges.filter { it.isAlong(Line::class) }
+    val flat = picks.faces.filter { it.isOn(Plane::class) }
     // A volume, an element or a part picked: nothing construction places from.
     val whole = rows.count { row ->
         row != Selection.Empty && row !is Selection.SketchedPoints && row.picks.each().isEmpty() && row.picks.datums.isEmpty() &&
@@ -147,15 +144,14 @@ internal fun Session.constructionInputs(): ConstructionInputs {
     // Each pick where it is drawn: a part placed among others draws its solid's own volume moved.
     val scene = view.shown
     return ConstructionInputs(
-        points = picks.vertices.map(scene::drawnPosition) + datums.filterIsInstance<DatumGeometry.Point>().map { it.at } +
+        points = picks.vertices.map { scene.asDrawn(it).position } + datums.filterIsInstance<DatumGeometry.Point>().map { it.at } +
             sketchedPoints(),
         lines =
         straight.map {
-            val (start, end) = scene.drawnAt(it.body, it.edge.startVertex.position) to scene.drawnAt(it.body, it.edge.endVertex.position)
-            LineAt(start, (end - start).normalized())
+            scene.asDrawn(it).let { edge -> LineAt(edge.startPosition, (edge.endPosition - edge.startPosition).normalized()) }
         } +
             datums.filterIsInstance<DatumGeometry.Line>().map { LineAt(it.origin, it.direction.normalized()) },
-        planes = flat.map { (scene.drawnSurface(it) as Plane).frame } + datums.filterIsInstance<DatumGeometry.Plane>().map { it.frame },
+        planes = flat.map { checkNotNull(scene.asDrawn(it).plane).frame } + datums.filterIsInstance<DatumGeometry.Plane>().map { it.frame },
         others = picks.faces.size - flat.size + picks.edges.size - straight.size + datums.count { it == null } + whole,
         round = picks.faces.size - flat.size + picks.edges.size - straight.size,
     )

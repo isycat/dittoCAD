@@ -34,13 +34,13 @@ internal object TaperedRounds {
             facesOf[edge].orEmpty().firstOrNull { it !== round && it.surface is Plane && smoothAlong(edge, round, it, tolerance) }
                 ?.let { edge to it }
         }
-        val sides = rails.map { it.second.normalAt(it.first.midpoint) }.fold(emptyList<Vec3>()) { found, normal ->
+        val sides = rails.map { it.second.normalAtMiddleOf(it.first) }.fold(emptyList<Vec3>()) { found, normal ->
             if (found.any { it.distanceTo(normal) <= SIDE }) found else found + normal
         }
         if (sides.size != 2) return null
         val line = (sides[0] cross sides[1]).takeIf { it.length > LEAST_SLIDE }?.normalized() ?: return null
         val (first, second) = sides.map { normal ->
-            rails.first { (edge, side) -> side.normalAt(edge.midpoint).distanceTo(normal) <= SIDE }.first
+            rails.first { (edge, side) -> side.normalAtMiddleOf(edge).distanceTo(normal) <= SIDE }.first
         }
         val surface = round.surface
         val middle = surface.point(surface.parameters((first.midpoint + second.midpoint) / 2.0))

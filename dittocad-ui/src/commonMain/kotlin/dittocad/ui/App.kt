@@ -203,6 +203,8 @@ private fun WindowContent(workspace: Workspace, window: TitleBarWindow?, icon: P
                             is Tab.Drawing -> key(tab) { DrawingScreen(workspace, tab, Modifier.weight(1f)) }
                             Tab.Start -> StartPage(workspace, Modifier.weight(1f))
                             Tab.Settings -> SettingsPage(workspace, Modifier.weight(1f))
+                            // An empty view while the file is read, the opening's bar over it.
+                            is Tab.Reading -> Box(Modifier.weight(1f).fillMaxWidth())
                         }
                     }
                     OpeningBar(workspace, Modifier.align(Alignment.Center))
@@ -211,7 +213,9 @@ private fun WindowContent(workspace: Workspace, window: TitleBarWindow?, icon: P
                     if (shown !is Tab.Part) NoticeBanner(workspace, shown, Modifier.align(Alignment.BottomCenter).padding(NOTICE_MARGIN))
                     if (workspace.paletteOpen) Palette(workspace)
                     workspace.exporting?.let { exporting -> ExportDialog(workspace, exporting) }
-                    workspace.reporting?.let { reporting -> reporting.draft?.let { BugReportDialog(reporting, it) } }
+                    workspace.reporting?.let { reporting ->
+                        reporting.draft?.let { BugReportDialog(reporting, it, workspace::runMarkupKeys) }
+                    }
                     workspace.stepOpenings.asking?.let { StepOpeningDialog(it) }
                     workspace.closing?.let { tab -> ClosingDialog(workspace, tab) }
                     if (workspace.quitting) QuittingDialog(workspace, quit)

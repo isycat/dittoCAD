@@ -57,6 +57,14 @@ sealed interface Curve {
     /** Those along each of [axes], all together: a curve whose tangent is dear measures each one once for all of them. */
     fun extremes(axes: List<Vec3>, from: Double, to: Double): List<Double> = axes.flatMap { extremes(it, from, to) }
 
+    /**
+     * Places strictly between [from] and [to] among which the curve reaches furthest along each of [axes], either way:
+     * of its [extremes] there, at least those that reach further than every other point of the stretch and its ends.
+     * The stretch's box is made of them and its ends. Any curve gives all its extremes; one whose tangent is dear may
+     * leave out those it proves reach less far than a point of the stretch it has found.
+     */
+    fun outermost(axes: List<Vec3>, from: Double, to: Double): List<Double> = extremes(axes, from, to)
+
     /** Whether this curve and [other] are the same point set, within [tolerance]. */
     fun coincidesWith(other: Curve, tolerance: Tolerance): Boolean
 }

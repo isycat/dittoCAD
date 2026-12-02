@@ -84,6 +84,22 @@ internal class ShapeRead : Forgettable {
             if (value != null) listed()
         }
 
+    /** How many faces of bodies in use hold the surface it is read of as given ([AtRest.comeToRest]): counted at rest alone. */
+    @Volatile
+    var uses = 0
+
+    // The surface's move, where it was moved as first read and its body is in use: held weakly, as a copy that shares
+    // this read is held by it, never this by it.
+    @Volatile
+    private var moving: Weak<Forgettable>? = null
+
+    /** Takes [moved], the move that made its surface, as what keeps it while [moved] is in use, where none such keeps it. */
+    fun heldBy(moved: Forgettable) {
+        if (moving?.get()?.inUse != true) moving = Weak(moved)
+    }
+
+    override val inUse: Boolean get() = uses > 0 || moving?.get()?.inUse == true
+
     // Whether it is on the list of those read since they were last let go ([AtRest]).
     @Volatile
     private var onList = false

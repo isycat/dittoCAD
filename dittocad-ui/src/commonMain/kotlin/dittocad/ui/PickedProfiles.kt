@@ -75,7 +75,7 @@ internal fun Session.profilesPicked(): PickedProfiles? {
     val others = rows.filter { !isProfileRow(it) && it.picks.each().isEmpty() }
     if (others.isNotEmpty() || picks.any { it.vertices.isNotEmpty() || it.datums.isNotEmpty() }) return null
     val faces =
-        picks.flatMap { it.faces }.takeIf { faces -> faces.all { it.face.surface is Plane && toolOf(it.body) == null } } ?: return null
+        picks.flatMap { it.faces }.takeIf { faces -> faces.all { it.isOn(Plane::class) && toolOf(it.body) == null } } ?: return null
     val sketches = rows.mapNotNull { row ->
         when (row) {
             is Selection.Regions -> row.sketch to row.regions
@@ -120,7 +120,7 @@ internal fun Session.sweepProfiles(picked: PickedProfiles, sweep: Sweep) {
     picked.faces.forEach { face ->
         val own =
             revolveAxisOf(face, emptyList())?.let { RevolveAxis.About(RotationAxis.Edge(it)) } ?: RevolveAxis.OfSketch(SketchDirection.Y)
-        add(ProfileDefinition.Face(linkTo(BodyId(face.body), face.face.name)), own, onFace = false) {
+        add(ProfileDefinition.Face(linkTo(BodyId(face.body), face.name)), own, onFace = false) {
             part.levelFor(it, view.editing, evaluation)
         }
     }

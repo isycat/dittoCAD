@@ -117,7 +117,7 @@ class BlendTest {
         val problem = assertIs<FeatureOutcome.Failed>(Evaluator().evaluate(missing).outcomes[blend]).problem
         assertEquals("none of the edges it fillets is there", problem.message)
         val document = blended(BlendShape.CHAMFER, "1.5 mm").first
-        assertEquals(document, DocumentFormat.decode(DocumentFormat.encode(Document.of(document))).parts.single())
-        assertTrue("\"blend\"" in DocumentFormat.encode(Document.of(document)))
+        assertEquals(document, DocumentFormat.decode(jsonOf(Document.of(document))).parts.single())
+        assertTrue("\"blend\"" in jsonOf(Document.of(document)))
     }
 }

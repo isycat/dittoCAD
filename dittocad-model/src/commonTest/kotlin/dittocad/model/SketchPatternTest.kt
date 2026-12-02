@@ -110,7 +110,7 @@ class SketchPatternTest {
         assertEquals(0, solve.freedom.count)
         assertTrue(solve.geometry.radii.values.all { kotlin.math.abs(it - 3.0) < 1e-9 }, "${solve.geometry.radii}")
         val part = Part().adding("holes", SketchFeature(patterned)).first
-        val written = DocumentFormat.encode(Document.of(part))
+        val written = jsonOf(Document.of(part))
         assertEquals(part, DocumentFormat.decode(written).parts.single())
         assertTrue("\"linearPattern\"" in written && "\"version\": ${Document.VERSION}" in written, written.take(200))
     }

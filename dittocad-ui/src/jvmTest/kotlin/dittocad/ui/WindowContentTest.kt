@@ -112,7 +112,7 @@ class WindowContentTest {
     }
 
     @Test
-    fun aPlusOnTheElementsHeaderAddsAPartOrAnAssemblyAndNewDrawingIsInTheMenu() = uiTest {
+    fun aPlusOnTheElementsHeaderAddsAPartOrAnAssemblyAndNeitherIsInTheMenu() = uiTest {
         val shown = workspace()
         setContent { App(shown) }
         onNode(hasContentDescription(ADD) and hasAnyAncestor(hasTestTag("$PANEL:Elements"))).performClick()
@@ -128,8 +128,9 @@ class WindowContentTest {
         onNode(hasContentDescription("New drawing") and hasAnyAncestor(hasTestTag("$PANEL:Elements"))).assertDoesNotExist()
         onNodeWithContentDescription("Menu").performClick()
         waitForIdle()
-        onNodeWithText("Add part").assertExists()
-        onNodeWithText("New drawing").assertExists()
+        // The hamburger holds files and the app alone (owner, 2026-12-02).
+        onNodeWithText("Add part").assertDoesNotExist()
+        onNodeWithText("New drawing").assertDoesNotExist()
     }
 
     @Test
@@ -648,7 +649,7 @@ class WindowContentTest {
         setContent { App(workspace()) }
         onNodeWithContentDescription("Menu").performClick()
         onNodeWithText("New document").assertExists()
-        onNodeWithText("Ctrl+T").assertExists()
+        onNodeWithText("Ctrl+N").assertExists()
         onNodeWithText("Close tab").assertExists()
     }
 }

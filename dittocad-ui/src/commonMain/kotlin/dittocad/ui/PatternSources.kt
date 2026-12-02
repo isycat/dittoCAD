@@ -21,8 +21,6 @@ import dittocad.model.evaluation.patternHoldingAssembly
 import dittocad.model.evaluation.patterningParts
 import dittocad.model.evaluation.settingPatternWay
 import dittocad.viewport.FaceKey
-import dittocad.viewport.drawnCurve
-import dittocad.viewport.drawnSurface
 import kotlin.math.ceil
 
 /** What a pattern repeats, parts and assemblies, and the face or edge picked to set its direction or plane, where one was. */
@@ -128,19 +126,19 @@ internal fun Session.partRepeatPicked(name: String, pick: Pick?) {
 private fun Session.wayPicked(pattern: PartPattern, pick: Pick): PatternWay? = when (pick) {
     is Pick.OnDatum -> assemblyDatums()[pick.feature]?.let { wayFromDatum(pattern, it) }
     is Pick.OnFace -> wayFromFace(pattern, pick.key)
-    // Where it is drawn: a part placed among others draws its solid's own volume moved ([drawnCurve]).
-    is Pick.OnEdge -> (view.shown.drawnCurve(pick.key) as? Line)?.takeIf { pattern.way !is PatternWay.Mirror }
+    // Where it is drawn: a part placed among others draws its solid's own volume moved, read where it is drawn.
+    is Pick.OnEdge -> (view.shown.asDrawn(pick.key).analytic as? Line)?.takeIf { pattern.way !is PatternWay.Mirror }
         ?.let { rowAlong(pattern, it.direction) }
     is Pick.OnVertex -> null
 }
 
-/** What [key]'s face, where it is drawn ([drawnSurface]), gives [pattern]: see [partRepeatPicked]. */
+/** What [key]'s face, where it is drawn, gives [pattern]: see [partRepeatPicked]. */
 private fun Session.wayFromFace(pattern: PartPattern, key: FaceKey): PatternWay? {
-    val face = key.face
-    val surface = view.shown.drawnSurface(key)
+    val drawn = view.shown.asDrawn(key)
+    val surface = drawn.analytic
     return when {
         surface is Plane -> {
-            val normal = if (face.forward) surface.frame.z else -surface.frame.z
+            val normal = if (drawn.forward) surface.frame.z else -surface.frame.z
             if (pattern.way is PatternWay.Mirror) {
                 PatternWay.Mirror(normal.numbers(), startingSize(normal dot surface.frame.origin))
             } else {

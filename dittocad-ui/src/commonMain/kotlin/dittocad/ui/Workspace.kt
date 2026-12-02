@@ -14,6 +14,12 @@ sealed interface Tab {
     /** Drawing [drawing] of [session]'s document: the same document as its part's tab, edited and undone with it. */
     data class Drawing(val session: Session, val drawing: DrawingId) : Tab
 
+    /**
+     * File [name] being read, in its own tab from the moment it is asked for, which its document's tab takes the place
+     * of once read: an opening shows where it will be, never on the start page (owner, 2026-12-02). Each reading its own.
+     */
+    class Reading(val name: String) : Tab
+
     /** The start page: always open, pinned first, and never closed. */
     data object Start : Tab
 
@@ -215,18 +221,6 @@ class Workspace(
     internal val waysPlaced = WaysPlaced()
     val files: PartFiles? = documentFiles?.let { PartFiles(this, it, preferences) }
 
-    /**
-     * Asks for a code theme's file, a JetBrains scheme, a VS Code theme or VS Code settings, and imports it; why it
-     * could not be imported, or null when it was or the user cancelled.
-     */
-    suspend fun importCodeTheme(): String? {
-        val picked = runCatching { documentFiles?.pickText("Import a code theme", "Code themes", THEME_EXTENSIONS) }
-            .getOrElse { return it.message ?: "the file could not be read" } ?: return null
-        return runCatching {
-            codeThemes.import(picked.name, picked.text)
-        }.exceptionOrNull()?.let { "${picked.name} is not a theme: ${it.message}" }
-    }
-
     /** The part in front, if a part's tab is in front. */
     val front: Session? get() = (shown as? Tab.Part)?.session
 
@@ -261,13 +255,6 @@ class Workspace(
         // What a command made opens as a tool, whichever way the command was started (owner report 658).
         session?.openMadeAsTool()
         return true
-    }
-
-    /** Opens a new document of one empty part, in a tab of its own. */
-    fun newDocument() {
-        val taken = documents.map(Session::title).toSet()
-        val title = generateSequence(1) { it + 1 }.map { if (it == 1) UNTITLED else "$UNTITLED $it" }.first { it !in taken }
-        open(Session(Part(), title, evaluations = evaluations))
     }
 
     /** Shows [tab], where it is open, or in a new tab beside the one in front. */
@@ -314,6 +301,23 @@ class Workspace(
         if (tab in tabs) shown = tab
     }
 
+    /** Opens a tab for file [name] while it is read, in front: the tab its document takes the place of ([replace]). */
+    fun openReading(name: String): Tab.Reading = Tab.Reading(name).also(::place)
+
+    /**
+     * Puts [tab] where [reading] stands, as the document read opens in the tab its reading had, in front where that was;
+     * opened as [open] opens it where the reading's tab has gone, as closed.
+     */
+    fun replace(reading: Tab.Reading, tab: Tab) {
+        val at = tabs.indexOf(reading)
+        val front = shown == reading
+        if (at < 0) return open(tab)
+        val before = shown
+        place(tab)
+        tabs = tabs.filter { it != tab }.toMutableList().apply { set(at, tab) }
+        shown = if (front) tab else before
+    }
+
     /** Moves the tab at [from] to [to], as dragging it along the title bar does; the start page stays first. */
     fun move(from: Int, to: Int) {
         if (tabs.getOrNull(from) == Tab.Start || tabs.getOrNull(to) == Tab.Start) return
@@ -321,6 +325,11 @@ class Workspace(
     }
 
     /** Keeps a report, without asking, of each edit in [session] that makes something newly fail, where reports are kept. */
+    // Each document is meshed to print as the settings say, ahead of Print.
+    private fun printsAsSet(session: Session) {
+        session.printSettings = { meshExporting.settings }
+    }
+
     private fun reportFailures(session: Session) {
         val reporting = reporting ?: return
         session.newFailures.told = { before, after, problems -> reporting.fileFailure(session, before, after, problems) }
@@ -328,24 +337,19 @@ class Workspace(
 
     init {
         first?.let(::reportFailures)
+        first?.let(::printsAsSet)
         first?.let(viewing::applyTo)
         first?.let(modelling::applyTo)
     }
 
     private fun place(tab: Tab) {
         (tab as? Tab.Part)?.session?.let(::reportFailures)
+        (tab as? Tab.Part)?.session?.let(::printsAsSet)
         (tab as? Tab.Part)?.session?.let(viewing::applyTo)
         (tab as? Tab.Part)?.session?.let(modelling::applyTo)
         if (shown == Tab.Start) notices.dismiss(Tab.Start)
         tabs = tabs + tab
         shown = tab
-    }
-
-    private companion object {
-        const val UNTITLED = "Untitled"
-
-        // What a code theme's file is: a JetBrains scheme, or VS Code's theme or settings.
-        val THEME_EXTENSIONS = listOf("icls", "xml", "json", "jsonc")
     }
 }
 
@@ -371,3 +375,12 @@ class DrawingEditors {
         editors.remove(tab)
     }
 }
+
+/** Opens a new document of one empty part, in a tab of its own, named apart from the documents open. */
+fun Workspace.newDocument() {
+    val taken = documents.map(Session::title).toSet()
+    val title = generateSequence(1) { it + 1 }.map { if (it == 1) UNTITLED else "$UNTITLED $it" }.first { it !in taken }
+    open(Session(Part(), title, evaluations = evaluations))
+}
+
+private const val UNTITLED = "Untitled"

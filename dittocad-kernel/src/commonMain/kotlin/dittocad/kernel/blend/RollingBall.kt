@@ -7,7 +7,10 @@ import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Ellipse
+import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Meet
+import dittocad.kernel.geometry.PAST_BORDER
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
@@ -15,7 +18,10 @@ import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.beyond
+import dittocad.kernel.geometry.branchNear
 import dittocad.kernel.geometry.curveSurfaceContact
+import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.geometry.offset
 import dittocad.kernel.geometry.wrapped
@@ -107,14 +113,49 @@ internal class RollingBall(
         return (at + a * alpha + b * beta).takeIf { det > tolerance.angular * tolerance.angular && it.isFinite }
     }
 
-    /** The ball's centre path: the branch of the offsets' meeting nearest the edge. */
+    /** The ends of the edge where its two faces touch, running on into each other: the fillet narrows to nothing there. */
+    val vanishing: Set<Vertex> = listOf(edge.startVertex, edge.endVertex).filterTo(HashSet()) { end ->
+        !edge.isClosed && touchingAt(first, second, end.position, size, tolerance)
+    }
+
+    /**
+     * How far the contacts may end from each [vanishing] end: the faces touch there only as closely as their surfaces
+     * were fitted, so the ball's feet from its centre at the end miss the vertex by as much as their normals part, times
+     * the radius, and by as far as the file left the vertex off either face.
+     */
+    val vanishingGaps: Map<Vertex, Double> = vanishing.associateWith { end ->
+        val at = end.position
+        size * (first.normalAt(at) - second.normalAt(at)).length + abs(first.surface.signedDistance(at)) +
+            abs(second.surface.signedDistance(at))
+    }
+
+    /**
+     * Where the centre path ends at a [vanishing] end: the ball touches both faces at the vertex itself, its centre the
+     * radius in from it along their shared normal. The offsets touch there rather than cross.
+     */
+    private val tangentEnds: List<Vec3> = vanishing.map { end ->
+        end.position + first.normalAt(end.position) * (if (convex) -size else size)
+    }
+
+    /** The ball's centre path: the branch of the offsets' meeting nearest the edge, ending where the fillet narrows to nothing. */
     val path: Curve = run {
         val reach = size * REGION_IN_RADII
         val region = Aabb(edge.bounds.min, edge.bounds.max).including(nearCentre).grown(reach)
-        val meeting = intersect(firstOffset, secondOffset, tolerance, region)
-        val curves = (meeting as? SurfaceIntersection.Curves)?.curves.orEmpty().filter { !edge.isClosed || it.period != null }
-        curves.minByOrNull { it.point(it.parameter(nearCentre)).distanceTo(nearCentre) }
-            ?.takeIf { it.point(it.parameter(nearCentre)).distanceTo(nearCentre) <= size }
+        // An edge run on past where a file drew a face, as one a round was taken off along, has its ball's path out there
+        // too: it is followed as far past the border as the edge's ends lie and the ball reaches beyond them. Its centre
+        // beside the edge may lie further out than a search of the region seeds, and the branch is then followed from it,
+        // settled on both offsets.
+        val out = listOf(edge.startVertex.position, edge.endVertex.position).maxOf {
+            maxOf(first.surface.beyond(it), second.surface.beyond(it))
+        }
+        val past = if (out > 0.0) out + size else 0.0
+        val meeting =
+            intersect(Meet(firstOffset, secondOffset, tolerance, region, null, ends = tangentEnds, followedPast = past), null) { true }
+        val searched = (meeting as? SurfaceIntersection.Curves)?.curves.orEmpty().filter { !edge.isClosed || it.period != null }
+            .filter { it.point(it.parameter(nearCentre)).distanceTo(nearCentre) <= size }
+        val unsearched = maxOf(firstOffset.beyond(nearCentre), secondOffset.beyond(nearCentre)) > region.size.length * PAST_BORDER
+        searched.minByOrNull { it.point(it.parameter(nearCentre)).distanceTo(nearCentre) }?.let(::betweenEnds)
+            ?: nearCentre.takeIf { unsearched && onBoth(it) }?.let { branchNear(firstOffset, secondOffset, it, region, tangentEnds, past) }
             ?: fail(
                 FailureKind.INVALID_INPUT,
                 "the fillet's ball does not fit between ${first.name} and ${second.name} all along the edge",
@@ -200,8 +241,47 @@ internal class RollingBall(
     }
 
     /**
+     * The stretch of [branch] the ball rolls along: from the [tangentEnds] it passes nearest before the edge's middle to
+     * the nearest after. Two offsets touching at a vanishing end meet there in a node, where a branch may run on past it,
+     * or loop back to it; the ball's path ends at the node.
+     */
+    private fun betweenEnds(branch: Curve): Curve {
+        if (branch !is IntersectionCurve || branch.period != null || tangentEnds.isEmpty()) return branch
+        val knots = branch.trace.knots
+        val at = branch.parameter(nearCentre)
+        val nodes = branch.trace.points.indices.filter { index ->
+            tangentEnds.any { it.distanceTo(branch.trace.points[index]) <= tolerance.linear }
+        }.map { knots[it] }
+        val from = nodes.filter { it < at }.maxOrNull() ?: knots.first()
+        val to = nodes.filter { it > at }.minOrNull() ?: knots.last()
+        // A branch that leaves the node and comes back to it, with one end of the edge vanishing: the ball runs from the
+        // node the near way, and the far way only past the edge's other end as far as the ball reaches beyond it.
+        val looped = from in nodes && to in nodes && vanishing.size == 1
+        val (start, end) = if (looped) shortOfReturning(branch, at, from, to) else from to to
+        return if (start <= knots.first() && end >= knots.last()) branch else branch.between(start, end)
+    }
+
+    /**
+     * The stretch of [branch], a loop from a node at [from] back to it at [to], that the ball rolls along from the near
+     * node past [at]: on the far way no further than the ball reaches past the edge's other end, nor past where the loop
+     * turns back to the node.
+     */
+    private fun shortOfReturning(branch: IntersectionCurve, at: Double, from: Double, to: Double): Pair<Double, Double> {
+        val knots = branch.trace.knots
+        val other = listOf(edge.startVertex, edge.endVertex).single { it !in vanishing }
+        val nearFrom = at - from <= to - at
+        val (low, high) = if (nearFrom) at to to else from to at
+        val far = knots.filter { it > low && it < high }.minByOrNull { branch.point(it).distanceTo(other.position) } ?: return from to to
+        val node = branch.point(if (nearFrom) from else to)
+        val beyond = knots.filter { if (nearFrom) it in far..to else it in from..far }
+        val turn = beyond.maxByOrNull { branch.point(it).distanceTo(node) } ?: far
+        return if (nearFrom) from to minOf(to, far + size, turn) else maxOf(from, far - size, turn) to to
+    }
+
+    /**
      * Whether [p], on the ball's tube, lies where the ball rolls: its centre's nearest point within the edge's stretch,
-     * or within a radius past either end, where the ball at the corner still reaches, but for an end [handed] on. An end
+     * or within a radius past either end, where the ball at the corner still reaches, but for an end [handed] on or one
+     * where the fillet narrows to nothing ([vanishing]). An end
      * handed on stops where the corner ends the ball, by where it touches the faces there ([endsAt]): a corner ball sets
      * it back from the corner, short of where the ball would reach an edge below the corner.
      */
@@ -211,7 +291,7 @@ internal class RollingBall(
         val endOf = { corner: Vertex -> at(endsAt[corner] ?: corner.position) }
         val (from, to, middle) = Triple(endOf(edge.startVertex), endOf(edge.endVertex), at(this.middle))
         val margin = size / maxOf(path.derivative(middle).length, tolerance.linear)
-        val (atStart, atEnd) = listOf(edge.startVertex, edge.endVertex).map { if (it in handed) 0.0 else margin }
+        val (atStart, atEnd) = listOf(edge.startVertex, edge.endVertex).map { if (it in handed || it in vanishing) 0.0 else margin }
         val period = path.period
             ?: return if (from <= to) at(p) in from - atStart..to + atEnd else at(p) in to - atEnd..from + atStart
         // Round a closed path the stretch is the way from one end to the other that the edge runs, from its start past its

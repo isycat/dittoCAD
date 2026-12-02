@@ -1,3 +1,6 @@
+// It places handles on the part's own faces, which are drawn where their solids stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import dittocad.code.units.Dimension
@@ -39,6 +42,7 @@ import dittocad.model.evaluation.lifted
 import dittocad.model.evaluation.placement
 import dittocad.model.evaluation.planeOf
 import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -582,7 +586,7 @@ fun faceMoveHandleOf(
     parameters: Map<String, Quantity>,
     reach: ClosedFloatingPointRange<Double>,
     body: BodyId? = null,
-    moves: FaceName = face.face.name,
+    moves: FaceName = face.name,
 ): Handle? {
     val middle = mesh?.let { middleOf(face.face, it) } ?: return null
     val written = (moving?.definition as? FaceMoveFeature)?.distance ?: NOTHING

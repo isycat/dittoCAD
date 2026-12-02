@@ -219,7 +219,7 @@ class CuttingPlaneTest {
             plane(Cutting(Keep.IN_FRONT, separate = false)),
         ).pressingOrPulling(FaceName("F1.top"), "5 mm", body = inFront)
         val document = Document.of(part)
-        assertEquals(document, DocumentFormat.decode(DocumentFormat.encode(document)))
-        assertTrue("\"cutting\"" in DocumentFormat.encode(document) && "\"in-front\"" in DocumentFormat.encode(document))
+        assertEquals(document, DocumentFormat.decode(jsonOf(document)))
+        assertTrue("\"cutting\"" in jsonOf(document) && "\"in-front\"" in jsonOf(document))
     }
 }

@@ -14,9 +14,9 @@ class ParameterLockFormatTest {
     fun drivableIsKeptAndLockedIsWhereItDoesNotSay() {
         val part = Part().withParameter("a", "1 mm").withParameter("b", "2 mm").withParameterDrivable("b", true)
         val document = Document.of(part)
-        val read = DocumentFormat.decode(DocumentFormat.encode(document))
+        val read = DocumentFormat.decode(jsonOf(document))
         assertEquals(listOf(false, true), read.parts.single().parameters.map { it.drivable })
-        val older = DocumentFormat.encode(document).replace(",\n *\"drivable\": true".toRegex(), "")
+        val older = jsonOf(document).replace(",\n *\"drivable\": true".toRegex(), "")
         assertEquals(listOf(false, false), DocumentFormat.decode(older).parts.single().parameters.map { it.drivable })
     }
 

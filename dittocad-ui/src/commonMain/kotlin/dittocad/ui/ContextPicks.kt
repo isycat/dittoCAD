@@ -160,7 +160,7 @@ private fun Session.contextFacesOf(): List<FaceKey> {
     // of a large assembly was looked over at each step of the edit (the RC buggy's 642 parts, 2026-11-24).
     return ownFacesOf(view.shown) { key ->
         key.body in targets || key.body in volumes || key in made ||
-            faces.any { it in key.face.origins } || (source != null && isOf(source, key))
+            faces.any { it in key.origins } || (source != null && isOf(source, key))
     }
 }
 
@@ -227,7 +227,7 @@ private fun Session.blendInputAt(feature: FeatureId, blend: BlendFeature, pick: 
     is Pick.OnEdge -> pick.key.faces.firstOrNull { makerOf(it) == feature }?.let { roundInput(feature, blend, BodyId(pick.key.body), it) }
         ?: edgeInput(feature, blend, pick.key)
     is Pick.OnFace -> {
-        val face = pick.key.face
+        val face = pick.key
         when {
             makerOf(face.name) == feature -> roundInput(feature, blend, BodyId(pick.key.body), face.name)
             else -> Input.Face(blend.faces.firstOrNull { FaceName(it.value) in face.origins } ?: FaceReference(face.name.value))

@@ -51,6 +51,7 @@ import dittocad.model.evaluation.point
 import dittocad.viewport.Camera
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
+import dittocad.viewport.inPart
 import kotlin.math.abs
 
 /** What of the model the pointer is on, where a 3D line places its next point: a vertex, an edge or a face. */
@@ -263,17 +264,17 @@ class SpacePointer(
      */
     private fun edgePlaceAt(at: Offset, model: ModelHit?): ModelHit? {
         val edge = (model as? ModelHit.OnEdge)?.key
-        if (edge != null && edge.edge.curve is Circle) mode.spaceRound = edge
+        if (edge != null && edge.isAlong(Circle::class)) mode.spaceRound = edge
         return edge?.let { middleNear(at, it) } ?: mode.spaceRound?.let { centreNear(at, it) }
     }
 
     /** The middle of [edge], where the pointer at [at] is within reach of it. */
     private fun middleNear(at: Offset, edge: EdgeKey): ModelHit? =
-        edge.edge.let { it.curve.point((it.start + it.end) / 2) }.takeIf { withinReach(it, at) }?.let { ModelHit.AtMiddle(it, edge) }
+        edge.pointAt((edge.start + edge.end) / 2).takeIf { withinReach(it, at) }?.let { ModelHit.AtMiddle(it, edge) }
 
     /** The centre of round edge [round], where the pointer at [at] is within reach of it. */
     private fun centreNear(at: Offset, round: EdgeKey): ModelHit? =
-        (round.edge.curve as? Circle)?.frame?.origin?.takeIf { withinReach(it, at) }?.let { ModelHit.AtCentre(it, round) }
+        (round.analytic as? Circle)?.frame?.origin?.takeIf { withinReach(it, at) }?.let { ModelHit.AtCentre(it, round) }
 
     /** Whether [point] is seen within reach of the pointer at [at]. */
     private fun withinReach(point: Vec3, at: Offset): Boolean = screen(point)?.let { (it - at).getDistance() <= reach } == true
@@ -321,10 +322,10 @@ class SpacePointer(
         val model = hit(at)
         // Three of the sketch's points, one click each, make a plane through them on the fly.
         anyPointAt(at, model)?.let { (id, _) -> return throughPoint(id) }
-        val flat = (model as? ModelHit.OnFace)?.takeIf { it.key.face.surface is dittocad.kernel.geometry.Plane }
+        val flat = (model as? ModelHit.OnFace)?.takeIf { it.key.isOn(dittocad.kernel.geometry.Plane::class) }
             ?: return session.view.announce(PICK_A_FLAT_FACE)
         mode.pickingPlane = false
-        mode.spacePlane = SpacePlane(flat.key.body, flat.key.face.name, flat.at, flat.key.face.normalAt(flat.at))
+        mode.spacePlane = SpacePlane(flat.key.body, flat.key.name, flat.at, flat.key.normalAt(flat.at))
         mode.spaceAim = null
     }
 
@@ -361,7 +362,7 @@ class SpacePointer(
         val starts = moved.mapNotNull { id -> points[id]?.let { id to it } }.toMap()
         val first = starts.values.firstOrNull() ?: return false
         // On a face, it slides over the face's own plane there, so it goes where the pointer does; else square to the view.
-        val normal = (hit(at) as? ModelHit.OnFace)?.takeIf { it.at.distanceTo(first) < ON_FACE }?.let { it.key.face.normalAt(it.at) }
+        val normal = (hit(at) as? ModelHit.OnFace)?.takeIf { it.at.distanceTo(first) < ON_FACE }?.let { it.key.normalAt(it.at) }
             ?: cameraOf().facing
         val pressed = onPlane(at, first, normal) ?: return false
         mode.spaceDragged = SpaceDrag(pressed, starts, normal, sliding.filterKeys { it in starts })
@@ -434,11 +435,11 @@ private fun Session.anchorOf(hit: ModelHit): Anchor? {
     val bodies = evaluation.bodies
     return when (hit) {
         is ModelHit.OnVertex -> cornerAt(active, BodyId(hit.body), hit.at, bodies)
-        is ModelHit.OnEdge -> edgePointOn(active, BodyId(hit.key.body), hit.key.edge, hit.at, bodies)
-        is ModelHit.OnFace -> facePointAt(active, BodyId(hit.key.body), hit.key.face, hit.at, bodies)
+        is ModelHit.OnEdge -> hit.key.anchorAt(active, hit.at, bodies)
+        is ModelHit.OnFace -> hit.key.anchorAt(active, hit.at, bodies)
         // An edge's middle is the spot half way along it, wherever it moves (decision 5).
-        is ModelHit.AtMiddle -> edgePointOn(active, BodyId(hit.key.body), hit.key.edge, hit.at, bodies)?.copy(along = HALF_WAY)
-        is ModelHit.AtCentre -> centreAt(active, BodyId(hit.key.body), hit.at, bodies)
+        is ModelHit.AtMiddle -> hit.key.anchorAt(active, hit.at, bodies)?.copy(along = HALF_WAY)
+        is ModelHit.AtCentre -> centreAt(active, BodyId(hit.key.body), hit.key.inPart(hit.at), bodies)
     }
 }
 

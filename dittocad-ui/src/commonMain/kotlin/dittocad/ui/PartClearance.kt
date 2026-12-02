@@ -10,9 +10,10 @@ import dittocad.viewport.FaceKey
 import dittocad.viewport.Nearest
 import dittocad.viewport.Reach
 import dittocad.viewport.Scene
+import dittocad.viewport.drawnBox
 import dittocad.viewport.movedBy
 import dittocad.viewport.nearestBetween
-import dittocad.viewport.placementOf
+import dittocad.viewport.reach
 import kotlin.math.sqrt
 
 /**
@@ -83,8 +84,8 @@ internal object PartClearance {
                 measured++
                 // Each part's faces read through where it is placed.
                 val found = nearestBetween(
-                    Reach.placed(Reach.OfFace(one.first.face, scene.meshOf(one.first)), scene.placementOf(one.first.body)),
-                    Reach.placed(Reach.OfFace(other.first.face, scene.meshOf(other.first)), scene.placementOf(other.first.body)),
+                    scene.asDrawn(one.first).reach(scene.meshOf(one.first)),
+                    scene.asDrawn(other.first).reach(scene.meshOf(other.first)),
                     Session.CHORD_TOLERANCE,
                 )
                 if (best == null || found.distance < best.distance) best = found
@@ -96,7 +97,7 @@ internal object PartClearance {
     /** Each of [faces] with the box round its mesh as [scene] draws it; a face without a mesh is left out. */
     private fun boxed(scene: Scene, faces: List<FaceKey>): List<Pair<FaceKey, Aabb>> = faces.mapNotNull { key ->
         facesRead++
-        scene.meshOf(key)?.box?.let { box -> key to (scene.placementOf(key.body)?.let(box::movedBy) ?: box) }
+        scene.meshOf(key)?.box?.let { box -> key to scene.asDrawn(key).drawnBox(box) }
     }
 
     /** How far apart boxes [one] and [other] are at the least: nothing where they meet. */

@@ -320,12 +320,13 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
         val curve = curve(file[attributes[EDGE_GEOMETRY]], entity)
         val (start, end) = if (attributes[EDGE_SENSE].flag()) first to last else last to first
         val period = curve.period
+        val parameterOf = endsOf(curve)
         val upFrom = { a: Vertex, b: Vertex ->
-            val from = curve.parameter(a.position)
+            val from = parameterOf(a)
             from to
                 (
-                    period?.let { p -> curve.parameter(b.position).let { t -> generateSequence(t) { it + p }.first { it > from } } }
-                        ?: curve.parameter(b.position)
+                    period?.let { p -> parameterOf(b).let { t -> generateSequence(t) { it + p }.first { it > from } } }
+                        ?: parameterOf(b)
                     )
         }
         return when {
@@ -335,6 +336,27 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
             curve is BSplineCurve && start === end -> roundFrom(curve, start).let { Edge(it, it.from, it.to, start, end) }
             else -> upFrom(start, end).let { roundTheJoin(curve, start, end, it) }.let { (from, to) ->
                 if (to >= from) Edge(curve, from, to, start, end) else Edge(curve, to, from, end, start)
+            }
+        }
+    }
+
+    /**
+     * The parameter of a vertex on [curve]: where the curve is a B-spline that does not close and the vertex lies at
+     * one of its ends, as a file's edges almost all start and end, that end's, read off its knots; elsewhere searched for
+     * ([Curve.parameter]). A search for the nearest point of a spline was a sixth of reading a file's faces.
+     */
+    private fun endsOf(curve: Curve): (Vertex) -> Double {
+        val search = { vertex: Vertex -> curve.parameter(vertex.position) }
+        if (curve !is BSplineCurve) return search
+        // As near as a search itself takes a point to lie on the curve: any nearer an end is that end.
+        val near = Tolerance.DEFAULT.linear
+        val (first, last) = curve.point(curve.from) to curve.point(curve.to)
+        if (first.distanceTo(last) <= 2 * near) return search
+        return { vertex ->
+            when {
+                vertex.position.distanceTo(first) <= near -> curve.from
+                vertex.position.distanceTo(last) <= near -> curve.to
+                else -> search(vertex)
             }
         }
     }

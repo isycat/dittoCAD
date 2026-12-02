@@ -72,6 +72,7 @@ class ManyPartsFrameTest {
             repeat(FRAMES) { frame() }
             each = (threads.currentThreadAllocatedBytes - start) / FRAMES
             session.endGesture()
+            engine.close()
         }
         return each
     }

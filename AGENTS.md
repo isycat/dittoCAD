@@ -142,6 +142,13 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
 - Tests that draw need a GPU adapter. Where there is none, as in a cloud container, install the software one first
   (`apt-get install -y mesa-vulkan-drivers`) so they run instead of being skipped.
 - Every check is headless or off-screen: no windows, no mouse or keyboard driving.
+- **Nothing is written where it is not needed, and nothing in a hidden system folder** (owner, 2026-12-02). Everything
+  the app keeps lives in the user's `~/.dittocad`: never AppData, never the system's temporary folder, and no large
+  files. The portable exe unpacks beside itself (`dittoCAD builds`) and keeps only the build it runs. A check's run
+  writes only in `~/.dittocad/checks/<process>`, its temporary files too (`startCheckHome`, `checkFolder`), and the
+  next check takes away runs that ended. A test's temporary files go in its build folder (`build/tmp/<task>-files`,
+  emptied as the task starts). A report links a document file already kept instead of writing it again; Send to
+  slicer keeps only the last file sent. A new write names where it goes and why it is needed.
 - **The pointer's rate never adds work.** A mouse reporting 40,000 times a second costs what one reporting 500 does.
   In the exe every pointer move and wheel turn passes the pointer pace (`PointerPace`, installed once for every window
   before any interface code runs), which hands the interface one a frame at most. Inside the interface, code follows the

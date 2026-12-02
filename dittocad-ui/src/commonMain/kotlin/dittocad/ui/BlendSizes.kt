@@ -1,3 +1,6 @@
+// It sizes the part's own blends where their solids stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import dittocad.code.units.Dimension
@@ -21,6 +24,7 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
+import dittocad.viewport.InPart
 import dittocad.viewport.Scene
 import dittocad.viewport.Work
 import kotlin.math.abs

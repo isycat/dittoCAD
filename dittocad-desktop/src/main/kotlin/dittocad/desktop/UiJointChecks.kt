@@ -1,3 +1,6 @@
+// It checks solids where they stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.desktop
 
 import androidx.compose.ui.geometry.Offset
@@ -5,6 +8,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Surface
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.Document
@@ -25,8 +29,9 @@ import dittocad.ui.StandardView
 import dittocad.ui.frame
 import dittocad.ui.open
 import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
 import dittocad.viewport.Projection
-import dittocad.viewport.drawnSurface
+import dittocad.viewport.current
 import java.awt.event.KeyEvent
 import kotlin.math.abs
 
@@ -95,7 +100,11 @@ private fun UiRun.round(session: Session, part: PartId): FaceKey = step("the rou
 } ?: fail("$name: ${part.value} has no round face")
 
 // Where it is drawn: a part placed among others draws its solid's own volume moved.
-private fun UiRun.pinAxis(session: Session): Vec3 = (session.view.drawing.scene.drawnSurface(round(session, PIN)) as Cylinder).frame.origin
+
+/** [face]'s surface where the scene draws it, as its key answers there; null where it is not an exact quadric or plane. */
+internal fun Session.drawnSurface(face: FaceKey): Surface? = view.drawing.scene.current(face)?.analytic
+
+private fun UiRun.pinAxis(session: Session): Vec3 = (session.drawnSurface(round(session, PIN)) as Cylinder).frame.origin
 
 /** [part]'s flat face named [face], as drawn. */
 internal fun UiRun.flat(session: Session, part: PartId, face: String): FaceKey = step("${part.value}'s $face") {
@@ -138,7 +147,7 @@ internal fun UiRun.pinStops(): String {
     val (_, at) = grabPoint(session, PIN)
     clickAt(at, "the pin, dragged far up", dragTo = at + Offset(0f, -FAR_UP))
     settled(session, "the pin dragged")
-    val end = step("the pin's end") { (session.view.drawing.scene.drawnSurface(flat(session, PIN, "F1.bottom")) as Plane).frame.origin.z }
+    val end = step("the pin's end") { (session.drawnSurface(flat(session, PIN, "F1.bottom")) as Plane).frame.origin.z }
     if (abs(end - STOPPED_AT) > ON_AXIS) fail("$name: dragged far up, the pin's end stands at $end mm, not $STOPPED_AT mm")
     return "stops between a plate's top and a pin's end typed -20 to 5 mm; dragged far up, the pin stopped with its end at ${"%.1f".format(
         end,
@@ -265,7 +274,7 @@ internal fun UiRun.hinge(): String {
     if (!settles("the joint a hinge") { session.document.joints.singleOrNull()?.holds == JointKind.HINGE }) {
         fail("$name: Hinge chosen left the joint ${session.document.joints.map { it.holds }}")
     }
-    fun end() = step("the pin's end") { (session.view.drawing.scene.drawnSurface(flat(session, PIN, "F1.bottom")) as Plane).frame.origin.z }
+    fun end() = step("the pin's end") { (session.drawnSurface(flat(session, PIN, "F1.bottom")) as Plane).frame.origin.z }
     val before = end()
     step("picking the pin") { session.view.select(Selection.Part(PIN)) }
     val (_, at) = grabPoint(session, PIN)

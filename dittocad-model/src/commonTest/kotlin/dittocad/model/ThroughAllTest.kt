@@ -101,12 +101,12 @@ class ThroughAllTest {
     @Test
     fun anExtentWithoutEndIsSavedAndAFileWithoutOneRunsAsFarAsItsDistance() {
         val document = plates.adding("drill", hole("50 mm", Direction.BOTH)).first
-        val text = DocumentFormat.encode(Document.of(document))
+        val text = jsonOf(Document.of(document))
         assertTrue("\"kind\": \"through-all\"" in text, text)
         assertEquals(document, DocumentFormat.decode(text).parts.single())
         val older = (
             DocumentFormat.decode(
-                DocumentFormat.encode(Document.of(plates)),
+                jsonOf(Document.of(plates)),
             ).parts.single().feature(FeatureId("F1")).definition as ExtrudeFeature
             )
         assertEquals(Extent.Distance, older.extent)

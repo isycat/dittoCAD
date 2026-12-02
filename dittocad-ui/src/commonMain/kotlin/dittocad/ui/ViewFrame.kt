@@ -1,10 +1,13 @@
+// It makes the scenes drawn of solids where they stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import dittocad.kernel.math.Transform
-import dittocad.kernel.mesh.movedTo
-import dittocad.kernel.topology.transformed
 import dittocad.model.document.PartId
 import dittocad.model.evaluation.edited
+import dittocad.viewport.InPart
+import dittocad.viewport.MeshPlacing
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
 
@@ -35,10 +38,13 @@ private fun ownPlaced(frame: Transform, place: Transform?): Transform? =
 /** How the other parts, standing where the assembly places them, are carried to where the view at [frame] draws them. */
 internal fun othersSeenFrom(frame: Transform): Transform? = frame.takeIf { it != Transform.IDENTITY }?.inverse()
 
-/** [this] drawn moved by [placed]: its volume and its mesh carried there. */
-internal fun SceneBody.movedBy(placed: Transform): SceneBody = body.transformed(placed).let { moved ->
-    SceneBody(id, moved, mesh.movedTo(moved, body, placed), color, faceColors, finish, faceFinishes, shown)
-}
+/**
+ * [this] drawn moved by [placed], after where it is already placed: its volume and its mesh read through the placement,
+ * nothing of either laid out or copied for it.
+ */
+@OptIn(MeshPlacing::class)
+internal fun SceneBody.movedBy(placed: Transform): SceneBody =
+    SceneBody(id, body, mesh, color, faceColors, finish, faceFinishes, shown, placement?.let(placed::after) ?: placed)
 
 /** Where the view stands ([viewFrame]), the part it is seen from, and the part edited, as an evaluation is asked. */
 internal data class SeenFrom(val frame: Transform, val seenAs: PartId, val active: PartId)

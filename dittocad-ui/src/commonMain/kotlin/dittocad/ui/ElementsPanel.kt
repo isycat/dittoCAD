@@ -1483,7 +1483,7 @@ private fun RowEnd(content: @Composable () -> Unit) {
 private fun AttachedLink(session: Session, faces: List<FaceReference>) {
     PanelButton(Icons.Outlined.Link, "Show what it holds") {
         val names = faces.map { it.value }.toSet()
-        val found = session.view.shown.faces.filter { key -> !ofAnotherPart(key.body) && key.face.origins.any { it.value in names } }
+        val found = session.view.shown.faces.filter { key -> !ofAnotherPart(key.body) && key.origins.any { it.value in names } }
         if (found.isNotEmpty()) session.view.select(Selection.Faces(found))
     }
 }

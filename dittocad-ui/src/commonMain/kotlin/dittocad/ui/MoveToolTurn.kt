@@ -22,9 +22,9 @@ internal fun Session.turnAbout(pick: Pick?): Boolean {
     val about = when (pick) {
         // A circle or an arc rotates it about the axis of the round face it bounds (report 521).
         is Pick.OnEdge -> roundAxisOf(pick.key)?.also { view.announce(AXIS_FROM_ROUND) }?.let { lineOf(it) }
-            ?: pick.key.takeIf { it.edge.curve is Line }?.faces?.map { FaceReference(it.value) }?.sortedBy { it.value }
+            ?: pick.key.takeIf { it.isAlong(Line::class) }?.faces?.map { FaceReference(it.value) }?.sortedBy { it.value }
                 ?.takeIf { it.size == 2 }?.let { (first, second) -> lineOfEdge(EdgeReference(first, second), bodies) }
-        is Pick.OnFace -> pick.key.face.takeIf { it.surface is Cylinder || it.surface is Cone }
+        is Pick.OnFace -> pick.key.takeIf { it.isOn(Cylinder::class) || it.isOn(Cone::class) }
             ?.let { axisOfFace(FaceReference(it.name.value), bodies) }?.also { view.announce(AXIS_FROM_ROUND) }
         is Pick.OnDatum -> (evaluation.datums[pick.feature] as? DatumGeometry.Line)?.let { Line(it.origin, it.direction) }
         is Pick.OnVertex, null -> null
@@ -60,9 +60,9 @@ internal fun Session.turnsAboutClicked(pick: Pick?): Boolean = (view.faceRings &
 private fun Session.faceAxisPicked(pick: Pick?): Boolean {
     val axis = when (pick) {
         is Pick.OnEdge -> roundAxisOf(pick.key)?.also { view.announce(AXIS_FROM_ROUND) }
-            ?: pick.key.takeIf { it.edge.curve is Line }?.faces?.map { FaceReference(it.value) }?.sortedBy { it.value }
+            ?: pick.key.takeIf { it.isAlong(Line::class) }?.faces?.map { FaceReference(it.value) }?.sortedBy { it.value }
                 ?.takeIf { it.size == 2 }?.let { (first, second) -> RotationAxis.Edge(EdgeReference(first, second)) }
-        is Pick.OnFace -> pick.key.face.takeIf { it.surface is Cylinder || it.surface is Cone }
+        is Pick.OnFace -> pick.key.takeIf { it.isOn(Cylinder::class) || it.isOn(Cone::class) }
             ?.let { RotationAxis.OfFace(FaceReference(it.name.value)) }?.also { view.announce(AXIS_FROM_ROUND) }
         is Pick.OnDatum -> pick.feature.takeIf { evaluation.datums[it] is DatumGeometry.Line }?.let { RotationAxis.Construction(it) }
         is Pick.OnVertex, null -> null

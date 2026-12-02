@@ -40,8 +40,11 @@ private const val LEAN = PI / 6
 /** How far inside its circle a file wrote each rim of a ball's patch: as loosely as cut bench cup "solid 15" laid its corner patches' rims. */
 private const val SAG = 7e-5
 
-/** The most whole searches of the round's pieces' surfaces reading the rounds takes, 252 on 2026-11-23, 330 before each radius and normal was found once. */
-private const val FIRST_SEARCHES = 260L
+/**
+ * The most whole searches of the round's pieces' surfaces reading the rounds takes: 217 on 2026-12-02, 252 before each
+ * face kept its normal at each edge's middle, 330 before each radius and normal was found once.
+ */
+private const val FIRST_SEARCHES = 220L
 
 /**
  * A file's rounds where they are no arcs to read: a round written as a B-spline in two pieces parted along a line that

@@ -2,9 +2,11 @@ package dittocad.ui
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import dittocad.model.exchange.MeshDetail
 import dittocad.model.exchange.MeshFile
 import dittocad.model.exchange.MeshForm
+import kotlinx.coroutines.CompletableDeferred
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -18,7 +20,7 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class SlicersTest {
     /** A system that keeps what it was asked to start, its programs found where [found] says. */
-    private class Launcher(val found: Set<String> = emptySet()) : SlicerLauncher {
+    private class Launcher(val found: Set<String> = emptySet(), val held: CompletableDeferred<Unit>? = null) : SlicerLauncher {
         val sent = mutableListOf<Triple<MeshFile, MeshForm, Slicer>>()
 
         override val builtIns = listOf(Slicer("Bambu Studio", "bambu-studio \"\$file\""), Slicer("PrusaSlicer", "prusa-slicer"))
@@ -27,6 +29,7 @@ class SlicersTest {
 
         override suspend fun send(file: MeshFile, form: MeshForm, slicer: Slicer) {
             sent += Triple(file, form, slicer)
+            held?.await()
         }
     }
 
@@ -104,6 +107,66 @@ class SlicersTest {
         assertTrue(workspace.runCommand(Commands.SEND_TO_SLICER))
         waitUntil(timeoutMillis = HANDED_OFF) { launcher.sent.size == 2 }
         assertEquals(SampleModel.TITLE, launcher.sent.last().first.name, "the whole document")
+    }
+
+    /** Print says what it meshes, and for which slicer, from the moment it is asked until it is sent; asked again, it is once. */
+    @Test
+    fun printSaysItIsMeshingUntilItIsSent() = uiTest {
+        val held = CompletableDeferred<Unit>()
+        val launcher = Launcher(held = held)
+        val session = Session(SampleModel.document(), SampleModel.TITLE)
+        val workspace = Workspace(session, documentFiles = NoFiles, slicerLauncher = launcher)
+        setContent { App(workspace) }
+        assertTrue(workspace.runCommand(Commands.SEND_TO_SLICER))
+        waitUntil(timeoutMillis = HANDED_OFF) { workspace.files?.meshing != null }
+        onNode(hasTestTag(OPENING_BAR)).assertExists()
+        onNode(hasText("Meshing for Bambu Studio")).assertExists()
+        waitUntil(timeoutMillis = HANDED_OFF) { launcher.sent.size == 1 }
+        workspace.runCommand(Commands.SEND_TO_SLICER)
+        held.complete(Unit)
+        waitUntil(timeoutMillis = HANDED_OFF) { workspace.files?.meshing == null }
+        waitForIdle()
+        onNode(hasTestTag(OPENING_BAR)).assertDoesNotExist()
+        assertEquals(1, launcher.sent.size, "asked again while meshing, sent once")
+    }
+
+    /** Evaluations at once, with work behind everything else held until the test runs it. */
+    private class Held : Evaluations {
+        val behind = ArrayDeque<() -> Unit>()
+
+        override fun <T : Any> run(work: () -> T, done: (Result<T>) -> Unit) = done(ended(work))
+
+        override val hasBesides: Boolean get() = true
+
+        override fun <T : Any> runBehind(work: () -> T, done: (T) -> Unit) {
+            behind += { done(work()) }
+        }
+
+        fun runBehind() {
+            while (behind.isNotEmpty()) behind.removeFirst()()
+        }
+    }
+
+    /**
+     * The volumes are meshed to print behind everything else as the model comes to rest: Print then meshes none and
+     * evaluates nothing, and only writes the file (owner, 2026-12-02: Print took 3 s on the Wabeco).
+     */
+    @Test
+    fun printFindsTheVolumesMeshedAhead() = uiTest {
+        val held = Held()
+        val launcher = Launcher()
+        val session = Session(SampleModel.document(), SampleModel.TITLE, evaluations = held)
+        val workspace = Workspace(session, documentFiles = NoFiles, slicerLauncher = launcher)
+        setContent { App(workspace) }
+        session.addPart()
+        held.runBehind()
+        val ahead = session.printMeshes
+        assertTrue(ahead.madeNow > 0 && ahead.byBody.isNotEmpty(), "meshed ahead")
+        assertTrue(workspace.runCommand(Commands.SEND_TO_SLICER))
+        waitUntil(timeoutMillis = HANDED_OFF) { launcher.sent.size == 1 }
+        waitForIdle()
+        assertEquals(0, session.printMeshes.madeNow, "Print meshed none")
+        assertEquals(ahead.byBody.keys, session.printMeshes.byBody.keys)
     }
 
     @Test

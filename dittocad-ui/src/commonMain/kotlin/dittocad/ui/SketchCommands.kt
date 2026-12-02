@@ -202,7 +202,7 @@ object SketchCommands {
 
     /** Where the selection would put a new sketch: on the flat face picked, or on the construction plane selected. */
     private fun Session.sketchPlaceOfSelection(): (() -> Unit)? {
-        flatFaceOf(view.selection)?.let { face -> return { newSketch(faceLink = linkTo(BodyId(face.body), face.face.name)) } }
+        flatFaceOf(view.selection)?.let { face -> return { newSketch(faceLink = linkTo(BodyId(face.body), face.name)) } }
         // Any construction plane, however it is placed: by a principal plane, three points or a face.
         val feature = (view.selection as? Selection.Feature)?.id ?: return null
         return if (evaluation.datums[feature] is DatumGeometry.Plane) ({ newSketch(on = feature) }) else null
@@ -510,7 +510,7 @@ object SketchCommands {
 
     /** The flat face picked on its own, by the name its feature gave it, for a new sketch to be drawn on. */
     private fun flatFaceOf(selection: Selection): FaceKey? =
-        (selection as? Selection.Faces)?.faces?.singleOrNull()?.takeIf { it.face.surface is Plane && toolOf(it.body) == null }
+        (selection as? Selection.Faces)?.faces?.singleOrNull()?.takeIf { it.isOn(Plane::class) && toolOf(it.body) == null }
 
     /** The constraint of [kind] on what is picked in sketch [feature] of [part], or null where the picks do not take it. */
     fun constraintFor(kind: ConstraintKind, part: Session, feature: FeatureId): SketchConstraint? {

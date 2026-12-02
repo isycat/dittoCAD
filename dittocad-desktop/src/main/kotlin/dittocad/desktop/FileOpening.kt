@@ -30,11 +30,10 @@ fun runningExe(
         environment("TEMP"),
         environment("TMP"),
         environment(CACHE_ENVIRONMENT),
-        environment("LOCALAPPDATA")?.let { "$it\\dittoCAD\\builds" },
     ).filter { it.isNotBlank() }.map { it.trimEnd('\\', '/').lowercase() + "\\" }
     fun usable(path: String): Boolean {
         val lower = path.replace('/', '\\').lowercase()
-        return lower.substringAfterLast('\\') !in JAVA_EXES && passedOver.none { lower.startsWith(it) }
+        return lower.substringAfterLast('\\') !in JAVA_EXES && passedOver.none { lower.startsWith(it) } && UNPACKED !in lower
     }
     return listOf(
         LAUNCHER_ENVIRONMENT to { environment(LAUNCHER_ENVIRONMENT) },
@@ -49,7 +48,10 @@ fun runningExe(
 
 private val JAVA_EXES = setOf("java.exe", "javaw.exe", "java", "javaw")
 
-/** What the portable exe unpacks its builds under instead of %LOCALAPPDATA%\dittoCAD\builds (tools/deploy/Portable.cs). */
+/** The folder, beside it, the portable exe unpacks its builds in (tools/deploy/Portable.cs), as a path holds it. */
+private const val UNPACKED = "\\dittocad builds\\"
+
+/** What the portable exe unpacks its builds under instead of the folder beside it (tools/deploy/Portable.cs). */
 private const val CACHE_ENVIRONMENT = "DITTOCAD_CACHE"
 
 /** What the installed launcher (tools/deploy/Launcher.cs) names itself by to the app it starts. */

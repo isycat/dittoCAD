@@ -54,7 +54,7 @@ fun placeAt(aim: Aim, pixel: Offset, datums: Datums, reaches: (FaceKey) -> Boole
         (SketchPlace.OnPlane(plane) to distance).takeIf { distance >= ray.from && plane.inSquare(point, size) }
     }
     val face = aim.picking.hitAt(ray)?.takeIf { (key, _) -> reaches(key) }?.let { (key, depth) ->
-        key.takeIf { it.face.surface is Plane && toolOf(it.body) == null }?.let { SketchPlace.OnFace(it) } to depth
+        key.takeIf { it.isOn(Plane::class) && toolOf(it.body) == null }?.let { SketchPlace.OnFace(it) } to depth
     }
     val planes = datums.shown.filterValues { it is DatumGeometry.Plane }
     val datum = datumAt(planes, datums.reach, aim, pixel, 0f)?.let { SketchPlace.OnDatum(it.feature) to it.depth }
@@ -77,7 +77,7 @@ fun Session.newSketchAt(place: SketchPlace) {
         is SketchPlace.OnPlane -> newSketch(plane = place.plane.sketchPlane)
         is SketchPlace.OnDatum -> newSketch(on = place.plane)
         // On a face, the sketch keeps a lasting link to it, which finds the face again however the part changes.
-        is SketchPlace.OnFace -> newSketch(faceLink = linkTo(BodyId(place.face.body), place.face.face.name))
+        is SketchPlace.OnFace -> newSketch(faceLink = linkTo(BodyId(place.face.body), place.face.name))
     }
 }
 

@@ -111,6 +111,8 @@ private fun runCheck(launch: Launch) {
  */
 fun main(args: Array<String>) {
     val launch = Launch.of(args).also { neverCollectOnASchedule() }
+    // A check writes only in a folder of its own run, its temporary files too, from before anything asks for one.
+    if (launch.checking) startCheckHome()
     // The driver is set up for Direct3D while the app starts, not by the window's first frame on the window's thread.
     Direct3DStart.start()
     // So is wgpu: its library, its instance and the adapters it finds, ready for the GPU's context on the window.
@@ -134,10 +136,7 @@ fun main(args: Array<String>) {
     val engine = EngineThread()
     val drawing = if (launch.gpuReadback) gpuDrawing() else surfaceDrawing({ frame }, java.awt.Color(DittoColorScheme.background.toArgb()))
     logOrbitStarts(launch, kept, drawing)
-    // A check's run files no report among the user's: the failures it opens to are its own (a pace probe's runs on the RC
-    // buggy filed 27 among the owner's, 2026-11-26).
-    val reportsKept = if (launch.checking) Files.createTempDirectory("dittocad-check-") else kept
-    val workspace = desktopWorkspace(preferences, DesktopFiles(), engine, drawing, reportsIn(reportsKept, drawing) { frame })
+    val workspace = desktopWorkspace(preferences, DesktopFiles(), engine, drawing, reportsIn(kept, drawing) { frame })
     workspace.opened = OpenTimes(kept.resolve("open-times"))::record
     launch.recover?.let { Recovery.restore(workspace, Path.of(it), engine) }
     val recovery = Recovery(kept.resolve("recovery"))
@@ -352,15 +351,15 @@ private fun logOrbitStarts(launch: Launch, kept: Path, drawing: ModelDrawing) {
 internal val Launch.checking: Boolean get() = orbitCheck != null || windowCheck || uiCheck != null || mcpCheck || uiEdits.isNotEmpty()
 
 /**
- * The folder the app keeps its errors, freezes, preferences, timings and reports in: the user's own, except for a check,
- * which gets one of its own in the temporary folder, so no automated run ever writes among the user's files (a deploy's
- * checks and a pace probe's runs filed reports, freezes and error logs in the owner's, 2026-11-26).
+ * The folder the app keeps its errors, freezes, preferences, timings and reports in: the user's own `.dittocad`, except
+ * for a check, whose run has one of its own ([checkHome]), so no automated run ever writes among the user's files (a
+ * deploy's checks and a pace probe's runs filed reports, freezes and error logs in the owner's, 2026-11-26).
  */
 internal fun appHome(
     checking: Boolean,
     userHome: String = System.getProperty("user.home"),
-    temporary: String = System.getProperty("java.io.tmpdir"),
-): Path = if (checking) Path.of(temporary, "dittocad-check-home") else Path.of(userHome, ".dittocad")
+    process: Long = ProcessHandle.current().pid(),
+): Path = if (checking) checkHome(userHome, process) else Path.of(userHome, ".dittocad")
 
 /** Bug reports kept in [kept], beside the error log, unless the user chose elsewhere, of what [window] shows. */
 internal fun reportsIn(kept: Path, drawing: ModelDrawing, window: () -> java.awt.Window?) =

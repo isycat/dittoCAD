@@ -41,27 +41,36 @@ internal fun tracedBranches(
     going: () -> Boolean = { true },
     past: Double? = null,
     wanted: Wanted? = null,
+    ends: List<Vec3> = emptyList(),
+    followedPast: Double = 0.0,
 ): SurfaceIntersection.Curves {
     RegionTraces.count()
     val meeting = Meeting(a, b)
     // What the walks halved of the spline's pieces for their bends is theirs: none of it is held once they are done.
     return try {
-        traced(meeting, region, going, past, wanted)
+        traced(meeting, region, going, Sought(past, wanted, ends, followedPast))
     } finally {
         meeting.splineQuadricHeld.takeIf { it.isInitialized() }?.value?.letGoOfHalves()
     }
 }
 
-private fun traced(meeting: Meeting, region: Aabb, going: () -> Boolean, past: Double?, wanted: Wanted?): SurfaceIntersection.Curves {
-    val closed = closedOn(meeting, region)
+/**
+ * What a search asks besides its region: how far [past] a surface's border it looks, the curves [wanted], points it
+ * knows a curve ends at, [ends], and how far past a border a branch found is [followedPast].
+ */
+private class Sought(val past: Double?, val wanted: Wanted?, val ends: List<Vec3>, val followedPast: Double)
+
+private fun traced(meeting: Meeting, region: Aabb, going: () -> Boolean, sought: Sought): SurfaceIntersection.Curves {
+    val (past, wanted, followedPast) = Triple(sought.past, sought.wanted, sought.followedPast)
+    val closed = closedOn(meeting, region) + sought.ends
     val levels = LevelCurves(meeting, region, region.size.length * SMALLEST_CELL, region.size.length * SMALLEST_CELL * LEVEL_WITH, closed)
-    val cover = Cover(meeting, region, going, levels, past, wanted)
+    val cover = Cover(meeting, region, going, levels, closed, past, wanted)
     val cells = cover.cells()
     val crossed = cells.filterIsInstance<Found.Crossing>()
     // Where the surfaces may touch is known of the cells before any is asked for a seed: the curves they touch along
     // are followed first, and a cell a branch runs through is asked for none.
     val first = Touched(meeting, cells, region)
-    val branches = Branches(meeting, region, closed)
+    val branches = Branches(meeting, region, closed, followedPast)
     cover.passed = branches::passes
     val seeded = crossed.all { cell ->
         val (centre, radius) = cell.box.center to cell.box.size.length / 2
@@ -74,7 +83,7 @@ private fun traced(meeting: Meeting, region: Aabb, going: () -> Boolean, past: D
     val found = cells.flatMap { if (it is Found.Crossing) cover.seeds(it) else listOf(it) }
     val all = Touched(meeting, found, region)
     val seeds = found.filterIsInstance<Found.Seed>().filterNot(all::holds)
-    return all.with(Branches(meeting, region, closed).also { seeds.forEach(it::take) }.followed, levels.curves, closed)
+    return all.with(Branches(meeting, region, closed, followedPast).also { seeds.forEach(it::take) }.followed, levels.curves, closed)
 }
 
 /** Where the surfaces touch among the cells [found] that could not be shown to cross, and the curves they touch along in [region]. */
@@ -186,7 +195,12 @@ internal fun branchNear(
 }
 
 /** The branches followed so far in one search of [region], each from the first seed found on it: they grow with the search and end with it. */
-internal class Branches(private val meeting: Meeting, private val region: Aabb, private val closed: List<Vec3>) {
+internal class Branches(
+    private val meeting: Meeting,
+    private val region: Aabb,
+    private val closed: List<Vec3>,
+    private val past: Double = 0.0,
+) {
     private val traced = ArrayList<IntersectionCurve>()
 
     val followed: List<IntersectionCurve> get() = traced
@@ -198,7 +212,7 @@ internal class Branches(private val meeting: Meeting, private val region: Aabb, 
      */
     fun take(seed: Found.Seed): Boolean {
         if (passes(seed)) return true
-        val trace = Marcher(meeting, region, closed).trace(seed.point) ?: return false
+        val trace = Marcher(meeting, region, closed, past).trace(seed.point) ?: return false
         val made = IntersectionCurve(meeting.first, meeting.second, trace, meeting.drawnOn, meeting.twinOn)
         traced.removeAll { old ->
             val knots = old.trace.points
@@ -358,6 +372,7 @@ private class Cover(
     private val region: Aabb,
     private val going: () -> Boolean,
     private val levels: LevelCurves,
+    private val closed: List<Vec3>,
     past: Double? = null,
     private val wanted: Wanted? = null,
 ) {
@@ -366,7 +381,6 @@ private class Cover(
     private val smallest = region.size.length * SMALLEST_CELL
     private val closing = region.size.length * CLOSING_CELL
     private val drawnClosing = region.size.length * CLOSING_PATCH
-    private val closed = closedOn(meeting, region)
     private val margin = region.size.length * PAST_BORDER
 
     /**

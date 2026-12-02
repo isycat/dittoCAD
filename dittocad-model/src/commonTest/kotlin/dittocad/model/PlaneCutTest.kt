@@ -146,7 +146,7 @@ class PlaneCutTest {
     @Test
     fun aCutByAPlaneSavedNamingItsPlaneAloneReadsAsAConstructionPlane() {
         val (written, _) = cut(block, atTen, flipped = true)
-        val saved = DocumentFormat.encode(Document.of(written))
+        val saved = jsonOf(Document.of(written))
         val construction = Regex("\"plane\": \\{[^}]*\"kind\": \"construction\"[^}]*\"feature\": \"F2\"[^}]*\\}")
         assertTrue(construction.containsMatchIn(saved), saved)
         val bare = saved.replace(construction, "\"plane\": \"F2\"")
@@ -162,6 +162,6 @@ class PlaneCutTest {
         val problem = assertIs<FeatureOutcome.Failed>(Evaluator().evaluate(part).outcomes[plane]).problem
         assertTrue("the construction plane it cuts with is not there" in problem.message, problem.message)
         val (written, _) = cut(block, atTen, flipped = true)
-        assertEquals(written, DocumentFormat.decode(DocumentFormat.encode(Document.of(written))).parts.single())
+        assertEquals(written, DocumentFormat.decode(jsonOf(Document.of(written))).parts.single())
     }
 }

@@ -7,7 +7,7 @@ import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
-import dittocad.model.document.ProjectFolder
+import dittocad.model.document.ProjectFiles
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.addingAssembly
@@ -17,10 +17,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * A document written as a folder for version control (owner report 515): one folder per assembly and per part, one file
- * per top-level row, read back to the same document, an edit changing only the files of what it changed.
+ * A document saved as a project for version control (owner report 515, decision 16): a directory per assembly and per
+ * part, one `.dittocad` file of YAML per top-level row, read back to the same document, an edit changing only the files
+ * of what it changed; names safe and never colliding.
  */
-class ProjectFolderTest {
+class ProjectFilesTest {
     private val first = PartId("P1")
 
     private fun plate(width: String, operation: Operation? = null) =
@@ -50,28 +51,28 @@ class ProjectFolderTest {
     }
 
     @Test
-    fun aFolderReadsBackToTheDocumentByteForByte() {
+    fun aProjectReadsBackToTheDocumentByteForByte() {
         val document = document()
-        val files = ProjectFolder.write(document)
-        assertEquals(DocumentFormat.encode(document), DocumentFormat.encode(ProjectFolder.read(files)))
+        val files = ProjectFiles.write(document)
+        assertEquals(DocumentFormat.encode(document), DocumentFormat.encode(ProjectFiles.read(files)))
     }
 
     @Test
-    fun eachAssemblyAndPartHasAFolderInItsAssemblysAndEachTopLevelRowAFile() {
-        val places = ProjectFolder.write(document()).keys
+    fun eachAssemblyAndPartHasADirectoryInItsAssemblysAndEachTopLevelRowAFile() {
+        val places = ProjectFiles.write(document()).keys
         assertEquals(
             setOf(
-                "document.dittocad-folder",
-                "Part 1 P1/part.json",
-                "Part 1 P1/plate F1.json",
-                "Part 1 P1/outline F2.json",
-                "Part 1 P1/Bosses E1.json",
-                "Hinge A1/assembly.json",
-                "Hinge A1/Pin P2/part.json",
-                "Hinge A1/Pin P2/pin F1.json",
-                "Hinge A1/Leaf A2/assembly.json",
-                "Hinge A1/Leaf A2/Flap P3/part.json",
-                "Hinge A1/Leaf A2/Flap P3/flap F1.json",
+                "project.dittocad",
+                "part-1_p1/part.dittocad",
+                "part-1_p1/plate_f1.dittocad",
+                "part-1_p1/outline_f2.dittocad",
+                "part-1_p1/bosses_e1.dittocad",
+                "hinge_a1/assembly.dittocad",
+                "hinge_a1/pin_p2/part.dittocad",
+                "hinge_a1/pin_p2/pin_f1.dittocad",
+                "hinge_a1/leaf_a2/assembly.dittocad",
+                "hinge_a1/leaf_a2/flap_p3/part.dittocad",
+                "hinge_a1/leaf_a2/flap_p3/flap_f1.dittocad",
             ),
             places,
         )
@@ -87,7 +88,7 @@ class ProjectFolderTest {
                 },
             )
         }
-        assertEquals(setOf("Part 1 P1/Bosses E1.json"), changed(ProjectFolder.write(before), ProjectFolder.write(after)))
+        assertEquals(setOf("part-1_p1/bosses_e1.dittocad"), changed(ProjectFiles.write(before), ProjectFiles.write(after)))
     }
 
     @Test
@@ -95,40 +96,109 @@ class ProjectFolderTest {
         val before = document()
         val after = before.updatingPart(first) { it.adding("rib", plate("1 mm", Operation.Add())).first }
         assertEquals(
-            setOf("Part 1 P1/part.json", "Part 1 P1/rib F6.json"),
-            changed(ProjectFolder.write(before), ProjectFolder.write(after)),
+            setOf("part-1_p1/part.dittocad", "part-1_p1/rib_f6.dittocad"),
+            changed(ProjectFiles.write(before), ProjectFiles.write(after)),
         )
     }
 
     @Test
     fun aPartIsFoundByTheIdItsFileHoldsWhateverItsFolderIsCalled() {
         val document = document()
-        val moved = ProjectFolder.write(document).mapKeys { (place, _) -> place.replace("Hinge A1/", "renamed by hand/") }
-        assertEquals(DocumentFormat.encode(document), DocumentFormat.encode(ProjectFolder.read(moved)))
+        val moved = ProjectFiles.write(document).mapKeys { (place, _) -> place.replace("hinge_a1/", "renamed by hand/") }
+        assertEquals(DocumentFormat.encode(document), DocumentFormat.encode(ProjectFiles.read(moved)))
     }
 
     @Test
     fun aPartRenamedLeavesItsOldFilesStaleAndNothingElse() {
         val before = document()
         val after = before.updatingPart(PartId("P2")) { it.copy(name = "Axle") }
-        val existing = ProjectFolder.write(before).keys + setOf("README.md", "notes/todo.json", "Hinge A1/Pin P2/sketch.png")
-        val written = ProjectFolder.write(after).keys
-        assertEquals(setOf("Hinge A1/Pin P2/part.json", "Hinge A1/Pin P2/pin F1.json"), ProjectFolder.stale(existing, written))
-        assertTrue(written.containsAll(setOf("Hinge A1/Axle P2/part.json", "Hinge A1/Axle P2/pin F1.json")))
+        val existing =
+            ProjectFiles.write(before).keys + setOf("README.md", "notes/todo.dittocad", "Bracket.dittocad", "hinge_a1/pin_p2/sketch.png")
+        val written = ProjectFiles.write(after).keys
+        assertEquals(setOf("hinge_a1/pin_p2/part.dittocad", "hinge_a1/pin_p2/pin_f1.dittocad"), ProjectFiles.stale(existing, written))
+        assertTrue(written.containsAll(setOf("hinge_a1/axle_p2/part.dittocad", "hinge_a1/axle_p2/pin_f1.dittocad")))
     }
 
     @Test
     fun aPartMovedToAnotherAssemblyMovesToItsFolder() {
         val moved = document().movingPart(first, AssemblyId("A2"))
-        val files = ProjectFolder.write(moved)
-        assertTrue("Hinge A1/Leaf A2/Part 1 P1/part.json" in files)
-        assertEquals(DocumentFormat.encode(moved), DocumentFormat.encode(ProjectFolder.read(files)))
+        val files = ProjectFiles.write(moved)
+        assertTrue("hinge_a1/leaf_a2/part-1_p1/part.dittocad" in files)
+        assertEquals(DocumentFormat.encode(moved), DocumentFormat.encode(ProjectFiles.read(files)))
     }
 
     @Test
-    fun namesNoSystemAllowsInAFileNameAreMadeDashes() {
-        val named = document().updatingPart(first) { it.copy(name = "a/b: c?") }
-        assertTrue("a-b- c- P1/part.json" in ProjectFolder.write(named))
+    fun namesAreSlugsOfLettersAndDigitsThatCannotLeaveTheProject() {
+        val named = document().updatingPart(first) { it.copy(name = "../..\\Pignon d''avance_Nø28 - 24400028: \"CON\"?") }
+        val files = ProjectFiles.write(named)
+        assertTrue("pignon-d-avance-n-28-24400028-con_p1/part.dittocad" in files, files.keys.toString())
+        files.keys.forEach { place ->
+            assertTrue(place.matches(SAFE), "$place holds only lowercase letters, digits, - and _")
+            assertTrue(place.split('/').none { it == ".." || it.isEmpty() }, "$place stays in the project")
+        }
+    }
+
+    @Test
+    fun aRowNamedAsAFixedFileNeverTakesItsPlace() {
+        val named = document().updatingPart(first) { part ->
+            part.copy(features = part.features.map { if (it.name == "plate") it.copy(name = "part") else it })
+        }.updatingPart(PartId("P2")) { it.copy(name = "assembly") }
+        val files = ProjectFiles.write(named)
+        assertTrue("part-1_p1/part_f1.dittocad" in files)
+        assertTrue("hinge_a1/assembly_p2/part.dittocad" in files)
+        assertEquals(DocumentFormat.encode(named), DocumentFormat.encode(ProjectFiles.read(files)))
+    }
+
+    @Test
+    fun namesThatDifferByCaseAloneAreToldApart() {
+        val named = document().updatingPart(first) { part ->
+            part.copy(features = part.features.map { if (it.name == "outline") it.copy(name = "PLATE") else it })
+        }
+        val files = ProjectFiles.write(named).keys
+        assertEquals(files.size, files.map { it.lowercase() }.toSet().size)
+    }
+
+    @Test
+    fun everyFileIsYamlNamedDittocad() {
+        ProjectFiles.write(document()).forEach { (place, text) ->
+            assertTrue(place.endsWith(".dittocad"), place)
+            assertTrue(!text.trimStart().startsWith("{"), "$place is YAML, not JSON")
+        }
+    }
+
+    @Test
+    fun theProjectsOwnFileSaysSoAndMayBeNamedForTheProject() {
+        val files = ProjectFiles.write(document(), root = "Bracket.dittocad")
+        assertTrue(ProjectFiles.saysProject(files.getValue("Bracket.dittocad")))
+        assertTrue(files.filterKeys { it != "Bracket.dittocad" }.values.none(ProjectFiles::saysProject))
+        assertEquals(DocumentFormat.encode(document()), DocumentFormat.encode(ProjectFiles.read(files, root = "Bracket.dittocad")))
+        assertTrue(!ProjectFiles.saysProject(DocumentFormat.encode(document())), "an ordinary document's file has no header")
+    }
+
+    @Test
+    fun theRootIsFoundAndNeverGuessed() {
+        val project = setOf("project.dittocad", "Bracket.dittocad", "Lid.dittocad")
+        fun rootOf(names: List<String>, projects: Set<String> = project) = ProjectFiles.rootOf(names) { it in projects }
+        assertEquals(ProjectFiles.Root.At("project.dittocad"), rootOf(listOf("project.dittocad")), "only the default")
+        assertEquals(ProjectFiles.Root.At("Bracket.dittocad"), rootOf(listOf("Bracket.dittocad")), "only a named one")
+        assertEquals(ProjectFiles.Root.At("project.dittocad"), rootOf(listOf("Bracket.dittocad", "project.dittocad")), "both")
+        assertEquals(
+            ProjectFiles.Root.Choose(listOf("Bracket.dittocad", "Lid.dittocad")),
+            rootOf(listOf("Lid.dittocad", "Bracket.dittocad")),
+        )
+        assertEquals(ProjectFiles.Root.None, rootOf(emptyList()), "none")
+        assertEquals(ProjectFiles.Root.None, rootOf(listOf("plain.dittocad")), "a document's file with no header")
+        assertEquals(ProjectFiles.Root.At("Bracket.dittocad"), rootOf(listOf("Bracket.dittocad", "plain.dittocad", "notes.txt")))
+    }
+
+    @Test
+    fun aProjectsOwnFileIsNotOpenedAsADocument() {
+        val root = ProjectFiles.write(document()).getValue(ProjectFiles.ROOT)
+        assertTrue(runCatching { DocumentFormat.decode(root) }.isFailure)
+    }
+
+    private companion object {
+        val SAFE = Regex("[a-z0-9_./-]+")
     }
 
     private fun changed(before: Map<String, String>, after: Map<String, String>): Set<String> =

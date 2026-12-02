@@ -44,7 +44,7 @@ class ElementKindsTest {
     fun aLinkedMidpointIsAConstructionPointNotANewKind() {
         val point = ConstructionFeature(Datum.Between(emptyList()))
         val document = Document(parts = listOf(Part().adding("point", point).first))
-        val written = DocumentFormat.encode(document)
+        val written = jsonOf(document)
         assertTrue(written.contains("\"construction\""), "a linked midpoint is written as construction: $written")
         assertEquals(document.parts.single().features, DocumentFormat.decode(written).parts.single().features, "and read back")
         assertEquals(16, kinds.size, "the element kinds stay the 16 the owner confirmed. $APPROVAL")
@@ -55,7 +55,7 @@ class ElementKindsTest {
     fun aLineOrPlaneThroughPlacesIsConstructionNotANewKind() {
         val line = ConstructionFeature(Datum.Through(emptyList()))
         val document = Document(parts = listOf(Part().adding("line", line).first))
-        val written = DocumentFormat.encode(document)
+        val written = jsonOf(document)
         assertTrue(written.contains("\"construction\""), "written as construction: $written")
         assertEquals(document.parts.single().features, DocumentFormat.decode(written).parts.single().features, "and read back")
         assertEquals(16, kinds.size, "the element kinds stay the 16 the owner confirmed. $APPROVAL")

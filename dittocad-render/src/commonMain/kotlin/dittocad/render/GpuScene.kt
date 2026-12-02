@@ -1,3 +1,6 @@
+// It draws meshes, where they are drawn from where they stand.
+@file:OptIn(MeshPlacing::class)
+
 package dittocad.render
 
 import de.fabmax.kool.math.Vec3f
@@ -35,6 +38,7 @@ import de.fabmax.kool.util.Struct
 import dittocad.kernel.math.Vec3
 import dittocad.viewport.Camera
 import dittocad.viewport.FaceKey
+import dittocad.viewport.MeshPlacing
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.drawnAlong

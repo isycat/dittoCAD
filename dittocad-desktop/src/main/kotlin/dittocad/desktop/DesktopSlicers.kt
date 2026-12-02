@@ -13,14 +13,15 @@ import java.io.File
 import java.net.URI
 
 /**
- * How the desktop hands a mesh to a slicer: written to a folder of its own under the system's temporary folder, then
- * opened by the slicer's program, run with its arguments, or by the system for an address. Its built-in slicers are
+ * How the desktop hands a mesh to a slicer: written to [sent], the user's `.dittocad/slicer`, in place of the file sent
+ * before it (only the last file sent is kept; one a slicer still holds open stays until the next send), then opened by
+ * the slicer's program, run with its arguments, or by the system for an address. Its built-in slicers are
  * Bambu Studio, OrcaSlicer, PrusaSlicer and UltiMaker Cura where each installs on this system. A `*` in a program's path
  * stands for any one folder or file name, the last in order taken, as Cura's folder carries its version.
  */
 class DesktopSlicers(
     private val system: String = System.getProperty("os.name").orEmpty(),
-    private val temporary: File = File(System.getProperty("java.io.tmpdir")),
+    private val sent: File = File(System.getProperty("user.home"), ".dittocad${File.separator}slicer"),
     private val path: String = System.getenv("PATH").orEmpty(),
 ) : SlicerLauncher {
     override val builtIns: List<Slicer> get() = when {
@@ -52,9 +53,11 @@ class DesktopSlicers(
     }
 
     override suspend fun send(file: MeshFile, form: MeshForm, slicer: Slicer) = withContext(Dispatchers.IO) {
-        val folder = File(temporary, "dittoCAD${File.separator}slicer${File.separator}${System.currentTimeMillis()}")
-        check(folder.mkdirs() || folder.isDirectory) { "the folder $folder could not be made" }
-        val written = File(folder, "${file.name}.${form.extension}")
+        sent.listFiles()?.forEach { it.deleteRecursively() }
+        check(sent.mkdirs() || sent.isDirectory) { "the folder $sent could not be made" }
+        // A file of the same name a slicer still holds open is not written over: the new one takes a number.
+        val written = generateSequence(1) { it + 1 }.map { n -> File(sent, "${file.name}${if (n == 1) "" else "-$n"}.${form.extension}") }
+            .first { !it.exists() }
         written.writeBytes(file.bytes)
         when (val launch = SlicerLaunch.of(slicer.launch, SentFile(written.absolutePath, written.toURI().toString()))) {
             is SlicerLaunch.Address -> {

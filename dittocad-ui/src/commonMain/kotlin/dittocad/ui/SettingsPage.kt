@@ -373,7 +373,7 @@ private fun CodeThemeRow(workspace: Workspace) {
             Modifier.width(THEME_WIDTH).testTag(CODE_THEME),
         )
         OutlinedButton(
-            onClick = { scope.launch { failure = workspace.importCodeTheme() } },
+            onClick = { scope.launch { failure = workspace.codeThemes.importFrom(workspace.documentFiles) } },
             modifier = Modifier.padding(start = 8.dp).testTag(IMPORT_CODE_THEME),
         ) { Text("Import") }
     }

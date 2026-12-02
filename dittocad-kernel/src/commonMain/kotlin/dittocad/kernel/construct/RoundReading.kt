@@ -39,6 +39,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.over
+import dittocad.kernel.topology.renamedFrom
 import kotlin.concurrent.Volatile
 import kotlin.math.abs
 import kotlin.math.acos
@@ -54,8 +55,11 @@ internal object RoundReading {
      */
     fun of(body: Body, tolerance: Tolerance, swept: Boolean): List<Round> = body.roundsRead.of(tolerance to swept) {
         RoundWork.readings++
-        Seen(facesOfEdges(body), tolerance, swept).let { seen -> overRibs(seen, body.faces.mapNotNull { roundOf(seen, it) }) }
-    }
+        Seen(facesOfEdges(body), tolerance, swept).let { seen ->
+            val each = body.faces.mapNotNull { face -> roundOf(seen, face)?.let { face to it } }
+            RoundsRead(overRibs(seen, each.map { it.second }), each)
+        }
+    }.rounds
 
     /**
      * [rounds] with each piece of a round over a rib exactly as wide as it read as what it rounds: a piece with no side
@@ -86,6 +90,19 @@ internal object RoundReading {
     /** [face] of [body] as a fillet, one along a curved edge among them, or null where it is not one. */
     fun roundOf(body: Body, face: FaceName, tolerance: Tolerance): Round? {
         val at = body.faceCalled(face) ?: return null
+        // Read already with every fillet of the body, along curved edges too, as a file's are when its blends are found.
+        val whole = body.roundsRead.kept(tolerance to true)
+        // A body renamed, as each part that holds a file's solid renames it into the part, asks the solid: read once there.
+        val source = body.renamedFrom
+        return when {
+            whole != null -> whole.at(at)
+            source != null -> renamedRoundOf(source, body, at, tolerance)
+            else -> roundAlone(body, at, tolerance)
+        }
+    }
+
+    /** [at] of [body] as a fillet, read from its neighbours alone: kept with the face for a body that holds it so. */
+    private fun roundAlone(body: Body, at: Face, tolerance: Tolerance): Round? {
         val facesOf = facesOfEdges(body)
         at.roundRead?.takeIf { it.holdsIn(body, facesOf, tolerance) }?.let { return it.round }
         val asked = HashMap<Edge, List<Face>>()
@@ -93,6 +110,20 @@ internal object RoundReading {
             override fun get(key: Edge): List<Face>? = facesOf[key].also { asked[key] = it.orEmpty() }
         }
         return roundOf(Seen(telling, tolerance, swept = true), at).also { at.roundRead = Read(it, tolerance, asked, body) }
+    }
+
+    /** [face] of [renamed], [source] with its faces renamed, as a fillet: the source's face as one, read there, renamed. */
+    private fun renamedRoundOf(source: Body, renamed: Body, face: Face, tolerance: Tolerance): Round? {
+        val read = roundOf(source, source.faces[renamed.faces.indexOfFirst { it === face }].name, tolerance) ?: return null
+        val names = source.faces.indices.associate { source.faces[it].name to renamed.faces[it].name }
+        val named = { was: Set<FaceName> -> was.mapTo(LinkedHashSet()) { names.getValue(it) } }
+        return Round(
+            names.getValue(read.face),
+            named(read.sides.first) to named(read.sides.second),
+            read.arc,
+            read.rails,
+            named(read.chain),
+        )
     }
 
     /**
@@ -205,8 +236,7 @@ internal object RoundReading {
             edge !in read.ends && neighbours[edge].orEmpty().any { it !== face && fitted(face, it, edge) }
         }
 
-        private fun fitted(a: Face, b: Face, edge: Edge): Boolean =
-            a.normalAt(edge.midpoint).distanceTo(b.normalAt(edge.midpoint)) <= FITTED
+        private fun fitted(a: Face, b: Face, edge: Edge): Boolean = a.normalAtMiddleOf(edge).distanceTo(b.normalAtMiddleOf(edge)) <= FITTED
 
         /**
          * [face] as a round a ball rolled between two faces leaves, where it ends across at a slant and so on no section
@@ -248,7 +278,7 @@ internal object RoundReading {
                     abs(abs(a.signedDistance(centre)) - r) <= within && abs(abs(b.signedDistance(centre)) - r) <= within
                 }
             }
-            val sweep = acos((face.normalAt(rails[0].first.midpoint) dot face.normalAt(rails[1].first.midpoint)).coerceIn(-1.0, 1.0))
+            val sweep = acos((face.normalAtMiddleOf(rails[0].first) dot face.normalAtMiddleOf(rails[1].first)).coerceIn(-1.0, 1.0))
             return Swept(radius, ends.toSet(), sweep, convex, rolls).takeIf { rolls(radius) }
         }
 
@@ -419,7 +449,7 @@ internal object RoundReading {
      */
     private fun sectionOf(face: Face, edge: Edge): Vec3 {
         val at = edge.midpoint
-        val normal = face.normalAt(at)
+        val normal = face.normalAtMiddleOf(edge)
         return when (val surface = face.surface) {
             // Round a torus's axis: the normal's rise along the axis and its share outward.
             is Torus -> {
@@ -438,7 +468,7 @@ internal object RoundReading {
     private fun sweptIn(seen: Seen, face: Face, swept: Swept, chain: Set<Face>): Round? {
         val railed = face.edges.filterNot { it in swept.ends }.mapNotNull { edge ->
             seen.neighbours[edge]?.firstOrNull { it !== face && it !in chain }
-                ?.takeIf { face.normalAt(edge.midpoint).distanceTo(it.normalAt(edge.midpoint)) <= FITTED }
+                ?.takeIf { face.normalAtMiddleOf(edge).distanceTo(it.normalAtMiddleOf(edge)) <= FITTED }
                 ?.let { edge to it }
         }
         val (near, far) = railed.takeIf { it.size == 2 && it.first().second !== it.last().second }?.let { listOf(it.take(1), it.drop(1)) }
@@ -446,7 +476,7 @@ internal object RoundReading {
             ?: return null
         // A pipe with no arc turns through the angle between its faces' normals at its rails.
         val sweep = swept.sweep.takeUnless { it.isNaN() }
-            ?: acos((face.normalAt(near.first().first.midpoint) dot face.normalAt(far.first().first.midpoint)).coerceIn(-1.0, 1.0))
+            ?: acos((face.normalAtMiddleOf(near.first().first) dot face.normalAtMiddleOf(far.first().first)).coerceIn(-1.0, 1.0))
         val arc = Arc(swept.radius, sweep, swept.convex)
         val sides = near.mapTo(LinkedHashSet()) { it.second.name } to far.mapTo(LinkedHashSet()) { it.second.name }
         return Round(face.name, sides, arc, (near + far).mapTo(LinkedHashSet()) { it.first }, chain.names())
@@ -577,8 +607,8 @@ internal object RoundReading {
      * out on a crease of two faces the fillet runs on into: its ball runs out on them as a fillet does on its sides.
      */
     private fun ballAmong(seen: Seen, ball: Face, chain: Set<Face>): Boolean = ball.edges.all { edge ->
-        val normal = ball.normalAt(edge.midpoint)
-        seen.neighbours[edge].orEmpty().all { it === ball || it in chain || normal.distanceTo(it.normalAt(edge.midpoint)) <= FITTED }
+        val normal = ball.normalAtMiddleOf(edge)
+        seen.neighbours[edge].orEmpty().all { it === ball || it in chain || normal.distanceTo(it.normalAtMiddleOf(edge)) <= FITTED }
     }
 
     /** Whether one of [a] and [b] is a ball the other, a round, ends on across [edge], the two meeting smoothly there. */
@@ -643,12 +673,12 @@ internal object RoundReading {
      * points it was fitted through.
      */
     private fun fitted(seen: Seen, a: Face, b: Face, edge: Edge): Boolean = if (seen.sweptOf(a) != null || seen.sweptOf(b) != null) {
-        a.normalAt(edge.midpoint).distanceTo(b.normalAt(edge.midpoint)) <= FITTED
+        a.normalAtMiddleOf(edge).distanceTo(b.normalAtMiddleOf(edge)) <= FITTED
     } else {
         smooth(a, b, edge)
     }
 
-    fun smooth(a: Face, b: Face, edge: Edge): Boolean = a.normalAt(edge.midpoint).distanceTo(b.normalAt(edge.midpoint)) <= SMOOTH
+    fun smooth(a: Face, b: Face, edge: Edge): Boolean = a.normalAtMiddleOf(edge).distanceTo(b.normalAtMiddleOf(edge)) <= SMOOTH
 
     private fun Edge.length(tolerance: Tolerance): Double =
         startVertex.position.distanceTo(endVertex.position).takeIf { it > tolerance.linear }
@@ -704,3 +734,15 @@ private class RollsAt(private val at: (Double) -> Boolean) : (Double) -> Boolean
 
 /** The faces [face]'s last reading as a fillet ([Rounds.roundOf]) looked at, the face with them: none where it was never read. */
 fun facesReadAsRound(face: Face): Set<Face> = face.roundRead?.faces?.let { it + face }.orEmpty()
+
+/**
+ * A body's fillets as read for it whole ([RoundReading.of]): [rounds], each piece over a rib read as what it rounds, and
+ * [each] face that is a round as that face alone reads, so a face asked about after ([RoundReading.roundOf]) is not
+ * read again.
+ */
+internal class RoundsRead(val rounds: List<Round>, private val each: List<Pair<Face, Round>>) {
+    private val byFace: Map<Face, Round> by lazy { each.toMap() }
+
+    /** [face] as a fillet, or null where it is none. */
+    fun at(face: Face): Round? = byFace[face]
+}

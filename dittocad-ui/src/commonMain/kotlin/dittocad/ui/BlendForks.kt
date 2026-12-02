@@ -26,7 +26,7 @@ fun Session.blendHalvesOf(blend: FeatureId): List<BlendHalf> {
 fun Session.facesOf(half: BlendHalf): Selection.Faces {
     val names = half.faces.mapTo(HashSet()) { baseOf(it.name) }
     val body = half.body.value
-    return Selection.Faces(scene.facesOf(body).filter { baseOf(it.face.name) in names })
+    return Selection.Faces(scene.facesOf(body).filter { baseOf(it.name) in names })
 }
 
 /** Unlinks [half] of its blend: it keeps the size it had, now its own, which its handle and size then set alone. */

@@ -5,6 +5,7 @@ import dittocad.kernel.check.MassProperties
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.mesh.packed
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -30,6 +31,13 @@ class MeshExportTest {
         }
         assertEquals(directed.size, directed.toSet().size, "no edge is run the same way twice")
         assertTrue(directed.all { (a, b) -> (b to a) in directed.toSet() }, "every edge is run back by its neighbour")
+    }
+
+    @Test
+    fun aMeshKeepsItsPointsAsNumbers() {
+        val mesh = SolidMesh.of(MeshSolid("plate", plate), fine)
+        assertTrue(mesh.points.size > 8, "the plate meshed")
+        assertTrue(mesh.points.packed() === mesh.points, "its points kept packed, none as a vector of its own")
     }
 
     @Test

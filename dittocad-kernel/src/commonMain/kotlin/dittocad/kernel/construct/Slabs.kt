@@ -7,7 +7,9 @@ import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.runsAlong
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
@@ -43,8 +45,45 @@ internal object Slabs {
         val sweep = Sweep(body, moved, distance, tolerance.over(body))
         val prism = Prisms.of(moved, distance, SLAB, tolerance).orNull()?.takeUnless { pieced(body, moved, sweep.tolerance) }
         val laidSlab = prism?.let { whole -> laid(sweep, whole)?.let { it to listOf(whole) } ?: byLoops(sweep, moved, distance, tolerance) }
-        if (laidSlab != null && sweep.out && laidSlab.first.facesAnswering(endOf(true)).isEmpty()) closedOver(moved, distance)
-        return laidSlab?.let { (slab, prisms) -> joined(sweep, face, slab, prisms, sweep.beside) }
+        val closed = laidSlab != null && sweep.out && laidSlab.first.facesAnswering(endOf(true)).isEmpty()
+        return laidSlab?.takeUnless { closed }?.let { (slab, prisms) -> joined(sweep, face, slab, prisms, sweep.beside) }
+            ?: notLaid(sweep, moved, distance, closed, laidSlab == null)
+    }
+
+    /**
+     * [moved] where no slab laid on its walls was joined: swept [straightOut] where pulled out and the walls end before
+     * it gets there ([wallsEnd]), the slab laid [closed] over or not laid at all ([unlaid]); else refused where [closed].
+     */
+    private fun notLaid(sweep: Sweep, moved: Face, distance: Double, closed: Boolean, unlaid: Boolean): Body? {
+        val ends = sweep.out && (closed || unlaid) && wallsEnd(sweep, moved)
+        return (if (ends) straightOut(sweep, moved, distance) else null) ?: if (closed) closedOver(moved, distance) else null
+    }
+
+    /**
+     * Whether every wall beside [moved]'s outer loop that leans off the pull is a closed surface, a sphere or a torus, as
+     * a ball cut flat across: one that cannot be laid on along the pull ends before the face gets there, closing over it
+     * or past it altogether, and none of it runs on to the face.
+     */
+    private fun wallsEnd(sweep: Sweep, moved: Face): Boolean {
+        val outer = moved.loops.maxBy { loop -> loop.coedges.map { it.edge.bounds }.reduce(Aabb::union).size.length }
+        val edges = outer.coedges.mapTo(HashSet()) { it.edge }
+        val leaning = sweep.beside.filter { (edge, wall) ->
+            edge in edges && !wall.surface.runsAlong(sweep.far, sweep.tolerance, edge.midpoint)
+        }
+        return leaning.isNotEmpty() && leaning.all { (_, wall) -> wall.surface is Sphere || wall.surface is Torus }
+    }
+
+    /**
+     * [moved] pulled out [distance] where the walls beside it cannot run on along the pull, as a sphere closing over a
+     * flat cut across it, or past its top altogether: the face swept straight out, the prism it sweeps added, as an
+     * extrude of the face adds it, its sides named after the face. Null where that leaves no whole solid.
+     */
+    private fun straightOut(sweep: Sweep, moved: Face, distance: Double): Body? {
+        val name = "${moved.name.value}$OUT"
+        val prism = Prisms.of(moved, distance, name, sweep.tolerance).orNull() ?: return null
+        return Booleans.union(sweep.body, prism, sweep.tolerance).orNull()
+            ?.let { named(it, moved.name, FaceName("$name.top"), true) }
+            ?.takeIf { BodyCheck.soundSince(it, listOf(sweep.body), sweep.tolerance) }
     }
 
     /**
@@ -226,7 +265,7 @@ internal object Slabs {
         val leaning = beside.filterNot { (edge, wall) -> wall.surface.runsAlong(sweep.far, sweep.tolerance, edge.midpoint) }
         val onto = leaning.mapNotNull { (edge, wall) ->
             sweep.sideOf(prism, edge)?.let { side ->
-                val held = (wall.normalAt(edge.midpoint) dot side.normalAt(edge.midpoint)) > 0.0
+                val held = (wall.normalAtMiddleOf(edge) dot side.normalAtMiddleOf(edge)) > 0.0
                 side.name to (wall.surface to (wall.forward == held))
             }
         }
@@ -260,7 +299,7 @@ internal object Slabs {
         val use = wall.loops.flatMap { it.coedges }.first { it.edge === edge }
         val middle = (edge.start + edge.end) / 2
         val forth = edge.curve.derivative(middle) * (if (use.forward) 1.0 else -1.0)
-        return ((wall.normalAt(edge.midpoint) cross forth) dot shift) > 0.0
+        return ((wall.normalAtMiddleOf(edge) cross forth) dot shift) > 0.0
     }
 
     /**
@@ -322,6 +361,9 @@ internal object Slabs {
 
     /** What the slab's own faces are named after. */
     private const val SLAB = "slab~"
+
+    /** What a face swept straight out names the sides it adds after, following the face's own name ([straightOut]). */
+    private const val OUT = "~out"
 
     /** The slab's two ends, neither of them a side. */
     private val ENDS = setOf(endOf(true), endOf(false))

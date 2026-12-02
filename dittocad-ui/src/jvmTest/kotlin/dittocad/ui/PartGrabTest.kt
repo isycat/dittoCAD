@@ -102,11 +102,12 @@ class PartGrabTest {
         return assertNotNull(session.partDragAt(Pick.OnFace(top), Ray(Vec3(45.0, 5.0, 100.0), down), Vec3.Z), "grabbed picked")
     }
 
+    // Where the right part's top is drawn.
     private fun rightX() = session.view.shown.faces.first {
         session.view.drawing.partOf(it.body) == right &&
-            it.face.name.value.endsWith("top")
+            it.name.value.endsWith("top")
     }
-        .face.bounds.min.x
+        .bounds.min.x
 
     @Test
     fun aPartPickedIsGrabbedAndTheDragIsOneUndo() {

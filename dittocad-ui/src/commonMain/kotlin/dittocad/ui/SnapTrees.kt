@@ -1,3 +1,7 @@
+// It finds keys on solids where they stand ([InPart]).
+// It finds keys on the meshes drawn, where they are drawn from where they stand.
+@file:OptIn(MeshPlacing::class, InPart::class)
+
 package dittocad.ui
 
 import androidx.compose.ui.geometry.Offset
@@ -9,6 +13,8 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.topology.Body
+import dittocad.viewport.InPart
+import dittocad.viewport.MeshPlacing
 import dittocad.viewport.Projector
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody

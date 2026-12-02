@@ -15,6 +15,7 @@ import androidx.compose.ui.test.pressKey
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * Report 525: a menu's rows answer to letters that come from the labels as shown, so a translated menu brings its own
@@ -67,15 +68,16 @@ class MenuLettersTest {
         waitForIdle()
         val titles = Commands.MENU.flatten().map { id -> workspace.commands.first { it.id == id }.lookIn(workspace).title }
         val letters = mnemonicsOf(titles)
-        val row = Commands.MENU.flatten().indexOf(Commands.ADD_PART)
+        val row = Commands.MENU.flatten().indexOf(Commands.NEW_DOCUMENT)
         val letter = titles[row][checkNotNull(letters[row])].uppercaseChar()
         onNodeWithContentDescription("Menu").performClick()
         waitForIdle()
-        val before = session.document.parts.size
+        val before = workspace.documents.size
         onNodeWithText(titles[row]).performKeyInput { pressKey(Key(java.awt.event.KeyEvent.getExtendedKeyCodeForChar(letter.code))) }
         waitForIdle()
         onNodeWithText(titles[row]).assertDoesNotExist()
-        assertEquals(before + 1, session.document.parts.size, "$letter ran ${titles[row]}")
+        assertEquals(before + 1, workspace.documents.size, "$letter ran ${titles[row]}")
+        assertTrue(session in workspace.documents)
     }
 
     @Test

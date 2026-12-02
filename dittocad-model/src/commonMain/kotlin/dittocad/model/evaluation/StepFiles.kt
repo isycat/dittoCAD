@@ -12,6 +12,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.renamed
 import dittocad.kernel.topology.transformed
+import dittocad.model.document.Document
 import dittocad.model.document.Feature
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Part
@@ -113,3 +114,9 @@ internal class StepFiles(private val tolerance: Tolerance, private val tasks: Ta
         const val PLACINGS = 4
     }
 }
+
+/** The solids of every file [document]'s parts hold that this has read already ([Evaluator.readAhead]), each once. Reads nothing. */
+fun Evaluator.solidsRead(document: Document): List<Body> = document.parts.flatMap { part ->
+    part.features.mapNotNull { (it.definition as? ImportedFeature)?.takeIf { it.fromFile }?.step }.distinct()
+        .flatMap { keptSolidsOf(part, it).orEmpty() }
+}.map { it.body }.distinct()

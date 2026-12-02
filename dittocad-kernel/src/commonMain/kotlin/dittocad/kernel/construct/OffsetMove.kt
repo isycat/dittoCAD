@@ -188,7 +188,7 @@ internal class OffsetMove(
      * their ends, and else the curve is carried point by point as a B-spline's is.
      */
     fun carriedAlong(edge: Edge, a: Face, b: Face, distance: Double): Curve {
-        val normal = a.normalAt(edge.midpoint)
+        val normal = a.normalAtMiddleOf(edge)
         // Faces that stay keep the curve they touch along; beside a flat face the shared normal is the plane's all along.
         val flat = listOf(a, b).any { it.surface is Plane }
         val holds = { moved: Curve -> flat || a.surface !is BSplineSurface || follows(moved, edge, a, distance) }

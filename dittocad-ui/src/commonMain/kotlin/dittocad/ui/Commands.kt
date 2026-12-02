@@ -782,7 +782,8 @@ object Commands {
         RowCommands.ALL +
         MoveCommands.ALL +
         RoleCommands.ALL +
-        ReportCommands.ALL + TabCommands.ALL + ViewCommands.ALL + FolderCommands.ALL + FilePickerCommands.ALL
+        ReportCommands.ALL + TabCommands.ALL + ViewCommands.ALL + ProjectCommands.ALL + FilePickerCommands.ALL +
+        ReportMarkupCommands.ALL
 
     /** Every command, each tool that works on picks able to open and wait for them (owner report 641). */
     val STANDARD: List<Command> = UNWRAPPED.map(WaitingTools::waiting)
@@ -792,10 +793,10 @@ object Commands {
      * that model are on the toolbar, in their hold menus, beside the selection and in the palette (report 657).
      */
     val MENU: List<List<String>> = listOf(
-        listOf(NEW_TAB, NEW_DOCUMENT, OPEN, SAVE, SAVE_AS, FolderCommands.SAVE_AS_FOLDER, EXPORT, SEND_TO_SLICER, CLOSE_TAB),
+        // Files alone: Undo and Redo are on the title bar, a tab is opened by its +, parts and drawings are added where
+        // the model is (owner, 2026-12-02).
+        listOf(NEW_DOCUMENT, OPEN, SAVE, SAVE_AS, ProjectCommands.SAVE_AS_PROJECT, EXPORT, SEND_TO_SLICER, CLOSE_TAB),
         listOf(IMPORT_DOCUMENT, REFRESH_IMPORTS, SketchCommands.IMPORT_DXF),
-        listOf(UNDO, REDO),
-        listOf(ADD_PART, DrawingCommands.NEW_DRAWING),
         listOf(PALETTE, SETTINGS, ReportCommands.REPORT_BUG),
     )
 }
@@ -853,8 +854,8 @@ private fun Session.givesFor(kind: KClass<out DatumGeometry>, pick: Pick): Boole
     val line = kind == DatumGeometry.Line::class
     return when (pick) {
         is Pick.OnFace -> toolOf(pick.key.body) == null &&
-            (pick.key.face.surface is Plane || (line && pick.key.face.surface.let { it is Cylinder || it is Cone }))
-        is Pick.OnEdge -> line && toolOf(pick.key.body) == null && pick.key.edge.curve is Line && pick.key.faces.size == 2
+            (pick.key.isOn(Plane::class) || (line && (pick.key.isOn(Cylinder::class) || pick.key.isOn(Cone::class))))
+        is Pick.OnEdge -> line && toolOf(pick.key.body) == null && pick.key.isAlong(Line::class) && pick.key.faces.size == 2
         else -> false
     }
 }

@@ -32,11 +32,12 @@ class DrawnAsResultsComeTest {
         val places = blocks.mapIndexed { i, part -> PartPlace(part.id, listOf(i * 30.0, 0.0, 0.0)) }
         val engineRuns = Executors.newSingleThreadExecutor()
         val handed = ConcurrentLinkedQueue<() -> Unit>()
+        val engines = EngineThread(deliver = { handed.add(it) }, engine = engineRuns)
         val session = Session(
             Document(parts = blocks, nextPart = 4, assemblies = assemblies, nextAssembly = 2, places = places),
             "blocks",
             null,
-            EngineThread(deliver = { handed.add(it) }, engine = engineRuns),
+            engines,
         )
         val settle = { while (session.evaluating || handed.isNotEmpty()) handed.poll()?.invoke() ?: Thread.sleep(1) }
         settle()
@@ -57,6 +58,6 @@ class DrawnAsResultsComeTest {
             assertNotSame(drawn, session.view.drawing, "its result come: drawn anew")
         }
         session.endGesture()
-        engineRuns.shutdown()
+        engines.close()
     }
 }

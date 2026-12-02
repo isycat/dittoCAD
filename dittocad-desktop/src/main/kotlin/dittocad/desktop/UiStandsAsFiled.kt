@@ -1,3 +1,7 @@
+// It checks solids where they stand ([InPart]).
+// It checks where bodies are drawn from where they stand.
+@file:OptIn(MeshPlacing::class, InPart::class)
+
 package dittocad.desktop
 
 import dittocad.exchange.fileText
@@ -10,6 +14,8 @@ import dittocad.kernel.topology.transformed
 import dittocad.ui.Session
 import dittocad.ui.colliding
 import dittocad.ui.viewFrame
+import dittocad.viewport.InPart
+import dittocad.viewport.MeshPlacing
 import java.io.File
 
 internal const val STANDS_AS_FILED = "stands-as-filed"

@@ -1,6 +1,5 @@
 package dittocad.ui
 
-import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Anchor
@@ -8,11 +7,12 @@ import dittocad.model.document.BodyId
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.evaluation.centreAt
-import dittocad.model.evaluation.cornerAt
 import dittocad.model.evaluation.edgePointAt
 import dittocad.model.evaluation.linkTo
 import dittocad.model.evaluation.point
 import dittocad.model.evaluation.pointAtCentroid
+import dittocad.viewport.circleCentres
+import dittocad.viewport.inPart
 
 /**
  * Construction lines and planes placed from corners and straight edges picked, linked to them by the faces each lies
@@ -28,9 +28,7 @@ internal object LinkedConstruction {
     fun throughCorners(session: Session, count: Int, runs: Direction = Direction.BOTH): Datum? {
         val picked = (session.view.selection as? Selection.Vertices)?.vertices?.takeIf { it.size == count } ?: return null
         val bodies = session.evaluation.bodies
-        val places = picked.map { key ->
-            key.vertex.position to cornerAt(session.active, BodyId(key.body), key.vertex.position, bodies)
-        }
+        val places = picked.map { key -> key.inPart() to key.anchor(session.active, bodies) }
         return named(session, places)?.let { Datum.Through(it, runs) }
     }
 
@@ -41,17 +39,18 @@ internal object LinkedConstruction {
      */
     fun throughEdge(session: Session, runs: Direction = Direction.BOTH): Datum? {
         val picked = session.view.selection
-        val edge = picked.picks.edges.singleOrNull()?.takeIf { it.edge.curve is Line } ?: return null
+        val edge = picked.picks.edges.singleOrNull()?.takeIf { it.isAlong(Line::class) }?.let(session.view.shown::asDrawn) ?: return null
         val corner = picked.picks.vertices
         if (picked.picks.faces.isNotEmpty() || corner.size > 1 || session.pickedDatums().isNotEmpty()) return null
         val bodies = session.evaluation.bodies
-        val (start, end) = edge.edge.startVertex.position to edge.edge.endVertex.position
+        // Its ends in its part, where the features that name them stand.
+        val (start, end) = edge.inPart(edge.startPosition) to edge.inPart(edge.endPosition)
         val on = edgePointAt(session.active, BodyId(edge.body), (start + end) / 2.0, LINKED, bodies)
         // The ends, each at whichever end of the edge's curve it lies at.
         val ends = on?.let { listOf(it.copy(along = 0.0), it.copy(along = 1.0)) }
             ?.sortedBy { anchor -> anchor.point(bodies)?.distanceTo(start) ?: Double.POSITIVE_INFINITY }
         val places = listOf(start to ends?.first(), end to ends?.last()) +
-            corner.map { key -> key.vertex.position to cornerAt(session.active, BodyId(key.body), key.vertex.position, bodies) }
+            corner.map { key -> key.inPart() to key.anchor(session.active, bodies) }
         return named(session, places)?.let { Datum.Through(it, runs) }
     }
 
@@ -78,9 +77,10 @@ internal object LinkedConstruction {
      */
     fun linkedCornerOf(session: Session): Datum? {
         val point = session.pickedPoints().singleOrNull() ?: return null
-        val corner = (session.view.selection as? Selection.Vertices)?.vertices?.singleOrNull()?.let { key ->
-            cornerAt(session.active, BodyId(key.body), key.vertex.position, session.evaluation.bodies)
-        }
+        val corner = (session.view.selection as? Selection.Vertices)?.vertices?.singleOrNull()?.anchor(
+            session.active,
+            session.evaluation.bodies,
+        )
         return linkedAt(session, point, listOfNotNull(corner).takeIf { it.isNotEmpty() }?.let(Datum::Between))
     }
 
@@ -94,27 +94,32 @@ internal object LinkedConstruction {
         val centre = ConstructionPicks.centreOf(session) ?: return null
         val bodies = session.evaluation.bodies
         val part = session.active
-        val linked = when (val picked = session.view.selection) {
-            is Selection.Edges -> picked.edges.singleOrNull()?.let { key ->
-                centreAt(part, BodyId(key.body), centre, bodies)?.let { Datum.Between(listOf(it)) }
+        // The centre, where it is drawn, in the part of what is picked, where what names it stands.
+        val (linked, own) = when (val picked = session.view.selection) {
+            is Selection.Edges -> picked.edges.singleOrNull()?.let(session.view.shown::asDrawn)?.let { key ->
+                val own = key.inPart(centre)
+                centreAt(part, BodyId(key.body), own, bodies)?.let { Datum.Between(listOf(it)) } to own
             }
-            is Selection.Faces -> picked.faces.singleOrNull()?.takeIf { toolOf(it.body) == null }?.let { face ->
-                val circles = face.face.edges.mapNotNull { (it.curve as? Circle)?.frame?.origin }
+            is Selection.Faces -> picked.faces.singleOrNull()?.takeIf {
+                toolOf(it.body) == null
+            }?.let(session.view.shown::asDrawn)?.let { face ->
+                val own = face.inPart(centre)
+                val circles = face.circleCentres().map(face::inPart)
                     .fold(emptyList<Vec3>()) { kept, at -> if (kept.any { it.distanceTo(at) <= LINKED }) kept else kept + at }
                 val rims = circles.map { centreAt(part, BodyId(face.body), it, bodies) }.takeIf { null !in it }?.filterNotNull()
                 listOfNotNull(
                     rims?.takeIf { it.isNotEmpty() }?.let(Datum::Between),
-                    Datum.Centroid(listOf(linkTo(BodyId(face.body), face.face.name))),
-                ).firstOrNull { found(session, it)?.let { at -> (at - centre).length <= LINKED } == true }
+                    Datum.Centroid(listOf(linkTo(BodyId(face.body), face.name))),
+                ).firstOrNull { found(session, it)?.let { at -> (at - own).length <= LINKED } == true } to own
             }
             else -> null
-        }
-        return linkedAt(session, centre, linked)
+        } ?: (null to centre)
+        return linkedAt(session, centre, linked, own)
     }
 
-    // [linked] where it is found at [point] now, else a point fixed there.
-    private fun linkedAt(session: Session, point: Vec3, linked: Datum?): Datum =
-        linked?.takeIf { found(session, it)?.let { at -> (at - point).length <= LINKED } == true } ?: ConstructionPicks.pointAt(point)
+    // [linked] where it is found at [own], [point] in the part of what is picked, now; else a point fixed at [point].
+    private fun linkedAt(session: Session, point: Vec3, linked: Datum?, own: Vec3 = point): Datum =
+        linked?.takeIf { found(session, it)?.let { at -> (at - own).length <= LINKED } == true } ?: ConstructionPicks.pointAt(point)
 
     // Where the linked point [datum] is found among the bodies now; null where it is not.
     private fun found(session: Session, datum: Datum): Vec3? {
@@ -131,7 +136,7 @@ internal object LinkedConstruction {
     // The point at [centroid] of the faces picked, linked to them by how each was made, where they are found there again.
     private fun linkedFacesCentroid(session: Session, centroid: Vec3): Datum? {
         val faces = (session.view.selection as? Selection.Faces)?.faces?.takeIf { picked -> picked.none { toolOf(it.body) != null } }
-        val linked = faces?.map { linkTo(BodyId(it.body), it.face.name) }?.distinct()?.let { Datum.Centroid(it) }
+        val linked = faces?.map { linkTo(BodyId(it.body), it.name) }?.distinct()?.let { Datum.Centroid(it) }
         val found = linked?.let { runCatching { pointAtCentroid(it, session.evaluation.bodies).at }.getOrNull() }
         return linked?.takeIf { found != null && (found - centroid).length <= LINKED }
     }
@@ -140,18 +145,21 @@ internal object LinkedConstruction {
     private fun linkedMiddleOf(session: Session, middle: Vec3): Datum {
         val bodies = session.evaluation.bodies
         val part = session.active
-        val ends = when (val picked = session.view.selection) {
-            is Selection.Edges -> picked.edges.singleOrNull()?.let { key ->
-                edgePointAt(part, BodyId(key.body), middle, LINKED, bodies)?.copy(along = HALF)?.let(::listOf)
+        // The middle, where it is drawn, in the part of what is picked, where what names it stands.
+        val (ends, own) = when (val picked = session.view.selection) {
+            is Selection.Edges -> picked.edges.singleOrNull()?.let(session.view.shown::asDrawn)?.let { key ->
+                val own = key.inPart(middle)
+                edgePointAt(part, BodyId(key.body), own, LINKED, bodies)?.copy(along = HALF)?.let(::listOf) to own
             }
-            is Selection.Vertices -> picked.vertices.map { key ->
-                cornerAt(part, BodyId(key.body), key.vertex.position, bodies)
-            }.takeIf { null !in it }?.filterNotNull()
+            is Selection.Vertices -> picked.vertices.map(session.view.shown::asDrawn).let { keys ->
+                keys.map { it.anchor(part, bodies) }.takeIf { null !in it }?.filterNotNull() to
+                    (keys.firstOrNull()?.inPart(middle) ?: middle)
+            }
             else -> null
-        }
+        } ?: (null to middle)
         val linked = ends?.let { Datum.Between(it) }?.takeIf { between ->
             between.ends.mapNotNull { it.point(bodies) }.takeIf { it.size == between.ends.size }
-                ?.let { points -> (points.fold(Vec3.ZERO, Vec3::plus) / points.size.toDouble() - middle).length <= LINKED } == true
+                ?.let { points -> (points.fold(Vec3.ZERO, Vec3::plus) / points.size.toDouble() - own).length <= LINKED } == true
         }
         return linked ?: ConstructionPicks.pointAt(middle)
     }

@@ -99,8 +99,8 @@ class SketchAngleTest {
         assertTrue("is a length, not an angle" in failure.problem.message, failure.problem.message)
         val (good, _, _) = corner("30 deg")
         val part = Part().adding("corner", SketchFeature(good)).first
-        assertEquals(part, DocumentFormat.decode(DocumentFormat.encode(Document.of(part))).parts.single())
-        assertTrue("\"angle\"" in DocumentFormat.encode(Document.of(part)))
+        assertEquals(part, DocumentFormat.decode(jsonOf(Document.of(part))).parts.single())
+        assertTrue("\"angle\"" in jsonOf(Document.of(part)))
         val onACircle = good.addingCurve { SketchCurve.Circle(it, SketchPointId.ORIGIN, 3.0) }
             .let { (next, circle) -> next.constrained(SketchConstraint.Angle(SketchCurveId("C4"), circle, "10 deg")) }
         assertFailsWith<SketchSetupFailure> { solveSketch(onACircle, emptyMap()) }

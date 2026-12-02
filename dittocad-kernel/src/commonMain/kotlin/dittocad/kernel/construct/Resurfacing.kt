@@ -1629,17 +1629,28 @@ private const val SEAM_MARGIN = 0.5
 
 /**
  * The branches followed where two surfaces meet. Two faces that both stay through a move meet where they met at each
- * trial move of a range, on the same surfaces: theirs are kept with a B-spline of the two ([BSplineSurface.metKept]),
+ * trial move of a range, on the same surfaces: theirs are kept with a B-spline of the two ([BSplineSurface.met]),
  * the last [KEPT_MEETINGS], for every move. The rest are kept for this move alone.
  */
 private class Followed {
     private val moved = HashMap<Pair<Surface, Surface>, MutableList<Curve>>()
 
-    fun on(first: Surface, second: Surface, staying: Boolean): MutableList<Curve> {
-        val kept = (first as? BSplineSurface ?: second as? BSplineSurface)?.takeIf { staying }?.metKept
-        return kept?.getOrPut(setOf(first, second)) { mutableListOf() }?.apply { while (size >= KEPT_MEETINGS) removeAt(0) }
-            ?: moved.getOrPut(first to second) { mutableListOf() }
+    fun on(first: Surface, second: Surface, staying: Boolean): Branches {
+        val spline = (first as? BSplineSurface ?: second as? BSplineSurface)?.takeIf { staying }
+        if (spline != null) {
+            val with = setOf(first, second)
+            return Branches({ spline.met.of(with) }) { spline.met.add(with, it, KEPT_MEETINGS) }
+        }
+        val branches = moved.getOrPut(first to second) { mutableListOf() }
+        return Branches({ branches }, branches::add)
     }
+}
+
+/** The branches followed where two surfaces meet, as [read], each more followed [kept]: [Followed]. */
+private class Branches(private val read: () -> List<Curve>, private val kept: (Curve) -> Unit) {
+    fun firstOrNull(taken: (Curve) -> Boolean): Curve? = read().firstOrNull(taken)
+
+    fun add(branch: Curve) = kept(branch)
 }
 
 /** How many branches are kept where two surfaces whose faces stay meet ([Followed]). */
@@ -1650,7 +1661,7 @@ private class Searching(
     val region: Aabb,
     val tolerance: Tolerance,
     val going: () -> Boolean,
-    val followed: MutableList<Curve> = mutableListOf(),
+    val followed: Branches = mutableListOf<Curve>().let { Branches({ it }, it::add) },
 )
 
 /**

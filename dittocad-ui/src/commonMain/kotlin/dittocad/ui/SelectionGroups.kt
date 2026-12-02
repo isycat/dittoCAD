@@ -118,13 +118,17 @@ fun Session.groupOf(number: Int): SelectionGroup? = view.groups.of(active)[numbe
 
 /**
  * Selects group [number], replacing the selection, or with [adding] adding it where the two can be picked together;
- * selecting the group selected already frames the view on it.
+ * selecting the group selected already frames the view on it, first entering the lowest edit context that holds all it
+ * holds where another is open ([enterContextOf]; owner, 2026-12-02).
  */
 fun Session.selectGroup(number: Int, adding: Boolean = false) {
     val group = groupOf(number) ?: return
     val groups = view.groups
     when {
-        !adding && groups.chosen == number && view.selection == group.picked -> view.frameSelection()
+        !adding && groups.chosen == number && view.selection == group.picked -> {
+            enterContextOf(group.picked)
+            view.frameSelection()
+        }
         adding -> view.select(joined(view.selection, group.picked))
         else -> {
             view.select(group.picked)

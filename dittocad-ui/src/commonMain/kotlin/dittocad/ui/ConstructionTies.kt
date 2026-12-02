@@ -40,13 +40,9 @@ internal fun Session.pickedPlaces(): PickedPlaces {
         .filter { it in evaluation.datums }.distinct()
     fun construction(kind: (DatumGeometry) -> Boolean) =
         datums.filter { evaluation.datums[it]?.let(kind) == true }.map { Anchor.Construction(active, it) }
-    val vertices = picks.flatMap { it.vertices }.map { cornerAt(active, BodyId(it.body), it.vertex.position, bodies) }
-    val edges = picks.flatMap { it.edges }.filter { it.edge.curve is Line }.map {
-        edgePointOn(active, BodyId(it.body), it.edge, it.edge.startVertex.position, bodies)
-    }
-    val faces = picks.flatMap { it.faces }.filter { it.face.surface is Plane }.map {
-        facePointAt(active, BodyId(it.body), it.face, (it.face.surface as Plane).frame.origin, bodies)
-    }
+    val vertices = picks.flatMap { it.vertices }.map { it.anchor(active, bodies) }
+    val edges = picks.flatMap { it.edges }.filter { it.isAlong(Line::class) }.map { it.startAnchor(active, bodies) }
+    val faces = picks.flatMap { it.faces }.filter { it.isOn(Plane::class) }.map { it.originAnchor(active, bodies) }
     val sketched = view.selection.rows.filterIsInstance<Selection.SketchedPoints>().flatMap { picked ->
         picked.points.map { Anchor.Sketched(active, picked.sketch, it) }
     }

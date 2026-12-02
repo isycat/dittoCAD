@@ -72,4 +72,4 @@ object BracketModel {
 
 /** Selects the wall the through hole leaves in the plate, as a user clicking it would. */
 fun selectHoleWall(session: Session) =
-    session.view.select(session.scene.faces.first { it.body == "F1" && it.face.name.value.startsWith("F3.side0") })
+    session.view.select(session.scene.faces.first { it.body == "F1" && it.name.value.startsWith("F3.side0") })

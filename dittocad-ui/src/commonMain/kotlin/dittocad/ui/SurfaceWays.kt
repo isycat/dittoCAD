@@ -20,6 +20,7 @@ import dittocad.model.evaluation.edgePointAt
 import dittocad.model.evaluation.facePointAt
 import dittocad.model.evaluation.linkTo
 import dittocad.viewport.FaceKey
+import dittocad.viewport.inPart
 import kotlin.math.PI
 
 /**
@@ -37,8 +38,8 @@ internal object SurfaceWays {
 
     /** The plane of the one flat face picked, linked to it, its offset out from the face open to type. */
     fun planeOnFace(session: Session): Datum? {
-        val face = session.pickedFace()?.takeIf { it.face.surface is Plane } ?: return null
-        return Datum.OnFace(linkTo(BodyId(face.body), face.face.name), listOf("0 mm", "0 mm", ON_FACE))
+        val face = session.pickedFace()?.takeIf { it.isOn(Plane::class) } ?: return null
+        return Datum.OnFace(linkTo(BodyId(face.body), face.name), listOf("0 mm", "0 mm", ON_FACE))
     }
 
     /** A plane parallel to the one construction plane picked, offset from it along its normal. */
@@ -59,7 +60,7 @@ internal object SurfaceWays {
 
     /** The plane touching the one cylinder picked along the line of it nearest the one point picked with it. */
     fun planeTangent(session: Session): Datum? = session.touching()?.let { (key, touches, out) ->
-        val axis = (key.face.surface as Cylinder).frame.z.normalized()
+        val axis = (key.analytic as Cylinder).frame.z.normalized()
         Datum.Fixed(FixedPlane(numbers(touches), numbers(axis), numbers(out)))
     }
 
@@ -69,11 +70,11 @@ internal object SurfaceWays {
      */
     fun planeTangentTies(session: Session): List<Tie>? {
         val (key, touches) = session.touching() ?: return null
-        val at = facePointAt(session.active, BodyId(key.body), key.face, touches, session.evaluation.bodies) ?: return null
+        val at = key.anchorAt(session.active, touches, session.evaluation.bodies) ?: return null
         val part = session.active
         // Its x along the axis, as it was made: aimed at the place on the face a step along the axis from where it touches.
-        val way = (key.face.surface as Cylinder).frame.z.normalized()
-        val aim = facePointAt(session.active, BodyId(key.body), key.face, touches + way, session.evaluation.bodies) ?: return null
+        val way = (key.analytic as Cylinder).frame.z.normalized()
+        val aim = key.anchorAt(session.active, touches + way, session.evaluation.bodies) ?: return null
         return listOf(
             // Out from the axis: the way across the cylinder from the place opposite to where it touches.
             Tie(listOf(HandleNames.FACING), Anchor.Between(part, listOf(at.copy(at = listOf(at.at[0] + PI, at.at[1])), at))),
@@ -87,8 +88,8 @@ internal object SurfaceWays {
      * way out from its axis there; null where anything else is picked, or the point is on the axis.
      */
     private fun Session.touching(): Triple<FaceKey, Vec3, Vec3>? {
-        val key = view.selection.rows.flatMap { it.picks.faces }.singleOrNull() ?: return null
-        val cylinder = key.face.surface as? Cylinder ?: return null
+        val key = view.selection.rows.flatMap { it.picks.faces }.singleOrNull()?.let(view.shown::asDrawn) ?: return null
+        val cylinder = key.analytic as? Cylinder ?: return null
         // The cylinder is the one pick construction takes for no plane, line or point.
         val point = constructionInputs().takeIf { it.others == 1 && it.lines.isEmpty() && it.planes.isEmpty() }
             ?.points?.singleOrNull() ?: return null
@@ -105,8 +106,8 @@ internal object SurfaceWays {
 
     /** The point part way along the one edge picked, straight or curved, linked to it, its portion open to type. */
     fun pointAlong(session: Session): Datum? {
-        val key = (session.view.selection as? Selection.Edges)?.edges?.singleOrNull() ?: return null
-        val anchor = edgePointAt(session.active, BodyId(key.body), key.edge.midpoint, NEAR, session.evaluation.bodies)
+        val key = (session.view.selection as? Selection.Edges)?.edges?.singleOrNull()?.let(session.view.shown::asDrawn) ?: return null
+        val anchor = edgePointAt(session.active, BodyId(key.body), key.inPart(key.midpoint), NEAR, session.evaluation.bodies)
             ?: return null
         return Datum.Between(listOf(anchor), along = PORTION)
     }
@@ -129,7 +130,9 @@ internal object SurfaceWays {
 
     /** The plane a circle or arc edge lies in, through its centre. */
     fun planeOfCircle(session: Session): Datum? {
-        val circle = (session.view.selection as? Selection.Edges)?.edges?.singleOrNull()?.edge?.curve as? Circle ?: return null
+        val circle =
+            (session.view.selection as? Selection.Edges)?.edges?.singleOrNull()?.let(session.view.shown::asDrawn)?.analytic as? Circle
+                ?: return null
         return Datum.Fixed(fixedOf(circle.frame), listOf("0 mm", "0 mm", ON_FACE))
     }
 

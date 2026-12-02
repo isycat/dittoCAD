@@ -117,9 +117,9 @@ class FaceLinkTest {
         val unlinked = checkNotNull(linked.unlinked(raised, evaluate(linked)))
         for (written in listOf(linked, unlinked)) {
             val document = Document.of(written)
-            assertEquals(document, DocumentFormat.decode(DocumentFormat.encode(document)))
+            assertEquals(document, DocumentFormat.decode(jsonOf(document)))
         }
-        assertTrue("\"kind\": \"face\"" in DocumentFormat.encode(Document.of(linked)))
+        assertTrue("\"kind\": \"face\"" in jsonOf(Document.of(linked)))
     }
 
     /**

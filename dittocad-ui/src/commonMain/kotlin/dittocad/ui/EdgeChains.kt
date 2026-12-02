@@ -4,6 +4,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.EdgeChains
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
 
 /**
  * The edges a double click on [start] selects, its chain of linked edges (owner, 2026-11-16, and the Wabeco round
@@ -15,8 +16,10 @@ import dittocad.viewport.FaceKey
  * The reference face is [reference] where it bounds the edge (one selected before), else the face [under] the pointer
  * where it bounds the edge, else the edge's face whose outside the view, looking along [facing], sees most squarely at
  * the edge's middle, never one turned away from it: a box's top loop is one chain, which the upright edges leave, and a
- * rim in arcs is its whole circle, which the edges down the wall between them leave.
+ * rim in arcs is its whole circle, which the edges down the wall between them leave. The chain is walked where the
+ * solid stands, the face seen most squarely chosen where it is drawn.
  */
+@OptIn(InPart::class)
 fun edgeChain(
     start: Pickables.Drawn,
     edges: List<Pickables.Drawn>,
@@ -38,7 +41,7 @@ fun edgeChain(
  * [facing], sees most squarely at the edge's middle; null for an edge with none.
  */
 private fun chainReference(start: Pickables.Drawn, reference: FaceKey?, under: FaceKey?, facing: Vec3): FaceKey? {
-    val middle = start.key.edge.midpoint
+    val middle = start.key.midpoint
     return reference?.takeIf { it in start.faces } ?: under?.takeIf { it in start.faces }
-        ?: start.faces.maxByOrNull { it.face.normalAt(middle).normalized() dot facing }
+        ?: start.faces.maxByOrNull { it.normalAt(middle).normalized() dot facing }
 }

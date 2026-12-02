@@ -116,7 +116,7 @@ class FaceMoveTest {
     @Test
     fun aPressPullIsSavedAsWritten() {
         val document = slotted.pressingOrPulling(FaceName("F1.top~[F2.side0]#0"), "thickness / 2").first
-        val text = DocumentFormat.encode(Document.of(document))
+        val text = jsonOf(Document.of(document))
         assertTrue("\"kind\": \"press-pull\"" in text, text)
         assertEquals(document, DocumentFormat.decode(text).parts.single())
     }

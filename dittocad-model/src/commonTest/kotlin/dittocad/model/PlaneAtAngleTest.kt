@@ -41,8 +41,8 @@ class PlaneAtAngleTest {
 
     @Test
     fun itIsSavedAndReadBack() {
-        val read = DocumentFormat.decode(DocumentFormat.encode(Document.of(part)))
+        val read = DocumentFormat.decode(jsonOf(Document.of(part)))
         assertEquals(part.features.single().definition, read.parts.single().features.single().definition)
-        assertTrue("\"at-angle\"" in DocumentFormat.encode(Document.of(part)))
+        assertTrue("\"at-angle\"" in jsonOf(Document.of(part)))
     }
 }

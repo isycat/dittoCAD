@@ -95,7 +95,7 @@ internal fun Session.replacedWith(feature: FeatureId, picked: FaceKey): Boolean 
 internal fun Session.relinkFace(feature: FeatureId, gone: FaceLink, picked: FaceKey) {
     view.pickingFace = null
     if (toolOf(picked.body) != null) return
-    val link = linkTo(BodyId(picked.body), picked.face.name)
+    val link = linkTo(BodyId(picked.body), picked.name)
     update(feature) { it.copy(definition = it.definition.relinking(gone, link)) }
 }
 
@@ -103,7 +103,7 @@ internal fun Session.relinkFace(feature: FeatureId, gone: FaceLink, picked: Face
 internal fun Session.replaceFace(feature: FeatureId, gone: FaceReference, picked: FaceKey) {
     view.pickingFace = null
     if (toolOf(picked.body) != null) return
-    update(feature) { it.copy(definition = it.definition.repointing(gone, FaceReference(picked.face.name.value))) }
+    update(feature) { it.copy(definition = it.definition.repointing(gone, FaceReference(picked.name.value))) }
 }
 
 /**

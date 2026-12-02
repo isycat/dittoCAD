@@ -19,6 +19,7 @@ import dittocad.ui.MAKE_INDEPENDENT_TITLE
 import dittocad.ui.PartFiles
 import dittocad.ui.Selection
 import dittocad.ui.Session
+import dittocad.ui.newDocument
 import kotlinx.coroutines.runBlocking
 import java.awt.event.KeyEvent
 import java.io.File
@@ -57,7 +58,7 @@ private const val DEPTH_NEAR = 1e-6
  */
 internal fun UiRun.liveImports(): String {
     val before = workspace.shown
-    val folder = Files.createTempDirectory("live-imports").toFile()
+    val folder = checkFolder("live-imports").toFile()
     val files = checkNotNull(workspace.files) { "The desktop opens files" }
     val source = File(folder, "bracket.dittocad").also { it.written(DocumentFormat.encode(block("Bracket", FIRST_DEPTH))) }
     val host = step("a new document") {

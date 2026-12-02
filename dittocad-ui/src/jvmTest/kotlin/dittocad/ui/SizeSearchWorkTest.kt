@@ -49,9 +49,50 @@ class SizeSearchWorkTest {
         assertTrue(search.computations <= most, "${search.computations} steps made over ${search.rounds} rounds, at most $most")
     }
 
+    /**
+     * Each size tried makes the fillet alone, on what it is made from: nothing made after it is made for a try, however
+     * much follows it (the kernel's advice, 2026-12-02).
+     */
+    @Test
+    fun whatComesAfterTheFilletIsNeverMadeForATry() {
+        val session = Session(
+            rounded.adding("lid", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "5 mm")).first,
+            "block",
+        )
+        val round = session.part.features.first { it.name == "round" }
+        session.update(round.id) { it.copy(definition = (it.definition as BlendFeature).copy(size = "300 mm")) }
+        val search = session.blendSearch(session.part.features.first { it.id == round.id })
+        assertNotNull(search.search(null, ASKED), "a smaller fillet holds")
+        // The block and the lid at most once each, then the fillet alone for each size tried: made for each, the lid
+        // would double the count.
+        val most = 1 + 1 + 1 + search.rounds * search.width
+        assertTrue(search.computations <= most, "${search.computations} steps made over ${search.rounds} rounds, at most $most")
+    }
+
+    /**
+     * Where the kernel measures how far short of fitting a fillet too large fell, the size that fits is aimed for from
+     * it: a post's top rim rounded 1 mm wider than the post is 1 mm short, and the largest round that fits is found in
+     * at most two rounds, the size the halving search finds.
+     */
+    @Test
+    fun aFilletThatSaysHowFarShortItFellIsFoundInTwoRounds() {
+        val post = Part()
+            .adding("post", ExtrudeFeature(ProfileDefinition.Circle("5 mm"), "20 mm")).first
+            .adding("round", BlendFeature(listOf(EdgeReference(FaceReference("F1.side0"), FaceReference("F1.top"))), "6 mm")).first
+        val session = Session(post, "post")
+        val round = session.part.features.first { it.name == "round" }
+        val short = assertNotNull(session.blendShort(round), "the round says how far short it fell: ${session.evaluation.problems}")
+        val guided = session.blendSearch(round)
+        val found = assertNotNull(guided.search(null, POST_ASKED, short), "a smaller round holds")
+        assertTrue(guided.rounds <= 2, "found in ${guided.rounds} rounds")
+        val halved = session.blendSearch(round)
+        assertEquals(halved.search(null, POST_ASKED), found, "the size the halving search finds, in ${halved.rounds} rounds")
+    }
+
     private companion object {
         const val STEP = 0.001
         const val ASKED = 300.0
         const val WIDTH = 3
+        const val POST_ASKED = 6.0
     }
 }

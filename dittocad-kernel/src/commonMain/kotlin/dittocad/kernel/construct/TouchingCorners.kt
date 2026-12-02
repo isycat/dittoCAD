@@ -361,7 +361,7 @@ internal fun firstCrossing(curve: Curve, from: Double, to: Double, surface: Surf
     crossings(curve, from, to, surface).firstOrNull()
 
 /** Where [surface] crosses [curve] between [from] and [to], in order from [from]. */
-private fun crossings(curve: Curve, from: Double, to: Double, surface: Surface): List<Vec3> {
+internal fun crossings(curve: Curve, from: Double, to: Double, surface: Surface): List<Vec3> {
     val side = { t: Double -> surface.signedDistance(curve.point(t)) }
     val stations = (0..EDGE_STATIONS).map { from + (to - from) * it / EDGE_STATIONS }
     return stations.zipWithNext().filter { (a, b) -> side(a) * side(b) <= 0.0 }.map { (a, b) -> curve.point(halved(a, b, side)) }

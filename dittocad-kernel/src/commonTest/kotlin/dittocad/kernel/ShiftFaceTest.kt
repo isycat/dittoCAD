@@ -59,9 +59,11 @@ class ShiftFaceTest {
     }
 
     @Test
-    fun aHoleSentOutOfItsPlateIsRefused() {
+    fun aHoleSentWhollyOutOfItsPlateLeavesThePlateWhole() {
         val plate = holed()
-        assertIs<Outcome.Failed>(Shells.shiftFace(plate, plate.hole().name, Vec3(50.0, 0.0, 0.0)), "it would cut the plate's end")
+        val moved = Shells.shiftFace(plate, plate.hole().name, Vec3(50.0, 0.0, 0.0)).orThrow()
+        assertNear(60.0 * 40.0 * 20.0, checkedProperties(moved).volume, 1e-6, "the whole plate")
+        assertEquals(6, moved.faces.size, "a plain block's faces")
     }
 
     /**

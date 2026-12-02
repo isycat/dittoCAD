@@ -18,7 +18,8 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.PartId
-import dittocad.model.document.ProjectFolder
+import dittocad.model.document.ProjectFiles
+import dittocad.model.document.ProjectPieces
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.Evaluator
@@ -55,7 +56,7 @@ const val PART_EXTENSION = "dittocad"
  * which opens as a part of that one sketch. Each has its [media] type.
  */
 enum class FileForm(val extension: String, val kind: String, val media: String, val opens: Boolean = true, val binary: Boolean = false) {
-    PART(PART_EXTENSION, "dittoCAD parts", "application/json"),
+    PART(PART_EXTENSION, "dittoCAD parts", "application/yaml"),
     STEP("step", "STEP files", "model/step"),
     STEPX("stepx", "STEP files with the dittoCAD document", "model/step"),
     STL("stl", "STL meshes", "model/stl", opens = false),
@@ -65,16 +66,14 @@ enum class FileForm(val extension: String, val kind: String, val media: String, 
     F3D("f3d", "Fusion 360 archives", "application/octet-stream", binary = true),
     PDF("pdf", "PDF documents", "application/pdf", opens = false),
     SVG("svg", "SVG pictures", "image/svg+xml", opens = false),
-
-    /** A document written as a folder for version control (report 515), opened by the document's own file at its top. */
-    FOLDER(ProjectFolder.EXTENSION, "dittoCAD documents in folders", "application/json"),
     ;
 
     companion object {
         private const val STP = "stp"
 
-        /** The extensions a file to open may have: every form's that dittoCAD opens, and STEP's shorter spelling. */
-        val OPENED: List<String> = entries.filter { it.opens }.map { it.extension } + STP
+        /** The extensions a file to open may have: every form's that dittoCAD opens, STEP's shorter spelling beside STEP's. */
+        val OPENED: List<String> =
+            entries.filter { it.opens }.flatMap { listOfNotNull(it.extension, STP.takeIf { _ -> it == STEP }) }
 
         /** The form a file named [name] is in, by its extension; a part's when it has none dittoCAD knows. */
         fun of(name: String): FileForm = name.substringAfterLast('.', "").lowercase().let { extension ->
@@ -157,20 +156,42 @@ interface PlacedFiles : DocumentFiles {
     /** Asks, under [title], for a folder to write several files in; its place, or null when the user cancels. */
     suspend fun chooseFolder(title: String): String?
 
+    /**
+     * Asks, under [title], where a project's own file goes (decision 16): [ProjectFiles.ROOT] suggested, or any name
+     * ending in `.dittocad`; its place, the project's files written beside it, or null when the user cancels.
+     */
+    suspend fun chooseProject(title: String): String? = null
+
     /** The place of a file named [name], in [form], in the folder at [folder]. */
     fun placeIn(folder: String, name: String, form: FileForm): String
 
     /**
-     * The files of the document folder whose own file is at [place], each by its place in the folder as
-     * [ProjectFolder.read] takes them: the folder's own files, never what lies beside them.
+     * The files of the project whose own file is at [place], each by its place under it as [ProjectFiles.read] takes
+     * them: the project's own files ([ProjectFiles.own]), never what lies beside them.
      */
-    suspend fun readFolder(place: String): Map<String, String> = throw FileFailure("dittoCAD here cannot read folders")
+    suspend fun readProject(place: String): Map<String, String> = throw FileFailure(CANNOT_READ_PROJECTS)
 
     /**
-     * Writes [files], each by its place in the folder, into the folder [place] heads, each made whole beside itself before
-     * it replaces it, and takes away the folder's own files they no longer hold ([ProjectFolder.stale]).
+     * Writes [files], each by its place under the project's own file at [place], each made whole beside itself before it
+     * replaces it, and takes away those of [gone], a piece's ([ProjectPieces.stale]), no other file touched; where [gone]
+     * is null, the whole project was written, and every one of the project's own files it no longer holds goes
+     * ([ProjectFiles.stale]).
      */
-    suspend fun writeFolder(place: String, files: Map<String, String>): Unit = throw FileFailure("dittoCAD here cannot write folders")
+    suspend fun writeProject(place: String, files: Map<String, String>, gone: Set<String>? = null): Unit =
+        throw FileFailure("dittoCAD here cannot write projects: save the document as one file")
+
+    /**
+     * The piece of the project whose own file is at [place] that the file at [piece] heads, opened by itself
+     * ([ProjectPieces.open]): only its files and those it names are read.
+     */
+    suspend fun openPiece(place: String, piece: String): ProjectPieces.Opened = throw FileFailure(CANNOT_READ_PROJECTS)
+
+    /**
+     * The place of the own file of the project the file at [place], a piece of one, belongs to: found in the nearest
+     * directory above it that has one ([ProjectFiles.rootOf]), asked where several there say so; null where none does,
+     * or the user cancels.
+     */
+    suspend fun projectOf(place: String): String? = null
 }
 
 /** [name] as a file may be called on any system: what Windows, macOS and Linux refuse in a name made a dash. */
@@ -206,6 +227,8 @@ sealed interface FileRequest {
         val thenClose: Boolean = false,
         val form: FileForm? = null,
         val withDocument: Boolean = false,
+        /** Saved as a project (decision 16), a `.dittocad` file for each top-level row, where the user chooses. */
+        val asProject: Boolean = false,
     ) : FileRequest
 
     /** A DXF drawing the user picks, its curves added to [session]'s sketch [sketch]. */
@@ -246,17 +269,30 @@ sealed interface FileRequest {
     data class SendToSlicer(val session: Session, val slicer: Slicer, val parts: Set<PartId>? = null) : FileRequest
 }
 
+/** What is being meshed, [title], and where it goes, [where]: as the opening bar says it ([PartFiles.meshing]). */
+class Meshing(val title: String, val where: String)
+
 /** What a file a document imports from needs where the platform cannot read it again by itself, as the browser cannot. */
 const val PICK_AGAIN = "is read here only when it is picked: find the file to refresh from it"
 
 /** The forms of the files a document imports parts from kept linked: dittoCAD documents and STEP files. */
-private val IMPORTED = setOf(FileForm.PART, FileForm.STEP, FileForm.STEPX, FileForm.FOLDER)
+private val IMPORTED = setOf(FileForm.PART, FileForm.STEP, FileForm.STEPX)
 
-/** The name of the folder the file at [place] lies in, as a document saved as a folder is called. */
-internal fun folderNameOf(place: String): String = place.split('/', '\\').dropLast(1).lastOrNull { it.isNotEmpty() } ?: place
+/** Why a project cannot be opened where the platform cannot find files by their place, as a browser cannot. */
+private const val CANNOT_READ_PROJECTS = "dittoCAD here cannot read projects: open the document saved as one file"
 
-/** What the document's own file is called in a folder saved by dittoCAD, its extension added. */
-private val ROOT_NAME = ProjectFolder.ROOT.substringBeforeLast('.')
+/** The last step of [place], a file's name. */
+private fun fileNameIn(place: String): String = place.split('/', '\\').last { it.isNotEmpty() }
+
+/**
+ * What a project whose own file is at [place] is called: the directory it heads where its file is [ProjectFiles.ROOT],
+ * else its file's name.
+ */
+internal fun projectTitleOf(place: String): String {
+    val steps = place.split('/', '\\').filter { it.isNotEmpty() }
+    val file = steps.lastOrNull() ?: return place
+    return if (file == ProjectFiles.ROOT) steps.dropLast(1).lastOrNull() ?: file else file.substringBeforeLast('.')
+}
 
 /** The forms a document is saved in, the whole of it kept: dittoCAD's own, and STEP with the document inside. */
 private val DOCUMENTS = listOf(FileForm.PART, FileForm.STEPX)
@@ -271,8 +307,17 @@ private val SAVED_AS = DOCUMENTS + FileForm.STEP
 class PartFiles(private val workspace: Workspace, private val files: DocumentFiles, private val preferences: Preferences) {
     private val requests = Channel<FileRequest>(Channel.UNLIMITED)
 
-    /** Whether documents can be saved as folders here: where the platform finds files again by their place. */
-    val writesFolders: Boolean get() = files is PlacedFiles
+    /** Whether documents can be saved as projects here: where the platform finds files again by their place. */
+    val writesProjects: Boolean get() = files is PlacedFiles
+
+    /** The places of the own files of the projects open or saved: each saved back as its project, file by file. */
+    private val projects = mutableSetOf<String>()
+
+    /** The pieces of projects open by themselves, by the place of the file each was opened from, which it is saved back as. */
+    private val pieces = mutableMapOf<String, OpenPiece>()
+
+    /** A piece of the project whose own file is at [root], called [title], as it was last read or saved. */
+    private class OpenPiece(val root: String, val piece: ProjectPieces.Piece, val title: String)
 
     /** The places of the files opened or saved lately, the latest first. */
     var recent: List<String> by mutableStateOf(
@@ -297,12 +342,21 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
     var unreadable: Map<String, String> by mutableStateOf(emptyMap())
         private set
 
+    /**
+     * What is being meshed and where it goes, as Print and Export mesh mesh the volumes, from the moment it is asked for
+     * until it is written: the window says so at once, never sitting still for the seconds a large model takes.
+     */
+    var meshing: Meshing? by mutableStateOf(null)
+        private set
+
     /** The name of the file being opened, once it is known, until its tab opens; null otherwise. */
     var openingName: String? by mutableStateOf(null)
         private set
 
     fun request(request: FileRequest) {
         if (opening && request.opens) return
+        // Print or Export mesh asked again while meshing is the same ask: it is not queued to run a second time.
+        if (meshing != null && (request is FileRequest.ExportMesh || request is FileRequest.SendToSlicer)) return
         requests.trySend(request)
     }
 
@@ -339,7 +393,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
                 is FileRequest.OpenRecent -> openRecent(request.place, asked)
                 is FileRequest.OpenAt -> openAt(request.place, asked)
                 is FileRequest.OpenFrom -> show(files.fetch(request.url), asked)
-                is FileRequest.Save -> if (save(request.session, request.ask, request.form, request.withDocument) &&
+                is FileRequest.Save -> if (saved(request) &&
                     request.thenClose
                 ) {
                     workspace.close(Tab.Part(request.session))
@@ -371,12 +425,28 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
     private suspend fun openAt(place: String, asked: TimeSource.Monotonic.ValueTimeMark) {
         val placed = files as? PlacedFiles ?: return
         workspace.documents.firstOrNull { it.place == place }?.let { open -> return workspace.show(Tab.Part(open)) }
-        show(placed.read(place), asked)
+        // Its tab opens as it is asked for, before a byte is read (owner, 2026-12-02).
+        val reading = workspace.openReading(nameOfPlace(place))
+        try {
+            show(placed.read(place), asked, reading)
+        } finally {
+            workspace.close(reading)
+        }
+    }
+
+    /** Does [request]: a project saved as one where asked, or where it is one and is saved where it came from. */
+    private suspend fun saved(request: FileRequest.Save): Boolean {
+        val place = request.session.place
+        return when {
+            request.asProject -> saveProject(request.session, null)
+            !request.ask && request.form == null && place != null && place in projects -> saveProject(request.session, place)
+            !request.ask && request.form == null && place != null && place in pieces -> savePiece(request.session, place)
+            else -> save(request.session, request.ask, request.form, request.withDocument)
+        }
     }
 
     private suspend fun save(session: Session, ask: Boolean, form: FileForm?, withDocument: Boolean = false): Boolean {
         val (place, writing, carried) = where(session, ask, form) ?: return false
-        if (writing == FileForm.FOLDER) return saveFolder(session, place)
         // A .step a document was opened from carries it, and is saved back as it came, the document inside (report 299).
         val keeps = writing in DOCUMENTS || carried || (writing == FileForm.STEP && place != null && place == session.place)
         val saved = files.write(bytesOf(session, writing, withDocument || keeps), session.title, place, writing) ?: return false
@@ -388,16 +458,28 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
     }
 
     /**
-     * [session] written as a folder, its own file at [place], or where none in a folder the user chooses (report 515);
-     * false where they cancel.
+     * [session] written as a project (report 515, decision 16), its own file at [place], or where none where the user
+     * chooses; false where they cancel.
      */
-    private suspend fun saveFolder(session: Session, place: String?): Boolean {
-        val placed = files as? PlacedFiles ?: throw FileFailure("dittoCAD here cannot write folders: save the document as one file")
-        val root = place ?: placed.chooseFolder("Save ${session.title} as a folder")?.let { placed.placeIn(it, ROOT_NAME, FileForm.FOLDER) }
-            ?: return false
-        placed.writeFolder(root, ProjectFolder.write(session.saving()))
-        session.markSaved(folderNameOf(root), root)
+    private suspend fun saveProject(session: Session, place: String?): Boolean {
+        val placed = files as? PlacedFiles ?: throw FileFailure("dittoCAD here cannot write projects: save the document as one file")
+        val root = place ?: placed.chooseProject("Save ${session.title} as a project") ?: return false
+        placed.writeProject(root, ProjectFiles.write(session.saving(), fileNameIn(root)))
+        projects += root
+        session.markSaved(projectTitleOf(root), root)
         remember(root)
+        return true
+    }
+
+    /** [session], a piece of a project opened from [place], written back: only its files and the project's own. */
+    private suspend fun savePiece(session: Session, place: String): Boolean {
+        val placed = files as PlacedFiles
+        val open = pieces.getValue(place)
+        val saved = ProjectPieces.write(session.saving(), open.piece, fileNameIn(open.root))
+        placed.writeProject(open.root, saved.files, ProjectPieces.stale(open.piece, saved.files.keys))
+        pieces[place] = OpenPiece(open.root, saved.piece, open.title)
+        session.markSaved(open.title, place)
+        remember(place)
         return true
     }
 
@@ -428,7 +510,6 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         // F3D archives are read, never written: a part opened from one is saved where the user says.
         FileForm.F3D -> error("a part is never saved as a Fusion archive")
         FileForm.PDF, FileForm.SVG -> error("a drawing, not a part, is written as ${form.extension}")
-        FileForm.FOLDER -> error("a folder is written file by file")
     }
 
     /**
@@ -447,13 +528,17 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
 
     /** [document]'s volumes, of [parts] or of every part, meshed in [form] as [settings] say, evaluated afresh away from the window. */
     private suspend fun meshOf(
-        document: Document,
+        session: Session,
         title: String,
         form: MeshForm,
         settings: MeshSettings,
         parts: Set<PartId>?,
     ): List<MeshFile> = try {
-        writeMesh(document, title, Clock.System.now().toString(), MeshWanted(form, settings, parts))
+        // The window's evaluations and the volumes meshed ahead are read, never made again (owner, 2026-12-02).
+        val wanted = MeshWanted(form, settings, parts, session.evaluationsAtRest(), session.printMeshes)
+        writeMesh(session.document, title, Clock.System.now().toString(), wanted).also {
+            wanted.meshes?.let(session::keepPrintMeshes)
+        }
     } catch (unwritable: StepException) {
         throw FileFailure("$title could not be meshed: ${unwritable.message}", unwritable)
     }
@@ -462,7 +547,10 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         val session = request.session
         val form = FileForm.entries.single { it.extension == request.form.extension }
         val settings = workspace.meshExporting.settings
-        val meshes = meshOf(session.document, titleOf(session, request.parts), request.form, settings, request.parts)
+        val title = titleOf(session, request.parts)
+        val meshes = meshingFor(title, "as ${request.form.extension.uppercase()}") {
+            meshOf(session, title, request.form, settings, request.parts)
+        }
         val single = meshes.singleOrNull()
         when {
             single != null -> files.write(single.bytes, fileNameOf(single.name), place = null, form)
@@ -477,9 +565,21 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
     private suspend fun sendToSlicer(request: FileRequest.SendToSlicer) {
         val title = titleOf(request.session, request.parts)
         val settings = workspace.meshExporting.settings.copy(files = MeshFiles.ONE)
-        val mesh = meshOf(request.session.document, fileNameOf(title), request.slicer.form, settings, request.parts).single()
-        workspace.slicers.send(mesh, request.slicer)
+        meshingFor(title, "for ${request.slicer.name}") {
+            meshOf(request.session, fileNameOf(title), request.slicer.form, settings, request.parts).single()
+                .also { workspace.slicers.send(it, request.slicer) }
+        }
         workspace.notices.notify(workspace.shown, Notice("$title sent to ${request.slicer.name}", failed = false))
+    }
+
+    /** Does [work], meshing [title] [where], said as it goes ([meshing]). */
+    private suspend fun <T> meshingFor(title: String, where: String, work: suspend () -> T): T {
+        meshing = Meshing(title, where)
+        return try {
+            work()
+        } finally {
+            meshing = null
+        }
     }
 
     /** What a mesh of [parts] of [session]'s document is called: the one part's name, or else the document's title. */
@@ -524,24 +624,63 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
 
     /** What [file], a dittoCAD document or a STEP file, holds, as a document: the document itself, or the STEP file's parts. */
     private suspend fun sourceOf(file: OpenedFile): Document = when (file.form) {
-        FileForm.PART -> try {
-            DocumentFormat.decode(file.text)
-        } catch (unreadable: IllegalArgumentException) {
-            throw FileFailure("${file.name} is not a document dittoCAD can read: ${unreadable.message}", unreadable)
-        }
-        FileForm.FOLDER -> folderOf(file)
+        FileForm.PART -> documentOf(file).first
         else -> readStep(file).document
     }
 
-    /** The document in the folder [file] heads, read whole from its files. */
-    private suspend fun folderOf(file: OpenedFile): Document {
-        val placed = files as? PlacedFiles
-        val place = file.place
-        if (placed == null || place == null) throw FileFailure("dittoCAD here cannot read folders: open the document saved as one file")
-        return try {
-            ProjectFolder.read(placed.readFolder(place))
+    /**
+     * The document a `.dittocad` [file] holds, and the place it is saved back to: a document's file read whole; a
+     * project's own file, its project read from the files under it; a piece of a project, an assembly's or a part's or
+     * an element's file, that piece by itself, read from its files and those it names alone.
+     */
+    private suspend fun documentOf(file: OpenedFile): Pair<Document, String?> {
+        val tree = readable(file) { DocumentFormat.parse(file.text) }
+        return when {
+            ProjectFiles.isRoot(tree) -> placeOf(file).let { root -> projectAt(root) to root }
+            !DocumentFormat.isDocument(tree) -> pieceOf(file, rootOfPiece(file)) to file.place
+            else -> readable(file) { DocumentFormat.decodeTree(tree) } to file.place
+        }
+    }
+
+    /** What [read] makes of [file], or why it cannot be read as a document. */
+    private inline fun <T> readable(file: OpenedFile, read: () -> T): T = try {
+        read()
+    } catch (unreadable: IllegalArgumentException) {
+        throw FileFailure("${file.name} is not a document dittoCAD can read: ${unreadable.message}", unreadable)
+    }
+
+    /** Where [file] is on this machine, which a project is read from. */
+    private fun placeOf(file: OpenedFile): String = file.place ?: throw FileFailure(CANNOT_READ_PROJECTS)
+
+    /** The own file of the project [file] is a piece of, found in a directory above it. */
+    private suspend fun rootOfPiece(file: OpenedFile): String {
+        val placed = files as? PlacedFiles ?: throw FileFailure(CANNOT_READ_PROJECTS)
+        return placed.projectOf(placeOf(file))
+            ?: throw FileFailure("${file.name} is a piece of a project, and no directory above it has the project's own file")
+    }
+
+    /** The piece of the project whose own file is at [root] that [file] heads, read by itself. */
+    private suspend fun pieceOf(file: OpenedFile, root: String): Document {
+        val placed = files as PlacedFiles
+        val place = placeOf(file)
+        val opened = try {
+            placed.openPiece(root, place)
         } catch (unreadable: IllegalArgumentException) {
-            throw FileFailure("${file.name} is not a folder dittoCAD can read: ${unreadable.message}", unreadable)
+            throw FileFailure("${file.name} is not a piece of a project dittoCAD can read: ${unreadable.message}", unreadable)
+        }
+        val title = opened.document.assemblies.firstOrNull { it.id.value == opened.head }?.name
+            ?: opened.document.parts.first { it.id.value == opened.head }.name
+        pieces[place] = OpenPiece(root, opened.piece, title)
+        return opened.document
+    }
+
+    /** The document of the project whose own file is at [root], read whole from its files. */
+    private suspend fun projectAt(root: String): Document {
+        val placed = files as? PlacedFiles ?: throw FileFailure(CANNOT_READ_PROJECTS)
+        return try {
+            ProjectFiles.read(placed.readProject(root), fileNameIn(root)).also { projects += root }
+        } catch (unreadable: IllegalArgumentException) {
+            throw FileFailure("${projectTitleOf(root)} is not a project dittoCAD can read: ${unreadable.message}", unreadable)
         }
     }
 
@@ -617,19 +756,27 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         throw FileFailure("$name could not be read as DXF: ${unreadable.message}", unreadable)
     }
 
-    /** [file] opened in a tab of its own, as asked for at [asked]: the workspace is told how long it took ([Workspace.opened]). */
-    private suspend fun show(file: OpenedFile, asked: TimeSource.Monotonic.ValueTimeMark) {
+    /**
+     * [file] opened in a tab of its own, as asked for at [asked]: the workspace is told how long it took
+     * ([Workspace.opened]). The tab is there while the file is read, [reading] where it was opened already, its document
+     * taking its place once read; it goes where the file cannot be opened.
+     */
+    private suspend fun show(file: OpenedFile, asked: TimeSource.Monotonic.ValueTimeMark, reading: Tab.Reading? = null) {
+        val tab = reading ?: workspace.openReading(file.name)
+        try {
+            read(file, asked, tab)
+        } finally {
+            workspace.close(tab)
+        }
+    }
+
+    private suspend fun read(file: OpenedFile, asked: TimeSource.Monotonic.ValueTimeMark, reading: Tab.Reading) {
         openingName = file.name
         var notice: String? = null
         // The solids a STEP file's reading read, for the tab's evaluations to take rather than read again.
         var solids: Evaluator? = null
         val (document, place) = when (file.form) {
-            FileForm.PART -> try {
-                DocumentFormat.decode(file.text) to file.place
-            } catch (unreadable: IllegalArgumentException) {
-                throw FileFailure("${file.name} is not a document dittoCAD can read: ${unreadable.message}", unreadable)
-            }
-            FileForm.FOLDER -> folderOf(file) to file.place
+            FileForm.PART -> documentOf(file)
             FileForm.DXF -> {
                 val read = readDxf(file.text, "${file.name}.${file.form.extension}", SketchDefinition())
                 notice = read.notice?.let { "${file.name}: $it" }
@@ -662,16 +809,19 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         opening = false
         openingName = null
         val opening = OpenStart(file.name, asked, asked.elapsedNow(), workspace.opened)
-        val title = file.place?.takeIf { file.form == FileForm.FOLDER }?.let(::folderNameOf) ?: file.name
+        val title = place?.let(::titleAt) ?: file.name
         val session = Session(document, title, place, workspace.evaluations, opening, solids)
         // A document of several parts opens as a whole; one of a single part opens in that part.
         if (session.document.parts.size > 1) session.view.enterPart(null)
-        workspace.open(session)
+        workspace.replace(reading, Tab.Part(session))
         readOn(session)
         // How the file was read is the new tab's to tell, and nothing went wrong.
         notice?.let { workspace.notices.notify(Tab.Part(session), Notice(it, failed = false)) }
-        file.place?.let(::remember)
+        (place ?: file.place)?.let(::remember)
     }
+
+    /** What a document saved at [place] is called, where it is a piece of a project or a project's own file. */
+    private fun titleAt(place: String): String? = pieces[place]?.title ?: place.takeIf { it in projects }?.let(::projectTitleOf)
 
     /** What [session], just opened, reads on from here: its imported parts as their files make them now, or each said to be unreadable. */
     private fun readOn(session: Session) {
@@ -693,6 +843,9 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
     } catch (unreadable: IllegalArgumentException) {
         throw FileFailure("${file.name} holds a dittoCAD document dittoCAD cannot read: ${unreadable.message}", unreadable)
     }
+
+    /** What a file at [place] is called on its tab while it is read: its name, without its folder or extension. */
+    private fun nameOfPlace(place: String): String = place.substringAfterLast('/').substringAfterLast('\\').substringBeforeLast('.')
 
     private fun remember(place: String, keep: Boolean = true) {
         recent = ((if (keep) listOf(place) else emptyList()) + recent.filterNot { it == place }).take(RECENT_FILES)

@@ -148,9 +148,26 @@ class StepDocumentsTest {
     }
 
     @Test
+    fun oneElementMakesThem() {
+        val plate = Document.of(
+            Part(name = "Plate").adding("Plate", ExtrudeFeature(ProfileDefinition.Rectangle("70 mm", "40 mm"), "6 mm")).first,
+        )
+        val loss = StepDocuments.written(plate, "Plate", evaluator, "2026-11-12T00:00:00Z", embed = false).losses.single()
+        assertEquals(
+            "Plain STEP holds the shapes alone, not the 1 element that makes them; \"Include dittoCAD project data\" keeps it",
+            loss,
+        )
+        // Read whole in a notice's two lines, the document's name before it.
+        assertTrue(loss.length <= NOTICE_CHARACTERS, "${loss.length} characters: $loss")
+    }
+
+    @Test
     fun aPlainFileSaysItHoldsTheSolidsAlone() {
         val plain = StepDocuments.written(document, "Bracket", evaluator, "2026-11-12T00:00:00Z", embed = false)
-        assertEquals(listOf("Only the solids as made, their names and colours are in the file, not 3 features"), plain.losses)
+        val kept = "Plain STEP holds the shapes alone, not the 3 elements that make them; " +
+            "\"Include dittoCAD project data\" keeps them"
+        assertEquals(listOf(kept), plain.losses)
+        assertTrue(plain.losses.none { "feature" in it }, "never the code's word")
         assertEquals(emptyList(), StepDocuments.written(document, "Bracket", evaluator, "2026-11-12T00:00:00Z", embed = true).losses)
     }
 
@@ -182,3 +199,6 @@ class StepDocumentsTest {
         assertEquals(4, part.elements.size, "one element for each use of an assembly, and the file's")
     }
 }
+
+/** As many characters as a notice shows whole in its two lines, at the window's narrowest. */
+private const val NOTICE_CHARACTERS = 120

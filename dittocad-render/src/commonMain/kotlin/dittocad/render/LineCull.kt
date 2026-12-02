@@ -214,8 +214,8 @@ private fun KslComputeStage.invocation(stride: KslExprInt1): KslExprInt1 =
 
 /**
  * Marks the lines of a batch a frame may draw: every edge (those between faces meeting smoothly only where the look
- * shows them), and every outline whose two triangles may face different ways from the eye at either end, of a body the
- * batch draws. [KEEP] holds 1 for each, 0 for the rest.
+ * shows them), and every outline whose two triangles may face different ways from the eye at either end or its middle,
+ * of a body the batch draws. [KEEP] holds 1 for each, 0 for the rest.
  */
 internal fun lineMarkShader() = KslComputeShader("dittoCAD line marks", sharedBy = "dittoCAD line marks") {
     val lines = storage<KslFloat1>(LINES)
@@ -244,10 +244,15 @@ internal fun lineMarkShader() = KslComputeShader("dittoCAD line marks", sharedBy
                 val tie = float1Var(TIE.const * max(length(fromAt), length(fromOther)))
                 val tangent = float1Var(step((TANGENT_EDGE - 0.5f).const, line.kind))
                 val outline = float1Var(line.kind * (1f.const - tangent))
+                // The line shader asks from the line's middle (lineShader); the ends are asked too, within the tie.
+                val fromMiddle = float3Var(mix(eye - (at + other) * 0.5f.const, toEye, parallel))
                 val turns = float1Var(
                     max(
-                        mayDiffer(dot(turnA, fromAt), dot(turnB, fromAt), tie),
-                        mayDiffer(dot(turnA, fromOther), dot(turnB, fromOther), tie),
+                        max(
+                            mayDiffer(dot(turnA, fromAt), dot(turnB, fromAt), tie),
+                            mayDiffer(dot(turnA, fromOther), dot(turnB, fromOther), tie),
+                        ),
+                        mayDiffer(dot(turnA, fromMiddle), dot(turnB, fromMiddle), tie),
                     ),
                 )
                 val hidden = float1Var(behindOwnBody(turnA, turnB, fromAt, fromOther))

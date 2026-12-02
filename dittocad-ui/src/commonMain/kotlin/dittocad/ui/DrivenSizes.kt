@@ -1,3 +1,6 @@
+// It sizes the part's own solids where they stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import dittocad.code.Drive
@@ -38,6 +41,7 @@ import dittocad.model.evaluation.frameOn
 import dittocad.model.evaluation.makerOf
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
+import dittocad.viewport.InPart
 import dittocad.viewport.Scene
 import kotlin.concurrent.Volatile
 import kotlin.math.abs

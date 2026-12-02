@@ -211,7 +211,7 @@ internal object CutRuns {
         piece.edges.filter { it.bounds.size.length > tolerance.linear }.mapNotNull { edge ->
             users[edge].orEmpty().firstOrNull { other ->
                 other !== piece && other.name !in closing &&
-                    piece.normalAt(edge.midpoint).distanceTo(other.normalAt(edge.midpoint)) <= FITTED
+                    piece.normalAtMiddleOf(edge).distanceTo(other.normalAtMiddleOf(edge)) <= FITTED
             }?.let { edge to it }
         }
 
@@ -263,7 +263,7 @@ internal object CutRuns {
             // A fillet's section is an arc square to its spine, a chamfer's a line across it.
             val (origin, axis) = when (val curve = edge.curve) {
                 is Circle -> curve.frame.origin to curve.frame.z
-                is Line -> edge.midpoint to (curve.direction cross piece.normalAt(edge.midpoint))
+                is Line -> edge.midpoint to (curve.direction cross piece.normalAtMiddleOf(edge))
                 else -> return null
             }
             val normal = axis.normalized().let { if (((inside - origin) dot it) >= 0.0) it else -it }
@@ -285,7 +285,7 @@ internal object CutRuns {
     private fun pastRail(piece: Face, rails: List<Edge>, rounded: Face, radius: Double): Half? {
         val ends = rails.flatMap { listOf(it.startVertex.position, it.endVertex.position) }
         val (from, to) = ends.flatMap { a -> ends.map { b -> a to b } }.maxBy { (a, b) -> a.distanceTo(b) }
-        val up = rounded.normalAt(rails.first().midpoint)
+        val up = rounded.normalAtMiddleOf(rails.first())
         val across = ((to - from) cross up).takeIf { it.length > 0.0 }?.normalized() ?: return null
         val off = piece.edges.filterNot { it in rails }.maxBy { edge -> ends.minOf { it.distanceTo(edge.midpoint) } }.midpoint
         val way = if (((off - from) dot across) >= 0.0) across else -across

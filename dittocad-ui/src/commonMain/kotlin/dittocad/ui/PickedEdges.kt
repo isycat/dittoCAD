@@ -15,7 +15,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import dittocad.kernel.math.Vec3
 import dittocad.viewport.drawnAt
-import dittocad.viewport.placementOf
+import dittocad.viewport.drawnPoints
 import kotlin.math.ceil
 
 /**
@@ -55,11 +55,11 @@ fun PickedEdges(session: Session, pickables: Pickables, aimOf: () -> Aim, hovere
         // An edge or a vertex stands where its volume does, drawn through the volume's placement.
         val lines = shownEdges.mapNotNull { (key, strong) ->
             pickables.drawn(key)?.let { drawn ->
-                runsOf(aim.scene.placementOf(key.body)?.let { drawn.points.map(it::point) } ?: drawn.points, aim) to strong
+                runsOf(aim.scene.asDrawn(key).drawnPoints(drawn.points), aim) to strong
             }
         }
         val dots = shownVertices.mapNotNull { (key, strong) ->
-            val at = aim.scene.drawnAt(key.body, key.vertex.position)
+            val at = aim.scene.asDrawn(key).position
             onScreen(at, aim)?.let { Triple(it, aim.visible(at), strong) }
         }
         lines.forEach { (runs, strong) ->

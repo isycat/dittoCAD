@@ -1,3 +1,6 @@
+// It places handles on the part's own faces, which are drawn where their solids stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import dittocad.code.ControlValue
@@ -16,6 +19,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.model.document.FeatureId
 import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
 import kotlin.math.abs
 
 /**
@@ -42,7 +46,7 @@ internal fun Session.codeDriven(face: FaceKey, size: Annotation): DrivenSize? {
 
 /** The extrusion of [feature]'s [script] that made [face], where no rotation turns it. */
 private fun extrusionOf(face: FaceKey, feature: FeatureId, script: Script): Solid.Extrusion? {
-    val primitive = PRIMITIVE.matchEntire(face.face.name.value.removePrefix("${feature.value}/"))?.groupValues?.get(1)
+    val primitive = PRIMITIVE.matchEntire(face.name.value.removePrefix("${feature.value}/"))?.groupValues?.get(1)
     return primitive?.let { name -> script.declarations.bodies.firstNotNullOfOrNull { it.solid.unturned(name) } }
 }
 

@@ -117,14 +117,31 @@ class IntersectionCurve internal constructor(
         knot?.let { atKnots[it] ?: touchingEnd(it) }?.let { return it }
         TracingWork.curvePoints += 1
         val near = piece.position(at)
-        return (
+        val point = if (intoTouchingEnd(piece, near)) {
+            near
+        } else {
             overBothFrom(near, at, piece)
                 ?: meeting.projectOnto(near, piece.velocity(at), trace.points[piece.index], startOf(piece.index))
-            )
+        }
+        return point
             .also { point ->
                 found[slot] = Found(t, point)
                 knot?.let { atKnots[it] = point }
             }
+    }
+
+    /**
+     * Whether [near], on [piece], lies on a piece running into an end where the surfaces touch, where they still all but
+     * touch: a projection onto both slides along them there, and the trace, stepped as finely as the angle they cross at
+     * allows, is the curve, as its end knot is ([touchingEnd]).
+     */
+    private fun intoTouchingEnd(piece: TracePiece, near: Vec3): Boolean {
+        val end = when (piece.index) {
+            0 -> 0
+            trace.pieces.size - 1 -> trace.points.size - 1
+            else -> return false
+        }
+        return touchingEnd(end) != null && meeting.crossingSine(near) < CROSSING
     }
 
     /**
@@ -223,6 +240,22 @@ class IntersectionCurve internal constructor(
     override fun derivative(t: Double): Vec3 {
         val at = trace.within(t)
         return derivativeOn(t, at, trace.pieceAt(at))
+    }
+
+    /**
+     * The curvature vector at [t] ([curvature]): from the surfaces' bends along the tangent, or where the two all but
+     * touch, as at a fillet's end where it narrows to nothing, the trace's own, its normals crossed being no way at all.
+     */
+    fun curvatureAt(t: Double): Vec3 {
+        val at = trace.within(t)
+        val piece = trace.pieceAt(at)
+        val p = onCurve(t, at, piece)
+        val (na, nb) = first.gradient(p) to second.gradient(p)
+        return if ((na cross nb).length <= TOUCHING_SINE * na.length * nb.length) {
+            bending(piece.velocity(at), piece.acceleration(at))
+        } else {
+            bendingBetween(first, second, p, velocityOn(at, piece, p, na, nb).normalized())
+        }
     }
 
     /** [derivative] at [t], [at] within the trace on its [piece]. */
@@ -473,6 +506,110 @@ class IntersectionCurve internal constructor(
     }
 
     /**
+     * Of the extremes from [from] to [to] along each axis, at least those that reach further than any other point of the
+     * stretch, either way. Each stretch of a piece is searched only while its points may reach past the furthest point
+     * found yet: they keep within its ends' levels and as far again as it may bulge from its chord, a quarter of its arc
+     * times its turn, and no further than its arc's half, nor than its arc times its least end's rate and its turn.
+     * Every knot in the stretch is a point found from the start. A closed level curve, all but square to an axis, whose
+     * tangent turns along the axis by a millionth of what its bend allows, had each of its pieces halved to the
+     * nanometre to find where it turns, though none reached past the rest: one face moved on a beer bottle asked 4.5
+     * million tangents of a circle 14 mm across.
+     */
+    override fun outermost(axes: List<Vec3>, from: Double, to: Double): List<Double> = if (from.isFinite() && to.isFinite() && from < to) {
+        axes.flatMap { outermostAlong(it, from, to) }
+    } else {
+        super.outermost(axes, from, to)
+    }
+
+    private fun outermostAlong(axis: Vec3, from: Double, to: Double): List<Double> {
+        val asked = Triple(axis, from, to)
+        val slot = slotFor(asked.hashCode(), EXTREMES_SLOT_BITS)
+        extremesKnown[slot]?.takeIf { !trace.closed && it.first == asked }?.let { (_, all) -> return all.filter { it > from && it < to } }
+        val along = shareInPlane(axis)
+        if (along == 0.0) return emptyList()
+        val search = Outermost(axis)
+        val known = wholePieces(axis)
+        val stretches = stretchesOf(from, to).onEach { search.read(it.third) }
+        val found = stretches.flatMap { (piece, shift, ends) ->
+            val isWhole = ends.first == piece.from + shift && ends.second == piece.to + shift
+            known?.get(piece.index)?.takeIf { isWhole }?.map { it + shift } ?: search.within(piece, shift, ends, along).also { roots ->
+                if (search.pieceWhole && isWhole && known != null) known[piece.index] = roots.map { it - shift }
+            }
+        }
+        // Where no stretch was left unsearched, these are all the extremes there, as [extremes] would find them.
+        if (search.whole && !trace.closed) extremesKnown[slot] = asked to found
+        return found.filter { it > from && it < to }
+    }
+
+    /**
+     * How much of [axis] lies along a plane the curve lies in, where one of its surfaces is one, as the most its tangent's
+     * share along the axis turns for each radian it bends; all of it where neither is a plane.
+     */
+    private fun shareInPlane(axis: Vec3): Double =
+        listOf(first, second).filterIsInstance<Plane>().minOfOrNull { (it.frame.z cross axis).length / axis.length } ?: 1.0
+
+    /**
+     * The trace's pieces over [from] to [to], each with the whole turns it is moved on by, on a closed trace, and the
+     * stretch of it within the span; every end's level along the axis is read before any piece is searched.
+     */
+    private fun stretchesOf(from: Double, to: Double): List<Triple<TracePiece, Double, Pair<Double, Double>>> {
+        val period = trace.period
+        val shifts = if (period == null) listOf(0.0) else (floor(from / period).toInt()..floor(to / period).toInt()).map { it * period }
+        return shifts.flatMap { shift ->
+            trace.pieces.filter { it.to + shift > from && it.from + shift < to }.map { piece ->
+                Triple(piece, shift, maxOf(piece.from + shift, from) to minOf(piece.to + shift, to))
+            }
+        }
+    }
+
+    /** A search along [axis] for the extremes that reach past the highest and lowest points found yet ([outermost]). */
+    private inner class Outermost(private val axis: Vec3) {
+        private val levels = HashMap<Double, Double>()
+        private var most = Double.NEGATIVE_INFINITY
+        private var least = Double.POSITIVE_INFINITY
+
+        /** Whether no stretch searched yet was left as reaching no further, and whether none of the last piece was. */
+        var whole = true
+        var pieceWhole = true
+
+        private fun level(t: Double): Double = levels.getOrPut(t) { point(t) dot axis }.also {
+            most = max(most, it)
+            least = min(least, it)
+        }
+
+        private val rate = OfNumber { t -> derivative(t).normalized().dot(axis).also { level(t) } }
+
+        /** Whether a stretch from [low] to [high], turning by [bend] along the axis over its [arc], may reach past the points found. */
+        private fun reaches(low: Double, high: Double, bend: Double, arc: Double, slope: Double): Boolean {
+            val bulge = minOf(arc * bend / 4, arc / 2, arc * (slope + bend))
+            val (a, b) = level(low) to level(high)
+            val reaches = max(a, b) + bulge > most || min(a, b) - bulge < least
+            if (!reaches) {
+                whole = false
+                pieceWhole = false
+            }
+            return reaches
+        }
+
+        /** The extremes of [piece], moved on by [shift], within [ends], that may reach past the points found. */
+        fun within(piece: TracePiece, shift: Double, ends: Pair<Double, Double>, along: Double): List<Double> {
+            val (low, high) = ends
+            val lowRate = if (low > piece.from + shift) rate(low) else piece.start.tangent dot axis
+            val highRate = if (high < piece.to + shift) rate(high) else piece.end.tangent dot axis
+            val share = (high - low) / piece.length
+            val arc = piece.length * share * ARC_PER_CHORD
+            pieceWhole = true
+            return rootsOfRate(low to lowRate, high to highRate, piece.bend * along * share, arc, matters = ::reaches, rate = rate)
+        }
+
+        /** Reads the level at each of [ends] before any stretch is searched, so the first are judged by them all. */
+        fun read(ends: Pair<Double, Double>) {
+            level(ends.first)
+            level(ends.second)
+        }
+    }
+
+    /**
      * The extremes of each whole piece of the trace along a coordinate axis, as each is found: the edges a cut splits
      * the curve into each ask after their own span, and every piece they hold whole is the same piece as before. Null
      * for any other axis.
@@ -612,6 +749,7 @@ internal fun rootsOfRate(
     bend: Double,
     arc: Double = Double.POSITIVE_INFINITY,
     turn: ((Double, Double) -> Double)? = null,
+    matters: ((Double, Double, Double, Double, Double) -> Boolean)? = null,
     rate: OfNumber,
 ): List<Double> {
     // A turn with no bound prunes no span and ends no halving: the search would not end.
@@ -621,6 +759,8 @@ internal fun rootsOfRate(
     val changes = (from.second <= 0.0) != (to.second <= 0.0)
     return when {
         !changes && abs(from.second) + abs(to.second) > bend -> emptyList()
+        // Where only extremes that may reach past the points found are wanted, a span whose points cannot holds none of them.
+        matters?.invoke(from.first, to.first, bend, arc, min(abs(from.second), abs(to.second))) == false -> emptyList()
         // By the rates the change was read from: read again, a rate of next to nothing may fall the other side of it.
         bend <= ROOT_BEND -> if (changes) listOf(monotoneRoot(rate, from.first, to.first, from.second, to.second)) else emptyList()
         // Flat: its ends stand for its extremes, its middle for one where the rate changes sign.
@@ -636,8 +776,8 @@ internal fun rootsOfRate(
                 val half = { a: Double, b: Double ->
                     turn?.takeIf { bend / 2 > REBOUND_TURN }?.let { minOf(bend / 2, it(a, b)) } ?: (bend / 2)
                 }
-                rootsOfRate(from, atMiddle, half(from.first, middle), arc / 2, turn, rate) +
-                    rootsOfRate(atMiddle, to, half(middle, to.first), arc / 2, turn, rate)
+                rootsOfRate(from, atMiddle, half(from.first, middle), arc / 2, turn, matters, rate) +
+                    rootsOfRate(atMiddle, to, half(middle, to.first), arc / 2, turn, matters, rate)
             }
         }
     }

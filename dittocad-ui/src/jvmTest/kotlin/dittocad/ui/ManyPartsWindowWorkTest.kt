@@ -83,7 +83,8 @@ class ManyPartsWindowWorkTest {
         val document = documentOf(parts)
         val engineRuns = Executors.newSingleThreadExecutor()
         val handed = ConcurrentLinkedQueue<() -> Unit>()
-        val session = Session(document, "blocks", null, EngineThread(deliver = { handed.add(it) }, engine = engineRuns))
+        val engines = EngineThread(deliver = { handed.add(it) }, engine = engineRuns)
+        val session = Session(document, "blocks", null, engines)
         val settle = { while (session.evaluating || handed.isNotEmpty()) handed.poll()?.invoke() ?: Thread.sleep(1) }
         settle()
         session.view.enterPart(document.parts.first().id)
@@ -124,7 +125,7 @@ class ManyPartsWindowWorkTest {
         costs.fill(0)
         repeat(EDITS) { edit() }
         session.endGesture()
-        engineRuns.shutdown()
+        engines.close()
         return Costs(costs.map { it / EDITS })
     }
 

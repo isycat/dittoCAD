@@ -218,6 +218,7 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
             Commands.OPEN to "Ctrl+O",
             Commands.SAVE to "Ctrl+S",
             Commands.SAVE_AS to "Ctrl+Shift+S",
+            Commands.SEND_TO_SLICER to "Ctrl+P",
             Commands.SETTINGS to "Ctrl+,",
             ElementsSearchCommands.FIND_ELEMENTS to "Ctrl+F",
             ReportCommands.REPORT_BUG to "F12",
@@ -289,7 +290,7 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
             Commands.viewCommand(StandardView.TOP) to "Num 7",
             Commands.viewCommand(StandardView.BOTTOM) to "Ctrl+Num 7",
             Commands.viewCommand(StandardView.ISOMETRIC) to "Num 0",
-        ) + SelectionGroups.KEYS + FilePickerCommands.DEFAULTS
+        ) + SelectionGroups.KEYS + FilePickerCommands.DEFAULTS + ReportMarkupCommands.DEFAULTS
     }
 }
 
@@ -319,6 +320,7 @@ fun defaultScopesOf(command: String): Set<KeyScope> = when (command) {
     in SketchCommands.IN_SKETCH -> setOf(KeyScope.SKETCH)
     in IN_MOVE_TOOL -> setOf(KeyScope.MOVE_TOOL)
     in FilePickerCommands.IDS -> setOf(KeyScope.FILE_PICKER)
+    in ReportMarkupCommands.IDS -> setOf(KeyScope.BUG_REPORT)
     MoveCommands.MOVE -> setOf(KeyScope.MOVABLE_PICKED)
     Commands.PEEK -> setOf(KeyScope.MOVE_TOOL)
     MoveCommands.ROTATE, MoveCommands.SCALE -> setOf(KeyScope.ROTATABLE_PICKED)

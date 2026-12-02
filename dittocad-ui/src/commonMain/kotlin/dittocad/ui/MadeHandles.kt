@@ -1,3 +1,6 @@
+// It finds handles on the part's own solids where they stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import dittocad.code.units.Dimension
@@ -21,6 +24,7 @@ import dittocad.model.document.ShellFeature
 import dittocad.model.document.SweepFeature
 import dittocad.model.evaluation.baseOf
 import dittocad.model.evaluation.makerOf
+import dittocad.viewport.InPart
 import dittocad.viewport.Scene
 import dittocad.viewport.Work
 import kotlin.math.PI

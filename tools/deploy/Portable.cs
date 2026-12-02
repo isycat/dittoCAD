@@ -10,7 +10,8 @@ using System.Windows.Forms;
 
 // dittoCAD as one portable exe. The app (jar, Java runtime, native libraries, AOT cache) is a zip appended to this exe,
 // with a trailer naming the build. Java cannot run from inside a file, so the first start of a build unpacks it once to
-// %LOCALAPPDATA%\dittoCAD\builds\<build> (DITTOCAD_CACHE overrides the folder); later starts go straight to it. The JVM
+// "dittoCAD builds\<build>" beside this exe (DITTOCAD_CACHE overrides the folder), never into a hidden system folder;
+// later starts go straight to it, and every other build goes once nothing runs from it. The JVM
 // then runs inside this process through the runtime's jli.dll, as jpackage's own launcher does, so the window belongs
 // to this exe and a taskbar pin of it groups the running app. Without a bundled runtime (the no-JRE exe), Java 25 or
 // newer is found through JAVA_HOME or PATH.
@@ -44,7 +45,7 @@ static class Portable {
             ReadTrailer(exe, out id, out zipStart, out zipLength);
             string cache = Environment.GetEnvironmentVariable("DITTOCAD_CACHE");
             if (string.IsNullOrEmpty(cache)) {
-                cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "dittoCAD", "builds");
+                cache = Path.Combine(Path.GetDirectoryName(exe), "dittoCAD builds");
             }
             string home = Path.Combine(cache, id);
             if (!Directory.Exists(home)) Unpack(exe, zipStart, zipLength, cache, home);
@@ -98,12 +99,13 @@ static class Portable {
         }
     }
 
-    // The two builds started last stay; older ones go once nothing runs from them (a folder in use cannot be renamed).
+    // Only this build stays; every other goes once nothing runs from it (a folder in use cannot be renamed, so a build
+    // still running stays until a later start).
     static void ForgetOldBuilds(string cache, string id) {
         try {
             var builds = new DirectoryInfo(cache).GetDirectories()
                 .Where(d => d.Name != id && !d.Name.Contains(".partial-") && !d.Name.StartsWith("gone-"))
-                .OrderByDescending(d => d.LastWriteTimeUtc).Skip(1);
+                .ToList();
             foreach (var d in builds) {
                 string gone = Path.Combine(cache, "gone-" + d.Name);
                 try { d.MoveTo(gone); Directory.Delete(gone, true); } catch (Exception) { }

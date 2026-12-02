@@ -131,7 +131,7 @@ class IntersectTest {
     @Test
     fun anIntersectionIsSavedAsWrittenAndAFileFromANewerFormatIsRefusedByItsVersion() {
         val document = bodies.adding("round", cylinder("10 mm", Operation.Intersect(TargetScope(exclude = listOf(apart))))).first
-        val text = DocumentFormat.encode(Document.of(document))
+        val text = jsonOf(Document.of(document))
         assertTrue("\"kind\": \"intersect\"" in text, text)
         assertEquals(document, DocumentFormat.decode(text).parts.single())
         val older = DocumentFormat.decode(legacyFile(bodies, 4))

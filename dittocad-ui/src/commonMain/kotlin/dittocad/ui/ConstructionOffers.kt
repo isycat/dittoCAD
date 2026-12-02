@@ -11,7 +11,7 @@ internal object ConstructionOffers {
     /** Whether [ConstructionPicks.centreOf] has a centre for what [session] has picked, without measuring a face for it. */
     fun centreOffered(session: Session): Boolean = when (val picked = session.view.selection) {
         is Selection.Faces -> picked.faces.singleOrNull()?.let(::isRound) == true
-        is Selection.Edges -> picked.edges.singleOrNull()?.edge?.curve is Circle
+        is Selection.Edges -> picked.edges.singleOrNull()?.isAlong(Circle::class) == true
         else -> false
     }
 

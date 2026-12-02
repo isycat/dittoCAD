@@ -93,11 +93,12 @@ sealed interface Annotation {
 /**
  * The sizes selecting [key] shows, seen along [view] and written in [notation]: each straight edge's length beside it,
  * each circle's and each arc's radius, a circle's square to the view, a sphere's radius, and a planar face's area in its
- * middle.
+ * middle. Each is worked out where the face's solid stands and drawn where [key] is.
  */
 fun annotate(key: FaceKey, view: Vec3, tolerance: Tolerance = Tolerance.DEFAULT, notation: Notation = Notation.DEFAULT): List<Annotation> {
     val face = key.face
-    val edges = face.edges.mapNotNull { edge -> edgeSize(face, edge, view, tolerance, notation) }
+    val own = key.inPartAlong(view)
+    val edges = face.edges.mapNotNull { edge -> edgeSize(face, edge, own, tolerance, notation) }
     val surface = when (val shape = face.surface) {
         is Plane -> Annotation.Note(
             middleOf(face),
@@ -105,13 +106,13 @@ fun annotate(key: FaceKey, view: Vec3, tolerance: Tolerance = Tolerance.DEFAULT,
             longestStraight(face) ?: shape.frame.x,
             shape.frame.z,
         )
-        is Sphere -> across(shape.frame.origin, shape.frame.z, shape.radius, view, notation)
+        is Sphere -> across(shape.frame.origin, shape.frame.z, shape.radius, own, notation)
         // A cylinder bounded by circles shows its radius on them; one bounded otherwise shows it at an edge.
         is Cylinder -> shape.takeIf { face.edges.none { it.curve is Circle } }
-            ?.let { across(face.edges.first().midpoint, it.frame.z, it.radius, view, notation) }
+            ?.let { across(face.edges.first().midpoint, it.frame.z, it.radius, own, notation) }
         else -> null
     }
-    return (edges + listOfNotNull(surface)).distinctSizes(view)
+    return (edges + listOfNotNull(surface)).map { it.drawnWith(key) }.distinctSizes(view)
 }
 
 /**

@@ -6,6 +6,7 @@ import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.Tessellator
+import dittocad.kernel.mesh.packed
 import dittocad.kernel.topology.Body
 import dittocad.numbers.Message
 
@@ -59,7 +60,8 @@ class SolidMesh(val name: String, val points: List<Vec3>, val triangles: IntArra
             // surface, so the same point can differ in its last bits: points this close are one.
             val welding = Welding()
             val triangles = mesh.faces.flatMap { face -> face.triangles.map { corner -> welding.index(face.positions[corner]) } }
-            return SolidMesh(solid.name, welding.points, triangles.toIntArray(), solid.group, solid.colour)
+            // Kept as numbers once welded: a print's meshes are kept for the next.
+            return SolidMesh(solid.name, welding.points.packed(), triangles.toIntArray(), solid.group, solid.colour)
         }
 
         private const val SIX = 6.0

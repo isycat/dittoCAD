@@ -1,3 +1,6 @@
+// It works out joints where each face's solid stands and draws them where the face is ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import dittocad.kernel.geometry.Cylinder
@@ -9,7 +12,10 @@ import dittocad.model.document.Joint
 import dittocad.model.document.JointKind
 import dittocad.model.document.PartId
 import dittocad.viewport.FaceKey
-import dittocad.viewport.placementOf
+import dittocad.viewport.InPart
+import dittocad.viewport.drawnAlong
+import dittocad.viewport.drawnAt
+import dittocad.viewport.inPart
 import kotlin.math.abs
 
 /**
@@ -32,7 +38,7 @@ internal fun Session.offerJoint(part: PartId, snapped: Joint? = null) {
     val (mine, theirs) = faces.partition { drawing.partOf(it.body) == part }
     val joined = document.joints.flatMap { listOf(it.a, it.b) }.toSet()
     val shown = view.shown
-    evaluations.runAside({ JointSearch(mine, theirs, shown::placementOf) { partFaceOf(it, drawing) !in joined } }) { search ->
+    evaluations.runAside({ JointSearch(mine, theirs) { partFaceOf(it, drawing) !in joined } }) { search ->
         if (view.jointAsked != asked || view.selection !== picked || view.inPart) return@runAside
         val (other, one, kind) = search.best ?: return@runAside
         view.jointOffer = inferredOnAxis(Joint(freeName(JOINT, document.joints.map { it.name }), partFaceOf(other), partFaceOf(one), kind))
@@ -45,20 +51,14 @@ internal fun Session.offerJoint(part: PartId, snapped: Joint? = null) {
  * it. Each face's middle and reach are found once, not once a pair; flat faces are paired only where their middles are
  * near enough to lie against each other (found by where they stand along x), round faces only with round faces.
  */
-internal class JointSearch(
-    mine: List<FaceKey>,
-    theirs: List<FaceKey>,
-    /** Where each body's faces are drawn from where its volume stands ([dittocad.viewport.placementOf]). */
-    placementOf: (String) -> Transform? = { null },
-    free: (FaceKey) -> Boolean,
-) {
+internal class JointSearch(mine: List<FaceKey>, theirs: List<FaceKey>, free: (FaceKey) -> Boolean) {
     /**
      * A face with its middle and how far it reaches from it, and its place in its list: its middle and its surface's
-     * axis where it is drawn, its volume read through its [placement], never copied.
+     * axis where its key is drawn, its volume read through it, never copied.
      */
-    private class Measured(val key: FaceKey, val at: Int, val placement: Transform?) {
+    private class Measured(val key: FaceKey, val at: Int) {
         private val own = faceMiddle(key)
-        val middle = placement?.point(own) ?: own
+        val middle = key.drawnAt(own)
         val reach =
             key.face.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }.maxOfOrNull { it.distanceTo(own) } ?: 0.0
         private val frame = when (val surface = key.face.surface) {
@@ -68,13 +68,13 @@ internal class JointSearch(
         }
 
         /** Its flat face's normal or its round face's axis, where drawn. */
-        val axis: Vec3 = frame?.z?.let { placement?.direction(it) ?: it } ?: Vec3.ZERO
+        val axis: Vec3 = frame?.z?.let(key::drawnAlong) ?: Vec3.ZERO
 
         /** Its surface's origin, where drawn. */
-        val origin: Vec3 = frame?.origin?.let { placement?.point(it) ?: it } ?: Vec3.ZERO
+        val origin: Vec3 = frame?.origin?.let(key::drawnAt) ?: Vec3.ZERO
 
         /** [point], where drawn, in its volume's own frame. */
-        fun own(point: Vec3): Vec3 = placement?.inverse()?.point(point) ?: point
+        fun own(point: Vec3): Vec3 = key.inPart(point)
     }
 
     /** How many pairs were weighed: what the search cost, for tests. */
@@ -85,10 +85,10 @@ internal class JointSearch(
 
     init {
         val flat = { faces: List<FaceKey> ->
-            faces.withIndex().filter { it.value.face.surface is Plane }.map { Measured(it.value, it.index, placementOf(it.value.body)) }
+            faces.withIndex().filter { it.value.isOn(Plane::class) }.map { Measured(it.value, it.index) }
         }
         val round = { faces: List<FaceKey> ->
-            faces.withIndex().filter { it.value.face.surface is Cylinder }.map { Measured(it.value, it.index, placementOf(it.value.body)) }
+            faces.withIndex().filter { it.value.isOn(Cylinder::class) }.map { Measured(it.value, it.index) }
         }
         var found: Triple<Measured, Measured, Pair<JointKind, Double>>? = null
         val offer = { other: Measured, one: Measured ->
@@ -132,7 +132,7 @@ internal class JointSearch(
         val (one, other) = a.key.face.surface to b.key.face.surface
         return when {
             one is Plane && other is Plane -> {
-                val facing = (a.axis dot b.axis) * (if (a.key.face.forward == b.key.face.forward) 1.0 else -1.0)
+                val facing = (a.axis dot b.axis) * (if (a.key.forward == b.key.forward) 1.0 else -1.0)
                 val gap = abs(one.signedDistance(a.own(b.middle)))
                 val across = (b.middle - a.middle).let { it - a.axis * (it dot a.axis) }.length
                 (JointKind.MATE to gap).takeIf { facing <= -ALIGNED && gap <= NEAR && across <= a.reach + b.reach }
@@ -180,10 +180,10 @@ private const val NEAR = 2.0
 
 /** How two [faces] are held as their shapes suggest: flat mated, round on one axis, balls at one centre, else parallel. */
 internal fun kindOf(faces: List<FaceKey>): JointKind = when {
-    faces.all { it.face.surface is Plane } -> JointKind.MATE
-    faces.all { it.face.surface is Cylinder } -> JointKind.CONCENTRIC
-    faces.all { it.face.surface is Sphere } -> JointKind.BALL
-    faces.any { it.face.surface is Plane } && faces.any { it.face.surface is Cylinder } -> JointKind.TANGENT
+    faces.all { it.isOn(Plane::class) } -> JointKind.MATE
+    faces.all { it.isOn(Cylinder::class) } -> JointKind.CONCENTRIC
+    faces.all { it.isOn(Sphere::class) } -> JointKind.BALL
+    faces.any { it.isOn(Plane::class) } && faces.any { it.isOn(Cylinder::class) } -> JointKind.TANGENT
     else -> JointKind.PARALLEL
 }
 

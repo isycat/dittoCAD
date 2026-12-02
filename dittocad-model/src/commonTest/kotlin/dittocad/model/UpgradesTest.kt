@@ -117,7 +117,7 @@ class UpgradesTest {
 
     @Test
     fun aFileFromBeforeIsUpgradedOnceEvaluatedAndOneWrittenNowIsNot() {
-        val text = DocumentFormat.encode(Document.of(turned(listOf("0 mm", "0 mm", "5 mm"), listOf(0.0, 10.0, 25.0))))
+        val text = jsonOf(Document.of(turned(listOf("0 mm", "0 mm", "5 mm"), listOf(0.0, 10.0, 25.0))))
         assertEquals(120, DocumentFormat.decode(text.replace("\"version\": ${Document.VERSION}", "\"version\": 120")).upgradeFrom)
         assertEquals(null, DocumentFormat.decode(text).upgradeFrom)
     }

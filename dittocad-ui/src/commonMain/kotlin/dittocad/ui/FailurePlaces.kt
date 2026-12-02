@@ -53,10 +53,10 @@ internal fun Session.workOf(feature: Feature): Work? = works.of(evaluation, view
         if (read.isEmpty()) {
             emptyList()
         } else {
-            view.shown.faces.filter { key -> !ofAnotherPart(key.body) && key.face.origins.any { it in read } }
+            view.shown.faces.filter { key -> !ofAnotherPart(key.body) && key.origins.any { it in read } }
         }
     }
-    if (there.isNotEmpty()) return@of Work(faces = there.mapTo(HashSet()) { it.face.name })
+    if (there.isNotEmpty()) return@of Work(faces = there.mapTo(HashSet()) { it.name })
     val volume = volumesOf(definition, read).firstNotNullOfOrNull { evaluation.bodies[it] }
     val at = volume?.bounds?.center
         ?: definition.sketchesRead.firstNotNullOfOrNull { evaluation.sketches[it] }?.frame?.origin

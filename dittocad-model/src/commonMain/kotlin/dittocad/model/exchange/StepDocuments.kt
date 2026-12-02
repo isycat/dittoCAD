@@ -132,17 +132,29 @@ object StepDocuments {
         private fun frameOf(placement: Transform) = Frame(placement.translation, placement.direction(Vec3.X), placement.direction(Vec3.Y))
     }
 
-    /** What a plain STEP file leaves out of [document]: all that makes the solids, which the file holds only as made. */
+    /**
+     * What a plain STEP file leaves out of [document], in plain words short enough to read whole in a notice's two lines
+     * (docs/ux-standards.md, Notices): the shapes alone are in it; the elements that make them, and the parameters, are
+     * not, and the export's switch that keeps them is named. Never in the code's words (no "feature").
+     */
     private fun plainLoss(document: Document): String {
         val features = document.parts.flatMap { it.features }
-        val counted = listOf(
-            Triple(features.size, "feature", "features"),
-            Triple(features.count { it.definition is SketchFeature }, "sketch", "sketches"),
-            Triple(features.count { it.definition is CodeFeature }, "script", "scripts"),
-            Triple(document.parts.sumOf { it.parameters.size }, "parameter", "parameters"),
-        ).filter { it.first > 0 }.joinToString(", ") { (n, one, many) -> "$n ${if (n == 1) one else many}" }
-        return "Only the solids as made, their names and colours are in the file, not ${counted.ifEmpty { "the document" }}"
+        val kinds = listOf(
+            counted(features.count { it.definition is SketchFeature }, "sketch", "sketches"),
+            counted(features.count { it.definition is CodeFeature }, "script", "scripts"),
+        ).filterNotNull().joinToString(", ")
+        val parameters = document.parts.sumOf { it.parameters.size }
+        val one = features.size + parameters == 1
+        val made = listOfNotNull(
+            counted(features.size, "element", "elements")?.let { if (kinds.isEmpty()) it else "$it ($kinds)" },
+            counted(parameters, "parameter", "parameters"),
+        ).joinToString(" and ")
+        if (made.isEmpty()) return "Plain STEP holds the shapes alone"
+        return "Plain STEP holds the shapes alone, not the $made that ${if (one) "makes" else "make"} them; " +
+            "\"Include dittoCAD project data\" keeps ${if (one) "it" else "them"}"
     }
+
+    private fun counted(n: Int, one: String, many: String): String? = if (n > 0) "$n ${if (n == 1) one else many}" else null
 
     /**
      * The document a STEP file read as [file] holds: the one embedded in it while its geometry is unchanged, or else a

@@ -1,3 +1,6 @@
+// It measures areas, lengths and centres where solids stand, which a placement does not change or is carried by ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import androidx.compose.foundation.background
@@ -152,9 +155,10 @@ import dittocad.model.evaluation.whyNotUnlinkableAssembly
 import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
 import dittocad.viewport.annotate
+import dittocad.viewport.drawnAlong
 import dittocad.viewport.drawnAt
-import dittocad.viewport.placementOf
 import kotlinx.coroutines.launch
 
 /**
@@ -234,7 +238,7 @@ private fun keyOf(selection: Selection): Any = when (selection) {
     is Selection.Faces, is Selection.Edges, is Selection.Vertices, is Selection.Mixed -> selection.picks.let { picks ->
         listOf(
             selection::class,
-            picks.faces.map { it.body to it.face.name },
+            picks.faces.map { it.body to it.name },
             picks.edges.map { it.body to it.faces },
             picks.vertices.map { it.body to it.faces },
             picks.datums,
@@ -709,7 +713,7 @@ private fun FeatureInspector(session: Session, feature: Feature, face: FaceKey? 
         session.evaluation.outcomes[id] as? FeatureOutcome.Failed
     }?.let { FailureCard(session.failureOf(it.problem), inline = true) }
     // A face's rotation is an attribute of what it belongs to: edited where that is, never apart.
-    FaceAdjustments(session, listOf(feature)) { adjusted, _ -> face == null || FaceName(adjusted.value) in face.face.origins }
+    FaceAdjustments(session, listOf(feature)) { adjusted, _ -> face == null || FaceName(adjusted.value) in face.origins }
     if (face == null) StandingFields(session, Selection.Feature(feature.id))
     // A face picked has its own Material row, which says where the volume's comes from: one is shown, not two.
     if (face == null) VolumeMaterialRow(session, id, feature.material)
@@ -910,7 +914,7 @@ private fun VolumeMaterialRow(session: Session, feature: FeatureId, material: Ma
 private fun FaceMaterialRow(session: Session, face: FaceKey) {
     val body = BodyId(face.body)
     val maker = session.part.featureOrNull(body.creator) ?: return
-    val name = face.face.name
+    val name = face.name
     val fromFile = if (session.painting.groupOf(body) == null) session.evaluation.givenColours[body]?.faces?.get(name) else null
     val volume = session.painting.materialOf(body)
         ?: session.scene.body(face.body)?.let {
@@ -1090,15 +1094,15 @@ private fun FacesInspector(session: Session, selection: Selection.Faces) {
         }.forEach { ReadOnlyRow(it.kind.label, it.text) }
         // Three or more: how they all stand, where alike, and where their middle is.
         if (selection.faces.size > 2) {
-            remember(shown, selection.faces) { sharedArrangement(selection.faces, Units.shown, shown::placementOf) }?.let {
+            remember(shown, selection.faces) { sharedArrangement(selection.faces.map(shown::asDrawn), Units.shown) }?.let {
                 ReadOnlyRow(RelationKind.ARRANGEMENT.label, "All ${it.word.lowercase()}")
             }
         }
         val measures = session.view.faceMeasures
         val faces = remember(selection.faces) { selection.faces.map { it.face } }
         // Where they are drawn: a part placed among others draws its solid's own volume moved.
-        val placed = remember(shown, selection.faces) { selection.faces.associate { it.face to shown.placementOf(it.body) } }
-        ReadOnlyRow(CENTROID, measures.centroidOf(faces) { placed[it] }?.let { pointText(it, Units.shown) } ?: MEASURING)
+        val drawn = remember(shown, selection.faces) { selection.faces.map(shown::asDrawn) }
+        ReadOnlyRow(CENTROID, measures.drawnCentroidOf(drawn)?.let { pointText(it, Units.shown) } ?: MEASURING)
         ReadOnlyRow("Total area", measures.areaOf(faces)?.let(Units.shown::area) ?: MEASURING)
         ReadOnlyRow("Outline", Units.shown.length(remember(selection.faces) { outlineOf(selection.faces) }))
         return
@@ -1114,7 +1118,7 @@ private fun FacesInspector(session: Session, selection: Selection.Faces) {
     FaceSizeRows(session, maker, face) {
         // What adjusts this face, wherever it is held: what made it, or an extension or cut of it (report 672).
         val shows = { adjusted: FaceReference, body: BodyId? ->
-            FaceName(adjusted.value) in face.face.origins && (body == null || body.value == face.body)
+            FaceName(adjusted.value) in face.origins && (body == null || body.value == face.body)
         }
         val holders = watched(session, face) {
             session.part.features.filter { holder ->
@@ -1126,12 +1130,12 @@ private fun FacesInspector(session: Session, selection: Selection.Faces) {
     // A flat round face: where its centre is and which way it faces, against the model's axes. A curved one shows
     // neither, nor its diameter: its radius stands among its sizes already (report 673).
     val measures = session.view.faceMeasures
-    if (face.face.surface is Plane && remember(face) { isRound(face) }) {
+    if (face.isOn(Plane::class) && remember(face) { isRound(face) }) {
         // Where it is drawn: a part placed among others draws its solid's own volume moved.
-        val placed = session.view.shown.placementOf(face.body)
+        val drawn = session.view.shown.asDrawn(face)
         val round = roundOf(face) { measures.centroidOf(listOf(it.face)) }
-        ReadOnlyRow(CENTRE, round?.let { pointText(placed?.point(it.centre) ?: it.centre, Units.shown) } ?: MEASURING)
-        remember(face, placed) { roundAxisOf(face)?.let { placed?.direction(it) ?: it } }?.let { axis ->
+        ReadOnlyRow(CENTRE, round?.let { pointText(drawn.drawnAt(it.centre), Units.shown) } ?: MEASURING)
+        remember(face) { roundAxisOf(face) }?.let(drawn::drawnAlong)?.let { axis ->
             ReadOnlyRow(NORMAL, axisAnglesText(axis, Units.shown))
             // Against its own sketch's axes too, where that sketch leans: the angles it was drawn to.
             session.localAxesOf(maker)?.let { local -> ReadOnlyRow(LOCAL_NORMAL, axisAnglesText(axis, local, Units.shown)) }
@@ -1169,7 +1173,7 @@ private fun FaceSizeRows(session: Session, maker: Feature, face: FaceKey, adjust
                 val label = when {
                     own is Annotation.Radius -> "Radius"
                     // A curved face's other size runs along it: a cylinder's height.
-                    face.face.surface !is Plane -> "Height"
+                    !face.isOn(Plane::class) -> "Height"
                     else -> FACE_SIDES.getOrElse(side++) { "Size" }
                 }
                 FaceSizeRow(label, own.text, null)
@@ -1208,13 +1212,13 @@ private fun EdgesInspector(session: Session, selection: Selection.Edges) {
         1 -> {
             val measures = measuresOf(selection.edges.single().edge)
             measures.radius?.let { ReadOnlyRow("Radius", units.length(it)) }
-            measures.sweep?.takeIf { !selection.edges.single().edge.isClosed }?.let { ReadOnlyRow("Angle", units.angle(it)) }
+            measures.sweep?.takeIf { !selection.edges.single().isClosed }?.let { ReadOnlyRow("Angle", units.angle(it)) }
             ReadOnlyRow("Length", units.length(measures.length))
             EdgeDetails(session, selection.edges.single())
         }
         2 -> session.view.shown.let { shown ->
             val (a, b) = selection.edges
-            relationOf(a.edge, b.edge, shown.placementOf(a.body), shown.placementOf(b.body))
+            relationOf(shown.asDrawn(a), shown.asDrawn(b))
         }?.let { relation ->
             relation.angle?.let { ReadOnlyRow("Angle", units.angle(it)) }
             if (!relation.meets()) ReadOnlyRow("Distance", units.length(relation.distance))
@@ -1234,14 +1238,14 @@ private fun TotalLength(selection: Selection.Edges) =
 private fun VerticesInspector(session: Session, selection: Selection.Vertices) {
     val units = Units.shown
     when (selection.vertices.size) {
-        1 -> selection.vertices.single().let { session.view.shown.drawnAt(it.body, it.vertex.position) }.let { at ->
+        1 -> session.view.shown.asDrawn(selection.vertices.single()).position.let { at ->
             ReadOnlyRow("X", units.length(at.x))
             ReadOnlyRow("Y", units.length(at.y))
             ReadOnlyRow("Z", units.length(at.z))
             VertexDetails(session, selection.vertices.single())
         }
         else -> {
-            val points = selection.vertices.map { session.view.shown.drawnAt(it.body, it.vertex.position) }
+            val points = selection.vertices.map { session.view.shown.asDrawn(it).position }
             if (points.size == 2) ReadOnlyRow("Distance", units.length(points[0].distanceTo(points[1])))
             val middle = points.fold(Vec3.ZERO, Vec3::plus) / points.size.toDouble()
             ReadOnlyRow(if (points.size == 2) MIDPOINT else CENTROID, pointText(middle, units))
@@ -1270,7 +1274,7 @@ private const val PLANE_NORMAL = "Plane normal"
 @Composable
 private fun MixedInspector(session: Session, selection: Selection.Mixed) {
     val picks = selection.each().takeIf { it.size == 2 } ?: return
-    val measured = between(picks[0], picks[1], Units.shown, session.view.shown::placementOf)
+    val measured = between(session.view.shown.asDrawn(picks[0]), session.view.shown.asDrawn(picks[1]), Units.shown)
     if (measured.isNotEmpty()) Heading("Measures")
     measured.forEach { ReadOnlyRow(if (it is Annotation.Angle) "Angle" else "Distance", it.text) }
 }

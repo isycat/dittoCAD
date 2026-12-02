@@ -586,14 +586,18 @@ internal fun lineShader(batched: Boolean = false, pulled: Boolean = false, faces
             idA.input set faceId(placement.first, line.faceA)
             idB.input set faceId(placement.first, line.faceB)
             val towards by mix(eye - at, toEye, parallel)
+            val other by (model * float4Value(mix(line.other, line.at, atEnd), 1f.const)).xyz
+            // Which way each face turns is asked once for the whole line, from its middle, the same at both its ends: asked
+            // at each end, a line on the turn showed at one end and not the other, and its strip ran from that end to
+            // wherever a line not shown is put, a long stray line across the picture (report 188).
+            val middle by mix(eye - (at + other) * 0.5f.const, toEye, parallel)
             // An outline shows where it outlines its face begin the eye; an edge always, in its layer.
-            val facesA by 1f.const - step(dot(turnA, towards), 0f.const)
-            val facesB by 1f.const - step(dot(turnB, towards), 0f.const)
+            val facesA by 1f.const - step(dot(turnA, middle), 0f.const)
+            val facesB by 1f.const - step(dot(turnB, middle), 0f.const)
             // An outline, an edge, or an edge between faces that meet smoothly, which shows as much as the look says.
             val tangent by step((TANGENT_EDGE - 0.5f).const, line.kind)
             val outline by line.kind * (1f.const - tangent)
             shows.input set mix(1f.const, tangentShows, tangent)
-            val other by (model * float4Value(mix(line.other, line.at, atEnd), 1f.const)).xyz
             val behind by behindOwnBody(turnA, turnB, towards, mix(eye - other, toEye, parallel))
             // Layer 0 takes every edge but those its own body hides, 1 those behind, 2 those in front.
             val inFront by max(max(facesA, facesB), outline)

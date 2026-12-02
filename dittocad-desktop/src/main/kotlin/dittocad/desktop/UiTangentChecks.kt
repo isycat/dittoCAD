@@ -17,6 +17,7 @@ import dittocad.ui.applyTool
 import dittocad.ui.change
 import dittocad.ui.edgesUnder
 import dittocad.ui.frame
+import dittocad.ui.newDocument
 
 internal const val TANGENT_PICK_CHECK = "tangent-pick"
 

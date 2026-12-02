@@ -1,3 +1,6 @@
+// It sizes the part's own walls where their solids stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import dittocad.code.units.Dimension
@@ -12,6 +15,7 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.ShellFeature
 import dittocad.model.evaluation.frameOn
 import dittocad.viewport.Annotation
+import dittocad.viewport.InPart
 import dittocad.viewport.Scene
 import kotlin.math.abs
 

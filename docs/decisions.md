@@ -170,6 +170,14 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
 
 ## 2026-12-02
 
+### Decided by the owner, 2026-12-02
+
+- **A full round's radius sets its wall's thickness.** A full round has no radius apart from its walls. Setting its
+  radius moves the faces it runs into smoothly, each along its own normal by as much as the radius changes, the round
+  about the same axis: a rib's round top makes the rib twice the radius thick, a slot's round end makes the slot twice
+  the radius wide. A rib's leaning walls keep their lean. It is a move of those faces driven by the radius, so it builds
+  wherever moving them builds.
+
 ### Decided by Fable while the owner was away; hers to reverse
 
 - **A full round comes off as a flat end at its far point.** A full round is one round from wall to wall whose walls

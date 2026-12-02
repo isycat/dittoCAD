@@ -1,3 +1,6 @@
+// It checks solids where they stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.desktop
 
 import androidx.compose.ui.geometry.Offset
@@ -5,6 +8,7 @@ import dittocad.model.document.ExtrudeFeature
 import dittocad.ui.DRAG_HANDLE
 import dittocad.ui.NUMBER_FIELD
 import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
 import java.awt.event.KeyEvent
 
 internal const val TAP_TYPE_CHECK = "tap-type"

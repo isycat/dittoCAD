@@ -1,3 +1,6 @@
+// It cuts the meshes drawn, where they are drawn from where they stand.
+@file:OptIn(MeshPlacing::class)
+
 package dittocad.ui
 
 import androidx.compose.foundation.Canvas
@@ -27,6 +30,7 @@ import dittocad.model.document.Direction
 import dittocad.model.document.FeatureId
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.viewport.Camera
+import dittocad.viewport.MeshPlacing
 import dittocad.viewport.Scene
 import dittocad.viewport.drawnAt
 

@@ -31,6 +31,7 @@ class TurnedViewHandlesTest {
         constructor(profile: ProfileDefinition) : this(Part().adding("block", ExtrudeFeature(profile, "10 mm")).first)
 
         private val engineRuns = Executors.newSingleThreadExecutor()
+        private val engines = EngineThread(deliver = { handed.add(it) }, engine = engineRuns)
         private val handed = ConcurrentLinkedQueue<() -> Unit>()
         val part = made.copy(id = PartId("P1"))
         val session =
@@ -38,7 +39,7 @@ class TurnedViewHandlesTest {
                 Document(parts = listOf(part), nextPart = 2),
                 "block",
                 null,
-                EngineThread(deliver = { handed.add(it) }, engine = engineRuns),
+                engines,
             )
         val feature: FeatureId = part.features.last().id
 
@@ -52,7 +53,7 @@ class TurnedViewHandlesTest {
             while (session.evaluating || handed.isNotEmpty()) handed.poll()?.invoke() ?: Thread.sleep(1)
         }
 
-        fun close() = engineRuns.shutdown()
+        fun close() = engines.close()
     }
 
     private fun turned(frame: Int) = Camera(Vec3(0.0, 0.0, 5.0), DISTANCE, frame * TURN, LOOKING_DOWN)

@@ -78,7 +78,7 @@ class HingeSliderTest {
         val before = Joining.placementOf(document, p2).point(grabbed)
         val moved = Joining.dragged(document, bodies(document), emptyMap(), Pull(p2, grabbed, before + Vec3(0.0, 0.0, 20.0)))!!
         assertEquals(before.z, moved.getValue(p2).point(grabbed).z, 1e-6, "a hinge does not slide")
-        val written = DocumentFormat.encode(document)
+        val written = jsonOf(document)
         assertTrue("\"hinge\"" in written)
         assertEquals(document.joints, DocumentFormat.decode(written).joints, "kept in the file")
     }

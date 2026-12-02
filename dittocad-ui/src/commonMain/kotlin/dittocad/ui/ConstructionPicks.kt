@@ -1,3 +1,6 @@
+// It names picks to the part's features where their solids stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import dittocad.kernel.geometry.Circle
@@ -24,9 +27,9 @@ import dittocad.model.document.rotationsHeld
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.linkTo
 import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
 import dittocad.viewport.drawnAt
-import dittocad.viewport.drawnPosition
-import dittocad.viewport.placementOf
+import dittocad.viewport.inPart
 import kotlin.math.abs
 
 /**
@@ -71,8 +74,8 @@ internal object ConstructionPicks {
 
     /** The point midway between the two points [session] has picked, or along the one straight edge it has; null otherwise. */
     fun midpointOf(session: Session): Vec3? = when (val picked = session.view.selection) {
-        is Selection.Edges -> picked.edges.singleOrNull()?.takeIf { it.edge.curve is Line }?.let {
-            session.view.shown.drawnAt(it.body, (it.edge.startVertex.position + it.edge.endVertex.position) / 2.0)
+        is Selection.Edges -> picked.edges.singleOrNull()?.let(session.view.shown::asDrawn)?.takeIf { it.analytic is Line }?.let {
+            (it.startPosition + it.endPosition) / 2.0
         }
         else -> session.constructionInputs().takeIf { it.only(points = 2) }?.points?.let { (a, b) -> (a + b) / 2.0 }
     }
@@ -80,10 +83,10 @@ internal object ConstructionPicks {
     /** The centre of the one round face or circle or arc edge [session] has picked; null otherwise. */
     fun centreOf(session: Session): Vec3? = when (val picked = session.view.selection) {
         is Selection.Faces -> picked.faces.singleOrNull()?.let { face ->
-            roundOf(face)?.centre?.let { session.view.shown.drawnAt(face.body, it) }
+            roundOf(face)?.centre?.let(session.view.shown.asDrawn(face)::drawnAt)
         }
         is Selection.Edges -> picked.edges.singleOrNull()?.let { edge ->
-            (edge.edge.curve as? Circle)?.frame?.origin?.let { session.view.shown.drawnAt(edge.body, it) }
+            (session.view.shown.asDrawn(edge).analytic as? Circle)?.frame?.origin
         }
         else -> null
     }
@@ -95,7 +98,7 @@ internal object ConstructionPicks {
     fun centroidOf(session: Session): Vec3? = when (val picked = session.view.selection) {
         is Selection.Faces -> picked.faces.takeIf { faces ->
             faces.size > 1 || !isRound(faces.single())
-        }?.let { faces -> dittocad.ui.centroidOf(faces, session.view.shown::placementOf) }
+        }?.let { faces -> drawnCentroidOf(faces.map(session.view.shown::asDrawn)) }
         else -> pointsCentroidOf(session) ?: mixedCentroidOf(session)
     }
 
@@ -113,11 +116,11 @@ internal object ConstructionPicks {
         val picks = session.view.selection.picks
         val datums = session.pickedDatums().map { session.evaluation.datums[it] }
         val scene = session.view.shown
-        val points = picks.vertices.map(scene::drawnPosition) + datums.filterIsInstance<DatumGeometry.Point>().map { it.at }
+        val points = picks.vertices.map { scene.asDrawn(it).position } + datums.filterIsInstance<DatumGeometry.Point>().map { it.at }
         val kinds = listOf(picks.faces, picks.edges, points).count { it.isNotEmpty() }
         if (kinds < 2 || datums.any { it !is DatumGeometry.Point }) return null
-        val faces = picks.faces.map { face -> dittocad.ui.centroidOf(listOf(face), scene::placementOf) ?: return null }
-        val edges = picks.edges.map { key -> scene.drawnAt(key.body, key.edge.let { it.curve.point((it.start + it.end) / 2.0) }) }
+        val faces = picks.faces.map { face -> drawnCentroidOf(listOf(scene.asDrawn(face))) ?: return null }
+        val edges = picks.edges.map { key -> scene.asDrawn(key).let { it.pointAt((it.start + it.end) / 2.0) } }
         val places = faces + edges + points
         return places.fold(Vec3.ZERO, Vec3::plus) / places.size.toDouble()
     }
@@ -159,8 +162,8 @@ fun Session.facePicked(feature: FeatureId, face: FaceKey) {
             return roundFacePicked(feature, face)
         }
     }
-    if (face.face.surface !is Plane || toolOf(face.body) != null) return
-    val link = linkTo(BodyId(face.body), face.face.name)
+    if (!face.isOn(Plane::class) || toolOf(face.body) != null) return
+    val link = linkTo(BodyId(face.body), face.name)
     update(feature) { current ->
         when (val definition = current.definition) {
             is ExtrudeFeature -> current.copy(definition = definition.copy(extent = Extent.UpToFace(link)))
@@ -185,7 +188,7 @@ internal fun Session.pickedFace(): FaceKey? = (view.selection as? Selection.Face
 
 internal fun Session.pickedEdge(): dittocad.kernel.topology.Edge? = (view.selection as? Selection.Edges)?.edges?.singleOrNull()?.edge
 
-internal fun Session.pickedPoints(): List<Vec3> = (view.selection as? Selection.Vertices)?.vertices?.map { it.vertex.position }.orEmpty()
+internal fun Session.pickedPoints(): List<Vec3> = (view.selection as? Selection.Vertices)?.vertices?.map { it.inPart() }.orEmpty()
 
 /** The line through [point] along [direction], running as [runs] says: by its axis where it runs along one, else fixed by numbers. */
 internal fun lineAt(point: Vec3, direction: Vec3, runs: Direction): Datum {

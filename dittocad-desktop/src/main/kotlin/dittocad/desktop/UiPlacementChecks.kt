@@ -1,3 +1,6 @@
+// It checks solids where they stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.desktop
 
 import dittocad.kernel.blend.Blends
@@ -7,6 +10,7 @@ import dittocad.ui.Commands
 import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.viewport.EdgeKey
+import dittocad.viewport.InPart
 import java.awt.event.KeyEvent
 
 internal const val MADE_IN_PLACE_CHECK = "made-in-place"

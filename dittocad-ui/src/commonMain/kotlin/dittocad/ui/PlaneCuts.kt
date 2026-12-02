@@ -36,8 +36,8 @@ fun Session.setCutting(plane: FeatureId, cutting: Boolean) = update(plane) { cur
  * the side the face looks out to, splitting every volume the face's plane crosses. Selects the plane.
  */
 fun Session.cutWith(face: FaceKey) {
-    if (face.face.surface !is Plane) return
-    add(CUTTING_PLANE, ConstructionFeature(Datum.OnFace(linkTo(BodyId(face.body), face.face.name)), Cutting()))
+    if (!face.isOn(Plane::class)) return
+    add(CUTTING_PLANE, ConstructionFeature(Datum.OnFace(linkTo(BodyId(face.body), face.name)), Cutting()))
 }
 
 private const val CUTTING_PLANE = "cutting plane"

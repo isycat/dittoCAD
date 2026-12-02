@@ -2,6 +2,7 @@ package dittocad.kernel.blend
 
 import dittocad.kernel.boolean.disambiguated
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.check.Finding
 import dittocad.kernel.construct.Heals
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.chainedLoops
@@ -94,6 +95,7 @@ object Blends {
         }
         val picked = if (chain) tangentChains(body, edges) else edges
         overNarrowFaces(body, picked, radius, name, tolerance)?.let { return@outcomeOf it }
+        overSmallerRounds(body, picked, radius, name, tolerance)?.let { return@outcomeOf it }
         val smooth = smoothOf(body, picked, tolerance)
         if (smooth.isEmpty()) {
             return@outcomeOf inside(body, picked, Section.Round(radius), tolerance) { blended(body, picked, it, name, tolerance) }
@@ -119,6 +121,27 @@ object Blends {
             body.facesOn(edge).map { it.name }.let { (a, b) -> edgesBetween(healed, a, b) }
         }
         return fillet(healed, (met + rest).distinct(), radius, name, tolerance).orFail()
+    }
+
+    /**
+     * Fillets of [picked] where one passes over a strip onto a smaller round beyond it, which the ball cannot rest inside
+     * ([Passed.smaller]), as across a gear's root to the smaller fillet of the flank across: those rounds come off, the
+     * fillets are made, and the rounds go back after them at their own radii, each inside the fillet it meets, so both
+     * keep their size whichever was made first. Null where none passes onto a smaller round.
+     */
+    private fun overSmallerRounds(body: Body, picked: List<Edge>, radius: Double, name: String, tolerance: Tolerance): Body? {
+        val section = Section.Round(radius)
+        val smaller = picked.mapNotNull { edge ->
+            val users = body.usesOf[edge].orEmpty().takeIf { it.size == 2 } ?: return@mapNotNull null
+            body.passedBy(edge, radius, picked, tolerance) { strip ->
+                edge.contactBeside(users, section, strip, tolerance) { tried { RollingBall(edge, users, section, name, tolerance) } }
+            }?.takeIf { it.smaller }
+        }.ifEmpty { return null }
+        val sides = picked.map { edge -> body.facesOn(edge).map(Face::name) }
+        // The fillets beside each strip come off, the smaller one among them, and go back once these are made.
+        return Rounds.around(body, smaller.mapTo(HashSet()) { it.strip.name }, tolerance) { bare ->
+            fillet(bare, sides.flatMap { (a, b) -> edgesBetween(bare, a, b) }.distinct(), radius, name, tolerance)
+        }.orFail()
     }
 
     /**
@@ -489,8 +512,35 @@ private class BlendBuild(
     private val pinned = chosen.filter {
         it !in varying && it !in overRolls && Pinned.of(it, usersOf(it), sections.getValue(it), tolerance) != null
     }.toSet()
+
+    /** Balls rolled along edges between their own two faces, each rolled once however often it is asked for. */
+    private val plainBalls = HashMap<Edge, RollingBall?>()
+
+    private fun plainBall(edge: Edge): RollingBall? = plainBalls.getOrPut(edge) {
+        outcomeOf { RollingBall(edge, usersOf(edge), sections.getValue(edge), name, tolerance) }.orNull()
+    }
+
+    /** Open edges whose ball passes over a strip beside them onto the face beyond it ([Passed]). */
+    private val passedOver: Map<Edge, Passed> = chosen.filter { edge ->
+        edge !in overRolls && (sections.getValue(edge) as? Section.Round)?.varies == false
+    }.mapNotNull { edge ->
+        body.passedBy(edge, sections.getValue(edge).size, chosen, tolerance) { strip ->
+            edge.contactBeside(usersOf(edge), sections.getValue(edge), strip, tolerance) { plainBall(edge) }
+        }?.let { edge to it }
+    }.toMap().onEach { (edge, over) ->
+        if (over.smaller) {
+            fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                "the fillet passes over ${over.strip.name} onto ${over.beyond.name}, a smaller round, which goes on after it",
+                listOf(edge.midpoint),
+                listOf(over.strip.name, over.beyond.name),
+            )
+        }
+    }
+
     private val curved = chosen.filter {
-        it !in varying && it !in pinned && it !in overRolls && !Rim.fits(it, usersOf(it), tolerance) && !straightBetweenPlanes(it)
+        it !in varying && it !in pinned && it !in overRolls &&
+            (it in passedOver || (!Rim.fits(it, usersOf(it), tolerance) && !straightBetweenPlanes(it)))
     }
     private val bands: Map<Edge, ChamferBand> = curved.filter { sections.getValue(it) is Section.Flat }
         .associateWith { ChamferBand(it, usersOf(it), sections.getValue(it).size, name) }
@@ -503,11 +553,17 @@ private class BlendBuild(
         }
         OverStrip.of(edge, usersOf(edge), uses, tolerance, rolled)?.let { edge to it }
     }.toMap()
-    private val buried: Set<Face> = overStrips.values.mapTo(HashSet()) { it.strip } + steps.map { it.face }
-    private val pastStrips: Map<Edge, Edge> = overStrips.entries.associate { (edge, over) -> over.past to edge }
+    private val buried: Set<Face> =
+        overStrips.values.mapTo(HashSet()) { it.strip } + steps.map { it.face } + passedOver.values.flatMap { it.gone }
+    private val pastStrips: Map<Edge, Edge> =
+        overStrips.entries.associate { (edge, over) -> over.past to edge } + passedOver.values.associate { it.past to it.edge }
     private val balls: Map<Edge, RollingBall> = curved.filter {
         it !in bands
-    }.associateWith { RollingBall(it, overStrips[it]?.uses ?: usersOf(it), sections.getValue(it), name, tolerance) }
+    }.associateWith { edge ->
+        val moved = overStrips[edge]?.uses ?: passedOver[edge]?.uses(usersOf(edge))
+        moved?.let { RollingBall(edge, it, sections.getValue(edge), name, tolerance) } ?: plainBall(edge)
+            ?: RollingBall(edge, usersOf(edge), sections.getValue(edge), name, tolerance)
+    }
     private val openBalls = balls.filterKeys { !it.isClosed }
     private val rims: Map<Edge, Rim> = chosen.filter {
         (it.curve is Circle || it in pinned) && it !in curved && it !in varying && it !in varyingRims && it !in overRolls
@@ -537,7 +593,9 @@ private class BlendBuild(
             openBands.mapValues { it.value.ending } + varyingRims.mapValues { it.value.ending }
         val corners = Corners(sweeps, arcs, alone, name, tolerance, tolerance.over(body), ::turnsAt)
         vertices.associateWith { vertex ->
-            steps.firstNotNullOfOrNull { it.jointAt(vertex) } ?: overs?.jointAt(vertex) ?: corners.joint(vertex, turnsAt(vertex))
+            steps.firstNotNullOfOrNull { it.jointAt(vertex) } ?: overs?.jointAt(vertex)
+                ?: passedOver.values.firstNotNullOfOrNull { it.jointAt(body, vertex, balls.getValue(it.edge), tolerance) }
+                ?: corners.joint(vertex, turnsAt(vertex))
         }
     }
     private val contacts: Map<Pair<Edge, Face>, Stretch> = sweeps.values.flatMap { sweep ->
@@ -583,6 +641,20 @@ private class BlendBuild(
     private val gone: Set<Edge> = past.values.flatMap { it.gone }.toSet() + joints.values.flatMap { it.gone } + steps.flatMap { it.gone }
     private val reEndings: Map<Edge, Stretch> =
         (joints.values.flatMap { it.ends.keys } + past.values.flatMap { it.ends.keys }).distinct().associateWith(::reEnd)
+
+    /**
+     * What the check finds of [blended] that [body] did not have. Where a fillet narrows to nothing, its contacts end
+     * on the vertex as closely as the faces there touch; so do those a joint across a file's faces running on into
+     * each other ends as nearly as they meet ([Joint.loose]).
+     */
+    private fun foundOn(blended: Body): List<Finding> = BodyCheck.newFindings(
+        blended,
+        listOf(body),
+        tolerance,
+        loosened = (balls.values.flatMap { it.vanishingGaps.entries } + joints.values.flatMap { it.loose.entries })
+            .associate { (end, gap) -> end to gap },
+        carried = joints.values.flatMap { it.looseEdges.entries }.associate { (edge, gap) -> edge to gap },
+    )
 
     /** The edges of [contacts] and [reEndings], made once every one has been found to keep a length ([requireRoom]). */
     private val contactEdges by lazy { contacts.mapValues { edgeOf(it.value) } }
@@ -633,13 +705,17 @@ private class BlendBuild(
         // A flat face the blends changed is whole once what met across it is one: one left with contacts that run on
         // into its boundary elsewhere has no room for the blend.
         blended.faces.filter { it.name in flat && it.surface is Plane }.forEach(::requireSimple)
-        val findings = BodyCheck.newFindings(blended, listOf(body), tolerance)
+        val findings = foundOn(blended)
         if (findings.isNotEmpty()) {
+            // Each fault said once, however many places have it: where, by the points and faces given with it.
+            val said = findings.map { it.said }.distinct()
+            val more = if (said.size > 1) Message.of(", and ${said.size - 1} more like it") else Message.of("")
             fail(
                 FailureKind.INVALID_RESULT,
-                Message.of("the blend produced an invalid solid: ") + Message.joined(findings.map { it.said }, "; "),
+                Message.of("the blend produced an invalid solid: ") + said.first() + more,
                 findings.mapNotNull { it.at },
-                findings.flatMap { it.faces },
+                findings.flatMap { it.faces }.distinct(),
+                Message.of("use a smaller ${section.noun}"),
             )
         }
         return blended
@@ -869,11 +945,7 @@ private class BlendBuild(
                             return@fold if (over) made + walk(made.last().endVertex, links) else made
                         }
                         if (touchesAtApex(use.edge, face)) return@fold made + walk(made.last().endVertex, links)
-                        val blended = contactEdges[use.edge to face] ?: rims[use.edge]?.takeIf { it.edge.isClosed }?.contactOn(face)
-                        val replaced =
-                            balls[pastStrips[use.edge] ?: use.edge]?.takeIf { use.edge.isClosed }?.closedContactUse(face)
-                                ?: bands[use.edge]?.contactUse(face)
-                                ?: Coedge(blended ?: reEnded[use.edge] ?: use.edge, use.forward == runsAlongEdge(blended, use.edge, face))
+                        val replaced = replaced(use, face)
                         made + replaced + walk(replaced.endVertex, links)
                     },
                 )
@@ -881,8 +953,32 @@ private class BlendBuild(
         return apart(face, loops)
     }
 
+    /** What takes the place of [use] on [face]: its blend's contact, the edge ended where the joints put it, or itself. */
+    private fun replaced(use: Coedge, face: Face): Coedge {
+        passedContact(use, face)?.let { return it }
+        val blended = contactEdges[use.edge to face] ?: rims[use.edge]?.takeIf { it.edge.isClosed }?.contactOn(face)
+        return balls[pastStrips[use.edge] ?: use.edge]?.takeIf { use.edge.isClosed }?.closedContactUse(face)
+            ?: bands[use.edge]?.contactUse(face)
+            ?: Coedge(blended ?: reEnded[use.edge] ?: use.edge, use.forward == runsAlongEdge(blended, use.edge, face))
+    }
+
+    /**
+     * Where [use] runs along the far edge of a strip a fillet passes over, on [face], the face beyond the strip, the
+     * fillet's contact there in its place, run the way [use] runs; null for any other edge.
+     */
+    private fun passedContact(use: Coedge, face: Face): Coedge? = passedOver.values.firstOrNull { it.past === use.edge }?.let { over ->
+        val contact = contactEdges.getValue(over.edge to face)
+        val from = use.startVertex.position
+        Coedge(contact, contact.startVertex.position.distanceTo(from) < contact.endVertex.position.distanceTo(from))
+    }
+
     /** [face] with [loops], or a face for each loop its one loop comes apart into, a stretch of its boundary gone ([rebuilt]). */
     private fun apart(face: Face, loops: List<Loop>): List<Face> {
+        // A ball rolled over the rim of a hole in the face joins the hole's loop to the one round it: where the loops left
+        // do not each close, they are chained anew from all their uses.
+        val joined = loops.takeIf { it.size > 1 && it.any { loop -> !loop.chains() } }
+            ?.let { chainedLoops(it.flatMap(Loop::coedges), emptyList()) }
+        if (joined != null) return listOf(Face(face.surface, face.forward, joined, face.name, face.origins))
         val parted = loops.takeIf { face.loops.size == 1 && it.size == 1 && !it.single().chains() }
             ?.let { chainedLoops(it.single().coedges, emptyList()) }?.takeIf { it.size > 1 }
             ?: return listOf(Face(face.surface, face.forward, loops, face.name, face.origins))

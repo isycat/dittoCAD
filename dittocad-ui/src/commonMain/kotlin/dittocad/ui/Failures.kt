@@ -1,3 +1,6 @@
+// It finds where a failure lies among the part's own solids where they stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import androidx.compose.foundation.layout.Arrangement
@@ -51,6 +54,7 @@ import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.TangentEdges
 import dittocad.model.evaluation.makerOf
 import dittocad.viewport.Camera
+import dittocad.viewport.InPart
 import kotlin.math.roundToInt
 
 /**
@@ -78,7 +82,13 @@ data class Failure(
  * of the fixes proper as the card's main button, the others beside it, and editing, suppressing or deleting what failed
  * as small icons by the card's title.
  */
-class Fix(val label: String, val role: FixRole = FixRole.FIX, val apply: () -> Unit) {
+class Fix(
+    val label: String,
+    val role: FixRole = FixRole.FIX,
+    /** What its button says instead while the fix it started works aside; null while it does not. */
+    val working: () -> String? = { null },
+    val apply: () -> Unit,
+) {
     override fun toString() = label
 }
 
@@ -355,7 +365,7 @@ internal fun besideMarker(at: Vec2, size: Pair<Int, Int>, within: Pair<Int, Int>
 
 /** Where on the model [failure] is: its first point, else the middle of the first of its faces the scene draws. */
 private fun anchorOf(session: Session, failure: Failure): Vec3? =
-    failure.at.firstOrNull() ?: session.view.shown.faces.firstOrNull { !ofAnotherPart(it.body) && it.face.name in failure.faces }
+    failure.at.firstOrNull() ?: session.view.shown.faces.firstOrNull { !ofAnotherPart(it.body) && it.name in failure.faces }
         ?.let(::faceMiddle)
 
 // Hovered, it says the failure in full; clicked, it picks what failed, whose inspector shows its card.
@@ -430,9 +440,13 @@ private fun FailureWords(failure: Failure, actions: Boolean, modifier: Modifier)
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 fixes.forEachIndexed { index, fix ->
+                    // A fix that works aside says so on its own button at once, and is not pressed again meanwhile:
+                    // a pulse at the heads-up place faded long before a search of a minute ended (owner, 2026-12-02).
+                    val working = fix.working()
                     InspectorAction(
-                        fix.label,
+                        working ?: fix.label,
                         fix.role.icon,
+                        enabled = working == null,
                         main = index == 0,
                         modifier = Modifier.testTag(fix.label),
                         onClick = fix.apply,

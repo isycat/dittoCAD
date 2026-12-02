@@ -1,3 +1,6 @@
+// It works out moves where the faces' solid stands and draws them where the faces are ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import dittocad.code.units.Dimension
@@ -18,8 +21,11 @@ import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.levelFor
 import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
 import dittocad.viewport.Scene
 import dittocad.viewport.Work
+import dittocad.viewport.drawnAlong
+import dittocad.viewport.inPartOf
 import kotlin.math.abs
 import kotlin.math.sign
 
@@ -56,11 +62,11 @@ internal fun Session.setTurn(still: FaceKey, turned: FaceKey, drawn: Annotation.
     val forward = turned.face.loops.flatMap { it.coedges }.first { it.edge == hinge }.forward
     val along = (hinge.endVertex.position - hinge.startVertex.position).normalized() * if (forward) 1.0 else -1.0
     // Turning the face the right-handed way about its edge opens the angle where its arm lies that way round from the other.
-    val opens = sign((drawn.from cross drawn.to) dot along)
+    val opens = sign((drawn.from cross drawn.to) dot view.shown.asDrawn(turned).drawnAlong(along))
     val turn = (wanted - drawn.turn) * opens
     val values = evaluation.parameters.inScope
-    val face = FaceReference(turned.face.name.value)
-    val about = RotationAxis.Edge(EdgeReference(face, FaceReference(still.face.name.value)))
+    val face = FaceReference(turned.name.value)
+    val about = RotationAxis.Edge(EdgeReference(face, FaceReference(still.name.value)))
     // The face's rotation about the edge, an attribute of what it belongs to, set by as much more as it is turned.
     val last = part.rotationHolderOf(face, about)?.lastRotationAbout(face, about)
     val before = last?.let { quantityOf(it.angle, values, Dimension.ANGLE)?.value ?: return false } ?: 0.0
@@ -70,7 +76,7 @@ internal fun Session.setTurn(still: FaceKey, turned: FaceKey, drawn: Annotation.
 }
 
 /** The straight edge flat faces [one] and [other] share, where they share one. */
-internal fun hingeOf(one: FaceKey, other: FaceKey): Edge? = one.takeIf { it.face.surface is Plane && other.face.surface is Plane }
+internal fun hingeOf(one: FaceKey, other: FaceKey): Edge? = one.takeIf { it.isOn(Plane::class) && other.isOn(Plane::class) }
     ?.face?.edges?.firstOrNull { edge -> edge.curve is Line && other.face.edges.any { it == edge } }
 
 /**
@@ -91,7 +97,7 @@ internal fun relationSizes(session: Session): List<Pair<DrivenSize, (String) -> 
     size to { expression: String ->
         lengthOf(expression, session.evaluation.parameters.inScope)?.let { session.setSpan(move, it, current) }?.let { why ->
             session.refuse(
-                Problem("${relation.kind.label} cannot be $expression: $why", at = listOf(move.at), faces = listOf(move.face.face.name)),
+                Problem("${relation.kind.label} cannot be $expression: $why", at = listOf(move.at), faces = listOf(move.face.name)),
             )
         }
         Unit
@@ -145,7 +151,7 @@ internal fun Session.setShownSize(face: FaceKey?, feature: FeatureId?, size: Dri
 internal fun Session.setMoved(move: SpanMove, label: String, expression: String, current: Double) {
     val wanted = lengthOf(expression, evaluation.parameters.inScope) ?: return
     setSpan(move, wanted, current)?.let { why ->
-        refuse(Problem("$label cannot be $expression: $why", at = listOf(move.at), faces = listOf(move.face.face.name)))
+        refuse(Problem("$label cannot be $expression: $why", at = listOf(move.at), faces = listOf(move.face.name)))
     }
 }
 
@@ -193,14 +199,16 @@ internal class SpanMoves {
 // The spans a scene's moves are kept for before they are found afresh: a few picked faces' few sizes each.
 private const val MOST_SPAN_MOVES = 64
 
-private fun Session.spanMoveFound(face: FaceKey, span: Annotation.Span): SpanMove? {
+private fun Session.spanMoveFound(face: FaceKey, drawn: Annotation.Span): SpanMove? {
+    // Found where the face's solid stands, the span drawn where the face is gone back there.
+    val span = drawn.inPartOf(view.shown.asDrawn(face)) as Annotation.Span
     val faces = view.shown.facesOf(face.body)
-    val others = faces.filter { it != face && it.face.surface is Plane && toolOf(it.body) == null }
+    val others = faces.filter { it != face && it.isOn(Plane::class) && toolOf(it.body) == null }
     fun at(from: Vec3, to: Vec3) = others.filter { abs((it.face.surface as Plane).signedDistance(to)) <= ON_PLANE }
         .sortedByDescending { other -> other.face.edges.any { it in face.face.edges } }
         .firstNotNullOfOrNull { spanMove(it, from, to) }
     // The faces one round away: those sharing an edge with a face, not flat, that shares one with [face].
-    val rounds = faces.filter { it != face && it.face.surface !is Plane && it.face.edges.any { edge -> edge in face.face.edges } }
+    val rounds = faces.filter { it != face && !it.isOn(Plane::class) && it.face.edges.any { edge -> edge in face.face.edges } }
     fun pastRound(from: Vec3, to: Vec3): SpanMove? {
         val along = (to - from).takeIf { it.length > ON_PLANE }?.normalized() ?: return null
         return others.filter { other -> rounds.any { round -> round.face.edges.any { it in other.face.edges } } }

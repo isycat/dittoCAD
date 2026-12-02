@@ -130,6 +130,7 @@ class LargeAssemblyWorkTest {
             val windows = counter.windowIds.toSet()
             phases.forEach { report.append(it.reported(events, windows)) }
         }
+        engine.close()
         return report.toString()
     }
 

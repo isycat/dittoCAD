@@ -1,3 +1,6 @@
+// It checks solids where they stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.desktop
 
 import androidx.compose.runtime.withFrameNanos
@@ -19,6 +22,7 @@ import dittocad.ui.enterAssembly
 import dittocad.ui.update
 import dittocad.ui.workingBehind
 import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
 import kotlinx.coroutines.delay
 import java.awt.Component
 import java.awt.Frame

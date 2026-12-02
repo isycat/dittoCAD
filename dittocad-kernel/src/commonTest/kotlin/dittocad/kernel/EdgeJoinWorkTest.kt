@@ -40,6 +40,21 @@ class EdgeJoinWorkTest {
         assertTrue(fewPasses <= passesFor(5) && manyPasses <= passesFor(40), "passes: $fewPasses for 5 grooves, $manyPasses for 40")
     }
 
+    /**
+     * Each join rebuilds only the faces that use its two edges. It looked over every face's edges, so the uses looked over
+     * grew as the joins times the faces; they now grow as the joins do.
+     */
+    @Test
+    fun aJoinLooksOnlyAtTheFacesThatUseItsEdges() {
+        val before = SimplifierWork.uses
+        filled(5)
+        val few = SimplifierWork.uses - before
+        val between = SimplifierWork.uses
+        filled(40)
+        val many = SimplifierWork.uses - between
+        assertTrue(many <= 10 * few, "edge uses looked over: $few for 5 grooves, $many for 40")
+    }
+
     /** A run of 2·[grooves] + 1 pieces halved each pass, with a pass to find nothing left and one to spare. */
     private fun passesFor(grooves: Int): Long = ceil(log2(2.0 * grooves + 1)).toLong() + 2
 }

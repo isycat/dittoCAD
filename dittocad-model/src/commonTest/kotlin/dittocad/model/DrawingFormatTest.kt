@@ -46,15 +46,15 @@ class DrawingFormatTest {
                 .addingDimension(front, DimensionKind.Diameter(rim), offset = -4.0).first
                 .let { it.updatingDimension(it.dimensions.last().id) { dimension -> dimension.copy(slide = 2.5, turn = -0.75) } }
         }
-        assertEquals(drawn, DocumentFormat.decode(DocumentFormat.encode(drawn)))
-        assertTrue("\"kind\": \"section\"" in DocumentFormat.encode(drawn))
+        assertEquals(drawn, DocumentFormat.decode(jsonOf(drawn)))
+        assertTrue("\"kind\": \"section\"" in jsonOf(drawn))
         // What is left blank is not written.
-        assertTrue("\"approvedBy\"" !in DocumentFormat.encode(drawn) && "\"drawnBy\": \"A. Drafter\"" in DocumentFormat.encode(drawn))
+        assertTrue("\"approvedBy\"" !in jsonOf(drawn) && "\"drawnBy\": \"A. Drafter\"" in jsonOf(drawn))
     }
 
     @Test
     fun aDocumentWithoutDrawingsWritesNone() {
-        assertTrue("drawings" !in DocumentFormat.encode(Document.of(Part())))
+        assertTrue("drawings" !in jsonOf(Document.of(Part())))
     }
 
     @Test

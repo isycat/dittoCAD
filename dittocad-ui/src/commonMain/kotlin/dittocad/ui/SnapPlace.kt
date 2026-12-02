@@ -1,3 +1,6 @@
+// It works out snaps where a face's solid stands and draws them where the face is ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import androidx.compose.ui.geometry.Offset
@@ -9,7 +12,9 @@ import dittocad.model.document.SketchCurve
 import dittocad.model.evaluation.Problem
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
-import dittocad.viewport.placementOf
+import dittocad.viewport.InPart
+import dittocad.viewport.drawnAt
+import dittocad.viewport.inPart
 
 /**
  * A place a press held still offers to snap to, where something waits for a place (owner report 630): [point], what it
@@ -25,7 +30,7 @@ internal val Session.waitsForPlace: Boolean
 
 /** The circle and arc edges of [face] among [edges], the edges drawn of its body: a round face's rims, a disc's outline. */
 internal fun rimsOf(face: FaceKey, edges: List<EdgeKey>): List<EdgeKey> = edges.filter { key ->
-    key.body == face.body && key.edge.curve is Circle && key.edge in face.face.edges
+    key.body == face.body && key.isAlong(Circle::class) && key.edge in face.face.edges
 }
 
 /**
@@ -39,9 +44,9 @@ internal fun Session.roundPlaces(face: FaceKey, point: Vec3, rims: List<EdgeKey>
     val faceShown = Selection.Faces(listOf(face))
     // Worked out where the face's volume stands, [point] gone back there, and the places carried where it is drawn: a
     // part placed among others draws its solid's own volume moved.
-    val placed = view.shown.placementOf(face.body)
-    val own = placed?.inverse()?.point(point) ?: point
-    val drawn = { at: Vec3 -> placed?.point(at) ?: at }
+    val placed = view.shown.asDrawn(face)
+    val own = placed.inPart(point)
+    val drawn = { at: Vec3 -> placed.drawnAt(at) }
     val nearest = rims.sortedBy { it.edge.distanceTo(own) }
     // Rims named alike, as a cylinder's two circles are, numbered nearest first; pointing at a row lights its rim.
     val names = distinct(nearest.map { describe(this, Selection.Edges(listOf(it))).orEmpty() })

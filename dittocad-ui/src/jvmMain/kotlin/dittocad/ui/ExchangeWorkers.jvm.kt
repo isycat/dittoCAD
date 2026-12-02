@@ -26,5 +26,20 @@ internal actual suspend fun readStep(text: String, file: String, asDocument: Boo
 
 internal actual suspend fun writeMesh(document: Document, title: String, timestamp: String, wanted: MeshWanted): List<MeshFile> =
     withContext(Dispatchers.Default) {
-        MeshDocuments.write(document, title, Evaluator(scripts = KotlinScripts()), wanted.form, timestamp, wanted.settings, wanted.parts)
+        // Evaluated afresh only where the window has no evaluation of a part standing for the document as it is.
+        val fresh by lazy { Evaluator(scripts = KotlinScripts()) }
+        val evaluationOf = { part: PartId -> wanted.evaluated?.invoke(part) ?: fresh.evaluate(document, part) }
+        val (files, meshes) = MeshDocuments.write(
+            document,
+            title,
+            evaluationOf,
+            wanted.form,
+            timestamp,
+            wanted.settings,
+            wanted.parts,
+            wanted.kept,
+            ParallelTasks,
+        )
+        wanted.meshes = meshes
+        files
     }

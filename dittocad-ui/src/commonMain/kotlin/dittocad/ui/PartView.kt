@@ -1,3 +1,7 @@
+// It makes the scenes drawn of solids where they stand ([InPart]).
+// It makes the scenes drawn, where they are drawn from where they stand.
+@file:OptIn(MeshPlacing::class, InPart::class)
+
 package dittocad.ui
 
 import androidx.compose.runtime.derivedStateOf
@@ -39,6 +43,8 @@ import dittocad.viewport.Annotation
 import dittocad.viewport.BLACK_LEVEL
 import dittocad.viewport.Camera
 import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
+import dittocad.viewport.MeshPlacing
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBodies
 import dittocad.viewport.SceneBody
@@ -806,6 +812,9 @@ class PartView(internal val session: Session) {
     /** The selection groups kept under 1 to 9 (docs/ux-standards.md §7). */
     val groups = SelectionGroups()
 
+    /** The feature whose fix is working aside, searching for a size or a reach, its button saying so until done. */
+    var fixWorking: FeatureId? by mutableStateOf(null)
+
     /** The action the app last chose for the user, pulsed by name at the heads-up place until it fades ([announce]). */
     var announced: Announcement? by mutableStateOf(null)
 
@@ -1448,7 +1457,7 @@ private const val HALF = 0.5
  * The feature that made [face], as [makerOf] finds it from the face's name, among the features of the part being edited;
  * for a face of another part, an id no feature of it has, since that part's features share its ids (owner report 571).
  */
-fun makerOf(face: FaceKey): FeatureId = if (ofAnotherPart(face.body)) FeatureId(face.body) else makerOf(face.face.name)
+fun makerOf(face: FaceKey): FeatureId = if (ofAnotherPart(face.body)) FeatureId(face.body) else makerOf(face.name)
 
 /**
  * Turns the view to [view] of the world's, as the view cube shows it and the grid lies: its Top looks down the world's

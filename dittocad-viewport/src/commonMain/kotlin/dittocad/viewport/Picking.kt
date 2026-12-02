@@ -101,6 +101,16 @@ class Picking(scene: Scene, previous: Picking? = null) {
     // [ray], drawn as the scene's own bodies are, as it passes the bodies after them where they stand.
     private fun tailRay(ray: Ray): Ray = afterBack?.let { Ray(it.point(ray.origin), it.direction(ray.direction), ray.from) } ?: ray
 
+    // How the bodies after the scene's own are carried on from their placements to where they are drawn.
+    private val afterSeen: Transform? = scene.afterSeen
+
+    // How [placed]'s volume is carried to where it is drawn, [inTail] where it is one of the bodies after the scene's own.
+    private fun drawnOf(placed: Placed, inTail: Boolean): Transform? {
+        val placement = placed.body.placement
+        val seen = afterSeen?.takeIf { inTail } ?: return placement
+        return placement?.let(seen::after) ?: seen
+    }
+
     // [ray] for the body at [at]: [tailRay], gone back where the bodies after the scene's own stand, for one of them.
     private fun rayAt(at: Int, ray: Ray, tailRay: Ray): Ray = if (at < headCount) ray else tailRay
 
@@ -299,7 +309,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
         }
 
         /** The key of its face [index] of [faces]: the body's own face there. */
-        fun keyOf(index: Int, made: FacesMade) = FaceKey(body.id, body.mesh.faces[made.placeOf(index)].face)
+        fun keyOf(index: Int, made: FacesMade, drawn: Transform?) = FaceKey(body.id, body.mesh.faces[made.placeOf(index)].face, drawn)
     }
 
     /**
@@ -386,11 +396,11 @@ class Picking(scene: Scene, previous: Picking? = null) {
     /** Every face [ray] meets, each once where it first meets it and how far along the ray that is, nearest first. */
     fun hitsAlong(ray: Ray): List<Pair<FaceKey, Double>> = tailRay(ray).let { afterRay ->
         listOfNotNull(head, tail).flatMap { it.bodies }.withIndex().filter { drawnAt(it.index) }
-            .flatMap { (at, body) -> hitsOf(body, rayAt(at, ray, afterRay)) }
+            .flatMap { (at, body) -> hitsOf(body, rayAt(at, ray, afterRay), drawnOf(body, at >= headCount)) }
     }.sortedBy { it.second }
 
     // Every face of [body] [ray] meets, each where it first meets it, in the mesh's order of faces.
-    private fun hitsOf(body: Placed, ray: Ray): List<Pair<FaceKey, Double>> {
+    private fun hitsOf(body: Placed, ray: Ray, drawn: Transform?): List<Pair<FaceKey, Double>> {
         val along = body.rayFor(ray)
         val made = body.faces.made(work, listed, treed)
         work.add(made.size)
@@ -398,7 +408,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
         return (0 until made.size).mapNotNull { index ->
             val mesh = made.meshOf(index) ?: return@mapNotNull null
             val met = if (entry(along, made.boundsOf(index)).isInfinite()) Double.POSITIVE_INFINITY else nearestHit(along, mesh)
-            met.takeIf { it.isFinite() }?.let { Triple(body.keyOf(index, made), it, made.orderOf(index)) }
+            met.takeIf { it.isFinite() }?.let { Triple(body.keyOf(index, made, drawn), it, made.orderOf(index)) }
         }.sortedBy { it.third }.map { it.first to it.second }
     }
 
@@ -486,7 +496,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
         private var start = 0
 
         /** The face found, made only once the search is done, not for each found nearer on the way. */
-        fun found(): FaceKey? = foundIn?.keyOf(foundEntry, checkNotNull(foundOf))
+        fun found(): FaceKey? = foundIn?.let { it.keyOf(foundEntry, checkNotNull(foundOf), drawnOf(it, foundAt >= head.faceCount)) }
 
         // Whether bodies and faces not made yet are passed, as hiding what lies past their boxes, not made now.
         private var warmOnly = false

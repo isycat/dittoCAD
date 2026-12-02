@@ -65,8 +65,9 @@ internal class SmoothRun(
 
     /** The joint, or null where the blends do not run on smoothly or their contacts do not meet as either kind's do. */
     fun joint(): Joint? {
-        val runsOn = (t cross b.edge.curve.derivative(b.edge.parameterOf(at)).normalized()).length <= SMOOTH &&
-            (x.normalAt(at) - y.normalAt(at)).length <= SMOOTH
+        val smooth = smoothWithin(a.size, fit)
+        val runsOn = (t cross b.edge.curve.derivative(b.edge.parameterOf(at)).normalized()).length <= smooth &&
+            (x.normalAt(at) - y.normalAt(at)).length <= smooth
         return when {
             !runsOn || a.flat != b.flat || abs(a.size - b.size) > tolerance.linear -> null
             a.flat -> straightAcross() ?: handedOver()
@@ -79,7 +80,8 @@ internal class SmoothRun(
         // The ball touches `x` there from one side or the other: from the side its contact on `s` is the blends' own.
         val (centre, onS) = listOf(1.0, -1.0).firstNotNullOfOrNull { way ->
             val centre = onSide + x.normalAt(onSide) * (a.size * way)
-            val foot = s.surface.point(s.surface.parameters(centre))
+            // Past a side of a file's face the foot lies on the face carried on, as its signed distance has it.
+            val foot = centre - s.surface.gradient(centre) * s.surface.signedDistance(centre)
             val touches = abs(centre.distanceTo(foot) - a.size) <= near
             (centre to foot).takeIf { touches && reaches(a.contactOn(s), foot) && reaches(b.contactOn(s), foot) }
         } ?: return null
@@ -96,11 +98,22 @@ internal class SmoothRun(
     }
 
     /** Both blends ending on one [section] from their contact on `s` to their contact beside it, on `g`. */
-    private fun ended(onS: Vertex, onSide: Vertex, section: Edge) = Joint(
-        ends = mapOf(g to onSide),
-        contacts = mapOf((a.edge to s) to onS, (a.edge to x) to onSide, (b.edge to s) to onS, (b.edge to y) to onSide),
-        blendEnds = mapOf(a.edge to listOf(section), b.edge to listOf(section)),
-    )
+    private fun ended(onS: Vertex, onSide: Vertex, section: Edge): Joint {
+        val loose = mapOf(
+            onS to maxOf(missed(a.contactOn(s), onS), missed(b.contactOn(s), onS)),
+            onSide to maxOf(missed(a.contactOn(x), onSide), missed(b.contactOn(y), onSide)),
+        ).filterValues { it > tolerance.linear }
+        return Joint(
+            ends = mapOf(g to onSide),
+            contacts = mapOf((a.edge to s) to onS, (a.edge to x) to onSide, (b.edge to s) to onS, (b.edge to y) to onSide),
+            blendEnds = mapOf(a.edge to listOf(section), b.edge to listOf(section)),
+            loose = loose,
+            looseEdges = loose.values.maxOrNull()?.let { mapOf(section to it) }.orEmpty(),
+        )
+    }
+
+    /** How far [curve] passes from [end]: no further than [near], as the faces the blends run on along meet. */
+    private fun missed(curve: Curve, end: Vertex) = curve.point(curve.parameter(end.position)).distanceTo(end.position)
 
     /** Where [ending]'s cut beside `s` reaches `g`, by its edge's parameter there; null where it does not. */
     private fun reachOf(ending: Ending): Pair<Vec3, Double>? {

@@ -212,6 +212,7 @@ internal fun ValueBox(edit: ValueEdit, modifier: Modifier, look: FieldLook) {
         putBack = edit::putBack,
         takenBack = edit::takeBackShown,
         escaped = { edit.escaped() },
+        refused = { edit.result !is FieldCheck.Valid },
     )
     Field(
         edit.value,
@@ -225,7 +226,7 @@ internal fun ValueBox(edit: ValueEdit, modifier: Modifier, look: FieldLook) {
                 nameAt(next.text, next.selection.start)?.let(goTo)
             }
         },
-        modifier.valueWidth(edit.focused).inBoxSlider(look.slider, edit.focused).onGloballyPositioned {
+        modifier.valueWidth(edit.focused, edit).inBoxSlider(look.slider, edit.focused).onGloballyPositioned {
             box = it
         }.then(keys).then(ctrlClicks).then(click.watching()).onFocusChanged { state ->
             if (edit.focused && !state.isFocused) {
@@ -249,16 +250,18 @@ internal fun ValueBox(edit: ValueEdit, modifier: Modifier, look: FieldLook) {
 /**
  * A value's box as wide as what it holds needs, from [VALUE_LEAST] to [VALUE_MOST], within what it is given (a field
  * that fills its share keeps it): sized to its value as it stood when it took the keyboard, never resized while it is
- * typed in, pointed at or selected (owner, 2026-11-20 and 2026-11-24).
+ * typed in, pointed at or selected (owner, 2026-11-20 and 2026-11-24). A value set from elsewhere, [value] another
+ * edit, as a fix's size found or Enter's taken, is measured again whether or not the box has the keyboard: held at the
+ * width of the one before, a longer value was cut off, its unit with it.
  */
 @Composable
-private fun Modifier.valueWidth(focused: Boolean): Modifier {
+private fun Modifier.valueWidth(focused: Boolean, value: Any): Modifier {
     val density = LocalDensity.current
-    var settled by remember { mutableStateOf<Dp?>(null) }
+    var settled by remember(value) { mutableStateOf<Dp?>(null) }
     val held = settled?.takeIf { focused }
     return widthIn(min = VALUE_LEAST, max = VALUE_MOST)
         .then(if (held != null) Modifier.width(held) else Modifier.width(IntrinsicSize.Max))
-        .onSizeChanged { if (!focused) settled = with(density) { it.width.toDp() } }
+        .onSizeChanged { if (!focused || settled == null) settled = with(density) { it.width.toDp() } }
 }
 
 // How far into the box [box] its text [text] begins.

@@ -2,6 +2,10 @@ package dittocad.kernel.check
 
 import dittocad.kernel.boolean.overlapping
 import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.geometry.BSplineCurve
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.isSearched
 import dittocad.kernel.geometry.signedDistance
@@ -14,6 +18,7 @@ import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.box
 import dittocad.kernel.topology.locate
 import kotlin.math.abs
+import kotlin.math.hypot
 
 /**
  * Where an edge of a shell passes through one of the same shell's faces, from one side of it to the other, at a point
@@ -82,6 +87,7 @@ internal class Piercings(private val tolerance: Tolerance) {
      */
     private fun through(edge: Edge, face: Face): Vec3? {
         val clear = tolerance.linear
+        if (oneSide(edge, face)) return null
         val point = doubleArrayOf(0.0, 0.0, 0.0)
         val corner = { end: Vertex -> face.edges.any { it.startVertex === end || it.endVertex === end } }
         // Each sample's side worked out as it is reached, the one before kept: no array of sides made.
@@ -93,6 +99,40 @@ internal class Piercings(private val tolerance: Tolerance) {
             low = high
         }
         return null
+    }
+
+    /**
+     * Whether [edge] lies all on one side of [face]'s surface, or within the tolerance of it, worked out rather than
+     * sought where the surface is a plane, whose distance runs straight: along a line it runs between its ends' distances,
+     * round a circle it swings about its centre's by the radius tilted to the plane, and along a spline it lies between
+     * its control points'. No two of [through]'s samples
+     * can then lie clear of the surface on opposite sides, so none is asked. Most of a machined part's pairs are so.
+     */
+    private fun oneSide(edge: Edge, face: Face): Boolean {
+        val plane = face.surface as? Plane ?: return false
+        val distance = { point: Vec3 -> plane.signedDistance(point) }
+        val (least, most) = when (val curve = edge.curve) {
+            is Line -> {
+                val start = distance(curve.point(edge.start))
+                val end = distance(curve.point(edge.end))
+                minOf(start, end) to maxOf(start, end)
+            }
+            is Circle -> {
+                val centre = curve.frame.origin
+                val middle = distance(centre)
+                val swing = curve.radius * hypot(distance(centre + curve.frame.x) - middle, distance(centre + curve.frame.y) - middle)
+                middle - swing to middle + swing
+            }
+            // A spline lies within the hull of its control points where its weights are all positive: its distance from
+            // the plane lies between theirs.
+            is BSplineCurve -> {
+                if (curve.weights?.any { it <= 0.0 } == true) return false
+                val distances = curve.points.map(distance)
+                distances.min() to distances.max()
+            }
+            else -> return false
+        }
+        return least >= -tolerance.linear || most <= tolerance.linear
     }
 
     // The parameter of [edge]'s sample [i] of [SAMPLES].
@@ -112,6 +152,7 @@ internal class Piercings(private val tolerance: Tolerance) {
 
     // How far the point of [edge] at [t] lies from [face]'s surface, signed, with [point] to hold it: no point made.
     private fun side(edge: Edge, face: Face, t: Double, point: DoubleArray): Double {
+        CheckWork.sides++
         edge.curve.pointInto(t, point)
         return face.surface.signedDistance(point[0], point[1], point[2])
     }

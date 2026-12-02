@@ -7,29 +7,35 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-/** The native file format: JSON, written deterministically, so one model always saves to the same bytes. */
+/**
+ * The native file format: YAML ([Yaml]), never JSON, written deterministically, so one model always saves to the same
+ * bytes. The model's serializers work on kotlinx's element tree in memory; only the text a file holds is YAML.
+ */
 object DocumentFormat {
     private val json = Json {
-        prettyPrint = true
         classDiscriminator = KIND_KEY
         encodeDefaults = false
         ignoreUnknownKeys = false
     }
 
-    fun encode(document: Document): String = json.encodeToString(Document.serializer(), document) + "\n"
+    fun encode(document: Document): String = Yaml.write(treeOf(document))
 
-    /** [document] as the JSON tree [encode] writes. */
-    internal fun treeOf(document: Document): JsonObject = json.encodeToJsonElement(Document.serializer(), document).jsonObject
+    /** [document] as the tree [encode] writes. */
+    fun treeOf(document: Document): JsonObject = json.encodeToJsonElement(Document.serializer(), document).jsonObject
 
     /** [tree] written as [encode] writes a document: a document's tree is written to the bytes [encode] gives it. */
-    internal fun textOf(tree: JsonElement): String = json.encodeToString(JsonElement.serializer(), tree) + "\n"
+    internal fun textOf(tree: JsonElement): String = Yaml.write(tree)
 
-    /** [text] read as a JSON object, as [decode] reads it before anything else. */
-    internal fun parse(text: String): JsonObject = json.parseToJsonElement(text).jsonObject
+    /** [text] read as the tree of a document, or of a piece of a project, as [decode] reads it before anything else. */
+    fun parse(text: String): JsonObject = Yaml.read(text) as? JsonObject ?: throw IllegalArgumentException("not a dittoCAD document")
+
+    /** Whether [tree], as [parse] reads it, is a document's: it names its format, as every document's file does. */
+    fun isDocument(tree: JsonObject): Boolean = FORMAT_KEY in tree
 
     /**
      * Reads a document, brought up to this build's version: every field a version adds has a default that reads an
@@ -39,8 +45,11 @@ object DocumentFormat {
      * runs. Files before version 5 named their version only where it was not their build's default, so a file that
      * names none is from before version 5.
      */
-    fun decode(text: String): Document {
-        val tree = json.parseToJsonElement(text).jsonObject
+    fun decode(text: String): Document = decodeTree(parse(text))
+
+    /** The document [tree] holds, read as [parse] gives it: as [decode] reads its file. */
+    fun decodeTree(tree: JsonObject): Document {
+        require(tree[PROJECT_KEY]?.jsonPrimitive?.booleanOrNull != true) { "a project's own file: it opens with its project" }
         val written = tree[VERSION_KEY]?.jsonPrimitive?.int ?: (SCRIPTS - 1)
         // The version is checked before the rest is read: a newer file may hold kinds this build does not know.
         require(written <= Document.VERSION) {
@@ -246,6 +255,9 @@ object DocumentFormat {
 
     private const val VERSION_KEY = "version"
     private const val FORMAT_KEY = "format"
+
+    /** The header a project's own file carries (decision 16), true there and absent in every other file. */
+    const val PROJECT_KEY = "project"
 
     /** The version whose code features are Kotlin scripts, and the first to name its version in every file. */
     private const val SCRIPTS = 5

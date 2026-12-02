@@ -20,6 +20,7 @@ import dittocad.ui.Session
 import dittocad.ui.VOLUME_ROW
 import dittocad.ui.change
 import dittocad.ui.listed
+import dittocad.ui.newDocument
 import dittocad.viewport.EdgeKey
 import java.awt.event.KeyEvent
 

@@ -36,6 +36,7 @@ import dittocad.kernel.geometry.onto
 import dittocad.kernel.geometry.remember
 import dittocad.kernel.geometry.remembered
 import dittocad.kernel.geometry.runsOnPast
+import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.geometry.unshared
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec2
@@ -705,7 +706,8 @@ internal class Arrangement(
     /**
      * [face] as its surface's parameters hold it ([FaceSide]): the box of its boundary's parameters, which holds the
      * parameters of every point of a face in one piece of the surface, grown by as much as the samples of an edge leave
-     * between them; where the boundary goes all round a period, the whole period from where it was first met.
+     * between them, but not past a border of the surface ([withinBorder]); where the boundary goes all round a period, the
+     * whole period from where it was first met.
      */
     private fun sideOf(face: Face): FaceSide? {
         BooleanWork.sides++
@@ -715,31 +717,16 @@ internal class Arrangement(
         }
         val us = spanOf(runs.map { run -> run.map { it.x } }, surface.periodU) ?: return null
         val vs = spanOf(runs.map { run -> run.map { it.y } }, surface.periodV) ?: return null
-        val (low, high) = Vec2(us.first.start, vs.first.start) to Vec2(us.first.endInclusive, vs.first.endInclusive)
+        val spline = surface.splineBase
+        val past = spline != null && liesPast(face, tolerance.linear)
+        val (u, alongU) = withinBorder(us.first, surface.periodU, spline?.spanU, past)
+        val (v, alongV) = withinBorder(vs.first, surface.periodV, spline?.spanV, past)
+        val (low, high) = Vec2(u.start, v.start) to Vec2(u.endInclusive, v.endInclusive)
         val seams = listOfNotNull(
             (Vec2(low.x, low.y) to Vec2(low.x, high.y)).takeIf { us.second },
             (Vec2(low.x, low.y) to Vec2(high.x, low.y)).takeIf { vs.second },
-        )
+        ) + alongU.map { at -> Vec2(at, low.y) to Vec2(at, high.y) } + alongV.map { at -> Vec2(low.x, at) to Vec2(high.x, at) }
         return FaceSide(surface, low, high, face.extent, seams) { face.locate(it, tolerance) != Containment.OUTSIDE }
-    }
-
-    /**
-     * The span of one parameter that [runs] of it, each along an edge, keep within, grown by the widest step between two
-     * samples of a run, and whether it is a whole [period] the runs go all round. On a surface that repeats, the values
-     * are taken round from the end of the widest gap between them.
-     */
-    private fun spanOf(runs: List<List<Double>>, period: Double?): Pair<ClosedFloatingPointRange<Double>, Boolean>? {
-        val values = runs.flatten().filter { it.isFinite() }
-        if (values.size != runs.sumOf { it.size }) return null
-        val apart = { x: Double, y: Double -> if (period == null) abs(x - y) else abs(x - y).mod(period).let { minOf(it, period - it) } }
-        val step = runs.maxOf { run -> run.zipWithNext(apart).maxOrNull() ?: 0.0 }
-        if (period == null) return (values.min() - step)..(values.max() + step) to false
-        val sorted = values.map { it.mod(period) }.sorted()
-        val gaps = sorted.zipWithNext { x, y -> y - x } + (sorted.first() + period - sorted.last())
-        val widest = gaps.indices.maxBy { gaps[it] }
-        val start = sorted[(widest + 1) % sorted.size]
-        val width = period - gaps[widest] + 2 * step
-        return if (width >= period * WRAPPED) start..(start + period) to true else (start - step)..(start - step + width) to false
     }
 
     /**
@@ -1222,6 +1209,53 @@ private const val ALONG_SAMPLES = 4
 
 /** The sine of the angle two surfaces must cross at all along an edge lying on both for their curve to be followed there. */
 private const val CROSSING_ALONG = 0.05
+
+/**
+ * The span of one parameter that [runs] of it, each along an edge, keep within, grown by the widest step between two
+ * samples of a run, and whether it is a whole [period] the runs go all round. On a surface that repeats, the values
+ * are taken round from the end of the widest gap between them.
+ */
+private fun spanOf(runs: List<List<Double>>, period: Double?): Pair<ClosedFloatingPointRange<Double>, Boolean>? {
+    val values = runs.flatten().filter { it.isFinite() }
+    if (values.size != runs.sumOf { it.size }) return null
+    val apart = { x: Double, y: Double -> if (period == null) abs(x - y) else abs(x - y).mod(period).let { minOf(it, period - it) } }
+    val step = runs.maxOf { run -> run.zipWithNext(apart).maxOrNull() ?: 0.0 }
+    if (period == null) return (values.min() - step)..(values.max() + step) to false
+    val sorted = values.map { it.mod(period) }.sorted()
+    val gaps = sorted.zipWithNext { x, y -> y - x } + (sorted.first() + period - sorted.last())
+    val widest = gaps.indices.maxBy { gaps[it] }
+    val start = sorted[(widest + 1) % sorted.size]
+    val width = period - gaps[widest] + 2 * step
+    return if (width >= period * WRAPPED) start..(start + period) to true else (start - step)..(start - step + width) to false
+}
+
+/**
+ * [span] cut at [border], the parameters a surface's points have along a way it does not repeat, and the ends it was
+ * cut at where the face reaches [past] the border, along which a loop running past it crosses. Grown past the border,
+ * the box reached the last piece's polynomial carried on, which is no part of the surface, and a point there where its
+ * derivatives cross to nothing threw its offset's points millimetres apart across patches a millionth wide, which never
+ * settled (cup, 338,000 patches in one face move). A face within its border holds no loop past it, and the line, often
+ * along an edge where the other face meets it, is not searched.
+ */
+private fun withinBorder(
+    span: ClosedFloatingPointRange<Double>,
+    period: Double?,
+    border: ClosedFloatingPointRange<Double>?,
+    past: Boolean,
+): Pair<ClosedFloatingPointRange<Double>, List<Double>> {
+    if (period != null || border == null) return span to emptyList()
+    val (low, high) = span.start.coerceAtLeast(border.start) to span.endInclusive.coerceAtMost(border.endInclusive)
+    val cut = listOfNotNull(low.takeIf { it > span.start }, high.takeIf { it < span.endInclusive })
+    return low..high to if (past) cut else emptyList()
+}
+
+/** Whether an edge of [face] lies more than [precision] past its surface's border, the slope carried on there. */
+private fun liesPast(face: Face, precision: Double): Boolean = face.edges.any { edge ->
+    (0..REACH_SAMPLES).any { k ->
+        face.surface.beyond(edge.curve.point(edge.start + (edge.end - edge.start) * k / REACH_SAMPLES)) >
+            precision
+    }
+}
 
 /** How many samples of each edge give the parameters a face's boundary runs over. */
 private const val SIDE_SAMPLES = 16

@@ -300,6 +300,23 @@ subprojects {
     tasks.withType<Test>().configureEach {
         useJUnitPlatform()
         maxHeapSize = "1g"
+        // A test's temporary files go in the build's own folder, emptied as its tests start, never the system's
+        // temporary folder, where nothing takes them away (owner, 2026-12-02).
+        val temporary = layout.buildDirectory.dir("tmp/$name-files").get().asFile
+        systemProperty("java.io.tmpdir", temporary.path)
+        // The JDK's own bin is searched before java.library.path, so a wgpu library left there (wgpu4k extracted its
+        // own into it before the tests named build/native/wgpu) is loaded in place of the build's, and the tests run
+        // another wgpu than the app's, without its counts of GPU memory.
+        val wgpuName = wgpuPlatform.last()
+        val launcher = javaLauncher
+        doFirst {
+            temporary.deleteRecursively()
+            temporary.mkdirs()
+            val shadowing = launcher.get().metadata.installationPath.file("bin/$wgpuName").asFile
+            if (shadowing.exists()) {
+                throw GradleException("$shadowing would be loaded in place of the build's wgpu library: take it away")
+            }
+        }
         maxParallelForks = 2
         testLogging {
             events("failed")

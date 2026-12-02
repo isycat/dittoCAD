@@ -55,7 +55,7 @@ class ConstructionTest {
         val evaluation = evaluate(part)
         assertEquals(DatumGeometry.Point(Vec3(1.0, 15.0, 2.0)), evaluation.datums[FeatureId("F3")])
         assertTrue(evaluation.bodies.isEmpty(), "a point makes no body")
-        val read = DocumentFormat.decode(DocumentFormat.encode(Document.of(part)))
+        val read = DocumentFormat.decode(jsonOf(Document.of(part)))
         assertEquals(part, read.parts.single(), "saved and read back as it was")
         assertTrue(Document.VERSION >= 31, "points came in version 31, and the files that hold them say so")
     }
@@ -119,7 +119,7 @@ class ConstructionTest {
     @Test
     fun constructionGeometryAndWhatUsesItAreSavedAsWritten() {
         val document = planes.adding("block", block(Extent.UpTo(plane))).first
-        val text = DocumentFormat.encode(Document.of(document))
+        val text = jsonOf(Document.of(document))
         assertTrue("\"kind\": \"construction\"" in text && "\"kind\": \"up-to\"" in text, text)
         assertEquals(document, DocumentFormat.decode(text).parts.single())
     }

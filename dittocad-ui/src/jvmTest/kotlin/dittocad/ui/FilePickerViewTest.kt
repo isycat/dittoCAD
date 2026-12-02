@@ -88,8 +88,20 @@ class FilePickerViewTest {
         assertEquals("lid.step", picker.asking?.browser?.name, "the name typed over straight after Alt+N, its extension kept")
     }
 
+    /** Choosing a type with a longer or a shorter name moves nothing: the name keeps its width (layout never shifts). */
+    @Test
+    fun choosingAnotherTypeMovesNothing() = uiTest {
+        val (picker, _) = shown(root.resolve("parts"), listOf(STEP, LONG))
+        val before = onNodeWithTag(FILE_PICKER_NAME).fetchSemanticsNode().size
+        listOf(LONG, null, STEP).forEach { type ->
+            runOnUiThread { checkNotNull(picker.asking).browser.choose(type) }
+            waitForIdle()
+            assertEquals(before, onNodeWithTag(FILE_PICKER_NAME).fetchSemanticsNode().size, "the name with ${type?.label} chosen")
+        }
+    }
+
     /** The picker asking to save a STEP file named plate, opened in [start], drawn as the window draws it. */
-    private fun ComposeUiTest.shown(start: Path): Pair<FilePicker, () -> Deferred<Path?>> {
+    private fun ComposeUiTest.shown(start: Path, types: List<FileType> = listOf(STEP)): Pair<FilePicker, () -> Deferred<Path?>> {
         val places = listOf(PlaceGroup("Places", listOf(FilePlace("Home", root, PlaceKind.HOME))))
         val picker = FilePicker({ places }, HostOs.WINDOWS)
         val keys = PickerAction.entries.associate { it.id to it.keysOn(HostOs.WINDOWS) }
@@ -97,7 +109,7 @@ class FilePickerViewTest {
         setContent {
             val scope = rememberCoroutineScope()
             if (answer == null) {
-                val request = PickerRequest("Save as", PickerMode.SAVE, listOf(STEP), "plate", start)
+                val request = PickerRequest("Save as", PickerMode.SAVE, types, "plate", start)
                 answer = scope.async { picker.ask(request) }
             }
             DittoTheme {
@@ -113,6 +125,7 @@ class FilePickerViewTest {
 
     private companion object {
         val STEP = FileType("STEP files", listOf("step"))
+        val LONG = FileType("STEP files with the dittoCAD document", listOf("stepx", "step", "stp"))
     }
 }
 

@@ -3,8 +3,10 @@ package dittocad.ui
 import androidx.compose.ui.geometry.Offset
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
+import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchFeature
 import dittocad.viewport.Camera
 import kotlin.math.PI
@@ -45,6 +47,21 @@ class SketchTextToolTest {
         assertEquals(NEW_TEXT, text.text)
         assertTrue(abs(anchor().x - 10.0) < 0.5 && abs(anchor().y - 20.0) < 0.5, "anchor at ${anchor()}")
         assertEquals(listOf<SketchItem>(SketchItem.Text(text.id)), part.view.sketch.picked)
+    }
+
+    @Test
+    fun aClickOverAVolumeWritesATextThere() {
+        val (boxed, _) = part.part.adding("Box", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm"))
+        part.change(boxed)
+        val made = FeatureId("F2")
+        part.newSketch()
+        part.view.sketch.use(SketchTool.TEXT)
+        val looking = part.view.camera
+        val at = looking.project(looking.target, size.first, size.second)!!.pixel.let { Offset(it.x.toFloat(), it.y.toFloat()) }
+        val pointer = SketchPointer(part, made, looking, size, reach = 8f)
+        pointer.hover(at)
+        pointer.click(at, adding = false)
+        assertEquals(1, (part.part.feature(made).definition as SketchFeature).sketch.texts.size, "a text written over the box")
     }
 
     @Test

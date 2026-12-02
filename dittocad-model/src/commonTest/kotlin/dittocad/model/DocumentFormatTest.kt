@@ -21,21 +21,21 @@ class DocumentFormatTest {
     fun aDocumentReadsBackAsItWasSaved() {
         val document = Part().withParameter("thickness", "20 mm").adding("plate", plate).first
             .adding("block", CodeFeature("volume(\"block\", box(10.mm, 10.mm, 10.mm))\n")).first
-        assertEquals(document, DocumentFormat.decode(DocumentFormat.encode(Document.of(document))).parts.single())
+        assertEquals(document, DocumentFormat.decode(jsonOf(Document.of(document))).parts.single())
     }
 
     @Test
     fun whereAVolumesSizesWereDraggedToReadsBackAndAnOlderFileHasNone() {
         val (part, id) = Part().adding("plate", plate)
         val placed = part.updating(id) { it.copy(sizesAt = mapOf("Distance" to SizeAt(12.5, -3.0, 40.0))) }
-        val saved = DocumentFormat.encode(Document.of(placed))
+        val saved = jsonOf(Document.of(placed))
         assertEquals(placed, DocumentFormat.decode(saved).parts.single())
-        assertTrue("sizesAt" !in DocumentFormat.encode(Document.of(part)), "a feature with none writes none")
+        assertTrue("sizesAt" !in jsonOf(Document.of(part)), "a feature with none writes none")
     }
 
     @Test
     fun everyFileNamesItsVersion() {
-        assertTrue("\"version\": ${Document.VERSION}" in DocumentFormat.encode(Document.of(Part())))
+        assertTrue("\"version\": ${Document.VERSION}" in jsonOf(Document.of(Part())))
     }
 
     @Test
@@ -51,7 +51,7 @@ class DocumentFormatTest {
     @Test
     fun aJoinSavedBeforeAddsWereCalledSoReadsAsAnAdd() {
         val boss = ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "5 mm", operation = Operation.Add())
-        val saved = DocumentFormat.encode(Document.of(Part().adding("boss", boss).first))
+        val saved = jsonOf(Document.of(Part().adding("boss", boss).first))
         assertTrue("\"kind\": \"add\"" in saved, saved)
         val older = saved.replace("\"kind\": \"add\"", "\"kind\": \"join\"").replace("\"version\": ${Document.VERSION}", "\"version\": 24")
         assertEquals(boss, DocumentFormat.decode(older).parts.single().features.single().definition)
@@ -74,7 +74,7 @@ class DocumentFormatTest {
             volume("Volume", box(1.mm, 1.mm, 1.mm)) /* "Volume" stays a name */
             val VolumeX = 1
         """.trimIndent()
-        val saved = DocumentFormat.encode(Document.of(Part().adding("block", CodeFeature(old)).first))
+        val saved = jsonOf(Document.of(Part().adding("block", CodeFeature(old)).first))
         fun read(version: Int) = DocumentFormat.decode(saved.replace("\"version\": ${Document.VERSION}", "\"version\": $version"))
             .parts.single().features.single().definition as CodeFeature
         assertEquals(now, read(40).source, "names written as code are today's; strings, comments and other words stay")
@@ -90,7 +90,7 @@ class DocumentFormatTest {
             volume("Solid", box(1.mm, 1.mm, 1.mm))
         """.trimIndent()
         val now = old.replaceFirst("): Solid =", "): Volume =")
-        val saved = DocumentFormat.encode(Document.of(Part().adding("pegs", CodeFeature(old)).first))
+        val saved = jsonOf(Document.of(Part().adding("pegs", CodeFeature(old)).first))
         fun read(version: Int) = DocumentFormat.decode(saved.replace("\"version\": ${Document.VERSION}", "\"version\": $version"))
             .parts.single().features.single().definition as CodeFeature
         assertEquals(now, read(48).source, "the type `Solid` written as code is `Volume`; comments and strings stay")

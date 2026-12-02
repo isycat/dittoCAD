@@ -1,3 +1,6 @@
+// It checks solids where they stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.desktop
 
 import androidx.compose.ui.graphics.toAwtImage
@@ -15,6 +18,7 @@ import dittocad.ui.change
 import dittocad.ui.featureShownFor
 import dittocad.ui.holdPickedFace
 import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
 import java.awt.Window
 import java.io.File
 import javax.imageio.ImageIO

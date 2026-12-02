@@ -90,9 +90,9 @@ class CombineChildrenTest {
     fun aNewElementAddsAllAndOneSavedBeforeKeepsItsVolumesApart() {
         val part = tray()
         assertTrue(part.element(ElementId("E1")).joined, "on unless turned off")
-        val saved = DocumentFormat.encode(Document.of(part)).replace("\"version\": ${Document.VERSION}", "\"version\": 69")
+        val saved = jsonOf(Document.of(part)).replace("\"version\": ${Document.VERSION}", "\"version\": 69")
         assertFalse(DocumentFormat.decode(saved).parts.single().element(ElementId("E1")).joined, "a file from before kept as it was")
-        val off = DocumentFormat.decode(DocumentFormat.encode(Document.of(tray(joined = false))))
+        val off = DocumentFormat.decode(jsonOf(Document.of(tray(joined = false))))
         assertFalse(off.parts.single().element(ElementId("E1")).joined, "off is saved")
     }
 

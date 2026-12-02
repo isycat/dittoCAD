@@ -16,6 +16,7 @@ import java.nio.file.Path
 import java.text.Normalizer
 import java.time.Instant
 import java.util.concurrent.ConcurrentLinkedQueue
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -30,6 +31,12 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 @Alone
 class PartClickWhileOpeningTest {
+    private val handed = ConcurrentLinkedQueue<() -> Unit>()
+    private val engine = EngineThread(deliver = { handed.add(it) })
+
+    @AfterTest
+    fun closeEngine() = engine.close()
+
     @Test
     fun aPartPickedWhileALargeFileOpensCostsTheWindowLittle() {
         val path = System.getProperty("dittocad.assemblyFile")
@@ -38,8 +45,6 @@ class PartClickWhileOpeningTest {
         val file = File(path)
         val document = StepDocuments.read(fileText(file.readBytes()), file.name).document
         val threads = ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
-        val handed = ConcurrentLinkedQueue<() -> Unit>()
-        val engine = EngineThread(deliver = { handed.add(it) })
         val report = StringBuilder()
         uiTest {
             val session = Session(document, file.nameWithoutExtension, null, engine)

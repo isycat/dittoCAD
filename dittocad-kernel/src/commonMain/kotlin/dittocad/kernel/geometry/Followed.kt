@@ -22,9 +22,10 @@ internal class Follow(val stops: List<Vec3>, private val sides: List<FaceSide>) 
 
 /**
  * A face as the meeting of its surface with another sees it: its [surface], the box [low] to [high] of the parameters
- * of all its points, its [extent] in space, and whether it [holds] a point, inside it or on its boundary. Where the face
- * wraps all round a period of its surface, the box is one whole period, and its [seams] are the lines of parameters
- * where the box's ends meet: a loop round the surface crosses one.
+ * of all its points, its [extent] in space, and whether it [holds] a point, inside it or on its boundary. Its [seams]
+ * are the lines of parameters a loop leaving the box crosses: where the face wraps all round a period of its surface,
+ * the box is one whole period, and a loop round the surface crosses the line where its ends meet; where the box is cut
+ * at the surface's border, which the face may reach a little past, a loop running past it crosses the line cut along.
  */
 internal class FaceSide(
     val surface: Surface,
@@ -50,7 +51,8 @@ internal class FaceSide(
  * surface for its bend and the other's to close the gap (second order), or whose normals keep apart from the other
  * surface's over it, holds no such loop. Any other patch is halved across its longer side; a loop in the halved patch
  * but in neither half crosses the line between the halves, where it is found by the other surface's distance along
- * that line and followed from there. Seams of a face wrapping round its surface are searched first.
+ * that line and followed from there. The face's seams, round its surface or along a border its box was cut at, are
+ * searched first.
  *
  * Null where that does not settle it: a stop off both surfaces' meeting, a touching point it cannot follow, surfaces
  * crossing too shallowly to follow, a point a surface closes to, or patches halved past [MOST_PATCHES]. The region is

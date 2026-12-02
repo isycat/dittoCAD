@@ -2,8 +2,10 @@ package dittocad.ui
 
 import dittocad.model.document.Part
 import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -22,6 +24,12 @@ class EngineThreadTest {
     private val waiting = ArrayDeque<Runnable>()
     private val engine = EngineThread(deliver = handed::addLast, engine = Executor(waiting::addLast))
 
+    // Each engine a test made, its threads stopped once it ends.
+    private val made = mutableListOf(engine)
+
+    @AfterTest
+    fun closeEngines() = made.forEach(EngineThread::close)
+
     /** Runs the engine's work in the order it was asked for, and what that work asks for in turn. */
     private fun runEngine() {
         while (waiting.isNotEmpty()) waiting.removeFirst().run()
@@ -34,7 +42,7 @@ class EngineThreadTest {
 
     @Test
     fun aResultDoneBeforeTheRunReturnsIsShownAtOnce() {
-        val atOnce = EngineThread(deliver = handed::addLast, engine = Executor(Runnable::run))
+        val atOnce = EngineThread(deliver = handed::addLast, engine = Executor(Runnable::run)).also(made::add)
         var shown: Int? = null
         atOnce.run({ 42 }) { shown = it.getOrThrow() }
         assertEquals(42, shown)
@@ -43,7 +51,7 @@ class EngineThreadTest {
 
     @Test
     fun aDragsStepNeverHoldsTheUiThreadEvenWhenItsResultIsReadyAtOnce() {
-        val atOnce = EngineThread(deliver = handed::addLast, engine = Executor(Runnable::run))
+        val atOnce = EngineThread(deliver = handed::addLast, engine = Executor(Runnable::run)).also(made::add)
         var shown: Int? = null
         atOnce.runApart({ 42 }) { shown = it.getOrThrow() }
         assertNull(shown, "handed over, not waited for")
@@ -189,9 +197,20 @@ class EngineThreadTest {
     }
 
     @Test
+    fun closedItsThreadsStop() {
+        val engineRuns = Executors.newSingleThreadExecutor()
+        val besides = Executors.newSingleThreadExecutor()
+        val behind = Executors.newSingleThreadExecutor()
+        val opening = Executors.newSingleThreadExecutor()
+        val threads = listOf(engineRuns, besides, behind, opening)
+        EngineThread(deliver = handed::addLast, engine = engineRuns, besides = besides, behind = behind, opening = opening).close()
+        assertTrue(threads.all { it.isShutdown }, "each of its threads stopped")
+    }
+
+    @Test
     fun theWorkRunsOnTheEnginesOwnThread() {
         val handedOver = LinkedBlockingQueue<() -> Unit>()
-        val ownThread = EngineThread(deliver = handedOver::put)
+        val ownThread = EngineThread(deliver = handedOver::put).also(made::add)
         var ranOn: String? = null
         ownThread.run({ Thread.currentThread().name }) { ranOn = it.getOrThrow() }
         // Shown at once, or handed over when it comes, however busy the machine is; the bound only stops a hang.

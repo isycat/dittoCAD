@@ -27,11 +27,12 @@ class RowsListedAgainTest {
         val assemblies = (1..2).map { Assembly(AssemblyId("A$it"), "Assembly $it", null, place = it) }
         val engineRuns = Executors.newSingleThreadExecutor()
         val handed = ConcurrentLinkedQueue<() -> Unit>()
+        val engines = EngineThread(deliver = { handed.add(it) }, engine = engineRuns)
         val session = Session(
             Document(parts = parts, nextPart = 5, assemblies = assemblies, nextAssembly = 3),
             "blocks",
             null,
-            EngineThread(deliver = { handed.add(it) }, engine = engineRuns),
+            engines,
         )
         val settle = { while (session.evaluating || handed.isNotEmpty()) handed.poll()?.invoke() ?: Thread.sleep(1) }
         settle()
@@ -56,6 +57,6 @@ class RowsListedAgainTest {
         session.renamePart(PartId("P4"), "Lid")
         settle()
         assertEquals(listOf("Part 1", "Part 2", "Part 3", "Lid"), partsListed(), "a part renamed")
-        engineRuns.shutdown()
+        engines.close()
     }
 }

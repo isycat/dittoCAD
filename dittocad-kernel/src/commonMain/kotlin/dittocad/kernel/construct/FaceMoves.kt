@@ -169,6 +169,14 @@ internal object FaceMoves {
             ?: otherwise(move, ready, withBoth(recut ?: made, around))
     }
 
+    /** [move] made where its face is flat and the faces round it meet anew as they then do ([Reimprint]); null otherwise. */
+    private fun reimprintedOffset(move: Move): Body? = with(move) {
+        // Carried along its normal, only a flat face lies where its offset does.
+        val moving = body.faceCalled(face)?.takeIf { it.surface is Plane } ?: return null
+        val outward = moving.normalAt(moving.edges.first().midpoint)
+        reimprinted(body, moving, outward * distance, tolerance)
+    }
+
     /** [move] made with the fillets beside its face off and put back round it moved, taken off once for every distance; null where none lie beside it. */
     private fun unrounded(move: Move, ready: Ready): Outcome<Body>? = with(move) {
         if (!ready.beside { besideRounds(body, face, tolerance) }) return null
@@ -199,6 +207,7 @@ internal object FaceMoves {
                 outcomeOf { moved(filled, face, distance, tolerance, ready.within, going) }.orNull()
             }
             ?: Slabs.pushedPast(body, face, distance, tolerance)
+            ?: reimprintedOffset(move)
             ?: refused.orFail()
     }
 
@@ -363,7 +372,7 @@ internal object FaceMoves {
             val across = piece.edges.flatMap { edge ->
                 facesOf.getValue(edge).filter { other ->
                     other !== piece && (coincident(piece, other, tolerance) || tube(edge, piece, other, tolerance)) &&
-                        (piece.normalAt(edge.midpoint) dot other.normalAt(edge.midpoint)) > 0.0
+                        (piece.normalAtMiddleOf(edge) dot other.normalAtMiddleOf(edge)) > 0.0
                 }
             }
             across + cornersOf(piece).flatMap { corner ->
@@ -388,10 +397,11 @@ internal object FaceMoves {
         body.faceCalled(face)?.let { slotWalls(it, facesOfEdges(body), tolerance) } != null
 
     /**
-     * The two flat walls of [round], where it is the round bottom or end of a slot: a cylinder or a cone whose faces
-     * beside it along its length are two flat walls that it runs into smoothly, facing each other across its axis,
-     * square to it. A straight slot's walls are parallel; a drafted slot's lean apart as its round end, half a cone,
-     * widens. Null where [round] is no such face.
+     * The two flat walls of [round], where it is the round bottom or end of a slot, or a full round over a rib: a
+     * cylinder or a cone whose faces beside it along its length are two flat walls that it runs into smoothly, facing
+     * each other across its axis. A straight slot's walls are parallel; a drafted slot's lean apart as its round end,
+     * half a cone, widens; a rib's drafted sides under a cylinder lean in, as a full round's ([Wedges.fullBetween]).
+     * Null where [round] is no such face.
      */
     private fun slotWalls(round: Face, facesOf: Map<Edge, List<Face>>, tolerance: Tolerance): List<Face>? {
         val axis = when (val surface = round.surface) {
@@ -402,9 +412,16 @@ internal object FaceMoves {
         val walls = round.edges.flatMap { edge ->
             facesOf.getValue(edge).filter { it !== round && it.surface is Plane && smoothAlong(edge, round, it, tolerance) }
         }.distinct()
-        // Each wall's normal square to the axis: the way across the axis it touches the round from.
-        val across = walls.map { wall -> (wall.surface as Plane).frame.z.let { it - axis * (it dot axis) }.normalized() }
-        return walls.takeIf { across.size == 2 && across.let { (a, b) -> (a cross b).length <= tolerance.angular } }
+        // Each wall's outward normal square to the axis, where it touches the round: the way across the axis it lies.
+        val across = walls.map { wall ->
+            val at = round.edges.first { it in wall.edges }.midpoint
+            wall.normalAt(at).let { it - axis * (it dot axis) }.normalized()
+        }
+        // Parallel, or leaning in as a drafted rib's sides do under a round end that is a cylinder: a full round still.
+        return walls.takeIf {
+            across.size == 2 &&
+                across.let { (a, b) -> (a cross b).length <= tolerance.angular || (round.surface is Cylinder && Wedges.fullBetween(a, b)) }
+        }
     }
 
     /**

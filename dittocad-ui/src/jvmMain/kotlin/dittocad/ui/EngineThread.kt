@@ -3,6 +3,7 @@ package dittocad.ui
 import java.awt.EventQueue
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
@@ -15,15 +16,18 @@ import java.util.concurrent.atomic.AtomicLong
  * evaluates the latest; one apart, of a drag, under way when superseded is still handed over, for the window to show
  * the newest it has. A fault that stops a run is handed over as its result is: the window never waits on a run that
  * will not end. The work runs on [engine], the engine's own thread unless a test steps through it, when a
- * result done before the run returns is shown at once.
+ * result done before the run returns is shown at once. Closed, its threads stop: what is queued on them is dropped,
+ * with what it holds of the documents it was asked about.
  */
 class EngineThread(
     private val deliver: (() -> Unit) -> Unit = { EventQueue.invokeLater(it) },
     private val engine: Executor = Executors.newSingleThreadExecutor { Thread(it, ENGINE).apply { isDaemon = true } },
-    private val besides: Executor = idle(BESIDES),
+    // What the window asks aside is waited for, as a fix pressed: it runs ahead of what nobody waits on.
+    private val besides: Executor = Executors.newSingleThreadExecutor { Thread(it, BESIDES).apply { isDaemon = true } },
     private val behind: Executor = idle(BEHIND),
     private val opening: Executor = idle(OPENING),
-) : Evaluations {
+) : Evaluations,
+    AutoCloseable {
     private val latest = AtomicLong()
 
     override fun <T : Any> run(work: () -> T, done: (Result<T>) -> Unit) = start(work, done, apart = false, latest)
@@ -56,6 +60,10 @@ class EngineThread(
     }
 
     override val hasBesides: Boolean get() = true
+
+    override fun close() {
+        listOf(engine, besides, behind, opening).distinct().forEach { (it as? ExecutorService)?.shutdownNow() }
+    }
 
     // Half the processors, the rest left to the engine and the view, and no more than four: each holds copies of the
     // parts it asks about.

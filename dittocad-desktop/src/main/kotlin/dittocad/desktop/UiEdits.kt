@@ -1,3 +1,7 @@
+// It checks solids where they stand ([InPart]).
+// It checks where bodies are drawn from where they stand.
+@file:OptIn(MeshPlacing::class, InPart::class)
+
 package dittocad.desktop
 
 import dittocad.kernel.check.BodyCheck
@@ -24,6 +28,8 @@ import dittocad.ui.dragPickedFace
 import dittocad.ui.frame
 import dittocad.ui.update
 import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
+import dittocad.viewport.MeshPlacing
 import org.jetbrains.skia.EncodedImageFormat
 import java.io.File
 import java.math.BigDecimal

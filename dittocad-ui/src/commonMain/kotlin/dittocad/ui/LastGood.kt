@@ -1,7 +1,11 @@
+// It makes the bodies drawn of solids where they stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.model.document.BodyId
+import dittocad.viewport.InPart
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody

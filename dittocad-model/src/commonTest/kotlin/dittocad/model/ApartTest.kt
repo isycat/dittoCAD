@@ -126,7 +126,7 @@ class ApartTest {
     @Test
     fun aFeatureApartSavesAndReadsBack() {
         val document = Document.of(cutInTwo(apart = true))
-        assertEquals(document, DocumentFormat.decode(DocumentFormat.encode(document)))
-        assertTrue("\"apart\": true" in DocumentFormat.encode(document) || "\"apart\":true" in DocumentFormat.encode(document))
+        assertEquals(document, DocumentFormat.decode(jsonOf(document)))
+        assertTrue("\"apart\": true" in jsonOf(document) || "\"apart\":true" in jsonOf(document))
     }
 }

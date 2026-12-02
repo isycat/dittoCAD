@@ -109,7 +109,7 @@ class PartsTest {
         assertEquals(listOf("Part 1", "lid"), document.parts.map { it.name })
         assertEquals(PartId("P3"), document.removingPart(lid).addingPart("hinge").second, "a removed part's id is not reused")
         assertFailsWith<IllegalArgumentException> { document.updatingPart(lid) { it.copy(id = PartId("P9")) } }
-        val text = DocumentFormat.encode(document)
+        val text = jsonOf(document)
         assertTrue("\"parts\": [" in text && "\"id\": \"P2\"" in text && "\"version\": ${Document.VERSION}" in text, text)
         assertEquals(document, DocumentFormat.decode(text))
     }

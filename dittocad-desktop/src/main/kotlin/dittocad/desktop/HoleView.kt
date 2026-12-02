@@ -1,3 +1,6 @@
+// It checks solids where they stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.desktop
 
 import dittocad.kernel.geometry.Cylinder
@@ -5,6 +8,7 @@ import dittocad.kernel.geometry.Plane
 import dittocad.ui.Session
 import dittocad.viewport.Camera
 import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
 import kotlin.math.PI
 import kotlin.math.abs
 

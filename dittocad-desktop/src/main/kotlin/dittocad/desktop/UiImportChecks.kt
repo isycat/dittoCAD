@@ -1,8 +1,12 @@
+// It checks solids where they stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.desktop
 
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Plane
 import dittocad.ui.FileRequest
+import dittocad.viewport.InPart
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -29,7 +33,7 @@ private const val REDRAW_MILLIS = 16L
  * closed circle, not two arcs (report 500). The file is closed again, and the model the run opened is in front.
  */
 internal fun UiRun.splitCircle(): String {
-    val file = File.createTempFile("split-circle", ".step").apply {
+    val file = File.createTempFile("split-circle", ".step", checkFolder("split-circle").toFile()).apply {
         writeText(SPLIT_CIRCLE_FILE)
         deleteOnExit()
     }

@@ -290,7 +290,7 @@ internal fun ExtrudeFeature.extentValues(session: Session?): List<ToolInput> {
 }
 
 /** Whether [face] is the far end of the extrusion that made it: the face its distance moves. */
-internal fun isFarEnd(face: FaceKey): Boolean = baseOf(face.face.name).value.endsWith(".${ExtrusionRoles.TOP}")
+internal fun isFarEnd(face: FaceKey): Boolean = baseOf(face.name).value.endsWith(".${ExtrusionRoles.TOP}")
 
 /** What a revolve turns about: the sketch's x or y, a line of the sketch, or a round face's axis picked on the model. */
 private fun RevolveFeature.revolveAxis(): ToolInput.Reference {

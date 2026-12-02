@@ -1,3 +1,6 @@
+// It walks the edges of solids where they stand, answering keys ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import androidx.compose.runtime.Composable
@@ -7,6 +10,8 @@ import dittocad.model.document.BlendFeature
 import dittocad.model.document.FeatureId
 import dittocad.model.evaluation.makerOf
 import dittocad.viewport.EdgeKey
+import dittocad.viewport.InPart
+import dittocad.viewport.keyOf
 
 /**
  * "Select tangent edges" (owner, 2026-11-20): with it on, a click on an edge in a tool that picks edges picks every edge
@@ -39,7 +44,7 @@ internal fun Session.edgesClicked(key: EdgeKey, own: FeatureId? = null): List<Ed
         ) {
             key
         } else {
-            EdgeKey(key.body, edge, faces(edge))
+            view.shown.keyOf(key.body, edge, faces(edge))
         }
     }
 }

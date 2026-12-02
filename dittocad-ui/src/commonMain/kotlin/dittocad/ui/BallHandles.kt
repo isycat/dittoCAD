@@ -1,3 +1,6 @@
+// It places handles on the part's own faces, which are drawn where their solids stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import dittocad.code.units.Quantity
@@ -9,6 +12,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.sphere
 import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos

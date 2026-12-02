@@ -10,7 +10,7 @@ import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.PartId
-import kotlinx.serialization.json.Json
+import dittocad.model.document.Yaml
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -25,7 +25,8 @@ import kotlinx.serialization.json.jsonPrimitive
 /**
  * What a recovery keeps of a session besides its document (the app made again after its window failed): every step to
  * undo and to redo, what was hidden at each, and where the user was, the part, the element and the feature open, and what
- * was picked, so undo and redo walk the same steps as before and the view picks up where it was. Written as text.
+ * was picked, so undo and redo walk the same steps as before and the view picks up where it was. Written as YAML, each
+ * step's document as the tree its file holds.
  */
 fun Session.recoveryState(): String = recoveryKept().text()
 
@@ -65,13 +66,13 @@ class RecoveryKept internal constructor(
             open.first?.let { put(KEPT_EDITING, JsonPrimitive(it.value)) }
             open.second?.let { put(KEPT_OPERATION, JsonPrimitive(it.value)) }
             put(KEPT_PICKED, selectionOf(picked))
-        }.toString()
+        }.let(Yaml::write)
     }
 }
 
 /** Gives [this] session back the history, the view and the picks [state] holds, as [recoveryState] wrote them. */
 fun Session.restoreRecovery(state: String) {
-    val kept = Json.parseToJsonElement(state).jsonObject
+    val kept = Yaml.read(state).jsonObject
     val texts = kept[KEPT_TEXTS]?.jsonArray.orEmpty().map { PackedText.of(checkNotNull(it.jsonPrimitive.contentOrNull)) }
     fun steps(key: String) = kept[key]?.jsonArray.orEmpty().map { stepFrom(it, texts) }
     history = steps(KEPT_PAST) to steps(KEPT_FUTURE)
@@ -106,7 +107,7 @@ private fun stepOf(step: Pair<Document, Hiding>, texts: MutableMap<PackedText, I
             )
         },
     )
-    put(KEPT_DOCUMENT, JsonPrimitive(DocumentFormat.encode(document)))
+    put(KEPT_DOCUMENT, DocumentFormat.treeOf(document))
     put(KEPT_HIDING, hidingOf(step.second))
     if (at.isNotEmpty()) put(KEPT_TEXTS, JsonObject(at))
 }
@@ -114,7 +115,7 @@ private fun stepOf(step: Pair<Document, Hiding>, texts: MutableMap<PackedText, I
 /** A step as [stepOf] wrote it, each file's text put back from [texts]; one written whole, as before, read as it is. */
 private fun stepFrom(step: JsonElement, texts: List<PackedText>): Pair<Document, Hiding> {
     val kept = step.jsonObject
-    val written = DocumentFormat.decode(checkNotNull(kept[KEPT_DOCUMENT]?.jsonPrimitive?.contentOrNull) { "a step with no document" })
+    val written = DocumentFormat.decodeTree(checkNotNull(kept[KEPT_DOCUMENT] as? JsonObject) { "a step with no document" })
     val at = kept[KEPT_TEXTS]?.jsonObject.orEmpty()
     val document = if (at.isEmpty()) {
         written
@@ -161,7 +162,7 @@ private fun selectionOf(selection: Selection): JsonElement = when (selection) {
         fun named(body: String, names: List<String>) = JsonArray((listOf(body) + names).map(::JsonPrimitive))
         buildJsonObject {
             put(KEPT_KIND, JsonPrimitive(KEPT_PICKS))
-            put(KEPT_FACES, JsonArray(picks.faces.map { named(it.body, listOf(it.face.name.value)) }))
+            put(KEPT_FACES, JsonArray(picks.faces.map { named(it.body, listOf(it.name.value)) }))
             put(KEPT_EDGES, JsonArray(picks.edges.map { named(it.body, it.faces.map { name -> name.value }.sorted()) }))
             put(KEPT_VERTICES, JsonArray(picks.vertices.map { named(it.body, it.faces.map { name -> name.value }.sorted()) }))
             put(KEPT_DATUMS, JsonArray(picks.datums.map { JsonPrimitive(it.value) }))

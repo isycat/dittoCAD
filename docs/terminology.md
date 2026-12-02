@@ -59,10 +59,15 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
 
 ## Things in a document
 
-- **document**: one file, holding one or more parts. Never "project", "workspace".
-- **document folder**: a document saved by **Save as folder…** as a folder of files for version control, one for each
-  assembly, part and top-level element, opened by its own file at the top (`document.dittocad-folder`). The same
-  document as one file holds. Never "project" or "repository".
+- **document**: one file, holding one or more parts. Never "workspace".
+- **project**: a document saved by **Save as project…** for version control (decision 16): its own file at the top,
+  `project.dittocad` or `<project name>.dittocad`, whose header says it is a project's, and a `.dittocad` file for
+  each assembly, part and top-level element in directories beside it. Every file is YAML and named `.dittocad`.
+  Opening its own file opens the project; opening an assembly's file opens that assembly with all in its directory, and
+  a part's or an element's file opens that part, each by itself, with only what it names read besides (owner,
+  2026-12-02: the file system is composable). The same document as one file holds. Never "folder", "document
+  folder", "repository" or "workspace" in a label (owner, 2026-12-02); the directory it lives in is only ever named by
+  its location.
 - **part**: a separately made object in a document, with its own elements; exported on its own. Never "component",
   "body", "model" (the model is everything shown).
 - **prism**: a volume made by sweeping a regular polygon, by its radius to the corners, its sides, its angle and its
@@ -273,7 +278,7 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
 - **mesh export**: STL, 3MF or OBJ, the volumes written as triangles; its **detail** is Low, Medium, High or Custom:
   **surface deviation** (how far a triangle may stray from the exact surface), **normal angle** (how far the surface may
   turn across one triangle) and **longest side**. Never "tessellation", "resolution", "quality" in a label.
-- **slicer**: the printing program a mesh is sent to; **Send to slicer** writes one mesh of what is picked, or of the
+- **slicer**: the printing program a mesh is sent to; **Print** (Ctrl+P; never "Send to slicer", owner 2026-12-02) writes one mesh of what is picked, or of the
   document, and opens it there. Each slicer in Settings has a name, a form and how it starts: a program and its
   arguments, or an address; `$file` is the mesh's path and `$uri` its `file:` address.
 - **warning**: something worth knowing where nothing failed, such as two parts that **overlap**, listed behind the
@@ -309,7 +314,9 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   page of the settings.
 - **selection group**: a selection kept under a number, 1 to 9, to pick again. Never "selection set", "control group".
 - **bug report**: what went wrong, written from inside the app (Report a bug, F12), with a **screenshot** of the
-  window, cropped to what matters. Never "ticket", "issue", "feedback", "snapshot" (a snapshot is the off-screen picture
+  window, cropped to what matters and **marked up** (pen, highlighter, arrow, rectangle, ellipse, text, pixelate,
+  redact); each drawn thing is a **mark**. Never "annotation" or "drawing" for a mark (a drawing is a document's
+  drawing sheet). Never "ticket", "issue", "feedback", "snapshot" (a snapshot is the off-screen picture
   the checks draw).
 
 ## Numbers

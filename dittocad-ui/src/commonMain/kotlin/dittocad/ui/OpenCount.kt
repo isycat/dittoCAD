@@ -43,10 +43,12 @@ internal class OpenCount(private val parts: Int) {
         }
     }
 
+    // Once every part has begun, all the volumes are known: the bar fills by them, as its words count them. Before,
+    // each part is an equal share, its volumes meshed of its own, and how many there are in all is not said.
     private fun loadingOf(done: Int): Loading {
-        val of = volumes.load()
-        val share = Double.fromBits(worth.load()) / maxOf(parts, begun.load(), 1)
-        return Loading(done, of.takeIf { it > 0 }, share.toFloat().coerceIn(0f, 1f))
+        val of = volumes.load().takeIf { it > 0 && begun.load() >= parts }
+        val share = of?.let { done.toDouble() / it } ?: (Double.fromBits(worth.load()) / maxOf(parts, begun.load(), 1))
+        return Loading(done, of, share.toFloat().coerceIn(0f, 1f))
     }
 }
 

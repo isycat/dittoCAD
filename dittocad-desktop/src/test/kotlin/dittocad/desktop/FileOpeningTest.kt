@@ -16,9 +16,9 @@ class FileOpeningTest {
     private val image = "D:\\w\\dittoCAD-dist\\images\\b42\\dittoCAD.exe"
 
     private val jdk = "C:\\Program Files\\Java\\jdk-25\\bin\\java.exe"
-    private val unpacked = "C:\\Users\\u\\AppData\\Local\\dittoCAD\\builds\\b42\\runtime\\bin\\javaw.exe"
+    private val unpacked = "D:\\apps\\dittoCAD builds\\b42\\runtime\\bin\\javaw.exe"
     private val temp = "C:\\Users\\u\\AppData\\Local\\Temp\\dittoCAD-1234\\dittoCAD.exe"
-    private val machine = mapOf("TEMP" to "C:\\Users\\u\\AppData\\Local\\Temp", "LOCALAPPDATA" to "C:\\Users\\u\\AppData\\Local")
+    private val machine = mapOf("TEMP" to "C:\\Users\\u\\AppData\\Local\\Temp")
 
     private fun exe(properties: Map<String, String>, environment: Map<String, String>, process: String? = null) =
         runningExe(properties::get, (machine + environment)::get, { process }) { true }

@@ -22,6 +22,9 @@ class KeptAmong<V>(private val most: Int = KEPT_AMONG) {
         val known = kept.firstOrNull { it.first == among }
         return if (known != null) known.second else make().also { kept = (listOf(among to it) + kept).take(most) }
     }
+
+    /** The answer kept among [among], or null where none is: nothing is worked out. */
+    fun kept(among: Any): V? = kept.firstOrNull { it.first == among }?.second
 }
 
 /** How many answers a [KeptAmong] keeps: a face is looked at for fillets of two kinds, each among its neighbours. */

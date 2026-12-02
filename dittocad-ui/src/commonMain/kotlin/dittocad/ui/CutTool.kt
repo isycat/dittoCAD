@@ -111,7 +111,7 @@ fun Session.cutWith(cutter: Cutter) {
         }
         is Cutter.OnFace -> add(
             CUTTING_PLANE,
-            ConstructionFeature(Datum.OnFace(linkTo(BodyId(cutter.face.body), cutter.face.face.name)), Cutting(targets = listed)),
+            ConstructionFeature(Datum.OnFace(linkTo(BodyId(cutter.face.body), cutter.face.name)), Cutting(targets = listed)),
         )
         is Cutter.OnProfile -> {
             val onFace = (part.featureOrNull(cutter.sketch)?.definition as? SketchFeature)?.sketch?.face != null

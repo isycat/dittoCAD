@@ -10,9 +10,12 @@ import dittocad.exchange.mesh.SolidMesh
 import dittocad.exchange.mesh.StlExport
 import dittocad.exchange.mesh.ThreeMfExport
 import dittocad.exchange.step.StepException
+import dittocad.kernel.Tasks
+import dittocad.kernel.math.Transform
 import dittocad.kernel.topology.Body
 import dittocad.model.document.Document
 import dittocad.model.document.PartId
+import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.evaluateExpression
@@ -96,6 +99,18 @@ private const val HALF_TURN_DEGREES = 180.0
 class MeshFile(val name: String, val bytes: ByteArray)
 
 /**
+ * Volumes meshed for printing as [fineness] says, each kept by the volume it is a mesh of: a volume no edit has made
+ * again is never meshed again, as a document printed twice, or edited in one part and printed again, meshes only what
+ * changed. Never changed once made: [MeshDocuments.meshed] makes the next.
+ */
+class PrintMeshes(
+    val fineness: MeshFineness? = null,
+    val byBody: Map<Body, SolidMesh> = emptyMap(),
+    /** How many volumes were meshed in making these, the rest taken from those kept before: work, counted. */
+    val madeNow: Int = 0,
+)
+
+/**
  * Documents as meshes for printing: every volume of the parts asked for, evaluated, meshed as finely as the settings
  * say and placed where its part stands, written as binary STL (one soup), 3MF (an object per part named for it, its
  * volumes its components, each named and in its colour, with the unit) or OBJ (an object per volume, named).
@@ -114,24 +129,43 @@ object MeshDocuments {
         timestamp: String,
         settings: MeshSettings = MeshSettings(),
         parts: Set<PartId>? = null,
-    ): List<MeshFile> {
+    ): List<MeshFile> = write(document, title, { evaluator.evaluate(document, it) }, form, timestamp, settings, parts).first
+
+    /**
+     * As the other [write], each part's evaluation [evaluationOf] gives it, as the window has it already, and each
+     * volume's mesh taken from [kept] where it is there, the rest meshed side by side through [tasks]: the files, and
+     * the meshes of every volume written, to keep for the next.
+     */
+    @Suppress("LongParameterList")
+    fun write(
+        document: Document,
+        title: String,
+        evaluationOf: (PartId) -> Evaluation,
+        form: MeshForm,
+        timestamp: String,
+        settings: MeshSettings = MeshSettings(),
+        parts: Set<PartId>? = null,
+        kept: PrintMeshes = PrintMeshes(),
+        tasks: Tasks = Tasks.ONE_BY_ONE,
+    ): Pair<List<MeshFile>, PrintMeshes> {
         val fineness = settings.fineness
         val chosen = document.parts.filter { parts == null || it.id in parts }
         val several = chosen.size > 1
-        // Each volume meshed once, however many parts stand for it: a linked instance's volumes are its source's.
-        val meshed = HashMap<Body, SolidMesh>()
-        val meshes = chosen.flatMap { part ->
+        val volumes = chosen.flatMap { part ->
             val placement = Joining.placementOf(document, part.id)
-            val evaluation = evaluator.evaluate(document, part.id)
+            val evaluation = evaluationOf(part.id)
             evaluation.bodies.entries.sortedBy { it.key }.map { (id, body) ->
                 val name = StepDocuments.nameOf(part, id).let { if (several) "${part.name} $it" else it }
                 // A file holding colours alone gets a material as the one colour that says most of it, as STEP does.
-                val colour = evaluation.materials[id]?.body?.exported
-                val mesh = meshed.getOrPut(body) { SolidMesh.of(MeshSolid(name, body, group = part.name, colour = colour), fineness) }
-                mesh.named(name, part.name, colour).placed(placement)
+                Volume(MeshSolid(name, body, group = part.name, colour = evaluation.materials[id]?.body?.exported), placement)
             }
         }
-        if (meshes.isEmpty()) throw StepException("$title has no volume to write")
+        if (volumes.isEmpty()) throw StepException("$title has no volume to write")
+        // Each volume meshed once, however many parts stand for it: a linked instance's volumes are its source's.
+        val meshed = meshed(volumes.map { it.solid }, fineness, kept, tasks)
+        val meshes = volumes.map { (solid, placement) ->
+            meshed.byBody.getValue(solid.body).named(solid.name, solid.group, solid.colour).placed(placement)
+        }
         val write = { name: String, written: List<SolidMesh> ->
             MeshFile(
                 name,
@@ -142,9 +176,27 @@ object MeshDocuments {
                 },
             )
         }
-        return when (settings.files) {
+        val files = when (settings.files) {
             MeshFiles.ONE -> listOf(write(title, meshes))
             MeshFiles.PER_VOLUME -> meshes.map { write(it.name, listOf(it)) }
         }
+        return files to meshed
     }
+
+    /**
+     * The meshes of [solids] as fine as [fineness]: those [kept] has at that fineness taken from it, the rest meshed side
+     * by side through [tasks]; only these solids' are kept, so what an edit made again is let go.
+     */
+    fun meshed(solids: List<MeshSolid>, fineness: MeshFineness, kept: PrintMeshes, tasks: Tasks = Tasks.ONE_BY_ONE): PrintMeshes {
+        val have = kept.byBody.takeIf { kept.fineness == fineness }.orEmpty()
+        val wanted = solids.distinctBy { it.body }
+        val missing = wanted.filter { it.body !in have }
+        val made = missing.zip(tasks.all(missing.map { solid -> { SolidMesh.of(solid, fineness) } }))
+        val byBody = HashMap<Body, SolidMesh>(wanted.size * 2)
+        wanted.forEach { solid -> have[solid.body]?.let { byBody[solid.body] = it } }
+        made.forEach { (solid, mesh) -> byBody[solid.body] = mesh }
+        return PrintMeshes(fineness, byBody, made.size)
+    }
+
+    private data class Volume(val solid: MeshSolid, val placement: Transform)
 }

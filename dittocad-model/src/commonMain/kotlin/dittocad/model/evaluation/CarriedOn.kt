@@ -240,3 +240,54 @@ fun <K, V : Any> Map<K, V>.leadSharedWith(earlier: Map<K, V>): Lead<K, V>? {
     }
     return Lead(now.base.size, now.after, replaced)
 }
+
+/**
+ * Each entry this map, handed out by an evaluation, holds otherwise than [earlier], handed out before it: [changed] is
+ * told what [earlier] held there and what this holds, either null where none is. Where both carry on from one map
+ * ([CarriedMap]), each through the maps carried on from each other, only the keys those changed are gone through;
+ * otherwise both are, entry by entry, as when the evaluation worked the map out whole.
+ */
+fun <K, V : Any> Map<K, V>.eachChangedSince(earlier: Map<K, V>, changed: (was: V?, now: V?) -> Unit) {
+    if (this === earlier) return
+    val keys = changedKeysSince(earlier)
+    if (keys != null) {
+        for (key in keys) {
+            val was = earlier[key]
+            val now = this[key]
+            if (was !== now) changed(was, now)
+        }
+        return
+    }
+    for ((key, was) in earlier) {
+        val now = this[key]
+        if (now !== was) changed(was, now)
+    }
+    for ((key, now) in this) if (!earlier.containsKey(key)) changed(null, now)
+}
+
+// The keys this and [earlier] may differ at, where both carry on from one map: those each map on the way changed. Null
+// where they share no such map.
+private fun <K, V : Any> Map<K, V>.changedKeysSince(earlier: Map<K, V>): Set<K>? {
+    val mine = carriedChain()
+    val theirs = earlier.carriedChain()
+    val common = mine.firstOrNull { map -> theirs.any { it === map } } ?: return null
+    val keys = HashSet<K>()
+    for (chain in listOf(mine, theirs)) {
+        for (map in chain) {
+            if (map === common) break
+            keys += (map as CarriedMap<K, V>).changedKeys()
+        }
+    }
+    return keys
+}
+
+// This map and those it carries on from, nearest first, down to one worked out whole.
+private fun <K, V : Any> Map<K, V>.carriedChain(): List<Map<K, V>> {
+    val chain = ArrayList<Map<K, V>>()
+    var at: Map<K, V>? = this
+    while (at != null) {
+        chain += at
+        at = (at as? CarriedMap<K, V>)?.base
+    }
+    return chain
+}

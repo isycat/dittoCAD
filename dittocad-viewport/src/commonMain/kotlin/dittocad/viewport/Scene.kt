@@ -9,10 +9,8 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.FaceMesh
 import dittocad.kernel.topology.Body
-import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
-import dittocad.kernel.topology.Vertex
 import kotlin.concurrent.Volatile
 
 /** A colour as 8-bit red, green and blue. */
@@ -63,6 +61,7 @@ data class Finish(
  */
 class SceneBody(
     val id: String,
+    @property:InPart
     val body: Body,
     val mesh: BodyMesh,
     val color: Rgb,
@@ -79,6 +78,7 @@ class SceneBody(
      * solid is read through, never copied for the place ([placed]); null where they stand where it is drawn. Its faces,
      * edges and vertices, as picked and selected, are its body's own, where the body stands.
      */
+    @property:MeshPlacing
     val placement: Transform? = null,
 ) {
     init {
@@ -87,12 +87,15 @@ class SceneBody(
     }
 
     /** [point], of its body or mesh, where it is drawn. */
+    @MeshPlacing
     fun placed(point: Vec3): Vec3 = placement?.point(point) ?: point
 
     /** [direction], in its body or mesh, as it is drawn. */
+    @MeshPlacing
     fun placedAlong(direction: Vec3): Vec3 = placement?.direction(direction) ?: direction
 
     /** [box], about some of its body or mesh, about where that is drawn. */
+    @MeshPlacing
     fun placed(box: Aabb): Aabb = placement?.let(box::movedBy) ?: box
 
     // Its mesh's box where it is drawn, found the first time asked.
@@ -107,6 +110,7 @@ class SceneBody(
      * The motion the mesh its own is a rigid move of ([BodyMesh.motion]) is drawn under: that move, then its
      * [placement]; null where it is drawn as it is.
      */
+    @MeshPlacing
     val meshMotion: Transform?
         get() {
             val own = mesh.motion?.transform
@@ -131,25 +135,21 @@ class SceneBody(
         faceColors == other.faceColors && finish == other.finish && faceFinishes == other.faceFinishes && shown == other.shown &&
         placement == other.placement
 
-    // Its faces as keys, named the first time a scene asks: once a body, however many scenes draw it.
+    // Its faces as keys drawn where a scene draws it, named the first time a scene asks: once a body for each way it is
+    // seen, however many scenes draw it so.
     @Volatile
-    private var keys: List<FaceKey>? = null
+    private var keys: Pair<Transform?, List<FaceKey>>? = null
 
-    /** Its faces as keys, in its mesh's order, [work] counting each face named. */
-    internal fun keys(work: Work): List<FaceKey> = keys ?: keysNamed(id, mesh, work).also { keys = it }
+    /**
+     * Its faces as keys, in its mesh's order, drawn by its [placement] and then by [seen], how the scene carries it on
+     * from there; [work] counts each face named.
+     */
+    internal fun keys(work: Work, seen: Transform?): List<FaceKey> {
+        val drawn = seen?.let { carried -> placement?.let(carried::after) ?: carried } ?: placement
+        keys?.let { (by, kept) -> if (by == drawn) return kept }
+        return keysNamed(id, mesh, drawn, work).also { keys = drawn to it }
+    }
 }
-
-/** One face of one scene body: what a pick returns and a selection holds. */
-data class FaceKey(val body: String, val face: Face)
-
-/**
- * One edge of one scene body, as a pick of an edge returns it and a selection holds it, with the names of the [faces]
- * it bounds: by them it is found again once an edit has made the body anew.
- */
-data class EdgeKey(val body: String, val edge: Edge, val faces: Set<FaceName>)
-
-/** One vertex of one scene body, as a pick of a vertex returns it and a selection holds it, with the [faces] that meet there. */
-data class VertexKey(val body: String, val vertex: Vertex, val faces: Set<FaceName>)
 
 /**
  * The names of the few faces an edge bounds or a vertex meets, in one array, in the order of the set they are [held]
@@ -319,6 +319,30 @@ class SceneBodies private constructor(
     }
 }
 
+/**
+ * Each place these bodies draw another volume than [earlier] drew there: [changed] is told the volume [earlier] drew
+ * and the one these draw, either null where none is. Where both were found after one lead ([sharedWith]), only the
+ * places either draws in place of the lead's and those after it are gone through; otherwise every place is, as when
+ * these were found whole.
+ */
+fun SceneBodies.eachChangedSince(earlier: SceneBodies, changed: (was: Body?, now: Body?) -> Unit) {
+    if (this === earlier) return
+    val now = bodies
+    val was = earlier.bodies
+    val at = { place: Int ->
+        val before = if (place < was.size) was[place].body else null
+        val after = if (place < now.size) now[place].body else null
+        if (before !== after) changed(before, after)
+    }
+    val shared = sharedWith(earlier)
+    if (shared == null) {
+        for (place in 0 until maxOf(was.size, now.size)) at(place)
+        return
+    }
+    for (place in shared.differing) at(place)
+    for (place in shared.count until maxOf(was.size, now.size)) at(place)
+}
+
 /** [base]'s items, but at the places [patches] names, read through, never copied. */
 private class Patched<T>(private val base: List<T>, patches: Map<Int, T>) : AbstractList<T>() {
     // The few places patched, looked through in order: no place boxed to be looked up, each item read.
@@ -380,6 +404,7 @@ class Scene(
      * they stand where its own are drawn. Their volumes and meshes stay where they stand, so a part opened or left places
      * none of the others again ([seenAfter] reads a point of theirs where it is drawn).
      */
+    @property:MeshPlacing
     val afterSeen: Transform? = null,
     /**
      * The places among [after]'s bodies of those it does not draw: the part it draws as its own, which [after] holds too
@@ -467,7 +492,7 @@ class Scene(
     /** The key of the face at [face] in the mesh of the body at [body] among [bodies]. */
     fun keyAt(body: Int, face: Int): FaceKey = keysOf(body)[face]
 
-    private fun keysOf(at: Int): List<FaceKey> = bodies[at].keys(work)
+    private fun keysOf(at: Int): List<FaceKey> = bodies[at].keys(work, afterSeen?.takeIf { isAfter(at) })
 
     private fun bodyHolding(face: Int): Int = if (face < ownIndex.faceCount || afterDrawn.isEmpty()) {
         ownIndex.holding(face)
@@ -511,7 +536,7 @@ class Scene(
 
     /** The face whose own name is [name] of the first body of id [body], as the scene draws it; null where it draws none. */
     fun keyNamed(body: String, name: FaceName): FaceKey? = body(body)?.let { drawn ->
-        drawn.body.faceOfName(name)?.takeIf { it in drawn.mesh.faceIndex }?.let { FaceKey(body, it) }
+        drawn.body.faceOfName(name)?.takeIf { it in drawn.mesh.faceIndex }?.let { keyOf(body, it) }
     }
 
     /** The display mesh of [key], or null where the scene draws no such face. */
@@ -552,19 +577,23 @@ class Scene(
     }
 }
 
-// The keys of the meshes last named, the latest first, for a body drawn anew with a mesh drawn before: an edit makes
-// the edited part's volumes it left as they were anew, each with the mesh it had. A few, each mesh held weakly: held,
-// a drag's step meshes, and the GPU's packs of them, were kept till later steps pushed them out.
-private var keysOfMeshes: List<Pair<Weak<BodyMesh>, List<FaceKey>>> = emptyList()
+// The keys of the meshes last named, the latest first, with how each was drawn, for a body drawn anew with a mesh drawn
+// before: an edit makes the edited part's volumes it left as they were anew, each with the mesh it had. A few, each mesh
+// held weakly: held, a drag's step meshes, and the GPU's packs of them, were kept till later steps pushed them out.
+private var keysOfMeshes: List<Triple<Weak<BodyMesh>, Transform?, List<FaceKey>>> = emptyList()
 
 private const val MESHES_KEPT = 8
 
-/** The faces of [mesh] as keys of body [id], as named last for it, else named, [work] counting each face named. */
-private fun keysNamed(id: String, mesh: BodyMesh, work: Work): List<FaceKey> {
+/**
+ * The faces of [mesh] as keys of body [id] drawn by [drawn], as named last for it so, else named, [work] counting each
+ * face named.
+ */
+private fun keysNamed(id: String, mesh: BodyMesh, drawn: Transform?, work: Work): List<FaceKey> {
     val kept = keysOfMeshes
-    kept.firstOrNull { (named, keys) -> named.get() === mesh && (keys.isEmpty() || keys.first().body == id) }?.let { return it.second }
-    return mesh.faces.map { FaceKey(id, it.face) }.also { keys ->
+    kept.firstOrNull { (named, by, keys) -> named.get() === mesh && by == drawn && (keys.isEmpty() || keys.first().body == id) }
+        ?.let { return it.third }
+    return mesh.faces.map { FaceKey(id, it.face, drawn) }.also { keys ->
         work.add(keys.size)
-        keysOfMeshes = (listOf(Weak(mesh) to keys) + kept.filter { it.first.get() != null }).take(MESHES_KEPT)
+        keysOfMeshes = (listOf(Triple(Weak(mesh), drawn, keys)) + kept.filter { it.first.get() != null }).take(MESHES_KEPT)
     }
 }

@@ -54,6 +54,7 @@ import dittocad.model.evaluation.isMirrorImage
 import dittocad.model.evaluation.leadSharedWith
 import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.sketchBuildsOn
+import dittocad.model.evaluation.solidsRead
 import dittocad.model.evaluation.solvedAs
 import dittocad.model.evaluation.sourceOf
 import dittocad.numbers.Message
@@ -81,6 +82,25 @@ internal class PartsMaking(private val session: Session) {
     // Drawings are made where parts are evaluated, after them, each view projected again only when its part changed.
     private val drawings = DrawingEvaluator()
 
+    // The meshes of the files' solids made as the document opened ([meshAhead]), let go once its parts are made.
+    private var meshedAhead: Map<Body, BodyMesh> = emptyMap()
+
+    /**
+     * The meshes of every solid the files of [document] hold, made side by side: each part that holds one stands for it
+     * moved, so meshes it as its source. Made part by part, each part's one volume was meshed on one processor while
+     * the rest waited; a solid a part changes is meshed again as it is made.
+     */
+    private fun meshAhead(document: Document): Map<Body, BodyMesh> {
+        val solids = session.evaluator.solidsRead(document).filter { it.motion == null }
+        val counted = session.countsMeshing(solids.size)
+        val meshed = inParallel(solids) { solid ->
+            (solid to Tessellator(Session.CHORD_TOLERANCE, tasks = SideBySide).mesh(solid)).also { counted() }
+        }
+        session.bodiesMeshed += solids.size
+        session.bodiesMeshedAhead += solids.size
+        return meshed.mapNotNull { (solid, mesh) -> (mesh as? Outcome.Done)?.let { solid to it.value } }.toMap()
+    }
+
     /**
      * Evaluates every part of [next], taking from [previous] the result of each part neither it nor the document's
      * parameters changed. A step of a drag, [dragging], evaluates a part in passing ([Evaluator.evaluate]); what that
@@ -91,6 +111,8 @@ internal class PartsMaking(private val session: Session) {
         // Every part's files at once, on every processor, before the parts are evaluated one by one: part of making them.
         val reading = TimeSource.Monotonic.markNow()
         session.evaluator.readAhead(next)
+        // Opening, every file's solids meshed at once, side by side: each part that holds one moves its mesh.
+        if (previous == null) meshedAhead = meshAhead(next)
         val read = reading.elapsedNow()
         val carried = previous?.let { before ->
             next.evaluationCarriedOn(before, dragging, session.unevaluated.evaluation, shown) { indexed, across, was, reflected ->
@@ -115,6 +137,7 @@ internal class PartsMaking(private val session: Session) {
             val partName = next.partsById[drawing.part]?.name ?: drawing.part.value
             drawing.id to MadeDrawing(drawn, SheetLayout.picture(drawn, partName))
         }
+        meshedAhead = emptyMap()
         val making = made.values.fold(read) { sum, part -> sum + part.making }
         return Evaluated(
             parts,
@@ -271,7 +294,7 @@ internal class PartsMaking(private val session: Session) {
             // A source's mesh is kept as it was: one meshed as a source, or as a body shown where it stood, as each volume of a
             // group is until the group first moves (report 551: the first move of a group meshed all it holds again).
             val keptSources = previous?.meshes?.sources.orEmpty()
-            val kept = { body: Body -> before(body)?.first ?: keptSources[body] }
+            val kept = { body: Body -> before(body)?.first ?: keptSources[body] ?: meshedAhead[body] }
             val anew = bodies.entries.filter { (_, body) -> before(body) == null }
             val sourcesWanted = anew.mapNotNull { it.value.motion?.source }.distinct().filter { kept(it) == null }
             val plain = anew.filter { it.value.motion == null }

@@ -79,6 +79,7 @@ import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
@@ -656,14 +657,22 @@ private fun Foot(picker: FilePicker, now: FilePicker.Asking, focus: Map<PickerAr
     }
 }
 
-/** Which of the asked types shows and is saved as, or every file. */
+/**
+ * Which of the asked types shows and is saved as, or every file: as wide as the widest of them whichever is chosen, so
+ * choosing another moves nothing beside it (the layout never shifts with what it holds).
+ */
 @Composable
 private fun TypeChoice(browser: FileBrowser) {
     var listing by remember { mutableStateOf(false) }
     val options: List<FileType?> = browser.request.types + listOf(null)
     Box {
         TextButton(onClick = { listing = true }, modifier = Modifier.pointerTarget().testTag(FILE_PICKER_TYPE)) {
-            Text(browser.type?.label ?: ALL_FILES, maxLines = 1)
+            Box {
+                options.forEach { option ->
+                    Text(option?.label ?: ALL_FILES, Modifier.alpha(0f).clearAndSetSemantics {}, maxLines = 1)
+                }
+                Text(browser.type?.label ?: ALL_FILES, maxLines = 1)
+            }
             Icon(Icons.Outlined.ExpandMore, null, Modifier.size(16.dp))
         }
         DropdownMenu(listing, onDismissRequest = { listing = false }) {

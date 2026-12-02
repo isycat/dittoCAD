@@ -32,7 +32,7 @@ internal fun withFace(definition: FeatureDefinition, face: FaceReference, on: Bo
 /** The face [pick] is on, as shell or draft [definition] names it where it acts on it already, else by its own name. */
 internal fun faceInputAt(definition: FeatureDefinition, pick: Pick?): Input.Face? {
     if (definition !is ShellFeature && definition !is DraftFeature) return null
-    val face = (pick as? Pick.OnFace)?.key?.face?.takeIf { toolOf(pick.key.body) == null } ?: return null
+    val face = (pick as? Pick.OnFace)?.key?.takeIf { toolOf(pick.key.body) == null } ?: return null
     val named = facesOf(definition).orEmpty().firstOrNull { FaceName(it.value) in face.origins } ?: FaceReference(face.name.value)
     return Input.Face(named)
 }

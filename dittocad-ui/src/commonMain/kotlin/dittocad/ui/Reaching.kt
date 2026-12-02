@@ -1,3 +1,6 @@
+// It finds keys on the meshes drawn, where they are drawn from where they stand.
+@file:OptIn(MeshPlacing::class)
+
 package dittocad.ui
 
 import androidx.compose.runtime.getValue
@@ -9,6 +12,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.SnapLink
 import dittocad.viewport.Camera
 import dittocad.viewport.FaceKey
+import dittocad.viewport.MeshPlacing
 import dittocad.viewport.Picking
 import dittocad.viewport.Projector
 import dittocad.viewport.Ray

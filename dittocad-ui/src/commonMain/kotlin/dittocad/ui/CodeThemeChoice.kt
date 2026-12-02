@@ -77,7 +77,19 @@ class CodeThemeChoice(private val preferences: Preferences) {
         preferences[KEY] = choice.id
     }
 
+    /**
+     * Asks [files] for a code theme's file, a JetBrains scheme, a VS Code theme or VS Code settings, and imports it; why it
+     * could not be imported, or null when it was or the user cancelled.
+     */
+    suspend fun importFrom(files: DocumentFiles?): String? {
+        val picked = runCatching { files?.pickText("Import a code theme", "Code themes", THEME_EXTENSIONS) }
+            .getOrElse { return it.message ?: "the file could not be read" } ?: return null
+        return runCatching { import(picked.name, picked.text) }.exceptionOrNull()?.let { "${picked.name} is not a theme: ${it.message}" }
+    }
+
     private companion object {
+        // What a code theme's file is: a JetBrains scheme, or VS Code's theme or settings.
+        val THEME_EXTENSIONS = listOf("icls", "xml", "json", "jsonc")
         const val DEFAULT = CodeThemes.ISYCAT_ID
         const val KEY = "code.theme"
         const val IMPORTED = "code.theme.imported"

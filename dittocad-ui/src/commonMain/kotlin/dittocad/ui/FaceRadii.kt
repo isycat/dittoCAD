@@ -3,6 +3,7 @@ package dittocad.ui
 import dittocad.model.evaluation.Problem
 import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
+import dittocad.viewport.inPartOf
 
 /**
  * A picked face's own radius [radius] that no number drives, as a size to type into where it is drawn: setting it moves
@@ -10,7 +11,7 @@ import dittocad.viewport.FaceKey
  * face but [face] itself has it, whose own handle sets it.
  */
 internal fun Session.faceRadiusSize(face: FaceKey, radius: Annotation.Radius, index: Int): DrivenSize? =
-    roundMoveOf(face.body, radius) { it != face }?.let {
+    roundMoveOf(face.body, ownOf(face, radius)) { it != face }?.let {
         DrivenSize(
             SizeField.RADIUS.label,
             startingSize(radius.centre.distanceTo(radius.to)),
@@ -36,9 +37,13 @@ internal fun Session.roundMoveOf(body: String, radius: Annotation.Radius, taking
 internal fun Session.setFaceRadius(face: FaceKey, size: DrivenSize, expression: String) {
     val radius = size.annotation as? Annotation.Radius ?: return
     val move =
-        roundMoveOf(face.body, radius) { it != face } ?: return refuse(Problem("${size.label} cannot be $expression: $NOTHING_MOVES"))
+        roundMoveOf(face.body, ownOf(face, radius)) { it != face }
+            ?: return refuse(Problem("${size.label} cannot be $expression: $NOTHING_MOVES"))
     setMoved(move, size.label, expression, radius.centre.distanceTo(radius.to))
 }
+
+// [radius], drawn where [face] is, where its solid stands, where its round faces are found.
+private fun Session.ownOf(face: FaceKey, radius: Annotation.Radius) = radius.inPartOf(view.shown.asDrawn(face)) as Annotation.Radius
 
 /** Whether [size] is one of a picked face's own radii. */
 internal fun faceRound(size: DrivenSize): Boolean = size.key.startsWith(FACE_ROUND)

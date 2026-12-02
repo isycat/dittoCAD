@@ -43,6 +43,20 @@ fun curveSurfaceContact(curve: Curve, start: Double, end: Double, surface: Surfa
         ?: searchedContact(curve, start, end, surface, tolerance)
 }
 
+/**
+ * How near [curve] between [start] and [end] comes to [surface] where it neither crosses nor touches it: the least of
+ * its distances from it, at the knots a search for where they meet asks and refined between the knots either side of
+ * the nearest, as an extreme of the distance is.
+ */
+fun curveSurfaceNearest(curve: Curve, start: Double, end: Double, surface: Surface, tolerance: Tolerance): Double {
+    val along = AlongSurface(surface, tolerance)
+    val distance = { t: Double -> abs(along.signedDistance(curve.point(t))) }
+    val knots = soughtAt(curve, start, end)
+    val nearest = knots.indices.minBy { distance(knots[it]) }
+    val span = knots[maxOf(nearest - 1, 0)]..knots[minOf(nearest + 1, knots.lastIndex)]
+    return minOf(distance(knots[nearest]), distance(extreme(distance, span, false, fastest(curve), tolerance.linear)))
+}
+
 /** The contact by the curve's own roots where it has them, a closed form where the pair has one, and else a search along the curve. */
 private fun searchedContact(curve: Curve, start: Double, end: Double, surface: Surface, tolerance: Tolerance): CurveContact {
     val onSurface = (0..SPAN_SAMPLES).all { index ->
@@ -672,15 +686,41 @@ private fun rootsBetween(
  */
 private fun nearSpans(curve: Curve, knots: List<Double>, surface: Surface, tolerance: Tolerance): List<Int> {
     val speed = curve.speedLimit() ?: return boxedNearSpans(curve, knots, surface, tolerance) ?: knots.indices.toList().dropLast(1)
+    val proven = (surface as? OffsetSurface)?.bends
     // The first knot after the one at a place that the curve may have reached the surface by, from how clear of it that one lies.
     val reached = { at: Int ->
-        val clear = (surface.clearance(curve.point(knots[at])) - tolerance.linear) / speed
+        val p = curve.point(knots[at])
+        val clear = if (proven != null) {
+            provenClear(
+                proven,
+                p,
+                (knots[min(at + 1, knots.lastIndex)] - knots[at]) * speed,
+                (knots.last() - knots[at]) * speed,
+                tolerance,
+            ) /
+                speed
+        } else {
+            (surface.clearance(p) - tolerance.linear) / speed
+        }
         (at + 1..knots.lastIndex).firstOrNull { knots[it] - knots[at] > clear } ?: knots.size
     }
     return generateSequence(0 to reached(0)) { (at, next) ->
         max(next - 1, at + 1).takeIf { it < knots.lastIndex }?.let { it to reached(it) }
     }
         .filter { (at, next) -> next == at + 1 }.map { it.first }.toList()
+}
+
+/**
+ * How far clear of a surface whose bends are [proven] [p] lies, proven ([SurfaceBends.clearOf]): nothing where it is not
+ * shown clear by the [step] to the next place asked, else that step doubled while still shown clear, up to the [rest]
+ * of the way. An offset's base, searched for its nearest, showed nothing of how far off its offset lies: a point on a
+ * cup's inside wall lies the wall's thickness off its outside, and the search's bound, less that thickness, was none.
+ */
+private fun provenClear(proven: SurfaceBends, p: Vec3, step: Double, rest: Double, tolerance: Tolerance): Double {
+    if (step <= 0.0 || !proven.clearOf(p, step + tolerance.linear)) return 0.0
+    var clear = step
+    while (clear < rest && proven.clearOf(p, 2 * clear + tolerance.linear)) clear *= 2
+    return clear
 }
 
 /**

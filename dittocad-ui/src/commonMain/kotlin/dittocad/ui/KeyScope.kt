@@ -1,6 +1,7 @@
 package dittocad.ui
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.ControlCamera
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -14,6 +15,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
  * as an entry: its name, its icon, and when it is on; the entries go from the most particular to everywhere, last.
  */
 enum class KeyScope(val title: String, val icon: ImageVector, val isOn: (Workspace) -> Boolean, val ofPicks: Boolean = false) {
+    BUG_REPORT("In a bug report", Icons.Outlined.BugReport, { it.reporting?.draft != null }),
     FILE_PICKER("In the file picker", Icons.Outlined.FolderOpen, { it.picking }),
     MOVE_TOOL("In a tool", Icons.Outlined.OpenWith, { it.front?.toolOpen == true }),
     SKETCH("In a sketch", Icons.Outlined.Draw, { it.front?.view?.sketch?.feature != null }),

@@ -17,8 +17,14 @@ private val pretty = Json { prettyPrint = true }
  * build's default ([version] null).
  */
 internal fun legacyFile(part: Part, version: Int?): String {
-    val saved = Json.parseToJsonElement(DocumentFormat.encode(Document.of(part))).jsonObject
+    val saved = DocumentFormat.parse(DocumentFormat.encode(Document.of(part)))
     val fields = saved.getValue("parts").jsonArray.single().jsonObject - "id" - "name"
     val head = mapOf("format" to JsonPrimitive(Document.FORMAT)) + listOfNotNull(version?.let { "version" to JsonPrimitive(it) })
     return pretty.encodeToString(JsonObject.serializer(), JsonObject(head + fields)) + "\n"
 }
+
+/**
+ * The tree [document]'s file holds, as JSON text a test can search for a key or a value in, as `"z"` or `"apart": true`.
+ * Files themselves are YAML (DocumentFormat.encode); JSON is YAML too, so this text reads back as a file does.
+ */
+internal fun jsonOf(document: Document): String = pretty.encodeToString(JsonObject.serializer(), DocumentFormat.treeOf(document)) + "\n"

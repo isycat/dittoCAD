@@ -2,7 +2,8 @@ package dittocad.ui
 
 import androidx.compose.runtime.Composable
 import dittocad.exchange.fileText
-import dittocad.model.document.ProjectFolder
+import dittocad.model.document.ProjectFiles
+import dittocad.model.document.ProjectPieces
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.awaitClose
@@ -87,32 +88,66 @@ class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
 
     override fun placeIn(folder: String, name: String, form: FileForm): String = File(folder, "$name.${form.extension}").path
 
-    override suspend fun readFolder(place: String): Map<String, String> = withContext(Dispatchers.IO) {
-        val folder = File(place).absoluteFile.parentFile
+    override suspend fun chooseProject(title: String): String? =
+        picker.ask(PickerRequest(title, PickerMode.SAVE, listOf(PROJECT), ProjectFiles.ROOT))?.toString()
+
+    override suspend fun readProject(place: String): Map<String, String> = withContext(Dispatchers.IO) {
+        val root = File(place).absoluteFile
+        val folder = root.parentFile
         try {
-            filesIn(folder).filter {
-                it.endsWith(JSON) || it == ProjectFolder.ROOT
-            }.associateWith { fileText(File(folder, it).readBytes()) }
+            ProjectFiles.own(filesIn(folder), root.name).associateWith { fileText(File(folder, it).readBytes()) }
         } catch (failed: IOException) {
             throw FileFailure("${folder.path} could not be read: ${failed.message}", failed)
         }
     }
 
-    override suspend fun writeFolder(place: String, files: Map<String, String>) = withContext(Dispatchers.IO) {
+    override suspend fun writeProject(place: String, files: Map<String, String>, gone: Set<String>?) = withContext(Dispatchers.IO) {
         val folder = File(place).absoluteFile.parentFile
         try {
             files.forEach { (at, text) -> replace(File(folder, at).also { it.parentFile.mkdirs() }, text.encodeToByteArray()) }
-            ProjectFolder.stale(filesIn(folder).toSet(), files.keys).forEach { File(folder, it).delete() }
-            // A folder a part or an assembly no longer has goes, where nothing else is left in it.
-            folder.walkBottomUp().filter { it != folder && it.isDirectory && it.list()?.isEmpty() == true }.forEach(File::delete)
+            (gone ?: ProjectFiles.stale(filesIn(folder).toSet(), files.keys)).forEach { File(folder, it).delete() }
+            emptiedIn(folder)
         } catch (failed: IOException) {
             throw FileFailure("${folder.path} could not be written: ${failed.message}", failed)
         }
     }
 
+    override suspend fun openPiece(place: String, piece: String): ProjectPieces.Opened = withContext(Dispatchers.IO) {
+        val root = File(place).absoluteFile
+        val folder = root.parentFile
+        try {
+            ProjectPieces.open(FolderSource(folder), root.name, File(piece).absoluteFile.relativeTo(folder).invariantSeparatorsPath)
+        } catch (failed: IOException) {
+            throw FileFailure("${folder.path} could not be read: ${failed.message}", failed)
+        }
+    }
+
+    override suspend fun projectOf(place: String): String? {
+        val directories = withContext(Dispatchers.IO) { generateSequence(File(place).absoluteFile.parentFile) { it.parentFile }.toList() }
+        for (directory in directories) {
+            val names = withContext(Dispatchers.IO) { directory.list()?.filter { it.endsWith(".${ProjectFiles.EXTENSION}") }.orEmpty() }
+            val found = withContext(Dispatchers.IO) {
+                ProjectFiles.rootOf(names) { name ->
+                    runCatching { ProjectFiles.saysProject(headOf(File(directory, name))) }.getOrDefault(false)
+                }
+            }
+            when (found) {
+                is ProjectFiles.Root.At -> return File(directory, found.name).path
+                // Which of several is meant is asked, never guessed (FEAT-22).
+                is ProjectFiles.Root.Choose -> return picker.ask(
+                    PickerRequest("Open which project?", PickerMode.OPEN, listOf(PROJECT), start = directory.toPath()),
+                )?.toString()
+                ProjectFiles.Root.None -> Unit
+            }
+        }
+        return null
+    }
+
     override suspend fun write(bytes: ByteArray, name: String, place: String?, form: FileForm): SavedFile? {
         val file = place?.let(::File)
-            ?: picker.ask(PickerRequest("Save as ${form.kind}", PickerMode.SAVE, listOf(typeOf(form)), fileNameOf(name)))?.toFile()
+            ?: picker.ask(
+                PickerRequest("Export as ${form.extension.uppercase()}", PickerMode.SAVE, listOf(typeOf(form)), fileNameOf(name)),
+            )?.toFile()
             ?: return null
         withContext(Dispatchers.IO) {
             try {
@@ -159,13 +194,30 @@ class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
     }
 
     private companion object {
-        const val JSON = ".json"
+        val PROJECT = FileType("dittoCAD projects", listOf(ProjectFiles.EXTENSION))
+
+        /** The first lines of [file], where a project's own file says so, read without reading it whole. */
+        fun headOf(file: File): String = file.bufferedReader().use { reader ->
+            generateSequence { reader.readLine() }.takeWhile(ProjectFiles::isHeadLine).joinToString("\n")
+        }
 
         /** [file] made [bytes], written whole beside it first, so a reader never sees it half written. */
         fun replace(file: File, bytes: ByteArray) {
             val writing = File(file.path + ".writing")
             writing.writeBytes(bytes)
             Files.move(writing.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        }
+
+        /** A directory under [folder] a part or an assembly no longer has goes, where nothing else is left in it. */
+        fun emptiedIn(folder: File) = folder.walkBottomUp().onEnter { it == folder || !it.name.startsWith(".") }
+            .filter { it != folder && it.isDirectory && it.list()?.isEmpty() == true }.forEach(File::delete)
+
+        /** The project's files under [folder] as a piece reads them, one by one; hidden folders such as `.git` passed over. */
+        class FolderSource(private val folder: File) : ProjectPieces.Source {
+            override fun read(place: String): String = fileText(File(folder, place).readBytes())
+
+            override fun list(folder: String): List<String> = File(this.folder, folder).listFiles().orEmpty()
+                .filter { !it.name.startsWith(".") }.map { if (it.isDirectory) it.name + "/" else it.name }.sorted()
         }
 
         /** The places of the files in [folder] and the folders in it, parted by `/`, hidden folders such as `.git` passed over. */
@@ -187,6 +239,6 @@ class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
             }
         }
 
-        val OPENED = FileType("dittoCAD documents, STEP and DXF files", FileForm.OPENED)
+        val OPENED = FileType("dittoCAD documents, STEP, DXF and another app files", FileForm.OPENED)
     }
 }

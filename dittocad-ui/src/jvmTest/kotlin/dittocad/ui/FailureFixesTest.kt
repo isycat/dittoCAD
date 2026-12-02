@@ -115,6 +115,29 @@ class FailureFixesTest {
         assertEquals(SIZE_SEARCHING, said.firstOrNull(), "said as it starts")
     }
 
+    /**
+     * A fix searching aside says so on its own button for as long as the search runs, and cannot be pressed again
+     * meanwhile; the button is itself again once the size is found (owner, 2026-12-02: no response for a minute).
+     */
+    @Test
+    fun aFixsButtonSaysItIsWorkingUntilItsSearchEnds() {
+        val edge = EdgeReference(FaceReference("F1.side0"), FaceReference("F1.top"))
+        val held = ArrayList<() -> Unit>()
+        val holding = object : Evaluations by EvaluateNow {
+            override fun <T : Any> runAside(work: () -> T, done: (T) -> Unit) {
+                held += { done(work()) }
+            }
+        }
+        val session = Session(block.adding("round", BlendFeature(listOf(edge), "300 mm")).first, "block", evaluations = holding)
+        val fix = session.fixing(LARGEST)
+        assertEquals(null, fix.working(), "the button is itself before it is pressed")
+        fix.apply()
+        assertEquals(SIZE_SEARCHING, session.fixing(LARGEST).working(), "the button says it is searching at once")
+        held.single()()
+        assertEquals(emptyList(), session.evaluation.problems, "as large as fits, it holds")
+        assertEquals(null, session.view.fixWorking, "searched, no fix is working")
+    }
+
     @Test
     fun aFaceTurnedTooFarTurnsAsFarAsItGoesInAClick() {
         val hinge = RotationAxis.Edge(EdgeReference(FaceReference("F1.top"), FaceReference("F1.side0")))

@@ -42,6 +42,15 @@ internal object MeshWork {
     fun dividedOne() {
         divided++
     }
+
+    /** How many pieces of a face's boundary were weighed against a row of the pattern it is seeded in: counted, never timed. */
+    @Volatile
+    var weighed = 0L
+        private set
+
+    fun weighedOne() {
+        weighed++
+    }
 }
 
 /**

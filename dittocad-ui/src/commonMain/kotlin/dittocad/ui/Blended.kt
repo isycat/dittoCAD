@@ -1,3 +1,6 @@
+// It walks the edges of solids where they stand, answering keys ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import dittocad.kernel.topology.EdgeChains
@@ -10,6 +13,7 @@ import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
 
 /** What a blend is made on: [edges] between two faces each, [faces], every edge round each, and [bodies], every edge of each. */
 data class Blended(val edges: List<EdgeKey>, val faces: List<FaceKey> = emptyList(), val bodies: List<BodyId> = emptyList()) {
@@ -27,7 +31,7 @@ fun Session.blend(picked: Blended, shape: BlendShape) {
     val chains = chainsIn(keyed)
     val chained = chains.flatMap { it.second }.toSet()
     val named = keyed.filter { it !in chained }.mapNotNull(::edgeReferenceOf).distinct()
-    val faces = picked.faces.map { FaceReference(it.face.name.value) }.distinct()
+    val faces = picked.faces.map { FaceReference(it.name.value) }.distinct()
     if (keyed.isEmpty() && faces.isEmpty() && picked.bodies.isEmpty()) return
     val blend = BlendFeature(named, BLEND_SIZE, shape, faces, picked.bodies.distinct(), chains = chains.map { it.first })
     add(shape.word.replaceFirstChar(Char::uppercase), blend)

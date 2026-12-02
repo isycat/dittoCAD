@@ -54,6 +54,13 @@ internal class Joint(
     val past: Past? = null,
     /** Edges at the vertex that the blends cover whole, as a short edge two blends meet over ([PartedCorner]). */
     val gone: Set<Edge> = emptySet(),
+    /**
+     * Vertices the joint places only as nearly as the faces it joins across meet, as a file's faces that run on into each
+     * other meet only as nearly as it fits: how far the blends' contacts may end from each.
+     */
+    val loose: Map<Vertex, Double> = emptyMap(),
+    /** Edges the joint lays between its [loose] vertices, each lying off the blends' faces no further than those miss. */
+    val looseEdges: Map<Edge, Double> = emptyMap(),
 )
 
 /**

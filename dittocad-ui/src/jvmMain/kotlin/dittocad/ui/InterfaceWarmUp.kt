@@ -73,14 +73,14 @@ private class WarmUp(private val session: Session) : AutoCloseable {
 
     // A face of each feature: a face its maker sizes, and one no size of its maker moves, which a pick shows the handle
     // of a face move for (the code block's), so a first pick of either kind composes nothing cold.
-    private val faces = session.scene.faces.distinctBy { makerOf(it.face.name) }
+    private val faces = session.scene.faces.distinctBy { makerOf(it.name) }
     private val part = session.document.parts.first().id
 
     // Then, from the document as a whole, the part picked, as a click on it there picks it, and nothing: a first part
     // clicked on an assembly's model held the window's thread 58 ms on the local machine after the warm-up, composing the part's
     // inspector and its action bar cold (2026-11-26). Then back into the part, for the tabs shown after.
     private val picks: List<() -> Unit> = faces.map { face -> { session.view.select(Selection.Faces(listOf(face))) } } +
-        listOf(Selection.Feature(makerOf(faces.first().face.name)), Selection.Empty).map { { session.view.select(it) } } +
+        listOf(Selection.Feature(makerOf(faces.first().name)), Selection.Empty).map { { session.view.select(it) } } +
         listOf(
             { session.view.enterPart(null) },
             { session.view.select(Selection.Part(part)) },

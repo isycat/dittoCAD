@@ -19,7 +19,6 @@ import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.facePointAt
 import dittocad.viewport.FaceKey
-import dittocad.viewport.drawnAt
 import kotlin.test.Test
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -88,7 +87,7 @@ class JointPlacedLinksTest {
         )
         // The pin's face stands where its volume does; it is drawn through its placement.
         val round = round(pin)
-        val origin = session.view.shown.drawnAt(round.body, (round.face.surface as Cylinder).frame.origin)
+        val origin = (session.view.shown.asDrawn(round).analytic as Cylinder).frame.origin
         assertTrue(((origin - Vec3(10.0, 20.0, 0.0)) cross Vec3.Z).length < 1e-6, "the pin follows the hole: $origin")
         assertTrue((markAt() - pinTop()).length <= WRITTEN, "and the point the pin: ${markAt()} against ${pinTop()}")
     }

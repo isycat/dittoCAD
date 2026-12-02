@@ -15,7 +15,6 @@ import dittocad.model.evaluation.Joining
 import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Ray
-import dittocad.viewport.placementOf
 import kotlin.math.PI
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -437,7 +436,7 @@ class JoinTest {
         val (mine, theirs) = faces.partition { session.view.drawing.partOf(it.body) == p2 }
         val every = mine.flatMap { one -> theirs.mapNotNull { other -> everyPairFit(other, one)?.let { Triple(other, one, it) } } }
             .minByOrNull { it.third.second }
-        val best = JointSearch(mine, theirs, session.view.shown::placementOf) { true }.best
+        val best = JointSearch(mine, theirs) { true }.best
         assertEquals(every?.let { Triple(it.first, it.second, it.third.first) }, best, "at $where, turned $turned")
         return every != null
     }
@@ -463,8 +462,7 @@ class JoinTest {
     }
 
     // A face's surface where it is drawn: its volume's own, carried through the volume's placement.
-    private fun drawnSurface(key: FaceKey): Surface =
-        session.view.shown.placementOf(key.body)?.let(key.face.surface::transformed) ?: key.face.surface
+    private fun drawnSurface(key: FaceKey): Surface = checkNotNull(session.view.shown.asDrawn(key).analytic)
 
     private fun reachOf(key: FaceKey): Double {
         val middle = faceMiddle(key)

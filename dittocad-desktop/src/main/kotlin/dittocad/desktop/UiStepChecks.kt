@@ -32,7 +32,7 @@ internal const val STEP_ROUND_TRIP_CHECK = "step-round-trip"
 internal fun UiRun.stepRoundTrip(): String {
     val before = workspace.shown
     val files = checkNotNull(workspace.files) { "The desktop opens files" }
-    val folder = Files.createTempDirectory("step-round-trip").toFile()
+    val folder = checkFolder("step-round-trip").toFile()
     val plain = File(folder, "$PLAIN.step")
     val kept = File(folder, "$KEPT.step")
     step("writing the plate's STEP files") {

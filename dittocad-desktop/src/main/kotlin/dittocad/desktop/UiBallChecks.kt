@@ -1,3 +1,6 @@
+// It checks solids where they stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.desktop
 
 import androidx.compose.ui.geometry.Offset
@@ -7,6 +10,8 @@ import dittocad.ui.Selection
 import dittocad.ui.StandardView
 import dittocad.ui.change
 import dittocad.ui.frame
+import dittocad.ui.newDocument
+import dittocad.viewport.InPart
 import dittocad.viewport.Picking
 
 internal const val BALL_ONE_FACE_CHECK = "ball-one-face"

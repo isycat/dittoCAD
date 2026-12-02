@@ -446,13 +446,17 @@ object Rounds {
      * after them ([resizedUnder]).
      */
     fun resize(body: Body, faces: Set<FaceName>, radius: Double, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = outcomeOf {
-        resizedUnder(body, faces, radius, tolerance) ?: resizedUnderLaid(body, faces, radius, tolerance) ?: run {
-            val all = withSwept(body, tolerance)
-            val chains = chainsOf(all, faces).flatMap { piecesOf(body, it, all, tolerance) }.distinctBy { chain -> chain.map { it.face } }
-            // An edge the fillets parted where pieces of one of them met is whole again under it, as it was before.
-            val bare = removed(body, chains.flatten(), tolerance).withSplitEdgesJoined(tolerance.over(body))
-            rounded(bare, body, chains, radius, tolerance)
-        }
+        FullRounds.resized(body, faces, radius, tolerance) ?: resizedUnder(body, faces, radius, tolerance)
+            ?: resizedUnderLaid(body, faces, radius, tolerance)
+            ?: run {
+                val all = withSwept(body, tolerance)
+                val chains = chainsOf(all, faces).flatMap {
+                    piecesOf(body, it, all, tolerance)
+                }.distinctBy { chain -> chain.map { it.face } }
+                // An edge the fillets parted where pieces of one of them met is whole again under it, as it was before.
+                val bare = removed(body, chains.flatten(), tolerance).withSplitEdgesJoined(tolerance.over(body))
+                rounded(bare, body, chains, radius, tolerance)
+            }
     }
 
     /**
@@ -589,11 +593,15 @@ object Rounds {
         MoveWork.readied++
         val all = withSwept(body, tolerance)
         val beside = all.filter { round -> faces.any { it in round.sides.first || it in round.sides.second } }
-        // A fillet laid over one beside the faces rounds an edge of it: it comes off first, and goes back after it.
+        // A fillet laid over one beside the faces rounds an edge of it: it comes off first, and goes back after it. Only
+        // those come off: where one of them comes off only with others laid back on what is left ([removeFromUnder]), the
+        // edit has no sharp body to work on. Those others lie away from the faces, and taking them off and laying them
+        // back cost seconds for a drag that was refused all the same.
         val held = generateSequence(beside) { held -> (held + laterThan(all, held)).distinct().takeIf { it.size > held.size } }.last()
         val chains = underFirst(chainsOf(all, held.mapTo(HashSet()) { it.face }))
         val taken = when {
-            held.size > beside.size -> takenOff(body, held.mapTo(HashSet()) { it.face }, tolerance) { withSwept(it, tolerance) }
+            held.size > beside.size ->
+                takenOff(body, held.mapTo(HashSet()) { it.face }, tolerance, laidBack = false) { withSwept(it, tolerance) }
             else -> Sharp(removed(body, chains.flatten(), tolerance), chains)
         }
         // An edge the fillets parted where pieces of one of them met is whole again under it, as it was before.
@@ -930,12 +938,12 @@ internal class Swept(
             val arcs = loop.coedges.map { it.edge }.mapNotNull { edge ->
                 val circle = arcOf(edge, within(edge)) ?: return@mapNotNull null
                 val out = (edge.midpoint - circle.frame.origin).normalized()
-                (edge to circle).takeIf { (face.normalAt(edge.midpoint) cross out).length <= SQUARE }
+                (edge to circle).takeIf { (face.normalAtMiddleOf(edge) cross out).length <= SQUARE }
             }
             // A circle's own radius is the one the file meant; a spline's is as near it as the file wrote its points.
             val (first, circle) = arcs.sortedBy { it.first.curve !is Circle }.firstOrNull()
                 ?: return pipe?.let { piped(face, it, loop.coedges.first().edge.midpoint) }
-            val convex = ((first.midpoint - circle.frame.origin) dot face.normalAt(first.midpoint)) > 0.0
+            val convex = ((first.midpoint - circle.frame.origin) dot face.normalAtMiddleOf(first)) > 0.0
             return Swept(circle.radius, arcs.map { it.first }.toSet(), sweepOf(first, circle), convex)
                 .takeIf { arcs.all { (edge, arc) -> ofRadius(edge, arc, circle.radius, within(edge)) } }
         }

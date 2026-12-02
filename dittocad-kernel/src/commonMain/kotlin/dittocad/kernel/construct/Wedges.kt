@@ -292,10 +292,7 @@ internal object Wedges {
      * across it, or never meet. Taken off, it leaves a flat end there (decided 2026-12-02). Null where it is not one.
      */
     private fun farOf(face: Face, axis: Frame, n1: Vec3, n2: Vec3): Vec3? {
-        // Each times 1 + n1.n2 / radius: how far past the arc's middle the walls meet, and how far apart its rails lie.
-        val closes = (n1 + n2).length - (1.0 + (n1 dot n2))
-        val across = (n1 - n2).length * (1.0 + (n1 dot n2))
-        if (closes <= across && (n1 + n2).length > PARALLEL) return null
+        if (!fullBetween(n1, n2)) return null
         val middle = (axis.z cross (n1 - n2)).normalized()
         return if (face.edges.flatMap(::samples).sumOf { (it - axis.origin) dot middle } < 0.0) -middle else middle
     }
@@ -313,6 +310,17 @@ internal object Wedges {
         val far = farOf(byName.getValue(round.face), axis, n1, n2) ?: return null
         if (abs(abs(plane.frame.z dot far) - 1.0) > SAME) return null
         return Face(face.surface, face.forward, face.loops, FaceName("${round.face.value}$END"), face.origins + round.face)
+    }
+
+    /**
+     * Whether a round between walls whose outward normals, square to its axis, are [n1] and [n2] is a full round: its
+     * walls would meet further past the middle of its arc than they lie apart across it, or never meet.
+     */
+    fun fullBetween(n1: Vec3, n2: Vec3): Boolean {
+        // Each times 1 + n1.n2 / radius: how far past the arc's middle the walls meet, and how far apart its rails lie.
+        val closes = (n1 + n2).length - (1.0 + (n1 dot n2))
+        val across = (n1 - n2).length * (1.0 + (n1 dot n2))
+        return closes > across || (n1 + n2).length <= PARALLEL
     }
 
     /** Whether any of [rounds] on [body] is a full round, one that comes off as a flat end at its far point ([farOf]). */

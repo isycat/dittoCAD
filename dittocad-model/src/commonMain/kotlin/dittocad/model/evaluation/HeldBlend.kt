@@ -1,9 +1,11 @@
 package dittocad.model.evaluation
 
 import dittocad.exchange.archive.PackedText
+import dittocad.exchange.step.ImportedSolid
 import dittocad.exchange.step.StepExport
 import dittocad.exchange.step.StepSolid
 import dittocad.kernel.construct.ChamferMoves
+import dittocad.kernel.construct.FullRounds
 import dittocad.kernel.construct.Heals
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.facesReadAsRound
@@ -40,6 +42,16 @@ internal class HeldBlend(val faces: Set<FaceName>, val size: Double, val second:
         val second = beside.firstOrNull { it in sides.second } ?: sides.second.firstOrNull()
         if (first == null || second == null) null else name to (first to second)
     }
+}
+
+/** A solid a part's file holds, as the file has it, its faces named on the part under [scope]. */
+internal data class FileSolid(val scope: String, val solid: ImportedSolid)
+
+/** The solids this part's files hold, as each file has them ([solidsOf]); a file that cannot be read holds none. */
+internal fun Part.fileSolids(solidsOf: (PackedText) -> List<ImportedSolid>): List<FileSolid> = features.flatMap { feature ->
+    val read = feature.definition as? ImportedFeature
+    if (read == null || !read.fromFile) return@flatMap emptyList()
+    runCatching { solidsOf(read.step) }.getOrDefault(emptyList()).map { FileSolid("${feature.id.value}/", it) }
 }
 
 /**
@@ -117,6 +129,7 @@ internal class HeldBlends(
     private val definition: BlendFeature,
     private val tolerance: Tolerance,
     private val rows: List<SizedRow> = emptyList(),
+    private val files: () -> List<FileSolid> = ::emptyList,
 ) {
     private val read = HashMap<Body, List<HeldBlend>>()
 
@@ -140,6 +153,20 @@ internal class HeldBlends(
         }
     }
 
+    /**
+     * The faces, named on the part, of the blends the row holds on the solids its part's [files] hold, as each file has
+     * them, that the file made at [size] and [second]: those the row asks at the file's own size, wherever an edit since
+     * has moved their faces.
+     */
+    private fun filedAt(size: Double, second: Double): Set<FaceName> = files().flatMapTo(HashSet()) { (scope, solid) ->
+        val own = definition.unscoped(scope)
+        if (own.edges.isEmpty()) return@flatMapTo emptyList()
+        val near = maxOf(TOUCHING, solid.body.fit)
+        HeldBlends(own, tolerance, rows.map { SizedRow(it.definition.unscoped(scope), it.size) }).of(solid.body)
+            .filter { abs(it.size - size) <= near && abs(it.second - second) <= near }
+            .flatMap { blend -> blend.faces.map { FaceName(scope + it.value) } }
+    }
+
     /** The key a row's blends are kept with on a body by. */
     private data class HeldOn(val definition: BlendFeature, val tolerance: Tolerance, val rows: List<SizedRow>)
 
@@ -149,24 +176,58 @@ internal class HeldBlends(
      * none differs. A size within the solid's fit of the file's is the file's. Fillets that blends laid after them lie
      * over are made at [size] there and then, those over them coming off and going back over them, so the row holds
      * them as it holds the file's own.
+     *
+     * A full round has no radius apart from its walls. Where the row asks the size the file made it at, as the solids
+     * of its [files] have it ([filedAt]), it follows its walls wherever they were moved, as a wall dragged lands where it
+     * was dragged; only a size set in the row moves the walls.
      */
     fun offWhereResized(body: Body, size: Double, second: Double): Outcome<Body> {
         val near = maxOf(TOUCHING, body.fit)
-        val resized = of(body).filter { abs(it.size - size) > near || abs(it.second - second) > near }
+        val differing = of(body).filter { abs(it.size - size) > near || abs(it.second - second) > near }
+        val isFull = { blend: HeldBlend ->
+            definition.shape == BlendShape.FILLET && blend.faces.any { FullRounds.isFull(body, it, tolerance) }
+        }
+        val filed by lazy { filedAt(size, second) }
+        val resized = differing.filterNot { blend -> isFull(blend) && filed.containsAll(blend.faces) }
         if (resized.isEmpty()) return Outcome.Done(body)
+        // A full round has no radius apart from its walls: they move with it, the wall it rounds twice its radius thick.
+        val (full, rest) = resized.partition(isFull)
+        if (full.isNotEmpty()) return fullResized(body, full, rest.isNotEmpty(), size, second)
         // What comes off is the same whatever size the row asks: kept with the body, a search for the size that fits,
         // trying one size after another, takes it off once. Every face is read, so no body made from this one holds it.
-        val faces = resized.flatMapTo(HashSet()) { it.faces }
-        if (definition.shape == BlendShape.FILLET && Rounds.withLater(body, faces, tolerance).isNotEmpty()) {
-            return body.keptOrCarried(ResizedUnder(faces, size, tolerance)) {
+        val faces = rest.flatMapTo(HashSet()) { it.faces }
+        return if (definition.shape == BlendShape.FILLET && Rounds.withLater(body, faces, tolerance).isNotEmpty()) {
+            body.keptOrCarried(ResizedUnder(faces, size, tolerance)) {
                 Rounds.resize(body, faces, size, tolerance) to
                     body.faces.toSet()
             }
-        }
-        return body.keptOrCarried(TakenOff(definition.shape, faces, tolerance)) {
-            takenOff(definition.shape, body, faces, tolerance) to body.faces.toSet()
+        } else {
+            body.keptOrCarried(TakenOff(definition.shape, faces, tolerance)) {
+                takenOff(definition.shape, body, faces, tolerance) to body.faces.toSet()
+            }
         }
     }
+
+    /**
+     * [body] with the full rounds [full] made [size], their walls moved with them; where the row holds blends besides,
+     * [more], those taken off on what that made where they too are resized.
+     */
+    private fun fullResized(body: Body, full: List<HeldBlend>, more: Boolean, size: Double, second: Double): Outcome<Body> {
+        val faces = full.flatMapTo(HashSet()) { it.faces }
+        val walled = body.keptOrCarried(FullAt(faces, size, tolerance)) {
+            Rounds.resize(body, faces, size, tolerance) to body.faces.toSet()
+        }
+        return if (more &&
+            walled is Outcome.Done
+        ) {
+            HeldBlends(definition, tolerance, rows, files).offWhereResized(walled.value, size, second)
+        } else {
+            walled
+        }
+    }
+
+    /** The key the full rounds [faces] made at [size], their walls moved with them, are kept with on a body by. */
+    private data class FullAt(val faces: Set<FaceName>, val size: Double, val tolerance: Tolerance)
 
     /** The key the fillets [faces] made at [size] under the blends laid over them are kept with on a body by. */
     private data class ResizedUnder(val faces: Set<FaceName>, val size: Double, val tolerance: Tolerance)

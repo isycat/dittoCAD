@@ -54,7 +54,7 @@ internal class Recovery(private val folder: Path, private val now: () -> Long = 
             kept["$index.$TITLE"] = session.title
             session.place?.let { kept["$index.$PLACE"] = it }
             kept["$index.$CAMERA"] = cameraWords(session.view.worldCamera)
-            val state = folder.resolve("$index-state.json").also { it.writeText(session.recoveryState()) }
+            val state = folder.resolve("$index-state.yaml").also { it.writeText(session.recoveryState()) }
             kept["$index.$STATE"] = state.toString()
         }
         kept[COUNT] = workspace.documents.size.toString()

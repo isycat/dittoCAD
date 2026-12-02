@@ -16,6 +16,7 @@ import dittocad.ui.SketchCommands
 import dittocad.ui.SketchTool
 import dittocad.ui.Target
 import dittocad.ui.editSketch
+import dittocad.ui.newDocument
 import dittocad.ui.newSketch
 import dittocad.ui.sketchOf
 import kotlin.math.PI

@@ -1,3 +1,7 @@
+// It checks solids where they stand ([InPart]).
+// It checks where bodies are drawn from where they stand.
+@file:OptIn(MeshPlacing::class, InPart::class)
+
 package dittocad.desktop
 
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -14,6 +18,9 @@ import dittocad.ui.INSTANCE
 import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.ui.frame
+import dittocad.ui.newDocument
+import dittocad.viewport.InPart
+import dittocad.viewport.MeshPlacing
 import java.awt.event.KeyEvent
 import kotlin.math.abs
 

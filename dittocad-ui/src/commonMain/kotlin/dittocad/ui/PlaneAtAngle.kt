@@ -1,3 +1,6 @@
+// It makes a plane about an edge where the edge's solid stands, where the plane is written ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import dittocad.code.units.Dimension
@@ -19,6 +22,7 @@ import dittocad.model.evaluation.cornerAt
 import dittocad.model.evaluation.facePointAt
 import dittocad.model.evaluation.facingWay
 import dittocad.viewport.EdgeKey
+import dittocad.viewport.InPart
 import kotlin.math.abs
 
 /**
@@ -137,7 +141,7 @@ internal object PlaneAtAngle {
 
     /** About straight [edge]: from a flat face it bounds, its middle the line's point, turned out of the volume as the angle grows. */
     private fun Session.aboutEdge(edge: EdgeKey): About? {
-        if (edge.edge.curve !is Line) return null
+        if (!edge.isAlong(Line::class)) return null
         val (start, end) = edge.edge.startVertex.position to edge.edge.endVertex.position
         val along = (end - start).normalized()
         val middle = (start + end) / 2.0

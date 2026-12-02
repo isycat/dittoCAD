@@ -24,7 +24,7 @@ internal const val SAVE_AND_OPEN_CHECK = "save-and-open"
 internal fun UiRun.saveAndOpen(): String {
     val before = workspace.shown
     val files = checkNotNull(workspace.files) { "The desktop opens files" }
-    val file = File(Files.createTempDirectory("save-and-open").toFile(), "kept.dittocad")
+    val file = File(checkFolder("save-and-open").toFile(), "kept.dittocad")
     step("writing the block's file") { file.writeText(DocumentFormat.encode(block(FIRST))) }
     val opened = openedFrom(files, file)
     if (!settles("the block drawn $FIRST mm deep") { depthOf(opened) == FIRST }) {

@@ -47,7 +47,7 @@ caps	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/WholeFaces.k
 caps	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	MOST_DECIMALS	6
 caps	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	MOST_DIGITS	9
 caps	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Material.kt	MOST_GLOW	10.0
-caps	dittocad-model/src/commonMain/kotlin/dittocad/model/document/ProjectFolder.kt	LONGEST_NAME	60
+caps	dittocad-model/src/commonMain/kotlin/dittocad/model/document/ProjectFiles.kt	LONGEST_NAME	40
 caps	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/BlendsAsFeatures.kt	MOST_PLACES	9
 caps	dittocad-model/src/commonMain/kotlin/dittocad/model/evaluation/Sizes.kt	MOST_PLACES	9
 caps	dittocad-numbers/src/commonMain/kotlin/dittocad/numbers/PiNode.kt	GUARD_ALLOWANCE	64
@@ -1398,7 +1398,7 @@ thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/WholeF
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/AssemblyHolding.kt	KEPT	4
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	DECIMALS	4
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	PLANE_PLACES	3
-thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	VERSION	146
+thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/Document.kt	VERSION	147
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/DocumentFormat.kt	ADDS	26
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/DocumentFormat.kt	AFTER_COMPOSITES	128
 thresholds	dittocad-model/src/commonMain/kotlin/dittocad/model/document/DocumentFormat.kt	COMBINE_CHILDREN	71

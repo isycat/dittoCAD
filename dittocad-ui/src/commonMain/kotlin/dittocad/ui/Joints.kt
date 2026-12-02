@@ -1,3 +1,6 @@
+// It works out joints where each face's solid stands and draws them where the face is ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import dittocad.constraints.Motion
@@ -30,10 +33,11 @@ import dittocad.model.evaluation.changedFrom
 import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
 import dittocad.viewport.Ray
 import dittocad.viewport.drawnAlong
 import dittocad.viewport.drawnAt
-import dittocad.viewport.placementOf
+import dittocad.viewport.inPart
 import kotlin.math.abs
 
 /** The document's parts placed so its joints hold, as each part is made now. */
@@ -75,9 +79,7 @@ internal fun Session.addStops() {
     val along = directionOf(other)
     val slides = normal != null && along != null && (normal cross along).length <= SQUARE
     val stops = if (slides) {
-        val back = view.shown.placementOf(one.body)?.inverse()
-        val middle = drawnMiddle(other)
-        val now = abs(checkNotNull(plane).signedDistance(back?.point(middle) ?: middle))
+        val now = abs(checkNotNull(plane).signedDistance(view.shown.asDrawn(one).inPart(drawnMiddle(other))))
         Joint(freeName(SLIDE, document.joints.map { it.name }), a, b, JointKind.SLIDE_STOPS, startingSize(0.0), startingSize(now))
     } else {
         val (u, w) = directionOf(one) to along
@@ -116,7 +118,7 @@ private fun Session.directionOf(key: FaceKey): Vec3? = when (val surface = key.f
     is Plane -> surface.frame.z
     is Cylinder -> surface.frame.z
     else -> null
-}?.let { view.shown.drawnAlong(key.body, it) }
+}?.let(view.shown.asDrawn(key)::drawnAlong)
 
 /**
  * Sets the document's joints to [joints] and places its parts so they hold: kept where joint [checked] holds, else left
@@ -163,7 +165,7 @@ internal fun Session.jointFacesAt(joint: Joint): List<Vec3> = listOf(joint.a, jo
 internal fun Session.partFaceOf(key: FaceKey) = partFaceOf(key, view.drawing)
 
 /** [key]'s face as the face of the part [drawing] says its body is of. */
-internal fun partFaceOf(key: FaceKey, drawing: Drawing) = PartFace(drawing.partOf(key.body), FaceReference(key.face.name.value))
+internal fun partFaceOf(key: FaceKey, drawing: Drawing) = PartFace(drawing.partOf(key.body), FaceReference(key.name.value))
 
 /**
  * The parts placed so the links holding their places and then the joints hold, found as an evaluation ends, off the

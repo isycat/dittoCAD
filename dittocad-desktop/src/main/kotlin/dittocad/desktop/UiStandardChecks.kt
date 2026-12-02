@@ -1,3 +1,6 @@
+// It checks solids where they stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.desktop
 
 import dittocad.kernel.geometry.Plane
@@ -14,7 +17,9 @@ import dittocad.ui.Session
 import dittocad.ui.Tab
 import dittocad.ui.change
 import dittocad.ui.groupOf
+import dittocad.ui.newDocument
 import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
 import java.awt.event.KeyEvent
 import kotlin.math.abs
 
@@ -46,6 +51,13 @@ internal fun UiRun.selectionGroups(): String {
     ) {
         fail("$name: group 1 picked, \"$GROUP_ONE\" is not shown")
     }
+    // Pressed again, the group selected already is framed: the view turns to stand on the first top.
+    val before = step("the view before") { session.view.camera }
+    key(KeyEvent.VK_1, '1', "1 again")
+    if (!settles("the first top framed") { session.view.camera != before }) fail("$name: 1 pressed again left the view where it was")
+    if (step("the selection") { session.view.selection } != Selection.Faces(listOf(tops[0]))) {
+        fail("$name: 1 pressed again changed the selection to ${session.view.selection}")
+    }
     shiftHeld = true
     try {
         key(KeyEvent.VK_2, '2', "Shift+2")
@@ -57,7 +69,8 @@ internal fun UiRun.selectionGroups(): String {
     key(KeyEvent.VK_ESCAPE, what = "Escape")
     withCtrl { key(KeyEvent.VK_3, what = "Ctrl+3, nothing picked") }
     if (step("group 3") { session.groupOf(EMPTY_GROUP) } != null) fail("$name: Ctrl+3 with nothing picked made group 3")
-    return "Ctrl+1 and Ctrl+2 kept two tops; 1 picked the first again, named \"$GROUP_ONE\"; Shift+2 added the second"
+    return "Ctrl+1 and Ctrl+2 kept two tops; 1 picked the first again, named \"$GROUP_ONE\", and pressed again framed it; " +
+        "Shift+2 added the second"
 }
 
 internal const val ESCAPE_STEPS_CHECK = "escape-steps"

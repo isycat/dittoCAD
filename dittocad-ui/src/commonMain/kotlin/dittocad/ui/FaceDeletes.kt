@@ -43,7 +43,7 @@ private fun Session.deleteMakersOf(faces: List<FaceKey>, whole: List<FaceName>) 
             feature == null -> next to healing
             // A solid read from a file reads nothing to take a face from: the faces go from the solid, the gap healed.
             (feature.definition as? ImportedFeature)?.fromFile == true -> {
-                val named = of.map { it.face.name } + whole.filter { makerOf(it) == maker }
+                val named = of.map { it.name } + whole.filter { makerOf(it) == maker }
                 val deleting = FaceDeleteFeature(named.distinct().map { FaceReference(it.value) })
                 next.adding(DELETED_FACES, deleting, element = feature.element).let { (added, id) -> added to healing + id }
             }
@@ -56,7 +56,7 @@ private fun Session.deleteMakersOf(faces: List<FaceKey>, whole: List<FaceName>) 
         val more = refused.instead.filterNot { it in whole }
         if (more.isNotEmpty()) {
             deleteMakersOf(faces, whole + more)
-            view.announce("Delete ${(faces.map { it.face.name } + whole + more).distinct().size} faces together")
+            view.announce("Delete ${(faces.map { it.name } + whole + more).distinct().size} faces together")
         }
         more.isNotEmpty()
     }
@@ -65,7 +65,7 @@ private fun Session.deleteMakersOf(faces: List<FaceKey>, whole: List<FaceName>) 
 /** The part with [feature] no longer making the faces [picked] of the volumes [targets] it acts on. */
 private fun Part.without(feature: Feature, picked: List<FaceKey>, targets: List<BodyId>): Part {
     val trimmed = picked.flatMap {
-        referencesOf(it.face.name)
+        referencesOf(it.name)
     }.fold<FeatureReference, FeatureDefinition?>(feature.definition) { left, reference ->
         left?.without(reference)
     }

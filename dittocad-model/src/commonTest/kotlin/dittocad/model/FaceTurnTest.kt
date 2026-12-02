@@ -84,7 +84,7 @@ class FaceTurnTest {
     @Test
     fun aTurnIsSavedAndReadBackAsItWasWritten() {
         val part = turned("tilt")
-        val read = DocumentFormat.decode(DocumentFormat.encode(Document.of(part))).parts.single()
+        val read = DocumentFormat.decode(jsonOf(Document.of(part))).parts.single()
         assertEquals(part.features.last().definition, read.features.last().definition)
     }
 
@@ -119,7 +119,7 @@ class FaceTurnTest {
 
     @Test
     fun aTurnSavedAboutAFaceReadsAsAboutTheEdgeTheyShare() {
-        val saved = asTurnElements(DocumentFormat.encode(Document.of(turned("10 deg")))).replace(
+        val saved = asTurnElements(jsonOf(Document.of(turned("10 deg")))).replace(
             Regex("""("about": )\{[^}]*"second": ("[^"]*")\s*}\s*}"""),
             "$1$2",
         ).replace("\"version\": ${Document.VERSION}", "\"version\": 54")

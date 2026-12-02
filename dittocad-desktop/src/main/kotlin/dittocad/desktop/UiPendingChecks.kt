@@ -1,3 +1,6 @@
+// It checks solids where they stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.desktop
 
 import androidx.compose.ui.geometry.Offset
@@ -33,9 +36,11 @@ import dittocad.ui.SketchTool
 import dittocad.ui.available
 import dittocad.ui.change
 import dittocad.ui.frame
+import dittocad.ui.newDocument
 import dittocad.ui.newSketch
 import dittocad.ui.sketchOf
 import dittocad.viewport.EdgeKey
+import dittocad.viewport.InPart
 import java.awt.event.KeyEvent
 
 // Checks for owner reports built on dev whose exe check was pending, each named for what it shows. They land together,

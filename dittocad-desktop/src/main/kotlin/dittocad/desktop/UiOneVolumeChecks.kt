@@ -1,3 +1,6 @@
+// It checks solids where they stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.desktop
 
 import androidx.compose.ui.geometry.Offset
@@ -14,8 +17,10 @@ import dittocad.ui.StandardView
 import dittocad.ui.change
 import dittocad.ui.frame
 import dittocad.ui.holdsPick
+import dittocad.ui.newDocument
 import dittocad.ui.runKeys
 import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
 import java.awt.event.KeyEvent
 
 internal const val COMPOSITE_ONE_VOLUME_CHECK = "composite-one-volume"

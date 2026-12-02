@@ -18,7 +18,7 @@ import dittocad.viewport.EdgeKey
 internal object CurveWays {
     /** The plane through the point picked square to the curved edge picked where it passes nearest; null otherwise. */
     fun planeSquareToCurve(session: Session): Datum? = session.curveAndPoint()?.let { (edge, point) ->
-        val way = edge.edge.curve.derivative(edge.edge.parameterOf(point)).takeIf { it.length > 0.0 } ?: return null
+        val way = edge.derivativeAt(edge.parameterOf(point)).takeIf { it.length > 0.0 } ?: return null
         planeWithNormal(point, way.normalized())
     }
 
@@ -32,9 +32,9 @@ internal object CurveWays {
 
     /** The line along the curved edge picked where it passes nearest the point picked, through that place on it. */
     fun lineTangentToCurve(session: Session): Datum? = session.curveAndPoint()?.let { (edge, point) ->
-        val at = edge.edge.parameterOf(point)
-        val way = edge.edge.curve.derivative(at).takeIf { it.length > 0.0 } ?: return null
-        lineAt(edge.edge.curve.point(at), way, Direction.BOTH)
+        val at = edge.parameterOf(point)
+        val way = edge.derivativeAt(at).takeIf { it.length > 0.0 } ?: return null
+        lineAt(edge.pointAt(at), way, Direction.BOTH)
     }
 
     /** Its link parts: facing along the curve where it passes nearest the point, and located there on it. */
@@ -48,11 +48,11 @@ internal object CurveWays {
     private fun Session.curveAndPoint(): Pair<EdgeKey, Vec3>? {
         val inputs = constructionInputs().takeIf { it.others == 1 && it.round == 1 } ?: return null
         val point = inputs.points.singleOrNull()?.takeIf { inputs.lines.isEmpty() && inputs.planes.isEmpty() } ?: return null
-        val edge = view.selection.rows.flatMap { it.picks.edges }.singleOrNull()?.takeIf { it.edge.curve !is Line } ?: return null
+        val edge = view.selection.rows.flatMap { it.picks.edges }.singleOrNull()?.takeIf { !it.isAlong(Line::class) }
+            ?.let(view.shown::asDrawn) ?: return null
         return edge to point
     }
 
-    /** The place on [edge] nearest [point], as a link names it. */
-    private fun alongNearest(session: Session, edge: EdgeKey, point: Vec3) =
-        edgePointOn(session.active, BodyId(edge.body), edge.edge, point, session.evaluation.bodies)
+    /** The place on [edge] nearest [point], where it is drawn, as a link names it. */
+    private fun alongNearest(session: Session, edge: EdgeKey, point: Vec3) = edge.anchorAt(session.active, point, session.evaluation.bodies)
 }

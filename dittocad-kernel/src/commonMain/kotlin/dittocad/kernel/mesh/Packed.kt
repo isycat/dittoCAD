@@ -90,6 +90,13 @@ internal class PackedDirections private constructor(private val numbers: FloatAr
     }
 }
 
+/**
+ * These points kept as their numbers, 24 bytes a point rather than a vector's 32 and its reference's 4; kept so already,
+ * these themselves. A volume's mesh for printing, kept for the next print, held 1.1 million points of the RC buggy's as
+ * vectors at rest (2026-12-02).
+ */
+fun List<Vec3>.packed(): List<Vec3> = PackedPoints.of(this)
+
 /** The x of the point at [index] of these, read with no vector made for it where they are kept as numbers. */
 fun List<Vec3>.xAt(index: Int): Double = when (this) {
     is PackedPoints -> x(index)

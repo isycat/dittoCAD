@@ -1,3 +1,6 @@
+// It names a face's edges to the part's features where its solid stands ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import dittocad.kernel.geometry.Line
@@ -22,10 +25,11 @@ import dittocad.model.evaluation.linkTo
 import dittocad.model.evaluation.makerOf
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
 
 /** The flat face of a body picked on its own, which a volume can be extruded from; null for anything else. */
 internal fun Session.flatFacePicked(): FaceKey? =
-    (view.selection as? Selection.Faces)?.faces?.singleOrNull()?.takeIf { it.face.surface is Plane && toolOf(it.body) == null }
+    (view.selection as? Selection.Faces)?.faces?.singleOrNull()?.takeIf { it.isOn(Plane::class) && toolOf(it.body) == null }
 
 /**
  * The flat face of a body picked, with the edges picked along with it, if any, which the face can be swept along; null
@@ -33,7 +37,7 @@ internal fun Session.flatFacePicked(): FaceKey? =
  */
 internal fun Session.faceToSweep(): Pair<FaceKey, List<EdgeReference>>? {
     val picks = view.selection.picks.takeIf { it.vertices.isEmpty() && it.datums.isEmpty() } ?: return null
-    val face = picks.faces.singleOrNull()?.takeIf { it.face.surface is Plane && toolOf(it.body) == null } ?: return null
+    val face = picks.faces.singleOrNull()?.takeIf { it.isOn(Plane::class) && toolOf(it.body) == null } ?: return null
     return face to picks.edges.mapNotNull(::edgeReferenceOf)
 }
 
@@ -43,7 +47,7 @@ internal fun Session.faceToSweep(): Pair<FaceKey, List<EdgeReference>>? {
  * sketch's curves clicked next, and is taken back if the wait ends with none ([stopPickingCurves]).
  */
 fun Session.sweepFrom(face: FaceKey, edges: List<EdgeReference>) {
-    val link = linkTo(BodyId(face.body), face.face.name)
+    val link = linkTo(BodyId(face.body), face.name)
     val definition = SweepFeature(ProfileDefinition.Face(link), PathReference.Edges(edges))
     val level = part.levelFor(definition, view.editing, evaluation)
     val (next, id) = part.made(freeName(Sweep.SWEEP.noun, part.features.map { it.name }), definition, level)
@@ -67,8 +71,8 @@ internal fun Session.revolveAxisOf(face: FaceKey, picked: List<EdgeReference>): 
     if (picked.isNotEmpty()) return picked.singleOrNull()
     val edge = face.face.edges.firstOrNull { it.curve is Line } ?: return null
     val beside = scene.body(face.body)?.body?.faces
-        ?.firstOrNull { it.name != face.face.name && edge in it.edges } ?: return null
-    return edgeReferenceOf(EdgeKey(face.body, edge, setOf(face.face.name, beside.name)))
+        ?.firstOrNull { it.name != face.name && edge in it.edges } ?: return null
+    return edgeReferenceOf(EdgeKey(face.body, edge, setOf(face.name, beside.name)))
 }
 
 /**
@@ -77,7 +81,7 @@ internal fun Session.revolveAxisOf(face: FaceKey, picked: List<EdgeReference>): 
  * offers Revolve as a sketch's profile does).
  */
 fun Session.revolveFrom(face: FaceKey, axis: EdgeReference) {
-    val link = linkTo(BodyId(face.body), face.face.name)
+    val link = linkTo(BodyId(face.body), face.name)
     val definition = RevolveFeature(ProfileDefinition.Face(link), RevolveAxis.About(RotationAxis.Edge(axis)))
     val level = part.levelFor(definition, view.editing, evaluation)
     val (next, id) = part.made(freeName(Sweep.REVOLVE.noun, part.features.map { it.name }), definition, level)
@@ -92,7 +96,7 @@ fun Session.revolveFrom(face: FaceKey, axis: EdgeReference) {
  * while an edit makes it vanish; selects it.
  */
 fun Session.extrudeFrom(face: FaceKey) {
-    val link = linkTo(BodyId(face.body), face.face.name)
+    val link = linkTo(BodyId(face.body), face.name)
     val level = part.levelFor(ExtrudeFeature(ProfileDefinition.Face(link), DEPTH), view.editing, evaluation)
     val (linked, id) = part.extrudingFace(link, DEPTH, element = level)
     val name = freeName(EXTRUSION, part.features.map { it.name })

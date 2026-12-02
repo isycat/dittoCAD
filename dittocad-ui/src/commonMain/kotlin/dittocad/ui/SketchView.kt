@@ -1,3 +1,6 @@
+// It names the model's edges to a sketch of the part where their solids stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import androidx.compose.foundation.Canvas
@@ -31,6 +34,7 @@ import dittocad.model.evaluation.lifted
 import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
+import dittocad.viewport.InPart
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil

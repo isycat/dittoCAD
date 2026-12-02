@@ -4,8 +4,8 @@ package dittocad.ui
  * Where in each of [labels], rows of one menu in order, the letter that picks it stands (docs/ux-standards.md §4): the
  * first letter of the first word whose first letter no row before it took, else the first letter of it no row before it
  * took. A row whose letters are all taken takes one from a row before it that can move to another of its own, in the
- * same order of choice, so every row has a letter wherever the letters allow (adding Save as project took the P Add part
- * had). Null only where no letter can be found for it. Worked out from the labels as shown, so the keys follow the
+ * same order of choice, so every row has a letter wherever the letters allow: a row added never leaves an older one
+ * without its letter. Null only where no letter can be found for it. Worked out from the labels as shown, so the keys follow the
  * language they are shown in: a translated menu has its own letters, with nothing to mark by hand.
  */
 fun mnemonicsOf(labels: List<String>): List<Int?> {

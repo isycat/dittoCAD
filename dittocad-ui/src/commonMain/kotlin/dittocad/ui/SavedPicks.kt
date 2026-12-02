@@ -8,7 +8,7 @@ import dittocad.viewport.Scene
 fun Selection.savedPicks(): List<SavedPick> = when (this) {
     Selection.Empty -> emptyList()
     is Selection.Faces, is Selection.Edges, is Selection.Vertices, is Selection.Mixed -> picks.let { picks ->
-        picks.faces.map { SavedPick.Face(it.body, it.face.name.value) } +
+        picks.faces.map { SavedPick.Face(it.body, it.name.value) } +
             picks.edges.map { SavedPick.Edge(it.body, it.faces.map { face -> face.value }.sorted()) } +
             picks.vertices.map { SavedPick.Vertex(it.body, it.faces.map { face -> face.value }.sorted()) } +
             picks.datums.map(SavedPick::Feature)

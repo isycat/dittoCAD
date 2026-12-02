@@ -1,3 +1,6 @@
+// It works out sizes where the first pick's solid stands and draws them where the pick is ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import dittocad.kernel.geometry.Circle
@@ -13,6 +16,9 @@ import dittocad.kernel.topology.Edge
 import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
+import dittocad.viewport.drawnWith
+import dittocad.viewport.inPart
 import dittocad.viewport.placedBy
 import kotlin.math.acos
 
@@ -26,16 +32,12 @@ import kotlin.math.acos
  * where it can tell which way that is: over a flat face, outwards from the face's middle; from an edge, past its end, or
  * a round edge's outside; to an edge, past the end its foot is nearer.
  */
-fun between(a: Pick, b: Pick, notation: Notation, placementOf: (String) -> Transform? = { null }): List<Annotation> {
+fun between(a: Pick, b: Pick, notation: Notation): List<Annotation> {
     val (one, other) = listOf(a, b).sortedBy(::rank)
-    // Worked out where the first's volume stands, the vertex carried there from where its own is placed, and drawn where
-    // the first's is placed: no volume moved for it. A face and an edge are picked together only within one part, whose
-    // volumes stand placed alike.
-    val placed = bodyOf(one)?.let(placementOf)
-    val vertex = { key: dittocad.viewport.VertexKey ->
-        val at = placementOf(key.body)?.point(key.vertex.position) ?: key.vertex.position
-        placed?.inverse()?.point(at) ?: at
-    }
+    // Worked out where the first's volume stands, the vertex carried there from where it is drawn, and drawn where the
+    // first is: no volume moved for it. A face and an edge are picked together only within one part, whose volumes
+    // stand placed alike.
+    val vertex = { key: dittocad.viewport.VertexKey -> one.inPart(key.position) }
     return when {
         one is Pick.OnFace && other is Pick.OnVertex -> listOf(
             across(vertex(other.key), footOn(one.key.face.surface), notation) { foot -> outOf(one.key, foot) },
@@ -50,15 +52,22 @@ fun between(a: Pick, b: Pick, notation: Notation, placementOf: (String) -> Trans
         }
         one is Pick.OnFace && other is Pick.OnEdge -> faceAndEdge(one.key, other.key.edge, notation)
         else -> emptyList()
-    }.map { it.placedBy(placed) }
+    }.map { it.drawnWith(one) }
 }
 
-/** The body [pick] is of; none for construction geometry. */
-private fun bodyOf(pick: Pick): String? = when (pick) {
-    is Pick.OnFace -> pick.key.body
-    is Pick.OnEdge -> pick.key.body
-    is Pick.OnVertex -> pick.key.body
-    is Pick.OnDatum -> null
+/** [point], where it is drawn, in the frame [this] pick's solid stands in; as it is for construction geometry. */
+private fun Pick.inPart(point: Vec3): Vec3 = when (this) {
+    is Pick.OnFace -> key.inPart(point)
+    is Pick.OnEdge -> key.inPart(point)
+    is Pick.OnVertex -> key.inPart(point)
+    is Pick.OnDatum -> point
+}
+
+/** This size, worked out where [pick]'s solid stands, drawn where [pick] is; a vertex's or construction's as it is. */
+private fun Annotation.drawnWith(pick: Pick): Annotation = when (pick) {
+    is Pick.OnFace -> drawnWith(pick.key)
+    is Pick.OnEdge -> drawnWith(pick.key)
+    is Pick.OnVertex, is Pick.OnDatum -> this
 }
 
 /** Faces first, then edges, then vertices; construction geometry, which nothing is measured to yet, last. */

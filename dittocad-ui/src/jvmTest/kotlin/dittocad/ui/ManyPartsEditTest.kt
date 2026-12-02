@@ -33,11 +33,12 @@ class ManyPartsEditTest {
         var engineThread: Thread? = null
         val engineRuns = Executors.newSingleThreadExecutor { work -> Thread(work, "engine").also { engineThread = it } }
         val handed = ConcurrentLinkedQueue<() -> Unit>()
+        val engines = EngineThread(deliver = { handed.add(it) }, engine = engineRuns)
         val session = Session(
             Document(parts = blocks, nextPart = parts + 1, places = places),
             "blocks",
             null,
-            EngineThread(deliver = { handed.add(it) }, engine = engineRuns),
+            engines,
         )
         val settle = { while (session.evaluating || handed.isNotEmpty()) handed.poll()?.invoke() ?: Thread.sleep(1) }
         settle()
@@ -65,7 +66,7 @@ class ManyPartsEditTest {
         repeat(EDITS) { edit() }
         val costs = Costs(session.partsEvaluated - evaluated, (threads.getThreadAllocatedBytes(engine) - start) / EDITS)
         session.endGesture()
-        engineRuns.shutdown()
+        engines.close()
         return costs
     }
 

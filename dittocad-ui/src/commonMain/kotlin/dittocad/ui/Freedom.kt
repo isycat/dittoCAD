@@ -1,3 +1,6 @@
+// It sizes what a part's volumes are across, the same wherever they are drawn ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import androidx.compose.foundation.layout.padding
@@ -17,6 +20,7 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.PartId
 import dittocad.viewport.Annotation
+import dittocad.viewport.InPart
 import kotlin.math.abs
 
 /**
@@ -73,8 +77,8 @@ private fun Session.motionsOf(part: PartId): String {
 internal fun Session.freedomNote(part: PartId): Annotation.Note? {
     if (view.inPart || document.joints.isEmpty()) return null
     val bodies = view.drawing.bodiesOf(part).mapNotNull { view.drawing.scene.body(it.value) }.ifEmpty { return null }
-    val bounds = bodies.map { it.body.bounds }.reduce { all, next -> all.union(next) }
-    return Annotation.Note(bodies.first().placed(bounds.center), freedomOf(part))
+    val drawn = bodies.mapNotNull { it.box }.reduceOrNull { all, next -> all.union(next) } ?: return null
+    return Annotation.Note(drawn.center, freedomOf(part))
 }
 
 /**
@@ -84,9 +88,9 @@ internal fun Session.freedomNote(part: PartId): Annotation.Note? {
 internal fun Session.freedomShown(part: PartId): List<Annotation> {
     val note = freedomNote(part) ?: return emptyList()
     val bodies = view.drawing.bodiesOf(part).mapNotNull { view.drawing.scene.body(it.value) }
-    // About its volumes where they stand, the middle carried where the part is placed: its volumes share its one placement.
+    // As long as its volumes are across where they stand, about their middle where they are drawn ([freedomNote]'s).
     val bounds = bodies.map { it.body.bounds }.reduceOrNull { all, next -> all.union(next) } ?: return listOf(note)
-    val centre = bodies.first().placed(bounds.center)
+    val centre = note.at
     val size = (bounds.max - bounds.min).length * HALF
     if (size <= 0.0) return listOf(note)
     val seen = viewFrame().inverse()

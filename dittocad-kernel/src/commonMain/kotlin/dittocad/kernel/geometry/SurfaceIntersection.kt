@@ -126,6 +126,10 @@ internal fun Curve.unshared(): Curve = when (this) {
 /**
  * One surface pair's intersection as asked: the surfaces are values, so a pair asked again by an edit that left them
  * alone is the same ask. [within] names, as values, the faces the curves are wanted on, where they are asked so ([Wanted]).
+ * [ends] are points where the surfaces touch that the asker knows a curve ends at, as a fillet's centre path does where
+ * the fillet narrows to nothing: a branch heading for one ends there ([Marcher]), and no search of cells about it fails.
+ * A branch found is followed [followedPast] further past a surface's border than a search looks, where the asker
+ * wants the curve out there, as along an edge run on past where a file drew its face.
  */
 internal data class Meet(
     val a: Surface,
@@ -134,6 +138,8 @@ internal data class Meet(
     val region: Aabb?,
     val past: Double?,
     val within: Any? = null,
+    val ends: List<Vec3> = emptyList(),
+    val followedPast: Double = 0.0,
 )
 
 /**
@@ -167,7 +173,7 @@ private fun worked(asked: Meet, going: () -> Boolean, wanted: Wanted?): SurfaceI
         a is Sphere && b is Cylinder -> cylinderSphere(b, a, tolerance)
         a is Cylinder && b is Sphere -> cylinderSphere(a, b, tolerance)
         a is Pipe && b is Pipe && apart(a, b, tolerance) -> NO_CURVES
-        else -> untraced(a, b, tolerance, region, going) ?: traced(a, b, tolerance, region, going, past, wanted)
+        else -> untraced(a, b, tolerance, region, going) ?: traced(a, b, tolerance, region, going, past, wanted, ends, followedPast)
     }
 }
 
@@ -333,6 +339,8 @@ private fun traced(
     going: () -> Boolean,
     past: Double? = null,
     wanted: Wanted? = null,
+    ends: List<Vec3> = emptyList(),
+    followedPast: Double = 0.0,
 ): SurfaceIntersection = when {
     region == null -> SurfaceIntersection.Unsupported("a curve with no closed form is traced only within the region where it is wanted")
     a.coincidesWith(b, tolerance, region.center) ||
@@ -346,7 +354,7 @@ private fun traced(
             ?: wanted?.through?.takeIf { smooth }?.let { branchThrough(a, b, tolerance, region, it) }
             ?: tracedBySmoothPieces(a, b, tolerance, region) { one, other, within ->
                 (if (smooth) null else splineQuadricBranches(one, other, within, past))
-                    ?: tracedBranches(one, other, within, going, past, wanted)
+                    ?: tracedBranches(one, other, within, going, past, wanted, ends, followedPast)
             }
     }
 }

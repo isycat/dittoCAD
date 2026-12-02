@@ -12,7 +12,9 @@ import dittocad.viewport.FaceKey
 import java.lang.management.ManagementFactory
 import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -54,9 +56,15 @@ class StepMeshesLetGoTest {
         val places = blocks.mapIndexed { i, part -> PartPlace(part.id, listOf(i * APART, 0.0, 0.0)) }
         val document = Document(parts = blocks, nextPart = PARTS + 1, places = places)
         val engineRuns = Executors.newSingleThreadExecutor()
+        // The work beside and behind the engine, as placing a result for where the view stands, waited for as the engine's
+        // is: work still queued there holds the step it was asked for, and its meshes, till it runs.
+        val aside = Pending()
         val handed = ConcurrentLinkedQueue<() -> Unit>()
-        val session = Session(document, "blocks", null, EngineThread(deliver = { handed.add(it) }, engine = engineRuns))
-        val settle = { while (session.evaluating || handed.isNotEmpty()) handed.poll()?.invoke() ?: Thread.sleep(1) }
+        val threads = EngineThread(deliver = { handed.add(it) }, engine = engineRuns, besides = aside, behind = aside, opening = aside)
+        val session = Session(document, "blocks", null, threads)
+        val settle = {
+            while (session.evaluating || handed.isNotEmpty() || aside.busy) handed.poll()?.invoke() ?: Thread.sleep(1)
+        }
         settle()
         session.view.enterPart(blocks.first().id)
         settle()
@@ -81,8 +89,30 @@ class StepMeshesLetGoTest {
         settle()
         repeat(COLLECTIONS) { ManagementFactory.getMemoryMXBean().gc() }
         val held = meshes.count { it.get() != null }
-        engineRuns.shutdown()
+        threads.close()
+        aside.shutdown()
         return held
+    }
+
+    /** A thread of its own that says whether any work given it is still to run or running. */
+    private class Pending : Executor {
+        private val runs = Executors.newSingleThreadExecutor()
+        private val waiting = AtomicInteger()
+
+        val busy: Boolean get() = waiting.get() > 0
+
+        override fun execute(command: Runnable) {
+            waiting.incrementAndGet()
+            runs.execute {
+                try {
+                    command.run()
+                } finally {
+                    waiting.decrementAndGet()
+                }
+            }
+        }
+
+        fun shutdown() = runs.shutdown()
     }
 
     private companion object {

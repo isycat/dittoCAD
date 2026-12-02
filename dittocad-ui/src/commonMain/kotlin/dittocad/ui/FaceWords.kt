@@ -1,3 +1,6 @@
+// It says which side of its own volume a face is, where its solid stands ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import dittocad.kernel.geometry.Plane
@@ -6,6 +9,7 @@ import dittocad.model.document.FaceLink
 import dittocad.model.evaluation.baseOf
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
 import dittocad.viewport.VertexKey
 
 /**
@@ -20,13 +24,13 @@ fun sideOf(face: FaceKey): String? {
 
 /** The sides of the faces named [names] of [body] in [session]'s scene, as [sideOf] says them, each once, in [SIDES]'s order. */
 internal fun sidesOf(session: Session, body: String, names: Set<FaceName>): List<String> {
-    val sides = session.scene.facesOf(body).filter { it.face.name in names }.mapNotNull(::sideOf).toSet()
+    val sides = session.scene.facesOf(body).filter { it.name in names }.mapNotNull(::sideOf).toSet()
     return SIDES.map { it.word }.filter { it in sides }
 }
 
 /** The side of its volume the face [link] finds is on, as [sideOf] says it, where it is drawn now; null otherwise. */
 internal fun Session.sideOf(link: FaceLink): String? =
-    scene.facesOf(link.body.value).firstOrNull { baseOf(it.face.name).value == link.made }?.let(::sideOf)
+    scene.facesOf(link.body.value).firstOrNull { baseOf(it.name).value == link.made }?.let(::sideOf)
 
 /** The sides of the faces [links] find, each once, in [SIDES]'s order. */
 internal fun Session.sidesOf(links: List<FaceLink>): List<String> {
@@ -57,7 +61,7 @@ private val SIDES = listOf(
 
 /** What [face] is, before the volume it is of: "Top face", "Cylindrical face", "Face". */
 internal fun faceWords(face: FaceKey): String {
-    val kind = sideOf(face) ?: surfaceKind(face).takeIf { face.face.surface !is Plane }
+    val kind = sideOf(face) ?: surfaceKind(face).takeIf { !face.isOn(Plane::class) }
     return kind?.let { "${it.replaceFirstChar(Char::uppercase)} face" } ?: "Face"
 }
 

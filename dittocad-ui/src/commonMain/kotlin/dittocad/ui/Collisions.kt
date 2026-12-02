@@ -1,3 +1,6 @@
+// It makes the bodies drawn of collisions of solids where they stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import dittocad.kernel.Tasks
@@ -5,10 +8,8 @@ import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.math.Transform
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.Tessellator
-import dittocad.kernel.mesh.movedTo
 import dittocad.kernel.mesh.onto
 import dittocad.kernel.topology.Body
-import dittocad.kernel.topology.transformed
 import dittocad.kernel.topology.unsearched
 import dittocad.model.document.Document
 import dittocad.model.document.PartId
@@ -19,6 +20,7 @@ import dittocad.model.evaluation.Interference
 import dittocad.model.evaluation.PartBoxes
 import dittocad.model.evaluation.changedFrom
 import dittocad.model.evaluation.overlapThresholdOf
+import dittocad.viewport.InPart
 import dittocad.viewport.Rgb
 import dittocad.viewport.SceneBody
 import kotlin.concurrent.Volatile
@@ -92,15 +94,7 @@ internal fun Session.collisionBodies(): List<SceneBody> {
     return colliding?.overlapOf(collision).orEmpty().mapIndexed { piece, drawn ->
         SceneBody("$COLLISION$picked.$piece", drawn.body, drawn.mesh, drawn.color)
     }
-        .map { shown ->
-            if (seen == Transform.IDENTITY) {
-                shown
-            } else {
-                shown.body.transformed(seen).let { body ->
-                    SceneBody(shown.id, body, shown.mesh.movedTo(body, shown.body, seen), shown.color)
-                }
-            }
-        }
+        .map { shown -> if (seen == Transform.IDENTITY) shown else shown.movedBy(seen) }
 }
 
 /**

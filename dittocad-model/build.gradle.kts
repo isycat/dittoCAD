@@ -21,6 +21,7 @@ kotlin {
             implementation(project(":dittocad-constraints"))
             api(project(":dittocad-code"))
             implementation(libs.kotlinx.serialization.json)
+            implementation(libs.snakeyaml.engine.kmp)
         }
         commonTest.dependencies {
             implementation(kotlin("test"))

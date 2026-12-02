@@ -13,6 +13,7 @@ import dittocad.ui.ACTS_ON_WHY
 import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.ui.change
+import dittocad.ui.newDocument
 import kotlin.math.abs
 
 internal const val CUT_REASONS_CHECK = "cut-reasons"

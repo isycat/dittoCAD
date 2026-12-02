@@ -1,3 +1,6 @@
+// It checks solids where they stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.desktop
 
 import androidx.compose.ui.unit.Density
@@ -5,6 +8,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.ui.Selection
 import dittocad.ui.StandardView
 import dittocad.ui.pickedFaceArrowLength
+import dittocad.viewport.InPart
 
 internal const val FACE_ARROW_CHECK = "face-arrow-foreshortened"
 

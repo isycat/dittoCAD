@@ -87,7 +87,8 @@ enum class ParameterScope { PART, DOCUMENT }
  * whether the part's own parameter of that name or the document's is meant. [instead] names the faces the edit can be
  * made on instead, where that was found: for a face that cannot be deleted alone, it and what it is part of. [fault] is
  * what a fault of dittoCAD's own said where one stopped it, for a bug report, never shown as the reason. [edit] is a
- * change to the program's source that fixes it, where one is known to.
+ * change to the program's source that fixes it, where one is known to. [short] is how far short of fitting a size
+ * fell, where that was measured ([dittocad.kernel.diagnostics.Failure.short]).
  */
 data class Problem(
     val said: Message,
@@ -101,6 +102,7 @@ data class Problem(
     val instead: List<FaceName> = emptyList(),
     val fault: String? = null,
     val edit: SourceEdit? = null,
+    val short: Double? = null,
 ) {
     constructor(
         message: String,

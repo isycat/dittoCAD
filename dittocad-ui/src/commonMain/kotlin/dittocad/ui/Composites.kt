@@ -49,7 +49,7 @@ fun Session.seenMakerOf(face: FaceKey): FeatureId? = ownerOf(face).takeIf { comp
  * The feature [face] is: the blend row that holds it where it is a round of a file's solid, named after the solid
  * ([dittocad.model.evaluation.Evaluation.heldBlends]), else the feature that made it.
  */
-fun Session.ownerOf(face: FaceKey): FeatureId = evaluation.heldBlends[face.face.name] ?: makerOf(face)
+fun Session.ownerOf(face: FaceKey): FeatureId = evaluation.heldBlends[face.name] ?: makerOf(face)
 
 /** Whether any of [bodies] is seen as a composite's one solid, so none of its children's numbers is to be offered. */
 fun Session.anyInComposite(bodies: Collection<String>): Boolean = bodies.any { compositeOf(BodyId(it)) != null }

@@ -1,3 +1,6 @@
+// It draws meshes, where they are drawn from where they stand.
+@file:OptIn(MeshPlacing::class)
+
 package dittocad.render
 
 import de.fabmax.kool.KoolSystem
@@ -42,6 +45,7 @@ import dittocad.viewport.GridLine
 import dittocad.viewport.GridLines
 import dittocad.viewport.HiddenLayer
 import dittocad.viewport.Look
+import dittocad.viewport.MeshPlacing
 import dittocad.viewport.ModelFrame
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
@@ -49,8 +53,8 @@ import dittocad.viewport.SceneBody
 import dittocad.viewport.Sheet
 import dittocad.viewport.Smoothing
 import dittocad.viewport.drawnBox
+import dittocad.viewport.drawnMeshOf
 import dittocad.viewport.isAfter
-import dittocad.viewport.placementOf
 import dittocad.viewport.seenAfter
 import kotlinx.coroutines.CompletableDeferred
 import de.fabmax.kool.scene.Scene as KoolScene
@@ -920,7 +924,7 @@ private class GridNode : Node("grid") {
     }
 }
 
-/** A face's mesh and how the scene carries it to where it is drawn ([Scene.placementOf]); null: drawn where it stands. */
+/** A face's mesh and how the scene carries it to where it is drawn ([Scene.drawnMeshOf]); null: drawn where it stands. */
 private data class DrawnFace(val mesh: FaceMesh, val placement: Transform?) {
     /** Whether it is the same mesh, placed the same. */
     fun sameAs(other: DrawnFace): Boolean = mesh === other.mesh && placement == other.placement
@@ -973,7 +977,7 @@ private class HiddenNode(seen: Texture2d) : Node("hidden") {
         mark(layer.faces.map(scene::idOf), (scene.faceCount + 1 + STATE_ROW - 1) / STATE_ROW)
         // Each face where the scene draws it: a placed part's faces are its solid's own, carried by its placement, as
         // its body is drawn; read where the solid stands, a part placed away showed its stripes there (report 180).
-        fill(layer.faces.mapNotNull { face -> scene.meshOf(face)?.let { DrawnFace(it, scene.placementOf(face.body)) } })
+        fill(layer.faces.mapNotNull { face -> scene.drawnMeshOf(face)?.let { (mesh, placement) -> DrawnFace(mesh, placement) } })
     }
 
     // The scene and faces last marked.

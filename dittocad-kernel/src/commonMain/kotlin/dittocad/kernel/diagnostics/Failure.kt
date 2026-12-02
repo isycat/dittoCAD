@@ -32,7 +32,10 @@ enum class FailureKind {
  * A failed operation: [said] says what failed and why, [at] where in model space, and [faces] which faces took part.
  * [fix] says what change would let the operation succeed, where that is known. Both keep their sizes as sizes, for a
  * reader to write in its own units. [trace] is where in the kernel it stopped, for a failure that is a fault of the
- * kernel's own: what a report of the fault is made from, and nothing a reader is shown as the reason.
+ * kernel's own: what a report of the fault is made from, and nothing a reader is shown as the reason. [short] is how
+ * far short of fitting a size fell, where the kernel measured it: a length that goes to nothing as the size comes down
+ * to the largest that fits, as a ball's contact falls short of the face it must reach. A search for that size steps by
+ * it rather than halving.
  */
 data class Failure(
     val kind: FailureKind,
@@ -41,6 +44,7 @@ data class Failure(
     val faces: List<FaceName> = emptyList(),
     val fix: Message? = null,
     val trace: String? = null,
+    val short: Double? = null,
 ) {
     constructor(
         kind: FailureKind,

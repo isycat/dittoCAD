@@ -70,6 +70,11 @@ kotlin {
             // The file picker's places on Windows: its known folders and how each drive is attached.
             implementation(libs.jna.platform)
         }
+        // Tests check solids where they stand and meshes where they are drawn ([InPart], [MeshPlacing]).
+        jvmTest.languageSettings {
+            optIn("dittocad.viewport.InPart")
+            optIn("dittocad.viewport.MeshPlacing")
+        }
         jvmTest.dependencies {
             implementation(kotlin("test"))
             // The GPU's drawing of the model, as the desktop app gives the viewport.

@@ -9,6 +9,7 @@ import dittocad.ui.DRAG_HANDLE
 import dittocad.ui.HandleName
 import dittocad.ui.Selection
 import dittocad.ui.change
+import dittocad.ui.newDocument
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin

@@ -18,13 +18,13 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.transformed
 import dittocad.model.document.PartId
 import dittocad.model.document.PatternWay
+import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.addingAssembly
 import dittocad.model.exchange.assemblyOf
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
 import dittocad.viewport.SceneBody
 import dittocad.viewport.VertexKey
-import dittocad.viewport.placementOf
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -69,7 +69,7 @@ class PlacedPicksReadThroughTest {
     private fun drawn(name: String): Triple<SceneBody, Transform, Body> {
         val drawing = session.view.drawing
         val body = drawing.every.single { drawing.ofAnother(it.id) && session.document.part(drawing.partOf(it.id)).name == name }
-        val placement = assertNotNull(session.view.shown.placementOf(body.id), "$name is drawn placed")
+        val placement = Joining.placementOf(session.document, drawing.partOf(body.id))
         return Triple(body, placement, body.body.transformed(placement))
     }
 
@@ -158,7 +158,7 @@ class PlacedPicksReadThroughTest {
             inputs.planes.single().origin.distanceTo(plane.frame.origin) <= NEAR && parallel(inputs.planes.single().z, plane.frame.z),
         )
         // A face's centroid by area, where the face is drawn.
-        val centroid = assertNotNull(centroidOf(listOf(FaceKey(block.id, face)), session.view.shown::placementOf))
+        val centroid = assertNotNull(drawnCentroidOf(listOf(session.view.shown.asDrawn(FaceKey(block.id, face)))))
         val expected = assertNotNull(centroidOf(listOf(FaceKey("copy", copy.faceAt(face)))))
         assertTrue(centroid.distanceTo(expected) <= NEAR, "centroid $centroid, drawn $expected")
     }

@@ -25,6 +25,11 @@ kotlin {
             // Skia, as the app draws with it: frames read back are shown as its images.
             api("org.jetbrains.skiko:skiko-awt:${libs.versions.skiko.get()}")
         }
+        // Tests check solids where they stand and meshes where they are drawn ([InPart], [MeshPlacing]).
+        jvmTest.languageSettings {
+            optIn("dittocad.viewport.InPart")
+            optIn("dittocad.viewport.MeshPlacing")
+        }
         jvmTest.dependencies {
             runtimeOnly(libs.skiko.windows)
             runtimeOnly(libs.skiko.linux)

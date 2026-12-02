@@ -45,7 +45,7 @@ class BallJointTest {
         val centre = joined.placements.getValue(p2).point(Vec3(60.0, 40.0, 20.0))
         assertTrue((centre - Vec3(10.0, 0.0, 0.0)).length < 1e-6, "the second ball's centre on the first's: $centre")
         assertEquals(3, joined.freedom, "free to turn every way about the centre, and no more")
-        val written = DocumentFormat.encode(start.copy(joints = listOf(joint)))
+        val written = jsonOf(start.copy(joints = listOf(joint)))
         assertTrue("\"ball\"" in written)
         assertEquals(listOf(joint), DocumentFormat.decode(written).joints, "kept in the file")
     }

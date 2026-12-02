@@ -428,7 +428,12 @@ private fun ParameterRenameField(
     Field(
         value,
         { value = it },
-        modifier.focusRequester(focus).valueKeys(home, take = { if (problem == null) take() }, putBack = { finish(taking = false) })
+        modifier.focusRequester(focus).valueKeys(
+            home,
+            take = { if (problem == null) take() },
+            putBack = { finish(taking = false) },
+            refused = { problem != null },
+        )
             .testTag(PARAMETER_RENAME)
             .onFocusChanged { state ->
                 // Leaving takes the name where it can be taken, and puts it back where it cannot.

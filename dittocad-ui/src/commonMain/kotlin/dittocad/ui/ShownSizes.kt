@@ -12,7 +12,6 @@ import dittocad.model.evaluation.makerOf
 import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
 import dittocad.viewport.annotate
-import dittocad.viewport.placementOf
 
 /**
  * The sizes on the model as one view sees them: [driven], those to edit where they are drawn, what setting one does,
@@ -270,7 +269,8 @@ private class FaceSizesFound(private val session: Session) {
     fun of(face: FaceKey): ByView<List<Annotation>> = found.getOrPut(face) { ownSizesOf(session, face).once() }
 }
 
-private fun ownSizesOf(session: Session, face: FaceKey): ByView<List<Annotation>> {
+private fun ownSizesOf(session: Session, picked: FaceKey): ByView<List<Annotation>> {
+    val face = session.view.shown.asDrawn(picked)
     // Every edge's sizes are worked out only where they are shown: each finds its outward side by a point-in-face test,
     // which a turning frame of the overall sizes never needs (motor encoder, a face picked: BenchFrameProbe 2026-11-17).
     val all = ByView { view ->
@@ -320,7 +320,7 @@ private fun notesFound(session: Session, own: FaceSizesFound): Notes = when (val
             session.view.shown,
             a,
             b,
-            between(a, b, Units.onModel, session.view.shown::placementOf),
+            between(session.view.shown.asDrawn(a), session.view.shown.asDrawn(b), Units.onModel),
             Units.onModel,
             session.evaluation.datums,
         )
@@ -343,12 +343,11 @@ private fun interface Notes {
 /** What picked edges or vertices measure, as they are drawn: lengths, radii, angles, distances, where a vertex stands. */
 private fun lineSizes(session: Session, picked: Selection): ByView<List<Annotation>> = when (picked) {
     is Selection.Edges -> edgeSizesFacing(
-        picked.edges,
-        { key -> session.view.shown.facesOf(key.body).filter { it.face.name in key.faces } },
+        picked.edges.map(session.view.shown::asDrawn),
+        { key -> session.view.shown.facesOf(key.body).filter { it.name in key.faces } },
         Units.onModel,
-        session.view.shown::placementOf,
     ).let { sizes -> ByView { view -> sizes(view.camera.facing) }.steady().once() }
-    is Selection.Vertices -> unturned(vertexSizes(picked.vertices, Units.onModel, session.view.shown::placementOf))
+    is Selection.Vertices -> unturned(vertexSizes(picked.vertices.map(session.view.shown::asDrawn), Units.onModel))
     else -> unturned(emptyList())
 }
 
@@ -390,7 +389,7 @@ private fun facesShow(session: Session, faces: List<FaceKey>, own: FaceSizesFoun
 /** Several picked [faces]' main sizes, as many as leave the whole readable beside what relates two of them. */
 private fun mainOfSeveral(session: Session, faces: List<FaceKey>): ByView<List<Annotation>> {
     val room = MOST_SIZES - if (faces.size == 2) drawnRelations(session).size else 0
-    val main = mainSizesOfPlaced(faces, Units.onModel)
+    val main = mainSizesOfPlaced(faces.map(session.view.shown::asDrawn), Units.onModel)
     return ByView { view -> main(view.over, view.camera.up).take(room) }.steady().once()
 }
 

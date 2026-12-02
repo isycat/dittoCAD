@@ -18,7 +18,7 @@ internal fun CutToolInspector(session: Session, tool: CutTool) {
 internal fun Session.cutterName(cutter: Cutter): String = when (cutter) {
     is Cutter.OnPlane -> part.featureOrNull(cutter.plane)?.name.orEmpty()
     is Cutter.OnProfile -> part.featureOrNull(cutter.sketch)?.name.orEmpty()
-    is Cutter.OnFace -> Names.ofFace(part, cutter.face.face.name.value, evaluation)
+    is Cutter.OnFace -> Names.ofFace(part, cutter.face.name.value, evaluation)
 }
 
 /** The cut tool's name, as its command and its heading say it. */

@@ -85,7 +85,7 @@ internal object StoppedRounds {
         else -> false
     }
 
-    private fun smooth(a: Face, b: Face, edge: Edge): Boolean = a.normalAt(edge.midpoint).distanceTo(b.normalAt(edge.midpoint)) <= SMOOTH
+    private fun smooth(a: Face, b: Face, edge: Edge): Boolean = a.normalAtMiddleOf(edge).distanceTo(b.normalAtMiddleOf(edge)) <= SMOOTH
 
     /** A fillet's two sides. */
     private const val SIDES = 2

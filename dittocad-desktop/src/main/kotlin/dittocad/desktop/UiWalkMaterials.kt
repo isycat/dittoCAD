@@ -16,6 +16,7 @@ import dittocad.ui.MATERIAL_SAVED
 import dittocad.ui.MATERIAL_SAVE_NAME
 import dittocad.ui.Selection
 import dittocad.ui.change
+import dittocad.ui.newDocument
 import java.awt.event.KeyEvent
 
 /**

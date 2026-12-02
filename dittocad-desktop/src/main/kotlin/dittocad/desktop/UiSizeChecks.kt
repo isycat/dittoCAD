@@ -1,3 +1,6 @@
+// It checks solids where they stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.desktop
 
 import androidx.compose.ui.geometry.Offset
@@ -8,6 +11,7 @@ import dittocad.model.evaluation.patternHolding
 import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
 import dittocad.viewport.Picking
 import java.awt.event.KeyEvent
 import kotlin.math.abs

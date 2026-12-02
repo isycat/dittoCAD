@@ -1,9 +1,11 @@
 package dittocad.ui
 
 import java.util.concurrent.Executor
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -14,6 +16,9 @@ class DocumentsOpenedTogetherTest {
     private val handed = ArrayDeque<() -> Unit>()
     private val waiting = ArrayDeque<Runnable>()
     private val engine = EngineThread(deliver = handed::addLast, engine = Executor(waiting::addLast))
+
+    @AfterTest
+    fun closeEngine() = engine.close()
 
     private fun settle() {
         while (waiting.isNotEmpty() || handed.isNotEmpty()) {
@@ -42,5 +47,18 @@ class DocumentsOpenedTogetherTest {
         first.changeDocument(first.document.withParameter("extra", "1 mm"))
         settle()
         assertFalse(second.evaluating, "an edit elsewhere left the second document loading")
+    }
+
+    /**
+     * A document edited before its opening's evaluation came, as a new document is given its first box at once, takes
+     * the edit's evaluation in its place: the opening's card goes with it, never left over the model saying it meshes.
+     */
+    @Test
+    fun aDocumentEditedAsItOpensStopsSayingItOpens() {
+        val opened = Session(SampleModel.document(), "opened", evaluations = engine)
+        opened.changeDocument(opened.document.withParameter("extra", "1 mm"))
+        settle()
+        assertFalse(opened.evaluating)
+        assertNull(opened.loading, "the opening's card left over the model")
     }
 }

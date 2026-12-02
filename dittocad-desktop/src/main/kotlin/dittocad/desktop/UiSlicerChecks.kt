@@ -29,7 +29,7 @@ internal fun UiRun.sendToSlicer(): String {
         part
     }
     exportMeshOffers(part.id)
-    val received = Files.createTempDirectory("dittocad-slicer-check").toFile()
+    val received = checkFolder("slicer-check").toFile()
     val copy = File(received, "received.3mf")
     val windows = System.getProperty("os.name").orEmpty().startsWith("Windows")
     val command = if (windows) "cmd /c copy /y \"\$file\" \"${copy.absolutePath}\"" else "cp \"\$file\" \"${copy.absolutePath}\""
@@ -45,12 +45,17 @@ internal fun UiRun.sendToSlicer(): String {
         )
     }
     step("Send to slicer") { if (!workspace.runCommand(Commands.SEND_TO_SLICER)) fail("$name: Send to slicer does not run on a part") }
+    // From the frame it is asked in, the window says it is meshing, until the file is sent (UX-44).
+    frame("the frame Send to slicer is asked in")
+    val meshing = step("what the window says") { textsByLayer.values.flatten().firstOrNull { it.startsWith(MESHING) } }
+    if (meshing == null && !(copy.isFile && copy.length() > 0)) fail("$name: Send to slicer asked, the window says nothing of meshing")
     if (!settles("the mesh sent", SENT_SECONDS) { copy.isFile && copy.length() > 0 }) {
         fail("$name: the slicer was given no file within ${SENT_SECONDS}s (${workspace.notices.of(workspace.shown)?.text})")
     }
     val triangles = sentBox(copy, part.name)
     received.deleteRecursively()
-    return "Export mesh offered the meshes alone for the part; Send to slicer gave the slicer a 3MF in inches of ${part.name}, " +
+    val said = meshing?.let { "said \"$it\" as it was asked and " } ?: "had sent it by the frame it was asked in and "
+    return "Export mesh offered the meshes alone for the part; Send to slicer ${said}gave the slicer a 3MF in inches of ${part.name}, " +
         "$triangles triangles with sides bound to 5 mm"
 }
 
@@ -82,3 +87,4 @@ private fun UiRun.sentBox(copy: File, part: String): Int {
 
 private const val SENT_SECONDS = 60L
 private const val PLAIN_BOX = 12
+private const val MESHING = "Meshing"

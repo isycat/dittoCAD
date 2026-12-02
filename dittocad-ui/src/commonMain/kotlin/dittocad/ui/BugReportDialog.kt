@@ -4,7 +4,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -46,6 +45,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.HoverTooltip
@@ -54,25 +54,38 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * The bug report's dialog, over the window: the screenshot taken as it was asked for, cropped by dragging over it, and
- * what went wrong, typed at once. Ctrl+Enter or Save report files it; Escape, Cancel or the close button closes it.
+ * The bug report's dialog, over the window: the screenshot taken as it was asked for, marked up and cropped with the
+ * markup's tools over it (ported from moonshine's report), and what went wrong, typed at once. Ctrl+Enter or Save
+ * report files it; Escape takes back a drag, then lets go of the mark picked, then closes it, as Cancel and the close
+ * button do.
  */
 @Composable
-fun BugReportDialog(reporting: BugReporting, draft: ReportDraft) {
+fun BugReportDialog(reporting: BugReporting, draft: ReportDraft, keys: (String) -> Boolean) {
     var description by remember { mutableStateOf("") }
-    var crop by remember { mutableStateOf<Crop?>(null) }
-    val save = { reporting.file(description, crop) }
-    ModalSurface({ reporting.cancel() })
+    val save = { reporting.file(description) }
     val focus = remember { FocusRequester() }
+    // The picture's keyboard focus, where the markup's keys are heard; it takes the keyboard back as a text mark ends.
+    val pictureFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     val colors = MaterialTheme.colorScheme
-    Box(
+    val markup = draft.markup
+    val escape = { if (markup == null || !endEscape(markup, pictureFocus)) reporting.cancel() }
+    // Every key goes to the dialog while it is open: the markup's own commands take theirs, Escape steps back as below.
+    ModalSurface(escape, keys)
+    BoxWithConstraints(
         Modifier.fillMaxSize().background(colors.scrim.copy(alpha = SCRIM))
             .taps(Unit) {}
             // Enter types a new line in the description: Ctrl with it files the report.
-            .dialogKeys(LocalKeys.current, cancel = { reporting.cancel() }, confirm = { save() }, confirmWith = "Ctrl+"),
+            .dialogKeys(
+                LocalKeys.current,
+                cancel = escape,
+                confirm = { save() },
+                confirmWith = "Ctrl+",
+            ),
         contentAlignment = Alignment.Center,
     ) {
+        // The picture takes what the window leaves, so the bar, the picture and the description all show without scrolling.
+        val pictureHeight = (maxHeight - DIALOG_CHROME).coerceIn(MIN_PICTURE, MAX_PICTURE)
         Surface(
             shape = MaterialTheme.shapes.medium,
             color = floatingColour(),
@@ -93,14 +106,24 @@ fun BugReportDialog(reporting: BugReporting, draft: ReportDraft) {
                 },
             ) {
                 val screenshot = draft.screenshot
-                if (screenshot == null) {
+                if (screenshot == null || markup == null) {
                     Caption("No screenshot: ${draft.noScreenshot}")
                 } else {
-                    Cropping(screenshot, crop) { crop = it }
+                    val measurer = rememberTextMeasurer()
+                    val density = LocalDensity.current
+                    val painter = remember(draft) {
+                        MarkupPainter(screenshot, measurer, (PIXEL_BLOCK * density.density).roundToInt().coerceAtLeast(4)).also {
+                            draft.painter =
+                                it
+                        }
+                    }
+                    val keys = LocalKeys.current
+                    MarkupBar(markup, reporting.style, painter, density.density, keys) { pictureFocus.requestFocus() }
+                    MarkupPicture(screenshot, markup, painter, reporting.style, pictureFocus, pictureHeight)
                     Row(Modifier.fillMaxWidth().heightIn(min = CAPTION_ROW), verticalAlignment = Alignment.CenterVertically) {
-                        Caption(cropCaption(screenshot, crop), Modifier.weight(1f).testTag(BUG_REPORT_CROP))
+                        Caption(cropCaption(screenshot, markup.crop), Modifier.weight(1f).testTag(BUG_REPORT_CROP))
                         // Shown, not offered, while nothing is cropped, so nothing moves as a crop is made.
-                        TextButton(onClick = { crop = null }, enabled = crop != null) { Text("Keep all of it") }
+                        TextButton(onClick = { markup.cropTo(null) }, enabled = markup.crop != null) { Text("Keep all of it") }
                     }
                 }
                 Field(
@@ -122,63 +145,10 @@ fun BugReportDialog(reporting: BugReporting, draft: ReportDraft) {
 
 /** What the crop keeps, in the screenshot's pixels, or how to crop where it keeps all of it. */
 private fun cropCaption(screenshot: ImageBitmap, crop: Crop?): String = if (crop == null) {
-    "Drag over the screenshot to crop it (${screenshot.width} × ${screenshot.height} px)"
+    "The whole window, ${screenshot.width} × ${screenshot.height} px"
 } else {
     "Cropped to ${crop.width} × ${crop.height} px of ${screenshot.width} × ${screenshot.height}"
 }
-
-/**
- * [screenshot] drawn as large as fits, at most its own size, with what [crop] leaves out dimmed and its edge in the
- * accent; a drag across it crops to what it spans, [onCrop] told each step, and a click alone keeps all of it.
- */
-@Composable
-private fun Cropping(screenshot: ImageBitmap, crop: Crop?, onCrop: (Crop?) -> Unit) =
-    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        val density = LocalDensity.current
-        val most = with(density) { Size(maxWidth.toPx(), PICTURE_HEIGHT.toPx()) }
-        val scale = min(1f, min(most.width / screenshot.width, most.height / screenshot.height))
-        val shown = IntSize((screenshot.width * scale).roundToInt(), (screenshot.height * scale).roundToInt())
-        val accent = MaterialTheme.colorScheme.primary
-        val dim = MaterialTheme.colorScheme.scrim.copy(alpha = OUTSIDE_CROP)
-        fun pixel(at: Offset) = (at.x / scale).roundToInt() to (at.y / scale).roundToInt()
-        // From where the button went down, while it is down, and the crop dragged out from it so far.
-        val from = remember { arrayOfNulls<Pair<Int, Int>>(1) }
-        val spanned = remember { arrayOfNulls<Crop>(1) }
-        Canvas(
-            Modifier.size(with(density) { shown.width.toDp() }, with(density) { shown.height.toDp() }).testTag(BUG_REPORT_SCREENSHOT)
-                // From where the button went down, not where a drag is first told apart from a click.
-                .pointerSteps(screenshot) { step ->
-                    when (step.kind) {
-                        StepKind.PRESS -> if (!step.consumed) {
-                            from[0] = pixel(step.position)
-                            spanned[0] = null
-                            claim()
-                        }
-                        StepKind.MOVE -> from[0]?.let { start ->
-                            spanned[0] = Crop.between(start, pixel(step.position), screenshot.width, screenshot.height)
-                            spanned[0]?.let(onCrop)
-                        }
-                        StepKind.RELEASE -> from[0]?.let {
-                            if (spanned[0] == null) onCrop(null)
-                            from[0] = null
-                        }
-                        else -> Unit
-                    }
-                },
-        ) {
-            drawImage(screenshot, dstSize = shown, filterQuality = FilterQuality.Medium)
-            crop ?: return@Canvas
-            val left = crop.left * scale
-            val top = crop.top * scale
-            val right = crop.right * scale
-            val bottom = crop.bottom * scale
-            drawRect(dim, Offset.Zero, Size(size.width, top))
-            drawRect(dim, Offset(0f, bottom), Size(size.width, size.height - bottom))
-            drawRect(dim, Offset(0f, top), Size(left, bottom - top))
-            drawRect(dim, Offset(right, top), Size(size.width - right, bottom - top))
-            drawRect(accent, Offset(left, top), Size(right - left, bottom - top), style = Stroke(CROP_EDGE.toPx()))
-        }
-    }
 
 /** What the dialog and its command are called. */
 const val REPORT_TITLE = "Report a bug"
@@ -191,11 +161,16 @@ const val BUG_REPORT_DESCRIPTION = "bug-report-description"
 const val BUG_REPORT_SAVE = "bug-report-save"
 
 private val WIDTH = 1100.dp
-private val PICTURE_HEIGHT = 520.dp
 private val DESCRIPTION_HEIGHT = 96.dp
 private val CAPTION_ROW = 36.dp
-private val CROP_EDGE = 2.dp
+
+/** Everything in the dialog but its picture, with the dialog's margin; the picture's least and most height. */
+private val DIALOG_CHROME = 440.dp
+private val MIN_PICTURE = 160.dp
+private val MAX_PICTURE = 520.dp
 private const val SCRIM = 0.4f
-private const val OUTSIDE_CROP = 0.55f
+
+/** A pixelated square's side, in dp. */
+private const val PIXEL_BLOCK = 8
 
 private const val SAVE_REPORT = "Save report"

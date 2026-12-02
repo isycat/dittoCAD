@@ -71,6 +71,28 @@ class MeshDocumentsTest {
         assertEquals(30.0 * INSTANCES + 10.0, ys.max(), 1e-9, "each instance where it stands")
     }
 
+    /**
+     * Written from the evaluations the window has and the meshes kept from before, nothing is evaluated or meshed again
+     * and the file is the same; a volume an edit made again is the one meshed (owner, 2026-12-02: Print took 3 s).
+     */
+    @Test
+    fun whatIsEvaluatedAndMeshedAlreadyIsNeverMadeAgain() {
+        val evaluator = Evaluator()
+        val evaluations = document.parts.associate { it.id to evaluator.evaluate(document, it.id) }
+        val (first, kept) = MeshDocuments.write(document, "Kit", { evaluations.getValue(it) }, MeshForm.STL, stamp)
+        assertEquals(2, kept.madeNow, "the two volumes meshed")
+        val asked = evaluator.computations
+        val (again, keptAgain) = MeshDocuments.write(document, "Kit", { evaluations.getValue(it) }, MeshForm.STL, stamp, kept = kept)
+        assertEquals(0, keptAgain.madeNow, "none meshed again")
+        assertEquals(asked, evaluator.computations, "nothing evaluated again")
+        assertTrue(first.single().bytes.contentEquals(again.single().bytes), "the same file")
+        val tall = ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "20 mm")
+        val taller = document.updatingPart(other) { part -> part.updating(part.features.single().id) { it.copy(definition = tall) } }
+        val (_, edited) = MeshDocuments.write(taller, "Kit", { evaluator.evaluate(taller, it) }, MeshForm.STL, stamp, kept = keptAgain)
+        assertEquals(1, edited.madeNow, "only the volume the edit made again")
+        assertEquals(2, edited.byBody.size, "and only the volumes written are kept")
+    }
+
     @Test
     fun onlyThePartsAskedForAreWritten() {
         val (_, lines) = objLines(parts = setOf(other)).single()

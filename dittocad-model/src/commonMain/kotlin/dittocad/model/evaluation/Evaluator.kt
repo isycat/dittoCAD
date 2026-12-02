@@ -1669,7 +1669,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             }
             // A blend of a file's solid it holds is the file's own at the file's size; at another it is taken off and made anew.
             // Only the volumes it names an edge of, or holds a blend of, are read: an edit of any other leaves it as it was.
-            val heldIn = HeldBlends(definition, tolerance, run.part.blendRows { length(it, word) })
+            // A full round the row asks at the file's own size follows its walls where an edit moved them.
+            val files = { run.part.fileSolids { stepFiles.solidsOf(it) } }
+            val heldIn = HeldBlends(definition, tolerance, run.part.blendRows { length(it, word) }, files)
             val touched = bodies.having("edges or held blends of $definition") { id, body ->
                 blendedEdges(definition, id, body).isNotEmpty() || heldIn.of(body).isNotEmpty()
             }
@@ -2467,7 +2469,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
 
 /** What the kernel's [failure] says, as a feature's problem. */
 internal fun problemOf(failure: Failure) =
-    Problem(failure.said, at = failure.at, faces = failure.faces, fix = failure.fix, fault = failure.trace)
+    Problem(failure.said, at = failure.at, faces = failure.faces, fix = failure.fix, fault = failure.trace, short = failure.short)
 
 /**
  * The moves of copies 2 to [count] along [path] in its plane, over [distance] of it or all of it where that is null,

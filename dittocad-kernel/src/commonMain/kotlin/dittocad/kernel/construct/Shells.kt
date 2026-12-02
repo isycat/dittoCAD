@@ -234,7 +234,9 @@ fun Shells.shiftFaceWhile(
                 shiftedAlone(body, shifted, by, tolerance, going)
             } catch (refused: FailureException) {
                 // A round hole whose faces would meet the body's differently where it is sent is filled and bored again there.
-                Bores.shifted(body, shifted, by, tolerance) ?: unroundedShift(body, face, by, tolerance, going) ?: throw refused
+                // Where the faces round it then meet differently, they meet anew as they then do ([Reimprint]).
+                Bores.shifted(body, shifted, by, tolerance) ?: reimprinted(body, shifted, by, tolerance)
+                    ?: unroundedShift(body, face, by, tolerance, going) ?: throw refused
             }
         }
     }
@@ -266,7 +268,12 @@ private fun unroundedShift(body: Body, face: FaceName, by: Vec3, tolerance: Tole
     return Rounds.around(body, setOf(face), tolerance) { sharp ->
         outcomeOf {
             val shifted = sharp.faceCalled(face) ?: fail(FailureKind.INVALID_INPUT, "the face $face is not there with its fillets off")
-            shiftedAlone(sharp, shifted, by, tolerance, going)
+            try {
+                shiftedAlone(sharp, shifted, by, tolerance, going)
+            } catch (refused: FailureException) {
+                // Carried sharp, the faces round it meet anew as they then do ([Reimprint]).
+                reimprinted(sharp, shifted, by, tolerance) ?: throw refused
+            }
         }
     }.orNull()
 }

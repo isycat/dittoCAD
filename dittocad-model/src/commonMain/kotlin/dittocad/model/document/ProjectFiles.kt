@@ -1,90 +1,210 @@
 package dittocad.model.document
 
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
- * A document written as a folder for version control (owner report 515): the same model as one file, split so that a
- * diff or a merge touches only what changed. The folder holds [ROOT], the document less its parts and assemblies; a
- * folder for each assembly, inside the folder of the assembly it is in, holding [ASSEMBLY]; and a folder for each part,
- * inside its assembly's folder, holding [PART], the part less what it is made of, and one file for each top-level row of
- * the part: an element with every element and feature within it, or a feature of the part itself with the sketches
- * placed in it. [PART] and [ROOT] list their rows', parts' and assemblies' ids in the order the one file holds them, so
- * the folder reads back to the document it was written from, byte for byte as [DocumentFormat.encode] writes it. Folder
- * and file names come from names and ids and say nothing the files do not: a part, an assembly or a row is found by
- * the id its file holds, wherever it lies.
+ * A document saved as a project for version control (owner report 515, decision 16): the same model as one file, split
+ * so a diff or a merge touches only what changed. Every file is a `.dittocad` file of YAML ([Yaml]), nothing else.
+ *
+ * - The project's own file, at the top: [ROOT], or `<name>.dittocad` (both supported), the document less its parts and
+ *   assemblies, with the header `project: true` ([DocumentFormat.PROJECT_KEY]) that tells it from a document's file.
+ * - A directory for each assembly, inside the one of the assembly it is in, holding [ASSEMBLY].
+ * - A directory for each part, inside its assembly's, holding [PART], the part less what it is made of, and one file
+ *   for each top-level element of the part, with every element and feature within it, or feature of the part itself,
+ *   with the sketches placed in it.
+ *
+ * [PART] and the project's file list the ids of their top-level elements and features, parts and assemblies in the order the one file holds them, so
+ * the project reads back to the document it was written from, as [DocumentFormat.encode] writes it.
+ *
+ * Names are safe and never collide (owner, 2026-12-02): a part's, an assembly's or an element's is a slug of its name, ASCII
+ * lowercase letters and digits joined by `-`, then `_` and its id the same way ([nameOf]), so no name can climb out of
+ * the project, be a reserved device name, hold a quote, a space or a separator, or differ from another by case alone.
+ * The fixed names hold no `_`, so no generated name is ever one of them; two things whose ids make the same name in one
+ * directory are told apart by a number after the second. A part, an assembly or an element is found by the id its file
+ * holds, never by its name.
+ *
+ * An assembly's, a part's or an element's file opens that piece of the project by itself ([ProjectPieces]).
  */
-object ProjectFolder {
-    /** The extension of the document's own file, which tells it from a document of one file. */
-    const val EXTENSION = "dittocad-folder"
+object ProjectFiles {
+    const val EXTENSION = "dittocad"
 
-    /** The document's own file, at the folder's top: the one a person opens. */
-    const val ROOT = "document.$EXTENSION"
-    const val ASSEMBLY = "assembly.json"
-    const val PART = "part.json"
+    /** The project's own file by default (decision 16); `<name>.dittocad` is the other name it may have. */
+    const val ROOT = "project.$EXTENSION"
+    const val ASSEMBLY = "assembly.$EXTENSION"
+    const val PART = "part.$EXTENSION"
 
-    /** [document]'s files, each by its place in the folder, folders parted by `/`, in order of their places. */
-    fun write(document: Document): Map<String, String> {
+    /**
+     * [document]'s files, the project's own named [root], each by its place in the project, directories parted by `/`.
+     * A part or an assembly [placed] names, by its id, keeps the directory it has there ([ProjectPieces]); every other
+     * is placed as its assembly says.
+     */
+    fun write(document: Document, root: String = ROOT, placed: Map<String, String> = emptyMap()): Map<String, String> {
         val tree = DocumentFormat.treeOf(document)
         val assemblies = document.assemblies.associateBy { it.id }
+        val names = Names()
+        placed.values.forEach { folder -> names.take(folderOfFile(folder.removeSuffix("/")), fileName(folder.removeSuffix("/"))) }
         val folders = HashMap<AssemblyId, String>()
         fun folderOf(id: AssemblyId?): String = id?.let { assembly ->
             folders.getOrPut(assembly) {
+                placed[assembly.value]?.let { return@getOrPut it }
                 val at = assemblies[assembly]
                 // An assembly in one that is not there, or in itself, is placed at the top.
                 val parent = at?.parent?.takeIf { it != assembly && it in assemblies && assembly !in ancestorsOf(it, assemblies) }
-                folderOf(parent) + folderName(at?.name.orEmpty(), assembly.value) + "/"
+                folderOf(parent).let { up -> up + names.free(up, nameOf(at?.name.orEmpty(), assembly.value)) + "/" }
             }
         } ?: ""
         val partTrees = tree.listed(PARTS)
         val assemblyTrees = tree.listed(ASSEMBLIES)
-        val files = listOf(ROOT to tree.withIds(PARTS).withIds(ASSEMBLIES)) +
+        val files = listOf(root to headed(tree.withIds(PARTS).withIds(ASSEMBLIES))) +
             document.assemblies.zip(assemblyTrees).map { (assembly, written) -> folderOf(assembly.id) + ASSEMBLY to written } +
             document.parts.zip(partTrees).flatMap { (part, written) ->
-                val folder = folderOf(part.assembly?.takeIf { it in assemblies }) + folderName(part.name, part.id.value) + "/"
+                val up = folderOf(part.assembly?.takeIf { it in assemblies })
+                val folder = placed[part.id.value] ?: (up + names.free(up, nameOf(part.name, part.id.value)) + "/")
                 listOf(folder + PART to written.withIds(FEATURES).withIds(ELEMENTS)) +
-                    rowsOf(part, written).map { (name, row) -> folder + name to row }
+                    rowsOf(part, written).map { (name, row) -> folder + names.free(folder, name) + ".$EXTENSION" to row }
             }
-        val places = files.map { it.first }
-        require(places.size == places.toSet().size) { "two things of the document have the same id: ${places - places.toSet()}" }
-        return files.sortedBy { it.first }.associate { (place, written) -> place to DocumentFormat.textOf(written) }
+        return files.sortedBy { it.first }.associate { (place, written) -> place to Yaml.write(written) }
     }
 
     /**
-     * The document [files] hold, each by its place in the folder as [write] gives them, read as [DocumentFormat.decode]
-     * reads one file; fails saying what is missing where the files do not make a whole document.
+     * The document [files] hold, each by its place in the project as [write] gives them, the project's own file at
+     * [root]; fails saying what is missing where the files do not make a whole document.
      */
-    fun read(files: Map<String, String>): Document {
-        val root = requireNotNull(files[ROOT]) { "the folder has no $ROOT" }.let(DocumentFormat::parse)
-        val parsed = files.filterKeys { it.endsWith(JSON) }.mapValues { DocumentFormat.parse(it.value) }
-        val partFolders = parsed.keys.filter { nameOf(it) == PART }.map { folderOfFile(it) }.toSet()
-        val assemblies = parsed.filterKeys { nameOf(it) == ASSEMBLY }.values.associateBy { it.id }
+    fun read(files: Map<String, String>, root: String = ROOT): Document {
+        val top = DocumentFormat.parse(requireNotNull(files[root]) { "the project has no $root" })
+        require(isRoot(top)) { "$root is not a project's own file" }
+        val parsed = own(files.keys, root).filter { it != root }.associateWith { DocumentFormat.parse(files.getValue(it)) }
+        return DocumentFormat.decodeTree(documentOf(top, parsed))
+    }
+
+    /**
+     * The document's tree the project's own file [top] and the [parsed] files of its parts and assemblies make, each by
+     * its place; the parts and assemblies [top] lists and none of these hold are left out where [some], else missing.
+     */
+    internal fun documentOf(top: JsonObject, parsed: Map<String, JsonObject>, some: Boolean = false): JsonObject {
+        val partFolders = parsed.keys.filter { fileName(it) == PART }.map { folderOfFile(it) }.toSet()
+        val assemblies = parsed.filterKeys { fileName(it) == ASSEMBLY }.values.associateBy { it.id }
         val parts = partFolders.associate { folder ->
             val part = parsed.getValue(folder + PART)
-            val rows = parsed.filterKeys { folderOfFile(it) == folder && nameOf(it) != PART }.values
+            val rows = parsed.filterKeys { folderOfFile(it) == folder && fileName(it) != PART }.values
             part.id to
                 part.withRows(FEATURES, rows.flatMap { it.listed(FEATURES) }).withRows(ELEMENTS, rows.flatMap { it.listed(ELEMENTS) })
         }
-        val document = root.withListed(PARTS, parts, "part").withListed(ASSEMBLIES, assemblies, "assembly")
-        return DocumentFormat.decode(DocumentFormat.textOf(document))
+        return JsonObject(top - DocumentFormat.PROJECT_KEY)
+            .withListed(PARTS, parts, "part", some).withListed(ASSEMBLIES, assemblies, "assembly", some)
     }
 
     /**
-     * Of [existing], the places of files in the folder, those a write that gave [written] leaves behind: the folder's own
-     * files no longer written, as a part's or a row's under a name or in a folder it no longer has. A file the folder
-     * does not make, as one a person keeps beside it, is never among them.
+     * Of [places], every file in a directory, those of the project whose own file is [root]: that file, each [ASSEMBLY],
+     * and every `.dittocad` file in a directory holding a [PART]. A file a person keeps beside them is never one.
      */
-    fun stale(existing: Set<String>, written: Set<String>): Set<String> {
-        val partFolders = existing.filter { nameOf(it) == PART }.map { folderOfFile(it) }.toSet()
-        return existing.filter { place ->
-            place !in written && place.endsWith(JSON) && (nameOf(place) == ASSEMBLY || folderOfFile(place) in partFolders)
-        }.toSet()
+    fun own(places: Collection<String>, root: String = ROOT): Set<String> {
+        val dittocad = places.filter { it.endsWith(".$EXTENSION") }
+        val partFolders = dittocad.filter { fileName(it) == PART }.map { folderOfFile(it) }.toSet()
+        return dittocad.filter { it == root || fileName(it) == ASSEMBLY || ('/' in it && folderOfFile(it) in partFolders) }.toSet()
     }
 
-    /** The files of [part]'s top-level rows, each named for its row: written from [tree], the part as the file holds it. */
+    /**
+     * Of [existing], the places of files in the project, those a write that gave [written] leaves behind: the project's
+     * own files no longer written, as a part's or an element's under a name or in a directory it no longer has. A file the
+     * project does not make, as one a person keeps beside it, or a document's file at its top, is never among them.
+     */
+    fun stale(existing: Set<String>, written: Set<String>): Set<String> =
+        own(existing, root = "").filter { it !in written && '/' in it }.toSet()
+
+    /** Whether [tree], as [DocumentFormat.parse] reads a file, is a project's own file: its header says so. */
+    fun isRoot(tree: JsonObject): Boolean = tree[DocumentFormat.PROJECT_KEY] == JsonPrimitive(true)
+
+    /**
+     * Whether the file [text] begins with says it is a project's own file, read from its header alone, the first lines,
+     * as [write] puts it there: so a directory's files are told apart without reading them whole.
+     */
+    fun saysProject(text: String): Boolean = text.lineSequence().takeWhile(::isHeadLine).any { it.trimEnd() == HEADER }
+
+    /**
+     * Whether [line] is one of a file's head: the plain `key: value` lines it starts with, as format, version and the
+     * project header, before the first that holds anything else. So a file's head is read alone, never the whole file.
+     */
+    fun isHeadLine(line: String): Boolean = HEAD_LINE.matches(line)
+
+    /** Where a directory's project file is, of the `.dittocad` files at its top. */
+    sealed interface Root {
+        /** The project's own file is [name]. */
+        data class At(val name: String) : Root
+
+        /** No file there says it is a project's. */
+        data object None : Root
+
+        /** Several files say so, none of them [ROOT]: which is meant is asked, never guessed. */
+        data class Choose(val names: List<String>) : Root
+    }
+
+    /**
+     * The project's own file among [names], the `.dittocad` files at a directory's top, each read by [saysProject]
+     * (FEAT-22): [ROOT] where it says it is, else the one other file that says it is; several, the user chooses.
+     */
+    fun rootOf(names: Collection<String>, saysProject: (String) -> Boolean): Root {
+        val projects = names.filter { it.endsWith(".$EXTENSION") && '/' !in it }.sorted().filter(saysProject)
+        return when {
+            ROOT in projects -> Root.At(ROOT)
+            projects.size == 1 -> Root.At(projects.single())
+            projects.isEmpty() -> Root.None
+            else -> Root.Choose(projects)
+        }
+    }
+
+    /**
+     * The file name a thing named [name] with id [id] takes, without its extension: the slug of its name, `_`, and the
+     * slug of its id, so "Pignon d'avance Nø28" with id F1 is `pignon-d-avance-n-28_f1`.
+     */
+    fun nameOf(name: String, id: String): String = slug(name).take(LONGEST_NAME).trimEnd('-') + "_" + slug(id).ifEmpty { "x" }
+
+    /** [text] as lowercase ASCII letters and digits, each run of anything else one `-`, none at either end. */
+    private fun slug(text: String): String = buildString {
+        text.lowercase().forEach { c ->
+            if (c in 'a'..'z' || c in '0'..'9') {
+                append(c)
+            } else if (isNotEmpty() && last() != '-') {
+                append('-')
+            }
+        }
+    }.trim('-')
+
+    /** The names given in each directory, so none is given twice there. */
+    private class Names {
+        private val taken = HashMap<String, MutableSet<String>>()
+
+        /** [name] in [folder] kept as it is, so nothing new is given it. */
+        fun take(folder: String, name: String) {
+            taken.getOrPut(folder) { HashSet() } += name
+        }
+
+        /** [wanted] in [folder], or with a number after it where that is taken. */
+        fun free(folder: String, wanted: String): String {
+            val used = taken.getOrPut(folder) { HashSet() }
+            val name = generateSequence(1) { it + 1 }.map { if (it == 1) wanted else "$wanted-$it" }.first { it !in used }
+            used += name
+            return name
+        }
+    }
+
+    /** [tree], the project's own file, with the header after its format and version. */
+    private fun headed(tree: JsonObject): JsonObject {
+        val (first, rest) = tree.entries.partition { it.key == FORMAT || it.key == VERSION }
+        val entries = LinkedHashMap<String, JsonElement>()
+        first.forEach { entries[it.key] = it.value }
+        entries[DocumentFormat.PROJECT_KEY] = JsonPrimitive(true)
+        rest.forEach { entries[it.key] = it.value }
+        return JsonObject(entries)
+    }
+
+    /** The files of [part]'s top-level rows, each by its name without extension: written from [tree], the part as one file holds it. */
     private fun rowsOf(part: Part, tree: JsonObject): List<Pair<String, JsonObject>> {
         val features = tree.listed(FEATURES)
         val elements = tree.listed(ELEMENTS)
@@ -96,11 +216,7 @@ object ProjectFolder {
             .take(parents.size + 1).let { chain -> chain.firstOrNull { parents[it] == null || parents[it] !in parents } ?: id }
         fun topFeature(id: FeatureId): FeatureId = generateSequence(id) { at -> sketchParents[at]?.takeIf { it in sketchParents } }
             .take(sketchParents.size + 1).let { chain ->
-                chain.firstOrNull {
-                    sketchParents[it] == null ||
-                        sketchParents[it] !in sketchParents
-                }
-                    ?: id
+                chain.firstOrNull { sketchParents[it] == null || sketchParents[it] !in sketchParents } ?: id
             }
         val rowOfFeature = part.features.map { feature ->
             feature.element?.takeIf { it in parents }?.let { Row.OfElement(topElement(it)) } ?: Row.OfFeature(topFeature(feature.id))
@@ -119,7 +235,7 @@ object ProjectFolder {
                     }.takeIf { it.isNotEmpty() }?.let { FEATURES to JsonArray(it) },
                 ).toMap(),
             )
-            folderName(names[row.id].orEmpty(), row.id) + JSON to held
+            nameOf(names[row.id].orEmpty(), row.id) to held
         }
     }
 
@@ -139,66 +255,55 @@ object ProjectFolder {
     private fun ancestorsOf(id: AssemblyId, assemblies: Map<AssemblyId, Assembly>): List<AssemblyId> =
         generateSequence(assemblies[id]?.parent) { assemblies[it]?.parent }.take(assemblies.size).toList()
 
-    /** A name a folder or file may take on any system, its id after it so no two are alike. */
-    private fun folderName(name: String, id: String): String =
-        (name.replace(UNNAMEABLE, "-").trim().trimEnd('.').take(LONGEST_NAME).trim() + " $id").trim()
-
-    private fun nameOf(place: String): String = place.substringAfterLast('/')
-
-    private fun folderOfFile(place: String): String = place.substring(0, place.lastIndexOf('/') + 1)
-
-    private val JsonObject.id: String get() = getValue(ID).jsonPrimitive.content
+    internal val JsonObject.id: String get() = getValue(ID).jsonPrimitive.content
 
     private fun JsonObject.listed(key: String): List<JsonObject> = this[key]?.jsonArray?.map { it.jsonObject }.orEmpty()
 
     /** This with the things listed at [key] replaced by their ids, in the same place among its keys. */
-    private fun JsonObject.withIds(key: String): JsonObject = if (key in
+    private fun JsonObject.withIds(key: String): JsonObject = if (key !in this) {
         this
-    ) {
-        JsonObject(
-            mapValues { (at, value) ->
-                if (at ==
-                    key
-                ) {
-                    JsonArray(value.jsonArray.map { it.jsonObject.getValue(ID) })
-                } else {
-                    value
-                }
-            },
-        )
     } else {
-        this
+        JsonObject(mapValues { (at, value) -> if (at == key) JsonArray(value.jsonArray.map { it.jsonObject.getValue(ID) }) else value })
     }
 
     /** This with the ids listed at [key] replaced by the things of [rows] they name. */
     private fun JsonObject.withRows(key: String, rows: List<JsonObject>): JsonObject = withListed(key, rows.associateBy { it.id }, "row")
 
-    private fun JsonObject.withListed(key: String, things: Map<String, JsonObject>, kind: String): JsonObject = if (key in this) {
-        JsonObject(
-            mapValues { (at, value) ->
-                if (at == key) {
-                    JsonArray(
-                        value.jsonArray.map { id ->
-                            requireNotNull(things[id.jsonPrimitive.content]) { "the folder has no $kind ${id.jsonPrimitive.content}" }
-                        },
-                    )
-                } else {
-                    value
-                }
-            },
-        )
-    } else {
-        this
-    }
+    private fun JsonObject.withListed(key: String, things: Map<String, JsonObject>, kind: String, some: Boolean = false): JsonObject =
+        if (key !in this) {
+            this
+        } else {
+            JsonObject(
+                mapValues { (at, value) ->
+                    if (at != key) {
+                        value
+                    } else {
+                        JsonArray(
+                            value.jsonArray.mapNotNull { id ->
+                                things[id.jsonPrimitive.content].also { found ->
+                                    require(some || found != null) { "the project has no $kind ${id.jsonPrimitive.content}" }
+                                }
+                            },
+                        )
+                    }
+                },
+            )
+        }
 
-    private const val PARTS = "parts"
-    private const val ASSEMBLIES = "assemblies"
+    internal const val PARTS = "parts"
+    internal const val ASSEMBLIES = "assemblies"
     private const val FEATURES = "features"
     private const val ELEMENTS = "elements"
     private const val ID = "id"
-    private const val JSON = ".json"
-    private const val LONGEST_NAME = 60
-
-    // What no file's name may hold on one system or another.
-    private val UNNAMEABLE = Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]")
+    private const val FORMAT = "format"
+    private const val VERSION = "version"
+    private const val HEADER = "project: true"
+    private val HEAD_LINE = Regex("[A-Za-z]+: [^ ].*")
+    private const val LONGEST_NAME = 40
 }
+
+/** The name of the file at [place] in a project, without its directories. */
+internal fun fileName(place: String): String = place.substringAfterLast('/')
+
+/** The directory of the file at [place] in a project, ending in `/`, or `""` at its top. */
+internal fun folderOfFile(place: String): String = place.substring(0, place.lastIndexOf('/') + 1)

@@ -26,21 +26,22 @@ import dittocad.viewport.FaceKey
 import dittocad.viewport.VertexKey
 
 /**
- * What one picked edge is, past its sizes: where it runs, from its start to its end, or round its centre and axis; and
- * the faces it lies between, each a link that picks it.
+ * What one picked edge is, past its sizes: where it runs, from its start to its end, or round its centre and axis, where
+ * it is drawn; and the faces it lies between, each a link that picks it.
  */
 @Composable
 fun EdgeDetails(session: Session, edge: EdgeKey) {
     val units = Units.shown
-    val curve = edge.edge.curve
-    if (curve is Line) ReadOnlyRow(DIRECTION, axisAnglesText(edge.edge.endVertex.position - edge.edge.startVertex.position, units))
+    val drawn = session.view.shown.asDrawn(edge)
+    val curve = drawn.analytic
+    if (curve is Line) ReadOnlyRow(DIRECTION, axisAnglesText(drawn.endPosition - drawn.startPosition, units))
     if (curve is Circle) {
         ReadOnlyRow(CENTRE, pointText(curve.frame.origin, units))
         ReadOnlyRow(AXIS, axisAnglesText(curve.frame.z, units))
     }
-    if (!edge.edge.isClosed) {
-        ReadOnlyRow(START, pointText(edge.edge.startVertex.position, units))
-        ReadOnlyRow(END, pointText(edge.edge.endVertex.position, units))
+    if (!edge.isClosed) {
+        ReadOnlyRow(START, pointText(drawn.startPosition, units))
+        ReadOnlyRow(END, pointText(drawn.endPosition, units))
     }
     FaceLinks(session, edge.body, edge.faces)
 }
@@ -52,7 +53,7 @@ fun VertexDetails(session: Session, vertex: VertexKey) = FaceLinks(session, vert
 /** The faces named [names] of [body], as the scene has them now, each by what it is, a link that picks it. */
 @Composable
 private fun FaceLinks(session: Session, body: String, names: Set<FaceName>) {
-    val faces = session.scene.facesOf(body).filter { it.face.name in names }
+    val faces = session.scene.facesOf(body).filter { it.name in names }
     if (faces.isEmpty()) return
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         FieldLabel(FACES)
@@ -82,5 +83,5 @@ private const val FACES = "Faces"
 internal fun Session.faceKeyOf(face: FaceReference, body: BodyId?): FaceKey? {
     val name = FaceName(face.value)
     val bodies = body?.let { listOf(it.value) } ?: evaluation.bodies.keys.map { it.value }
-    return bodies.firstNotNullOfOrNull { id -> scene.facesOf(id).firstOrNull { name in it.face.origins } }
+    return bodies.firstNotNullOfOrNull { id -> scene.facesOf(id).firstOrNull { name in it.origins } }
 }

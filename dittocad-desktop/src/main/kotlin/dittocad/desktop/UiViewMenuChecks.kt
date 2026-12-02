@@ -20,6 +20,7 @@ import dittocad.ui.Selection
 import dittocad.ui.VIEW_MENU
 import dittocad.ui.change
 import dittocad.ui.isLinked
+import dittocad.ui.newDocument
 import java.awt.event.KeyEvent
 
 internal const val ORBIT_CHOICES_CHECK = "orbit-choices"

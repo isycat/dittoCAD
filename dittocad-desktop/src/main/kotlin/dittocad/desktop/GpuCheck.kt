@@ -1,3 +1,6 @@
+// It checks solids where they stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.desktop
 
 import dittocad.render.Offscreen
@@ -5,6 +8,7 @@ import dittocad.render.ReadbackImage
 import dittocad.viewport.Backdrop
 import dittocad.viewport.Camera
 import dittocad.viewport.Framing
+import dittocad.viewport.InPart
 import dittocad.viewport.Look
 import dittocad.viewport.ModelFrame
 import dittocad.viewport.Rgb

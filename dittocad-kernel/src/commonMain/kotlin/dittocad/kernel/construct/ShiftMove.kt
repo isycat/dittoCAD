@@ -517,7 +517,7 @@ private fun normalBend(edge: Edge, surface: Surface): Double {
  * length too, part way round the arc: it rides on the round, and is no side of it.
  */
 private fun outermost(round: Face, found: List<Pair<Edge, Face>>): List<Pair<Edge, Face>> {
-    val normals = found.map { (edge, _) -> round.normalAt(edge.midpoint) }
+    val normals = found.map { (edge, _) -> round.normalAtMiddleOf(edge) }
     val (first, last) = found.indices.flatMap { i -> found.indices.filter { it > i }.map { i to it } }
         .maxByOrNull { (i, j) -> normals[i].distanceTo(normals[j]) } ?: return found
     val ends = listOf(normals[first], normals[last])

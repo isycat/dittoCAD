@@ -733,17 +733,40 @@ class Tessellator(
         val points = pieces.map { it.first }
         val (left, low) = points.minOf { it.x } to points.minOf { it.y }
         val rise = side * EVEN_RISE
-        return (1..((points.maxOf { it.y } - low) / rise).toInt()).asSequence().flatMap { row ->
+        val rows = ((points.maxOf { it.y } - low) / rise).toInt()
+        val crossing = crossingRows(pieces, low, rise, rows)
+        return (1..rows).asSequence().flatMap { row ->
             val y = low + row * rise
             val shift = left + if (row % 2 == 0) 0.0 else side * HALF
-            pieces.filter { (a, b) -> (a.y <= y) != (b.y <= y) }
-                .map { (a, b) -> a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x) }
+            crossing[row].orEmpty().map { (a, b) -> a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x) }
                 .sorted()
                 .chunked(2)
                 .filter { it.size == 2 }
                 .flatMap { (from, to) -> (ceil((from - shift) / side).toInt()..floor((to - shift) / side).toInt()) }
                 .map { Vec2(shift + it * side, y) }
         }
+    }
+
+    /**
+     * The [pieces] that cross each row of a pattern, the rows [rise] apart from [low] up to [rows], in the order they are
+     * given: each piece is weighed against the rows its height spans, not every piece against every row. A face's
+     * boundary of many pieces and a pattern of many rows were weighed each against each, as many as both multiplied.
+     */
+    private fun crossingRows(pieces: List<Pair<Vec2, Vec2>>, low: Double, rise: Double, rows: Int): Array<MutableList<Pair<Vec2, Vec2>>?> {
+        // A row's list is made when a piece first crosses it: a row no piece crosses holds none.
+        val crossing = arrayOfNulls<MutableList<Pair<Vec2, Vec2>>>(rows + 1)
+        pieces.forEach { piece ->
+            val (a, b) = piece
+            // A row either side of the span besides, each weighed as every row was: its height worked out as the row's.
+            val first = maxOf(1, floor((minOf(a.y, b.y) - low) / rise).toInt() - 1)
+            val last = minOf(rows, ceil((maxOf(a.y, b.y) - low) / rise).toInt() + 1)
+            for (row in first..last) {
+                MeshWork.weighedOne()
+                val y = low + row * rise
+                if ((a.y <= y) != (b.y <= y)) (crossing[row] ?: ArrayList<Pair<Vec2, Vec2>>(2).also { crossing[row] = it }) += piece
+            }
+        }
+        return crossing
     }
 
     /** Whether [p], in triangle [index], lies further than [margin] from its corners and from its sides that are the boundary's. */
@@ -1886,6 +1909,12 @@ internal class KeptLaid(laid: Laid) : Forgettable {
     @Volatile
     var laid: Laid? = laid
         private set
+
+    /** The work of the face it lies on, which keeps it while that is kept ([Face.keepsLaid]). */
+    @Volatile
+    var heldBy: Forgettable? = null
+
+    override val inUse: Boolean get() = heldBy?.inUse == true
 
     init {
         AtRest.list(this)

@@ -69,5 +69,5 @@ internal fun asTurnElements(text: String): String {
         is JsonArray -> JsonArray(element.map(::old))
         else -> element
     }
-    return Json { prettyPrint = true }.encodeToString(JsonElement.serializer(), old(Json.parseToJsonElement(text)))
+    return Json { prettyPrint = true }.encodeToString(JsonElement.serializer(), old(DocumentFormat.parse(text)))
 }

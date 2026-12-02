@@ -84,6 +84,18 @@ internal class SurfaceBends private constructor(
         return found.bend
     }
 
+    /**
+     * Whether no point of the surface, as read, lies within [reach] of [p], proven: each piece that near is shown clear
+     * by its box, or offset, by its box moved along its normal ([Offset.clear]), halved while it is wider than the reach
+     * and not settled. False where any piece left is not shown clear.
+     */
+    fun clearOf(p: Vec3, reach: Double): Boolean = (reach + reading.reach).let { near ->
+        val q = read(p)
+        !pieces.tree.any(q, near, { false }) { at ->
+            nearest(pieces.hulls[at], q) <= near && !clearIn(reading, pieces.root(at), q, reach)
+        }
+    }
+
     /** Whether a point the net closes to lies within [CLOSING_CLEAR] times [reach] of [p]. */
     fun closesWithin(p: Vec3, reach: Double): Boolean = closings.any { it.distanceTo(p) <= CLOSING_CLEAR * reach }
 
@@ -174,6 +186,13 @@ private fun fitsIn(reading: Offset, piece: Piece, p: Vec3, reach: Double, fits: 
         val sharper = if (halves[1].found > halves[0].found) 1 else 0
         fitsIn(reading, halves[sharper], p, reach, fits) && fitsIn(reading, halves[1 - sharper], p, reach, fits)
     }
+}
+
+/** Whether every point of [piece], as [reading] reads it, lies further than [reach] from [p] ([SurfaceBends.clearOf]). */
+private fun clearIn(reading: Offset, piece: Piece, p: Vec3, reach: Double): Boolean = when {
+    reading.clear(piece, p, reach) -> true
+    reading.settled(piece) || piece.size <= reach -> false
+    else -> piece.halves().all { clearIn(reading, it, p, reach) }
 }
 
 /** The settled pieces read so far, each with its angle off a direction within m of any of [directions]; null once one has no such bound. */

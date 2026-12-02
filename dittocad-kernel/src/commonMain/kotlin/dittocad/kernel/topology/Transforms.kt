@@ -38,6 +38,7 @@ fun Body.transformedAlike(transform: Transform, like: Body, boxes: List<Aabb>? =
 }
 
 private fun Body.transformed(transform: Transform, like: Body?, boxes: List<Aabb>? = null): Body {
+    MovedCopies.countBody()
     val movedVertices = vertices.associateWith { Vertex(transform.point(it.position)) }
     val movedEdges = edges.associateWith { edge ->
         val (start, end) = movedVertices.getValue(edge.startVertex) to movedVertices.getValue(edge.endVertex)
@@ -112,7 +113,19 @@ internal class Moving<T : Any>(private val move: () -> T) :
         known = it
         MovedCopies.count()
         AtRest.list(this)
+        // What is read of its shape is kept as long as it is in use: a read shared with a surface moved before it is
+        // that surface's ([sharingShapeWith]).
+        when (it) {
+            is BSplineSurface -> it.shapeRead.heldBy(this)
+            is BSplineCurve -> it.heldBy = this
+        }
     }
+
+    /** How many bodies in use hold it, each as often as it holds it ([Body.used]): counted at rest alone. */
+    @Volatile
+    var uses = 0
+
+    override val inUse: Boolean get() = uses > 0
 
     override fun isInitialized(): Boolean = known != null
 
@@ -129,11 +142,29 @@ internal class Moving<T : Any>(private val move: () -> T) :
 object MovedCopies {
     private val shapes = AtomicLong(0L)
 
+    private val netsCopied = AtomicLong(0L)
+
+    private val bodiesLaidOut = AtomicLong(0L)
+
     /** The surfaces and curves moved so far. */
     val moved: Long get() = shapes.load()
 
+    /** The B-spline nets copied so far, each for a surface or curve moved, by whatever moved it. */
+    val nets: Long get() = netsCopied.load()
+
+    /** The bodies laid out moved so far: each a face, an edge and a vertex for each of the body's own, moved. */
+    val bodies: Long get() = bodiesLaidOut.load()
+
     internal fun count() {
         shapes.fetchAndAdd(1L)
+    }
+
+    internal fun countNet() {
+        netsCopied.fetchAndAdd(1L)
+    }
+
+    internal fun countBody() {
+        bodiesLaidOut.fetchAndAdd(1L)
     }
 }
 
@@ -141,20 +172,55 @@ object MovedCopies {
  * What [AtRest] keeps of this body: its lookups, what is worked out of its faces and kept with its edges, its moved
  * surfaces and curves, and what its surfaces and curves read of their shapes.
  */
-internal fun Body.heldAtRest(into: MutableSet<Forgettable>) {
-    into += lookupsHeld
-    for (face in faces) {
+internal fun Body.heldAtRest(into: MutableSet<Forgettable>) = forEachHeld { into += it }
+
+/** Each of what [AtRest] keeps of this body ([heldAtRest]), gone through in place. */
+internal inline fun Body.forEachHeld(each: (Forgettable) -> Unit) {
+    val lookups = lookupsHeld
+    for (at in lookups.indices) each(lookups[at])
+    for (at in faces.indices) {
+        val face = faces[at]
         face.workHeld?.let {
-            into += it
-            it.laidHeld?.let(into::add)
+            each(it)
+            it.laidHeld?.let(each)
         }
-        (face.surfaceHeld as? Forgettable)?.let(into::add)
-        if (face.surfaceKnown) (face.surface as? BSplineSurface)?.let { into += it.shapeRead }
+        (face.surfaceHeld as? Forgettable)?.let(each)
+        if (face.surfaceKnown) (face.surface as? BSplineSurface)?.let { each(it.shapeRead) }
     }
-    for (edge in edges) {
-        edge.readsHeld?.let(into::add)
-        (edge.curveHeld as? Forgettable)?.let(into::add)
-        if (edge.curveHeld.isInitialized()) (edge.curve as? BSplineCurve)?.readKept?.let(into::add)
+    val edges = edges
+    for (at in edges.indices) {
+        val edge = edges[at]
+        edge.readsHeld?.let(each)
+        (edge.curveHeld as? Forgettable)?.let(each)
+        if (edge.curveHeld.isInitialized()) (edge.curve as? BSplineCurve)?.readKept?.let(each)
+    }
+}
+
+/**
+ * Counts this body in use [by] more ([AtRest.comeToRest]): it, its faces and edges, the work a face shares with the face
+ * it was made from, its moved surfaces and curves, and the shapes it holds as given, each shared with other bodies counted
+ * for each. Called alike as it comes into use and goes out of it, it counts each the same both ways: a moved surface or
+ * curve is counted where it is held, the one it moves to by that ([Moving.inUse]), so one moved since is never counted.
+ */
+internal fun Body.used(by: Int) {
+    uses += by
+    for (at in faces.indices) {
+        val face = faces[at]
+        face.uses += by
+        face.workShared?.let { it.sharers += by }
+        when (val held = face.surfaceHeld) {
+            is Moving<*> -> held.uses += by
+            else -> (held.value as? BSplineSurface)?.let { it.shapeRead.uses += by }
+        }
+    }
+    val edges = edges
+    for (at in edges.indices) {
+        val edge = edges[at]
+        edge.uses += by
+        when (val held = edge.curveHeld) {
+            is Moving<*> -> held.uses += by
+            else -> (held.value as? BSplineCurve)?.let { it.uses += by }
+        }
     }
 }
 
@@ -179,6 +245,18 @@ fun Body.renamed(rename: (FaceName) -> FaceName): Body = Body(
     motion ?: Motion(this, Transform.IDENTITY),
 )
 
+/**
+ * The body this one is with its faces renamed ([renamed]): the same faces in the same order on the same loops, moved
+ * nowhere. What was worked out of that body's faces holds of this one's under their new names. Null where it is no
+ * such body.
+ */
+internal val Body.renamedFrom: Body?
+    get() {
+        val source = motion?.takeIf { it.transform == Transform.IDENTITY }?.source ?: return null
+        val (was, now) = source.faces to faces
+        return source.takeIf { was.size == now.size && was.indices.all { was[it].loops === now[it].loops } }
+    }
+
 /** Whether this moves without stretching or reflecting: its rows at right angles, each of length one, turning the right way. */
 private val Transform.isRigid: Boolean
     get() = !reflects && listOf(row0, row1, row2).all { abs(it.length - 1.0) < RIGID } &&
@@ -191,9 +269,11 @@ private const val RIGID = 1e-12
  * A value made when first asked, by whichever thread asks first (two at once make it alike, and either is kept), and
  * listed to be let go at rest ([AtRest]): made again, the same, when next asked.
  */
-internal class TillRest<T : Any>(private val make: () -> T) :
+internal class TillRest<T : Any>(private val owner: Body, private val make: () -> T) :
     Lazy<T>,
     Forgettable {
+    override val inUse: Boolean get() = owner.uses > 0
+
     @Volatile
     private var known: T? = null
 

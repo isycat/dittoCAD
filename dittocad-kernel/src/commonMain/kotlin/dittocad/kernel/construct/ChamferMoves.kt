@@ -27,6 +27,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.over
+import dittocad.kernel.topology.renamedFrom
 import dittocad.numbers.Message
 import kotlin.concurrent.Volatile
 import kotlin.math.abs
@@ -48,6 +49,75 @@ class Chamfer internal constructor(
     val closesAt: Double,
     internal val shape: ChamferShape,
 )
+
+/**
+ * The faces of a body each read as a chamfer alone ([ChamferMoves.chamferOf]), with what each read as: a face asked about
+ * again is not read again. Read by any thread: two asking at once may both read one.
+ */
+internal class ChamfersRead {
+    @Volatile
+    private var each: Map<Face, Chamfer?> = emptyMap()
+
+    /** Whether [face] was read. */
+    fun holds(face: Face): Boolean = face in each
+
+    /** [face] as a chamfer alone, or null where it is none. */
+    fun at(face: Face): Chamfer? = each[face]
+
+    /** Keeps what [face] read as. */
+    fun remember(face: Face, chamfer: Chamfer?) {
+        each = each + (face to chamfer)
+    }
+
+    /** Keeps what each of [read] read as. */
+    fun remember(read: Map<Face, Chamfer?>) {
+        each = each + read
+    }
+}
+
+/** [renamed], the body [source] is with its faces renamed: what is read of a face of one is read of the other's. */
+private class Renaming(private val source: Body, private val renamed: Body) {
+    private fun index(face: Face): Int = source.faces.indexOfFirst { it === face }
+
+    private fun face(was: Face): Face = renamed.faces[index(was)]
+
+    private fun name(was: FaceName): FaceName = face(checkNotNull(source.faceCalled(was))).name
+
+    private fun named(was: Set<FaceName>): Set<FaceName> = was.mapTo(LinkedHashSet(), ::name)
+
+    /** [face] of the renamed body as a chamfer alone: the source's face as one, read there, renamed. */
+    fun chamferOf(face: Face, tolerance: Tolerance): Chamfer? {
+        val at = renamed.faces.indexOfFirst { it === face }
+        val read = ChamferMoves.chamferOf(source, source.faces[at].name, tolerance) ?: return null
+        val shape = read.shape
+        return Chamfer(
+            named(read.faces),
+            named(read.first),
+            named(read.second),
+            read.distances,
+            read.closesAt,
+            ChamferShape(
+                shape.pieces.map(::face),
+                shape.firsts.map(::face) to shape.seconds.map(::face),
+                shape.sweep,
+                shape.corner,
+                shape.toFirst to shape.toSecond,
+                shape.normal,
+            ),
+        )
+    }
+}
+
+/** The faces read as chamfers, one at a time: work, counted and never timed. */
+internal object ChamferReads {
+    @Volatile
+    var faces = 0L
+        private set
+
+    fun count() {
+        faces++
+    }
+}
 
 /** A straight line of a section drawing, through [point] along the unit [direction]. */
 internal class Line2(val point: Vec2, val direction: Vec2) {
@@ -183,18 +253,37 @@ object ChamferMoves {
     /**
      * [face] of [body] as a chamfer, with the other faces of the same chamfer, or null where it is not one: a face
      * that is not flat or a cone, that runs smoothly into a neighbour, whose two sides would not meet in one line or
-     * circle that its rails keep their distance from, as a cone between two cylinders about one axis, or that fills an
-     * inside corner.
+     * circle that its rails keep their distance from, as a cone between two cylinders about one axis, whose sides
+     * would meet further from it than the solid is across, or that fills an inside corner.
      */
-    fun chamferOf(body: Body, face: FaceName, tolerance: Tolerance = Tolerance.DEFAULT, work: WedgeWork? = null): Chamfer? =
-        read(body, face, tolerance, work, alone = true)
+    fun chamferOf(body: Body, face: FaceName, tolerance: Tolerance = Tolerance.DEFAULT, work: WedgeWork? = null): Chamfer? {
+        val picked = body.faceCalled(face)
+        if (work != null || picked == null) return aloneOf(body, face, tolerance, work)
+        // A body renamed, as each part that holds a file's solid renames it into the part, asks the solid: read once there.
+        body.renamedFrom?.let { source -> return Renaming(source, body).chamferOf(picked, tolerance) }
+        val read = body.chamfersRead.of(tolerance) { ChamfersRead() }
+        return if (read.holds(picked)) read.at(picked) else aloneOf(body, face, tolerance, null).also { read.remember(picked, it) }
+    }
+
+    private fun aloneOf(body: Body, face: FaceName, tolerance: Tolerance, work: WedgeWork?): Chamfer? =
+        read(body, face, tolerance, work)?.let { (chamfer, around) -> chamfer.takeUnless { smooth(around) } }
 
     /** [face] of [body] as a chamfer though it runs smoothly into a neighbour: one stretch of a chamfer that turns round corners ([ChamferChains]). */
-    internal fun stretchOf(body: Body, face: FaceName, tolerance: Tolerance): Chamfer? = read(body, face, tolerance, null, alone = false)
+    internal fun stretchOf(body: Body, face: FaceName, tolerance: Tolerance, work: WedgeWork? = null): Chamfer? =
+        read(body, face, tolerance, work)?.first
 
-    private fun read(body: Body, face: FaceName, tolerance: Tolerance, work: WedgeWork?, alone: Boolean): Chamfer? {
+    /** [face] of [body] read once as both: a chamfer alone ([chamferOf]), and a stretch of one ([stretchOf]). */
+    internal fun chamferAndStretchOf(body: Body, face: FaceName, tolerance: Tolerance, work: WedgeWork? = null): Pair<Chamfer?, Chamfer?> =
+        read(body, face, tolerance, work)?.let { (chamfer, around) -> chamfer.takeUnless { smooth(around) } to chamfer } ?: (null to null)
+
+    // Asked last, of a face that is a chamfer but for this: a neighbour on a fitted surface costs a search to ask.
+    private fun smooth(around: List<Beside>): Boolean = around.any { it.meeting == Meeting.SMOOTH }
+
+    /** [face] of [body] as a chamfer, smooth neighbours or not, with the faces beside it; null where it is none. */
+    private fun read(body: Body, face: FaceName, tolerance: Tolerance, work: WedgeWork?): Pair<Chamfer, List<Beside>>? {
         val picked = body.faceCalled(face) ?: return null
         if (picked.surface !is Plane && picked.surface !is Cone) return null
+        ChamferReads.count()
         val fine = tolerance.over(body)
         val neighbours = facesOfEdges(body)
         // Only the faces the picked one's plane passes through may lie on it: they are found by their boxes, not each read.
@@ -211,16 +300,18 @@ object ChamferMoves {
             if (picked in found) found else listOf(picked) + found
         }
         work?.let { it.faces += candidates.size }
+        val held = pieces.toHashSet()
         val around = pieces.flatMap { piece ->
-            acrossOf(piece, neighbours).filter { it.second !in pieces }.map { (coedge, other) -> Beside(piece, coedge, other) }
+            acrossOf(piece, neighbours).filter { it.second !in held }.map { (coedge, other) -> Beside(piece, coedge, other) }
         }
+        // A chamfer bevels an edge of the solid: sides that would meet further from its rails than the solid is across
+        // meet in no edge of it, as two walls drafted a degree apart with the round end of a boss between them.
         val shape =
             sweepsOf(picked, around).mapNotNull { shapeOf(picked, pieces, around, it, fine) }.maxByOrNull { it.second }?.first
+                ?.takeIf { it.size <= body.bounds.size.length }
                 ?: return null
-        // Asked last, of a face that is a chamfer but for this: a neighbour on a fitted surface costs a search to ask.
-        if (alone && around.any { it.meeting == Meeting.SMOOTH }) return null
         val names = { faces: List<Face> -> faces.mapTo(LinkedHashSet()) { it.name } }
-        return Chamfer(
+        val chamfer = Chamfer(
             names(shape.pieces),
             names(shape.firsts),
             names(shape.seconds),
@@ -228,6 +319,7 @@ object ChamferMoves {
             shape.closesAt,
             shape,
         )
+        return chamfer to around
     }
 
     /** A face [other] beside a piece of a chamfer, across [coedge], and how the two meet there, found when it is first asked. */
@@ -239,9 +331,11 @@ object ChamferMoves {
     /** Whether [face] lies on [picked]'s surface, facing the same way. */
     private fun sameSurface(picked: Face, face: Face, tolerance: Tolerance): Boolean {
         if (face.surface::class != picked.surface::class) return false
-        val points = face.edges.flatMap { listOf(it.startVertex.position, it.midpoint) }
+        // Read point by point, so a face off the surface, as most are, is told by its first point.
+        val points = face.edges.asSequence().flatMap { sequenceOf(it.startVertex.position, it.midpoint) }
+        val first = points.first()
         return points.all { abs(picked.surface.signedDistance(it)) <= tolerance.linear } &&
-            (picked.normalAt(points.first()) dot face.normalAt(points.first())) > SAME_WAY
+            (picked.normalAt(first) dot face.normalAt(first)) > SAME_WAY
     }
 
     /** The ways [picked] may have been swept: about its cone's axis, or along each straight edge it has in an outside corner. */

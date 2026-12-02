@@ -19,6 +19,9 @@ internal fun Session.pickedParts(picked: Selection = view.selection): Set<PartId
     else -> null
 }
 
+/** What sending a mesh to the slicer chosen in Settings is called. */
+const val PRINT_TITLE = "Print"
+
 /** Whether what is picked is for a mesh of its own: parts or assemblies, one or several, or nothing, for the whole document. */
 private fun Workspace.meshesPicks(): Boolean = front?.let { it.view.selection == Selection.Empty || it.pickedParts() != null } == true
 
@@ -30,7 +33,7 @@ private fun Workspace.meshesPicks(): Boolean = front?.let { it.view.selection ==
 internal fun slicerCommands(category: String) = listOf(
     Command(
         Commands.SEND_TO_SLICER,
-        "Send to slicer",
+        PRINT_TITLE,
         category,
         Icons.Outlined.Print,
         forSelection = true,

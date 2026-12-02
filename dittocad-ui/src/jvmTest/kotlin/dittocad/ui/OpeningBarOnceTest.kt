@@ -13,13 +13,12 @@ class OpeningBarOnceTest {
     fun aFileOfSeveralPartsFillsTheBarOnceAndNeverGoesBack() {
         val count = OpenCount(PARTS.size)
         val filled = BarFilled()
-        val shown = mutableListOf(filled.to(barShare(reading = true, loading = null)))
-        shown += filled.to(barShare(reading = false, loading = count.now))
+        val shown = mutableListOf(filled.to(barShare(count.now)))
         // Every part's count found first, as parts mesh side by side, then their volumes meshed in turn.
         val parts = PARTS.map { count.part(it) to it }
-        parts.forEach { (meshed, volumes) -> repeat(volumes) { shown += filled.to(barShare(reading = false, loading = meshed())) } }
-        shown += filled.to(barShare(reading = false, loading = null))
-        assertEquals(0f, shown.first(), "empty while the file is read")
+        parts.forEach { (meshed, volumes) -> repeat(volumes) { shown += filled.to(barShare(meshed())) } }
+        shown += filled.to(barShare(null))
+        assertEquals(0f, shown.first(), "empty as making begins")
         assertEquals(1f, shown.last(), "full once it is shown")
         assertTrue(shown.zipWithNext().all { (was, now) -> now >= was }, "never back: $shown")
         assertEquals(1f, count.now.share, 1e-6f, "all parts meshed fill it whole")
@@ -48,11 +47,30 @@ class OpeningBarOnceTest {
         PARTS.forEach { volumes ->
             val meshed = count.part(volumes)
             shown += filled.to(count.now.share)
-            repeat(volumes) { shown += filled.to(barShare(reading = false, loading = meshed())) }
+            repeat(volumes) { shown += filled.to(barShare(meshed())) }
         }
         assertTrue(shown.dropLast(1).all { it < 1f }, "full before the last part was meshed: $shown")
         assertEquals(1f, shown.last(), 1e-6f, "full once every part is")
         assertTrue(shown.zipWithNext().all { (was, now) -> now >= was }, "never back: $shown")
+    }
+
+    /**
+     * The words never say more is done than the bar shows: "81 of 81 volumes" stood over a bar not half full while parts
+     * still to begin had volumes nobody had counted (owner, 2026-12-02).
+     */
+    @Test
+    fun theWordsAndTheBarAgree() {
+        val count = OpenCount(2)
+        val first = count.part(3)
+        repeat(3) { first() }
+        val one = count.now
+        assertEquals(null, one.of, "a part still to begin: how many volumes there are is not said")
+        assertEquals("Meshing: 3 volumes so far", stageOf(one))
+        val second = count.part(5)
+        repeat(2) { second() }
+        val both = count.now
+        assertEquals("Meshing 5 of 8 volumes", stageOf(both))
+        assertEquals(5f / 8f, both.share, 1e-6f, "the bar fills as the words count")
     }
 
     private companion object {

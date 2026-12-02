@@ -32,6 +32,7 @@ class ManyFacesWindowWorkTest {
     /** An imported plate with [pockets] square pockets in its top, open in a session, a chamfer on its side's edges. */
     private class Plate(pockets: Int) {
         val engineRuns = Executors.newSingleThreadExecutor()
+        val engines = EngineThread(deliver = { handed.add(it) }, engine = engineRuns)
         private val handed = ConcurrentLinkedQueue<() -> Unit>()
         val session: Session
         val chamfer: FeatureId
@@ -52,7 +53,7 @@ class ManyFacesWindowWorkTest {
                     StepDocuments.read(file, "plate.step").document,
                     "plate",
                     null,
-                    EngineThread(deliver = { handed.add(it) }, engine = engineRuns),
+                    engines,
                 )
             settle()
             session.view.enterPart(session.document.parts.first().id)
@@ -116,7 +117,7 @@ class ManyFacesWindowWorkTest {
             pointed += allocated() - between
         }
         session.endGesture()
-        plate.engineRuns.shutdown()
+        plate.engines.close()
         return Costs(faced / EDITS, pointed / EDITS, session.view.shown.bodies.first().body.faces.size)
     }
 
@@ -173,7 +174,7 @@ class ManyFacesWindowWorkTest {
             }
         }
         session.endGesture()
-        plate.engineRuns.shutdown()
+        plate.engines.close()
     }
 
     private companion object {

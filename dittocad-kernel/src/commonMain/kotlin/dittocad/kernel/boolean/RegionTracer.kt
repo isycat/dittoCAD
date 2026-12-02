@@ -1,7 +1,9 @@
 package dittocad.kernel.boolean
 
 import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Closing
 import dittocad.kernel.geometry.Surface
@@ -63,6 +65,41 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
             val first = place[loop.coedges.first()] ?: return@filter false
             loop.coedges.all { use -> (place[use] ?: -1) >= first && leaving[use.startVertex] == 1 }
         }
+    }
+
+    /**
+     * [loops], each round a cell of an arrangement of curves on the surface, grouped into regions as [trace] groups the
+     * loops it walks, and apart from them those that bound no region of their own: a hole in none, the lowest ring where
+     * it bounds a band below it and the highest where it bounds one above, with no closing there. Those go round the
+     * arrangement's open region. Null where the rings left do not pair into bands.
+     */
+    fun grouped(loops: List<Loop>): Pair<List<List<Loop>>, List<Loop>>? {
+        val traced = loops.map { traced(it, stands = false) }
+        val (rings, contractible) = traced.partition { it.windings != 0 }
+        val (outers, holes) = contractible.partition { it.area > 0.0 }
+        val open = ArrayList<Traced>()
+        val worked = heights()
+        val closings = ringEnds.map { if (surface.splineBase != null) it.level else surface.scan(0.0).height(it.point) }
+        val sorted = rings.sortedWith(compareBy(worked, { it.windings })).toMutableList()
+        while (sorted.isNotEmpty() && sorted.first().windings < 0 && closings.none { it < worked(sorted.first()) }) {
+            open += sorted.removeAt(0)
+        }
+        while (sorted.isNotEmpty() && sorted.last().windings > 0 && closings.none { it > worked(sorted.last()) }) {
+            open += sorted.removeAt(sorted.size - 1)
+        }
+        val bands = when (val paired = outcomeOf { pairRings(sorted) }) {
+            is Outcome.Done -> paired.value
+            is Outcome.Failed -> return null
+        }
+        val regions = bands + outers.map { listOf(it) }
+        val probes = regions.map { region -> cached { Face(surface, forward, region.map(Traced::loop), PROBE_NAME) } }
+        val homes = HashMap<Int, MutableList<Traced>>()
+        for (hole in holes) {
+            val may = regions.indices.filter { regions[it].singleOrNull()?.let { outer -> mayHold(outer, hole) } ?: true }
+            val home = may.filter { holeLiesIn(hole.loop, probes[it].value) }.minByOrNull { regions[it].sumOf(Traced::area) }
+            if (home == null) open += hole else homes.getOrPut(home) { ArrayList() } += hole
+        }
+        return regions.mapIndexed { index, region -> (region + homes[index].orEmpty()).map(Traced::loop) } to open.map(Traced::loop)
     }
 
     /** [loop] as it lies in the surface's parameters ([LoopOutline]), drawn once for the loop and kept with its first edge. */

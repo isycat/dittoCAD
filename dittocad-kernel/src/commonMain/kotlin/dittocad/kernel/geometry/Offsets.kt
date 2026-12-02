@@ -2,6 +2,7 @@ package dittocad.kernel.geometry
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.failShort
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Matrix3
 import dittocad.kernel.math.Vec2
@@ -52,10 +53,10 @@ fun Surface.offsetAlongNormal(distance: Double): Surface? = when (this) {
 /** The surface [made] of a size [size] on either side of its centre, or null where it is none. */
 private fun beyondCentre(size: Double, made: (Double) -> Surface): Surface? = if (size == 0.0) null else made(abs(size))
 
-private fun positive(size: Double): Double = size.takeIf { it > 0.0 } ?: fail(
-    FailureKind.INVALID_INPUT,
+// Short of fitting by as much as the ball's radius passes the face's.
+private fun positive(size: Double): Double = size.takeIf { it > 0.0 } ?: failShort(
     "a blend's ball does not fit inside a curved face it rolls on",
-    remedy = "use a smaller radius",
+    -size,
 )
 
 /**
@@ -206,7 +207,7 @@ internal fun Curve.curvature(t: Double): Vec3 = when (this) {
     is EasedSpine -> bending(derivative(t), secondDerivative(t))
     is SectionAcross -> fail(FailureKind.UNSUPPORTED_GEOMETRY, "a ball rolling along a chamfer's end is not built yet")
     is TouchingBranch -> bend(t)
-    is IntersectionCurve -> bendingBetween(first, second, point(t), derivative(t).normalized())
+    is IntersectionCurve -> curvatureAt(t)
     is ContactCurve -> fail(FailureKind.UNSUPPORTED_GEOMETRY, "a ball rolling along another ball's contact is not built yet")
 }
 

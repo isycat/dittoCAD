@@ -5,6 +5,7 @@ import dittocad.kernel.check.MassProperties
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.splineNearestSought
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
@@ -89,6 +90,18 @@ class SplineEdgeTest {
         assertEquals(emptyList(), read.findings)
         val (before, after) = MassProperties.of(slanted).volume to MassProperties.of(read.body).volume
         assertTrue(abs(before - after) <= 1e-9 * before, "$before mm³ read back as $after mm³")
+    }
+
+    /**
+     * A B-spline edge from one end of its curve to the other, as a file's almost all are, has its vertices' parameters
+     * read off the curve's knots, not searched for: a search for the nearest point was a sixth of reading a file's faces.
+     */
+    @Test
+    fun anEdgeFromEndToEndOfItsSplineSeeksNoNearestPoint() {
+        val text = withSplineEdges(StepExport.write("slanted", listOf(StepSolid("slanted", slanted)), "2026-11-10T00:00:00"))
+        val before = splineNearestSought
+        StepImport.read(text).single()
+        assertEquals(before, splineNearestSought, "nearest points sought on the rim's splines")
     }
 
     /** The solid with its rim written as B-splines [stray]ing off the cut. */

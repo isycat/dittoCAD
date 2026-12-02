@@ -15,6 +15,8 @@ import kotlin.test.assertTrue
 @Alone
 class AtRestSweepsJvmTest {
     private class Kept : Forgettable {
+        override val inUse: Boolean get() = false
+
         override fun forget() = Unit
     }
 

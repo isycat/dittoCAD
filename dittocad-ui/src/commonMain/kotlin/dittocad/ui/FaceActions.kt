@@ -1,3 +1,6 @@
+// It places handles on the part's own faces, which are drawn where their solids stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import dittocad.code.units.Dimension
@@ -19,6 +22,7 @@ import dittocad.model.evaluation.levelFor
 import dittocad.model.evaluation.middleOf
 import dittocad.model.evaluation.pressingOrPulling
 import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
 
 /** The faces picked, where they are faces of the model a press or pull moves, none of a tool's; null where none are. */
 internal fun Session.facesToMove(): List<FaceKey>? =
@@ -31,7 +35,7 @@ internal fun Session.facesToMove(): List<FaceKey>? =
  */
 internal fun Session.pressOrPull(faces: List<FaceKey>) {
     // A copy's face is pressed or pulled on the original where every copy follows it.
-    val moved = faces.map { part.followedOriginalOf(it.face.name) ?: it.face.name }.distinct()
+    val moved = faces.map { part.followedOriginalOf(it.name) ?: it.name }.distinct()
     val element = faceMoveLevel(moved.first())
     val (next, id) = part.pressingOrPulling(moved.first(), PRESS_DISTANCE, element, others = moved.drop(1))
     change(next)
@@ -48,7 +52,7 @@ internal fun Session.turnPicked(): Pair<FaceKey, RotationAxis>? {
     val (faces, edges) = picks.faces to picks.edges
     return when {
         faces.size == 2 && edges.isEmpty() -> faces.let { (first, second) -> turnOfFaces(first, second) }
-        faces.size == 1 && edges.size == 1 && flat(faces.single()) && edges.single().edge.curve is Line ->
+        faces.size == 1 && edges.size == 1 && flat(faces.single()) && edges.single().isAlong(Line::class) ->
             edges.single().faces.map { FaceReference(it.value) }.sortedBy { it.value }.takeIf { it.size == 2 }
                 ?.let { (first, second) -> faces.single() to RotationAxis.Edge(EdgeReference(first, second)) }
         else -> null
@@ -63,9 +67,9 @@ private fun turnOfFaces(first: FaceKey, second: FaceKey): Pair<FaceKey, Rotation
     else -> null
 }
 
-private fun flat(face: FaceKey) = face.face.surface is Plane
+private fun flat(face: FaceKey) = face.isOn(Plane::class)
 
-private fun round(face: FaceKey) = face.face.surface is Cylinder || face.face.surface is Cone
+private fun round(face: FaceKey) = face.isOn(Cylinder::class) || face.isOn(Cone::class)
 
 /**
  * Rotates [face] about [axis], picked for it, a rotation of the face where its rotations are held, its angle open to
@@ -78,7 +82,7 @@ internal fun Session.turnFace(face: FaceKey, axis: RotationAxis) {
     next.rotationHolderOf(rotation.face, axis)?.let { view.select(Selection.Feature(it.id)) }
 }
 
-private fun referenceOf(face: FaceKey) = FaceReference(face.face.name.value)
+private fun referenceOf(face: FaceKey) = FaceReference(face.name.value)
 
 // What a face is pressed or pulled, or turned, by when the action makes the move, before a value is typed.
 private const val PRESS_DISTANCE = "5 mm"
@@ -141,4 +145,4 @@ internal fun Session.faceRingsOf(face: FaceKey): List<Handle> {
 
 /** Whether Rotate turns a face: one flat face picked alone, of no tool, outside a sketch and any tool. */
 internal fun Session.faceToTurn(): FaceKey? = (view.selection as? Selection.Faces)?.faces?.singleOrNull()
-    ?.takeIf { it.face.surface is Plane && toolOf(it.body) == null && view.tool == null && !inTool && view.sketch.feature == null }
+    ?.takeIf { it.isOn(Plane::class) && toolOf(it.body) == null && view.tool == null && !inTool && view.sketch.feature == null }

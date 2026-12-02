@@ -13,7 +13,7 @@ import dittocad.kernel.topology.Face
  * chamfer is, closes to the one edge its sides meet on, as a fillet does, its ends alone closing to points. Of faces
  * that run on into each other, a chamfer with the turns it takes round corners, the edges they share are ends, and
  * the edges either side of those are rails. A face alone with four edges closes along either pair across from each
- * other, the longer first.
+ * other, the longer first; a ring, its two rims each a whole loop, along both.
  */
 internal object Strips {
     fun railsOf(body: Body, taken: Set<Face>): List<Set<Edge>> {
@@ -28,6 +28,9 @@ internal object Strips {
 
     /** The pairs of rails [face] may close along, likeliest first: [shared] says which of its edges another face to delete shares. */
     private fun railsOf(face: Face, shared: (Coedge) -> Boolean): List<List<Edge>> {
+        // A ring round a shaft's end, as a chamfer of its whole rim is, has no ends: its two rims are its rails.
+        val rims = face.loops.takeIf { it.size == 2 }?.mapNotNull { loop -> loop.coedges.singleOrNull()?.takeIf { !shared(it) }?.edge }
+        if (rims?.size == 2) return listOf(rims)
         val uses = face.loops.singleOrNull()?.coedges ?: return emptyList()
         val beside = { at: Int -> shared(uses[(at + 1) % uses.size]) || shared(uses[(at + uses.size - 1) % uses.size]) }
         val along = uses.indices.filter { !shared(uses[it]) && beside(it) }.map { uses[it].edge }
@@ -47,7 +50,8 @@ internal object Strips {
      */
     fun chainOf(body: Body, face: Face): Set<Face> {
         val rails = railsOf(face) { false }.firstOrNull() ?: return setOf(face)
-        val ends = face.loops.single().coedges.map { it.edge }.filterNot { it in rails }
+        // A ring has no ends to run on across.
+        val ends = (face.loops.singleOrNull() ?: return setOf(face)).coedges.map { it.edge }.filterNot { it in rails }
         return ends.fold(setOf(face)) { chain, end -> onward(body, face, end, chain) }
     }
 

@@ -150,7 +150,7 @@ internal fun Session.faceToMove(): Mover.Face? {
     val busy = view.tool != null || inTool || view.sketch.feature != null
     if (busy || toolOf(face.body) != null) return null
     val body = BodyId(face.body).takeIf { it in evaluation.bodies } ?: return null
-    return Mover.Face(FaceReference(face.face.name.value), body.takeIf { it in evaluation.derived })
+    return Mover.Face(FaceReference(face.name.value), body.takeIf { it in evaluation.derived })
 }
 
 /** Opens the move tool on the one face picked, showing [handle]: its arrows carry the face, its rings rotate it about the pivot. */

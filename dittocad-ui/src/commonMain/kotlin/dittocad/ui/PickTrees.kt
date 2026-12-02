@@ -1,7 +1,11 @@
+// It finds keys on solids where they stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import dittocad.kernel.math.Vec3
 import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
 import dittocad.viewport.VertexKey
 
 /**

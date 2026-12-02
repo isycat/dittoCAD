@@ -18,7 +18,7 @@ internal fun Session.planeCutter(id: FeatureId): Cutter? = id.takeIf { evaluatio
 /** The cutter [pick] on the model is: a construction plane, or a flat face of a volume; null for anything else. */
 internal fun Session.cutterOf(pick: Pick?): Cutter? = when (pick) {
     is Pick.OnDatum -> planeCutter(pick.feature)
-    is Pick.OnFace -> pick.key.takeIf { it.face.surface is Plane && toolOf(it.body) == null }?.let(Cutter::OnFace)
+    is Pick.OnFace -> pick.key.takeIf { it.isOn(Plane::class) && toolOf(it.body) == null }?.let(Cutter::OnFace)
     else -> null
 }
 

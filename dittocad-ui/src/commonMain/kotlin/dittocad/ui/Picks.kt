@@ -1,3 +1,7 @@
+// It finds keys again on solids where they stand ([InPart]).
+// It finds keys on the meshes drawn, where they are drawn from where they stand.
+@file:OptIn(MeshPlacing::class, InPart::class)
+
 package dittocad.ui
 
 import androidx.compose.ui.geometry.Offset
@@ -14,12 +18,16 @@ import dittocad.viewport.Apart
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
 import dittocad.viewport.FaceNames
+import dittocad.viewport.InPart
+import dittocad.viewport.MeshPlacing
 import dittocad.viewport.Projector
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBodies
 import dittocad.viewport.SceneBody
 import dittocad.viewport.VertexKey
 import dittocad.viewport.Work
+import dittocad.viewport.current
+import dittocad.viewport.keyOf
 import kotlinx.coroutines.yield
 import kotlin.math.tan
 
@@ -264,7 +272,7 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
             listOf(drawn.key.edge.startVertex, drawn.key.edge.endVertex).map { it to drawn.faces }
         }.groupBy({ it.first }, { it.second }).entries.associate { (at, faces) ->
             val all = faces.flatten().distinct()
-            VertexKey(body.id, at, FaceNames.held(all.map { it.face.name }.toSet())) to all
+            VertexKey(body.id, at, FaceNames.held(all.map { it.name }.toSet())) to all
         }
         return Finding(edges, vertices)
     }
@@ -275,7 +283,7 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
     // [keys] holds one key for each face of the body, shared by every edge that bounds it.
     private fun drawnOf(body: SceneBody, edge: Edge, points: List<Vec3>, faces: List<Face>, keys: HashMap<Face, FaceKey>): Drawn {
         val bounded = faces.map { face -> keys.getOrPut(face) { FaceKey(body.id, face) } }
-        return Drawn(EdgeKey(body.id, edge, FaceNames.held(bounded.mapTo(HashSet()) { it.face.name })), points, bounded)
+        return Drawn(EdgeKey(body.id, edge, FaceNames.held(bounded.mapTo(HashSet()) { it.name })), points, bounded)
     }
 
     /**
@@ -326,7 +334,7 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
             gather(anew, named, drawn.key.edge.endVertex, drawn.faces)
         }
         val keys = anew.mapValues { (at, faces) ->
-            VertexKey(body.id, at, FaceNames.held(faces.mapTo(HashSet()) { it.face.name })) to faces.toList()
+            VertexKey(body.id, at, FaceNames.held(faces.mapTo(HashSet()) { it.name })) to faces.toList()
         }
         val vertices = LinkedHashMap<VertexKey, List<FaceKey>>()
         for (drawn in edges) {
@@ -443,7 +451,7 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
             .sortedBy { it.third }
             .asSequence()
             .filter { hidden || aim.visible(it.second) }
-            .map { it.first }
+            .map { aim.scene.current(it.first) ?: it.first }
     }
 
     /**
@@ -501,6 +509,7 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
             .filter { hidden || aim.visible(it.second, builtOnly) }
             .map { it.first }
             .distinct()
+            .map { aim.scene.current(it) ?: it }
     }
 
     /**
@@ -712,8 +721,9 @@ internal fun foundAgain(picked: Selection, scene: Scene, now: () -> Pickables): 
     val named = FacesByName(scene)
     return picked(
         picks.faces.mapNotNull { named.again(it) },
-        picks.edges.mapNotNull { pickables.again(it) },
-        picks.vertices.mapNotNull { pickables.again(it) },
+        // Each where this scene draws it: a part placed elsewhere since answers where it is drawn now.
+        picks.edges.mapNotNull { pickables.again(it)?.let { key -> scene.current(key) ?: key } },
+        picks.vertices.mapNotNull { pickables.again(it)?.let { key -> scene.current(key) ?: key } },
         picks.datums,
     )
 }
@@ -721,8 +731,8 @@ internal fun foundAgain(picked: Selection, scene: Scene, now: () -> Pickables): 
 /** [scene]'s faces by their names and by the names they were made from, each grouped once however many are found. */
 private class FacesByName(private val scene: Scene) {
     private val work = scene.work
-    private val byName by lazy { scene.faces.also { work.add(it.size) }.groupBy { it.face.name } }
-    private val byBase by lazy { scene.faces.also { work.add(it.size) }.groupBy { baseOf(it.face.name) } }
+    private val byName by lazy { scene.faces.also { work.add(it.size) }.groupBy { it.name } }
+    private val byBase by lazy { scene.faces.also { work.add(it.size) }.groupBy { baseOf(it.name) } }
 
     /**
      * [key] found again after an edit: the face of its name on its body; else of its name on the body another volume
@@ -733,10 +743,10 @@ private class FacesByName(private val scene: Scene) {
         val middle = key.face.bounds.center
         fun nearest(faces: List<FaceKey>?) = faces?.also { work.add(it.size) }?.minByOrNull { it.face.bounds.center.distanceTo(middle) }
         // On its own body first, looked up there alone: an edit of one of thousands of bodies groups no other's faces.
-        scene.body(key.body)?.mesh?.faces?.also { work.add(it.size) }?.firstOrNull { it.face.name == key.face.name }
-            ?.let { return FaceKey(key.body, it.face) }
-        val same = byName[key.face.name]?.also { work.add(it.size) }
-        return nearest(same) ?: nearest(byBase[baseOf(key.face.name)])
+        scene.body(key.body)?.mesh?.faces?.also { work.add(it.size) }?.firstOrNull { it.face.name == key.name }
+            ?.let { return scene.keyOf(key.body, it.face) }
+        val same = byName[key.name]?.also { work.add(it.size) }
+        return nearest(same) ?: nearest(byBase[baseOf(key.name)])
     }
 }
 

@@ -1,3 +1,6 @@
+// It places handles on the part's own faces, which are drawn where their solids stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -76,6 +79,7 @@ import dittocad.viewport.Camera
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Framing
+import dittocad.viewport.InPart
 import dittocad.viewport.Look
 import dittocad.viewport.Mark
 import dittocad.viewport.ModelFrame
@@ -86,8 +90,9 @@ import dittocad.viewport.Scene
 import dittocad.viewport.annotate
 import dittocad.viewport.depthOf
 import dittocad.viewport.drawnAt
+import dittocad.viewport.inPart
+import dittocad.viewport.inPartAlong
 import dittocad.viewport.lockedAbout
-import dittocad.viewport.placementOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
@@ -496,7 +501,7 @@ private class Picture(
         val ray = aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second)
         val face = { aim.picking.hitAt(ray)?.let { (key, depth) -> ModelHit.OnFace(ray.origin + ray.direction * depth, key) } }
         return when (val pick = pickAt(at)) {
-            is Pick.OnVertex -> ModelHit.OnVertex(aim.scene.drawnAt(pick.key.body, pick.key.vertex.position), pick.key.body)
+            is Pick.OnVertex -> ModelHit.OnVertex(aim.scene.asDrawn(pick.key).position, pick.key.body)
             is Pick.OnEdge -> nearestOnEdgeDrawn(pick.key, ray)?.let { ModelHit.OnEdge(it, pick.key) } ?: face()
             is Pick.OnFace -> face()
             is Pick.OnDatum, null -> null
@@ -539,13 +544,10 @@ private class Picture(
         val over = ray.origin + ray.direction * (depths.values.minOrNull() ?: (aim.camera.target - ray.origin).dot(ray.direction))
         val found = everythingAt(at).mapNotNull { pick ->
             when (pick) {
-                is Pick.OnVertex -> Triple(pick, aim.scene.drawnAt(pick.key.body, pick.key.vertex.position), Snapped.VERTEX) to
-                    pick.key.body
+                is Pick.OnVertex -> Triple(pick, aim.scene.asDrawn(pick.key).position, Snapped.VERTEX) to pick.key.body
                 is Pick.OnEdge -> {
-                    val edge = pick.key.edge
-                    val back = aim.scene.placementOf(pick.key.body)?.inverse()
-                    val point = nearestOnEdgeDrawn(pick.key, ray)
-                        ?: aim.scene.drawnAt(pick.key.body, edge.curve.point(edge.parameterOf(back?.point(over) ?: over)))
+                    val drawn = aim.scene.asDrawn(pick.key)
+                    val point = nearestOnEdgeDrawn(pick.key, ray) ?: drawn.pointAt(drawn.parameterOf(over))
                     Triple(pick, point, Snapped.EDGE) to pick.key.body
                 }
                 is Pick.OnFace -> depths[pick.key]?.let { Triple(pick, ray.origin + ray.direction * it, Snapped.FACE) to pick.key.body }
@@ -561,12 +563,11 @@ private class Picture(
 
     /**
      * The point of [key]'s edge nearest [ray], where it is drawn: the ray gone back to where the edge's volume stands
-     * ([placementOf]), the point found there carried where it is drawn; null as [nearestOnEdge] finds none.
+     * through its key, the point found there carried where it is drawn; null as [nearestOnEdge] finds none.
      */
     private fun nearestOnEdgeDrawn(key: EdgeKey, ray: Ray): Vec3? {
-        val placement = aim.scene.placementOf(key.body) ?: return nearestOnEdge(key.edge, ray)
-        val back = placement.inverse()
-        return nearestOnEdge(key.edge, Ray(back.point(ray.origin), back.direction(ray.direction), ray.from))?.let(placement::point)
+        val drawn = aim.scene.asDrawn(key)
+        return nearestOnEdge(key.edge, Ray(drawn.inPart(ray.origin), drawn.inPartAlong(ray.direction), ray.from))?.let(drawn::drawnAt)
     }
 
     /** Every face under [at] that may be picked, nearest first, those behind others too. */
@@ -1446,23 +1447,23 @@ private fun faceHandles(session: Session, face: FaceKey, of: (FeatureId) -> List
  * its own maker moves; none of the composite's children's numbers is its to set (owner, 2026-11-20).
  */
 private fun compositeFaceHandles(session: Session, face: FaceKey): Pair<FeatureId?, List<Handle>>? {
-    val moving = session.part.faceMoving(face.face.name, null)?.let(session.part::feature)
+    val moving = session.part.faceMoving(face.name, null)?.let(session.part::feature)
     return faceMoveOf(session, face, session.view.shown.meshOf(face), moving, null)?.let { (moving?.id) to listOf(it) }
 }
 
 /** The handles of [face] as the feature that made it sizes it, else a face move of it. */
 private fun madeFaceHandles(session: Session, face: FaceKey, of: (FeatureId) -> List<Handle>): Pair<FeatureId?, List<Handle>>? {
-    val original = session.part.originalOf(face.face.name)
-    if (original != face.face.name) return copyHandles(session, face, original, of)
+    val original = session.part.originalOf(face.name)
+    if (original != face.name) return copyHandles(session, face, original, of)
     // A face of a file's solid a blend row holds is the row's, though named after the solid.
-    val maker = session.evaluation.heldBlends[face.face.name] ?: makerOf(face)
+    val maker = session.evaluation.heldBlends[face.name] ?: makerOf(face)
     val mesh = session.view.shown.meshOf(face)
     // A tool volume's face is the cut's to size, never a face of the model to press or pull.
     val tool = toolOf(face.body) != null
     // Any face of a piece a split left, and a piece of a face a cut split in two, move alone (reports 22, 59, 250, 258); the walls one cut leaves in
     // several bodies, and a face a cut only trimmed, are their makers' to size.
     val derived = BodyId(face.body) in session.evaluation.derived
-    val split = baseOf(face.face.name).value != face.face.name.value
+    val split = baseOf(face.name).value != face.name.value
     // A face a later feature only trimmed, as the hole notches the plate's top, is still its maker's: dragging it
     // edits that size, never adding an element where one already defines the face (report 281).
     val alone = !(derived || split)
@@ -1486,7 +1487,7 @@ private fun madeFaceHandles(session: Session, face: FaceKey, of: (FeatureId) -> 
  * file that no face move moves, the face's own place, held by the solid ([placingHandleOf]).
  */
 private fun movedAloneHandles(session: Session, face: FaceKey, mesh: FaceMesh?, on: BodyId?): Pair<FeatureId?, List<Handle>>? {
-    val moving = session.part.faceMoving(face.face.name, on)?.let(session.part::feature)
+    val moving = session.part.faceMoving(face.name, on)?.let(session.part::feature)
     // A flat face its own volume holds the place of is carried along by that volume, not pressed or pulled into a row of
     // its own, until a face move moves it (Model: a face moved is not an element).
     val placed = moving == null && placedBySolid(session, face, on)
@@ -1500,9 +1501,9 @@ private fun movedAloneHandles(session: Session, face: FaceKey, mesh: FaceMesh?, 
  * volume already has. A face of a composite element is not: the composite is a boundary the user set, so a face pulled
  * past it is an extension of its own.
  */
-private fun placedBySolid(session: Session, face: FaceKey, on: BodyId?): Boolean = face.face.surface is Plane &&
-    session.part.locationHolderOf(FaceReference(face.face.name.value), on)?.definition.let { it != null && it !is FaceMoveFeature } &&
-    session.faceMoveLevel(face.face.name) == session.part.featureOrNull(makerOf(face.face.name))?.element
+private fun placedBySolid(session: Session, face: FaceKey, on: BodyId?): Boolean = face.isOn(Plane::class) &&
+    session.part.locationHolderOf(FaceReference(face.name.value), on)?.definition.let { it != null && it !is FaceMoveFeature } &&
+    session.faceMoveLevel(face.name) == session.part.featureOrNull(makerOf(face.name))?.element
 
 /**
  * The handle that carries flat [face] along its normal as [pressing], the handle of a new extension or cut of it, would:
@@ -1513,7 +1514,7 @@ private fun placedBySolid(session: Session, face: FaceKey, on: BodyId?): Boolean
  * neither holds.
  */
 private fun placingHandleOf(session: Session, face: FaceKey, on: BodyId?, pressing: Handle): Handle? {
-    val reference = FaceReference(face.face.name.value)
+    val reference = FaceReference(face.name.value)
     val mover = Mover.Face(reference, on)
     val term = Term(Target.Along(listOf(mover), pressing.direction), session.handleOf(mover) dot pressing.direction, 1.0)
     val away = session.faceLocationIn(session.document, mover) dot pressing.direction
@@ -1554,7 +1555,7 @@ private fun copyHandles(
     }.orEmpty()
     if (sized.isNotEmpty()) return maker to sized
     // A face moved on the original shows on the copies only where they repeat its whole volume as it is edited.
-    val followed = session.part.followedOriginalOf(face.face.name) ?: return null
+    val followed = session.part.followedOriginalOf(face.name) ?: return null
     val moving = session.part.faceMoving(followed)?.let(session.part::feature)
     return faceMoveOf(session, face, mesh, moving, null, followed)?.let { (moving?.id) to listOf(it) }
 }
@@ -1569,7 +1570,7 @@ private fun movedFaceHandles(session: Session, feature: FeatureId): List<Handle>
     val definition = pressing.definition as FaceMoveFeature
     val on = definition.body
     val among = on?.let { session.view.shown.facesOf(it.value) } ?: session.view.shown.faces
-    return among.filter { it.face.name.value == definition.face.value }
+    return among.filter { it.name.value == definition.face.value }
         .mapNotNull { face ->
             val mesh = session.view.shown.meshOf(face)
             faceMoveOf(session, face, mesh, pressing, on)
@@ -1588,7 +1589,7 @@ private fun faceMoveOf(
     mesh: FaceMesh?,
     moving: Feature?,
     on: BodyId?,
-    moves: FaceName = face.face.name,
+    moves: FaceName = face.name,
     pressed: Boolean = true,
 ): Handle? {
     val values = session.evaluation.parameters.inScope
@@ -1598,7 +1599,7 @@ private fun faceMoveOf(
     val before = session.view.beforeMoves.of(
         session.evaluation,
         session.part,
-        BeforeMoves.Asked(face.face.name, BodyId(face.body), moving?.id, level),
+        BeforeMoves.Asked(face.name, BodyId(face.body), moving?.id, level),
     )
     // Before the move its face is where it started; as shown, the move has taken it its distance already.
     val written = (moving?.definition as? FaceMoveFeature)?.distance?.let { lengthOf(it, values) } ?: 0.0
@@ -1608,8 +1609,8 @@ private fun faceMoveOf(
     val held = session.view.dragging != null
     val wanted = held || session.view.overHandle != null
     // Asked before the reach, so the drag's first step does not wait behind the reach's trial moves.
-    if (wanted && pressed && before != null) session.view.faceMovesReady.ahead(before, face.face.name, written)
-    val reach = session.view.faceReach.of(before ?: shown, face.face.name, distance, held, wanted)
+    if (wanted && pressed && before != null) session.view.faceMovesReady.ahead(before, face.name, written)
+    val reach = session.view.faceReach.of(before ?: shown, face.name, distance, held, wanted)
         ?: Double.NEGATIVE_INFINITY..Double.POSITIVE_INFINITY
     return faceMoveHandleOf(face, mesh, moving, values, reach, on, moves)
 }
@@ -1672,7 +1673,7 @@ internal fun faceMiddle(key: FaceKey): Vec3 {
 }
 
 /** The middle of [key] ([faceMiddle]) where the view draws it: its volume read through its placement. */
-internal fun Session.drawnMiddle(key: FaceKey): Vec3 = view.shown.drawnAt(key.body, faceMiddle(key))
+internal fun Session.drawnMiddle(key: FaceKey): Vec3 = view.shown.asDrawn(key).drawnAt(faceMiddle(key))
 
 // How strongly the grid draws the X and Y axes.
 private const val AXIS_ALPHA = 0.7f

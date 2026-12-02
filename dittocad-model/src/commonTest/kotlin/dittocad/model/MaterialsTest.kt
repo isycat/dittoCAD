@@ -33,12 +33,12 @@ class MaterialsTest {
         val (part, id) = made()
         val face = Evaluator().evaluate(part).bodies.getValue(BodyId.of(id)).faces.first().name
         val chosen = part.updating(id) { it.copy(material = steel, faceMaterials = mapOf(face.value to lamp)) }
-        val saved = DocumentFormat.encode(Document.of(chosen))
+        val saved = jsonOf(Document.of(chosen))
         assertEquals(chosen, DocumentFormat.decode(saved).parts.single())
-        val plain = DocumentFormat.encode(Document.of(part.updating(id) { it.copy(material = Material(Colour(1, 2, 3))) }))
+        val plain = jsonOf(Document.of(part.updating(id) { it.copy(material = Material(Colour(1, 2, 3))) }))
         assertTrue("\"base\": \"#010203\"" in plain, plain)
         listOf("metallic", "roughness", "emissive", "opacity").forEach { assertTrue(it !in plain, "a colour alone writes no $it") }
-        assertTrue("material" !in DocumentFormat.encode(Document.of(part)), "a feature with none writes none")
+        assertTrue("material" !in jsonOf(Document.of(part)), "a feature with none writes none")
     }
 
     @Test
@@ -47,7 +47,7 @@ class MaterialsTest {
         val teal = Material(Colour(0, 128, 128))
         val red = Material(Colour(200, 30, 40))
         val chosen = part.updating(id) { it.copy(material = teal, faceMaterials = mapOf("plate/top" to red)) }
-        val now = DocumentFormat.encode(Document.of(chosen))
+        val now = jsonOf(Document.of(chosen))
         // As version 45 wrote them: a colour, and colours by face name.
         val older = now.replace("\"version\": ${Document.VERSION}", "\"version\": 69")
             .replace(Regex("\"material\": \\{\\s*\"base\": \"#008080\"\\s*}"), "\"colour\": \"#008080\"")
@@ -62,7 +62,7 @@ class MaterialsTest {
     @Test
     fun whatIsNoColourIsRefusedAsOne() {
         val (part, id) = made()
-        val saved = DocumentFormat.encode(Document.of(part.updating(id) { it.copy(material = Material(Colour(1, 2, 3))) }))
+        val saved = jsonOf(Document.of(part.updating(id) { it.copy(material = Material(Colour(1, 2, 3))) }))
         val failure = assertFailsWith<Exception> { DocumentFormat.decode(saved.replace("#010203", "teal")) }
         assertTrue("'teal' is no colour" in failure.message.orEmpty(), failure.message)
     }

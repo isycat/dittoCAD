@@ -1,64 +1,39 @@
-{
-    "format": "dittocad",
-    "version": 146,
-    "parts": [
-        {
-            "id": "P1",
-            "name": "Part 1",
-            "parameters": [
-                {
-                    "name": "thickness",
-                    "expression": "20 mm"
-                },
-                {
-                    "name": "hole",
-                    "expression": "8 mm"
-                }
-            ],
-            "features": [
-                {
-                    "id": "F1",
-                    "name": "plate",
-                    "definition": {
-                        "kind": "extrude",
-                        "profile": {
-                            "kind": "rectangle",
-                            "width": "70 mm",
-                            "height": "40 mm"
-                        },
-                        "distance": "thickness"
-                    }
-                },
-                {
-                    "id": "F2",
-                    "name": "block",
-                    "definition": {
-                        "kind": "code",
-                        "source": "val size by param(40.mm)\nval block by volume(box(size, size, 20.mm).move(70.mm, 0.mm, 0.mm))\n"
-                    }
-                },
-                {
-                    "id": "F3",
-                    "name": "through hole",
-                    "definition": {
-                        "kind": "extrude",
-                        "profile": {
-                            "kind": "circle",
-                            "radius": "hole"
-                        },
-                        "distance": "-40 mm",
-                        "origin": [
-                            "70 mm",
-                            "20 mm",
-                            "30 mm"
-                        ],
-                        "operation": {
-                            "kind": "cut"
-                        }
-                    }
-                }
-            ],
-            "nextFeature": 4
-        }
-    ]
-}
+format: dittocad
+version: 147
+parts:
+  - id: P1
+    name: Part 1
+    parameters:
+      - name: thickness
+        expression: 20 mm
+      - name: hole
+        expression: 8 mm
+    features:
+      - id: F1
+        name: plate
+        definition:
+          kind: extrude
+          profile:
+            kind: rectangle
+            width: 70 mm
+            height: 40 mm
+          distance: thickness
+      - id: F2
+        name: block
+        definition:
+          kind: code
+          source: |
+            val size by param(40.mm)
+            val block by volume(box(size, size, 20.mm).move(70.mm, 0.mm, 0.mm))
+      - id: F3
+        name: through hole
+        definition:
+          kind: extrude
+          profile:
+            kind: circle
+            radius: hole
+          distance: "-40 mm"
+          origin: [70 mm, 20 mm, 30 mm]
+          operation:
+            kind: cut
+    nextFeature: 4

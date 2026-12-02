@@ -284,14 +284,14 @@ fun Session.shell(open: List<FaceKey>, bodies: List<BodyId>) = add(
     ShellFeature(
         SHELL_THICKNESS,
         open.map {
-            FaceReference(it.face.name.value)
+            FaceReference(it.name.value)
         },
         bodies.takeIf { open.isEmpty() }.orEmpty(),
     ),
 )
 
 /** Drafts [faces] for pulling from a mould along the model's Z, as a draft, and selects it. */
-fun Session.draft(faces: List<FaceKey>) = add(DRAFT, DraftFeature(faces.map { FaceReference(it.face.name.value) }, DRAFT_ANGLE))
+fun Session.draft(faces: List<FaceKey>) = add(DRAFT, DraftFeature(faces.map { FaceReference(it.name.value) }, DRAFT_ANGLE))
 
 private const val SHELL = "Shell"
 private const val DRAFT = "Draft"

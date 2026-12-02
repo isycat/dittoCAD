@@ -88,9 +88,9 @@ class BlendFacesTest {
     @Test
     fun aBlendOfFacesAndVolumesReadsBackAsWrittenAndAnOlderOneWithoutThem() {
         val part = block.blending(BlendFeature(topEdges.take(1), "2 mm", faces = listOf(top), bodies = listOf(BodyId("F1"))))
-        assertEquals(part, DocumentFormat.decode(DocumentFormat.encode(Document.of(part))).parts.single())
+        assertEquals(part, DocumentFormat.decode(jsonOf(Document.of(part))).parts.single())
         val older = block.blending(BlendFeature(topEdges, "2 mm"))
-        val text = DocumentFormat.encode(Document.of(older))
+        val text = jsonOf(Document.of(older))
         assertTrue("\"faces\"" !in text && "\"bodies\"" !in text, "a blend of edges alone is written as before")
         assertEquals(older, DocumentFormat.decode(text).parts.single())
     }
@@ -118,7 +118,7 @@ class BlendFacesTest {
         val three = listOf(first, EdgeReference(FaceReference("F1.side1"), top), EdgeReference(FaceReference(arcFace), top))
         // As a file of format 133 wrote it, with the switch on.
         val old = rounded.blending(BlendFeature(listOf(first), "1 mm", tangentFromOldFile = true))
-        val text = DocumentFormat.encode(Document.of(old))
+        val text = jsonOf(Document.of(old))
         assertTrue("\"chain\"" in text, "as the old file had it")
         val written = Regex("\"version\":\\s*${Document.VERSION}").replace(text, "\"version\": 133")
         val opened = DocumentFormat.decode(written)
@@ -135,6 +135,6 @@ class BlendFacesTest {
         )
         assertNear(volume(rounded.blending(BlendFeature(three, "1 mm"))), volume(read), "the old file blends the three")
         assertNear(volume(read), volume(upgraded), "and blends them still")
-        assertTrue("\"chain\"" !in DocumentFormat.encode(Document.of(upgraded)), "no switch is written")
+        assertTrue("\"chain\"" !in jsonOf(Document.of(upgraded)), "no switch is written")
     }
 }

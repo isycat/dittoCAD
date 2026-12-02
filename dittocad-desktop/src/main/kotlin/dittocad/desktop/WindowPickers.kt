@@ -6,13 +6,14 @@ import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.ProfileDefinition
 import dittocad.ui.Commands
 import dittocad.ui.FilePicker
-import dittocad.ui.FolderCommands
 import dittocad.ui.PickerArea
 import dittocad.ui.PickerMode
 import dittocad.ui.PlaceKind
+import dittocad.ui.ProjectCommands
 import dittocad.ui.Session
 import dittocad.ui.Workspace
 import dittocad.ui.change
+import dittocad.ui.newDocument
 import java.awt.Component
 import java.awt.event.FocusEvent
 import java.awt.event.InputEvent
@@ -50,19 +51,20 @@ internal class PickerWindow(
  * `file-pickers` (docs/ux-standards.md §16): every file and folder is asked for in the window. In a folder of its own,
  * a new document's box is saved by Ctrl+Shift+S: the location typed after Ctrl+L, the name reached by Alt+N and typed,
  * Alt+S saving it; saved again over itself, the replace question answered by R. Export as STEP asks with the same
- * picker, a folder dropped on it opens. Save as folder asks for a folder: Backspace goes up, Alt+Left back, Escape
+ * picker, a folder dropped on it opens, Alt+Left goes back, and the plain STEP file written says what it leaves out. Save as folder
+ * asks for a folder: Backspace goes up, Alt+Left back, Escape
  * cancels. Ctrl+O asks to open: typing searches the folder and Enter opens what it found. Each picker's picture, the
  * window's own pixels, is saved in the window check's pictures folder.
  */
 internal fun filePickers(window: PickerWindow) = with(window) {
-    val root = Files.createTempDirectory("dittocad-pickers").toRealPath()
+    val root = checkFolder("pickers").toRealPath()
     val parts = root.resolve("parts").also { it.resolve("old").createDirectories() }
     try {
         newBox(window)
         onWindow { target.dispatchEvent(FocusEvent(target, FocusEvent.FOCUS_GAINED)) }
         save(window, parts)
         export(window, parts)
-        chooseFolder(window, root, parts)
+        saveAsProject(window, root, parts)
         open(window, parts)
     } finally {
         root.toFile().deleteRecursively()
@@ -111,7 +113,10 @@ private fun save(window: PickerWindow, parts: Path) = with(window) {
 }
 
 private fun export(window: PickerWindow, parts: Path) = with(window) {
-    onWindow { workspace.runCommand(Commands.EXPORT) }
+    onWindow {
+        workspace.exportsDocument = false
+        workspace.runCommand(Commands.EXPORT)
+    }
     // Shown, it takes the keyboard as it is first drawn: Enter is pressed once it has it, as a person presses it on seeing it.
     waitUntil("the export dialog taking the keyboard") { workspace.exporting != null && workspace.keysOwned }
     keys(window, KeyEvent.VK_ENTER)
@@ -120,23 +125,42 @@ private fun export(window: PickerWindow, parts: Path) = with(window) {
     shoot(window, "export")
     onWindow { picker.asking?.dropped(listOf(parts.resolve("old").toUri().toString())) }
     waitUntil("a dropped folder opening") { picker.asking?.browser?.folder == parts.resolve("old") }
-    keys(window, KeyEvent.VK_ESCAPE)
-    waitUntil("Escape cancelling the export") { !picker.showing }
-    println("Window check: $FILE_PICKERS: Export asked in the window, a dropped folder opened, Escape cancelled")
+    keys(window, KeyEvent.VK_LEFT, InputEvent.ALT_DOWN_MASK)
+    waitUntil("Alt+Left going back") { picker.asking?.browser?.folder == parts }
+    keys(window, KeyEvent.VK_N, InputEvent.ALT_DOWN_MASK)
+    waitUntil("Alt+N reaching the name") { picker.asking?.area == PickerArea.NAME && workspace.keysOwned }
+    type(window, "exported")
+    waitUntil("the name typed over, its extension kept") { picker.asking?.browser?.name == "exported.step" }
+    keys(window, KeyEvent.VK_S, InputEvent.ALT_DOWN_MASK)
+    val written = parts.resolve("exported.step")
+    waitUntil("Alt+S exporting exported.step") { !picker.showing && written.isRegularFile() }
+    // A plain STEP file says in plain words what it keeps and what it leaves out, where the window shows it.
+    var said: String? = null
+    waitUntil("the export saying what the file leaves out") {
+        said = workspace.notices.of(workspace.shown)?.text
+        said?.contains(PLAIN_STEP_SAYS) == true
+    }
+    shoot(window, "export-notice")
+    println(
+        "Window check: $FILE_PICKERS: Export asked in the window, a dropped folder opened, Alt+Left back, exported.step " +
+            "written; it said: $said",
+    )
 }
 
-private fun chooseFolder(window: PickerWindow, root: Path, parts: Path) = with(window) {
-    onWindow { workspace.runCommand(FolderCommands.SAVE_AS_FOLDER) }
-    asked(window, PickerMode.FOLDER, "Save as folder")
-    waitUntil("the folder picker in the last folder") { picker.asking?.browser?.let { it.folder == parts && !it.loading } == true }
-    shoot(window, "choose-folder")
-    keys(window, KeyEvent.VK_BACK_SPACE)
-    waitUntil("Backspace going up a folder") { picker.asking?.browser?.folder == root }
+private const val PLAIN_STEP_SAYS = "Plain STEP holds the shapes alone"
+
+private fun saveAsProject(window: PickerWindow, root: Path, parts: Path) = with(window) {
+    onWindow { workspace.runCommand(ProjectCommands.SAVE_AS_PROJECT) }
+    asked(window, PickerMode.SAVE, "Save as project")
+    waitUntil("the project picker in the last folder") { picker.asking?.browser?.let { it.folder == parts && !it.loading } == true }
+    shoot(window, "save-as-project")
+    keys(window, KeyEvent.VK_UP, InputEvent.ALT_DOWN_MASK)
+    waitUntil("Alt+Up going up a folder") { picker.asking?.browser?.folder == root }
     keys(window, KeyEvent.VK_LEFT, InputEvent.ALT_DOWN_MASK)
     waitUntil("Alt+Left going back") { picker.asking?.browser?.folder == parts }
     keys(window, KeyEvent.VK_ESCAPE)
-    waitUntil("Escape cancelling the folder") { !picker.showing }
-    println("Window check: $FILE_PICKERS: Save as folder asked for a folder; Backspace, Alt+Left and Escape answered")
+    waitUntil("Escape cancelling the project") { !picker.showing }
+    println("Window check: $FILE_PICKERS: Save as project asked where its own file goes; Alt+Up, Alt+Left and Escape answered")
 }
 
 private fun open(window: PickerWindow, parts: Path) = with(window) {

@@ -17,6 +17,7 @@ import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.viewport.EdgeKey
 import java.util.concurrent.Executor
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -32,6 +33,9 @@ class FilletEnterTest {
     private val waiting = ArrayDeque<Runnable>()
     private val handed = ArrayDeque<() -> Unit>()
     private val engine = EngineThread(deliver = handed::addLast, engine = Executor(waiting::addLast))
+
+    @AfterTest
+    fun closeEngine() = engine.close()
 
     private fun runEngine() {
         while (waiting.isNotEmpty() || handed.isNotEmpty()) {

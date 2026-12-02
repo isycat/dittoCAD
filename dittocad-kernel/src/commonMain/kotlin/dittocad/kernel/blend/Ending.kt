@@ -4,6 +4,7 @@ import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.failShort
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.diagnostics.tried
 import dittocad.kernel.geometry.ConicalSpiral
@@ -19,6 +20,7 @@ import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.curveSurfaceContact
+import dittocad.kernel.geometry.curveSurfaceNearest
 import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.meetingThrough
 import dittocad.kernel.geometry.wrapped
@@ -99,7 +101,7 @@ internal fun Corners.cutEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, f
 private fun Corners.closedUp(vertex: Vertex, ending: Ending): Joint? {
     val at = vertex.position
     val near = maxOf(ending.size * SMOOTH, fit.linear)
-    val touch = (ending.first.normalAt(at) - ending.second.normalAt(at)).length <= maxOf(SMOOTH, fit.linear / ending.size)
+    val touch = touchingAt(ending.first, ending.second, at, ending.size, fit)
     val reached = listOf(ending.first, ending.second).all { face ->
         ending.contactOn(face).let { it.point(it.parameter(at)).distanceTo(at) <= near }
     }
@@ -112,6 +114,19 @@ private fun Corners.closedUp(vertex: Vertex, ending: Ending): Joint? {
         null
     }
 }
+
+/**
+ * Whether [first] and [second] touch at [at], running on into each other without a crease, as nearly as a blend of
+ * [size] on a solid of [fit] can tell: a fillet of their edge narrows to nothing there ([closedUp]).
+ */
+internal fun touchingAt(first: Face, second: Face, at: Vec3, size: Double, fit: Tolerance): Boolean =
+    (first.normalAt(at) - second.normalAt(at)).length <= smoothWithin(size, fit)
+
+/**
+ * How far apart two unit directions may lie and be one, for a blend of [size] on a solid of [fit]: a file's faces that
+ * run on into each other do so only as nearly as it fits them, which turns them by up to the fit over the blend's size.
+ */
+internal fun smoothWithin(size: Double, fit: Tolerance): Double = maxOf(SMOOTH, fit.linear / size)
 
 /** [cutEnd] where one face meets the blend's two. */
 private fun Corners.thirdFaceEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, faces: List<Face>): Joint {
@@ -498,14 +513,8 @@ private fun Corners.onwardPast(vertex: Vertex, ending: Ending, other: Face, z: F
 
 /** Fails unless [point], where a blend's contact ends on its own face, lies on [edge], that face's edge with the one cutting it off. */
 private fun requireOn(edge: Edge, point: Vec3, near: Double) {
-    if (edge.curve.point(edge.parameterOf(point)).distanceTo(point) > near) {
-        fail(
-            FailureKind.INVALID_INPUT,
-            "a blend's contact does not reach the face at its corner",
-            listOf(point),
-            remedy = "use a smaller radius",
-        )
-    }
+    val off = edge.curve.point(edge.parameterOf(point)).distanceTo(point)
+    if (off > near) failShort(NOT_REACHING, off, listOf(point))
 }
 
 /**
@@ -515,14 +524,8 @@ private fun requireOn(edge: Edge, point: Vec3, near: Double) {
  */
 private fun meetingNear(contact: Curve, line: Curve, near: Vec3, tolerance: Tolerance): Vec3 {
     val found = (0 until MEETING_STEPS).fold(near) { at, _ -> contact.point(contact.parameter(line.point(line.parameter(at)))) }
-    if (line.point(line.parameter(found)).distanceTo(found) > tolerance.linear) {
-        fail(
-            FailureKind.INVALID_INPUT,
-            "a blend's contact does not reach the face at its corner",
-            listOf(near),
-            remedy = "use a smaller radius",
-        )
-    }
+    val off = line.point(line.parameter(found)).distanceTo(found)
+    if (off > tolerance.linear) failShort(NOT_REACHING, off, listOf(near))
     return found
 }
 
@@ -549,27 +552,39 @@ private fun capCurve(ending: Ending, cutter: Surface, ends: Pair<Vec3, Vec3>, to
 internal fun crossingNear(curve: Curve, surface: Surface, near: Vec3, size: Double, tolerance: Tolerance, onward: Vec3? = null): Vec3 =
     crossings(curve, surface, near, size, tolerance).filter { onward == null || ((it - near) dot onward) > 0.0 }
         .minByOrNull { it.distanceTo(near) }
-        ?: fail(
-            FailureKind.INVALID_INPUT,
-            "a blend's contact does not reach the face at its corner",
-            listOf(near),
-            remedy = "use a smaller radius",
-        )
+        ?: failShort(NOT_REACHING, shortOf(curve, surface, near, size, tolerance), listOf(near))
+
+/** A failure where a blend's contact falls short of the face it must reach at a corner. */
+private const val NOT_REACHING = "a blend's contact does not reach the face at its corner"
+
+/**
+ * How far [curve], a blend's contact, stays from [surface] where it passes nearest it within the reach a crossing is
+ * looked for in about [near]: by as much it falls short of reaching it.
+ */
+private fun shortOf(curve: Curve, surface: Surface, near: Vec3, size: Double, tolerance: Tolerance): Double {
+    val (from, to) = crossingSpan(curve, near, size)
+    return curveSurfaceNearest(curve, from, to, surface, tolerance)
+}
 
 /**
  * Where [curve] crosses [surface]: over a whole turn of a closed curve, half of it either way from [near] so that a
  * crossing at [near] never lies on the turn's own end, or within [size] times a reach of [near].
  */
 private fun crossings(curve: Curve, surface: Surface, near: Vec3, size: Double, tolerance: Tolerance): List<Vec3> {
+    val (from, to) = crossingSpan(curve, near, size)
+    return curveSurfaceContact(curve, from, to, surface, tolerance).parameters.map(curve::point)
+}
+
+/** The stretch of [curve] a crossing about [near] is looked for in ([crossings]). */
+private fun crossingSpan(curve: Curve, near: Vec3, size: Double): Pair<Double, Double> {
     val around = curve.parameter(near)
     val reach = around - size * CROSSING_REACH to around + size * CROSSING_REACH
     // A contact round a spiral or a traced path of centres runs only as far as the path does.
     val spine = (curve as? ContactCurve)?.spine
     val span = (spine as? ConicalSpiral)?.span ?: (spine as? IntersectionCurve)?.let { 0.0..it.trace.lengths.last() }
-    val (from, to) = curve.period?.let { around - it / 2 to around + it / 2 }
+    return curve.period?.let { around - it / 2 to around + it / 2 }
         ?: span?.let { maxOf(it.start, reach.first) to minOf(it.endInclusive, reach.second) }
         ?: reach
-    return curveSurfaceContact(curve, from, to, surface, tolerance).parameters.map(curve::point)
 }
 
 /**

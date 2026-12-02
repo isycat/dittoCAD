@@ -5,7 +5,6 @@ import dittocad.model.document.JointKind
 import dittocad.model.document.PartId
 import dittocad.ui.Commands
 import dittocad.ui.Selection
-import dittocad.viewport.drawnSurface
 import kotlin.math.abs
 
 internal const val MATE_DISTANCE_CHECK = "mate-distance"
@@ -26,8 +25,8 @@ internal fun UiRun.mateDistance(): String {
     val holds = step("the joints") { session.document.joints.map { it.holds } }
     if (holds != listOf(JointKind.MATE)) fail("$name: Join on two flat faces made $holds, not one mate")
     fun gap() = step("the pin's end over the plate's top") {
-        val end = (session.view.drawing.scene.drawnSurface(flat(session, PIN, END)) as Plane).frame.origin.z
-        end - (session.view.drawing.scene.drawnSurface(flat(session, PartId("P1"), TOP)) as Plane).frame.origin.z
+        val end = (session.drawnSurface(flat(session, PIN, END)) as Plane).frame.origin.z
+        end - (session.drawnSurface(flat(session, PartId("P1"), TOP)) as Plane).frame.origin.z
     }
     if (abs(gap()) > CLOSE) fail("$name: mated, the pin's end stands ${gap()} mm off the plate's top")
     step("the document's inspector, nothing picked") {

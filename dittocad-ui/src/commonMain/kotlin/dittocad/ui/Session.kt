@@ -1,3 +1,6 @@
+// It keeps the scenes of solids where they stand ([InPart]).
+@file:OptIn(InPart::class)
+
 package dittocad.ui
 
 import androidx.compose.runtime.derivedStateOf
@@ -53,6 +56,7 @@ import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.TargetChange
 import dittocad.model.evaluation.TargetsBefore
 import dittocad.model.evaluation.buildsOn
+import dittocad.model.evaluation.eachChangedSince
 import dittocad.model.evaluation.edited
 import dittocad.model.evaluation.elementMaking
 import dittocad.model.evaluation.followingInstances
@@ -61,13 +65,17 @@ import dittocad.model.evaluation.leadSharedWith
 import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.solvedAs
 import dittocad.model.evaluation.sourceOf
+import dittocad.model.exchange.MeshSettings
+import dittocad.model.exchange.PrintMeshes
 import dittocad.numbers.Message
 import dittocad.numbers.Notation
 import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBodies
 import dittocad.viewport.SceneBody
+import dittocad.viewport.eachChangedSince
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Duration
@@ -130,6 +138,9 @@ class Session(
 
     /** Bodies meshed, and features computed, over the session's life: what an edit, or no edit, costs, counted. */
     internal var bodiesMeshed = 0
+
+    /** Of [bodiesMeshed], those meshed side by side as the document opened, before its parts were made. */
+    internal var bodiesMeshedAhead = 0
         internal set
 
     /** How many times a part was evaluated anew, its result not kept: the work an edit costs, counted (owner, performance). */
@@ -231,6 +242,18 @@ class Session(
 
     /** The search for collisions under way or left for [searchCollisions], if any: a later one stands for it. */
     internal var collisionSearch: Colliding.Search? = null
+
+    /** The search for the largest size of a fillet or chamfer that failed, begun as its failure showed ([searchSizeAhead]). */
+    internal var sizeAhead: SizeAhead? = null
+
+    /** How the document is meshed to print, as the settings say; null where nothing prints. */
+    internal var printSettings: () -> MeshSettings? = { null }
+
+    /** Its volumes meshed to print, made ahead as it comes to rest ([meshForPrintAhead]) and by each print. */
+    internal var printMeshes: PrintMeshes = PrintMeshes()
+
+    /** The size each fillet or chamfer last built at, as it was shown ([keepBuiltSizes]). */
+    internal var builtSizes: Map<FeatureId, Double> = emptyMap()
 
     /**
      * The search ended whose collisions left unmeasured are measured one at a time, the least work first, while nothing
@@ -587,6 +610,7 @@ class Session(
         newFailures.seen(opened, failedOf(result))
         findCollisions(opened)
         evaluating = false
+        meshForPrintAhead(opened)
         loading = null
         openCount = null
         // An assembly, parts held by joints, opens looked at whole, every part's faces to pick, as other systems open one.
@@ -819,6 +843,7 @@ class Session(
         // id at once, not by going through every part for each (a chamfer's size changed in one of the RC buggy's 642
         // parts went through them all three times a step, 2026-11-19).
         val changed = changedParts(document, proposed)
+        keepBuiltSizes(proposed)
         // A locked element keeps all it holds and where it stands until it is unlocked (owner report 487).
         // Refused, it is offered to unlock at the heads-up place, as a locked parameter is: one question for every lock.
         document.lockedBy(changed, proposed)?.let { locked ->
@@ -936,13 +961,37 @@ class Session(
      * dragging its faces reads it.
      */
     private fun atRest() {
-        AtRest.forgetAllBut {
-            val open = resultOf(active)
-            open.scene.own.map { it.body } + open.evaluation.bodies.values + open.evaluation.tools.values +
-                open.evaluation.featureBodies.values.flatMap { it.values }
+        val open = resultOf(active)
+        val was = rested
+        AtRest.comeToRest { use ->
+            val changed: (Body?, Body?) -> Unit = { before, now ->
+                if (before != null) use.left(before)
+                if (now != null) use.entered(now)
+            }
+            open.scene.found.eachChangedSince(was?.scene ?: SceneBodies.NONE, changed)
+            val evaluation = open.evaluation
+            evaluation.bodies.eachChangedSince(was?.bodies.orEmpty(), changed)
+            evaluation.tools.eachChangedSince(was?.tools.orEmpty(), changed)
+            evaluation.featureBodies.eachChangedSince(was?.featureBodies.orEmpty()) { before, now ->
+                now.orEmpty().eachChangedSince(before.orEmpty(), changed)
+            }
         }
+        rested = RestedUse(open.scene.found, open.evaluation.bodies, open.evaluation.tools, open.evaluation.featureBodies)
         handBackAtRest()
     }
+
+    /**
+     * What was in use when the document last came to rest: the open part's volumes, drawn and evaluated, what its
+     * features acted with and each feature's own. A rest tells [AtRest] only what changed since.
+     */
+    private class RestedUse(
+        val scene: SceneBodies,
+        val bodies: Map<BodyId, Body>,
+        val tools: Map<FeatureId, Body>,
+        val featureBodies: Map<FeatureId, Map<BodyId, Body>>,
+    )
+
+    private var rested: RestedUse? = null
 
     /** Shows [result], the engine's evaluation of [next] asked for as edit [asked] while [dragging] or not. */
     private fun shown(next: Document, asked: Int, result: Evaluated, dragging: Boolean) {
@@ -958,6 +1007,11 @@ class Session(
         // A drag's steps keep the collisions found before it; its end is evaluated again, and found then.
         if (!dragging) findCollisions(next)
         evaluating = false
+        // An edit asked for before the opening's evaluation came stands for it: the document has opened.
+        loading = null
+        openCount = null
+        if (!dragging) searchSizeAhead(next)
+        if (!dragging) meshForPrintAhead(next)
         stopping = null
         if (!dragging && collisionSearch == null) atRest()
         if (refusedMaking()) return
@@ -1406,7 +1460,7 @@ private fun measurePicked(result: Evaluated, before: Evaluated, picked: List<Fac
     if (changed != null) picked.forEach { it.face.areaMoments() }
     val parts = changed?.mapNotNull { result.parts[it] } ?: result.parts.values
     for (key in picked) {
-        for (part in parts) part.scene.keyNamed(key.body, key.face.name)?.face?.areaMoments()
+        for (part in parts) part.scene.keyNamed(key.body, key.name)?.face?.areaMoments()
     }
 }
 

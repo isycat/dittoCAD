@@ -112,12 +112,15 @@ class WgpuHeldTest {
                 }
             }
         }
-        cycle()
+        // Two cycles to settle: in the second, wgpu's allocator may give back a block it took for the first size's
+        // textures and take a larger one in its place (32 MB of the GPU's in 3 blocks, then 40 MB in 3, as much of
+        // it used), and holds that from then on, ten cycles after.
+        repeat(2) { cycle() }
         val settled = WgpuReport.memory()!!.types.map { it.bytes }
         val views = wgpuHeld()["texture views"]
-        println("wgpu after one cycle: ${wgpuMemorySaid()} | ${wgpuHeldSaid()}")
-        repeat(2) { cycle() }
-        println("wgpu after two more: ${wgpuMemorySaid()} | ${wgpuHeldSaid()}")
+        println("wgpu after two cycles: ${wgpuMemorySaid()} | ${wgpuHeldSaid()}")
+        repeat(3) { cycle() }
+        println("wgpu after three more: ${wgpuMemorySaid()} | ${wgpuHeldSaid()}")
         // No more, not the same: other views of the run may let go of theirs meanwhile.
         val viewsAfter = wgpuHeld()["texture views"] ?: 0
         assertTrue(viewsAfter <= (views ?: 0), "resizes and smoothing changes leave no texture view open: $views, then $viewsAfter")

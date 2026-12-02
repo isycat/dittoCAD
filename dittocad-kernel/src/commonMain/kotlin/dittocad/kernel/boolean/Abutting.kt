@@ -77,7 +77,7 @@ private class Abutting(solids: List<Body>, private val tolerance: Tolerance) {
     private fun along(edge: Edge): List<Int> = shared.joinedWith(edge).flatMap { usersOf[it].orEmpty() }.filter { standing[it] }
 
     private fun sameSide(one: Int, other: Int, edge: Edge): Boolean = coincident(faces[one], faces[other], tolerance) &&
-        (faces[one].normalAt(edge.midpoint) dot faces[other].normalAt(edge.midpoint)) > 0.0
+        (faces[one].normalAtMiddleOf(edge) dot faces[other].normalAtMiddleOf(edge)) > 0.0
 
     /** The walls the solids share, each face in one at most; null where a face is in more. */
     private fun walls(): List<Wall>? {

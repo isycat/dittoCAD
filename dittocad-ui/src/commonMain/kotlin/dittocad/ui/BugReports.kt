@@ -43,7 +43,13 @@ class ReportDraft(
     val screenshot: ImageBitmap?,
     val noScreenshot: String?,
     val context: ReportContext,
-)
+) {
+    /** The marks drawn on the screenshot and the part of it kept, with their own undo history; null with no screenshot. */
+    val markup: Markup? = screenshot?.let { Markup(it.width, it.height) }
+
+    /** How the dialog draws the marks, made as it first shows (it lays text out as the window does); null until then. */
+    internal var painter: MarkupPainter? = null
+}
 
 /** What a report says of the app as it was: what was in front and what was open, picked and showing. */
 class ReportContext(
@@ -93,6 +99,7 @@ class ReportContext(
             is Tab.Drawing -> "Drawing"
             Tab.Start -> "Start page"
             Tab.Settings -> "Settings"
+            is Tab.Reading -> "Reading ${tab.name}"
         }
 
         private fun stateOf(session: Session): List<String> {
@@ -113,7 +120,15 @@ class ReportContext(
 }
 
 /** A report as the user files it: what they wrote, and the part of the screenshot they kept. */
-class BugReport(val description: String, val crop: Crop?, val draft: ReportDraft)
+class BugReport(
+    val description: String,
+    val crop: Crop?,
+    val draft: ReportDraft,
+    /** The screenshot with the marks drawn on it, where any were: what the report's picture shows. */
+    val marked: ImageBitmap? = null,
+    /** The marks drawn, bottom first, for the report to list. */
+    val marks: List<Mark> = emptyList(),
+)
 
 /** Where a report was written, and its number there. */
 class FiledReport(val number: Int, val place: String)
@@ -172,12 +187,22 @@ class BugReporting(private val place: BugReportPlace, private val preferences: P
         asks.trySend(Ask.Take(ReportContext.of(workspace)))
     }
 
-    /** Files the report open, as [description] says, with the part [crop] of its screenshot (all of it where null). */
-    fun file(description: String, crop: Crop?) {
+    /** The markup's tool, colour and width, kept from one report to the next. */
+    val style = MarkupStyle()
+
+    /**
+     * Files the report open, as [description] says, with the part of its screenshot its markup keeps (all of it where
+     * none) and the marks drawn on it, drawn into the picture here as the dialog drew them.
+     */
+    fun file(description: String) {
         val open = draft ?: return
+        val markup = open.markup
+        markup?.finishText()
+        val marks = markup?.marks.orEmpty()
+        val marked = open.painter?.takeIf { marks.isNotEmpty() }?.flatten(marks)
         draft = null
         busy = true
-        asks.trySend(Ask.Write(BugReport(description.trim(), crop, open)))
+        asks.trySend(Ask.Write(BugReport(description.trim(), markup?.crop, open, marked, marks)))
     }
 
     /**

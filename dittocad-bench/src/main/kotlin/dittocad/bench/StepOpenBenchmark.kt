@@ -90,6 +90,12 @@ internal fun stepOpenReport(paths: List<String>, runs: Int, chord: Double): Stri
     val found = paths.map { path ->
         val text = fileText(File(path).readBytes())
         val title = File(path).nameWithoutExtension
+        // Only the whole open, many times over, for a profile of it alone: -PbenchJvmArgs=-Ddittocad.bench.openedOnly=<runs>.
+        System.getProperty(OPENED_ONLY)?.toInt()?.let { times ->
+            val opened = median(times, WARMUPS) { opened(text, File(path).name, chord) }
+            appendLine("| $title | | | | | | ${"%.0f".format(opened)} | | |")
+            return@map Triple(title, emptyList(), 0)
+        }
         val parse = median(runs, WARMUPS) { StepFile.parse(text) }
         val file = StepFile.parse(text)
         val split = median(runs, WARMUPS) { StepSplit.of(file, title, Together) }
@@ -127,17 +133,21 @@ private fun splitCurves(body: Body): Pair<Int, Int> {
     return same to meeting.size - same
 }
 
-/** One open of the file [text], named [name], as the app opens it: read and split, its parts' files read, each part evaluated, each body meshed. */
+/**
+ * One open of the file [text], named [name], as the app opens it: read and split, its parts' files read and their blends
+ * made rows, each part evaluated from the solids that read kept, each body meshed.
+ */
 private fun opened(text: String, name: String, chord: Double) {
-    val document = StepDocuments.read(text, name, tasks = Together).document
-    val evaluator = Evaluator(tasks = Together)
-    evaluator.readAhead(document)
+    val read = StepDocuments.read(text, name, tasks = Together)
+    val document = read.document
+    val evaluator = read.solids ?: Evaluator(tasks = Together)
     val bodies = document.parts.flatMap { evaluator.evaluate(document, it.id).bodies.values }
     val sources = bodies.map { it.motion?.source ?: it }.distinct()
     Together.all(sources.map { body -> { Tessellator(chord, tasks = Together).mesh(body) } })
 }
 
 private const val WARMUPS = 2
+private const val OPENED_ONLY = "dittocad.bench.openedOnly"
 private const val SHOWN_FACES = 4
 private const val NANOS_IN_MS = 1e6
 private const val SHOWN = 400
