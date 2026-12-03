@@ -58,7 +58,7 @@ internal class Turning(
             val name = FaceName(location.face.value)
             val moving = so.filterKeys { location.body == null || it == location.body }.filterValues { it.named(name) != null }
             if (moving.isEmpty()) {
-                refuse(Problem("the face it moves, ${faceName(location.face)}, is not there", remedy = RESTORE_FACE))
+                refuse(Problem("the face it moves${FaceLetters.gone(part, location.face.value)} is not there", remedy = RESTORE_FACE))
             }
             if (by.length <= tolerance.linear) return@fold so
             so + moving.mapValues { (_, body) ->
@@ -93,7 +93,7 @@ internal class Turning(
         if (turning.isEmpty()) {
             refuse(
                 Problem(
-                    "the face it turns, ${faceName(definition.face)}, is not there",
+                    "the face it turns${FaceLetters.gone(part, definition.face.value)} is not there",
                     remedy = "turn a face the part has, or restore the element that made this one",
                 ),
             )
@@ -249,7 +249,8 @@ internal class Turning(
         return if (forward) Line(start, (end - start).normalized()) else Line(end, (start - end).normalized())
     }
 
-    private fun faceName(face: FaceReference) = Names.ofFace(part, face.value)
+    // A face there as a failure names it: by its name in the model, named as a user calls it as the evaluation says it.
+    private fun faceName(face: FaceReference) = face.value
 }
 
 private fun Body.named(name: FaceName): Face? = faceNamed(name)

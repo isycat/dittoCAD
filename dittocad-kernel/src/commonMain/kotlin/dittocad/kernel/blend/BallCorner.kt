@@ -48,7 +48,7 @@ internal class BallCorner(
         // The ball sits inside all three faces at a convex corner and outside them at a concave one, on every fillet's path.
         val onPaths = { centre: Vec3 -> blends.all { abs(abs(it.surface.signedDistance(centre)) - radius) <= tolerance.linear } }
         val (centre, convex) = listOf(true, false).firstNotNullOfOrNull { convex ->
-            ballCentre(vertex, faces, radius, convex)?.takeIf(onPaths)?.let { it to convex }
+            ballCentre(vertex.position, faces, radius, convex, tolerance)?.takeIf(onPaths)?.let { it to convex }
         } ?: fail(
             FailureKind.UNSUPPORTED_GEOMETRY,
             "fillets at a corner whose balls do not meet in one ball touching all three faces are not built yet",
@@ -82,33 +82,32 @@ internal class BallCorner(
             listOf(centre),
         )
     }
-
-    /**
-     * The point a [radius] from each of [faces], inside all of them for convex fillets and outside for concave ones, by
-     * Newton's method from the corner moved in along the faces' normals; null where it does not settle there.
-     */
-    private fun ballCentre(vertex: Vertex, faces: List<Face>, radius: Double, convex: Boolean): Vec3? {
-        val side = if (convex) -1.0 else 1.0
-        val outward = { face: Face, p: Vec3 -> face.surface.gradient(p) * (if (face.forward) 1.0 else -1.0) }
-        val distance = { face: Face, p: Vec3 -> face.surface.signedDistance(p) * (if (face.forward) 1.0 else -1.0) }
-        val start = vertex.position + faces.fold(Vec3.ZERO) { sum, face -> sum + outward(face, vertex.position) } * (side * radius)
-        val settled = (0 until CENTRE_STEPS).fold(start) { p, _ ->
-            val (a, b, c) = faces.map { outward(it, p) }
-            val miss = Vec3(
-                distance(faces[0], p) - side * radius,
-                distance(faces[1], p) - side * radius,
-                distance(faces[2], p) - side * radius,
-            )
-            val determinant = a dot (b cross c)
-            if (abs(determinant) <= tolerance.angular) return null
-            p - ((b cross c) * miss.x + (c cross a) * miss.y + (a cross b) * miss.z) / determinant
-        }
-        val fits = faces.all { abs(distance(it, settled) - side * radius) <= tolerance.linear }
-        return settled.takeIf { fits && it.distanceTo(vertex.position) <= radius * CENTRE_REACH }
-    }
-
-    private companion object {
-        const val CENTRE_STEPS = 40
-        const val CENTRE_REACH = 8.0
-    }
 }
+
+/**
+ * The point a [radius] from each of [faces], inside all of them for convex fillets and outside for concave ones, by
+ * Newton's method from [from], a corner or an edge between them, moved in along the faces' normals; null where it does
+ * not settle near there.
+ */
+internal fun ballCentre(from: Vec3, faces: List<Face>, radius: Double, convex: Boolean, tolerance: Tolerance): Vec3? {
+    val side = if (convex) -1.0 else 1.0
+    val outward = { face: Face, p: Vec3 -> face.surface.gradient(p) * (if (face.forward) 1.0 else -1.0) }
+    val distance = { face: Face, p: Vec3 -> face.surface.signedDistance(p) * (if (face.forward) 1.0 else -1.0) }
+    val start = from + faces.fold(Vec3.ZERO) { sum, face -> sum + outward(face, from) } * (side * radius)
+    val settled = (0 until CENTRE_STEPS).fold(start) { p, _ ->
+        val (a, b, c) = faces.map { outward(it, p) }
+        val miss = Vec3(
+            distance(faces[0], p) - side * radius,
+            distance(faces[1], p) - side * radius,
+            distance(faces[2], p) - side * radius,
+        )
+        val determinant = a dot (b cross c)
+        if (abs(determinant) <= tolerance.angular) return null
+        p - ((b cross c) * miss.x + (c cross a) * miss.y + (a cross b) * miss.z) / determinant
+    }
+    val fits = faces.all { abs(distance(it, settled) - side * radius) <= tolerance.linear }
+    return settled.takeIf { fits && it.distanceTo(from) <= radius * CENTRE_REACH }
+}
+
+private const val CENTRE_STEPS = 40
+private const val CENTRE_REACH = 8.0

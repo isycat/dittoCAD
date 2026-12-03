@@ -49,6 +49,31 @@ class SketchTextToolTest {
         assertEquals(listOf<SketchItem>(SketchItem.Text(text.id)), part.view.sketch.picked)
     }
 
+    /**
+     * A click as soon as a new sketch opened, before the evaluation that first solves it came, writes its text once it
+     * comes (the deploy check's click wrote nothing, at random, as the evaluation came later).
+     */
+    @Test
+    fun aClickBeforeTheNewSketchIsSolvedWritesItsTextWhenItIs() {
+        val waiting = ArrayDeque<() -> Unit>()
+        val later = object : Evaluations {
+            override fun <T : Any> run(work: () -> T, done: (Result<T>) -> Unit) {
+                waiting.addLast { done(runCatching(work)) }
+            }
+        }
+        val slow = Session(Part(), "slow", evaluations = later)
+        while (waiting.isNotEmpty()) waiting.removeFirst()()
+        slow.newSketch()
+        slow.view.sketch.use(SketchTool.TEXT)
+        assertTrue(slow.evaluating && sketch !in slow.evaluation.sketches, "the new sketch not solved yet")
+        SketchPointer(slow, sketch, camera, size, reach = 8f).click(pixel(10.0, 20.0), adding = false)
+        while (waiting.isNotEmpty()) waiting.removeFirst()()
+        val text = (slow.part.feature(sketch).definition as SketchFeature).sketch.texts.single()
+        val anchor = slow.evaluation.sketches.getValue(sketch).geometry.points.getValue(text.anchor)
+        assertTrue(abs(anchor.x - 10.0) < 0.5 && abs(anchor.y - 20.0) < 0.5, "anchor at $anchor")
+        assertEquals(listOf<SketchItem>(SketchItem.Text(text.id)), slow.view.sketch.picked)
+    }
+
     @Test
     fun aClickOverAVolumeWritesATextThere() {
         val (boxed, _) = part.part.adding("Box", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm"))

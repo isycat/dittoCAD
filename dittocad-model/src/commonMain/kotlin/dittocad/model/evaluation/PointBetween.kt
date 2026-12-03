@@ -19,7 +19,7 @@ internal fun pointBetween(datum: Datum.Between, linkable: Map<BodyId, Body>, alo
     val points = ends.map { end ->
         end.point(linkable) ?: throw FeatureFailure(
             Problem(
-                "a place it lies between, on ${end.faces.joinToString(" and ") { it.made }}, is not there now",
+                "a place it lies between is not there now",
                 remedy = "bring it back, or unlink the point to keep it where it last lay",
             ),
         )
@@ -36,7 +36,7 @@ fun pointAtCentroid(datum: Datum.Centroid, linkable: Map<BodyId, Body>): DatumGe
     val faces = datum.faces.distinct().flatMap { link ->
         link.faces(linkable).takeIf { it.isNotEmpty() } ?: throw FeatureFailure(
             Problem(
-                "the face ${link.made} of ${link.body} it is the centroid of is not there now",
+                "a face it is the centroid of is not there now",
                 remedy = "bring it back, or unlink the point to keep it where it last lay",
             ),
         )

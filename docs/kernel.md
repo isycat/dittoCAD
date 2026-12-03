@@ -302,6 +302,16 @@ with a Boolean:
   the crease: its end is cut by the third face up to the crease and by the fourth from there, the short edge is covered
   whole, and the crease edge runs on to the cut (`overCrease`).
 
+A ball touching a convex round of its own radius from the round's centre side has its centre on the round's spine, so
+along an edge beside such a round it cannot roll. Where a fillet runs along F1|F2 into a corner of three faces whose
+edges F1|F3 and F2|F3 are rounded at the fillet's radius already, and on along the edges those rounds leave by F1 and
+F2 there, its ball is held where it touches all three faces, as three fillets of one radius meeting at a corner hold it
+(`HeldCorner`, as `BallCorner`): the fillet along F1|F2 ends on that ball, each round is cut off on the ball's great
+circle where the ball touches it, the edges the ball covers go, and the sphere's patch between the three circles closes
+the corner, every join tangent. A file's round is of the radius only as nearly as the file fits, and the ball meets it
+as nearly as that (`FilletOntoRoundsOfItsSizeTest`). A ball larger than a round beside it, which overruns the round onto
+its far face, is not built yet.
+
 Open: where the third face at a blend's end runs on smoothly from the blend's wall, the contact on its other face
 crosses the third face twice, as far from the vertex each way (the vertex lies on the line through the contact's centre
 square to the third face). The nearer is taken, so for a blend in an inside corner the last digits of the body decide

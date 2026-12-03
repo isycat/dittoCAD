@@ -36,6 +36,8 @@ kotlin {
             runtimeOnly(libs.skiko.macos.x64)
             runtimeOnly(libs.skiko.macos.arm64)
             implementation(kotlin("test"))
+            // Compose's snapshots, as the app writes them, to check kool never sends them on from its thread.
+            implementation("org.jetbrains.compose.runtime:runtime:${libs.versions.compose.get()}")
             implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:${libs.versions.kotlinx.coroutines.get()}")
         }
     }

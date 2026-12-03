@@ -225,6 +225,9 @@ class SketchMode(private val changed: () -> Unit = {}) {
     /** In 3D, where the pointer was last over the view, so a lock tapped shows at once where the point would go. */
     var spacePointer: androidx.compose.ui.geometry.Offset? by mutableStateOf(null)
 
+    /** Clicks made on the open sketch before the evaluation that first solves it came, in order: given then ([giveHeld]). */
+    internal var held: List<() -> Unit> = emptyList()
+
     /** The view as it was before Look at plane turned it square to the sketch's plane, to go back to; null otherwise. */
     var lookedFrom: dittocad.viewport.Camera? by mutableStateOf(null)
 
@@ -287,6 +290,7 @@ class SketchMode(private val changed: () -> Unit = {}) {
     /** Opens [sketch] for editing, or with null closes the one open; each starts picking, with nothing picked. */
     fun open(sketch: FeatureId?) {
         feature = sketch
+        held = emptyList()
         place(false)
         added = null
         use(SketchTool.SELECT)
@@ -431,4 +435,11 @@ fun SketchMode.toggleThreeD() {
     val on = !threeD
     use(if (on) SketchTool.LINE else SketchTool.SELECT)
     threeD = on
+}
+
+/** Gives the clicks [SketchMode.held], in the order they were made, now the evaluation that solves the sketch came. */
+internal fun SketchMode.giveHeld() {
+    val clicks = held
+    held = emptyList()
+    clicks.forEach { it() }
 }

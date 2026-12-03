@@ -125,7 +125,7 @@ internal class FacesMade(
         }
         // Its triangles bounded, counted as the work it is.
         work.add(count)
-        return BoxTree(lows, highs).also { layer.triangleTrees[at] = it }
+        return BoxTree(lows, highs, BoxTree.TRIANGLE_LEAF).also { layer.triangleTrees[at] = it }
     }
 
     // The layer [entry] is in: the last whose first entry is at or before it; few layers, so looked over in turn.

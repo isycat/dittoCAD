@@ -37,7 +37,7 @@ internal fun sweptPath(
  * a straight one as a line and a round one round its centre; within [linear], ends meet and a point is on the plane.
  */
 private fun edgePathOf(along: PathReference.Edges, profile: Frame, bodies: Map<BodyId, Body>, linear: Double): SweepPath {
-    val edges = along.edges.flatMap { reference -> edgesOf(reference, bodies).ifEmpty { refused(missing(reference)) } }
+    val edges = along.edges.flatMap { reference -> edgesOf(reference, bodies).ifEmpty { refused(MISSING) } }
         .distinct()
     if (edges.isEmpty()) refused(Problem("it runs along no edges", remedy = "pick the edges it runs along"))
     edges.firstOrNull { it.curve !is Line && it.curve !is Circle }?.let { refused(notStraightOrRound()) }
@@ -80,8 +80,8 @@ private fun edgesOf(reference: EdgeReference, bodies: Map<BodyId, Body>): List<E
 
 private fun Body.named(name: String) = faceNamed(FaceName(name))
 
-private fun missing(edge: EdgeReference) = Problem(
-    "the edge between ${edge.first.value} and ${edge.second.value} it runs along is not there any more",
+private val MISSING = Problem(
+    "an edge it runs along is not there any more",
     remedy = "pick the edges it runs along again",
 )
 
@@ -116,7 +116,7 @@ private fun faceOutline(link: FaceLink, does: String, bodies: Map<BodyId, Body>,
     val faces = link.faces(bodies).ifEmpty {
         refused(
             Problem(
-                "the face it ${does.substringAfterLast(' ')}, ${Names.onLink(part, link)}, is not there now",
+                "the face it ${does.substringAfterLast(' ')}${FaceLetters.gone(part, link)} is not there now",
                 remedy = "bring the face back, or pick another",
             ),
         )

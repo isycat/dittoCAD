@@ -25,9 +25,9 @@ class MeshExportTest {
 
     @Test
     fun aMeshIsClosedEveryEdgeSharedByTwoTrianglesRunOppositeWays() {
-        val mesh = SolidMesh.of(MeshSolid("plate", plate), fine)
-        val directed = (mesh.triangles.indices step 3).flatMap { t ->
-            (0..2).map { mesh.triangles[t + it] to mesh.triangles[t + (it + 1) % 3] }
+        val triangles = SolidMesh.of(MeshSolid("plate", plate), fine).triangles()
+        val directed = (triangles.indices step 3).flatMap { t ->
+            (0..2).map { triangles[t + it] to triangles[t + (it + 1) % 3] }
         }
         assertEquals(directed.size, directed.toSet().size, "no edge is run the same way twice")
         assertTrue(directed.all { (a, b) -> (b to a) in directed.toSet() }, "every edge is run back by its neighbour")
@@ -38,6 +38,16 @@ class MeshExportTest {
         val mesh = SolidMesh.of(MeshSolid("plate", plate), fine)
         assertTrue(mesh.points.size > 8, "the plate meshed")
         assertTrue(mesh.points.packed() === mesh.points, "its points kept packed, none as a vector of its own")
+    }
+
+    @Test
+    fun aMeshsCornersReadBackAsTheyWereGiven() {
+        val given = intArrayOf(0, 1, 2, 2, 1, 300, 70000, 0, Int.MAX_VALUE, 5, 4, 3)
+        assertTrue(SolidMesh("given", emptyList(), given).triangles().contentEquals(given))
+        val mesh = SolidMesh.of(MeshSolid("plate", plate), fine)
+        val triangles = mesh.triangles()
+        assertEquals(triangles.size / 3, mesh.triangleCount)
+        assertTrue(SolidMesh("again", mesh.points, triangles).triangles().contentEquals(triangles), "the plate's, read back")
     }
 
     @Test
@@ -56,7 +66,7 @@ class MeshExportTest {
         val header = bytes.copyOf(80).decodeToString().trimEnd('\u0000')
         assertTrue(header.startsWith("dittoCAD block: millimetres, within 0.01 mm"), header)
         val count = int(bytes, 80)
-        assertEquals(mesh.triangles.size / 3, count)
+        assertEquals(mesh.triangleCount, count)
         assertEquals(84 + count * 50, bytes.size)
         val volume = (0 until count).sumOf { t ->
             val (a, b, c) = (1..3).map { corner -> (0..2).map { float(bytes, 84 + t * 50 + corner * 12 + it * 4) } }
@@ -81,19 +91,20 @@ class MeshExportTest {
         assertTrue("Meshed within 0.01 mm of the exact surfaces" in model)
         assertEquals(2, Regex("<object ").findAll(model).count())
         assertEquals(meshes.sumOf { it.points.size }, Regex("<vertex ").findAll(model).count())
-        assertEquals(meshes.sumOf { it.triangles.size / 3 }, Regex("<triangle ").findAll(model).count())
+        assertEquals(meshes.sumOf { it.triangleCount }, Regex("<triangle ").findAll(model).count())
     }
 
     @Test
     fun noTriangleSideIsLongerThanTheLongestSideAsked() {
         val longest = 5.0
         val mesh = SolidMesh.of(MeshSolid("plate", plate), MeshFineness(chord, longestSide = longest))
-        val sides = (mesh.triangles.indices step 3).flatMap { t ->
-            (0..2).map { mesh.points[mesh.triangles[t + it]].distanceTo(mesh.points[mesh.triangles[t + (it + 1) % 3]]) }
+        val triangles = mesh.triangles()
+        val sides = (triangles.indices step 3).flatMap { t ->
+            (0..2).map { mesh.points[triangles[t + it]].distanceTo(mesh.points[triangles[t + (it + 1) % 3]]) }
         }
         assertTrue(sides.max() <= longest + 1e-9, "longest side ${sides.max()} mm")
         val unbound = SolidMesh.of(MeshSolid("plate", plate), fine)
-        assertTrue(mesh.triangles.size > unbound.triangles.size, "the flat faces are divided where unbound they were not")
+        assertTrue(mesh.triangleCount > unbound.triangleCount, "the flat faces are divided where unbound they were not")
         assertTrue(abs(mesh.volume - unbound.volume) <= MassProperties.of(plate).area * chord, "the same volume, finer")
     }
 
@@ -103,8 +114,9 @@ class MeshExportTest {
         val turn = 5.0 * kotlin.math.PI / 180.0
         val coarse = SolidMesh.of(MeshSolid("rod", rod), MeshFineness(1.0, turn))
         // Every point of the side lies on the cylinder: a triangle's normal turns from the radial way at each corner.
-        val worst = (coarse.triangles.indices step 3).maxOf { t ->
-            val (a, b, c) = (0..2).map { coarse.points[coarse.triangles[t + it]] }
+        val triangles = coarse.triangles()
+        val worst = (triangles.indices step 3).maxOf { t ->
+            val (a, b, c) = (0..2).map { coarse.points[triangles[t + it]] }
             val normal = ((b - a) cross (c - a)).normalized()
             if (abs(normal.z) > 0.999) {
                 0.0
@@ -135,7 +147,7 @@ class MeshExportTest {
         assertEquals(listOf("o plate", "o block"), lines.filter { it.startsWith("o ") })
         assertEquals(meshes.sumOf { it.points.size }, lines.count { it.startsWith("v ") })
         val corners = lines.filter { it.startsWith("f ") }.flatMap { it.drop(2).split(' ').map(String::toInt) }
-        assertEquals(meshes.sumOf { it.triangles.size }, corners.size)
+        assertEquals(meshes.sumOf { it.triangleCount * 3 }, corners.size)
         assertEquals(1, corners.min())
         assertEquals(meshes.sumOf { it.points.size }, corners.max())
     }

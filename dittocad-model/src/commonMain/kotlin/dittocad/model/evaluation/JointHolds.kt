@@ -151,7 +151,7 @@ internal class JointHolds(private val made: Made, val problems: MutableMap<Int, 
         val (a, b) = listOf(joint.a, joint.b).mapIndexed { index, end ->
             if (end.isOrigin) return@mapIndexed originReference(joint, end, made, index == 1)
             faceOf(end, made)?.let { Reference.of(Placed(end.part.value), it) }
-                ?: refused(joint, "the face ${end.face} of ${end.part} is not there", "join faces the parts have")
+                ?: refused(joint, "its ${if (index == 0) "first" else "second"} face is not there", "join faces the parts have")
         }
         return a to b
     }

@@ -7,6 +7,7 @@ import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.diagnostics.wanting
 import dittocad.kernel.diagnostics.whileWanted
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
@@ -17,6 +18,7 @@ import dittocad.kernel.geometry.Follow
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Meet
+import dittocad.kernel.geometry.OffsetSurface
 import dittocad.kernel.geometry.Parabola
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
@@ -707,13 +709,19 @@ internal class Arrangement(
      * [face] as its surface's parameters hold it ([FaceSide]): the box of its boundary's parameters, which holds the
      * parameters of every point of a face in one piece of the surface, grown by as much as the samples of an edge leave
      * between them, but not past a border of the surface ([withinBorder]); where the boundary goes all round a period, the
-     * whole period from where it was first met.
+     * whole period from where it was first met. Each sample of an edge is searched for from the one before it
+     * ([sampleBeside]).
      */
     private fun sideOf(face: Face): FaceSide? {
         BooleanWork.sides++
         val surface = face.surface
         val runs = face.edges.map { edge ->
-            (0..SIDE_SAMPLES).map { k -> surface.parameters(edge.curve.point(edge.start + (edge.end - edge.start) * k / SIDE_SAMPLES)) }
+            val within = tolerance.linear + (strays[edge] ?: 0.0)
+            var before: Vec2? = null
+            (0..SIDE_SAMPLES).map { k ->
+                val p = edge.curve.point(edge.start + (edge.end - edge.start) * k / SIDE_SAMPLES)
+                surface.sampleBeside(p, before, within).also { before = it }
+            }
         }
         val us = spanOf(runs.map { run -> run.map { it.x } }, surface.periodU) ?: return null
         val vs = spanOf(runs.map { run -> run.map { it.y } }, surface.periodV) ?: return null
@@ -1247,6 +1255,19 @@ private fun withinBorder(
     val (low, high) = span.start.coerceAtLeast(border.start) to span.endInclusive.coerceAtMost(border.endInclusive)
     val cut = listOfNotNull(low.takeIf { it > span.start }, high.takeIf { it < span.endInclusive })
     return low..high to if (past) cut else emptyList()
+}
+
+/**
+ * The parameters of [p], a sample along an edge, searched for first from [before], those of the sample before it, where
+ * the surface is a file's B-spline or one set off from it: where steps from there come to a point of the surface
+ * [within] of [p], as near as the edge lies on its face, that is taken, and the surface is not searched whole. Each
+ * sample searched its whole spread, a fifth of a cup face's move.
+ */
+private fun Surface.sampleBeside(p: Vec3, before: Vec2?, within: Double): Vec2 = when {
+    before == null -> parameters(p)
+    this is BSplineSurface -> parametersNear(p, before, within)
+    this is OffsetSurface -> parametersNear(p, before, within)
+    else -> parameters(p)
 }
 
 /** Whether an edge of [face] lies more than [precision] past its surface's border, the slope carried on there. */

@@ -577,8 +577,12 @@ class Face internal constructor(
     /** What holds its surface: given, or moved as it is first read ([Moving]). */
     internal val surfaceHeld: Lazy<Surface> get() = made
 
-    /** Every name this face answers to: those it is given, and its own, whoever made it. */
-    val origins: Set<FaceName> = if (name in origins) origins else origins + name
+    /**
+     * Every name this face answers to: those it is given, and its own, whoever made it. Its own alone, as most faces
+     * answer to, kept as a set of one: a hashed set each took about a hundred bytes, of the RC buggy's 54 thousand faces
+     * at rest (2026-12-03).
+     */
+    val origins: Set<FaceName> = (if (name in origins) origins else origins + name).let { if (it.size == 1) setOf(it.first()) else it }
 
     // What is worked out of the face the first time it is asked, each kept in a field of its own, as an edge's are
     // ([Edge.bounds]).

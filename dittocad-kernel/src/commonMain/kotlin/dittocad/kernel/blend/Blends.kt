@@ -503,13 +503,26 @@ private class BlendBuild(
 
     /** Whether every edge is blended to one section, so a size that fits can be named for all of them. */
     private val uniform = sections.values.distinct().size == 1
-    private val varyingRims: Map<Edge, VaryingRim> = chosen.filter {
+
+    /** Corners where the ball is held by two rounds of its own radius ([HeldCorner]): the edges it covers there sweep nothing. */
+    private val held: List<HeldCorner> = HeldCorner.among(
+        body,
+        chosen,
+        { edge -> (sections.getValue(edge) as? Section.Round)?.takeUnless { it.varies }?.radius },
+        name,
+        tolerance.over(body),
+    )
+    private val heldJoints: Map<Vertex, Joint> = held.fold(emptyMap()) { all, corner -> all + corner.joints }
+
+    /** The chosen edges a blend is swept along: all but those a held ball covers. */
+    private val built = held.flatMapTo(HashSet()) { it.held }.let { covered -> chosen.filter { it !in covered } }
+    private val varyingRims: Map<Edge, VaryingRim> = built.filter {
         (sections.getValue(it) as? Section.Round)?.varies == true && it.curve is Circle && Rim.fits(it, usersOf(it), tolerance)
     }.associateWith(::varyingRim)
-    private val varying: Map<Edge, VaryingSweep> = chosen.filter {
+    private val varying: Map<Edge, VaryingSweep> = built.filter {
         (sections.getValue(it) as? Section.Round)?.varies == true && it !in varyingRims
     }.associateWith(::varyingSweep)
-    private val pinned = chosen.filter {
+    private val pinned = built.filter {
         it !in varying && it !in overRolls && Pinned.of(it, usersOf(it), sections.getValue(it), tolerance) != null
     }.toSet()
 
@@ -521,7 +534,7 @@ private class BlendBuild(
     }
 
     /** Open edges whose ball passes over a strip beside them onto the face beyond it ([Passed]). */
-    private val passedOver: Map<Edge, Passed> = chosen.filter { edge ->
+    private val passedOver: Map<Edge, Passed> = built.filter { edge ->
         edge !in overRolls && (sections.getValue(edge) as? Section.Round)?.varies == false
     }.mapNotNull { edge ->
         body.passedBy(edge, sections.getValue(edge).size, chosen, tolerance) { strip ->
@@ -538,7 +551,7 @@ private class BlendBuild(
         }
     }
 
-    private val curved = chosen.filter {
+    private val curved = built.filter {
         it !in varying && it !in pinned && it !in overRolls &&
             (it in passedOver || (!Rim.fits(it, usersOf(it), tolerance) && !straightBetweenPlanes(it)))
     }
@@ -565,11 +578,11 @@ private class BlendBuild(
             ?: RollingBall(edge, usersOf(edge), sections.getValue(edge), name, tolerance)
     }
     private val openBalls = balls.filterKeys { !it.isClosed }
-    private val rims: Map<Edge, Rim> = chosen.filter {
+    private val rims: Map<Edge, Rim> = built.filter {
         (it.curve is Circle || it in pinned) && it !in curved && it !in varying && it !in varyingRims && it !in overRolls
     }.associateWith(::rim)
     private val arcs = rims.filterKeys { !it.isClosed }
-    private val sweeps: Map<Edge, Sweep> = chosen
+    private val sweeps: Map<Edge, Sweep> = built
         .filterNot { it in rims || it in curved || it in varying || it in varyingRims || it in overRolls }
         .associateWith(::sweep)
     private val turns = HashMap<Vertex, List<Turn>>()
@@ -592,8 +605,8 @@ private class BlendBuild(
         val alone = openBalls.mapValues { it.value.ending } + varying.mapValues { it.value.ending } +
             openBands.mapValues { it.value.ending } + varyingRims.mapValues { it.value.ending }
         val corners = Corners(sweeps, arcs, alone, name, tolerance, tolerance.over(body), ::turnsAt)
-        vertices.associateWith { vertex ->
-            steps.firstNotNullOfOrNull { it.jointAt(vertex) } ?: overs?.jointAt(vertex)
+        (vertices + heldJoints.keys).distinct().associateWith { vertex ->
+            heldJoints[vertex] ?: steps.firstNotNullOfOrNull { it.jointAt(vertex) } ?: overs?.jointAt(vertex)
                 ?: passedOver.values.firstNotNullOfOrNull { it.jointAt(body, vertex, balls.getValue(it.edge), tolerance) }
                 ?: corners.joint(vertex, turnsAt(vertex))
         }
@@ -664,7 +677,7 @@ private class BlendBuild(
         requireRoom()
         // An edge the ball rolls on across, or one blended itself, is no edge for a ball to run into: what is made is checked.
         val rolledAcross = past.values.flatMap { it.ends.keys }.toSet() + chosen + pastStrips.keys + steps.flatMap { it.gone + it.passed } +
-            overs?.rims.orEmpty()
+            overs?.rims.orEmpty() + held.flatMap { it.ended }
         // A ball ending where it rolls off a face is handed on there to the blend past the step ([OverStep]).
         val handed = joints.filterValues { joint -> joint.contacts.keys.map { it.first }.distinct().size > 1 }.keys +
             steps.flatMap { it.ends }

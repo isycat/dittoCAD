@@ -24,6 +24,24 @@ class BoxTreeKeepsNodesTest {
     }
 
     /**
+     * A tree of a face's triangles holds more of them to a leaf: it keeps under half the bytes a triangle that a tree of
+     * four to a leaf keeps, and a ray still finds every triangle it enters.
+     */
+    @Test
+    fun aTriangleTreeKeepsFewerNodes() {
+        val lows = DoubleArray(ITEMS * BoxTree.AXES) { it.toDouble() }
+        val highs = DoubleArray(ITEMS * BoxTree.AXES) { it + 1.0 }
+        val (fine, wide) = BoxTree(lows, highs) to BoxTree(lows, highs, BoxTree.TRIANGLE_LEAF)
+        val (fineBytes, wideBytes) = arraysHeld(fine).values.sum() to arraysHeld(wide).values.sum()
+        assertTrue(2 * wideBytes < fineBytes, "$wideBytes bytes kept, $fineBytes four to a leaf")
+        fun found(tree: BoxTree): Set<Int> = HashSet<Int>().also { hits ->
+            tree.entered(Ray(Vec3(0.5, 0.5, -5.0), Vec3(1.0, 1.0, 1.0).normalized()), { Double.POSITIVE_INFINITY }, { hits += it })
+        }
+        assertTrue(found(fine).isNotEmpty(), "the ray enters some")
+        assertTrue(found(wide).containsAll(found(fine)), "a ray finds what it found")
+    }
+
+    /**
      * Its nodes' boxes take half what boxes in double precision take, rounded outward: a box whose sides lie between two
      * single-precision numbers is still entered by a ray that grazes it, and missed by one that passes just outside.
      */

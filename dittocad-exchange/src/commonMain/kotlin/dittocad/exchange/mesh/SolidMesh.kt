@@ -21,11 +21,31 @@ class MeshSolid(val name: String, val body: Body, val group: String? = null, val
  * kept once, so the mesh is closed: every edge of it is shared by two triangles, run opposite ways. Triangles wind
  * counterclockwise about the outward normal. Its [group] and [colour] are its volume's ([MeshSolid]).
  */
-class SolidMesh(val name: String, val points: List<Vec3>, val triangles: IntArray, val group: String? = null, val colour: Colour? = null) {
+class SolidMesh private constructor(
+    val name: String,
+    val points: List<Vec3>,
+    private val corners: PackedCorners,
+    val group: String? = null,
+    val colour: Colour? = null,
+) {
+    constructor(name: String, points: List<Vec3>, triangles: IntArray, group: String? = null, colour: Colour? = null) :
+        this(name, points, PackedCorners.of(triangles), group, colour)
+
+    /** How many triangles it has. */
+    val triangleCount: Int get() = corners.count / CORNERS
+
+    /**
+     * Its triangles' corners, three to a triangle, each the index of its point: made anew from how they are kept
+     * ([PackedCorners]) at each call, so a writer reads them once.
+     */
+    fun triangles(): IntArray = corners.all()
+
     /** The volume the triangles enclose, by the divergence theorem: what a printer will fill. */
-    val volume: Double get() = (triangles.indices step 3).sumOf { t ->
-        val (a, b, c) = (0..2).map { points[triangles[t + it]] }
-        (a dot (b cross c)) / SIX
+    val volume: Double get() = triangles().let { triangles ->
+        (triangles.indices step CORNERS).sumOf { t ->
+            val (a, b, c) = (0..2).map { points[triangles[t + it]] }
+            (a dot (b cross c)) / SIX
+        }
     }
 
     /**
@@ -33,10 +53,10 @@ class SolidMesh(val name: String, val points: List<Vec3>, val triangles: IntArra
      * they are written, none copied, and its triangles the same, so a part placed many times holds its mesh once.
      */
     fun placed(placement: Transform): SolidMesh =
-        if (placement == Transform.IDENTITY) this else SolidMesh(name, PlacedPoints(points, placement), triangles, group, colour)
+        if (placement == Transform.IDENTITY) this else SolidMesh(name, PlacedPoints(points, placement), corners, group, colour)
 
     /** The same mesh, its points and triangles shared, under [name] in [group] and [colour]: another use of the same volume. */
-    fun named(name: String, group: String?, colour: Colour?): SolidMesh = SolidMesh(name, points, triangles, group, colour)
+    fun named(name: String, group: String?, colour: Colour?): SolidMesh = SolidMesh(name, points, corners, group, colour)
 
     companion object {
         /** How many volumes have been meshed: work, counted and never timed. */
@@ -67,6 +87,9 @@ class SolidMesh(val name: String, val points: List<Vec3>, val triangles: IntArra
         private const val SIX = 6.0
     }
 }
+
+/** How many corners a triangle has: what a mesh's corners are read in. */
+internal const val CORNERS = 3
 
 /** [source]'s points moved by [placement], each moved as it is read: no point copied. */
 private class PlacedPoints(private val source: List<Vec3>, private val placement: Transform) :

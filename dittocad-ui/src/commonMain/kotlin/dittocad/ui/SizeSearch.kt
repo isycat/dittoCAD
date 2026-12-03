@@ -120,23 +120,25 @@ internal class SizeSearch(
      * shortfall, falling to nothing as the size comes down to the largest that fits, carried to nothing along the line
      * through the last two tried (one alone taken as falling as fast as the size), and the value on the grid below that
      * tried with the one next above it. Where the first holds and the next fails, the first is the size found; else the
-     * bracket narrowed so far, for the halving search to go on from.
+     * bracket narrowed so far, for the halving search to go on from. It aims again only while each size aimed for that
+     * fails cuts the bracket by more than a halving would: aimed no better than that, the halving search does as well.
      */
     private fun guided(holding: Double?, failing: Double, short: Double): Guided {
         val misses = mutableListOf(failing to short)
         var held = holding
         var failed = failing
         var done: Guided? = null
-        var round = 0
-        while (done == null && round++ < GUIDED_ROUNDS) {
+        while (done == null) {
             val guess = aimedBetween(misses, held, failed)
             val tried = guess?.let { aimedFrom(it, failed) }
             when {
                 guess == null || tried == null -> done = Guided(held, failed)
                 !tried.first.holds -> {
+                    // Above the bracket's middle, it narrowed it less than halving it would have.
+                    val halfway = ((held ?: 0.0) + failed) / 2
                     failed = guess
                     val measured = tried.first.short
-                    if (measured == null) done = Guided(held, failed) else misses += guess to measured
+                    if (measured == null || guess > halfway) done = Guided(held, failed) else misses += guess to measured
                 }
                 else -> {
                     held = guess
@@ -144,7 +146,7 @@ internal class SizeSearch(
                 }
             }
         }
-        return done ?: Guided(held, failed)
+        return done
     }
 
     /** The value on the grid below where [misses] aim, where it lies above [held] and below [failed]; else null. */
@@ -227,9 +229,6 @@ internal class SizeSearch(
 
     private companion object {
         const val HALVINGS = 12
-
-        /** How many sizes aimed for, one after another, before the halving search takes over. */
-        const val GUIDED_ROUNDS = 3
 
         /** A value a hair under a grid line is on it: a measured shortfall is good to far better than a step. */
         const val GRID_SLACK = 1e-6

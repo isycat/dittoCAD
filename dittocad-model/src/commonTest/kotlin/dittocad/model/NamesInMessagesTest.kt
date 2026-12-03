@@ -29,6 +29,7 @@ import dittocad.model.document.SketchPlane
 import dittocad.model.document.TargetMode
 import dittocad.model.document.TargetScope
 import dittocad.model.evaluation.Evaluator
+import dittocad.model.evaluation.FaceLetters
 import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.Side
@@ -85,8 +86,9 @@ class NamesInMessagesTest {
         assertTrue(said.any { "\"deck\"" in it }, "a plane there is named: $said")
         val round = listOf("first", "second").all { name -> said.any { "acts on \"$name\"" in it } }
         assertTrue(round, "a loop names its way round: $said")
-        assertTrue(said.any { "hole 4 side 1 of \"plate\"" in it }, "a face by its place on its feature: $said")
-        assertTrue(said.any { "side 1 of \"can\"" in it && "curved" in it }, "a face the kernel names, by its place: $said")
+        // UX-33: a face no longer there named only in words; one there that only a number would say, by its letter.
+        assertTrue(said.none { "hole 4" in it || "side 1" in it }, "no face by a number: $said")
+        assertTrue(said.any { it.startsWith("face A cannot move") && "curved" in it }, "a face the kernel names, by its letter: $said")
     }
 
     @Test
@@ -134,19 +136,22 @@ class NamesInMessagesTest {
         assertEquals("top of \"lid v2.1-b é\"", Names.ofFace(part, "F1/lid v2.1-b é.box0.top"))
         assertEquals("side 3 of \"lid.2\"", Names.ofFace(part, "F1/lid.2.pattern1.2.lid.2.box0.side2~[F3.side1]#0"))
 
-        // A press of the file's face, evaluated: what it says names the face and the solid whole.
+        // A press of the file's face, evaluated: what it says names the face by a letter shown on it, never by a number.
         val pressed = imported.adding("press", FaceMoveFeature(FaceReference(face), "2 mm")).first
-        val said = Evaluator().evaluate(pressed).problems.flatMap { listOfNotNull(it.message, it.remedy) }
-        assertTrue(said.any { "face 48 of \"$solid\"" in it }, "the face named whole: $said")
-        assertTrue(said.none { "\"Enlèv\"" in it }, "never cut at a dot: $said")
+        val problems = Evaluator().evaluate(pressed).problems
+        val said = problems.flatMap { listOfNotNull(it.message, it.remedy) }
+        assertTrue(said.none { "\"Enlèv\"" in it || "face 48" in it }, "never cut at a dot, never a number: $said")
         val listed = Problem(Message.of("$face cannot move"), FeatureId("F2"), faces = listOf(FaceName(face)))
-        assertEquals("face 48 of \"$solid\" cannot move", Names.inProblem(imported, listed).message)
+        assertEquals("face A cannot move", Names.inProblem(imported, listed).message)
 
         // Named in the kernel's own words, listed nowhere: as the window says a face it cannot draw.
         val drawn = Problem(Message.of("$face~[F3.side1]#0 cannot be drawn: the body's loop meets ${file.value}/$solid.face3"))
+        val named = Names.inProblem(imported, drawn)
+        assertEquals("face A cannot be drawn: the volume's loop meets face B", named.message)
         assertEquals(
-            "face 48 of \"$solid\" cannot be drawn: the volume's loop meets face 4 of \"$solid\"",
-            Names.inProblem(imported, drawn).message,
+            listOf("A" to FaceName("$face~[F3.side1]#0"), "B" to FaceName("${file.value}/$solid.face3")),
+            FaceLetters.letteredFaces(named),
+            "each letter the face it is shown on",
         )
         // A name put in is never read again as a face's: a volume called "P1.2" stays so.
         val dotted = Part().adding("P1.2", block).first
@@ -198,5 +203,28 @@ class NamesInMessagesTest {
         )
         val said = Names.inMessage(part, Message.of("in place of F3[F1.top|F2[F1.side0|F1.side1]] there"))
         assertTrue(said.texts.none { "[" in it || "F1" in it }, "$said")
+    }
+
+    /**
+     * UX-33: a failure names a face a user cannot find by a number by a letter the viewport shows on it, the same face by
+     * the same letter in what it says and in how to fix it; a face named in words stays so. Named twice, as the
+     * evaluation and then the window name it, it says the same.
+     */
+    @Test
+    fun aFailureLettersTheFacesItCannotNameInWords() {
+        val part = Part().adding("plate", block).first
+        val kernel = Problem(
+            "the edge between F1.side0 and F1.side1 would cross the edge between F1.side0 and F1.top",
+            FeatureId("F1"),
+            faces = listOf(FaceName("F1.top"), FaceName("F1.side1")),
+            remedy = "move F1.side1 less far",
+        )
+        val named = Names.inProblem(part, kernel)
+        assertEquals("the edge between face A and face B would cross the edge between face A and top of \"plate\"", named.message)
+        assertEquals("move face B less far", named.remedy)
+        assertEquals(listOf(FaceName("F1.side0"), FaceName("F1.side1"), FaceName("F1.top")), named.faces, "lettered first, then the rest")
+        assertEquals(listOf("A" to FaceName("F1.side0"), "B" to FaceName("F1.side1")), FaceLetters.letteredFaces(named))
+        assertEquals(named, Names.inProblem(part, named), "named again, the same")
+        assertEquals(listOf("A", "Z", "AA", "AZ", "BA"), listOf(0, 25, 26, 51, 52).map(FaceLetters::letterOf))
     }
 }

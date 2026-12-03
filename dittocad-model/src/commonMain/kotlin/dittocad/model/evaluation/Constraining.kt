@@ -32,7 +32,9 @@ internal class Constraining(private val part: Part, private val tolerance: Toler
         val held = found(definition.held, bodies.values.firstNotNullOfOrNull { it.named(definition.held) })
         val moving = bodies.filterKeys { definition.body == null || it == definition.body }
             .mapNotNull { (id, body) -> body.named(definition.moved)?.let { id to it } }.toMap()
-        if (moving.isEmpty()) refuse(Problem("the face it moves, ${name(definition.moved)}, is not there", remedy = RESTORE))
+        if (moving.isEmpty()) {
+            refuse(Problem("the face it moves${FaceLetters.gone(part, definition.moved.value)} is not there", remedy = RESTORE))
+        }
         return moving.mapValues { (id, face) ->
             val body = bodies.getValue(id)
             when (definition.holds) {
@@ -225,7 +227,7 @@ internal class Constraining(private val part: Part, private val tolerance: Toler
 
     /** [face], the one [reference] names; refused where it is not there. */
     private fun found(reference: FaceReference, face: Face?): Face =
-        face ?: refuse(Problem("the face it holds to, ${name(reference)}, is not there", remedy = RESTORE))
+        face ?: refuse(Problem("the face it holds to${FaceLetters.gone(part, reference.value)} is not there", remedy = RESTORE))
 
     /** [face] where it is flat; refused where it is not. */
     private fun flat(face: Face): Face = face.takeIf { it.surface is Plane } ?: refuse(
@@ -245,7 +247,9 @@ internal class Constraining(private val part: Part, private val tolerance: Toler
         ),
     )
 
-    private fun name(face: FaceReference) = Names.ofFace(part, face.value)
+    // A face there as a failure names it: by its name in the model, which the evaluation names as a user calls it, by a
+    // letter shown on it where only a number would say it (UX-33).
+    private fun name(face: FaceReference) = face.value
 }
 
 private fun Body.named(reference: FaceReference): Face? = faceNamed(FaceName(reference.value))

@@ -63,6 +63,7 @@ import dittocad.model.evaluation.followingInstances
 import dittocad.model.evaluation.isMirrorImage
 import dittocad.model.evaluation.leadSharedWith
 import dittocad.model.evaluation.makerOf
+import dittocad.model.evaluation.placedBounds
 import dittocad.model.evaluation.solvedAs
 import dittocad.model.evaluation.sourceOf
 import dittocad.model.exchange.MeshSettings
@@ -1014,9 +1015,12 @@ class Session(
         if (!dragging) meshForPrintAhead(next)
         stopping = null
         if (!dragging && collisionSearch == null) atRest()
-        if (refusedMaking()) return
-        view.follow()
-        release()
+        if (!refusedMaking()) {
+            view.follow()
+            release()
+        }
+        // Clicks on a sketch made as this came were held for it: they are given now, last, as they edit the document.
+        view.sketch.giveHeld()
     }
 
     /**
@@ -1233,7 +1237,7 @@ class Session(
         internal val bounds: Aabb? by lazy {
             val unbounded = unbounded()
             unbounded.forEach { it.mesh.box }
-            (listOfNotNull(lead?.bounds) + unbounded.map { it.body.bounds }).reduceOrNull(Aabb::union)
+            (listOfNotNull(lead?.bounds) + unbounded.map { it.body.placedBounds() }).reduceOrNull(Aabb::union)
         }
 
         /** Its volumes as drawn whose boxes are not found yet: those after what was carried on ([lead]), and those made anew in it. */

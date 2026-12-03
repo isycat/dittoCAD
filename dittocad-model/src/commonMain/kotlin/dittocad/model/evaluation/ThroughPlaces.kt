@@ -15,7 +15,7 @@ import dittocad.model.document.Direction
 internal fun throughPlaces(datum: Datum.Through, linkable: Map<BodyId, Body>, linear: Double): DatumGeometry {
     val points = datum.places.map { place ->
         place.point(linkable) ?: refused(
-            "a place it runs through, on ${place.faces.joinToString(" and ") { it.made }}, is not there now",
+            "a place it runs through is not there now",
             "bring it back, or unlink it to keep it where it last lay",
         )
     }

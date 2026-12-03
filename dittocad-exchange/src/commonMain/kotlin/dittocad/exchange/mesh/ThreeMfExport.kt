@@ -51,8 +51,9 @@ object ThreeMfExport {
             }
             appendLine("""        </vertices>""")
             appendLine("""        <triangles>""")
-            for (t in mesh.triangles.indices step CORNERS) {
-                val (a, b, c) = Triple(mesh.triangles[t], mesh.triangles[t + 1], mesh.triangles[t + 2])
+            val triangles = mesh.triangles()
+            for (t in triangles.indices step CORNERS) {
+                val (a, b, c) = Triple(triangles[t], triangles[t + 1], triangles[t + 2])
                 appendLine("""          <triangle v1="$a" v2="$b" v3="$c"/>""")
             }
             appendLine("""        </triangles>""")
@@ -78,8 +79,6 @@ object ThreeMfExport {
     }
 
     private fun escaped(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
-
-    private const val CORNERS = 3
 
     // The id of the base materials the volumes' colours are drawn from.
     private const val MATERIALS = 1

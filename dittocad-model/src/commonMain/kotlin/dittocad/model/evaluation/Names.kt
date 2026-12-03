@@ -171,11 +171,17 @@ object Names {
      * (`F31/Enlèv. mat.-Extru.19.face47`), then any other written so. One pass: a name put in is never read again, so a
      * volume's name that looks like a face's, `"P1.2"`, stays as it is.
      */
-    fun inMessage(part: Part, said: Message, faces: List<FaceName> = emptyList(), blend: BlendShape? = null): Message {
+    fun inMessage(
+        part: Part,
+        said: Message,
+        faces: List<FaceName> = emptyList(),
+        blend: BlendShape? = null,
+        lettered: MutableList<FaceName>? = null,
+    ): Message {
         val listed = faces.map { it.value }.distinct().sortedByDescending { it.length }.map(Regex::escape)
         val files = part.features.filter { it.definition is ImportedFeature }.map { fileFace(Regex.escape(it.id.value)) }
         val faceNames = Regex((listed + files + FACE_NAME.pattern).joinToString("|"))
-        val named = { text: String -> inWords(text.replace(faceNames) { ofFace(part, it.value) }, blend) }
+        val named = { text: String -> inWords(text.replace(faceNames) { inFailure(part, it.value, lettered) }, blend) }
         return said.copy(texts = said.texts.map(named))
     }
 
@@ -183,15 +189,30 @@ object Names {
     private fun fileFace(id: String): String = """\b$id/[^/"\n]+?\.face\d+(?:\.half)?$SPLITS"""
 
     /**
+     * The face [made] as a failure says it, where [lettered] gathers the faces it letters: by its name where that is
+     * words alone, `top of "block"`; else by a letter, `face A`, that the viewport shows on the face itself, never by a
+     * number the user cannot find (`face 124 of "Plateau rond"`, `side 3 of "plate"`) nor by a fillet's long name
+     * (UX-33). Without [lettered], by its name.
+     */
+    private fun inFailure(part: Part, made: String, lettered: MutableList<FaceName>?): String {
+        val name = ofFace(part, made)
+        if (lettered == null || !FaceLetters.needsLetter(part, made, name)) return name
+        val face = FaceName(made)
+        val index = lettered.indexOf(face).takeIf { it >= 0 } ?: lettered.size.also { lettered += face }
+        return "face ${FaceLetters.letterOf(index)}"
+    }
+
+    /**
      * [problem] with every face it names named as a user calls it, and in the words a user knows, in what it says and in
      * how to fix it: a fillet's or a chamfer's problem by that word.
      */
     fun inProblem(part: Part, problem: Problem): Problem {
         val blend = (part.featureOrNull(problem.feature)?.definition as? BlendFeature)?.shape
-        return problem.copy(
-            said = inMessage(part, problem.said, problem.faces, blend),
-            fix = problem.fix?.let { inMessage(part, it, problem.faces, blend) },
-        )
+        // The faces it letters first, in the order of their letters, then the rest it lights.
+        val lettered = mutableListOf<FaceName>()
+        val said = inMessage(part, problem.said, problem.faces, blend, lettered)
+        val fix = problem.fix?.let { inMessage(part, it, problem.faces, blend, lettered) }
+        return problem.copy(said = said, fix = fix, faces = lettered + problem.faces.filter { it !in lettered })
     }
 
     /**

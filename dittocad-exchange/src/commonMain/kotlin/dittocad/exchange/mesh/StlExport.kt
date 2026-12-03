@@ -9,7 +9,7 @@ import dittocad.kernel.math.Vec3
 object StlExport {
     /** The file for [meshes] of the part [name], meshed as fine as [fineness], its numbers in [unit]. */
     fun write(name: String, meshes: List<SolidMesh>, fineness: MeshFineness, unit: MeshUnit = MeshUnit.MILLIMETRE): ByteArray {
-        val count = meshes.sumOf { it.triangles.size / CORNERS }
+        val count = meshes.sumOf { it.triangleCount }
         val out = ByteWriter(HEADER + Int.SIZE_BYTES + count * TRIANGLE)
         // A header must not start with "solid", which marks the ASCII form.
         val header = "dittoCAD $name: ${unit.plural}, ${fineness.said}".encodeToByteArray()
@@ -17,8 +17,9 @@ object StlExport {
         out.int(count)
         val scale = 1.0 / unit.millimetres
         for (mesh in meshes) {
-            val corner = { at: Int -> mesh.points[mesh.triangles[at]] * scale }
-            for (t in mesh.triangles.indices step CORNERS) facet(out, corner(t), corner(t + 1), corner(t + 2))
+            val triangles = mesh.triangles()
+            val corner = { at: Int -> mesh.points[triangles[at]] * scale }
+            for (t in triangles.indices step CORNERS) facet(out, corner(t), corner(t + 1), corner(t + 2))
         }
         return out.bytes
     }
@@ -35,7 +36,6 @@ object StlExport {
     }
 
     private const val HEADER = 80
-    private const val CORNERS = 3
 
     /** A facet's normal and three corners, as 32-bit floats, and its two-byte attribute count. */
     private const val TRIANGLE = 12 * Float.SIZE_BYTES + Short.SIZE_BYTES

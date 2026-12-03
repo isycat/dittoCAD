@@ -592,9 +592,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
     private fun faceless(run: Run, placed: Set<FeatureId>): Map<FeatureId, Problem> =
         run.sketches.filter { (id, sketch) -> sketch.solve != null && id !in placed }.mapValues { (id, _) ->
             Problem(
-                "the face it is drawn on${run.faceUnder(id)?.first?.let {
-                    ", ${Names.ofFace(run.part, it)},"
-                }.orEmpty()} is not there, or is not flat",
+                "the face it is drawn on${run.faceUnder(id)?.first?.let { FaceLetters.gone(run.part, it) }.orEmpty()} is not there, " +
+                    "or is not flat",
                 id,
                 remedy = "draw it on another face, or on a plane",
             )
@@ -1632,7 +1631,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             if (faces.isEmpty()) {
                 throw FeatureFailure(
                     Problem(
-                        "the face it extrudes, ${Names.onLink(run.part, link)}, is not there now",
+                        "the face it extrudes${FaceLetters.gone(run.part, link)} is not there now",
                         remedy = "bring the face back, or unlink the extrusion to keep its shape where it last was",
                     ),
                 )
@@ -1855,12 +1854,12 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             )
             is PlaneReference.Face -> {
                 val faces = plane.link.faces(linkable)
-                val what = "the face ${Names.onLink(run.part, plane.link)}"
+                val face = faces.firstOrNull()?.name
                 (faces.firstOrNull()?.surface as? dittocad.kernel.geometry.Plane)?.frame ?: throw FeatureFailure(
-                    if (faces.isEmpty()) {
-                        Problem("$what it $does is not there now", remedy = "bring the face back, or pick another")
+                    if (face == null) {
+                        Problem("the face it $does${FaceLetters.gone(run.part, plane.link)} is not there now", remedy = PICK_ANOTHER)
                     } else {
-                        Problem("$what it $does is not flat", remedy = "pick a flat face or a plane")
+                        Problem("${face.value} it $does is not flat", faces = listOf(face), remedy = "pick a flat face or a plane")
                     },
                 )
             }
@@ -1997,18 +1996,16 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             is Extent.UpToFixed -> extent.plane.frame().transformed(place) to "the plane it was fixed at"
             is Extent.UpToFace -> {
                 val faces = extent.link.faces(linkable)
-                val what = "the face ${Names.onLink(run.part, extent.link)}"
+                // The face by the model's name for it, which the evaluation names as a user calls it, lit where it is.
+                val face = faces.firstOrNull()?.name
                 val plane = faces.firstOrNull()?.surface as? dittocad.kernel.geometry.Plane ?: throw FeatureFailure(
-                    if (faces.isEmpty()) {
-                        Problem("$what it runs up to is not there now", remedy = "bring the face back, or run up to another")
+                    if (face == null) {
+                        Problem("the face it runs up to${FaceLetters.gone(run.part, extent.link)} is not there now", remedy = UP_TO_GONE)
                     } else {
-                        Problem(
-                            "$what it runs up to is not flat; running up to a curved face is not built yet",
-                            remedy = "run up to a flat face",
-                        )
+                        Problem("${face.value} it runs up to is not flat; $CURVED_UP_TO", faces = listOf(face), remedy = UP_TO_FLAT)
                     },
                 )
-                plane.frame to what
+                plane.frame to faces.first().name.value
             }
         }
 
@@ -2248,7 +2245,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                             run.part,
                             "the sketch",
                             sketch,
-                        )} is drawn on, ${Names.ofFace(run.part, made)}, is not there, or is not flat",
+                        )} is drawn on${FaceLetters.gone(run.part, made)} is not there, or is not flat",
                         remedy = "draw it on another face",
                     )
                 }
@@ -3899,3 +3896,8 @@ private fun PartEvaluator.Run.freePath(curves: PathReference.Curves, frame: Fram
             ),
         )
 }
+
+private const val UP_TO_GONE = "bring the face back, or run up to another"
+private const val UP_TO_FLAT = "run up to a flat face"
+private const val CURVED_UP_TO = "running up to a curved face is not built yet"
+private const val PICK_ANOTHER = "bring the face back, or pick another"

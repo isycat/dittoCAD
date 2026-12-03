@@ -16,12 +16,11 @@ object ObjExport {
             meshes.forEach { mesh ->
                 appendLine("o ${mesh.name.replace('\n', ' ')}")
                 mesh.points.forEach { appendLine("v ${it.x * scale} ${it.y * scale} ${it.z * scale}") }
-                for (t in mesh.triangles.indices step CORNERS) {
-                    appendLine("f ${first + mesh.triangles[t]} ${first + mesh.triangles[t + 1]} ${first + mesh.triangles[t + 2]}")
+                val triangles = mesh.triangles()
+                for (t in triangles.indices step CORNERS) {
+                    appendLine("f ${first + triangles[t]} ${first + triangles[t + 1]} ${first + triangles[t + 2]}")
                 }
                 first += mesh.points.size
             }
         }.encodeToByteArray()
-
-    private const val CORNERS = 3
 }

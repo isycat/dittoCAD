@@ -448,9 +448,7 @@ structure	dittocad-drawing/src/commonMain/kotlin/dittocad/drawing/DrawingEvaluat
 structure	dittocad-drawing/src/commonMain/kotlin/dittocad/drawing/Projection.kt	CORNERS	3
 structure	dittocad-drawing/src/commonMain/kotlin/dittocad/drawing/Projection.kt	HALF	0.5
 structure	dittocad-drawing/src/commonMain/kotlin/dittocad/drawing/SheetLayout.kt	HALF	0.5
-structure	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/mesh/ObjExport.kt	CORNERS	3
-structure	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/mesh/StlExport.kt	CORNERS	3
-structure	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/mesh/ThreeMfExport.kt	CORNERS	3
+structure	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/mesh/SolidMesh.kt	CORNERS	3
 structure	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/step/Part21.kt	TEN	10L
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/blend/ChainCut.kt	HALF	0.5
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/blend/ChamferBand.kt	HALF	0.5

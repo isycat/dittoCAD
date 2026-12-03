@@ -13,7 +13,7 @@ import kotlin.math.min
  * the tree is made and not kept, as the tree's nodes hold all a search asks. A body's triangle trees kept the corners of
  * every triangle as well, a tenth of what the buggy held at rest (2026-11-27).
  */
-internal class BoxTree(lows: DoubleArray, highs: DoubleArray) {
+internal class BoxTree(lows: DoubleArray, highs: DoubleArray, private val leaf: Int = LEAF) {
     /** [boxes] in a tree. */
     constructor(boxes: List<Aabb>) : this(cornersOf(boxes) { it.min }, cornersOf(boxes) { it.max })
 
@@ -33,7 +33,7 @@ internal class BoxTree(lows: DoubleArray, highs: DoubleArray) {
     // it, and its second is at [seconds], or -1 where it is a leaf. Made in arrays of just the size the tree takes: made
     // as lists of boxed numbers, a tree took 0.9 KB a box (2026-11-24).
     private val order = IntArray(count) { it }
-    private val nodeCount = if (count == 0) 0 else nodesFor(count)
+    private val nodeCount = if (count == 0) 0 else nodesFor(count, leaf)
 
     // Each node's box in single precision, its low corner rounded down and its high one up, so it holds all it held in
     // double: a ray finds every item it found, and the buggy's triangle trees' boxes took half their 32 MB at rest.
@@ -133,7 +133,7 @@ internal class BoxTree(lows: DoubleArray, highs: DoubleArray) {
             firsts[node] = from
             sizes[node] = until - from
             seconds[node] = -1
-            if (until - from > LEAF) {
+            if (until - from > leaf) {
                 // Halved along its longest side, by the items' middles.
                 var axis = 0
                 for (other in 1 until AXES) {
@@ -152,6 +152,12 @@ internal class BoxTree(lows: DoubleArray, highs: DoubleArray) {
         /** The numbers of a box's corner: x, y and z. */
         const val AXES = 3
         private const val LEAF = 4
+
+        /**
+         * The most a leaf of a face's triangles holds: a ray tests a few more triangles in the leaf it enters, and the
+         * tree has a quarter of the nodes, which held 29 MB of the buggy's at rest with four to a leaf (2026-12-03).
+         */
+        const val TRIANGLE_LEAF = 16
 
         /** The corners [corner] picks of [boxes], three numbers each. */
         private inline fun cornersOf(boxes: List<Aabb>, corner: (Aabb) -> dittocad.kernel.math.Vec3): DoubleArray {
@@ -179,7 +185,8 @@ internal class BoxTree(lows: DoubleArray, highs: DoubleArray) {
         }
 
         /** How many nodes a tree of [count] items has, halved as [build] halves them. */
-        private fun nodesFor(count: Int): Int = if (count <= LEAF) 1 else 1 + nodesFor(count / 2) + nodesFor(count - count / 2)
+        private fun nodesFor(count: Int, leaf: Int): Int =
+            if (count <= leaf) 1 else 1 + nodesFor(count / 2, leaf) + nodesFor(count - count / 2, leaf)
 
         /** The deepest a search's stack of nodes waiting may grow. */
         const val STACK = 128

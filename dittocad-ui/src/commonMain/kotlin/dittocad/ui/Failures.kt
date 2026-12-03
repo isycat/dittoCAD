@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Delete
@@ -48,6 +49,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.HandleOwner
 import dittocad.model.document.Part
 import dittocad.model.document.SnapLink
+import dittocad.model.evaluation.FaceLetters
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.Problem
@@ -75,6 +77,8 @@ data class Failure(
     val fault: Boolean = false,
     /** Only paused, waiting on a face gone ([isPaused]): its card is a warning, not a failure (owner report 693). */
     val paused: Boolean = false,
+    /** The faces its words name by a letter, `face A`, each by its letter: shown on the face itself (UX-33). */
+    val lettered: List<Pair<String, FaceName>> = emptyList(),
 )
 
 /**
@@ -142,6 +146,7 @@ fun Session.failureOf(found: Problem, of: Part = part, fixing: Boolean = true): 
         problem.feature,
         fault = problem.fault != null,
         paused = paused,
+        lettered = FaceLetters.letteredFaces(problem),
     )
 }
 
@@ -221,16 +226,22 @@ fun Session.refuse(problem: Problem) {
 }
 
 /** An edit the model refused and so was not kept: what it was, why, and where, said until the next pick. */
-private fun Session.refusedFailure(problem: Problem) = Failure(
-    "That was not done",
-    Units.written(problem.said),
-    placeOf(problem).faces,
-    placeOf(problem).at,
-    problem.fix?.let(Units::written),
-    listOfNotNull(Fix("Dismiss") { view.refused = null }),
-    problem.feature,
-    pressing = true,
-)
+private fun Session.refusedFailure(refused: Problem): Failure {
+    // Its faces named as a user calls them, those with no name in words by a letter shown on the face.
+    val problem = Names.inProblem(part, refused)
+    val place = placeOf(problem)
+    return Failure(
+        "That was not done",
+        Units.written(problem.said),
+        place.faces,
+        place.at,
+        problem.fix?.let(Units::written),
+        listOfNotNull(Fix("Dismiss") { view.refused = null }),
+        problem.feature,
+        pressing = true,
+        lettered = FaceLetters.letteredFaces(problem),
+    )
+}
 
 /** The links made by snapping an edit just let go: what each held, the place it followed, and a way to keep them. */
 private fun Session.letGoFailure(): Failure? {
@@ -309,8 +320,11 @@ fun FailureOverlay(session: Session, camera: () -> Camera, width: Int, height: I
     // for a pick; where that shows, worked out as it is laid out, so a turn of the view lays the markers out again and
     // composes nothing.
     val failures by remember(session) { derivedStateOf { session.failing.map { failure -> failure to anchorOf(session, failure) } } }
+    // The faces each failure whose card shows names by a letter, each where it is on the model, its letter on it.
+    val letters by remember(session) { derivedStateOf { session.failing.map { lettersShown(session, it) } } }
     // Laid out as composed: a drag that changes the failures between composing and laying out must never place what was not composed.
     val anchored = failures
+    val tagged = letters.takeIf { it.size == anchored.size } ?: anchored.map { emptyList() }
     if (anchored.isEmpty()) return
     val carded = anchored.map { (failure, _) -> failure.pressing }
     Layout(
@@ -318,6 +332,7 @@ fun FailureOverlay(session: Session, camera: () -> Camera, width: Int, height: I
             anchored.forEachIndexed { index, (failure, anchor) ->
                 if (anchor != null) Marker(session, failure)
                 if (carded[index]) FailureCard(failure)
+                tagged[index].forEach { (letter, _) -> FaceLetter(letter) }
             }
         },
     ) { measurables, constraints ->
@@ -346,6 +361,11 @@ fun FailureOverlay(session: Session, camera: () -> Camera, width: Int, height: I
                         top += card.height + CARD_GAP.roundToPx()
                     }
                 }
+                tagged[index].forEach { (_, middle) ->
+                    val tag = placeables[next++]
+                    val on = seen.project(middle, width, height)?.pixel ?: OFF_VIEW
+                    tag.place(IntOffset((on.x - tag.width / 2.0).roundToInt(), (on.y - tag.height / 2.0).roundToInt()))
+                }
             }
         }
     }
@@ -362,6 +382,36 @@ internal fun besideMarker(at: Vec2, size: Pair<Int, Int>, within: Pair<Int, Int>
     val y = (at.y - marker).roundToInt()
     return IntOffset(x.coerceIn(0, maxOf(0, within.first - width)), y.coerceIn(0, maxOf(0, within.second - height)))
 }
+
+/**
+ * Each face [failure] names by a letter, where its card shows (over the model, or in the inspector with its element
+ * picked): the letter, and the middle of the face as the scene draws it; none for a face not drawn.
+ */
+private fun lettersShown(session: Session, failure: Failure): List<Pair<String, Vec3>> {
+    if (failure.lettered.isEmpty()) return emptyList()
+    val picked = failure.feature?.let { session.view.selection == Selection.Feature(it) } == true
+    if (!failure.pressing && !picked) return emptyList()
+    val drawn = session.view.shown.faces.filter { !ofAnotherPart(it.body) }.groupBy { it.name }
+    return failure.lettered.mapNotNull { (letter, face) -> drawn[face]?.firstOrNull()?.let { letter to faceMiddle(it) } }
+}
+
+/** A face's letter, as a failure's words name it ([Failure.lettered]), on the face: the error's colour, as its marker. */
+@Composable
+private fun FaceLetter(letter: String) = Surface(
+    shape = RoundedCornerShape(4.dp),
+    color = MaterialTheme.colorScheme.error,
+    modifier = Modifier.testTag("$FACE_LETTER:$letter"),
+) {
+    Text(
+        letter,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onError,
+        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+    )
+}
+
+/** Marks a face's letter on the model, as a failure names it: `face-letter:A`. */
+const val FACE_LETTER = "face-letter"
 
 /** Where on the model [failure] is: its first point, else the middle of the first of its faces the scene draws. */
 private fun anchorOf(session: Session, failure: Failure): Vec3? =

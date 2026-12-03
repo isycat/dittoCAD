@@ -29,14 +29,14 @@ internal fun lineOnAxis(datum: Datum.OnAxis, linkable: Map<BodyId, Body>): Datum
  */
 internal fun placedOnLink(datum: Datum, linkable: Map<BodyId, Body>, parameters: Map<String, Quantity>, linear: Double): DatumGeometry? =
     when (datum) {
-        is Datum.OnAxis -> lineOnAxis(datum, linkable) ?: throw FeatureFailure(noAxis(datum))
+        is Datum.OnAxis -> lineOnAxis(datum, linkable) ?: throw FeatureFailure(noAxis())
         is Datum.Between -> pointBetween(datum, linkable, alongOf(datum, parameters))
         is Datum.Centroid -> pointAtCentroid(datum, linkable)
         is Datum.Through -> throughPlaces(datum, linkable, linear)
         is Datum.OnFace -> {
             val frame = planeOf(datum.link, linkable) ?: throw FeatureFailure(
                 Problem(
-                    "the face ${datum.link.made} of ${datum.link.body} it lies on is not there now, or is not flat",
+                    "the face it lies on is not there now, or is not flat",
                     remedy = "bring the face back, or unlink the plane to keep it where it last lay",
                 ),
             )
@@ -55,9 +55,9 @@ fun linkedPlace(datum: Datum, bodies: Map<BodyId, Body>, parameters: Map<String,
         .onFailure { if (it !is FeatureFailure) throw it }
         .getOrNull()
 
-/** Why the line [datum] runs along no axis: the round face its link finds is not there, or not round. */
-internal fun noAxis(datum: Datum.OnAxis): Problem = Problem(
-    "the round face ${datum.link.made} of ${datum.link.body} it runs along is not there now, or is not round",
+/** Why a line runs along no axis: the round face its link finds is not there, or not round. */
+internal fun noAxis(): Problem = Problem(
+    "the round face it runs along is not there now, or is not round",
     remedy = "bring the face back, or unlink the line to keep it where it last lay",
 )
 

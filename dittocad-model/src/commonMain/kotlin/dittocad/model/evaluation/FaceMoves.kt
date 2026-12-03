@@ -161,7 +161,7 @@ internal fun Part.movedFaces(
     names.firstOrNull { it !in found }?.let { missing ->
         refuse(
             Problem(
-                "the face it moves, ${Names.ofFace(this, missing.value)}, is not there",
+                "the face it moves${FaceLetters.gone(this, missing.value)} is not there",
                 remedy = "extend or cut a face the part has, or restore the element that made this one",
             ),
         )
@@ -175,7 +175,7 @@ internal fun Part.movedFaces(
                 is Outcome.Failed -> refuse(
                     Problem(
                         withCause(
-                            "${Names.ofFace(this, face.name.value)} cannot move ${definition.distance} that way",
+                            "${face.name.value} cannot move ${definition.distance} that way",
                             "${moved.failure.said}",
                         ),
                         at = moved.failure.at,

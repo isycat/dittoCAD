@@ -6,6 +6,7 @@ package dittocad.ui
 import dittocad.kernel.math.Transform
 import dittocad.model.document.PartId
 import dittocad.model.evaluation.edited
+import dittocad.model.evaluation.solidRead
 import dittocad.viewport.InPart
 import dittocad.viewport.MeshPlacing
 import dittocad.viewport.Scene
@@ -89,7 +90,7 @@ internal fun placedAhead(
     // side by side, as a placed copy of a file's solid measures each of its edges anew.
     // Only the parts made anew since [before]: the others' boxes were found when they were.
     val fresh = parts.entries.filter { (part, result) -> before?.get(part)?.scene !== result.scene }.map { it.value }
-    inParallel(fresh.flatMap { result -> result.unbounded().map { it.body } }) { it.bounds }
+    inParallel(fresh.flatMap { result -> result.unbounded().map { it.body.solidRead() } }) { it.bounds }
     fresh.forEach { it.bounds }
     val all = HashMap<PartId, PlacedAhead>(order.size * 2)
     for (part in order) {
@@ -118,7 +119,7 @@ private fun placedAheadAgain(
 ): Map<PartId, PlacedAhead> {
     val (frame, seenAs, active) = seen
     val fresh = changed.mapNotNull { part -> parts[part]?.takeIf { before[part]?.scene !== it.scene } }
-    inParallel(fresh.flatMap { result -> result.unbounded().map { it.body } }) { it.bounds }
+    inParallel(fresh.flatMap { result -> result.unbounded().map { it.body.solidRead() } }) { it.bounds }
     fresh.forEach { it.bounds }
     val changes = HashMap<PartId, PlacedAhead?>()
     for (part in changed) {

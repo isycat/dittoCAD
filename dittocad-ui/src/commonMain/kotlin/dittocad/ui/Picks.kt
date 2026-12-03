@@ -740,7 +740,8 @@ private class FacesByName(private val scene: Scene) {
      * it is left.
      */
     fun again(key: FaceKey): FaceKey? {
-        val middle = key.face.bounds.center
+        // Where it was, asked only where its name is not on its body still: a face of a placed solid reads none of it moved.
+        val middle by lazy { key.face.bounds.center }
         fun nearest(faces: List<FaceKey>?) = faces?.also { work.add(it.size) }?.minByOrNull { it.face.bounds.center.distanceTo(middle) }
         // On its own body first, looked up there alone: an edit of one of thousands of bodies groups no other's faces.
         scene.body(key.body)?.mesh?.faces?.also { work.add(it.size) }?.firstOrNull { it.face.name == key.name }

@@ -57,7 +57,11 @@ private fun UiRun.placed(session: Session, holder: dittocad.model.document.Eleme
     val made = step("what $what made") { session.part.features.last() }
     if (made.element != holder) fail("$name: $what went into ${made.element ?: "the part"}, not the box's element")
     if (session.view.editing != null) fail("$name: $what opened ${session.view.editing} for editing")
+    // The order the evaluation of the part with it applied: read before that came, it was the one before, which does
+    // not hold it at all (the deploy failed once so: "Shell applies before the box").
+    settled(session, "$what evaluated")
     val order = step("the order applied") { session.evaluation.order }
+    if (made.id !in order) fail("$name: $what is not applied: $order")
     val boxAt = order.indexOfFirst { id -> session.part.feature(id).name == BOX }
     if (order.indexOf(made.id) < boxAt) fail("$name: $what applies before the box")
 }

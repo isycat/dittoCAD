@@ -641,7 +641,16 @@ class SketchPointer(
     }
 
     /** A click at [at]: it picks with the selection tool, and places the next point of the curve any other tool draws. */
-    fun click(at: Offset, adding: Boolean) = if (drawsInSpace) space.click(at, adding) else planeClick(at, adding)
+    fun click(at: Offset, adding: Boolean) {
+        // A sketch just made is solved as its evaluation comes: a click before it, as the view seen then, is held till
+        // then, never lost (a click as soon as a new sketch opened wrote nothing, at random).
+        if (solved == null && session.evaluating) {
+            val seen = camera
+            mode.held += { SketchPointer(session, feature, seen, size, reach, hit).click(at, adding) }
+            return
+        }
+        if (drawsInSpace) space.click(at, adding) else planeClick(at, adding)
+    }
 
     private fun planeClick(at: Offset, adding: Boolean) {
         // A size waiting to be typed waits no more once anything else is clicked.

@@ -86,6 +86,12 @@ private class Written(knots: DoubleArray) {
 }
 
 /**
+ * These numbers kept as numbers, each read boxed as it is read: kept boxed, the RC buggy's bases' breaks and samples
+ * took a box of 16 bytes and a reference of 4 each, 290 thousand of them at rest (2026-12-03).
+ */
+private fun List<Double>.unboxed(): List<Double> = toDoubleArray().asList()
+
+/**
  * The basis functions of [degree] over a knot vector, each knot written as often as it counts: at a parameter only
  * `degree + 1` of them are not zero, those ending at the parameter's [span].
  */
@@ -153,7 +159,7 @@ internal class Basis(val degree: Int, knots: List<Double>) {
     /** The parameters where the pieces meet, the domain's ends among them. */
     val breaks: List<Double> get() = breaksKept ?: run {
         BasisWork.prepared++
-        this.knots.asList().subList(degree, count + 1).distinct()
+        this.knots.asList().subList(degree, count + 1).distinct().unboxed()
     }.also { breaksKept = it }
 
     /** The pieces, each as the index of the knot it starts at: control points `it - degree` to `it` draw it. */
@@ -168,7 +174,7 @@ internal class Basis(val degree: Int, knots: List<Double>) {
 
     /** Parameters spread through every piece, [perPiece] to each, from which a search starts. */
     val samples: List<Double> get() = samplesKept ?: (
-        breaks.zipWithNext { a, b -> (0 until perPiece).map { a + (b - a) * it / perPiece } }.flatten() + to
+        (breaks.zipWithNext { a, b -> (0 until perPiece).map { a + (b - a) * it / perPiece } }.flatten() + to).unboxed()
         ).also { samplesKept = it }
 
     /** The places in [samples] of those spread through [piece], counted from the first: the last piece's with the domain's end. */
@@ -188,7 +194,7 @@ internal class Basis(val degree: Int, knots: List<Double>) {
      * the curve or surface may turn a corner there, or only change its speed.
      */
     val creases: List<Double> get() = creasesKept
-        ?: breaks.drop(1).dropLast(1).filter { multiplicity(it) >= degree }.also { creasesKept = it }
+        ?: breaks.drop(1).dropLast(1).filter { multiplicity(it) >= degree }.unboxed().also { creasesKept = it }
 
     /** The stretches between [creases], from the domain's start to its end: smooth within each. */
     val stretches: Stretches get() = stretchesKept ?: Stretches(listOf(from) + creases + to).also { stretchesKept = it }

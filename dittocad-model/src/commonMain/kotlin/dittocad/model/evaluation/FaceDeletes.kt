@@ -27,7 +27,7 @@ internal fun Part.deletedFaces(
     if (deleting.isEmpty()) {
         refuse(
             Problem(
-                "the faces it deletes, ${definition.faces.joinToString { Names.ofFace(this, it.value) }}, are not there",
+                "the faces it deletes${FaceLetters.gone(this, definition.faces.map { it.value })} are not there",
                 remedy = "delete faces the part has, or restore the element that made them",
             ),
         )
@@ -40,7 +40,7 @@ internal fun Part.deletedFaces(
                 val with = "delete them with the ${(whole - faces).size} faces they go with"
                 refuse(
                     Problem(
-                        "${faces.joinToString { Names.ofFace(this, it.value) }} cannot be deleted: ${healed.failure.said}",
+                        "${faces.joinToString { it.value }} cannot be deleted: ${healed.failure.said}",
                         at = healed.failure.at,
                         faces = healed.failure.faces,
                         remedy = if (whole.isEmpty()) NOTHING_TO_GO_WITH else with,

@@ -399,8 +399,11 @@ object Interference {
             val (a, b) = pair
             val (atA, atB) = (placements[a] ?: Transform.IDENTITY) to (placements[b] ?: Transform.IDENTITY)
             return own.getValue(a).sumOf { one ->
-                val box = placedBox(one.bounds, atA)
-                own.getValue(b).filter { placedBox(it.bounds, atB).overlaps(box) }.sumOf { other -> likelyWork(one, atA, other, atB) }
+                val box = placedBox(one.placedBounds(), atA)
+                own.getValue(b).filter { placedBox(it.placedBounds(), atB).overlaps(box) }.sumOf { other ->
+                    // Each read through the solid it was moved from, which every placement of it shares: none moved for it.
+                    likelyWork(one.solidRead(), atA after one.movedBy(), other.solidRead(), atB after other.movedBy())
+                }
             }
         }
 

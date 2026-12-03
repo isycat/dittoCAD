@@ -85,7 +85,7 @@ class PartBoxes private constructor(
                 } else {
                     val bodies = bodiesOf(part.id)
                     if (bodies.isNotEmpty()) {
-                        placed[part.id] = Placed(made, at, bodies.map { Interference.placedBox(it.bounds, at) }.reduce(Aabb::union))
+                        placed[part.id] = Placed(made, at, bodies.map { Interference.placedBox(it.placedBounds(), at) }.reduce(Aabb::union))
                     }
                     changed += part.id
                 }
@@ -130,7 +130,7 @@ class PartBoxes private constructor(
                 changes[id] = if (now == null || bodies.isEmpty()) {
                     null
                 } else {
-                    Placed(now, at, bodies.map { Interference.placedBox(it.bounds, at) }.reduce(Aabb::union))
+                    Placed(now, at, bodies.map { Interference.placedBox(it.placedBounds(), at) }.reduce(Aabb::union))
                 }
                 anew += id
             }
