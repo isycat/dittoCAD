@@ -46,8 +46,31 @@ internal object Slabs {
         val prism = Prisms.of(moved, distance, SLAB, tolerance).orNull()?.takeUnless { pieced(body, moved, sweep.tolerance) }
         val laidSlab = prism?.let { whole -> laid(sweep, whole)?.let { it to listOf(whole) } ?: byLoops(sweep, moved, distance, tolerance) }
         val closed = laidSlab != null && sweep.out && laidSlab.first.facesAnswering(endOf(true)).isEmpty()
-        return laidSlab?.takeUnless { closed }?.let { (slab, prisms) -> joined(sweep, face, slab, prisms, sweep.beside) }
+        return laidSlab?.takeUnless { closed }?.let { (slab, prisms) ->
+            joined(sweep, face, slab, prisms, sweep.beside)
+                ?: pastWallEnds(sweep, face, slab)
+        }
             ?: notLaid(sweep, moved, distance, closed, laidSlab == null)
+    }
+
+    /**
+     * [face] pulled out past where a wall beside it ends, as a step's floor raised past the top the step was cut from:
+     * the slab laid on the walls added, the face going on over the wall's end. What the slab rises above a wall's end
+     * by is a side of its own, facing out where the wall faced in, named after the face as a face swept straight out
+     * names its sides ([straightOut]). Null going in, or where no whole solid is left.
+     */
+    private fun pastWallEnds(sweep: Sweep, face: FaceName, slab: Body): Body? {
+        if (!sweep.out) return null
+        val made = Booleans.union(sweep.body, slab, sweep.tolerance).orNull() ?: return null
+        val sides = Body(made.faces.map { it.asItsWall().asOutOf(face) }, null)
+        return named(sides, face, endOf(true), true)?.takeIf { BodyCheck.soundSince(it, listOf(sweep.body), sweep.tolerance) }
+    }
+
+    /** [this] named after [face] where it is a side of the slab alone: as [straightOut] names the sides of a face swept out. */
+    private fun Face.asOutOf(face: FaceName): Face {
+        if (!name.value.startsWith(SLAB) || name in ENDS) return this
+        val side = FaceName("${face.value}$OUT${name.value.removePrefix(SLAB)}")
+        return Face(surface, forward, loops, side, origins + side)
     }
 
     /**
@@ -124,8 +147,8 @@ internal object Slabs {
         val normal = moved.normalAt(moved.edges.first().midpoint)
         val at = moved.edges.first().midpoint
         val bounds = sweep.body.bounds
-        val corners = listOf(bounds.min.x, bounds.max.x).flatMap { x ->
-            listOf(bounds.min.y, bounds.max.y).flatMap { y -> listOf(bounds.min.z, bounds.max.z).map { z -> Vec3(x, y, z) } }
+        val corners = listOf(bounds.minX, bounds.maxX).flatMap { x ->
+            listOf(bounds.minY, bounds.maxY).flatMap { y -> listOf(bounds.minZ, bounds.maxZ).map { z -> Vec3(x, y, z) } }
         }
         if (corners.any { ((it - at) dot normal) > sweep.tolerance.linear }) return null
         // Only the face itself lies in its plane: another piece there, as of a face a hole splits, is not pushed with it.
@@ -352,7 +375,9 @@ internal object Slabs {
         return if (wall == null) this else Face(surface, forward, loops, wall, walls.toSet())
     }
 
-    private fun Face.named(name: FaceName, whole: FaceName) = Face(surface, forward, loops, name, setOf(name, whole))
+    /** [this] under [name], answering to [whole] and to the faces of the body it became one with, as a top the face came flush with. */
+    private fun Face.named(name: FaceName, whole: FaceName) =
+        Face(surface, forward, loops, name, origins.filterTo(HashSet()) { !it.value.startsWith(SLAB) } + name + whole)
 
     /** How many stretches an edge is looked at in for whether its wall reaches as far as it is carried. */
     private const val SAMPLES = 8

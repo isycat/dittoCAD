@@ -37,7 +37,7 @@ class SampleChamferTest {
 
     private fun volume(session: Session): Double {
         assertEquals(emptyList(), session.evaluation.problems)
-        val body = session.evaluation.bodies.getValue(block)
+        val body = session.evaluation.solids.getValue(block)
         assertEquals(emptyList(), BodyCheck.findings(body))
         return body.properties.volume
     }
@@ -49,7 +49,7 @@ class SampleChamferTest {
     fun theCodeBlocksEdgeIsChamferedFromTheSelectionsActionsWithNoFeatureBeforeIt() {
         val session = Session(SampleModel.document(), SampleModel.TITLE)
         val whole = volume(session)
-        val pieces = Blends.edgesBetween(session.evaluation.bodies.getValue(block), top, side)
+        val pieces = Blends.edgesBetween(session.evaluation.solids.getValue(block), top, side)
         assertEquals(2, pieces.size, "the edge above the plate, either side of the hole")
         session.view.select(Selection.Edges(pieces.map { EdgeKey(block.value, it, setOf(top, side)) }))
         assertTrue(Workspace(session).runCommand(Commands.CHAMFER))

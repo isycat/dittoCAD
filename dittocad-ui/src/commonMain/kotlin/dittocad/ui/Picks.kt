@@ -8,6 +8,8 @@ import androidx.compose.ui.geometry.Offset
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.mesh.BodyMesh
+import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
@@ -64,11 +66,13 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
     )
 
     /**
-     * One body's edges and vertices, kept for the next scene while the body is drawn as it was: found by [find] when
-     * first asked for, ahead of the pointer by [warm] off the window's thread, so a step of a drag that changes a body
-     * finds none of them on it.
+     * A solid's edges and vertices as one mesh draws them, shared by every body drawn of that solid and mesh wherever it
+     * is placed: found by [find] when first asked for, ahead of the pointer by [warm] off the window's thread, so a step
+     * of a drag that changes a body finds none of them on it. Its keys are those of body [id], the first drawn of it;
+     * each other body's are its own ([BodyPicks]). The RC buggy's 644 placed parts drew 198 solids, and each part found
+     * its own edges, vertices and trees (2026-12-02).
      */
-    private class BodyPicks(val body: SceneBody, find: () -> Finding) {
+    private class Solid(val id: String, val of: Body, val mesh: BodyMesh, find: () -> Finding) {
         // All it finds hangs off this one lazy: each of a large file's bodies made eight of its own as each new result
         // was drawn, for bodies the pointer never came near (the RC buggy's, 2026-11-19).
         private val finding = lazy { Found(find()) }
@@ -90,20 +94,8 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
         val edgesByFaces: Map<Set<FaceName>, List<EdgeKey>> get() = found.edgesByFaces
         val verticesByFaces: Map<Set<FaceName>, List<VertexKey>> get() = found.verticesByFaces
 
-        /**
-         * A box holding its edges as drawn, and so its corners: lowest x, y, z, then highest; null without edges. The
-         * mesh's own box where it has one, found once a mesh and moved with it, so the tree of bodies asks nothing of
-         * a body's edges: a large file's first hover found every body's edges and corners on the window's thread to
-         * bound them (the RC buggy's 70 MB, 2026-11-20).
-         */
-        val box: DoubleArray? by lazy {
-            if (body.mesh.edges.none { it.points.isNotEmpty() }) {
-                null
-            } else {
-                body.box?.let { doubleArrayOf(it.min.x, it.min.y, it.min.z, it.max.x, it.max.y, it.max.z) }
-                    ?: found.box?.let { own -> body.placement?.let { placedBox(own, body) } ?: own }
-            }
-        }
+        /** A box holding its edges where the solid stands: lowest x, y, z, then highest; null without edges. */
+        val box: DoubleArray? get() = found.box
 
         private class Found(finding: Finding) {
             val edges = finding.edges
@@ -144,8 +136,73 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
         }
     }
 
+    /**
+     * One body's edges and vertices, kept for the next scene while the body is drawn as it was: its [solid]'s, named as
+     * this body's own. A key of the solid's is made this body's only as it is handed out, so a body placed again holds
+     * nothing of its own but its box.
+     */
+    private class BodyPicks(val body: SceneBody, val solid: Solid) {
+        // Whether the solid's keys are this body's already.
+        private val own = solid.id == body.id
+
+        val built: Boolean get() = solid.built
+        val pieces: EdgePieces get() = solid.pieces
+        val corners: CornerPoints get() = solid.corners
+
+        /** The solid's [key] as this body's. */
+        fun here(key: EdgeKey): EdgeKey = if (own) key else EdgeKey(body.id, key.edge, key.faces)
+
+        fun here(key: VertexKey): VertexKey = if (own) key else VertexKey(body.id, key.vertex, key.faces)
+
+        fun here(faces: List<FaceKey>): List<FaceKey> = if (own) faces else faces.map { faceKeys.getValue(it.face) }
+
+        // The key of each of its faces as this body's, made once the first is asked for: every edge and vertex on a face
+        // shares its one key, as the solid's own do.
+        private val faceKeys: Map<Face, FaceKey> by lazy {
+            HashMap<Face, FaceKey>().apply {
+                solid.edges.forEach { drawn -> drawn.faces.forEach { getOrPut(it.face) { FaceKey(body.id, it.face) } } }
+                solid.vertices.values.forEach { faces -> faces.forEach { getOrPut(it.face) { FaceKey(body.id, it.face) } } }
+            }
+        }
+
+        fun here(drawn: Drawn): Drawn = if (own) drawn else Drawn(here(drawn.key), drawn.points, here(drawn.faces))
+
+        /** Its edges as drawn, each named as this body's as it is read. */
+        val edges: List<Drawn> get() = if (own) solid.edges else ReadAs(solid.edges, ::here)
+
+        /** Its vertices with the faces that meet at each. */
+        val vertices: Map<VertexKey, List<FaceKey>> get() =
+            if (own) solid.vertices else solid.vertices.entries.associate { (key, faces) -> here(key) to here(faces) }
+
+        /** [key], one of this body's, as drawn; null where it is not. */
+        fun drawn(key: EdgeKey): Drawn? = solid.byEdge[if (own) key else EdgeKey(solid.id, key.edge, key.faces)]?.let(::here)
+
+        fun edgesBounding(faces: Set<FaceName>): List<EdgeKey> = solid.edgesByFaces[faces].orEmpty().map(::here)
+
+        fun verticesAmong(faces: Set<FaceName>): List<VertexKey> = solid.verticesByFaces[faces].orEmpty().map(::here)
+
+        /**
+         * A box holding its edges as drawn, and so its corners: lowest x, y, z, then highest; null without edges. The
+         * mesh's own box where it has one, found once a mesh and moved with it, so the tree of bodies asks nothing of
+         * a body's edges: a large file's first hover found every body's edges and corners on the window's thread to
+         * bound them (the RC buggy's 70 MB, 2026-11-20).
+         */
+        val box: DoubleArray? by lazy {
+            if (body.mesh.edges.none { it.points.isNotEmpty() }) {
+                null
+            } else {
+                body.box?.let { doubleArrayOf(it.minX, it.minY, it.minZ, it.maxX, it.maxY, it.maxZ) }
+                    ?: solid.box?.let { standing -> body.placement?.let { placedBox(standing, body) } ?: standing }
+            }
+        }
+    }
+
     /** The edges, faces and vertices indexed, and the vertices, pieces of edges and candidates weighed for a pick. */
     val work = Work()
+
+    /** How many solids' edges and vertices this has set out to find: one for each solid drawn anew, however often placed. */
+    internal var solidsFound = 0
+        private set
 
     /**
      * A run of the scene's bodies' edges and vertices, each body's taken from [previous] where the body is drawn there as
@@ -154,7 +211,12 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
      * own.
      */
     private inner class Run(bodies: List<SceneBody>, val from: SceneBodies?, previous: Pickables?) {
-        val byBody: List<BodyPicks> = bodies.map { body -> previous?.keptFor(body) ?: picksOf(body, previous?.keptOf(body.id)) }
+        // Each solid drawn in it by the mesh drawn of it, found once however many bodies place it.
+        val solids = HashMap<BodyMesh, Solid>()
+        val byBody: List<BodyPicks> = bodies.map { body ->
+            previous?.keptFor(body)?.also { kept -> if (body.mesh !in solids) solids[body.mesh] = kept.solid }
+                ?: picksOf(body, this, previous)
+        }
         val kept: Map<String, BodyPicks> = byBody.associateBy { it.body.id }
         val drawn: IntArray by lazy { byBody.indices.filter { byBody[it].box != null }.toIntArray() }
         val tree by lazy {
@@ -257,22 +319,39 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
     // A body drawn anew where one of its id was drawn before starts from what was found of that one: an edit changes
     // a few of a body's faces, and the rest's edges and vertices are named as they were (a chamfer on a plate of 247
     // faces named every edge and vertex of it again at each step, 2026-11-24).
-    private fun picksOf(body: SceneBody, before: BodyPicks?): BodyPicks {
-        val earlier = before?.foundSoFar()?.let { before.body to it }
-        return BodyPicks(body) { earlier?.let { (was, found) -> foundAgain(body, was, found) } ?: found(body) }
+    // A body placing a solid drawn already, here or in the scene before, shares what is found of it: only a solid drawn
+    // anew is found.
+    private fun picksOf(body: SceneBody, into: Run, previous: Pickables?): BodyPicks {
+        val solid = solidOf(body, into, previous) ?: newSolid(body, previous?.keptOf(body.id)).also { into.solids[body.mesh] = it }
+        return BodyPicks(body, solid)
     }
 
-    private fun found(body: SceneBody): Finding {
+    // The solid [body] draws, found already in [into], in this scene's bodies drawn after its own, or in [previous].
+    private fun solidOf(body: SceneBody, into: Run, previous: Pickables?): Solid? =
+        listOfNotNull(into, tail, previous?.head, previous?.tail).firstNotNullOfOrNull { run ->
+            run.solids[body.mesh]?.takeIf { it.of === body.body }
+        }
+
+    private fun newSolid(body: SceneBody, before: BodyPicks?): Solid {
+        val earlier = before?.solid?.let { solid -> solid.foundSoFar()?.let { solid to it } }
+        val id = earlier?.first?.id ?: body.id
+        solidsFound++
+        return Solid(id, body.body, body.mesh) {
+            earlier?.let { (was, found) -> foundAgain(body, was, found, id) } ?: found(body, id)
+        }
+    }
+
+    private fun found(body: SceneBody, id: String): Finding {
         // Each edge's faces, found once a body: by each face's own edges, not by every face asked per edge.
         val facesOf = facesOfEdges(body.body.faces)
         val keys = HashMap<Face, FaceKey>()
         work.add(body.mesh.edges.size)
-        val edges = body.mesh.edges.map { line -> drawnOf(body, line.edge, line.points, facesOf[line.edge].orEmpty(), keys) }
+        val edges = body.mesh.edges.map { line -> drawnOf(id, line.edge, line.points, facesOf[line.edge].orEmpty(), keys) }
         val vertices = edges.also { work.add(it.size) }.flatMap { drawn ->
             listOf(drawn.key.edge.startVertex, drawn.key.edge.endVertex).map { it to drawn.faces }
         }.groupBy({ it.first }, { it.second }).entries.associate { (at, faces) ->
             val all = faces.flatten().distinct()
-            VertexKey(body.id, at, FaceNames.held(all.map { it.name }.toSet())) to all
+            VertexKey(id, at, FaceNames.held(all.map { it.name }.toSet())) to all
         }
         return Finding(edges, vertices)
     }
@@ -281,9 +360,9 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
         faces.flatMap { face -> face.edges.map { it to face } }.also { work.add(it.size) }.groupBy({ it.first }, { it.second })
 
     // [keys] holds one key for each face of the body, shared by every edge that bounds it.
-    private fun drawnOf(body: SceneBody, edge: Edge, points: List<Vec3>, faces: List<Face>, keys: HashMap<Face, FaceKey>): Drawn {
-        val bounded = faces.map { face -> keys.getOrPut(face) { FaceKey(body.id, face) } }
-        return Drawn(EdgeKey(body.id, edge, FaceNames.held(bounded.mapTo(HashSet()) { it.name })), points, bounded)
+    private fun drawnOf(id: String, edge: Edge, points: List<Vec3>, faces: List<Face>, keys: HashMap<Face, FaceKey>): Drawn {
+        val bounded = faces.map { face -> keys.getOrPut(face) { FaceKey(id, face) } }
+        return Drawn(EdgeKey(id, edge, FaceNames.held(bounded.mapTo(HashSet()) { it.name })), points, bounded)
     }
 
     /**
@@ -291,11 +370,11 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
      * are all still the body's and none new is named as it was, and only those of the faces gone and come are named
      * anew. The kernel keeps the faces, edges and vertices an edit leaves alone.
      */
-    private fun foundAgain(body: SceneBody, was: SceneBody, found: Finding): Finding {
+    private fun foundAgain(body: SceneBody, was: Solid, found: Finding, id: String): Finding {
         val faces = body.body.faces
         val now = HashSet(faces)
-        val before = HashSet(was.body.faces)
-        val facesGone = was.body.faces.filterNotTo(HashSet()) { it in now }
+        val before = HashSet(was.of.faces)
+        val facesGone = was.of.faces.filterNotTo(HashSet()) { it in now }
         val come = facesOfEdges(faces.filterNot { it in before })
         val earlier = found.edges.associateByTo(HashMap()) { it.key.edge }
         // The keys of the faces kept, shared by the edges named anew as by those kept.
@@ -317,7 +396,7 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
                     val kept = drawn?.faces.orEmpty().map { it.face }.filterNot { it in facesGone }
                     anew.getOrPut(line.edge.startVertex) { LinkedHashSet() }
                     anew.getOrPut(line.edge.endVertex) { LinkedHashSet() }
-                    drawnOf(body, line.edge, line.points, (kept + come[line.edge].orEmpty()).sortedBy { faces.indexOf(it) }, faceKeys)
+                    drawnOf(id, line.edge, line.points, (kept + come[line.edge].orEmpty()).sortedBy { faces.indexOf(it) }, faceKeys)
                 }
                 made.also(drawnAnew::add)
             }
@@ -334,7 +413,7 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
             gather(anew, named, drawn.key.edge.endVertex, drawn.faces)
         }
         val keys = anew.mapValues { (at, faces) ->
-            VertexKey(body.id, at, FaceNames.held(faces.mapTo(HashSet()) { it.name })) to faces.toList()
+            VertexKey(id, at, FaceNames.held(faces.mapTo(HashSet()) { it.name })) to faces.toList()
         }
         val vertices = LinkedHashMap<VertexKey, List<FaceKey>>()
         for (drawn in edges) {
@@ -368,11 +447,11 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
     // Edges and vertices of a body by the names of their faces: how an edit finds them again, in the body alone. Edges
     // of any body, where none is named, from a map gathered once a scene.
     internal fun edgesOf(body: String?, faces: Set<FaceName>): List<EdgeKey> =
-        (if (body == null) edgesByFaces[faces] else keptOf(body)?.edgesByFaces?.get(faces)).orEmpty()
-    internal fun verticesOf(body: String, faces: Set<FaceName>): List<VertexKey> = keptOf(body)?.verticesByFaces?.get(faces).orEmpty()
+        if (body == null) edgesByFaces[faces].orEmpty() else keptOf(body)?.edgesBounding(faces).orEmpty()
+    internal fun verticesOf(body: String, faces: Set<FaceName>): List<VertexKey> = keptOf(body)?.verticesAmong(faces).orEmpty()
 
     /** [key] as it is drawn, or null where it is not in the scene. */
-    fun drawn(key: EdgeKey): Drawn? = keptOf(key.body)?.byEdge?.get(key)
+    fun drawn(key: EdgeKey): Drawn? = keptOf(key.body)?.drawn(key)
 
     /**
      * Makes every body's corner and edge trees ahead of the pointer, a body at a time, letting other work run between:
@@ -382,7 +461,7 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
         // A run kept warm from the scene before, as the bodies after a scene's own are, asked nothing.
         for (run in listOfNotNull(head, tail).filterNot { it.warmed }) {
             run.byBody.forEach { body ->
-                body.edges
+                body.solid.edges
                 yield()
                 body.corners
                 body.pieces
@@ -439,7 +518,10 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
                 found.clear()
                 work.add(run.tree.near(screen, pixel, within, found, found.stackFor(run.tree)))
                 // A vertex of the trees made before, there while the body still has it.
-                found.sortedEach { at -> run.keys[at].let { key -> body.vertices[key]?.let { near += Triple(key, it, bodies to body) } } }
+                found.sortedEach { at ->
+                    val key = run.keys[at]
+                    body.solid.vertices[key]?.let { near += Triple(body.here(key), body.here(it), bodies to body) }
+                }
             }
         }
         return near.also { work.add(it.size) }
@@ -491,7 +573,7 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
                     val drawn = run.edgeOf(piece)
                     if (drawn !== edge) {
                         edge = drawn
-                        reached = pieces.drawn(run, drawn) && drawn.faces.any(reach)
+                        reached = pieces.drawn(run, drawn) && body.here(drawn.faces).any(reach)
                     }
                     if (reached) {
                         work.add(1)
@@ -499,7 +581,7 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
                         val (from, to) = drawnAt(bodies, body, drawn.points[start]) to drawnAt(bodies, body, drawn.points[start + 1])
                         val point = closestToRay(from, to, ray.origin, ray.direction)
                         val pixels = point?.let { aim.pixelsFrom(it, pixel) }
-                        if (point != null && pixels != null && pixels <= edgeReach) seen += Triple(drawn.key, point, pixels)
+                        if (point != null && pixels != null && pixels <= edgeReach) seen += Triple(body.here(drawn.key), point, pixels)
                     }
                 }
             }
@@ -557,6 +639,13 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
         }
         return nearest
     }
+}
+
+/** [items], each made by [made] as it is read, never copied. */
+private class ReadAs<T, R>(private val items: List<T>, private val made: (T) -> R) : AbstractList<R>() {
+    override val size: Int get() = items.size
+
+    override fun get(index: Int): R = made(items[index])
 }
 
 /** [head]'s items, then [tail]'s, read through, never copied. */
@@ -851,5 +940,5 @@ private fun boxOf(edges: List<Pickables.Drawn>): DoubleArray? {
 /** [own], a box of [body]'s edges where its volume stands, lowest x, y, z then highest, about where it is drawn. */
 private fun placedBox(own: DoubleArray, body: SceneBody): DoubleArray =
     body.placed(Aabb(Vec3(own[0], own[1], own[2]), Vec3(own[AXES], own[AXES + 1], own[AXES + 2]))).let {
-        doubleArrayOf(it.min.x, it.min.y, it.min.z, it.max.x, it.max.y, it.max.z)
+        doubleArrayOf(it.minX, it.minY, it.minZ, it.maxX, it.maxY, it.maxZ)
     }

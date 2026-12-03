@@ -348,13 +348,19 @@ private fun KslScopeBuilder.glowing(glow: KslExprFloat4, strength: KslExprFloat4
  * The faded layer's depth writes depth and leaves the colour as it is; its faces are then blended where they are that
  * depth, nearer than nothing drawn, so only its nearest surface shows.
  */
-private fun facePipeline(seeThrough: Boolean, layer: LayerPass) = PipelineConfig(
+private fun facePipeline(seeThrough: Boolean, layer: LayerPass, reflects: Boolean) = PipelineConfig(
     blendMode = if (seeThrough || layer.blended) BlendMode.BLEND_PREMULTIPLIED_ALPHA else BlendMode.DISABLED,
-    cullMethod = CullMethod.CULL_BACK_FACES,
+    cullMethod = backFaces(reflects),
     isWriteDepth = !seeThrough && layer != LayerPass.FADED,
     depthBias = FACE_OFFSET,
     depthBiasSlope = FACE_OFFSET_SLOPE,
 )
+
+/**
+ * What leaves out the back faces of meshes drawn under a placement that [reflects] or not: a reflection turns each
+ * triangle's corners round, so its outside faces wind the other way and the front ones are left out instead.
+ */
+private fun backFaces(reflects: Boolean) = if (reflects) CullMethod.CULL_FRONT_FACES else CullMethod.CULL_BACK_FACES
 
 private val LayerPass.blended: Boolean get() = this == LayerPass.FADED_DEPTH || this == LayerPass.FADED
 
@@ -388,61 +394,63 @@ private fun KslScopeBuilder.placement(
  * Faces lit as the painter lights them, each in its own colour and finish from the face-state texture, blended towards
  * its mark, back faces left out. A plain finish is the painter's own; a smoother one draws the highlight in, a metal
  * mirrors a studio in its colour where a plain face scatters the lights, and a glow is added whatever the light.
- * Opaque faces write depth; [seeThrough] faces are blended over what is behind, by their opacity.
+ * Opaque faces write depth; [seeThrough] faces are blended over what is behind, by their opacity. Meshes drawn under a
+ * placement that [reflects] take shaders of their own, which leave out the faces that wind the other way.
  */
-internal fun faceShader(seeThrough: Boolean, batched: Boolean = false, layer: LayerPass = LayerPass.EVERY) = KslShader(
-    "dittoCAD faces",
-    facePipeline(seeThrough, layer),
-) {
-    val key = uniformFloat3(KEY_LIGHT)
-    val toEye = uniformFloat3(TO_EYE)
-    val halfway = uniformFloat3(HALFWAY)
-    val sight = Seen(uniformFloat3(EYE), toEye, uniformFloat1(PARALLEL), uniformFloat3(UP), halfway)
-    val blackLevel = uniformFloat1(BLACK_LIFT)
-    val states = texture2d(FACE_STATES)
-    val slots = if (batched) texture2d(SLOTS, isUnfilterable = true) else null
-    val reads = layerReads(layer)
-    val diffuse = interStageFloat1()
-    val turned = interStageFloat3()
-    val place = interStageFloat3()
-    val id = interStageInt1()
-    vertexStage {
-        main {
-            // A body moved rigidly is its source's mesh under the motion: the model matrix, or its slot's in a batch.
-            val placement = placement(slots, { vertexAttrib(FaceCorner.slot) + instanceAttribFloat1(BatchInstance.base.name) }) {
-                Placement(modelMatrix().matrix, instanceAttribFloat1(BodyInstance.first.name).toInt1(), 1f.const)
+internal fun faceShader(seeThrough: Boolean, batched: Boolean = false, layer: LayerPass = LayerPass.EVERY, reflects: Boolean = false) =
+    KslShader(
+        "dittoCAD faces",
+        facePipeline(seeThrough, layer, reflects),
+    ) {
+        val key = uniformFloat3(KEY_LIGHT)
+        val toEye = uniformFloat3(TO_EYE)
+        val halfway = uniformFloat3(HALFWAY)
+        val sight = Seen(uniformFloat3(EYE), toEye, uniformFloat1(PARALLEL), uniformFloat3(UP), halfway)
+        val blackLevel = uniformFloat1(BLACK_LIFT)
+        val states = texture2d(FACE_STATES)
+        val slots = if (batched) texture2d(SLOTS, isUnfilterable = true) else null
+        val reads = layerReads(layer)
+        val diffuse = interStageFloat1()
+        val turned = interStageFloat3()
+        val place = interStageFloat3()
+        val id = interStageInt1()
+        vertexStage {
+            main {
+                // A body moved rigidly is its source's mesh under the motion: the model matrix, or its slot's in a batch.
+                val placement = placement(slots, { vertexAttrib(FaceCorner.slot) + instanceAttribFloat1(BatchInstance.base.name) }) {
+                    Placement(modelMatrix().matrix, instanceAttribFloat1(BodyInstance.first.name).toInt1(), 1f.const)
+                }
+                val model by placement.model
+                val world by model * float4Value(vertexAttrib(FaceCorner.position), 1f.const)
+                val normal by (model * float4Value(vertexAttrib(FaceCorner.normal), 0f.const)).xyz
+                val face by placement.first + vertexAttrib(FaceCorner.face).toInt1()
+                id.input set face
+                diffuse.input set AMBIENT.const + KEY_SHARE.const * max(dot(normal, key), 0f.const) +
+                    HEAD_SHARE.const * max(dot(normal, toEye), 0f.const)
+                turned.input set normal
+                place.input set world.xyz
+                // A body the batch leaves out covers nothing there: it is drawn alone. A face of another layer is in another draw.
+                outPosition set mix(OUTSIDE.const, cameraData().viewProjMat * world, placement.shown * takenBy(reads, face))
             }
-            val model by placement.model
-            val world by model * float4Value(vertexAttrib(FaceCorner.position), 1f.const)
-            val normal by (model * float4Value(vertexAttrib(FaceCorner.normal), 0f.const)).xyz
-            val face by placement.first + vertexAttrib(FaceCorner.face).toInt1()
-            id.input set face
-            diffuse.input set AMBIENT.const + KEY_SHARE.const * max(dot(normal, key), 0f.const) +
-                HEAD_SHARE.const * max(dot(normal, toEye), 0f.const)
-            turned.input set normal
-            place.input set world.xyz
-            // A body the batch leaves out covers nothing there: it is drawn alone. A face of another layer is in another draw.
-            outPosition set mix(OUTSIDE.const, cameraData().viewProjMat * world, placement.shown * takenBy(reads, face))
+        }
+        fragmentStage {
+            main {
+                if (layer == LayerPass.FADED_DEPTH) {
+                    colorOutput(float3Value(0f, 0f, 0f), 0f.const)
+                    return@main
+                }
+                val (marked, own) = litFace(
+                    states,
+                    id.output,
+                    sight,
+                    Surface(normalize(turned.output), place.output, diffuse.output),
+                    blackLevel,
+                )
+                val shows by own * reads.opacity
+                colorOutput(marked * shows, shows)
+            }
         }
     }
-    fragmentStage {
-        main {
-            if (layer == LayerPass.FADED_DEPTH) {
-                colorOutput(float3Value(0f, 0f, 0f), 0f.const)
-                return@main
-            }
-            val (marked, own) = litFace(
-                states,
-                id.output,
-                sight,
-                Surface(normalize(turned.output), place.output, diffuse.output),
-                blackLevel,
-            )
-            val shows by own * reads.opacity
-            colorOutput(marked * shows, shows)
-        }
-    }
-}
 
 /**
  * A dark [colour] lit as a dark grey is, however near black it is, so its faces still read as lit by their turn to the
@@ -916,9 +924,12 @@ internal object HiddenCorner : Struct("HiddenCorner", MemoryLayout.TightlyPacked
 internal const val SEEN = "tSeen"
 internal const val MEMBERS = "tMembers"
 
-/** The opaque faces' ids, nearest the eye at each pixel, into an integer texture: which face is seen where. */
-internal fun seenShader(batched: Boolean = false) =
-    KslShader("dittoCAD seen faces", PipelineConfig(blendMode = BlendMode.DISABLED, cullMethod = CullMethod.CULL_BACK_FACES)) {
+/**
+ * The opaque faces' ids, nearest the eye at each pixel, into an integer texture: which face is seen where; of meshes
+ * drawn under a placement that [reflects], where it does.
+ */
+internal fun seenShader(batched: Boolean = false, reflects: Boolean = false) =
+    KslShader("dittoCAD seen faces", PipelineConfig(blendMode = BlendMode.DISABLED, cullMethod = backFaces(reflects))) {
         val slots = if (batched) texture2d(SLOTS, isUnfilterable = true) else null
         val id = interStageInt1()
         vertexStage {
@@ -940,10 +951,11 @@ internal fun seenShader(batched: Boolean = false) =
 
 /**
  * Each opaque face's glow alone, its colour as strong as its intensity, and black where a face glows not, so a face in
- * front still hides a glow behind it: what bloom spreads round what glows, and nothing lit, no highlight nor edge.
+ * front still hides a glow behind it: what bloom spreads round what glows, and nothing lit, no highlight nor edge. Of
+ * meshes drawn under a placement that [reflects], where it does.
  */
-internal fun glowShader(batched: Boolean = false) =
-    KslShader("dittoCAD glow", PipelineConfig(blendMode = BlendMode.DISABLED, cullMethod = CullMethod.CULL_BACK_FACES)) {
+internal fun glowShader(batched: Boolean = false, reflects: Boolean = false) =
+    KslShader("dittoCAD glow", PipelineConfig(blendMode = BlendMode.DISABLED, cullMethod = backFaces(reflects))) {
         val states = texture2d(FACE_STATES)
         val slots = if (batched) texture2d(SLOTS, isUnfilterable = true) else null
         val id = interStageInt1()

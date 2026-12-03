@@ -33,7 +33,7 @@ class GroupColoursTest {
         val (withFirst, first) = withLoose.adding("first", box("10 mm"), element = group)
         val (withSecond, second) = withFirst.adding("second", box("20 mm"), element = inner)
         val (withPainted, painted) = withSecond.adding("painted", box("30 mm"), element = inner)
-        val face = Session(Document.of(withPainted), "faces").evaluation.bodies.getValue(BodyId.of(second)).faces.first().name
+        val face = Session(Document.of(withPainted), "faces").evaluation.solids.getValue(BodyId.of(second)).faces.first().name
         val part = withPainted.copy(
             features = withPainted.features.map {
                 when (it.id) {

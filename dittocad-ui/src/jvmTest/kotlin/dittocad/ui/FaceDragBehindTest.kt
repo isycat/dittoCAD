@@ -61,7 +61,7 @@ class FaceDragBehindTest {
         applyMove()
     }
 
-    private fun Session.volume() = MassProperties.of(evaluation.bodies.values.single()).volume
+    private fun Session.volume() = MassProperties.of(evaluation.solids.values.single()).volume
 
     @Test
     fun aFaceDraggedAheadOfItsEvaluationGoesWhereThePointerIs() {

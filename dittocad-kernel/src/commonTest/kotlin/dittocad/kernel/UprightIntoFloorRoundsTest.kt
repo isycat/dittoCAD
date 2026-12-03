@@ -20,9 +20,9 @@ import kotlin.test.assertTrue
 class UprightIntoFloorRoundsTest {
     /** A block 60 by 20 by 15 shelled 2 thick open at the top, its floor's four edges inside filleted by [FLOOR]. */
     private val tray: Body = box(60.0, 20.0, 15.0).let { block ->
-        val top = block.faces.single { it.bounds.min.z > 14.9 }.name
+        val top = block.faces.single { it.bounds.minZ > 14.9 }.name
         val shelled = Shells.shell(block, WALL, setOf(top), "s").orThrow()
-        val floor = shelled.faces.single { abs(it.bounds.min.z - WALL) < 1e-9 && abs(it.bounds.max.z - WALL) < 1e-9 }
+        val floor = shelled.faces.single { abs(it.bounds.minZ - WALL) < 1e-9 && abs(it.bounds.maxZ - WALL) < 1e-9 }
         Blends.fillet(shelled, floor.edges, FLOOR, "f").orThrow()
     }
 
@@ -41,11 +41,11 @@ class UprightIntoFloorRoundsTest {
         val round = filleted.faces.single { it.name.value.startsWith("g[") }
         assertTrue(round.surface is Cylinder, "the fillet is the upright's round: ${round.surface}")
         val foot = WALL + FLOOR
-        assertTrue(round.bounds.min.z < foot - 1.0, "the fillet runs on below the rounds' top at $foot: ${round.bounds}")
+        assertTrue(round.bounds.minZ < foot - 1.0, "the fillet runs on below the rounds' top at $foot: ${round.bounds}")
         // Below the foot no flat face lies across the corner.
         assertTrue(
             filleted.faces.none { face ->
-                face.surface is Plane && abs(face.bounds.max.z - foot) < 1e-6 && abs(face.bounds.min.z - foot) < 1e-6
+                face.surface is Plane && abs(face.bounds.maxZ - foot) < 1e-6 && abs(face.bounds.minZ - foot) < 1e-6
             },
             "a flat shelf at the foot",
         )

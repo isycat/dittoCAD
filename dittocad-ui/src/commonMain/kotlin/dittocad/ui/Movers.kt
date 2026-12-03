@@ -15,6 +15,7 @@ import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.Locating
 import dittocad.model.evaluation.OwnMotion
+import dittocad.model.evaluation.laidOutView
 import dittocad.model.evaluation.middleMadeBy
 import dittocad.model.evaluation.middleMadeWithin
 import dittocad.model.evaluation.motionIn
@@ -123,7 +124,7 @@ internal fun Session.ownMotionOf(feature: FeatureId): OwnMotion? =
     view.placesKept.of(document, active, evaluation.parameters.inScope).motion(feature) {
         val made = part.featureOrNull(feature) ?: return@motion null
         val values = evaluation.parameters.inScope
-        made.motionIn(Locating.frameOf(part, made.element, values), values, evaluation.bodies, evaluation.datums)
+        made.motionIn(Locating.frameOf(part, made.element, values), values, evaluation.bodies.laidOutView(), evaluation.datums)
     }
 
 /**
@@ -230,8 +231,8 @@ internal fun Session.standingOf(mover: Mover): Pair<List<String>, List<String>>?
  * drawn. The run finds it so too ([middleMadeBy], [middleMadeWithin]), so the two give it the same origin.
  */
 private fun Session.middleOf(mover: Mover): Vec3? = when (mover) {
-    is Mover.Volume -> middleMadeBy(mover.feature, evaluation.bodies)
-    is Mover.Element -> middleMadeWithin(part, mover.element, evaluation.bodies)
+    is Mover.Volume -> middleMadeBy(mover.feature, evaluation.bodies.laidOutView())
+    is Mover.Element -> middleMadeWithin(part, mover.element, evaluation.bodies.laidOutView())
     is Mover.Part, is Mover.Face -> null
 }
 

@@ -158,8 +158,12 @@ private fun alongCircle(circle: Circle, way: Vec3, near: Vec3, tolerance: Tolera
  * round's side: a line gives a cylinder and a circle a torus about its axis, and the round touches each face along
  * that line's foot on it.
  */
-internal class RolledRound(private val round: Face, private val sides: Pair<List<Face>, List<Face>>, private val tolerance: Tolerance) :
-    RoundAnew {
+internal class RolledRound(
+    private val round: Face,
+    private val sides: Pair<List<Face>, List<Face>>,
+    private val tolerance: Tolerance,
+    private val size: Double? = null,
+) : RoundAnew {
     override val face: FaceName get() = round.name
 
     private val between: Set<FaceName> = (sides.first + sides.second).mapTo(HashSet()) { it.name }
@@ -183,6 +187,12 @@ internal class RolledRound(private val round: Face, private val sides: Pair<List
     } else {
         null
     }
+
+    /** The radius the round is made anew at: [size] where it is resized, its own otherwise. */
+    private val wanted: Double get() = size ?: radius
+
+    /** [length], a length across the round as it was, at the radius it is made anew at: the same where it keeps its own. */
+    private fun scaled(length: Double): Double = if (size == null) length else length / radius * size
 
     private val radius: Double = when (val surface = round.surface) {
         is Torus -> surface.minor
@@ -223,7 +233,7 @@ internal class RolledRound(private val round: Face, private val sides: Pair<List
     private inner class Rolled(private val placing: RoundAnew.Placing) : RoundAnew.Made {
         override val spine: Curve = (centre + gone(centre)).let { near ->
             val (first, second) = listOf(sides.first to apart.first, sides.second to apart.second).map { (side, far) ->
-                placing.surfaceOf(side.first()).offset(far)
+                placing.surfaceOf(side.first()).offset(scaled(far))
             }
             val met = intersect(first, second, tolerance, regionNear(near)) as? SurfaceIntersection.Curves
                 ?: notBuilt("a round between two faces whose offsets meet in no line or circle is not made anew yet")
@@ -246,17 +256,17 @@ internal class RolledRound(private val round: Face, private val sides: Pair<List
         override val standsFor: Surface = round.surface.let { was ->
             when {
                 was is Torus && spine is Circle && (spine.frame.z cross was.frame.z).length <= tolerance.angular ->
-                    Torus(was.frame.copy(origin = spine.frame.origin), spine.radius, radius, was.seam)
+                    Torus(was.frame.copy(origin = spine.frame.origin), spine.radius, wanted, was.seam)
                 was is Cylinder && spine is Line && (spine.direction cross was.frame.z).length <= tolerance.angular ->
-                    Cylinder(was.frame.copy(origin = at + was.frame.z * ((was.frame.origin - at) dot was.frame.z)), radius)
+                    Cylinder(was.frame.copy(origin = at + was.frame.z * ((was.frame.origin - at) dot was.frame.z)), wanted)
                 // A file's round is made anew as the cylinder or torus it stands for.
-                (was is BSplineSurface || was is Pipe) && spine is Line -> Cylinder(Frame.fromZ(at, spine.direction), radius)
-                (was is BSplineSurface || was is Pipe) && spine is Circle -> Torus(spine.frame, spine.radius, radius)
+                (was is BSplineSurface || was is Pipe) && spine is Line -> Cylinder(Frame.fromZ(at, spine.direction), wanted)
+                (was is BSplineSurface || was is Pipe) && spine is Circle -> Torus(spine.frame, spine.radius, wanted)
                 // Between a flat face and a cylinder it is not square to, the middle line is an ellipse: a ball rolled
                 // along it sweeps a pipe, as a rolling-ball fillet's does.
                 // Between faces whose offsets meet in no closed form, the middle line is traced, and the ball sweeps a
                 // pipe along it as well.
-                spine is Ellipse || spine is IntersectionCurve -> Pipe(spine, radius, placing.surfaceOf(sides.first.first()), -PI)
+                spine is Ellipse || spine is IntersectionCurve -> Pipe(spine, wanted, placing.surfaceOf(sides.first.first()), -PI)
                 else -> notBuilt(
                     "a round whose middle line becomes a ${spine::class.simpleName} of another kind or axis is not made anew yet",
                 )
@@ -318,14 +328,14 @@ internal class RolledRound(private val round: Face, private val sides: Pair<List
         override fun ruling(p: Vec3): Line? = (spine as? Line)?.let { line ->
             val out = (p - centre).let { it - line.direction * (it dot line.direction) }
             val at = line.point(line.parameter(p + gone(p)))
-            Line(at + out.normalized() * radius, line.direction).takeIf { out.length > tolerance.linear }
+            Line(at + out.normalized() * wanted, line.direction).takeIf { out.length > tolerance.linear }
         }
 
         /** [circle] moved to [at], a point of the middle line, square to the line there and turning the way it turned. */
         private fun squareAt(at: Vec3, circle: Circle): Circle {
             val along = spine.derivative(spine.parameter(at)).normalized().let { if ((it dot circle.frame.z) < 0.0) it * -1.0 else it }
             val x = (circle.frame.x - along * (circle.frame.x dot along)).normalized()
-            return Circle(Frame(at, x, along cross x), circle.radius)
+            return Circle(Frame(at, x, along cross x), scaled(circle.radius))
         }
 
         /** The foot of the round's middle line on [on], running the way [edge] ran. */

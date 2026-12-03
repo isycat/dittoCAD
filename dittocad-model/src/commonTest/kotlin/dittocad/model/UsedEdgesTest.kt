@@ -49,7 +49,7 @@ class UsedEdgesTest {
         val evaluation = evaluate(sketched)
         val frame = assertNotNull(evaluation.sketches[sketch]).frame
         val drawn = sketchOf(sketched, sketch)
-        val using = drawn.using(outlineOf(top, evaluation.bodies), frame)
+        val using = drawn.using(outlineOf(top, evaluation.solids), frame)
         assertEquals(0, using.unusable, "every edge of the top is straight or round")
         val used = sketched.updating(sketch) { it.copy(definition = SketchFeature(using.sketch)) }
         val (extruded, raised) = used.adding("raised", ExtrudeFeature(ProfileDefinition.Sketched(sketch), "5 mm"))
@@ -63,7 +63,7 @@ class UsedEdgesTest {
     }
 
     private fun volumeOf(evaluation: Evaluation, feature: FeatureId) =
-        MassProperties.of(evaluation.bodies.getValue(BodyId(feature.value))).volume
+        MassProperties.of(evaluation.solids.getValue(BodyId(feature.value))).volume
 
     @Test
     fun aRectangularFacesOutlineIsFourLinesSharingCornersThatExtrudeAndFollowTheFace() {
@@ -94,7 +94,7 @@ class UsedEdgesTest {
     fun usingTheOutlineAgainAddsNothingTwice() {
         val (part, sketch, _) = outlined(ProfileDefinition.Rectangle("40 mm", "30 mm"))
         val evaluation = evaluate(part)
-        val again = sketchOf(part, sketch).using(outlineOf(top, evaluation.bodies), assertNotNull(evaluation.sketches[sketch]).frame)
+        val again = sketchOf(part, sketch).using(outlineOf(top, evaluation.solids), assertNotNull(evaluation.sketches[sketch]).frame)
         assertEquals(sketchOf(part, sketch), again.sketch)
     }
 

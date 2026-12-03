@@ -53,7 +53,7 @@ class HealsTest {
 
     @Test
     fun aFilletDeletedLeavesTheSharpEdge() {
-        val front = plate.faces.first { it.surface is Plane && it.bounds.max.y < 1e-9 }.name
+        val front = plate.faces.first { it.surface is Plane && it.bounds.maxY < 1e-9 }.name
         val rounded = Blends.fillet(plate, Blends.edgesBetween(plate, front, FaceName("plate.top")), 4.0, "edge").orThrow()
         val round = rounded.faces.single { it.name.value.startsWith("edge") }.name
         assertNear(60.0 * 40.0 * 10.0, checkedProperties(Heals.deleteFaces(rounded, setOf(round)).orThrow()).volume, 1e-9)
@@ -112,7 +112,7 @@ class HealsTest {
     /** The same along a straight edge, the pocket parting the fillet's edge on the wall in two pieces either side of it. */
     @Test
     fun aStraightFilletComesOffWhereAPocketBesideItCutsIntoIt() {
-        val front = plate.faces.first { it.surface is Plane && it.bounds.max.y < 1e-9 }.name
+        val front = plate.faces.first { it.surface is Plane && it.bounds.maxY < 1e-9 }.name
         val pocket = cylinder(3.5, 15.0, Frame(Vec3(30.0, -10.0, 5.0), Vec3.Z, Vec3.X), "pocket")
         val rounded = Blends.fillet(plate, Blends.edgesBetween(plate, front, FaceName("plate.top")), 2.0, "edge").orThrow()
         val cut = Booleans.subtract(rounded, pocket).orThrow()
@@ -126,7 +126,7 @@ class HealsTest {
     /** A chamfer deleted closes along the edge its two sides meet on, as a fillet does, and not to a point. */
     @Test
     fun aChamferDeletedLeavesTheSharpEdge() {
-        val front = plate.faces.first { it.surface is Plane && it.bounds.max.y < 1e-9 }.name
+        val front = plate.faces.first { it.surface is Plane && it.bounds.maxY < 1e-9 }.name
         val cut = Blends.chamfer(plate, Blends.edgesBetween(plate, front, FaceName("plate.top")), 3.0, "edge").orThrow()
         val chamfer = cut.faces.single { it.name.value.startsWith("edge") }.name
         val sharp = Heals.deleteFaces(cut, setOf(chamfer)).orThrow()

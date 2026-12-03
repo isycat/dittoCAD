@@ -57,8 +57,8 @@ object Splits {
         return box.renamed { if (it == onPlane) FaceName("$name.cut") else it }
     }
 
-    private fun cornersOf(box: Aabb): List<Vec3> = listOf(box.min.x, box.max.x).flatMap { x ->
-        listOf(box.min.y, box.max.y).flatMap { y -> listOf(box.min.z, box.max.z).map { z -> Vec3(x, y, z) } }
+    private fun cornersOf(box: Aabb): List<Vec3> = listOf(box.minX, box.maxX).flatMap { x ->
+        listOf(box.minY, box.maxY).flatMap { y -> listOf(box.minZ, box.maxZ).map { z -> Vec3(x, y, z) } }
     }
 
     private fun <T> kernel(outcome: Outcome<T>): T = when (outcome) {

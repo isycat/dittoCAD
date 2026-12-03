@@ -34,7 +34,7 @@ class SphereCommandTest {
         session.dragTo(made.id, checkNotNull(radius.drag(radius.length + 2.0)))
         assertEquals(SolidShape.Sphere("12 mm"), (session.part.feature(made.id).definition as ImportedFeature).shape, "dragged out 2 mm")
         session.update(made.id) { it.copy(definition = (it.definition as ImportedFeature).copy(shape = SolidShape.Sphere("5 mm"))) }
-        val volume = MassProperties.of(session.evaluation.bodies.getValue(BodyId.of(made.id))).volume
+        val volume = MassProperties.of(session.evaluation.solids.getValue(BodyId.of(made.id))).volume
         assertTrue(kotlin.math.abs(volume - 4.0 / 3 * PI * 125) < 1e-4, "a ball of radius 5, not $volume")
     }
 

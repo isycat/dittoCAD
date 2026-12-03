@@ -121,7 +121,8 @@ internal class BernsteinPatch(val p: Int, val q: Int, val parts: Int, val c: Dou
      */
     fun dot(other: BernsteinPatch): BernsteinPatch {
         val out = DoubleArray((p + other.p + 1) * (q + other.q + 1))
-        for (k in 0 until parts) addTimes(k, other, k, 1.0, out)
+        for (k in 0 until parts) addScaled(k, other, k, 1.0, out)
+        unscaled(out, p + other.p, q + other.q)
         return BernsteinPatch(p + other.p, q + other.q, 1, out)
     }
 
@@ -129,7 +130,8 @@ internal class BernsteinPatch(val p: Int, val q: Int, val parts: Int, val c: Dou
     fun dotInto(other: BernsteinPatch, out: DoubleArray): Int {
         val size = (p + other.p + 1) * (q + other.q + 1)
         out.fill(0.0, 0, size)
-        for (k in 0 until parts) addTimes(k, other, k, 1.0, out)
+        for (k in 0 until parts) addScaled(k, other, k, 1.0, out)
+        unscaled(out, p + other.p, q + other.q)
         return size
     }
 
@@ -141,43 +143,58 @@ internal class BernsteinPatch(val p: Int, val q: Int, val parts: Int, val c: Dou
         val (op, oq) = others[0].p to others[0].q
         val size = (p + op + 1) * (q + oq + 1)
         out.fill(0.0, 0, size)
-        for (k in 0 until parts) addTimes(k, others[k], 0, 1.0, out)
+        for (k in 0 until parts) addScaled(k, others[k], 0, 1.0, out)
+        unscaled(out, p + op, q + oq)
         return size
     }
 
     /** Its part [a] times [other]'s part [b], less its part [b] times [other]'s part [a]: a part of a cross product. */
     fun crossPart(a: Int, other: BernsteinPatch, b: Int): BernsteinPatch {
         val out = DoubleArray((p + other.p + 1) * (q + other.q + 1))
-        addTimes(a, other, b, 1.0, out)
-        addTimes(b, other, a, -1.0, out)
+        addScaled(a, other, b, 1.0, out)
+        addScaled(b, other, a, -1.0, out)
+        unscaled(out, p + other.p, q + other.q)
         return BernsteinPatch(p + other.p, q + other.q, 1, out)
     }
 
     /**
-     * Adds [scale] times the product of its part [k] and [other]'s part [l] into [out], the product's coefficients: each
-     * pair of coefficients by its share.
+     * Adds [scale] times the product of its part [k] and [other]'s part [l] into [out], each coefficient times the share
+     * its place in the product has, n choose r along u times m choose s along v, which [unscaled] then takes out once.
+     * Every product added into one array has its degrees, so each coefficient's share is taken out once, not divided
+     * out of each pair added: the divisions were most of a B-spline piece's bend (cup's cone face moved out).
      */
-    private fun addTimes(k: Int, other: BernsteinPatch, l: Int, scale: Double, out: DoubleArray) {
+    private fun addScaled(k: Int, other: BernsteinPatch, l: Int, scale: Double, out: DoubleArray) {
         // Named one by one, not taken apart from pairs and triples, which made one a row.
-        val pp = p + other.p
         val qq = q + other.q
         val mineU = binomials(p)
         val otherU = binomials(other.p)
-        val bothU = binomials(pp)
         val mineV = binomials(q)
         val otherV = binomials(other.q)
-        val bothV = binomials(qq)
-        // Each pair of rows, this one's i-th and the other's a-th, adds into the product's (i + a)-th. The other's row
-        // times its shares worked again for each of this row's, never kept in an array made for each product.
+        val otherParts = other.parts
+        val otherRow = (other.q + 1) * otherParts
+        // Each pair of rows, this one's i-th and the other's a-th, adds into the product's (i + a)-th.
         for (rows in 0 until (p + 1) * (other.p + 1)) {
             val i = rows / (other.p + 1)
             val a = rows % (other.p + 1)
-            val alongU = mineU[i] * otherU[a] / bothU[i + a]
+            val alongU = scale * mineU[i] * otherU[a]
+            val from = a * otherRow + l
             for (j in 0..q) {
-                val mine = scale * at(i, j, k) * alongU * mineV[j]
+                val mine = at(i, j, k) * alongU * mineV[j]
                 val row = (i + a) * (qq + 1) + j
-                for (b in 0..other.q) out[row + b] += mine * (otherV[b] * other.at(a, b, l)) / bothV[j + b]
+                for (b in 0..other.q) out[row + b] += mine * otherV[b] * other.c[from + b * otherParts]
             }
+        }
+    }
+
+    /**
+     * The first coefficients of [out], of a polynomial of degrees [pp] and [qq] added by [BernsteinPatch.addScaled], each
+     * divided by its place's share: n choose r along u times m choose s along v.
+     */
+    private fun unscaled(out: DoubleArray, pp: Int, qq: Int) {
+        val bothU = binomials(pp)
+        val bothV = binomials(qq)
+        for (r in 0..pp) {
+            for (s in 0..qq) out[r * (qq + 1) + s] /= bothU[r] * bothV[s]
         }
     }
 

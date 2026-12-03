@@ -16,7 +16,7 @@ import kotlin.math.ceil
  */
 fun Session.instance(element: ElementId) {
     val bounds = evaluation.elementBodies[element]?.values?.map { it.bounds }?.reduceOrNull(Aabb::union) ?: return
-    val spacing = ceil((bounds.max.x - bounds.min.x) * INSTANCE_SPREAD).toLong().coerceAtLeast(1)
+    val spacing = ceil((bounds.maxX - bounds.minX) * INSTANCE_SPREAD).toLong().coerceAtLeast(1)
     val name = freeName("${part.element(element).name} instance", part.elements.map { it.name })
     val (next, id) = part.instancing(part.sourceOf(element), name, listOf("$spacing mm", "0 mm", "0 mm"))
     change(next)

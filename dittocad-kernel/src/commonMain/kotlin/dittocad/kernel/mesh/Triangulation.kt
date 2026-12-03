@@ -129,7 +129,7 @@ internal class Triangulation(initial: List<Vec2>) {
         val index = points.size
         points += p
         indexOf[p] = index
-        val hollowed = cavity(container, p)
+        val hollowed = starred(cavity(container, p), p)
         // The cavity's rim: each edge of its triangles that no other of them shares, with what lies across it.
         if (rim.size < hollowed * VERTICES * RIM_FIELDS) rim = IntArray(hollowed * VERTICES * RIM_FIELDS * 2)
         var rimmed = 0
@@ -488,6 +488,36 @@ internal class Triangulation(initial: List<Vec2>) {
             }
         }
         return found
+    }
+
+    /**
+     * The first [found] triangles of [cavity] cut back until [p] sees every edge of its rim from inside, and how many
+     * are left: the triangle holding [p] always stays. Behind a constraint the triangulation is not Delaunay, so a
+     * triangle whose circumcircle holds [p] can lie where [p] would join a rim edge from its far side; filled so, the
+     * new triangles would turn over and be joined across to triangles already gone.
+     */
+    private fun starred(found: Int, p: Vec2): Int {
+        var left = found
+        var at = 1
+        while (at < left) {
+            val t = cavity[at]
+            if (seesRim(t, p)) {
+                at++
+            } else {
+                marked[t] = round - 1
+                cavity[at] = cavity[--left]
+                // Its neighbours in the cavity now have a rim edge where it was: look at them all again.
+                at = 1
+            }
+        }
+        return left
+    }
+
+    /** Whether [p] lies strictly inside every edge of triangle [t] that faces out of the cavity. */
+    private fun seesRim(t: Int, p: Vec2): Boolean = (0 until VERTICES).all { side ->
+        val across = beyond[t * VERTICES + side]
+        (across >= 0 && marked[across] == round) ||
+            Predicates.orient2d(points[corners[t * VERTICES + side]], points[corners[t * VERTICES + (side + 1) % VERTICES]], p) > 0
     }
 
     /** Triangle [t] put in [cavity] after the [found] already there; how many it then holds. */

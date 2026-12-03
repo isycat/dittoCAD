@@ -59,8 +59,8 @@ internal fun UiRun.pathPattern(): String {
     val last = step("the last copy") { session.evaluation.bodies[BodyId("${pattern.id.value}/$copies")]?.bounds }
         ?: fail("$name: the pattern made no copy ${pattern.id.value}/$copies")
     // At the end the path runs along +Y, a quarter turn on from +X: the cube turned about Z through (40, 10).
-    if (abs(last.min.x - TURNED_X) > CLOSE || abs(last.min.y - END_Y) > CLOSE) {
-        fail("$name: the last copy's corner is at (${last.min.x}, ${last.min.y}), not ($TURNED_X, $END_Y), turned at the path's end")
+    if (abs(last.minX - TURNED_X) > CLOSE || abs(last.minY - END_Y) > CLOSE) {
+        fail("$name: the last copy's corner is at (${last.minX}, ${last.minY}), not ($TURNED_X, $END_Y), turned at the path's end")
     }
     return "a cube patterned along a bending path by Pattern, Placed: $SPREAD_PATH and $TURN_WITH_PATH clicked on: $copies " +
         "copies, the last turned a quarter at the path's end, nothing wrong"

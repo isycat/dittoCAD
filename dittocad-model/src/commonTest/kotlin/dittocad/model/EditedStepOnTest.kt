@@ -154,8 +154,8 @@ class EditedStepOnTest {
     /** [actual] made what [expected], an evaluation from nothing, made: the same volumes in the same order, outcomes and problems. */
     private fun assertSame(expected: Evaluation, actual: Evaluation) {
         assertEquals(expected.order, actual.order)
-        assertEquals(expected.bodies.keys.toList(), actual.bodies.keys.toList())
-        assertEquals(expected.bodies.mapValues { it.value.properties.volume }, actual.bodies.mapValues { it.value.properties.volume })
+        assertEquals(expected.solids.keys.toList(), actual.solids.keys.toList())
+        assertEquals(expected.solids.mapValues { it.value.properties.volume }, actual.solids.mapValues { it.value.properties.volume })
         assertEquals(expected.outcomes, actual.outcomes)
         assertEquals(expected.problems.map { "${it.feature}: ${it.said}" }, actual.problems.map { "${it.feature}: ${it.said}" })
         assertEquals(expected.featureBodies.mapValues { it.value.keys.toList() }, actual.featureBodies.mapValues { it.value.keys.toList() })

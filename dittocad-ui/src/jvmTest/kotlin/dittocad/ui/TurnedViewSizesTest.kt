@@ -96,7 +96,7 @@ class TurnedViewSizesTest {
     @Test
     fun aSelectedChamfersSizeIsFoundOnceHoweverTheViewTurns() {
         val session = block(ProfileDefinition.Rectangle("40 mm", "40 mm"))
-        val body = session.evaluation.bodies.getValue(BodyId("F1"))
+        val body = session.evaluation.solids.getValue(BodyId("F1"))
         val edges = (0..3).map { side ->
             val faces = setOf(FaceName("F1.top"), FaceName("F1.side$side"))
             EdgeKey("F1", Blends.edgesBetween(body, FaceName("F1.top"), FaceName("F1.side$side")).single(), faces)

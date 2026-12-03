@@ -54,7 +54,7 @@ class JointTest {
     )
 
     private fun round(document: Document, part: PartId) =
-        Evaluator().evaluate(document.part(part)).bodies.values.flatMap { it.faces }.first { it.surface is Cylinder }.name.value
+        Evaluator().evaluate(document.part(part)).solids.values.flatMap { it.faces }.first { it.surface is Cylinder }.name.value
 
     @Test
     fun aPinJoinedConcentricWithAHoleGoesIntoIt() {
@@ -240,7 +240,7 @@ class JointTest {
     @Test
     fun anOriginMatedToAFaceLiesInItsPlane() {
         val start = document()
-        val top = Evaluator().evaluate(start.part(p1)).bodies.values.flatMap { it.faces }
+        val top = Evaluator().evaluate(start.part(p1)).solids.values.flatMap { it.faces }
             .first { it.surface is dittocad.kernel.geometry.Plane && it.normalAt(it.edges.first().midpoint).z > 0.5 }.name.value
         val joint = Joint("Pin on top", PartFace(p1, FaceReference(top)), PartFace.origin(p2), JointKind.MATE)
         val joined = placed(start.copy(joints = listOf(joint)))

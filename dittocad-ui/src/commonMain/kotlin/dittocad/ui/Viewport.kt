@@ -89,10 +89,12 @@ import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.annotate
 import dittocad.viewport.depthOf
+import dittocad.viewport.drawnAlong
 import dittocad.viewport.drawnAt
 import dittocad.viewport.inPart
-import dittocad.viewport.inPartAlong
 import dittocad.viewport.lockedAbout
+import dittocad.viewport.standingAlong
+import dittocad.viewport.standingAt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
@@ -276,7 +278,8 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
                 drawIntoCanvas {
                     drawing.draw(it.skiaCanvas, frame) {
                         made++
-                        session.view.presented = true
+                        // The empty scene a file shows while it opens is not its model reaching the screen.
+                        if (painted.bodies.isNotEmpty()) session.view.presented = true
                     }
                 }
             }
@@ -567,7 +570,7 @@ private class Picture(
      */
     private fun nearestOnEdgeDrawn(key: EdgeKey, ray: Ray): Vec3? {
         val drawn = aim.scene.asDrawn(key)
-        return nearestOnEdge(key.edge, Ray(drawn.inPart(ray.origin), drawn.inPartAlong(ray.direction), ray.from))?.let(drawn::drawnAt)
+        return nearestOnEdge(key.edge, Ray(drawn.standingAt(ray.origin), drawn.standingAlong(ray.direction), ray.from))?.let(drawn::drawnAt)
     }
 
     /** Every face under [at] that may be picked, nearest first, those behind others too. */
@@ -1542,15 +1545,15 @@ private fun copyHandles(
     of: (FeatureId) -> List<Handle>,
 ): Pair<FeatureId?, List<Handle>>? {
     val mesh = session.view.shown.meshOf(face) ?: return null
-    val middle = middleOf(face.face, mesh) ?: return null
-    val normal = face.face.normalAt(middle)
+    val standing = middleOf(face.face, mesh) ?: return null
+    val (middle, normal) = face.drawnAt(standing) to face.drawnAlong(face.face.normalAt(standing))
     val source = session.view.drawing.own.firstNotNullOfOrNull { session.view.shown.keyNamed(it.id, original) }
     val maker = makerOf(original)
     val sized = source?.let { key ->
         val sourceMesh = session.view.shown.meshOf(key)
         val sourceMiddle = sourceMesh?.let { middleOf(key.face, it) }
         handlesMoving(key, of(maker), sourceMesh).filter { it.drags && it.axis == null }.mapNotNull { handle ->
-            sourceMiddle?.let { at -> handle.movedTo(middle, normal * sign(key.face.normalAt(at) dot handle.direction)) }
+            sourceMiddle?.let { at -> handle.movedTo(middle, normal * sign(key.drawnAlong(key.face.normalAt(at)) dot handle.direction)) }
         }
     }.orEmpty()
     if (sized.isNotEmpty()) return maker to sized

@@ -75,7 +75,7 @@ class FailureFixesTest {
         failure.fixes.single { it.label == FARTHEST }.apply()
         assertEquals(emptyList(), session.evaluation.problems, "moved as far down as it goes, it holds")
         val moved = (session.part.features.last().definition as FaceMoveFeature).distance
-        val volume = MassProperties.of(session.evaluation.bodies.values.single()).volume
+        val volume = MassProperties.of(session.evaluation.solids.values.single()).volume
         assertTrue(volume > 0.0 && volume < 40.0 * 30.0 * 1.0, "$moved left a thin block: $volume")
     }
 
@@ -198,7 +198,7 @@ class FailureFixesTest {
     @Test
     fun aCornerAPointLiesBetweenFollowsAFacePickedInPlaceOfOneGone() {
         val body = BodyId("F1")
-        val bodies = Session(block, "block").evaluation.bodies
+        val bodies = Session(block, "block").evaluation.solids
         val bounds = bodies.getValue(body).bounds
         val corners = listOf(bounds.min, bounds.max).map { assertNotNull(cornerAt(block.id, body, it, bodies)) }
         val top = corners.last().faces.single { it.made == "F1.top" }

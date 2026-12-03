@@ -27,7 +27,7 @@ class ConvertCommandTest {
     private val session = Session(Part().adding("block", block).first.adding("round", fillet).first, "block")
     private val workspace = Workspace(session)
 
-    private fun volume() = session.evaluation.bodies.values.sumOf { MassProperties.of(it).volume }
+    private fun volume() = session.evaluation.solids.values.sumOf { MassProperties.of(it).volume }
 
     private fun look() = workspace.commands.first { it.id == CONVERT }.lookIn(workspace).title
 

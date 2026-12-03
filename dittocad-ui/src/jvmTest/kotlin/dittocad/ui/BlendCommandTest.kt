@@ -35,7 +35,7 @@ class BlendCommandTest {
 
     private fun pickTopEdge() {
         val faces = setOf(FaceName("F1.top"), FaceName("F1.side0"))
-        val edge = Blends.edgesBetween(session.evaluation.bodies.getValue(BodyId("F1")), FaceName("F1.top"), FaceName("F1.side0")).single()
+        val edge = Blends.edgesBetween(session.evaluation.solids.getValue(BodyId("F1")), FaceName("F1.top"), FaceName("F1.side0")).single()
         session.view.select(Selection.Edges(listOf(EdgeKey("F1", edge, faces))))
     }
 
@@ -72,14 +72,14 @@ class BlendCommandTest {
 
     @Test
     fun aPickedFaceIsBlendedAllRoundAndKeptAsTheFace() {
-        val top = session.evaluation.bodies.getValue(BodyId("F1")).faces.single { it.name == FaceName("F1.top") }
+        val top = session.evaluation.solids.getValue(BodyId("F1")).faces.single { it.name == FaceName("F1.top") }
         session.view.select(Selection.Faces(listOf(FaceKey("F1", top))))
         assertTrue(workspace.runsOnPicks(Commands.FILLET) && workspace.runsOnPicks(Commands.CHAMFER), "a face is blended as its edges are")
         assertTrue(workspace.runCommand(Commands.FILLET))
         val blend = session.part.features.last().definition as BlendFeature
         assertEquals(BlendFeature(emptyList(), "2 mm", BlendShape.FILLET, faces = listOf(FaceReference("F1.top"))), blend)
         assertEquals(emptyList(), session.evaluation.problems)
-        val rounds = session.evaluation.bodies.getValue(BodyId("F1")).faces.count { it.name.value.startsWith("F2[") }
+        val rounds = session.evaluation.solids.getValue(BodyId("F1")).faces.count { it.name.value.startsWith("F2[") }
         assertTrue(rounds >= 4, "a round face for each of the top's four edges: $rounds")
     }
 
@@ -90,7 +90,7 @@ class BlendCommandTest {
         val blend = session.part.features.last().definition as BlendFeature
         assertEquals(listOf(BodyId("F1")), blend.bodies)
         assertEquals(emptyList(), session.evaluation.problems)
-        val bands = session.evaluation.bodies.getValue(BodyId("F1")).faces.count { it.name.value.startsWith("F2[") }
+        val bands = session.evaluation.solids.getValue(BodyId("F1")).faces.count { it.name.value.startsWith("F2[") }
         assertTrue(bands >= 12, "a band for each of the block's twelve edges: $bands")
     }
 }

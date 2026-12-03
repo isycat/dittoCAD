@@ -34,7 +34,7 @@ class ConstructionOperationTest {
     private val sample = Session(SampleModel.document(), SampleModel.TITLE)
     private val workspace = Workspace(sample)
     private val view get() = sample.view
-    private val plate get() = sample.evaluation.bodies.getValue(BodyId("F1"))
+    private val plate get() = sample.evaluation.solids.getValue(BodyId("F1"))
     private val corners get() = plate.edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinctBy { it.position }
     private fun corner(index: Int) = Pick.OnVertex(VertexKey("F1", corners[index], emptySet()))
 

@@ -3,6 +3,8 @@ package dittocad.model.evaluation
 import dittocad.code.units.Dimension
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.math.Transform
+import dittocad.kernel.topology.Body
+import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.Feature
 import dittocad.model.document.LocationsFolded
@@ -55,12 +57,20 @@ internal object LocationsResolved {
         feature.copy(location = feature.origin, rotation = UNTURNED, scale = UNSCALED, mirroredIn = null)
 
     private fun lineOf(about: RotationAxis, made: Evaluation): Line? = when (about) {
-        is RotationAxis.Edge -> lineOfEdge(about.edge, made.bodies)
-        is RotationAxis.OfFace -> axisOfFace(about.face, made.bodies)
-        is RotationAxis.OwnAxis -> ownAxisOf(about, made.bodies)
+        is RotationAxis.Edge -> standingLine(made) { lineOfEdge(about.edge, it) }
+        is RotationAxis.OfFace -> standingLine(made) { axisOfFace(about.face, it) }
+        is RotationAxis.OwnAxis -> standingLine(made) { ownAxisOf(about, it) }
         is RotationAxis.Construction -> (made.datums[about.feature] as? DatumGeometry.Line)?.let { Line(it.origin, it.direction) }
         is RotationAxis.Principal, is RotationAxis.Fixed -> null
     }
+
+    /** The first line [find] reads off a volume of [made] where its solid stands, carried into the part. */
+    private fun standingLine(made: Evaluation, find: (Map<BodyId, Body>) -> Line?): Line? =
+        made.bodies.entries.firstNotNullOfOrNull { (id, volume) ->
+            find(mapOf(id to volume.solid))?.let { line ->
+                Line(volume.point(line.origin), volume.direction(line.direction))
+            }
+        }
 
     /**
      * [document] with [part]'s [origin], which carried what it makes, folded into the place of every part made as it is:

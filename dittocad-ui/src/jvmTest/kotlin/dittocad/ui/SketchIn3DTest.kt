@@ -46,7 +46,7 @@ class SketchIn3DTest {
     private fun pointer(sketch: FeatureId, model: () -> ModelHit? = { null }) =
         SketchPointer(part, sketch, camera, size, reach = 8f) { model() }
 
-    private val top get() = part.evaluation.bodies.getValue(BodyId("F1")).faces.first { it.name == FaceName("F1.top") }
+    private val top get() = part.evaluation.solids.getValue(BodyId("F1")).faces.first { it.name == FaceName("F1.top") }
 
     private fun near(a: Vec3, b: Vec3) = a.distanceTo(b) < 1e-6
 

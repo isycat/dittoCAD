@@ -1,6 +1,5 @@
 package dittocad.model.evaluation
 
-import dittocad.kernel.check.areaMoments
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
@@ -93,7 +92,10 @@ internal fun Anchor.carrier(
     is Anchor.Turned -> about.carrier(bodies, datums, points)?.let { line ->
         from.carrier(bodies, datums, points)?.let { squareAbout(it, line) }
     }
-    else -> faceCarrier(this, bodies)
+    // A place on a placed volume is read where its solid stands, and only what is found carried out.
+    else -> standing(bodies).let { standing ->
+        if (standing == null) faceCarrier(this, bodies) else faceCarrier(standing.anchor, standing.solids)?.carried(standing.own)
+    }
 }
 
 /** The way square to the ways of [first] and [second], through the first; null where either has none or they are parallel. */
@@ -137,12 +139,7 @@ private fun faceCarrier(anchor: Anchor, bodies: Map<BodyId, Body>): Carrier? {
 }
 
 /** The centroid of [centroid]'s faces taken together, by area, each in all its pieces; null where one is not there or they bound none. */
-private fun centroidOf(centroid: Anchor.Centroid, bodies: Map<BodyId, Body>): Vec3? {
-    val faces = centroid.of.flatMap { link -> link.faces(bodies).takeIf { it.isNotEmpty() } ?: return null }
-    val (area, moment) = faces.map { it.areaMoments() }
-        .fold(0.0 to Vec3.ZERO) { (area, moment), (own, ownMoment) -> area + own to moment + ownMoment }
-    return if (area <= 0.0) null else moment / area
-}
+private fun centroidOf(centroid: Anchor.Centroid, bodies: Map<BodyId, Body>): Vec3? = centroidStanding(centroid.of, bodies)
 
 /**
  * Where [carriers] meet: two lines that cross, at their crossing; a line and a plane, where it passes through; three

@@ -25,7 +25,7 @@ class CodeKernelOpsTest {
         val (part, code) = Part().adding("made", CodeFeature(source))
         val evaluation = Evaluator(scripts = scripts).evaluate(part)
         assertTrue(evaluation.problems.isEmpty(), "${evaluation.problems}")
-        val body = evaluation.bodies.getValue(BodyId("$code/made"))
+        val body = evaluation.solids.getValue(BodyId("$code/made"))
         assertTrue(BodyCheck.findings(body).isEmpty(), "${BodyCheck.findings(body)}")
         return MassProperties.of(body).volume
     }

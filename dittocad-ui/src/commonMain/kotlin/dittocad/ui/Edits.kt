@@ -2,6 +2,9 @@ package dittocad.ui
 
 import dittocad.code.ControlValue
 import dittocad.code.units.Dimension
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Axis
@@ -37,6 +40,7 @@ import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchFeature
+import dittocad.model.document.SketchPlane
 import dittocad.model.document.SolidShape
 import dittocad.model.document.SweepFeature
 import dittocad.model.document.sphere
@@ -53,6 +57,9 @@ import dittocad.model.evaluation.pressingOrPulling
 import dittocad.model.evaluation.removing
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
+import dittocad.viewport.InPart
+import dittocad.viewport.partAlong
+import kotlin.math.abs
 
 /**
  * [feature] set to act on [body], or not, whatever stands there: one kept out is let in again, or one its tool volume
@@ -290,8 +297,29 @@ fun Session.shell(open: List<FaceKey>, bodies: List<BodyId>) = add(
     ),
 )
 
-/** Drafts [faces] for pulling from a mould along the model's Z, as a draft, and selects it. */
-fun Session.draft(faces: List<FaceKey>) = add(DRAFT, DraftFeature(faces.map { FaceReference(it.name.value) }, DRAFT_ANGLE))
+/**
+ * Drafts [faces] for pulling from a mould, as a draft, and selects it: pulled square to the first of the part's XY, XZ
+ * and YZ planes that every face can be drafted from, so the draft is made rather than failing; the XY plane where none.
+ */
+fun Session.draft(faces: List<FaceKey>) =
+    add(DRAFT, DraftFeature(faces.map { FaceReference(it.name.value) }, DRAFT_ANGLE, plane = neutralFor(faces)))
+
+/**
+ * The first of the part's planes square to a pull that drafts every one of [faces]: a flat face runs along the pull, a
+ * round one's axis is the pull. Faces of other shapes leave the choice to the rest.
+ */
+@OptIn(InPart::class)
+private fun neutralFor(faces: List<FaceKey>): SketchPlane {
+    val flat = faces.mapNotNull { key -> (key.face.surface as? Plane)?.let { key.partAlong(it.frame.z) } }
+    val round = faces.mapNotNull { key -> (key.face.surface as? Cylinder)?.let { key.partAlong(it.frame.z) } }
+    val angular = Tolerance.DEFAULT.angular
+    return NEUTRAL_PLANES.firstOrNull { (pull, _) ->
+        flat.all { abs(it dot pull) <= angular } && round.all { (it cross pull).length <= angular }
+    }?.second ?: SketchPlane.XY
+}
+
+/** The part's planes a draft can be pulled square to, each with its pull, in the order a new draft tries them. */
+private val NEUTRAL_PLANES = listOf(Vec3.Z to SketchPlane.XY, Vec3.Y to SketchPlane.XZ, Vec3.X to SketchPlane.YZ)
 
 private const val SHELL = "Shell"
 private const val DRAFT = "Draft"

@@ -49,7 +49,7 @@ class LinkedPartPlaceTest {
         while (waiting.isNotEmpty()) next()
     }
 
-    private fun plateTop(): Double = session.resultOf(plated.id).evaluation.bodies.getValue(plate).vertices.maxOf { it.position.z }
+    private fun plateTop(): Double = session.resultOf(plated.id).evaluation.solids.getValue(plate).vertices.maxOf { it.position.z }
 
     /** Where the other part stands as drawn: placed by the links holding its place and then by the joints. */
     private fun otherShown(): Vec3 = session.joined().placements.getValue(other).translation
@@ -57,7 +57,7 @@ class LinkedPartPlaceTest {
     /** The other part's place, its height linked to the plate's top at [onTop]. */
     private fun linkHeightTo(onTop: Vec3) {
         settle()
-        val bodies = session.resultOf(plated.id).evaluation.bodies
+        val bodies = session.resultOf(plated.id).evaluation.solids
         val top = bodies.getValue(plate).faces.single {
             it.surface is Plane && abs(it.surface.signedDistance(onTop)) <= ON && it.normalAt(onTop).z > 0.0
         }
@@ -104,10 +104,10 @@ class LinkedPartPlaceTest {
     @Test
     fun aPartsPlaceHeldToAPartWhosePlaceReadsItIsACycle() {
         linkHeightTo(Vec3(30.0, 20.0, 20.0))
-        val otherTop = assertNotNull(session.resultOf(other).evaluation.bodies[plate]).let { body ->
+        val otherTop = assertNotNull(session.resultOf(other).evaluation.solids[plate]).let { body ->
             val onTop = Vec3(30.0, 20.0, 20.0)
             val top = body.faces.single { it.surface is Plane && abs(it.surface.signedDistance(onTop)) <= ON && it.normalAt(onTop).z > 0.0 }
-            assertNotNull(facePointAt(other, plate, top, onTop, session.resultOf(other).evaluation.bodies))
+            assertNotNull(facePointAt(other, plate, top, onTop, session.resultOf(other).evaluation.solids))
         }
         val back = SnapLink(SnappedHandle(plated.id, HandleOwner.Part, listOf(HandleNames.LOCATION[0])), otherTop)
         assertTrue(session.linkCycles(back), "the plate's part waiting for the other, which waits for it")

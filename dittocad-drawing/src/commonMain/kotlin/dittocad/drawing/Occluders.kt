@@ -14,9 +14,12 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.sqrt
 
+/** The box round [points]. */
+internal fun boxOf(points: List<Vec3>): Aabb = points.drop(1).fold(Aabb(points[0], points[0]), Aabb::including)
+
 /** The eight corners of [box]. */
-internal fun corners(box: Aabb): List<Vec3> = listOf(box.min.x, box.max.x).flatMap { x ->
-    listOf(box.min.y, box.max.y).flatMap { y -> listOf(box.min.z, box.max.z).map { z -> Vec3(x, y, z) } }
+internal fun corners(box: Aabb): List<Vec3> = listOf(box.minX, box.maxX).flatMap { x ->
+    listOf(box.minY, box.maxY).flatMap { y -> listOf(box.minZ, box.maxZ).map { z -> Vec3(x, y, z) } }
 }
 
 /** A box in a view, across and up from where the part's origin is seen, and the nearest the reader what it holds comes. */
@@ -45,9 +48,14 @@ internal class SeenBox(val low: Vec2, val high: Vec2, val nearest: Double) {
     }
 }
 
-/** [faces] as they may hide what lies behind them in [frame], each filed in the cells of a grid over the view its box covers. */
-internal class Occluders(private val faces: List<Face>, private val frame: ViewFrame, private val tolerance: Tolerance) {
-    private val boxes = faces.map { SeenBox.of(it.bounds, frame) }
+/**
+ * [faces], each of a solid where it stands and carried as the solid is, as they may hide what lies behind them in
+ * [frame], each filed in the cells of a grid over the view its box covers.
+ */
+internal class Occluders(private val faces: List<Pair<Face, SeenSolid>>, private val frame: ViewFrame, private val tolerance: Tolerance) {
+    private val boxes = faces.map { (face, on) ->
+        SeenBox.of(on.motion?.let { at -> boxOf(corners(face.bounds).map(at::point)) } ?: face.bounds, frame)
+    }
     private val low = Vec2(boxes.minOfOrNull { it.low.x } ?: 0.0, boxes.minOfOrNull { it.low.y } ?: 0.0)
     private val high = Vec2(boxes.maxOfOrNull { it.high.x } ?: 0.0, boxes.maxOfOrNull { it.high.y } ?: 0.0)
     private val cell = max(max(high.x - low.x, high.y - low.y) / max(1, sqrt(faces.size.toDouble()).toInt()), MIN_CELL)
@@ -78,13 +86,14 @@ internal class Occluders(private val faces: List<Face>, private val frame: ViewF
         if (faces.isEmpty()) return false
         val at = frame.seen(point, Vec3.ZERO)
         val depth = frame.depth(point)
-        val ray = Line(point, frame.toward)
         val clear = tolerance.linear * CLEAR
         return cells[rowOf(at.y) * columns + columnOf(at.x)].any { index ->
             val box = boxes[index]
-            val face = faces[index]
+            val (face, on) = faces[index]
             if (box.nearest <= depth || !box.covers(at)) return@any false
             tests++
+            // Asked where the face's solid stands: a motion keeps every distance along the ray.
+            val ray = Line(on.back(point), on.backAlong(frame.toward))
             curveSurfaceContact(ray, clear, box.nearest - depth + tolerance.linear, face.surface, tolerance).parameters.any { t ->
                 t > clear && abs(face.surface.signedDistance(ray.point(t / 2))) > clear &&
                     face.locate(ray.point(t), tolerance) == Containment.INSIDE

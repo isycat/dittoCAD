@@ -60,7 +60,7 @@ data class Pull(val part: PartId, val grabbed: Vec3, val target: Vec3)
  * the sizes a joint may be written with.
  */
 internal class Made(
-    val bodiesOf: (PartId) -> Collection<Body>,
+    val bodiesOf: (PartId) -> Collection<Volume>,
     val originOf: (PartId, ElementId?) -> Vec3,
     val parameters: Map<String, Quantity>,
 )
@@ -87,7 +87,7 @@ object Joining {
      */
     fun placed(
         document: Document,
-        bodiesOf: (PartId) -> Collection<Body>,
+        bodiesOf: (PartId) -> Collection<Volume>,
         parameters: Map<String, Quantity>,
         originOf: (PartId, ElementId?) -> Vec3 = NO_ORIGINS,
     ): Joined {
@@ -134,7 +134,7 @@ object Joining {
      */
     fun placedAgain(
         document: Document,
-        bodiesOf: (PartId) -> Collection<Body>,
+        bodiesOf: (PartId) -> Collection<Volume>,
         parameters: Map<String, Quantity>,
         previous: Joined,
         moved: Set<PartId>,
@@ -149,7 +149,7 @@ object Joining {
      */
     fun placedWithout(
         document: Document,
-        bodiesOf: (PartId) -> Collection<Body>,
+        bodiesOf: (PartId) -> Collection<Volume>,
         parameters: Map<String, Quantity>,
         previous: Joined,
         gone: Set<PartId>,
@@ -163,7 +163,7 @@ object Joining {
      */
     fun dragged(
         document: Document,
-        bodiesOf: (PartId) -> Collection<Body>,
+        bodiesOf: (PartId) -> Collection<Volume>,
         parameters: Map<String, Quantity>,
         pull: Pull,
         originOf: (PartId, ElementId?) -> Vec3 = NO_ORIGINS,

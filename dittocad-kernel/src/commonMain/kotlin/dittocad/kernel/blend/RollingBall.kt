@@ -200,13 +200,19 @@ internal class RollingBall(
      * the ball would roll into it. The tube's surface goes on round the whole of its centre's path; only where the ball
      * rolls along the edge counts: an edge further round it, as on the far side of a rounded corner or lying on the tube
      * where another fillet's contact runs on the same circle, is no matter. Nor are the edges [ended] on the ball's own
-     * contact, where it rolls on across them onto the next face. At an end [handed] on to another blend the ball goes no
+     * contact, where it rolls on across them onto the next face, nor those [smooth] between one of its faces and one that
+     * face runs on into smoothly, which it rolls on across the same way. At an end [handed] on to another blend the ball goes no
      * further than the edge does: the other blend's has it from there.
      */
-    fun requireRoom(ended: Set<Edge> = emptySet(), handed: Set<Vertex> = emptySet(), endsAt: Map<Vertex, Vec3> = emptyMap()) {
+    fun requireRoom(
+        ended: Set<Edge> = emptySet(),
+        handed: Set<Vertex> = emptySet(),
+        endsAt: Map<Vertex, Vec3> = emptyMap(),
+        smooth: (Edge) -> Boolean = { false },
+    ) {
         val ends = setOf(edge.startVertex, edge.endVertex)
         val crowding = (first.edges + second.edges).filter {
-            it !== edge && it !in ended && it.startVertex !in ends && it.endVertex !in ends
+            it !== edge && it !in ended && it.startVertex !in ends && it.endVertex !in ends && !smooth(it)
         }.filter { other ->
             curveSurfaceContact(other.curve, other.start, other.end, surface, tolerance).let { contact ->
                 if (contact.liesOnSurface) {

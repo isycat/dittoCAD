@@ -107,7 +107,7 @@ class PartPatternUiTest {
         // The block, 0 to 10 along X, mirrored across x = 13: from 16 to 26.
         assertEquals(PatternWay.Mirror(listOf(1.0, 0.0, 0.0), "13 mm"), pattern.way)
         val placed = Joining.placementOf(session.document, image)
-        val xs = session.resultOf(image).evaluation.bodies.values.single().vertices.map { placed.point(it.position).x }
+        val xs = session.resultOf(image).evaluation.solids.values.single().vertices.map { placed.point(it.position).x }
         assertEquals(16.0, xs.min(), 1e-6)
         assertEquals(26.0, xs.max(), 1e-6)
         assertTrue(session.resultOf(image).reflected)
@@ -136,7 +136,7 @@ class PartPatternUiTest {
         // The block, 20 to 30 up, reflected in z = 5: from -20 to -10.
         val image = session.document.patterns.single().copies.single().part
         val placed = Joining.placementOf(session.document, image)
-        val zs = session.resultOf(image).evaluation.bodies.values.single().vertices.map { placed.point(it.position).z }
+        val zs = session.resultOf(image).evaluation.solids.values.single().vertices.map { placed.point(it.position).z }
         assertEquals(-20.0, zs.min(), 1e-6)
         assertEquals(-10.0, zs.max(), 1e-6)
     }
@@ -206,7 +206,7 @@ class PartPatternUiTest {
         val image = session.document.parts.single { it.assembly == copy }.id
         val zsOf = { part: PartId ->
             val placed = Joining.placementOf(session.document, part)
-            session.resultOf(part).evaluation.bodies.values.single().vertices.map { placed.point(it.position).z }
+            session.resultOf(part).evaluation.solids.values.single().vertices.map { placed.point(it.position).z }
         }
         assertEquals(-20.0, zsOf(image).min(), 1e-6, "the block, 20 to 30 up, reflected in z = 5")
         session.changeDocument(session.document.dissolvingPattern(name))

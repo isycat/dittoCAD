@@ -23,7 +23,7 @@ class ConstructionWithPicksTest {
     private val sample = Session(SampleModel.document(), SampleModel.TITLE)
     private val workspace = Workspace(sample)
     private val view = sample.view
-    private val plate get() = sample.evaluation.bodies.getValue(BodyId("F1"))
+    private val plate get() = sample.evaluation.solids.getValue(BodyId("F1"))
     private val top get() = FaceKey("F1", plate.faces.maxBy { face -> (face.surface as? Plane)?.frame?.z?.z ?: -2.0 })
     private val height get() = (top.face.surface as Plane).frame.origin.z
 

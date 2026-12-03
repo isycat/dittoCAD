@@ -27,7 +27,7 @@ class OpenedFileAtRestTest {
         .adding("round", BlendFeature((0..3).map { EdgeReference(FaceReference("F1.side$it"), FaceReference("F1.top")) }, "3 mm")).first
 
     private fun read(): Document {
-        val body = Evaluator().evaluate(rounded).bodies.values.single()
+        val body = Evaluator().evaluate(rounded).solids.values.single()
         val step = StepExport.write("block", listOf(StepSolid("block", body)), "")
         return StepDocuments.read(step, "block.step", asDocument = false).document
     }
@@ -63,7 +63,7 @@ class OpenedFileAtRestTest {
         val fillet = session.part.features.single { it.definition is BlendFeature }.id
         session.deleteAsking(setOf(fillet))
         assertEquals(listOf("block"), session.part.features.map { it.name })
-        val body = session.evaluation.bodies.values.single()
+        val body = session.evaluation.solids.values.single()
         assertTrue(body.faces.none { it.surface is Cylinder }, "no round left on the solid")
         assertTrue(abs(body.properties.volume - 40.0 * 30.0 * 20.0) < 1e-3, "volume ${body.properties.volume}")
     }

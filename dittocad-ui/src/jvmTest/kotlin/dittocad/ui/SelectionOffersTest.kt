@@ -110,7 +110,7 @@ class SelectionOffersTest {
         val plate = FeatureId("F1")
         private val pickables = Pickables(session.view.shown)
 
-        fun corner(x: Double, y: Double, z: Double): VertexKey = session.evaluation.bodies.getValue(BodyId("F1")).edges
+        fun corner(x: Double, y: Double, z: Double): VertexKey = session.evaluation.solids.getValue(BodyId("F1")).edges
             .flatMap { listOf(it.startVertex, it.endVertex) }.first { it.position == Vec3(x, y, z) }.let { VertexKey("F1", it, emptySet()) }
 
         fun edge(from: Vec3, to: Vec3): EdgeKey = pickables.edges.map { it.key }.first { key ->

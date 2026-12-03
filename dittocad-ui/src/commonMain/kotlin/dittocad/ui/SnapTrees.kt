@@ -217,7 +217,7 @@ class SnapTrees(val scene: Scene, previous: SnapTrees? = null) {
         val box: DoubleArray? by lazy {
             val own = snaps.box ?: return@lazy null
             val placed = move?.placed(Aabb(Vec3(own[0], own[1], own[2]), Vec3(own[3], own[4], own[5]))) ?: return@lazy own
-            doubleArrayOf(placed.min.x, placed.min.y, placed.min.z, placed.max.x, placed.max.y, placed.max.z)
+            doubleArrayOf(placed.minX, placed.minY, placed.minZ, placed.maxX, placed.maxY, placed.maxZ)
         }
 
         /** [point], of its volume's own frame, where it is drawn. */

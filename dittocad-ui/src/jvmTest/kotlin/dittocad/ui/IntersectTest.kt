@@ -39,7 +39,7 @@ class IntersectTest {
         // The hole's cylinder, radius 8 mm, stands on the plate's edge at x = 70: half of it lies in each body.
         val half = PI * 8.0 * 8.0 / 2 * 20.0
         listOf(BodyId("F1"), BodyId("F2/block")).forEach { body ->
-            val volume = MassProperties.of(session.evaluation.bodies.getValue(body)).volume
+            val volume = MassProperties.of(session.evaluation.solids.getValue(body)).volume
             assertTrue(abs(volume - half) < 1e-9 * half, "$body keeps $volume, not $half")
         }
         onAllNodesWithContentDescription("Intersect").fetchSemanticsNodes().let { assertTrue(it.isNotEmpty(), "its row's icon names it") }

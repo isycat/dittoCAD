@@ -54,7 +54,7 @@ class PathPatternTest {
 
     private fun evaluate(part: Part): Evaluation = Evaluator().evaluate(part).also { evaluation ->
         assertEquals(emptyList(), evaluation.problems)
-        evaluation.bodies.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
+        evaluation.solids.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
     }
 
     private fun assertNear(expected: Double, actual: Double, what: String) =
@@ -67,17 +67,17 @@ class PathPatternTest {
         val evaluation = evaluate(part)
         val length = 30.0 + PI * 10.0 / 2
         val second = evaluation.bodies.getValue(BodyId("${pattern.value}/2")).bounds
-        assertNear(length / 3, second.min.x, "the second a third of the way, on the line")
-        assertNear(0.0, second.min.y, "the second a third of the way, on the line")
+        assertNear(length / 3, second.minX, "the second a third of the way, on the line")
+        assertNear(0.0, second.minY, "the second a third of the way, on the line")
         // The third two thirds of the way: past the line's 30 mm, the rest round the arc.
         val turned = (2 * length / 3 - 30.0) / 10.0
         val third = evaluation.bodies.getValue(BodyId("${pattern.value}/3")).bounds
-        assertNear(30.0 + 10.0 * sin(turned), third.min.x, "the third round the arc")
-        assertNear(10.0 - 10.0 * cos(turned), third.min.y, "the third round the arc")
+        assertNear(30.0 + 10.0 * sin(turned), third.minX, "the third round the arc")
+        assertNear(10.0 - 10.0 * cos(turned), third.minY, "the third round the arc")
         val last = evaluation.bodies.getValue(BodyId("${pattern.value}/4")).bounds
-        assertNear(40.0, last.min.x, "the last copy at the path's end")
-        assertNear(10.0, last.min.y, "the last copy at the path's end")
-        assertNear(64.0, MassProperties.of(evaluation.bodies.getValue(BodyId("${pattern.value}/4"))).volume, "each a cube")
+        assertNear(40.0, last.minX, "the last copy at the path's end")
+        assertNear(10.0, last.minY, "the last copy at the path's end")
+        assertNear(64.0, MassProperties.of(evaluation.solids.getValue(BodyId("${pattern.value}/4"))).volume, "each a cube")
     }
 
     @Test
@@ -86,25 +86,25 @@ class PathPatternTest {
         val following = evaluate(patterned(sketch, { Placement.Path(it, curves, follows = true) }).first)
         val last = following.bodies.getValue(BodyId("F3/3")).bounds
         // At the end the path runs along +Y, a quarter turn on from +X: the cube turns about Z through (40, 10).
-        assertNear(36.0, last.min.x, "turned a quarter about the path's end")
-        assertNear(10.0, last.min.y, "turned a quarter about the path's end")
+        assertNear(36.0, last.minX, "turned a quarter about the path's end")
+        assertNear(10.0, last.minY, "turned a quarter about the path's end")
         val back = evaluate(patterned(sketch, { Placement.Path(it, curves, reversed = true) }).first)
         // Reversed, the path starts at (40, 10): the last copy moves by (0, 0) - (40, 10).
-        assertNear(-40.0, back.bodies.getValue(BodyId("F3/3")).bounds.min.x, "the last copy at the other end")
+        assertNear(-40.0, back.bodies.getValue(BodyId("F3/3")).bounds.minX, "the last copy at the other end")
     }
 
     @Test
     fun overADistanceTheLastLandsThereAndRoundACircleTheCopiesShareIt() {
         val (sketch, curves) = bend()
         val short = evaluate(patterned(sketch, { Placement.Path(it, curves, distance = "20 mm") }).first)
-        assertNear(20.0, short.bodies.getValue(BodyId("F3/3")).bounds.min.x, "the last 20 mm along")
+        assertNear(20.0, short.bodies.getValue(BodyId("F3/3")).bounds.minX, "the last 20 mm along")
         var round = SketchDefinition()
         val centre = round.addingPoint(0.0, 0.0).also { round = it.first }.second
         val circle = round.addingCurve { SketchCurve.Circle(it, centre, 20.0) }.also { round = it.first }.second
         val ring = evaluate(patterned(round, { Placement.Path(it, listOf(circle)) }, count = "4").first)
         // Round a closed path the four share it: a quarter each, from the circle's point on +X.
-        assertNear(-40.0, ring.bodies.getValue(BodyId("F3/3")).bounds.min.x, "halfway round, moved from (20, 0) to (-20, 0)")
-        assertNear(20.0, ring.bodies.getValue(BodyId("F3/2")).bounds.min.y, "a quarter round, moved to (0, 20)")
+        assertNear(-40.0, ring.bodies.getValue(BodyId("F3/3")).bounds.minX, "halfway round, moved from (20, 0) to (-20, 0)")
+        assertNear(20.0, ring.bodies.getValue(BodyId("F3/2")).bounds.minY, "a quarter round, moved to (0, 20)")
         assertEquals(4, ring.bodies.size, "the cube and three copies, none on another")
     }
 
@@ -141,7 +141,7 @@ class PathPatternTest {
         places.forEach { place ->
             val (unlinked, copy) = assertNotNull(part.unlinkingCopy(pattern, place, before), "copy $place")
             val after = evaluate(unlinked)
-            val (old, new) = before.bodies.getValue(BodyId("${pattern.value}/$place")) to after.bodies.getValue(BodyId.of(copy))
+            val (old, new) = before.solids.getValue(BodyId("${pattern.value}/$place")) to after.solids.getValue(BodyId.of(copy))
             assertTrue(
                 old.bounds.min.distanceTo(new.bounds.min) <= 1e-6 && old.bounds.max.distanceTo(new.bounds.max) <= 1e-6,
                 "copy $place",

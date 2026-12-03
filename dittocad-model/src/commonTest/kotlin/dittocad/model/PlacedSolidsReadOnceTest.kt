@@ -14,6 +14,8 @@ import dittocad.model.document.Document
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.PartId
 import dittocad.model.evaluation.Evaluator
+import dittocad.model.evaluation.LaidOut
+import dittocad.model.evaluation.RawPlacing
 import dittocad.model.exchange.StepDocuments
 import kotlin.math.abs
 import kotlin.test.Test
@@ -25,6 +27,7 @@ import kotlin.test.assertTrue
  * and curves, however many placements there are, and each part still holds the file's fillet and chamfer as its rows,
  * at the file's sizes.
  */
+@OptIn(RawPlacing::class)
 class PlacedSolidsReadOnceTest {
     private val step: String = run {
         val block = Solids.box(Vec3(10.0, 8.0, 6.0), "b", Frame.WORLD).orThrow()
@@ -57,13 +60,19 @@ class PlacedSolidsReadOnceTest {
         val evaluator = Evaluator()
         evaluator.readAhead(document)
         val before = MovedCopies.moved
-        val bodies = document.parts.map { part ->
+        val (bodiesBefore, laidOut) = MovedCopies.bodies to LaidOut.count
+        val volumes = document.parts.map { part ->
             val evaluated = evaluator.evaluate(document, part.id)
             assertTrue(evaluated.problems.isEmpty(), "${evaluated.problems}")
             assertEquals(2, part.features.count { it.definition is BlendFeature }, "the file's fillet and chamfer are rows")
             evaluated.bodies.values.single()
         }
         val moved = MovedCopies.moved - before
+        assertEquals(0L, LaidOut.count - laidOut, "volumes laid out evaluating $placements placements")
+        assertEquals(0L, MovedCopies.bodies - bodiesBefore, "bodies laid out evaluating $placements placements")
+        assertEquals(1, volumes.map { it.solidRead() }.distinct().size, "every part's volume stands as the one solid read")
+        assertTrue(volumes.all { it.own != null }, "each part's volume is carried into its part")
+        val bodies = volumes.map { it.laidOut() }
         assertEquals(1, bodies.map { it.motion?.source }.distinct().size, "every part's volume is the one solid placed")
         assertTrue(bodies.none { it.motion?.transform == Transform.IDENTITY }, "each solid is placed in its part")
         return moved

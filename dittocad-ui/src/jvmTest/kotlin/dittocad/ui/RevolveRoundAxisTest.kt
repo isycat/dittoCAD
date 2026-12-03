@@ -47,7 +47,7 @@ class RevolveRoundAxisTest {
     // Where the axes of the round faces of what [revolve] made cross the XZ plane, along X.
     private fun axesAt(revolve: FeatureId): List<Double> {
         val made = assertIs<FeatureOutcome.Done>(session.evaluation.outcomes[revolve]).created.single()
-        return session.evaluation.bodies.getValue(made).faces.mapNotNull { (it.surface as? Cylinder)?.frame?.origin?.x }
+        return session.evaluation.solids.getValue(made).faces.mapNotNull { (it.surface as? Cylinder)?.frame?.origin?.x }
     }
 
     private fun pickShaft(revolve: FeatureId) {

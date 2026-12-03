@@ -50,7 +50,7 @@ import kotlin.test.assertTrue
 class SketchLinksTest {
     private fun evaluate(part: Part): Evaluation = Evaluator().evaluate(part).also { assertEquals(emptyList(), it.problems) }
 
-    private fun bodyOf(evaluation: Evaluation, feature: FeatureId) = evaluation.bodies.getValue(BodyId(feature.value))
+    private fun bodyOf(evaluation: Evaluation, feature: FeatureId) = evaluation.solids.getValue(BodyId(feature.value))
 
     private fun assertNear(expected: Double, actual: Double, what: String) =
         assertTrue(abs(expected - actual) <= 1e-6 * maxOf(1.0, abs(expected)), "$what: expected $expected, got $actual")
@@ -125,7 +125,7 @@ class SketchLinksTest {
             val definition = (feature.definition as SketchFeature).sketch
             feature.copy(definition = SketchFeature(definition.copy(origin = listOf("0 mm", "0 mm", "7 mm"))))
         }
-        assertNear(7.0, bodyOf(evaluate(moved), raised).bounds.min.z, "the child sketch rose with its parent")
+        assertNear(7.0, bodyOf(evaluate(moved), raised).bounds.minZ, "the child sketch rose with its parent")
         val shifted = moved.updating(child) { feature ->
             val definition = (feature.definition as SketchFeature).sketch
             feature.copy(definition = SketchFeature(definition.copy(origin = listOf("5 mm", "0 mm", "0 mm"))))
@@ -172,12 +172,12 @@ class SketchLinksTest {
         val (sketched, sketch) = part.adding("on top", SketchFeature(square.copy(origin = listOf("3 mm", "4 mm", "0 mm"))))
         val (raised, boss) = sketched.adding("boss", ExtrudeFeature(ProfileDefinition.Sketched(sketch), "2 mm"))
         val first = bodyOf(evaluate(raised), boss).bounds
-        assertNear(10.0, first.min.z, "on the plate's top")
+        assertNear(10.0, first.minZ, "on the plate's top")
         val thicker = raised.updating(plate) { feature ->
             feature.copy(definition = (feature.definition as ExtrudeFeature).copy(distance = "12 mm"))
         }
         val moved = bodyOf(evaluate(thicker), boss).bounds
-        assertNear(12.0, moved.min.z, "the plate thicker, the sketch on its top rose with it")
+        assertNear(12.0, moved.minZ, "the plate thicker, the sketch on its top rose with it")
         assertNear(first.size.length, moved.size.length, "the same square, moved by 3 and 4 within the face")
         assertEquals(listOf(Link.Face(FaceLink(BodyId(plate.value), "${plate.value}.top"))), raised.linksOf(sketch))
     }
@@ -231,7 +231,7 @@ class SketchLinksTest {
             feature.copy(definition = ConstructionFeature(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "50 mm"))))
         }
         // The top plane moved up; the prism's frozen end stayed where the plane was.
-        assertNear(40.0, bodyOf(evaluate(moved), prism).bounds.max.z, "frozen at 40 mm")
+        assertNear(40.0, bodyOf(evaluate(moved), prism).bounds.maxZ, "frozen at 40 mm")
         assertNull(mirrored.unlinking(prism, Link.Face(FaceLink(BodyId("F1"), "F1.top")), evaluation), "no such link")
     }
 

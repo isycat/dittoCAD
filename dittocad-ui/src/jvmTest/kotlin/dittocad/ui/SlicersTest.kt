@@ -159,8 +159,10 @@ class SlicersTest {
         val workspace = Workspace(session, documentFiles = NoFiles, slicerLauncher = launcher)
         setContent { App(workspace) }
         session.addPart()
+        val rests = session.rests
         held.runBehind()
         val ahead = session.printMeshes
+        assertTrue(session.rests > rests, "come to rest once meshed ahead, what the meshing read let go")
         assertTrue(ahead.madeNow > 0 && ahead.byBody.isNotEmpty(), "meshed ahead")
         assertTrue(workspace.runCommand(Commands.SEND_TO_SLICER))
         waitUntil(timeoutMillis = HANDED_OFF) { launcher.sent.size == 1 }

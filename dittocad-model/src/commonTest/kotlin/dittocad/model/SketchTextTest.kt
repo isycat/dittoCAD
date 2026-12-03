@@ -41,9 +41,9 @@ class SketchTextTest {
         val document = part.adding("raised", ExtrudeFeature(ProfileDefinition.Sketched(sketch), "2 mm")).first
         val evaluation = Evaluator().evaluate(document)
         assertEquals(emptyList(), evaluation.problems)
-        val body = evaluation.bodies.values.single()
+        val body = evaluation.solids.values.single()
         assertTrue(MassProperties.of(body).volume > 0.0)
-        assertTrue(kotlin.math.abs(body.bounds.max.y - body.bounds.min.y - 10.0) < 0.2, "capitals 10 mm tall: ${body.bounds}")
-        assertTrue(kotlin.math.abs(body.bounds.min.y - 5.0) < 0.2, "standing on the anchor's line: ${body.bounds}")
+        assertTrue(kotlin.math.abs(body.bounds.maxY - body.bounds.minY - 10.0) < 0.2, "capitals 10 mm tall: ${body.bounds}")
+        assertTrue(kotlin.math.abs(body.bounds.minY - 5.0) < 0.2, "standing on the anchor's line: ${body.bounds}")
     }
 }

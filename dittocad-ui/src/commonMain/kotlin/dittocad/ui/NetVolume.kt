@@ -43,7 +43,8 @@ internal fun Session.netVolume(selection: Selection = view.selection): NetVolume
     val rows = selection.rows.filter(::standsForVolumes)
     if (rows.isEmpty()) return null
     val (cuts, rest) = rows.partition { row -> row is Selection.Feature && cutOf(row) != null }
-    val solids = rest.flatMap { view.bodiesOf(it) }.distinct().mapNotNull { evaluation.bodies[it] }
+    // A volume measures the same where its solid stands as where it is placed.
+    val solids = rest.flatMap { view.bodiesOf(it) }.distinct().mapNotNull { evaluation.bodies[it]?.solid }
     val cutting = cuts.mapNotNull { cutOf(it as Selection.Feature) }
     // While a drag goes on, what was measured last is shown, and what it comes to is measured once it ends: each step
     // measured the volume edited anew, a step's worth of work aside, however long the drag.
@@ -72,8 +73,8 @@ private fun Session.cutOf(feature: Selection.Feature): Pair<List<Body>, List<Bod
     if (part.featureOrNull(feature.id)?.definition?.operation !is Operation.Cut) return null
     val after = evaluation.featureBodies[feature.id] ?: return null
     val earlier = evaluation.order.takeWhile { it != feature.id }.asReversed()
-    val before = after.keys.mapNotNull { body -> earlier.firstNotNullOfOrNull { evaluation.featureBodies[it]?.get(body) } }
-    return before to after.values.toList()
+    val before = after.keys.mapNotNull { body -> earlier.firstNotNullOfOrNull { evaluation.featureBodies[it]?.get(body)?.solid } }
+    return before to after.values.map { it.solid }
 }
 
 /**
@@ -224,7 +225,7 @@ private fun inside(a: Aabb, b: Aabb): Boolean {
     if (!a.overlaps(b)) return false
     val shared = a.intersection(b)
     val least = Tolerance.DEFAULT.linear
-    return shared.max.x - shared.min.x > least && shared.max.y - shared.min.y > least && shared.max.z - shared.min.z > least
+    return shared.maxX - shared.minX > least && shared.maxY - shared.minY > least && shared.maxZ - shared.minZ > least
 }
 
 private const val VOLUME = "Volume"

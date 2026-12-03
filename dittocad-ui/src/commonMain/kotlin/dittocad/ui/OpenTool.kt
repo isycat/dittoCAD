@@ -20,6 +20,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.locationHolderOf
 import dittocad.model.evaluation.FeatureOutcome
+import dittocad.model.evaluation.direction
 import dittocad.model.evaluation.makerOf
 
 /**
@@ -349,8 +350,11 @@ private fun Session.facesPlacedOf(feature: FeatureId): Document? {
 /** [document] with [face]'s own place moved [distance] along its normal, where [held] holds it on the volume that made it. */
 private fun Session.placedFace(document: Document, held: Part, face: FaceReference, distance: Double): Document? {
     val name = FaceName(face.value)
-    val shown = evaluation.bodies.values.firstNotNullOfOrNull { it.faceNamed(name) }?.takeIf { it.surface is Plane }
+    // Found on the solid where it stands, its normal alone carried into the part.
+    val (volume, shown) = evaluation.bodies.values.firstNotNullOfOrNull { volume -> volume.solid.faceNamed(name)?.let { volume to it } }
+        ?.takeIf { it.second.surface is Plane } ?: return null
     val own = held.featureOrNull(makerOf(name))
     val holds = own != null && held.locationHolderOf(face)?.id == own.id && faceMoveLevel(name) == own.element
-    return shown?.takeIf { holds }?.let { faceMoved(document, Mover.Face(face, null), it.normalAt(it.edges.first().midpoint) * distance) }
+    val normal = shown.normalAt(shown.edges.first().midpoint).let(volume::direction)
+    return if (holds) faceMoved(document, Mover.Face(face, null), normal * distance) else null
 }

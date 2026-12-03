@@ -73,7 +73,7 @@ private fun Anchor.fixedIn(part: PartId, there: Evaluation, into: Transform): An
     if (this is Anchor.Turned) {
         return Anchor.Turned(part, from.fixedIn(part, there, into) ?: return null, about.fixedIn(part, there, into) ?: return null)
     }
-    val carrier = carrier(there.bodies, there.datums) ?: return null
+    val carrier = carrier(there.bodies.laidOutView(), there.datums) ?: return null
     val at = into.point(carrier.at)
     val way = carrier.way?.let { into.direction(it) } ?: return fixedAt(part, at)
     return Anchor.Between(part, listOf(fixedAt(part, at), fixedAt(part, at + way)), share = 0.0)

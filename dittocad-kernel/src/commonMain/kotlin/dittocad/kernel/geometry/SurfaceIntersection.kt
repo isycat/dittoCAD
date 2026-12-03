@@ -991,7 +991,7 @@ private fun lineTouched(cone: Cone, other: Surface, tolerance: Tolerance, region
     val d = z + (x * cos(line) + y * sin(line)) * slope
     val far = { low: Double, high: Double, at: Double -> maxOf(abs(low - at), abs(high - at)) }
     val farthest =
-        Vec3(far(region.min.x, region.max.x, apex.x), far(region.min.y, region.max.y, apex.y), far(region.min.z, region.max.z, apex.z))
+        Vec3(far(region.minX, region.maxX, apex.x), far(region.minY, region.maxY, apex.y), far(region.minZ, region.maxZ, apex.z))
     val reach = farthest.length / d.length
     // The stretch of the line on both surfaces as they are, each cone one nappe: past its apex the line runs on the
     // other, which is no part of it.

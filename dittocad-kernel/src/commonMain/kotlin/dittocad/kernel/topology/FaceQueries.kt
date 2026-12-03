@@ -80,6 +80,7 @@ internal fun Edge.crossings(scan: Scan): List<Double> {
     val turns = when (val traced = curve) {
         is IntersectionCurve -> traced.stopsAcross(scan.normal, scan::offset, start, end)
         is TouchingBranch -> traced.stopsAcross(scan.normal, scan::offset, start, end)
+        is ContactCurve -> traced.stopsAcross(scan.normal, scan::offset, start, end)
         else -> extremes(scan.normal)
     }
     // In arrays, and a list made only for a crossing found: every edge of a face is asked at every scan across it.

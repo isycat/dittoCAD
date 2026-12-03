@@ -37,7 +37,7 @@ class MeasuredSizesTypedTest {
         return Session(sketched.adding("disc", ExtrudeFeature(ProfileDefinition.Sketched(sketch), "10 mm")).first, "disc")
     }
 
-    private fun Session.volume() = evaluation.bodies.values.sumOf { MassProperties.of(it).volume }
+    private fun Session.volume() = evaluation.solids.values.sumOf { MassProperties.of(it).volume }
 
     private fun Session.top(): FaceKey = scene.faces.single { key ->
         val up = (key.face.surface as? Plane)?.frame?.z?.let { it.z > 0.5 } == true
@@ -63,7 +63,7 @@ class MeasuredSizesTypedTest {
     fun aRoundEdgesRadiusIsTypedAndSetsTheDisc() {
         val session = disc()
         val rim = session.top().face.edges.single { it.curve is Circle }
-        val faces = session.evaluation.bodies.getValue(BodyId("F2")).faces.filter { rim in it.edges }.map { it.name }.toSet()
+        val faces = session.evaluation.solids.getValue(BodyId("F2")).faces.filter { rim in it.edges }.map { it.name }.toSet()
         session.view.select(Selection.Edges(listOf(EdgeKey("F2", rim, faces))))
         val size = assertNotNull(session.pickedSpanSize(), "the rim's radius is typed into")
         assertTrue(size.annotation is Annotation.Radius)

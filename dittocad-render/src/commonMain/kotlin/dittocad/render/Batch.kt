@@ -138,6 +138,12 @@ internal class HeldBody(mesh: BodyMesh, val slot: Int, val range: BodyRange) {
     val triangles: Long = (range.indices / TRIANGLE_CORNERS).toLong()
 }
 
+/**
+ * A body's mesh as batches hold it, and whether it is drawn under a placement that [reflects]: a reflection turns its
+ * triangles round, and what leaves out back faces is fixed for a draw, so it is held only by a batch of its hand.
+ */
+internal class HandedMesh(val mesh: BodyMesh, val reflects: Boolean)
+
 /** Where the bodies a batch holds lie in its buffers, a range each in place order, and how many lines each part holds. */
 internal class BatchLayout(val meshes: List<BodyMesh>, val ranges: List<BodyRange>, val parts: IntArray) {
     val vertices: Int = ranges.sumOf { it.vertices }
@@ -156,9 +162,9 @@ private fun bytesOf(count: Int, floats: Int): Long = count.toLong() * floats * F
  * slots from [base] on, one each in order, which its draws add the place to. Its corners, indices and lines are in GPU
  * buffers alone: uploaded from the [run] it is made of, let go once the GPU holds it, or, made of other batches,
  * written there by copies on the GPU ([BatchJoins]). A body that leaves it is left out by its slot ([Slots.hide]) until
- * the batch is made again.
+ * the batch is made again. Its bodies are all drawn under placements that [reflect][reflects], or none is.
  */
-internal class Batch(layout: BatchLayout, val base: Int, culling: LineCulling?, run: BatchRun?) : Node("batch") {
+internal class Batch(layout: BatchLayout, val base: Int, culling: LineCulling?, run: BatchRun?, val reflects: Boolean) : Node("batch") {
     /** The slot of each body the batch holds, and the mesh it was given for it. */
     val held: List<HeldBody> = layout.meshes.mapIndexed { place, mesh -> HeldBody(mesh, base + place, layout.ranges[place]) }
 
@@ -272,9 +278,9 @@ internal class Batch(layout: BatchLayout, val base: Int, culling: LineCulling?, 
     }
 
     companion object {
-        /** A batch of [run]'s meshes, uploaded from it, its bodies' slots from [base] on. */
-        fun of(run: BatchRun, base: Int, culling: LineCulling?): Batch =
-            Batch(BatchLayout(run.meshes, run.ranges, run.lines.map { it.numInstances }.toIntArray()), base, culling, run)
+        /** A batch of [run]'s meshes, uploaded from it, its bodies' slots from [base] on, drawn under placements that [reflects] or not. */
+        fun of(run: BatchRun, base: Int, culling: LineCulling?, reflects: Boolean = false): Batch =
+            Batch(BatchLayout(run.meshes, run.ranges, run.lines.map { it.numInstances }.toIntArray()), base, culling, run, reflects)
     }
 }
 
@@ -331,10 +337,10 @@ private class LinePart(val count: Int, given: MeshInstanceList<LineCorner>?, cul
 
 /**
  * The batches a view's bodies are drawn in, and each body's slot. A scene is given its bodies' meshes in order: each
- * takes the slot of a body of the same mesh already held, so turning, moving or editing the model keeps what is held;
- * the meshes none holds are made into one new batch. Batches left with nothing shown are released, and the batches are
- * made into one where there are many or most of what they hold has left: copied into it on the GPU ([joins]), only the
- * bodies of a batch that cannot be copied so worked out again.
+ * takes the slot of a body of the same mesh and hand already held, so turning, moving or editing the model keeps what is
+ * held; the meshes none holds are made into a new batch of each hand. Batches left with nothing shown are released, and
+ * the batches are made into one of each hand where there are many or most of what they hold has left: copied into it on
+ * the GPU ([joins]), only the bodies of a batch that cannot be copied so worked out again.
  */
 internal class Batches(
     private val parent: Node,
@@ -353,9 +359,11 @@ internal class Batches(
     var uploads = 0
         private set
 
-    /** The batches' faces meshes, which the seen-faces pass draws. */
-    var faces: Set<Mesh<*>> = emptySet()
-        private set
+    /** The batches' faces meshes, which the seen-faces pass draws, and whether each is of bodies drawn reflected. */
+    private var faces: Map<Mesh<*>, Boolean> = emptyMap()
+
+    /** Whether [mesh], a batch's faces, is of bodies drawn under placements that reflect; null where it is no batch's faces. */
+    fun reflects(mesh: Mesh<*>): Boolean? = faces[mesh]
 
     /** The highest slot taken so far. */
     val slotsUsed: Int get() = next
@@ -363,7 +371,7 @@ internal class Batches(
     /**
      * Slots for [meshes], a body's each in order, and the slots no body has now, whose batches must leave them out.
      */
-    fun hold(meshes: List<BodyMesh>): Pair<IntArray, List<Int>> {
+    fun hold(meshes: List<HandedMesh>): Pair<IntArray, List<Int>> {
         val plan = planFor(meshes)
         val slots = plan.slots
         if (plan.remake) {
@@ -388,33 +396,36 @@ internal class Batches(
      * where the batches would be made into one, those of batches that cannot be copied on the GPU. Found as [hold]
      * finds them, and nothing changed: what to work out aside before it is held.
      */
-    fun toJoin(meshes: List<BodyMesh>): List<BodyMesh> {
+    fun toJoin(meshes: List<HandedMesh>): List<BodyMesh> {
         val plan = planFor(meshes)
-        if (!plan.remake) return plan.fresh.map { meshes[it] }
+        if (!plan.remake) return plan.fresh.map { meshes[it].mesh }
         val taken = plan.slots.toHashSet()
         val again = all.filterNot {
             joins != null && it.joinable
         }.flatMap { batch -> batch.held.filter { it.slot in taken } }.map { it.slot }.toSet()
-        return meshes.filterIndexed { index, _ -> plan.slots[index] < 0 || plan.slots[index] in again }
+        return meshes.filterIndexed { index, _ -> plan.slots[index] < 0 || plan.slots[index] in again }.map { it.mesh }
     }
 
     /** Of [meshes], the slots of those held already, the indices of the rest, and whether the batches are made into one. */
     private class Plan(val slots: IntArray, val fresh: List<Int>, val remake: Boolean)
 
-    private fun planFor(meshes: List<BodyMesh>): Plan {
-        val spare = HashMap<BodyMesh, ArrayDeque<Int>>()
-        all.forEach { batch -> batch.held.forEach { body -> body.mesh?.let { spare.getOrPut(it) { ArrayDeque() }.addLast(body.slot) } } }
+    private fun planFor(meshes: List<HandedMesh>): Plan {
+        val spare = HashMap<Pair<BodyMesh, Boolean>, ArrayDeque<Int>>()
+        all.forEach { batch ->
+            batch.held.forEach { body -> body.mesh?.let { spare.getOrPut(it to batch.reflects) { ArrayDeque() }.addLast(body.slot) } }
+        }
         val slots = IntArray(meshes.size) { -1 }
         val fresh = ArrayList<Int>()
-        meshes.forEachIndexed { index, mesh ->
-            val slot = spare[mesh]?.removeFirstOrNull()
+        meshes.forEachIndexed { index, held ->
+            val slot = spare[held.mesh to held.reflects]?.removeFirstOrNull()
             if (slot != null) slots[index] = slot else fresh += index
         }
         val taken = slots.toHashSet()
         val kept = all.filter { batch -> batch.held.any { it.slot in taken } }
-        val count = kept.size + if (fresh.isEmpty()) 0 else 1
-        // The new batch's bodies all show.
-        val shown = shownTriangles(kept, taken) + fresh.sumOf { trianglesOf(meshes[it]).toLong() }
+        // A new batch of each hand among the fresh.
+        val count = kept.size + fresh.map { meshes[it].reflects }.distinct().size
+        // The new batches' bodies all show.
+        val shown = shownTriangles(kept, taken) + fresh.sumOf { trianglesOf(meshes[it].mesh).toLong() }
         return Plan(slots, fresh, count > MOST_BATCHES || unshownTriangles(kept, taken) > shown)
     }
 
@@ -423,19 +434,27 @@ internal class Batches(
      * copied into new batches there, each as big as one storage buffer binds; the rest, and the [fresh] meshes no batch
      * holds, are worked out into new batches. Writes each mesh's slot into [slots], where it held its old one.
      */
-    private fun join(meshes: List<BodyMesh>, slots: IntArray, fresh: List<Int>) {
+    private fun join(meshes: List<HandedMesh>, slots: IntArray, fresh: List<Int>) {
         val indexOf = HashMap<Int, Int>().also { at -> slots.forEachIndexed { index, slot -> if (slot >= 0) at[slot] = index } }
         val (copied, again) = all.partition { joins != null && it.joinable }
         val worked = fresh + again.flatMap { batch -> batch.held.mapNotNull { indexOf[it.slot] } }
-        val moved = copied.flatMap { batch -> batch.held.filter { it.slot in indexOf }.map { batch to it } }
         val old = all.toList()
-        val copies = if (joins != null) copyInto(moved, slots, indexOf, joins) else emptyList()
+        // Each hand's bodies copied into batches of that hand alone.
+        val copies = if (joins == null) {
+            emptyList()
+        } else {
+            copied.groupBy { it.reflects }.flatMap { (reflects, batches) ->
+                val moved = batches.flatMap { batch -> batch.held.filter { it.slot in indexOf }.map { batch to it } }
+                copyInto(moved, slots, indexOf, joins, reflects)
+            }
+        }
+        val moved = copied.sumOf { batch -> batch.held.count { it.slot in indexOf } }
         if (worked.isNotEmpty()) {
             val made = made(worked.map { meshes[it] })
             worked.forEachIndexed { place, index -> slots[index] = made[place] }
         }
         old.forEach { batch -> if (batch in copied) leave(batch) else remove(batch) }
-        joins?.start(copies, copied, moved.size)
+        joins?.start(copies, copied, moved)
     }
 
     /** Copies [moved], the bodies shown of batches copied on the GPU, into new batches, as few as bind them; their slots into [slots]. */
@@ -444,6 +463,7 @@ internal class Batches(
         slots: IntArray,
         indexOf: Map<Int, Int>,
         joins: BatchJoins,
+        reflects: Boolean,
     ): List<BatchJoins.Copy> {
         val copies = ArrayList<BatchJoins.Copy>()
         var start = 0
@@ -460,7 +480,7 @@ internal class Batches(
                 indices += range.indices
                 end++
             }
-            copies += copyGroup(moved.subList(start, end), slots, indexOf, joins)
+            copies += copyGroup(moved.subList(start, end), slots, indexOf, joins, reflects)
             start = end
         }
         return copies
@@ -472,6 +492,7 @@ internal class Batches(
         slots: IntArray,
         indexOf: Map<Int, Int>,
         joins: BatchJoins,
+        reflects: Boolean,
     ): List<BatchJoins.Copy> {
         val most = minOf(packs.mostLines, MOST_LINES)
         var vertexAt = 0
@@ -487,7 +508,7 @@ internal class Batches(
             }
         }
         val meshes = group.map { (_, body) -> checkNotNull(body.mesh) { "a body shown keeps its mesh" } }
-        val batch = Batch(BatchLayout(meshes, ranges, parts.toIntArray()), take(group.size), culling, run = null)
+        val batch = Batch(BatchLayout(meshes, ranges, parts.toIntArray()), take(group.size), culling, run = null, reflects)
         val copies = group.indices.groupBy { group[it].first }.flatMap { (from, places) ->
             fun moved(place: Int) = group[place].second
             val vertices = places.map {
@@ -534,24 +555,27 @@ internal class Batches(
     }
 
     /**
-     * New batches of [meshes]: one of each run made ahead within them ([BodyPacks.runsWithin]), and one of the rest,
-     * worked out here. Each mesh's slot, in order.
+     * New batches of [meshes], of each hand among them: one of each run made ahead within that hand's
+     * ([BodyPacks.runsWithin]), and one of the rest, worked out here. Each mesh's slot, in order.
      */
-    private fun made(meshes: List<BodyMesh>): IntArray {
+    private fun made(meshes: List<HandedMesh>): IntArray {
         val slots = IntArray(meshes.size) { -1 }
-        val at = HashMap<BodyMesh, ArrayDeque<Int>>()
-        meshes.forEachIndexed { index, mesh -> at.getOrPut(mesh) { ArrayDeque() }.addLast(index) }
-        for (run in packs.runsWithin(meshes)) {
-            val batch = Batch.of(run, take(run.meshes.size), culling)
-            // A mesh of the run the scene no longer has is held unshown, its slot taken by no body.
-            run.meshes.forEachIndexed { place, mesh -> at[mesh]?.removeFirstOrNull()?.let { slots[it] = batch.base + place } }
-            add(batch)
-        }
-        val rest = meshes.indices.filter { slots[it] < 0 }
-        if (rest.isNotEmpty()) {
-            val batch = Batch.of(packs.runOf(rest.map { meshes[it] }), take(rest.size), culling)
-            rest.forEachIndexed { place, index -> slots[index] = batch.base + place }
-            add(batch)
+        for ((reflects, indices) in meshes.indices.groupBy { meshes[it].reflects }) {
+            val handed = indices.map { meshes[it].mesh }
+            val at = HashMap<BodyMesh, ArrayDeque<Int>>()
+            indices.forEach { index -> at.getOrPut(meshes[index].mesh) { ArrayDeque() }.addLast(index) }
+            for (run in packs.runsWithin(handed)) {
+                val batch = Batch.of(run, take(run.meshes.size), culling, reflects)
+                // A mesh of the run the scene no longer has is held unshown, its slot taken by no body.
+                run.meshes.forEachIndexed { place, mesh -> at[mesh]?.removeFirstOrNull()?.let { slots[it] = batch.base + place } }
+                add(batch)
+            }
+            val rest = indices.filter { slots[it] < 0 }
+            if (rest.isNotEmpty()) {
+                val batch = Batch.of(packs.runOf(rest.map { meshes[it].mesh }), take(rest.size), culling, reflects)
+                rest.forEachIndexed { place, index -> slots[index] = batch.base + place }
+                add(batch)
+            }
         }
         uploads += meshes.size
         return slots
@@ -595,7 +619,7 @@ internal class Batches(
         all += batch
         parent.addNode(batch)
         made(batch)
-        faces = all.map { it.faces }.toSet()
+        faces = all.associate { it.faces to it.reflects }
     }
 
     /** Takes [batch] out of what is drawn and culled, and frees its slots: released now, or once copied from ([BatchJoins.settle]). */
@@ -604,7 +628,7 @@ internal class Batches(
         parent.removeNode(batch)
         batch.stopCulling()
         give(batch.base, batch.held.size)
-        faces = all.map { it.faces }.toSet()
+        faces = all.associate { it.faces to it.reflects }
     }
 
     private fun remove(batch: Batch) {

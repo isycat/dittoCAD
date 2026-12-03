@@ -20,6 +20,7 @@ import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.PartPlaceSolving
 import dittocad.model.evaluation.facePointAt
+import dittocad.model.evaluation.laidOut
 import dittocad.model.evaluation.partPlaceReads
 import dittocad.numbers.Notation
 import kotlin.math.PI
@@ -45,13 +46,15 @@ class PartPlaceSolvingTest {
 
     private fun bodiesOf(document: Document) = { id: PartId -> evaluator.evaluate(document, id).bodies }
 
+    private fun solidsOf(document: Document) = { id: PartId -> evaluator.evaluate(document, id).solids }
+
     /** The top of [part]'s block, at its middle, in its own coordinates. */
     private fun topOf(document: Document, part: PartId): Anchor.OnFace {
-        val bodies = bodiesOf(document)(part)
+        val bodies = bodiesOf(document)(part).laidOut()
         val solid = bodies.getValue(BodyId(block.value))
         val top = solid.faces.first { it.surface is Plane && it.normalAt(it.edges.first().startVertex.position).z > 0.99 }
         val middle = (solid.bounds.min + solid.bounds.max) * 0.5
-        return assertIs(facePointAt(part, BodyId(block.value), top, middle.copy(z = solid.bounds.max.z), bodies))
+        return assertIs(facePointAt(part, BodyId(block.value), top, middle.copy(z = solid.bounds.maxZ), bodies))
     }
 
     /** [document] with [held]'s place along its own [axes] linked to the top of [to]'s block, standing [offset] off it. */
@@ -60,7 +63,7 @@ class PartPlaceSolvingTest {
         return document.linkingSnap(SnapLink(handle, topOf(document, PartId(to)), offset))
     }
 
-    private fun solved(document: Document) = PartPlaceSolving.solved(document, bodiesOf(document), { emptyMap() }, Notation.DEFAULT)
+    private fun solved(document: Document) = PartPlaceSolving.solved(document, solidsOf(document), { emptyMap() }, Notation.DEFAULT)
 
     private fun document(vararg parts: Part, places: Map<String, Transform> = emptyMap()): Document =
         Joining.placing(Document(parts = parts.toList()), places.mapKeys { PartId(it.key) })
@@ -125,7 +128,7 @@ class PartPlaceSolvingTest {
             val moved = Joining.placing(solvedIn, mapOf(id to (Transform.translation(by) after Joining.placementOf(solvedIn, id))))
             val links = assertNotNull(placed.links)
             val counted = PartPlaceSolving.linksSolved
-            val again = PartPlaceSolving.solved(moved, bodiesOf(moved), { emptyMap() }, Notation.DEFAULT, links, placed to setOf(id))
+            val again = PartPlaceSolving.solved(moved, solidsOf(moved), { emptyMap() }, Notation.DEFAULT, links, placed to setOf(id))
             val reached = mapOf("A" to 2L, "D" to 2L, "C" to 1L).getValue(part)
             assertEquals(reached, PartPlaceSolving.linksSolved - counted, "only the links $part's move reaches solved again")
             val whole = solved(moved)

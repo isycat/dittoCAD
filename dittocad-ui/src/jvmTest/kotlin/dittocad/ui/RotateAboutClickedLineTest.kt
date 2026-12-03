@@ -67,9 +67,9 @@ class RotateAboutClickedLineTest {
         waitForIdle()
         val turned = sample.evaluation.bodies.getValue(plate).bounds
         // The plate, 70 x 40 x 20, a quarter turned about X: 70 x 20 x 40.
-        assertEquals(70.0, turned.max.x - turned.min.x, 1e-6)
-        assertEquals(20.0, turned.max.y - turned.min.y, 1e-6)
-        assertEquals(40.0, turned.max.z - turned.min.z, 1e-6)
+        assertEquals(70.0, turned.maxX - turned.minX, 1e-6)
+        assertEquals(20.0, turned.maxY - turned.minY, 1e-6)
+        assertEquals(40.0, turned.maxZ - turned.minZ, 1e-6)
     }
 
     @Test
@@ -94,12 +94,12 @@ class RotateAboutClickedLineTest {
         onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(SIZE_EDITOR))).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         val turned = sample.evaluation.bodies.getValue(plate).bounds
-        assertEquals(20.0, turned.max.y - turned.min.y, 1e-6, "90 typed, a quarter turn")
-        assertEquals(40.0, turned.max.z - turned.min.z, 1e-6)
+        assertEquals(20.0, turned.maxY - turned.minY, 1e-6, "90 typed, a quarter turn")
+        assertEquals(40.0, turned.maxZ - turned.minZ, 1e-6)
         sample.undo()
         waitForIdle()
         val back = sample.evaluation.bodies.getValue(plate).bounds
-        assertEquals(40.0, back.max.y - back.min.y, 1e-6, "one undo takes the whole turn back, the 9 taken live with it")
+        assertEquals(40.0, back.maxY - back.minY, 1e-6, "one undo takes the whole turn back, the 9 taken live with it")
     }
 
     private companion object {

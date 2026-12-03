@@ -50,7 +50,7 @@ class FilletOffARoundTest {
             face.normalAt(face.edges.first().midpoint).y < -0.5
 
     private fun side(face: Face) = face.surface is Plane && abs(face.normalAt(face.edges.first().midpoint).x + 1) < 1e-9 &&
-        abs(face.bounds.min.x - CORNER_X) < 1e-9
+        abs(face.bounds.minX - CORNER_X) < 1e-9
 
     /** The volume of [body] between two upright planes across the wall, where the ball has rolled onto the floor. */
     private fun slab(body: Body): Double {

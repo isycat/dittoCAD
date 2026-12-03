@@ -56,9 +56,9 @@ class SnapAnchorTest {
     @Test
     fun aCornerIsFoundAgainWhereTheEditTookIt() {
         val before = evaluate(part())
-        val corner = assertNotNull(cornerAt(Part().id, body, top(before), before.bodies), "the top corner")
+        val corner = assertNotNull(cornerAt(Part().id, body, top(before), before.solids), "the top corner")
         assertEquals(3, corner.faces.size, "a block's corner is where three faces meet")
-        assertNear(Vec3(top(before).x + 5.0, top(before).y, 12.0), corner.point(evaluate(part("12 mm", "5 mm")).bodies), "moved and taller")
+        assertNear(Vec3(top(before).x + 5.0, top(before).y, 12.0), corner.point(evaluate(part("12 mm", "5 mm")).solids), "moved and taller")
     }
 
     @Test
@@ -74,8 +74,8 @@ class SnapAnchorTest {
             ),
         ).first
         val evaluation = evaluate(cut)
-        val anchor = assertNotNull(cornerAt(cut.id, body, corner, evaluation.bodies), "the corner, cut away")
-        assertNear(corner, anchor.point(evaluation.bodies), "where its three faces' planes meet")
+        val anchor = assertNotNull(cornerAt(cut.id, body, corner, evaluation.solids), "the corner, cut away")
+        assertNear(corner, anchor.point(evaluation.solids), "where its three faces' planes meet")
         assertNear(
             Vec3(corner.x, corner.y, 14.0),
             anchor.point(
@@ -83,7 +83,7 @@ class SnapAnchorTest {
                     cut.updating(block) {
                         part("14 mm").feature(block)
                     },
-                ).bodies,
+                ).solids,
             ),
             "lower",
         )
@@ -95,10 +95,10 @@ class SnapAnchorTest {
         val max = top(before)
         val min = before.bodies.getValue(body).bounds.min
         val middle = Vec3((min.x + max.x) / 2, max.y, max.z)
-        val edge = assertNotNull(edgePointAt(Part().id, body, middle, 1e-6, before.bodies), "the middle of a top edge")
+        val edge = assertNotNull(edgePointAt(Part().id, body, middle, 1e-6, before.solids), "the middle of a top edge")
         assertTrue(abs(edge.along - 0.5) <= 1e-9, "half way along: ${edge.along}")
-        assertNear(Vec3(middle.x, middle.y, 12.0), edge.point(evaluate(part("12 mm")).bodies), "on the edge raised with the top")
-        assertNull(edgePointAt(Part().id, body, Vec3(middle.x, middle.y - 5.0, max.z), 1e-6, before.bodies), "no edge there")
+        assertNear(Vec3(middle.x, middle.y, 12.0), edge.point(evaluate(part("12 mm")).solids), "on the edge raised with the top")
+        assertNull(edgePointAt(Part().id, body, Vec3(middle.x, middle.y - 5.0, max.z), 1e-6, before.solids), "no edge there")
     }
 
     @Test
@@ -106,13 +106,13 @@ class SnapAnchorTest {
         val before = evaluate(part())
         val max = top(before)
         val point = Vec3(max.x - 10.0, max.y - 10.0, max.z)
-        val face = before.bodies.getValue(body).faces.first { f ->
+        val face = before.solids.getValue(body).faces.first { f ->
             abs(f.normalAt(point).z - 1.0) <= 1e-12 &&
                 abs(f.surface.signedDistance(point)) <= 1e-9
         }
-        val anchor = assertNotNull(facePointAt(Part().id, body, face, point, before.bodies), "the top face")
-        assertNear(Vec3(point.x, point.y, 15.0), anchor.point(evaluate(part("15 mm")).bodies), "on the top, now higher")
-        assertNull(anchor.point(evaluate(Part()).bodies), "it waits while the face is not there")
+        val anchor = assertNotNull(facePointAt(Part().id, body, face, point, before.solids), "the top face")
+        assertNear(Vec3(point.x, point.y, 15.0), anchor.point(evaluate(part("15 mm")).solids), "on the top, now higher")
+        assertNull(anchor.point(evaluate(Part()).solids), "it waits while the face is not there")
     }
 
     @Test
@@ -125,7 +125,7 @@ class SnapAnchorTest {
     fun linksAreSavedMadeAgainAndRemoved() {
         val part = part()
         val before = evaluate(part)
-        val corner = assertNotNull(cornerAt(part.id, body, top(before), before.bodies))
+        val corner = assertNotNull(cornerAt(part.id, body, top(before), before.solids))
         val x = SnapLink(SnappedHandle(part.id, HandleOwner.Feature(block), listOf("origin x")), corner)
         val all = SnapLink(SnappedHandle(part.id, HandleOwner.Feature(block), listOf("origin x", "origin y", "origin z")), corner)
         val linked = Document.of(part).linkingSnap(x)

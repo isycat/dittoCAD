@@ -218,14 +218,15 @@ data class BodyMaterials(val body: Material?, val faces: Map<FaceName, Material>
 class Evaluation(
     /** Features in the order they applied: each element's before its parent's, each scope's from dependencies, effects and priority. */
     val order: List<FeatureId>,
-    val bodies: Map<BodyId, Body>,
+    /** Each volume of the part: a solid where it stands and the motion that carries it into the part ([Volume]). */
+    val bodies: Map<BodyId, Volume>,
     val parameters: ParameterValues,
     val outcomes: Map<FeatureId, FeatureOutcome>,
     /** The volume each cutting, adding or intersecting feature acts with, kept as part of the feature. */
     val tools: Map<FeatureId, Body>,
     val problems: List<Problem>,
     /** Each element's own result: the bodies it ends with, before the features around it act on them. */
-    val elementBodies: Map<ElementId, Map<BodyId, Body>> = emptyMap(),
+    val elementBodies: Map<ElementId, Map<BodyId, Volume>> = emptyMap(),
     /** Each sketch as solved, by the feature it is, conflicts included so they can be shown. */
     val sketches: Map<FeatureId, SolvedSketch> = emptyMap(),
     /** What each code feature's script declared when it ran, with its controls. */
@@ -234,7 +235,7 @@ class Evaluation(
      * Each feature's own result: the bodies it made or changed, as it left them, before the features after it acted on
      * them. With [tools], what an operation's edit context shows of it.
      */
-    val featureBodies: Map<FeatureId, Map<BodyId, Body>> = emptyMap(),
+    val featureBodies: Map<FeatureId, Map<BodyId, Volume>> = emptyMap(),
     /** Each construction plane and line, without bounds, as its expressions place it. */
     val datums: Map<FeatureId, DatumGeometry> = emptyMap(),
     /** For each code feature, where its parameters of a role act on the model, a drag handle's place each. */
@@ -329,11 +330,12 @@ class Evaluation(
 
     /**
      * This evaluation moved by [transform], as a mirror image of a part shows it: its bodies, each element's, each
-     * feature's and each operation's volume, its sketches, and its construction geometry. A
+     * feature's and each operation's volume (each its solid under [transform] after its own motion, nothing laid out),
+     * its sketches, and its construction geometry. A
      * sketch keeps its own coordinates in its plane moved so, which a reflection turns over.
      */
     fun movedBy(transform: Transform): Evaluation {
-        fun Map<BodyId, Body>.moved() = mapValues { it.value.transformed(transform) }
+        fun Map<BodyId, Volume>.moved() = mapValues { it.value.carriedBy(transform) }
         val movedSketches = sketches.mapValues { (_, sketch) ->
             with(sketch) { SolvedSketch(frame.transformed(transform), geometry, freedom, redundant, conflicting, regions, unsettled) }
         }

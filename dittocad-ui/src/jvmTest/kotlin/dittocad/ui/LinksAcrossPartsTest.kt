@@ -34,7 +34,7 @@ class LinksAcrossPartsTest {
     private val point = marker.features.single().id
     private val link = SnapLink(
         SnappedHandle(marker.id, HandleOwner.Feature(point), HandleNames.LOCATION),
-        checkNotNull(cornerAt(plate.id, BodyId("F1"), Vec3(40.0, 30.0, 20.0), Session(plate, "plate").evaluation.bodies)),
+        checkNotNull(cornerAt(plate.id, BodyId("F1"), Vec3(40.0, 30.0, 20.0), Session(plate, "plate").evaluation.solids)),
     )
     private val session = Session(
         Joining.placing(

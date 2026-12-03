@@ -38,7 +38,7 @@ class BlendsAsFeatures(val part: Part, val rows: List<FeatureId>, val left: List
  * faces. Null where the feature is no single solid read from a file, or it has no blend.
  */
 fun Part.withBlendsAsFeatures(feature: FeatureId, evaluator: Evaluator = Evaluator()): BlendsAsFeatures? =
-    blendsRead(feature) { step -> evaluator.solidsOf(this, step, leave = true) }?.let { withRows(it) }
+    blendsRead(feature) { step -> evaluator.files.of(this, step, leave = true) }?.let { withRows(it) }
 
 /** What [blendsRead] reads of a solid read from a file: the feature that reads it, how near its file makes it, its blends, and why any could not be. */
 private class ReadBlends(val original: Feature, val near: Double, val blends: List<Blend>, val unread: List<String>)
@@ -84,7 +84,7 @@ fun Document.withBlendsAsFeatures(evaluator: Evaluator, tasks: Tasks = Tasks.ONE
     val solids = parts.flatMap { part ->
         part.features.filter { (it.definition as? ImportedFeature)?.fromFile == true }.map { part to it }
     }
-    val read = tasks.all(solids.map { (part, solid) -> { part.blendsRead(solid.id) { step -> evaluator.keptSolidsOf(part, step) } } })
+    val read = tasks.all(solids.map { (part, solid) -> { part.blendsRead(solid.id) { step -> evaluator.files.kept(part, step) } } })
     val byPart = solids.zip(read).groupBy({ it.first.first.id }, { (held, blends) -> held.second to blends })
     val found = parts.map { part ->
         byPart[part.id].orEmpty().fold(part to emptyList<String>()) { (at, told), (solid, blends) ->

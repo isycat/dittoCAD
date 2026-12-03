@@ -65,7 +65,7 @@ class FaceMoveReadyTest {
     /** What [step] made ready itself: the faces beside the band made ready to be carried, counted. */
     private fun readiedBy(step: () -> Unit): Long = MoveWork.sidesReadied.let { before -> step().let { MoveWork.sidesReadied - before } }
 
-    private fun Session.bottleNow(): Body = evaluation.bodies.values.single()
+    private fun Session.bottleNow(): Body = evaluation.solids.values.single()
 
     /** Whether [a] and [b] are the same body: every corner where it is, and the volume, bit for bit. */
     private fun assertSame(a: Body, b: Body, what: String) {

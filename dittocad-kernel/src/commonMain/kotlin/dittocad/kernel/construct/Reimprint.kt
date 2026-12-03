@@ -4,6 +4,7 @@ import dittocad.kernel.boolean.RegionTracer
 import dittocad.kernel.boolean.disambiguated
 import dittocad.kernel.boolean.pieceName
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
@@ -16,12 +17,12 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.geometry.runsAlong
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
-import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -51,15 +52,23 @@ import kotlin.math.atan2
  * ambiguously, a rim crossed, or a result that does not close.
  *
  * Planes, cylinders, cones, spheres and tori are cut; a cluster with any other surface, or a pair of them the kernel
- * cannot intersect yet, is null.
+ * cannot intersect yet, is null. Two faces that met smoothly, one of them changing, touch along the curve [smoothly]
+ * gives for their edge, as a round made anew and the face it runs into do: surfaces that touch cross nowhere to find.
+ * They are met afresh first, and along that curve only where they cannot be, unless [touchingFirst].
  */
 internal class Reimprint(
     private val body: Body,
     private val surfaces: Map<Face, Surface>,
     private val tolerance: Tolerance,
     private val shuffled: Int = 0,
+    private val smoothly: (Edge, Face, Face) -> Curve? = { _, _, _ -> null },
+    private val touchingFirst: Boolean = false,
 ) {
     private val mixer = kotlin.random.Random(shuffled)
+
+    /** Whether two faces, one changing, were found touching along a curve [smoothly] gave: met so first, they may meet otherwise. */
+    var touched = false
+        private set
 
     private val tol = tolerance.linear
     private val facesOf = body.facesOf
@@ -78,18 +87,30 @@ internal class Reimprint(
                 cluster = cluster + hit
                 continue
             }
-            // The old edges' own curves first; where those leave the cells unchosen, the surfaces met afresh.
-            val arranged = Arranged(cluster, afresh = false)
-            val made = arranged.result()
-            val again = if (made == null && arranged.reached.isEmpty()) Arranged(cluster, afresh = true) else null
-            val remade = again?.result()
-            val reached = again?.reached ?: arranged.reached
-            if (reached.isEmpty()) return made ?: remade
+            val (made, reached) = arranged(cluster)
+            if (reached.isEmpty()) return made
             cluster = cluster + reached
         }
     }
 
     private fun newSurface(face: Face): Surface = surfaces[face] ?: face.surface
+
+    /**
+     * The body [cluster]'s cells make, or the faces outside it that must join it. The old edges' own curves first;
+     * where those leave the cells unchosen, the surfaces met afresh. Each with the old edges' ways held along their
+     * curves first; where neither way chooses the cells, those ways held along the old edges alone.
+     */
+    private fun arranged(cluster: Set<Face>): Pair<Body?, Set<Face>> {
+        for (loose in listOf(false, true)) {
+            val arranged = Arranged(cluster, afresh = false, loose = loose)
+            val made = arranged.result()
+            val again = if (made == null && arranged.reached.isEmpty()) Arranged(cluster, afresh = true, loose = loose) else null
+            val remade = again?.result()
+            val reached = again?.reached ?: arranged.reached
+            if (reached.isNotEmpty() || made != null || remade != null) return (made ?: remade) to reached
+        }
+        return null to emptySet()
+    }
 
     private fun cuts(surface: Surface): Boolean = surface is Plane || surface is Cylinder || surface is Cone || surface is Sphere ||
         surface is Torus
@@ -101,6 +122,14 @@ internal class Reimprint(
             face in moved ||
                 face.edges.any { it.startVertex in corners || it.endVertex in corners }
         }
+    }
+
+    /** Whether [p] lies within the volume a moved face's surface sweeps, or on its ends. */
+    private fun reached(p: Vec3): Boolean = moved.any { face ->
+        val was = face.surface.signedDistance(p)
+        val now = newSurface(face).signedDistance(p)
+        val between = (was >= -tol && now <= tol) || (was <= tol && now >= -tol)
+        between && over(face, p - face.surface.normal(face.surface.parameters(p)) * was)
     }
 
     /** Whether [p] lies strictly within the volume a moved face's surface sweeps between where it was and where it is. */
@@ -156,14 +185,19 @@ internal class Reimprint(
     }
 
     /**
-     * The faces outside [cluster] that touch it and lie on the same plane as a face of it, facing the same way: one
-     * surface for the cluster's curves, so a curve of it never runs along the rim between them.
+     * The faces outside [cluster] lying on the same plane as a face of it, facing the same way, that touch that face or
+     * touch the cluster where the move reaches: one surface for the cluster's curves, so a curve of it never runs along
+     * the rim between them. A face on that plane far off, touching the cluster only where a long face of it runs by, as
+     * the next tick mark's ceiling along a ring's wall, is no part of it.
      */
     private fun flushBeside(cluster: Set<Face>): Set<Face> {
-        val corners = cluster.flatMapTo(HashSet()) { face -> face.edges.flatMap { listOf(it.startVertex, it.endVertex) } }
+        val cornersOf = { face: Face -> face.edges.flatMapTo(HashSet()) { listOf(it.startVertex, it.endVertex) } }
+        val clusterCorners = cluster.flatMapTo(HashSet(), cornersOf)
         return body.faces.filterTo(LinkedHashSet()) { face ->
-            face !in cluster && face.edges.any { it.startVertex in corners || it.endVertex in corners } &&
-                cluster.any { flush(newSurface(it), it.forward, face.surface, face.forward, face.edges.first().midpoint) }
+            face !in cluster && cluster.any { near ->
+                flush(newSurface(near), near.forward, face.surface, face.forward, face.edges.first().midpoint) &&
+                    cornersOf(face).any { it in cornersOf(near) || (it in clusterCorners && reached(it.position)) }
+            }
         }
     }
 
@@ -195,7 +229,7 @@ internal class Reimprint(
         .maxOfOrNull { abs(newSurface(face).signedDistance(it)) } ?: 0.0
 
     /** One cluster's surfaces met and cut into cells, the cells chosen, the faces made of them. */
-    private inner class Arranged(private val cluster: Set<Face>, private val afresh: Boolean) {
+    private inner class Arranged(private val cluster: Set<Face>, private val afresh: Boolean, private val loose: Boolean) {
         private val box = cluster.map { it.bounds }.reduce(Aabb::union).grown(reach())
         private val points = ArrayList<Vertex>()
         private val sheets = ArrayList<Sheet>()
@@ -245,7 +279,8 @@ internal class Reimprint(
         private fun gatherSheets() {
             for (face in cluster) {
                 val surface = newSurface(face)
-                val at = face.edges.firstOrNull()?.midpoint ?: surface.point(Vec2(0.0, 0.0))
+                // Judged on the surface where the face now lies, not where it was.
+                val at = face.edges.firstOrNull()?.midpoint?.let { surface.point(surface.parameters(it)) } ?: surface.point(Vec2(0.0, 0.0))
                 val sheet = sheets.firstOrNull { flush(it.surface, it.forward, surface, face.forward, at) }
                     ?: Sheet(surface, face.forward).also { sheets += it }
                 sheet.faces += face
@@ -260,11 +295,19 @@ internal class Reimprint(
          */
         private fun meeting(a: Sheet, b: Sheet, region: Aabb): List<Curve>? {
             val old = kept(a, b)
-            val keep = old.isNotEmpty() && (!afresh || old.all { it is Line || it.period != null } || !reachedByMove(a, b))
+            // Faces that change and touched along an edge are met afresh, and touch along that edge's curve as the move
+            // gives it only where their surfaces are too intricate to meet so, unless that curve is asked for first.
+            val first = touchingFirst || (a.faces.none { it in moved } && b.faces.none { it in moved })
+            val oldFirst = first && old.isNotEmpty()
+            val keep = oldFirst && (!afresh || old.all { it is Line || it.period != null } || !reachedByMove(a, b))
             if (keep) return old
             return when (val met = intersect(a.surface, b.surface, tolerance, region)) {
                 is SurfaceIntersection.Curves ->
-                    if (old.isNotEmpty() && (met.touching.isNotEmpty() || met.curves.isEmpty())) old else met.curves - met.touching.toSet()
+                    if (oldFirst && (met.touching.isNotEmpty() || met.curves.isEmpty())) {
+                        old
+                    } else {
+                        met.curves - met.touching.toSet()
+                    }
                 // One surface faced both ways meets itself nowhere: its cells lie over each other, and which stands the
                 // solid either side of them tells.
                 SurfaceIntersection.Coincident -> emptyList()
@@ -310,13 +353,20 @@ internal class Reimprint(
 
         /** The curves of the old edges between [a] and [b] where both stay: one each, however many edges lie on it. */
         private fun kept(a: Sheet, b: Sheet): List<Curve> {
-            if (a.faces.any { it in moved } || b.faces.any { it in moved }) return emptyList()
+            val changing = a.faces.any { it in moved } || b.faces.any { it in moved }
             val curves = ArrayList<Curve>()
-            a.faces.flatMap { it.edges }.filter { edge -> facesOf.getValue(edge).any { it in b.faces } }.forEach { edge ->
-                if (curves.none { it.coincidesWith(edge.curve, tolerance) }) curves += edge.curve
+            a.faces.flatMap { it.edges }.forEach { edge ->
+                val other = facesOf.getValue(edge).firstOrNull { it in b.faces } ?: return@forEach
+                val own = facesOf.getValue(edge).first { it in a.faces }
+                val curve = if (changing) touchingAlong(edge, own, other) ?: return@forEach else edge.curve
+                if (curves.none { it.coincidesWith(curve, tolerance) }) curves += curve
             }
             return curves
         }
+
+        /** The curve [a] and [b], which met smoothly at [edge] and of which one changes, touch along: null where they part. */
+        private fun touchingAlong(edge: Edge, a: Face, b: Face): Curve? =
+            (if (smoothAlong(edge, a, b, tolerance)) smoothly(edge, a, b) else null)?.also { touched = true }
 
         /**
          * [curve], which the sheets [through] meet on, cut into pieces at every crossing within the cluster's box: where
@@ -325,12 +375,23 @@ internal class Reimprint(
          * it. False where how far it runs is not known.
          */
         private fun cut(curve: Curve, through: List<Sheet>, region: Aabb): Boolean {
-            // A line clear of where its sheets may reach cuts nothing there.
+            // A line or a closed curve clear of where its sheets may reach cuts nothing there.
+            if (clearOf(curve, region)) return true
             val (span, closed) = spanOf(curve, region) ?: return curve is Line
-            val stops = stopsOn(curve, span, through, region)
+            val stops = stopsOn(curve, span, through, region, closed)
             if (closed && stops.size > 1 && stops.first().vertex === stops.last().vertex) stops.removeAt(stops.size - 1)
             val ways = through.associateWith { s -> through.filter { it !== s }.flatMap { o -> oldWays(s, o, curve) }.toSet() }
-            val piece = { from: Stop, to: Stop -> pieces += Piece(curve, from, to, through, ways) }
+            // A closed curve is cut at every corner on it, near or far; a piece of it wholly outside where both its sheets
+            // may reach is no edge between them, as the circle a ring's wall meets one tick mark's ceiling on, round past
+            // the other marks.
+            val piece = { from: Stop, to: Stop ->
+                val within = listOf(from.at, (from.at + to.at) / 2, to.at).any { region.contains(curve.point(it), tol) }
+                if ((!closed || within) && !alongRim(curve, from, to, through)) {
+                    val middle = curve.point((from.at + to.at) / 2)
+                    val onOld = through.any { s -> through.any { o -> o !== s && oldWays(s, o, curve, middle).isNotEmpty() } }
+                    pieces += Piece(curve, from, to, through, ways, onOld)
+                }
+            }
             stops.zipWithNext().forEach { (from, to) -> piece(from, to) }
             if (closed) {
                 val period = span.endInclusive - span.start
@@ -341,8 +402,34 @@ internal class Reimprint(
             return true
         }
 
+        /**
+         * Whether the piece of [curve] from [from] to [to] runs along a rim edge of one of [through] whose face beyond lies
+         * flush with another of them: that edge parts them already, as the next tick mark's ceiling along a ring's wall.
+         */
+        private fun alongRim(curve: Curve, from: Stop, to: Stop, through: List<Sheet>): Boolean {
+            if (from.vertex === to.vertex) return false
+            val middle = curve.point((from.at + to.at) / 2)
+            return through.any { s ->
+                s.rim.any { edge ->
+                    setOf(edge.startVertex, edge.endVertex) == setOf(from.vertex, to.vertex) &&
+                        edge.midpoint.distanceTo(middle) <= tol &&
+                        facesOf.getValue(edge).filter { it !in cluster }.any { beyond ->
+                            through.any { o ->
+                                o !== s && flush(o.surface, o.forward, beyond.surface, beyond.forward, beyond.edges.first().midpoint)
+                            }
+                        }
+                }
+            }
+        }
+
         /** Where [curve] within [span] is cut, in order along it, one stop at each corner. */
-        private fun stopsOn(curve: Curve, span: ClosedFloatingPointRange<Double>, through: List<Sheet>, region: Aabb): MutableList<Stop> {
+        private fun stopsOn(
+            curve: Curve,
+            span: ClosedFloatingPointRange<Double>,
+            through: List<Sheet>,
+            region: Aabb,
+            closed: Boolean,
+        ): MutableList<Stop> {
             val at = ArrayList<Double>()
             for (c in sheets.filter { it !in through && it.box.overlaps(region) }) {
                 val contact = curveSurfaceContact(curve, span.start, span.endInclusive, c.surface, tolerance)
@@ -353,7 +440,10 @@ internal class Reimprint(
                     s.rim.forEach { edge -> at += rimCrossings(edge, other.surface).mapNotNull { on(curve, span, it) } }
                 }
             }
-            points.filter { v -> region.contains(v.position, tol) && through.all { abs(it.surface.signedDistance(v.position)) <= tol } }
+            points.filter { v ->
+                (closed || region.contains(v.position, tol)) &&
+                    through.all { abs(it.surface.signedDistance(v.position)) <= tol }
+            }
                 .forEach { v -> on(curve, span, v.position)?.let(at::add) }
             val stops = ArrayList<Stop>()
             at.filter { it in span }.sorted().forEach { t ->
@@ -363,12 +453,20 @@ internal class Reimprint(
             return stops
         }
 
+        /** Whether closed [curve] lies wholly clear of [region]: as where a wall's plane crosses a bore's cylinder far off. */
+        private fun clearOf(curve: Curve, region: Aabb): Boolean {
+            val period = curve.period ?: return false
+            val box = Aabb.of((curve.outermost(listOf(Vec3.X, Vec3.Y, Vec3.Z), 0.0, period) + 0.0).map(curve::point))
+            return !box.overlaps(region, tol)
+        }
+
         /** The span of [curve] within the cluster's box, and whether it closes on itself; null where that is not known. */
         private fun spanOf(curve: Curve, region: Aabb): Pair<ClosedFloatingPointRange<Double>, Boolean>? {
             curve.period?.let { return (0.0..it) to true }
             return when (curve) {
                 is Line -> clipped(curve, region)?.let { it to false }
                 is IntersectionCurve -> (0.0..curve.trace.lengths.last()) to false
+                is TouchingBranch -> (0.0..curve.span) to false
                 is BSplineCurve -> (curve.knots[curve.degree]..curve.knots[curve.knots.size - curve.degree - 1]) to false
                 else -> null
             }
@@ -384,12 +482,13 @@ internal class Reimprint(
 
         /**
          * The ways along [curve] the old edges between the faces of [a] and [b] ran as [a]'s faces used them, where both
-         * stay as they were: +1 along the curve, -1 against it. Empty where either moved or they shared no edge on it.
+         * stay as they were, those through [at] alone where it is given: +1 along the curve, -1 against it. Empty where
+         * either moved or they shared no edge on it.
          */
-        private fun oldWays(a: Sheet, b: Sheet, curve: Curve): Set<Int> {
+        private fun oldWays(a: Sheet, b: Sheet, curve: Curve, at: Vec3? = null): Set<Int> {
             if (a.faces.any { it in moved } || b.faces.any { it in moved }) return emptySet()
             return a.faces.flatMap { face -> face.loops.flatMap { it.coedges } }
-                .filter { use -> facesOf.getValue(use.edge).any { it in b.faces } }
+                .filter { use -> facesOf.getValue(use.edge).any { it in b.faces } && (at == null || liesOn(use.edge, at)) }
                 .mapNotNullTo(HashSet()) { use ->
                     val middle = use.edge.midpoint
                     val t = curve.parameter(middle)
@@ -437,8 +536,8 @@ internal class Reimprint(
             var hi = Double.POSITIVE_INFINITY
             val o = doubleArrayOf(line.origin.x, line.origin.y, line.origin.z)
             val d = doubleArrayOf(line.direction.x, line.direction.y, line.direction.z)
-            val mn = doubleArrayOf(box.min.x, box.min.y, box.min.z)
-            val mx = doubleArrayOf(box.max.x, box.max.y, box.max.z)
+            val mn = doubleArrayOf(box.minX, box.minY, box.minZ)
+            val mx = doubleArrayOf(box.maxX, box.maxY, box.maxZ)
             for (k in 0..2) {
                 if (d[k] == 0.0) {
                     if (o[k] < mn[k] || o[k] > mx[k]) return null
@@ -517,10 +616,15 @@ internal class Reimprint(
             if (bad(cell)) return false
             return cell.darts.mapNotNull { it.piece }.all { piece ->
                 val way = cell.darts.first { it.piece === piece }.way
-                // The piece its own face ran on across to take it, its cells either side taken, is no edge of it.
-                if (piece === via) return@all fine(usesOf(piece) { it === cell || taken(it) })
-                val allowed = piece.ways[cell.sheet].let { it.isNullOrEmpty() || way in it }
-                allowed && fine(usesOf(piece) { it === cell || taken(it) }) && cell.darts.count { it.piece === piece } == 1
+                // The piece its own face ran on across to take it, its cells either side taken, is no edge of it; nor
+                // is one the cell lies either side of, as a stretch of a curve run into it and ending there.
+                val ways = cell.darts.filter { it.piece === piece }.map { it.way }
+                val within = ways.size == 2 && ways.toSet().size == 2
+                if (piece === via || within) return@all fine(usesOf(piece) { it === cell || taken(it) })
+                // Held loosely, past an old edge's end the curve may run on inside a face, as a ring's wall above a
+                // filled notch.
+                val allowed = piece.ways[cell.sheet].let { it.isNullOrEmpty() || way in it } || (loose && !piece.onOld)
+                allowed && fine(usesOf(piece) { it === cell || taken(it) }) && ways.size == 1
             }
         }
 
@@ -571,7 +675,10 @@ internal class Reimprint(
                 val (a, b) = piece.sheets
                 val way = piece.ways[a]?.singleOrNull() ?: return@flatMap emptyList()
                 val middle = piece.curve.point((piece.t0 + piece.t1) / 2)
-                val kept = !swept(middle) && between[setOf(a, b)].orEmpty().any { liesOn(it, middle) }
+                // Swept anywhere along it, as a notch's far flank meeting a chamfer where the near flank, moved past it,
+                // fills the notch, it is no longer the edge it was.
+                val along = listOf(1, 2, 3).map { piece.curve.point(piece.t0 + (piece.t1 - piece.t0) * it / 4) }
+                val kept = along.none(::swept) && between[setOf(a, b)].orEmpty().any { liesOn(it, middle) }
                 if (!kept) return@flatMap emptyList()
                 listOfNotNull(a.cellOf(piece, way), b.cellOf(piece, -way))
             }
@@ -650,12 +757,12 @@ internal class Reimprint(
             return disambiguated(
                 owned.map { (region, loops, owners) ->
                     val face = owners.first()
-                    val origins = owners.drop(1).mapTo(HashSet()) { it.name }
+                    // Every piece answers to what the face answered to, so what finds the face by name finds its pieces.
+                    val origins = owners.drop(1).flatMapTo(HashSet()) { it.origins } + face.origins
                     val whole = shares.getValue(face) == 1
                     when {
-                        whole -> Face(sheet.surface, sheet.forward, loops, face.name, origins)
-                        face in moved -> Face(sheet.surface, sheet.forward, loops, face.name, origins + face.name)
-                        else -> Face(sheet.surface, sheet.forward, loops, pieceName(face.name, cuttersOf(sheet, region)), origins)
+                        whole || face in moved -> Face(sheet.surface, sheet.forward, loops, face.name, origins)
+                        else -> Face(sheet.surface, sheet.forward, loops, pieceNamed(face, sheet, region), origins)
                     }
                 },
             )
@@ -670,26 +777,46 @@ internal class Reimprint(
             val owned = regions.map { region ->
                 val kernelLoops = region.map { loop -> Loop(coedgesOf(loop)) }
                 val once = kernelLoops.none { loop -> loop.coedges.distinct().size != loop.coedges.size }
-                Triple(region, kernelLoops, ownersOf(sheet, region).takeIf { once }.orEmpty())
+                Triple(region, kernelLoops, ownersOf(sheet, region, kernelLoops).takeIf { once }.orEmpty())
             }
             return owned.takeIf { open.isEmpty() && owned.none { it.third.isEmpty() } }
         }
 
-        /** The faces across the pieces bounding [region] of [sheet]. */
-        private fun cuttersOf(sheet: Sheet, region: List<List<Dart>>): List<FaceName> =
-            region.flatten().mapNotNull { it.piece }.flatMap { piece -> piece.others(sheet).flatMap { it.faces } }.map { it.name }
+        /** [face]'s piece [region] named by the faces that part it from the rest ([cuttersOf]); by its own name, numbered, where none new do. */
+        private fun pieceNamed(face: Face, sheet: Sheet, region: List<List<Dart>>): FaceName =
+            cuttersOf(face, sheet, region).takeIf { it.isNotEmpty() }?.let { pieceName(face.name, it) } ?: face.name
 
         /**
-         * The old faces a region of [sheet] answers to: those whose rim it holds, a moved one first, then in the body's
-         * order, so a face moved onto another's surface keeps its name; where it holds no rim, the moved faces of the
-         * sheet. A sheet of one face answers to it.
+         * The faces across the pieces bounding [region] of [sheet] that part [face] from the rest of it: those on a
+         * surface it did not meet before, as a Boolean names a piece by the other solid's faces that cut it.
          */
-        private fun ownersOf(sheet: Sheet, region: List<List<Dart>>): List<Face> = if (sheet.faces.size == 1) {
+        private fun cuttersOf(face: Face, sheet: Sheet, region: List<List<Dart>>): List<FaceName> {
+            val met = face.edges.flatMapTo(HashSet()) { facesOf.getValue(it) }
+            return region.flatten().mapNotNull { it.piece }.flatMap { piece -> piece.others(sheet).filter { it.faces.none(met::contains) } }
+                .flatMap { it.faces }.map { it.name }
+        }
+
+        /**
+         * The old faces a region of [sheet], bounded by [loops], answers to: those whose rim it holds and the moved ones
+         * that lie in it where they now lie, a moved one first, then in the body's order, so a face moved onto another's
+         * surface keeps its name there, as the face it came flush with does; where it holds no rim, the moved faces of
+         * the sheet. A sheet of one face answers to it.
+         */
+        private fun ownersOf(sheet: Sheet, region: List<List<Dart>>, loops: List<Loop>): List<Face> = if (sheet.faces.size == 1) {
             sheet.faces
         } else {
             val rims = region.flatten().mapNotNull { it.rim?.edge }.toSet()
-            val holding = body.faces.filter { it in sheet.faces && it.edges.any(rims::contains) }
-                .ifEmpty { body.faces.filter { it in sheet.faces && it in moved } }
+            val probe = Face(sheet.surface, sheet.forward, loops, PROBE)
+            val within = { face: Face ->
+                face.interior.firstOrNull()?.let { p -> probe.locate(sheet.surface.point(sheet.surface.parameters(p)), tolerance) } ==
+                    Containment.INSIDE
+            }
+            val rimmed = body.faces.filter { it in sheet.faces && it.edges.any(rims::contains) }
+            val holding = if (rimmed.isEmpty()) {
+                body.faces.filter { it in sheet.faces && it in moved }
+            } else {
+                body.faces.filter { it in rimmed || (it in sheet.faces && it in moved && within(it)) }
+            }
             holding.sortedBy { if (it in moved) 0 else 1 }
         }
 
@@ -869,6 +996,8 @@ internal class Reimprint(
             val sheets: List<Sheet>,
             /** For each sheet whose old edge with another of [sheets] ran along it, the ways it ran it. */
             val ways: Map<Sheet, Set<Int>>,
+            /** Whether it lies on such an old edge, not on the curve run on past one. */
+            val onOld: Boolean,
         ) {
             val t0: Double get() = from.at
             val t1: Double get() = to.at
@@ -934,10 +1063,10 @@ internal fun crossing(line: Line, plane: Plane, tolerance: Tolerance): Double? {
 internal fun reimprinted(body: Body, face: Face, by: Vec3, tolerance: Tolerance): Body? {
     val worked = tolerance.over(body)
     // The faces that run smoothly into it go with it, as the moves of it alone carry them ([carriedWith]); a round that
-    // would be made anew between it and a face it parts from is not cut here.
+    // would be made anew between it and a face it parts from is made so, as the move of it alone makes it ([ShiftMove]).
     val carried = carriedWith(body, face, by, worked)
-    if (carried.anew.isNotEmpty()) return null
     // A face in pieces on one surface, as a flank cut where two roots cross, moves whole: every piece touching it goes too.
+    val anew = carried.anew.mapTo(HashSet()) { it.face }
     val pieces = LinkedHashSet(listOf(face) + carried.whole)
     var grew = true
     while (grew) {
@@ -955,12 +1084,24 @@ internal fun reimprinted(body: Body, face: Face, by: Vec3, tolerance: Tolerance)
     val parted = pieces.any { piece ->
         piece.edges.any { edge ->
             facesOf.getValue(edge).any { other ->
-                other !in pieces && smoothAlong(edge, piece, other, worked) && !other.surface.runsAlong(along, worked, edge.midpoint)
+                other !in pieces && other.name !in anew && smoothAlong(edge, piece, other, worked) &&
+                    !other.surface.runsAlong(along, worked, edge.midpoint)
             }
         }
     }
     if (parted) return null
-    val shift = Transform.translation(by)
-    return Reimprint(body, pieces.associateWith { it.surface.transformed(shift) }, worked).result()
-        ?.takeIf { BodyCheck.soundSince(it, listOf(body), tolerance) }
+    val shift = ShiftMove(pieces.mapTo(HashSet()) { it.name }, by, worked, body.bounds.size.length, anew = carried.anew)
+    val remade = body.faces.filter { it.name in anew }
+    // A round that cannot be made anew leaves the move refused as it was; one that turns inside out is not a face this
+    // arrangement can keep facing as it did.
+    val surfaces = outcomeOf { (pieces + remade).associateWith(shift::surfaceOf) }.orNull()
+        ?.takeIf { remade.all { shift.forwardOf(it) == it.forward } } ?: return null
+    val smoothly = { edge: Edge, a: Face, b: Face ->
+        outcomeOf { shift.smooth(edge, a, b, edge.startVertex.position, edge.endVertex.position) }.orNull()
+    }
+    // Where meeting the faces afresh finds no sound result, they are met along the curves they touched along first.
+    val sound = { made: Body? -> made?.takeIf { BodyCheck.soundSince(it, listOf(body), tolerance) } }
+    val afresh = Reimprint(body, surfaces, worked, smoothly = smoothly)
+    return sound(afresh.result())
+        ?: if (afresh.touched) sound(Reimprint(body, surfaces, worked, smoothly = smoothly, touchingFirst = true).result()) else null
 }

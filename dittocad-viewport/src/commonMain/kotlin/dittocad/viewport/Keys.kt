@@ -39,6 +39,11 @@ class FaceKey internal constructor(
     val face: Face,
     /** How the solid's points are carried to where they are drawn; null where they stand where drawn. */
     internal val drawn: Transform?,
+    /**
+     * How the solid's points are carried into its part's own frame, where values written into the part's features
+     * stand ([inPart]); null where the solid stands there.
+     */
+    internal val own: Transform? = null,
 ) {
     /** The key of [face] of body [body], drawn where it stands. */
     constructor(body: String, face: Face) : this(body, face, null)
@@ -87,11 +92,11 @@ class FaceKey internal constructor(
     /** The point of its surface nearest [point], where drawn. */
     fun nearest(point: Vec3): Vec3 {
         val surface = face.surface
-        return surface.point(surface.parameters(inPart(point))).let(::drawnAt)
+        return surface.point(surface.parameters(standingAt(point))).let(::drawnAt)
     }
 
     /** How far [point] lies from its surface, where drawn: positive on the side the surface's natural normal points to. */
-    fun signedDistance(point: Vec3): Double = face.surface.signedDistance(inPart(point))
+    fun signedDistance(point: Vec3): Double = face.surface.signedDistance(standingAt(point))
 
     private companion object {
         const val HASH = 31
@@ -110,6 +115,11 @@ class EdgeKey internal constructor(
     val faces: Set<FaceName>,
     /** How the solid's points are carried to where they are drawn; null where they stand where drawn. */
     internal val drawn: Transform?,
+    /**
+     * How the solid's points are carried into its part's own frame, where values written into the part's features
+     * stand ([inPart]); null where the solid stands there.
+     */
+    internal val own: Transform? = null,
 ) {
     /** The key of [edge] of body [body], bounding [faces], drawn where it stands. */
     constructor(body: String, edge: Edge, faces: Set<FaceName>) : this(body, edge, faces, null)
@@ -167,10 +177,10 @@ class EdgeKey internal constructor(
     fun derivativeAt(t: Double): Vec3 = drawnAlong(edge.curve.derivative(t))
 
     /** The parameter of its point nearest [point], where drawn. */
-    fun parameterOf(point: Vec3): Double = edge.parameterOf(inPart(point))
+    fun parameterOf(point: Vec3): Double = edge.parameterOf(standingAt(point))
 
     /** How far [point] lies from it, where drawn. */
-    fun distanceTo(point: Vec3): Double = edge.distanceTo(inPart(point))
+    fun distanceTo(point: Vec3): Double = edge.distanceTo(standingAt(point))
 
     private companion object {
         const val HASH = 31
@@ -186,6 +196,11 @@ class VertexKey internal constructor(
     val faces: Set<FaceName>,
     /** How the solid's points are carried to where they are drawn; null where they stand where drawn. */
     internal val drawn: Transform?,
+    /**
+     * How the solid's points are carried into its part's own frame, where values written into the part's features
+     * stand ([inPart]); null where the solid stands there.
+     */
+    internal val own: Transform? = null,
 ) {
     /** The key of [vertex] of body [body], where [faces] meet, drawn where it stands. */
     constructor(body: String, vertex: Vertex, faces: Set<FaceName>) : this(body, vertex, faces, null)
@@ -206,8 +221,8 @@ class VertexKey internal constructor(
     /** Where it is drawn. */
     val position: Vec3 get() = drawn?.point(vertex.position) ?: vertex.position
 
-    /** Where it stands in the frame its solid stands in, exactly as the solid holds it: what a part's features name. */
-    fun inPart(): Vec3 = vertex.position
+    /** Where it stands in its part's own frame, exactly as the solid holds it carried there: what a part's features name. */
+    fun inPart(): Vec3 = own?.point(vertex.position) ?: vertex.position
 
     private companion object {
         const val HASH = 31

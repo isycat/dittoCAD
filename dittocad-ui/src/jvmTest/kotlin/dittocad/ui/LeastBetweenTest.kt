@@ -33,7 +33,7 @@ class LeastBetweenTest {
         "two",
     )
 
-    private fun edge(body: String, from: Vec3, to: Vec3): Edge = session.evaluation.bodies.getValue(BodyId(body)).edges.first { edge ->
+    private fun edge(body: String, from: Vec3, to: Vec3): Edge = session.evaluation.solids.getValue(BodyId(body)).edges.first { edge ->
         edge.curve is Line &&
             setOf(edge.startVertex.position, edge.endVertex.position).all { p -> p.distanceTo(from) < 1e-9 || p.distanceTo(to) < 1e-9 }
     }

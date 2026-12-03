@@ -41,7 +41,7 @@ class ScopedFeaturesTest {
         return session to Workspace(session)
     }
 
-    private fun Session.body() = evaluation.bodies.getValue(BodyId("F2"))
+    private fun Session.body() = evaluation.solids.getValue(BodyId("F2"))
 
     private fun Session.pickTopEdge() {
         val faces = setOf(FaceName("F2.side0"), FaceName("F2.top"))

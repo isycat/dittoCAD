@@ -61,7 +61,7 @@ class SketchTest {
         .adding("outline", SketchFeature(sketch)).first
         .adding("plate", ExtrudeFeature(ProfileDefinition.Sketched(FeatureId("F1")), distance)).first
 
-    private fun volume(document: Part) = MassProperties.of(Evaluator().evaluate(document).bodies.getValue(BodyId("F2"))).volume
+    private fun volume(document: Part) = MassProperties.of(Evaluator().evaluate(document).solids.getValue(BodyId("F2"))).volume
 
     @Test
     fun aRoughlyDrawnSketchSolvesToItsConstraintsAndSweepsItsRegion() {
@@ -72,7 +72,7 @@ class SketchTest {
         assertEquals(emptySet(), solved.freedom.points)
         assertNear(
             40.0 * 20.0 * 10.0 - PI * 25.0 * 10.0,
-            MassProperties.of(evaluation.bodies.getValue(BodyId("F2"))).volume,
+            MassProperties.of(evaluation.solids.getValue(BodyId("F2"))).volume,
             "the plate less its hole",
         )
         assertIs<FeatureOutcome.Done>(evaluation.outcomes[FeatureId("F1")])
@@ -166,11 +166,11 @@ class SketchTest {
     fun aSketchOnAFaceFollowsTheFaceAsThePartChanges() {
         val evaluation = Evaluator().evaluate(bossOnTop())
         assertTrue(evaluation.problems.isEmpty(), "${evaluation.problems}")
-        val plate = evaluation.bodies.getValue(BodyId("F1"))
+        val plate = evaluation.solids.getValue(BodyId("F1"))
         assertNear(40.0 * 20.0 * 8.0 + PI * 25.0 * 10.0, MassProperties.of(plate).volume, "the plate with its boss")
-        assertTrue(abs(plate.bounds.max.z - 18.0) < 1e-9, "the boss stands on the top: ${plate.bounds}")
+        assertTrue(abs(plate.bounds.maxZ - 18.0) < 1e-9, "the boss stands on the top: ${plate.bounds}")
         val thicker = Evaluator().evaluate(bossOnTop().withParameter("thickness", "12 mm"))
-        assertTrue(abs(thicker.bodies.getValue(BodyId("F1")).bounds.max.z - 22.0) < 1e-9, "and moves up with it")
+        assertTrue(abs(thicker.bodies.getValue(BodyId("F1")).bounds.maxZ - 22.0) < 1e-9, "and moves up with it")
         assertTrue(abs(thicker.sketches.getValue(FeatureId("F2")).frame.origin.z - 12.0) < 1e-9)
         assertEquals(Vec3.Z, thicker.sketches.getValue(FeatureId("F2")).frame.z, "its normal points out of the plate")
     }

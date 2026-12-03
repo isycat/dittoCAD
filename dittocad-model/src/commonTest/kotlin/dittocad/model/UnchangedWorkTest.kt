@@ -34,6 +34,7 @@ import dittocad.model.document.TargetScope
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.Reach
+import dittocad.model.evaluation.Volume
 import dittocad.model.evaluation.linkTo
 import kotlin.math.sign
 import kotlin.random.Random
@@ -96,7 +97,7 @@ class UnchangedWorkTest {
     private fun Part.extrusion(id: Int, change: (ExtrudeFeature) -> ExtrudeFeature): Part =
         changing(id) { it.copy(definition = change(it.definition as ExtrudeFeature)) }
 
-    private fun volumes(evaluator: Evaluator, part: Part) = evaluator.evaluate(part).bodies.mapValues { it.value.properties.volume }
+    private fun volumes(evaluator: Evaluator, part: Part) = evaluator.evaluate(part).solids.mapValues { it.value.properties.volume }
 
     @Test
     fun anEvaluationThatChangesNothingLooksAtNothingAgain() {
@@ -200,11 +201,11 @@ class UnchangedWorkTest {
             val said = { evaluation: Evaluation -> evaluation.problems.map { "${it.feature}: ${it.said}" } }
             assertEquals(said(fresh), said(evaluated), "the problems after edit $step")
             assertEquals(
-                fresh.bodies.mapValues { it.value.properties.volume },
-                evaluated.bodies.mapValues { it.value.properties.volume },
+                fresh.solids.mapValues { it.value.properties.volume },
+                evaluated.solids.mapValues { it.value.properties.volume },
                 "the volumes after edit $step",
             )
-            assertEquals(fresh.bodies.mapValues { it.value.faces.size }, evaluated.bodies.mapValues { it.value.faces.size }, "faces, $step")
+            assertEquals(fresh.solids.mapValues { it.value.faces.size }, evaluated.solids.mapValues { it.value.faces.size }, "faces, $step")
             assertEquals(fresh.outcomes.mapValues { it.value::class }, evaluated.outcomes.mapValues { it.value::class }, "outcomes, $step")
             part
         }
@@ -274,8 +275,8 @@ class UnchangedWorkTest {
             val said = { evaluation: Evaluation -> evaluation.problems.map { "${it.feature}: ${it.said}" } }
             assertEquals(said(fresh), said(evaluated), "the problems after edit $step")
             assertEquals(
-                fresh.bodies.mapValues { it.value.properties.volume },
-                evaluated.bodies.mapValues { it.value.properties.volume },
+                fresh.solids.mapValues { it.value.properties.volume },
+                evaluated.solids.mapValues { it.value.properties.volume },
                 "the volumes after edit $step",
             )
             assertEquals(fresh.outcomes.mapValues { it.value::class }, evaluated.outcomes.mapValues { it.value::class }, "outcomes, $step")
@@ -285,13 +286,13 @@ class UnchangedWorkTest {
 
     @Test
     fun theBoxAllVolumesLieInIsKeptAsTheyComeAndGo() {
-        val bodies = Evaluator().evaluate(brackets(BRACKETS)).bodies.values.toList()
+        val bodies = Evaluator().evaluate(brackets(BRACKETS)).solids.values.toList()
         val random = Random(SEED)
         val reach = Reach()
-        val there = ArrayList<Body>()
+        val there = ArrayList<Volume>()
         repeat(REACH_STEPS) {
             if (there.isEmpty() || random.nextInt(3) > 0) {
-                bodies.random(random).let {
+                Volume.of(bodies.random(random)).let {
                     there += it
                     reach.add(it)
                 }
@@ -319,10 +320,11 @@ class UnchangedWorkTest {
         val sheet = Body(listOf(Face(Plane(Frame.WORLD), true, listOf(Loop(listOf(Coedge(rim, true)))), FaceName("sheet"))))
         val reach = Reach()
         val before = curve.evaluations
-        reach.add(sheet)
+        val volume = Volume.of(sheet)
+        reach.add(volume)
         assertEquals(0L, curve.evaluations - before, "the volume measured as it came")
-        assertEquals(sheet.bounds, reach.box { listOf(sheet) })
-        reach.remove(sheet)
+        assertEquals(sheet.bounds, reach.box { listOf(volume) })
+        reach.remove(volume)
         assertEquals(null, reach.box { emptyList() })
     }
 
@@ -364,7 +366,7 @@ class UnchangedWorkTest {
             assertEquals(fresh.orders[null]?.steps, evaluated.orders[null]?.steps, "the part's order handed on after $what")
             assertEquals(orders == 0, evaluated.orders[null] === last.orders[null], "the same order handed on after $what")
             assertEquals(fresh.problems.map { "${it.feature}: ${it.said}" }, evaluated.problems.map { "${it.feature}: ${it.said}" }, what)
-            assertEquals(volumes(Evaluator(), part), evaluated.bodies.mapValues { it.value.properties.volume }, "the volumes after $what")
+            assertEquals(volumes(Evaluator(), part), evaluated.solids.mapValues { it.value.properties.volume }, "the volumes after $what")
             part to evaluated
         }
     }

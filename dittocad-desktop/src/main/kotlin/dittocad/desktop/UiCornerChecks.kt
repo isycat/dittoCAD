@@ -66,7 +66,7 @@ private fun UiRun.blendCorner(session: Session, box: BodyId, sides: Pair<String,
 private fun UiRun.facesMadeBy(session: Session, box: BodyId, feature: FeatureId) =
     step("the faces the blend made") { bodyOf(session, box).faces.count { it.name.value.startsWith("${feature.value}[") } }
 
-private fun volumeOf(session: Session) = session.evaluation.bodies.values.sumOf { MassProperties.of(it).volume }
+private fun volumeOf(session: Session) = session.evaluation.solids.values.sumOf { MassProperties.of(it).volume }
 
 private const val CORNER_EDGES = 3
 private val FILLET_CORNER = "side0" to "side1"

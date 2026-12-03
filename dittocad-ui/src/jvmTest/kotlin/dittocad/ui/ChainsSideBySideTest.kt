@@ -35,7 +35,7 @@ class ChainsSideBySideTest {
         holed.adding("holes ${k + 1}", PatternFeature(cut, Placement.Along(Axis.X, "8 mm"), "6", Operation.Cut())).first
     }
 
-    private fun made(evaluation: Evaluation): List<Triple<String, List<String>, Double>> = evaluation.bodies.map { (id, body) ->
+    private fun made(evaluation: Evaluation): List<Triple<String, List<String>, Double>> = evaluation.solids.map { (id, body) ->
         Triple(id.value, body.faces.map { it.name.value }, body.properties.volume)
     }
 

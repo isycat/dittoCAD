@@ -172,8 +172,8 @@ internal class Piece(
         val hull = own.hull()
         val reach = own.quotientBounds().let { b -> Aabb(b.middle, b.middle).grown(b.of(0, 0)) }
         box = Aabb(
-            Vec3(max(hull.min.x, reach.min.x), max(hull.min.y, reach.min.y), max(hull.min.z, reach.min.z)),
-            Vec3(min(hull.max.x, reach.max.x), min(hull.max.y, reach.max.y), min(hull.max.z, reach.max.z)),
+            Vec3(max(hull.minX, reach.minX), max(hull.minY, reach.minY), max(hull.minZ, reach.minZ)),
+            Vec3(min(hull.maxX, reach.maxX), min(hull.maxY, reach.maxY), min(hull.maxZ, reach.maxZ)),
         )
         size = (box.max - box.min).length
     }

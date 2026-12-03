@@ -86,15 +86,15 @@ class PlacementsTest {
             element = element,
         ).first
         val reached = boundsOf(evaluate(upTo), "to deck", upTo)
-        assertEquals(5.0, reached.min.z, 1e-9, "from the element's XY plane")
-        assertEquals(9.0, reached.max.z, 1e-9, "up to its plane")
+        assertEquals(5.0, reached.minZ, 1e-9, "from the element's XY plane")
+        assertEquals(9.0, reached.maxZ, 1e-9, "up to its plane")
     }
 
     @Test
     fun aLocationGivenByAParameterFollowsItAndABadOneIsAProblem() {
         val (part, _) = moved(listOf("lift", "0 mm", "0 mm"))
         val lifted = part.withParameter("lift", "7 mm")
-        assertEquals(7.0, boundsOf(evaluate(lifted), "inside", lifted).min.x, 1e-9)
+        assertEquals(7.0, boundsOf(evaluate(lifted), "inside", lifted).minX, 1e-9)
         val bad = moved(listOf("2 kg", "0 mm", "0 mm")).first
         val problems = Evaluator().evaluate(bad).problems
         assertTrue(

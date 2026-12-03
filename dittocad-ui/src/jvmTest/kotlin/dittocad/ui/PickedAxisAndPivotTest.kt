@@ -74,12 +74,12 @@ class PickedAxisAndPivotTest {
         sample.applyMove()
         val after = sample.evaluation.bodies.getValue(plate).bounds
         // A quarter about Z through the plate's corner: its corner stays, and it lies across the other way.
-        val corner = Vec3(before.min.x, before.min.y, before.min.z)
-        assertEquals(before.max.y - before.min.y, after.max.x - after.min.x, 1e-6)
-        assertEquals(before.max.x - before.min.x, after.max.y - after.min.y, 1e-6)
+        val corner = Vec3(before.minX, before.minY, before.minZ)
+        assertEquals(before.maxY - before.minY, after.maxX - after.minX, 1e-6)
+        assertEquals(before.maxX - before.minX, after.maxY - after.minY, 1e-6)
         assertEquals(
             true,
-            (after.min - corner).length < 1e-6 || (Vec3(after.max.x, after.min.y, after.min.z) - corner).length < 1e-6,
+            (after.min - corner).length < 1e-6 || (Vec3(after.maxX, after.minY, after.minZ) - corner).length < 1e-6,
             "the corner picked stays where it is: $after",
         )
         assertEquals(count, sample.part.features.size, "nothing added: the pivot is the tool's, never kept")

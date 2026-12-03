@@ -76,7 +76,10 @@ private fun legacyLink(face: FaceReference): FaceLink =
 /** The plane [link] reads in [evaluation]: a construction plane, or the flat face's; null where it is not there. */
 internal fun planeRead(link: Link, evaluation: Evaluation): Frame? = when (link) {
     is Link.Plane -> (evaluation.datums[link.plane] as? DatumGeometry.Plane)?.frame
-    is Link.Face -> planeOf(link.face, evaluation.bodies)
+    // Read off the solid where it stands, the plane alone carried into the part.
+    is Link.Face -> evaluation.bodies[link.face.body]?.let { volume ->
+        planeOf(link.face, mapOf(link.face.body to volume.solid))?.let(volume::plane)
+    }
     is Link.Sketch -> null
 }
 

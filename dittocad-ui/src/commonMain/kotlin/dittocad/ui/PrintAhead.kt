@@ -23,13 +23,18 @@ internal fun Session.meshForPrintAhead(shown: Document) {
     if (!evaluations.hasBesides) return
     val fineness = printSettings()?.let { runCatching { it.fineness }.getOrNull() } ?: return
     val solids = evaluated.parts.values.flatMap { result ->
-        result.evaluation.bodies.values.map { MeshSolid(result.part.name, it) }
+        // Each solid where it stands, as a print meshes it: one mesh however many parts place it.
+        result.evaluation.bodies.values.map { MeshSolid(result.part.name, it.solid) }
     }
     val kept = printMeshes
     val wanted = solids.mapTo(HashSet()) { it.body }
     if (kept.fineness == fineness && kept.byBody.keys == wanted) return
     evaluations.runBehind({ MeshDocuments.meshed(solids, fineness, kept) }) { made ->
         if (document === shown) printMeshes = made
+        // Meshing read every part's shapes behind the rest before it: the document comes to rest again once it is done,
+        // what it read let go but the open part's, unless other work behind has begun since.
+        val searching = collisionSearch != null || collisionMeasuring != null
+        if (!evaluating && !gesturing && !searching) comeToRest()
     }
 }
 

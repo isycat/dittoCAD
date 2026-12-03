@@ -17,8 +17,8 @@ import dittocad.viewport.VertexKey
  * looks straight along an axis of the model; null otherwise.
  */
 fun sideOf(face: FaceKey): String? {
-    val plane = face.face.surface as? Plane ?: return null
-    val out = face.face.normalAt(plane.frame.origin)
+    val plane = face.plane ?: return null
+    val out = face.normalAt(plane.frame.origin)
     return SIDES.firstOrNull { (x, y, z, _) -> out.x == x && out.y == y && out.z == z }?.word
 }
 

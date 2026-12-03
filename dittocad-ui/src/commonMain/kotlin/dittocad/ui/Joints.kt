@@ -30,6 +30,8 @@ import dittocad.model.evaluation.PartPlaceSolving
 import dittocad.model.evaluation.PartsPlaced
 import dittocad.model.evaluation.Pull
 import dittocad.model.evaluation.changedFrom
+import dittocad.model.evaluation.direction
+import dittocad.model.evaluation.laidOutView
 import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
@@ -38,6 +40,7 @@ import dittocad.viewport.Ray
 import dittocad.viewport.drawnAlong
 import dittocad.viewport.drawnAt
 import dittocad.viewport.inPart
+import dittocad.viewport.standingAt
 import kotlin.math.abs
 
 /** The document's parts placed so its joints hold, as each part is made now. */
@@ -79,7 +82,7 @@ internal fun Session.addStops() {
     val along = directionOf(other)
     val slides = normal != null && along != null && (normal cross along).length <= SQUARE
     val stops = if (slides) {
-        val now = abs(checkNotNull(plane).signedDistance(view.shown.asDrawn(one).inPart(drawnMiddle(other))))
+        val now = abs(checkNotNull(plane).signedDistance(view.shown.asDrawn(one).standingAt(drawnMiddle(other))))
         Joint(freeName(SLIDE, document.joints.map { it.name }), a, b, JointKind.SLIDE_STOPS, startingSize(0.0), startingSize(now))
     } else {
         val (u, w) = directionOf(one) to along
@@ -103,14 +106,20 @@ internal fun Session.inferredOnAxis(joint: Joint): Joint {
 /** What [joint], concentric, would hold as once placed: a hinge or a slider, or null where neither or it is not concentric. */
 private fun Session.axisKindOf(joint: Joint): JointKind? {
     val bodies = { part: PartId -> resultOf(part).evaluation.bodies.values }
-    val face = bodies(joint.a.part).flatMap { it.faces }.firstOrNull { it.name.value == joint.a.face.value }
-    val axis = (face?.surface as? Cylinder)?.frame?.z?.takeIf { joint.holds == JointKind.CONCENTRIC } ?: return null
+    val axis = concentricAxisOf(joint)?.takeIf { joint.holds == JointKind.CONCENTRIC } ?: return null
     val next = document.copy(joints = document.joints + joint)
     val joined =
         JointPlacing.of(next, { resultOf(it).evaluation }, null, Units.shown).joined.takeIf { it.problems.isEmpty() } ?: return null
     val placed = Joining.placing(next, joined.placements)
     val world = Joining.placementOf(placed, joint.a.part).direction(axis)
     return AxisInference.heldOn(placed, bodies, joint.a.part, joint.b.part, world).takeIf { it != JointKind.CONCENTRIC }
+}
+
+/** The axis of [joint]'s first face, round, in its part's own frame; null where that face is not round. */
+private fun Session.concentricAxisOf(joint: Joint): Vec3? = resultOf(joint.a.part).evaluation.bodies.values.firstNotNullOfOrNull { volume ->
+    volume.solid.faceNamed(FaceName(joint.a.face.value))?.let { face ->
+        (face.surface as? Cylinder)?.frame?.z?.let(volume::direction)
+    }
 }
 
 /** The way [key] runs where it is drawn: a flat face's normal, a round face's axis; null for any other. */
@@ -292,7 +301,7 @@ internal class JointPlacing private constructor(
             val parameters = document.parts.firstOrNull()?.let { evaluationOf(it.id).parameters.ofDocument }.orEmpty()
             val placed = PartPlaceSolving.solved(
                 document,
-                { evaluationOf(it).bodies },
+                { evaluationOf(it).bodies.laidOutView() },
                 { evaluationOf(it).parameters.inScope },
                 writes,
                 carried?.placed?.links?.takeIf { it.of === document.snapLinks } ?: PartLinks(document),

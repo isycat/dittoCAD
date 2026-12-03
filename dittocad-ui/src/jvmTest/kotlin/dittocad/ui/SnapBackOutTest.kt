@@ -32,7 +32,7 @@ class SnapBackOutTest {
     )
     private val workspace = Workspace(session)
 
-    private fun left() = session.evaluation.bodies.getValue(BodyId("F1")).bounds.min.x
+    private fun left() = session.evaluation.bodies.getValue(BodyId("F1")).bounds.minX
 
     /** The block moved 30 mm along -X in the move tool, then its X arrow tapped: it waits for a click on the model. */
     private fun ComposeUiTest.movedThenTapped() {

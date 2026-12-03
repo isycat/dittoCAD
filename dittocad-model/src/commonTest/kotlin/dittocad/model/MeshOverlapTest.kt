@@ -63,7 +63,7 @@ class MeshOverlapTest {
         val (one, other) = MeshOverlap.Placed(cube, Transform.IDENTITY) to
             MeshOverlap.Placed(cube, Transform.translation(Vec3(10.0, 2.0, 3.0)))
         val faces = cube.faces.map { it.face }
-        val at = { x: Double -> faces.indexOfFirst { face -> face.bounds.let { it.min.x == x && it.max.x == x } } }
+        val at = { x: Double -> faces.indexOfFirst { face -> face.bounds.let { it.minX == x && it.maxX == x } } }
         val pairs = MeshOverlap.facesNear(one, other, near).map { (it ushr Int.SIZE_BITS).toInt() to it.toInt() }
         assertTrue(at(10.0) to at(0.0) in pairs, "the shared faces")
         assertTrue(pairs.none { (mine, _) -> mine == at(0.0) }, "the first's far side")

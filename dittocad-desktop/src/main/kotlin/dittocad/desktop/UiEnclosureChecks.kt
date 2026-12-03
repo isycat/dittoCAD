@@ -56,7 +56,7 @@ internal fun UiRun.enclosure(): String {
         fail("$name: patterned, the floor lost ${holed - patterned} mm³, not ${COPIES - 1} more holes of $oneHole")
     }
     picked(session, Selection.Body(box))
-    val bodies = step("the volumes") { session.evaluation.bodies.size }
+    val bodies = step("the volumes") { session.evaluation.solids.size }
     made(session, Commands.MIRROR, MirrorFeature::class)
     val image = step("the mirrored volume") {
         (session.evaluation.bodies.keys - box).maxByOrNull { volumeOf(session, it) }?.let { volumeOf(session, it) }
@@ -128,7 +128,7 @@ private fun UiRun.faceOf(session: Session, box: BodyId, face: String): FaceKey =
     FaceKey(box.value, bodyOf(session, box).faces.single { it.name == FaceName("${box.value}.$face") })
 }
 
-private fun volumeOf(session: Session, body: BodyId) = session.evaluation.bodies[body]?.let { MassProperties.of(it).volume } ?: 0.0
+private fun volumeOf(session: Session, body: BodyId) = session.evaluation.solids[body]?.let { MassProperties.of(it).volume } ?: 0.0
 
 private val SIDES = (0..3).map { "side$it" }
 private const val TOP = "top"

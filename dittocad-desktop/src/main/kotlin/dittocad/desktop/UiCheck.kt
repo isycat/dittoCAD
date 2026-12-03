@@ -84,7 +84,7 @@ private const val FRAME_NANOS = 16_000_000L
 private const val STEP_SECONDS = 10L
 
 // How many places beside the model the orbit tries before every one is found on a handle.
-private const val HANDLE_TRIES = 40
+internal const val HANDLE_TRIES = 40
 
 /** The longest opening a file may take. */
 private const val OPEN_SECONDS = 120L
@@ -661,7 +661,8 @@ internal class UiRun(
      * A click at [at] on [what]; or, given [dragTo], a press there dragged to it in [DRAG_STEPS] steps, a frame each, the
      * primary button held, [each] done after each step's frame and [held] before it is let go, as a part is grabbed and
      * moved; or, given [wheel], the mouse wheel turned that many notches down over [at] instead of a press; [over] is
-     * done with the pointer over [at], before it is pressed; [clicks] clicks a frame apart, two a double click.
+     * done with the pointer over [at], before it is pressed; [clicks] clicks a frame apart, two a double click, none
+     * the pointer only moved there.
      */
     fun clickAt(
         at: Offset,

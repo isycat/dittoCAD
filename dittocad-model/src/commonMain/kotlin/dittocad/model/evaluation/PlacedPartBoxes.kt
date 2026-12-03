@@ -2,7 +2,6 @@ package dittocad.model.evaluation
 
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
-import dittocad.kernel.topology.Body
 import dittocad.model.document.Document
 import dittocad.model.document.Part
 import dittocad.model.document.PartId
@@ -35,7 +34,7 @@ class PlacedPartBoxes private constructor(private val read: Read, private val en
     }
 
     /** A part's volumes, [bodies], made as [made], placed by [at], and [box], the box round each of them placed, together. */
-    class Entry internal constructor(val made: Any, val at: Transform, val bodies: Collection<Body>, val box: Aabb) {
+    class Entry internal constructor(val made: Any, val at: Transform, val bodies: Collection<Volume>, val box: Aabb) {
         /** Whether this is the part made as [made], standing at [at]. */
         internal fun standsAs(made: Any, at: Transform) = this.made === made && this.at == at
     }
@@ -72,7 +71,7 @@ class PlacedPartBoxes private constructor(private val read: Read, private val en
     /** These boxes with [changed]'s found again in [document]: only theirs are boxed and put in the kept space. */
     private fun again(
         document: Document,
-        bodiesOf: (PartId) -> Collection<Body>,
+        bodiesOf: (PartId) -> Collection<Volume>,
         madeOf: (PartId) -> Any,
         madeNow: Map<PartId, *>,
         changed: Set<PartId>,
@@ -92,7 +91,7 @@ class PlacedPartBoxes private constructor(private val read: Read, private val en
     // they were left out.
     private fun changesOf(
         document: Document,
-        bodiesOf: (PartId) -> Collection<Body>,
+        bodiesOf: (PartId) -> Collection<Volume>,
         madeOf: (PartId) -> Any,
         changed: Set<PartId>,
     ): Map<PartId, Entry?> {
@@ -114,7 +113,7 @@ class PlacedPartBoxes private constructor(private val read: Read, private val en
          */
         fun of(
             document: Document,
-            bodiesOf: (PartId) -> Collection<Body>,
+            bodiesOf: (PartId) -> Collection<Volume>,
             madeOf: (PartId) -> Any = bodiesOf,
             made: Map<PartId, *>? = null,
             before: PlacedPartBoxes? = null,
@@ -148,7 +147,7 @@ class PlacedPartBoxes private constructor(private val read: Read, private val en
         }
 
         // [bodies] made as [made] placed by [at], with the box round them there; null where there is none.
-        private fun boxed(made: Any, at: Transform, bodies: Collection<Body>): Entry? = bodies.takeIf { it.isNotEmpty() }?.let {
+        private fun boxed(made: Any, at: Transform, bodies: Collection<Volume>): Entry? = bodies.takeIf { it.isNotEmpty() }?.let {
             Entry(made, at, it, it.map { body -> Interference.placedBox(body.bounds, at) }.reduce(Aabb::union))
         }
     }

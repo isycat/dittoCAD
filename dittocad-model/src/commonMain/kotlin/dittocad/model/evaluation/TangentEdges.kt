@@ -34,7 +34,8 @@ object TangentEdges {
             evaluation.order.filter { step -> part.featurePlaces[step] in 0 until listed }
         }
         val seen = LinkedHashMap<BodyId, Body>()
-        earlier.forEach { step -> evaluation.featureBodies[step].orEmpty().forEach { (id, body) -> seen[id] = body } }
+        // Read where each solid stands: which edges run on into which, and their names, no rigid motion changes.
+        earlier.forEach { step -> evaluation.featureBodies[step].orEmpty().forEach { (id, volume) -> seen[id] = volume.solid } }
         return seen
     }
 

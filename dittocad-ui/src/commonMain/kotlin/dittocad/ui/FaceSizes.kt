@@ -26,6 +26,7 @@ import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
 import dittocad.viewport.InPart
 import dittocad.viewport.drawnWith
+import dittocad.viewport.standingAt
 import kotlin.concurrent.Volatile
 import kotlin.math.PI
 import kotlin.math.abs
@@ -228,8 +229,9 @@ private const val MOST = 2
 private const val PROBE = 1e-3
 private const val KEY = 1e-6
 
-/** Whether [point] is on [face]: on its surface, and within its bounds. */
-internal fun onFaceOf(face: FaceKey): (Vec3) -> Boolean = { point ->
+/** Whether [drawn], a point where [face] is drawn, is on it: on its surface, and within its bounds, where its solid stands. */
+internal fun onFaceOf(face: FaceKey): (Vec3) -> Boolean = { drawn ->
+    val point = face.standingAt(drawn)
     abs(face.face.surface.signedDistance(point)) <= ON_FACE && Located.on(face.face, point) != Containment.OUTSIDE
 }
 

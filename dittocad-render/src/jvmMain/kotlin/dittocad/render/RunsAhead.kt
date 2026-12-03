@@ -8,11 +8,11 @@ import java.util.WeakHashMap
  * Runs of body meshes worked out ahead on other threads ([prepareRun]), each kept till batches of meshes among which
  * it falls take it, at most [kept] at a time: the frames' thread then only uploads them. A run worked out as a batch
  * asked for it is counted ([joinedOnUse]), as is a body drawn alone worked out as it is drawn ([madeOnUse]). Nothing of
- * a mesh is kept once its batch has its run: the GPU holds it alone.
+ * a mesh is kept once its batch has its run: the GPU holds it alone. Nor is what working one out works in: each run or
+ * pack has its own, let go when it is made, where one kept for each thread held the room of the largest face of the
+ * RC buggy on every thread that ever made one, 14 MB at rest (2026-12-03).
  */
 class RunsAhead(private val kept: Int = 1) : BodyPacks {
-    private val scratch = ThreadLocal.withInitial { OutlineScratch() }
-
     /** The meshes a run was worked out for ahead, held by nothing here. Guarded by itself. */
     private val madeAhead: MutableSet<BodyMesh> = Collections.newSetFromMap(WeakHashMap())
 
@@ -34,10 +34,10 @@ class RunsAhead(private val kept: Int = 1) : BodyPacks {
     /** The runs kept now, waiting for their batches. */
     internal fun held(): List<BatchRun> = synchronized(runs) { runs.toList() }
 
-    override fun packOf(mesh: BodyMesh): BodyPack = BodyPack.of(mesh, scratch.get()).also { synchronized(runs) { madeOnUse++ } }
+    override fun packOf(mesh: BodyMesh): BodyPack = BodyPack.of(mesh, OutlineScratch()).also { synchronized(runs) { madeOnUse++ } }
 
     override fun runOf(meshes: List<BodyMesh>): BatchRun =
-        BatchRun.of(meshes, scratch.get(), mostLines).also { synchronized(runs) { joinedOnUse++ } }
+        BatchRun.of(meshes, OutlineScratch(), mostLines).also { synchronized(runs) { joinedOnUse++ } }
 
     override fun runsWithin(meshes: List<BodyMesh>): List<BatchRun> = synchronized(runs) {
         within(meshes).also { taken -> runs.removeAll { run -> taken.any { it === run } } }
@@ -67,7 +67,7 @@ class RunsAhead(private val kept: Int = 1) : BodyPacks {
      * are, as no batch took it while others were made since.
      */
     fun prepareRun(meshes: List<BodyMesh>) {
-        val run = BatchRun.of(meshes, scratch.get(), mostLines)
+        val run = BatchRun.of(meshes, OutlineScratch(), mostLines)
         synchronized(madeAhead) { madeAhead += meshes }
         synchronized(runs) {
             runs.addLast(run)

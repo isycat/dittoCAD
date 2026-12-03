@@ -79,10 +79,40 @@ data class Easing(val from: Double, val to: Double, val start: Double, val end: 
 }
 
 /**
+ * How far a ball's centre lies along [across], square to the line it rolls along, where one face it touches is a plane
+ * and the other a cylinder about an axis along that line: the ball touches the plane at its radius s off it and the
+ * cylinder where its centre lies its own radius s further out from, or in towards, the axis than the cylinder's radius.
+ * With [reach] the line's offset from the axis along [across] and [pull] its offset along the plane's normal less the
+ * cylinder's radius (taken in towards the axis where the ball lies inside the cylinder), the centre lies
+ * `−reach + sign(reach)·√(reach² − 2·pull·s)` along [across]: nothing at no radius, and the root of the quadratic the two
+ * touches give that runs on from there.
+ */
+data class Bow(val across: Vec3, val reach: Double, val pull: Double) {
+    private val sign = if (reach < 0.0) -1.0 else 1.0
+
+    private fun root(s: Double): Double = sqrt(reach * reach - 2 * pull * s)
+
+    fun at(s: Double): Double = sign * root(s) - reach
+
+    fun rate(s: Double): Double = -sign * pull / root(s)
+
+    fun bend(s: Double): Double = root(s).let { -sign * pull * pull / (it * it * it) }
+
+    /** Whether a ball of every size from [low] to [high] touches both faces: the root stays real. */
+    fun holds(low: Double, high: Double): Boolean = minOf(reach * reach - 2 * pull * low, reach * reach - 2 * pull * high) > 0.0
+
+    /** The rate's and the bend's sizes, greatest at one end of the sizes from [low] to [high], as the root runs one way. */
+    fun rateMost(low: Double, high: Double): Double = maxOf(abs(rate(low)), abs(rate(high)))
+
+    fun bendMost(low: Double, high: Double): Double = maxOf(abs(bend(low)), abs(bend(high)))
+}
+
+/**
  * The centres of balls rolling between two faces as their radius eases along [base], a line or a circle: at each of its
  * parameters, the base's point moved by the radius [size] times the offset that one unit of radius moves the centre,
- * [lift] plus, round a circle, [spread] times the direction out from its centre. A fillet's corner where its radius
- * eases down to a smaller round's runs on one. The parameter is the base's, over [span].
+ * [lift] plus, round a circle, [spread] times the direction out from its centre, and along a line beside a cylinder, its
+ * [bow] at that radius. A fillet's corner where its radius eases down to a smaller round's runs on one. The parameter is
+ * the base's, over [span].
  */
 class EasedSpine internal constructor(
     val base: Curve,
@@ -90,12 +120,18 @@ class EasedSpine internal constructor(
     val spread: Double,
     val size: Easing,
     val span: ClosedFloatingPointRange<Double>,
+    val bow: Bow? = null,
 ) : Curve {
     private val circle = base as? Circle
 
     init {
         require(base is Line || base is Circle) { "an eased spine runs along a line or a circle" }
+        require(bow == null || base is Line) { "an eased spine bows only along a line" }
     }
+
+    private fun bowAt(t: Double): Vec3 = bow?.let { it.across * it.at(size.value(t)) } ?: Vec3.ZERO
+
+    private fun bowRate(t: Double): Double = bow?.rate(size.value(t)) ?: 0.0
 
     override val period: Double? get() = null
 
@@ -106,13 +142,18 @@ class EasedSpine internal constructor(
 
     private fun offset(t: Double): Vec3 = lift + radial(t) * spread
 
-    override fun point(t: Double): Vec3 = base.point(t) + offset(t) * size.value(t)
+    override fun point(t: Double): Vec3 = base.point(t) + offset(t) * size.value(t) + bowAt(t)
 
-    override fun derivative(t: Double): Vec3 = base.derivative(t) + offset(t) * size.rate(t) + around(t) * (spread * size.value(t))
+    override fun derivative(t: Double): Vec3 = base.derivative(t) + offsetAlong(t) * size.rate(t) + around(t) * (spread * size.value(t))
+
+    /** How a unit of size moves the centre at [t]: the offset, and along [bow] its rate there. */
+    private fun offsetAlong(t: Double): Vec3 = offset(t) + (bow?.across ?: Vec3.ZERO) * bowRate(t)
 
     internal fun secondDerivative(t: Double): Vec3 {
         val turning = circle?.let { (it.frame.origin - it.point(t)) } ?: Vec3.ZERO
-        return turning + offset(t) * size.bend(t) + around(t) * (2 * spread * size.rate(t)) - radial(t) * (spread * size.value(t))
+        val bowing = bow?.let { it.across * (it.bend(size.value(t)) * size.rate(t) * size.rate(t)) } ?: Vec3.ZERO
+        return turning + offsetAlong(t) * size.bend(t) + bowing + around(t) * (2 * spread * size.rate(t)) -
+            radial(t) * (spread * size.value(t))
     }
 
     /** Along the base from its nearest point, within the span's turn round a circle, then Newton's method on the foot. */
@@ -132,9 +173,18 @@ class EasedSpine internal constructor(
         }
     }
 
-    override fun transformed(transform: Transform) = EasedSpine(base.transformed(transform), transform.direction(lift), spread, size, span)
+    override fun transformed(transform: Transform) = EasedSpine(
+        base.transformed(transform),
+        transform.direction(lift),
+        spread,
+        size,
+        span,
+        bow?.let { it.copy(across = transform.direction(it.across)) },
+    )
 
-    private val offsetLength: Double get() = sqrt((lift dot lift) + spread * spread)
+    private val bowRateMost: Double get() = bow?.rateMost(size.smallest, size.largest) ?: 0.0
+
+    private val offsetLength: Double get() = sqrt((lift dot lift) + spread * spread) + bowRateMost
 
     internal val greatestSpeed: Double get() {
         val round = circle?.let { it.radius + abs(spread) * size.largest } ?: 1.0
@@ -151,7 +201,8 @@ class EasedSpine internal constructor(
         val round = circle?.let { c ->
             maxOf(abs(c.radius + spread * size.value(a)), abs(c.radius + spread * size.value(b))) + 2 * abs(spread) * size.rateMost(a, b)
         } ?: 0.0
-        return round + (lift.length + abs(spread)) * size.bendMost(a, b)
+        val bowing = bow?.let { it.bendMost(size.smallest, size.largest) * size.rateMost(a, b).let { rate -> rate * rate } } ?: 0.0
+        return round + (lift.length + abs(spread) + bowRateMost) * size.bendMost(a, b) + bowing
     }
 
     /**

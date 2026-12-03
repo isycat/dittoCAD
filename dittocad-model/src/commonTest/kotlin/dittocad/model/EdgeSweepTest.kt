@@ -46,7 +46,7 @@ class EdgeSweepTest {
 
     private fun bodyOf(part: Part, feature: FeatureId): Body = Evaluator().evaluate(part).let { evaluation ->
         assertEquals(emptyList(), evaluation.problems)
-        evaluation.bodies.getValue(BodyId(feature.value)).also { assertEquals(emptyList(), BodyCheck.findings(it)) }
+        evaluation.solids.getValue(BodyId(feature.value)).also { assertEquals(emptyList(), BodyCheck.findings(it)) }
     }
 
     private fun edgeBetween(body: Body, pick: (dittocad.kernel.topology.Edge) -> Boolean): EdgeReference {

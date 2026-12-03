@@ -95,9 +95,9 @@ class FilletOntoRoundsOfItsSizeTest {
         return Blends.tangentEdges(body, listOf(rim))
     }
 
-    private fun Face.isWall() = (surface as? Plane)?.let { abs(it.frame.z.y) == 1.0 && bounds.min.y >= -SLOT - NEAR } == true
+    private fun Face.isWall() = (surface as? Plane)?.let { abs(it.frame.z.y) == 1.0 && bounds.minY >= -SLOT - NEAR } == true
 
-    private fun Face.isTop() = (surface as? Plane)?.let { abs(it.frame.z.z) > abs(it.frame.z.x) && bounds.min.z >= HEIGHT / 2 } == true
+    private fun Face.isTop() = (surface as? Plane)?.let { abs(it.frame.z.z) > abs(it.frame.z.x) && bounds.minZ >= HEIGHT / 2 } == true
 
     private companion object {
         const val HALF = 40.0

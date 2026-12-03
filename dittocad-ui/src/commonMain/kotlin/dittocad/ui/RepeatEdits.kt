@@ -2,7 +2,6 @@ package dittocad.ui
 
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
-import dittocad.kernel.topology.Body
 import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
 import dittocad.model.document.FeatureDefinition
@@ -13,19 +12,24 @@ import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
 import dittocad.model.document.PlaneReference
 import dittocad.model.document.RotationAxis
+import dittocad.model.evaluation.Volume
+import dittocad.model.evaluation.laidOutView
 import dittocad.model.evaluation.stepDirection
 import kotlin.math.abs
 import kotlin.math.ceil
 
-/** What feature [id] made or acted with: the volume a pattern or a mirror of it repeats; empty for one that made none. */
-fun Session.volumesOf(id: FeatureId): List<Body> =
-    evaluation.tools[id]?.let(::listOf) ?: evaluation.featureBodies[id]?.values?.toList().orEmpty()
+/**
+ * What feature [id] made or acted with: the volume a pattern or a mirror of it repeats, each placed one its solid where
+ * it stands and its motion, nothing laid out; empty for one that made none.
+ */
+fun Session.volumesOf(id: FeatureId): List<Volume> =
+    evaluation.tools[id]?.let { listOf(Volume.of(it)) } ?: evaluation.featureBodies[id]?.values?.toList().orEmpty()
 
 /** What a pattern or a mirror repeats: what [feature] made or acted with, or [body], which it made, whole where one is picked. */
 data class Repeated(val feature: FeatureId, val body: BodyId? = null)
 
 /** The volume [repeated] names as it stands now: the body whole, or the feature's volume; empty where there is none. */
-fun Session.volumesOf(repeated: Repeated): List<Body> =
+fun Session.volumesOf(repeated: Repeated): List<Volume> =
     repeated.body?.let { body -> listOfNotNull(evaluation.bodies[body]) } ?: volumesOf(repeated.feature)
 
 /**
@@ -61,7 +65,7 @@ private fun Session.madeWith(definition: FeatureDefinition, given: Pick?, base: 
  */
 internal fun Session.alongLine(repeated: Repeated, along: RotationAxis): Placement.Along? {
     val bounds = volumesOf(repeated).map { it.bounds }.reduceOrNull(Aabb::union) ?: return null
-    val direction = stepDirection(along, evaluation.bodies, evaluation.datums) ?: return null
+    val direction = stepDirection(along, evaluation.bodies.laidOutView(), evaluation.datums) ?: return null
     return Placement.Along(spacing = "${spacingAlong(bounds, direction)} mm", along = along)
 }
 
@@ -70,8 +74,8 @@ internal fun Session.alongLine(repeated: Repeated, along: RotationAxis): Placeme
  * half as far again as it is wide that way, in whole millimetres.
  */
 internal fun spacingAlong(bounds: Aabb, direction: Vec3): Long {
-    val wide = abs(direction.x) * (bounds.max.x - bounds.min.x) + abs(direction.y) * (bounds.max.y - bounds.min.y) +
-        abs(direction.z) * (bounds.max.z - bounds.min.z)
+    val wide = abs(direction.x) * (bounds.maxX - bounds.minX) + abs(direction.y) * (bounds.maxY - bounds.minY) +
+        abs(direction.z) * (bounds.maxZ - bounds.minZ)
     return ceil(wide * PATTERN_SPREAD).toLong().coerceAtLeast(1)
 }
 
@@ -93,9 +97,9 @@ private fun Session.waitForPick(id: FeatureId) {
 /** How far apart copies of what lies in [bounds] stand along [axis]: half as far again as it is wide, in whole millimetres. */
 internal fun spacingOf(bounds: Aabb, axis: Axis): Long {
     val (low, high) = when (axis) {
-        Axis.X -> bounds.min.x to bounds.max.x
-        Axis.Y -> bounds.min.y to bounds.max.y
-        Axis.Z -> bounds.min.z to bounds.max.z
+        Axis.X -> bounds.minX to bounds.maxX
+        Axis.Y -> bounds.minY to bounds.maxY
+        Axis.Z -> bounds.minZ to bounds.maxZ
     }
     return ceil((high - low) * PATTERN_SPREAD).toLong().coerceAtLeast(1)
 }

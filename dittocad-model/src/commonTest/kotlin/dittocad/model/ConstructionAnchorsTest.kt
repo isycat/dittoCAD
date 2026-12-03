@@ -118,7 +118,7 @@ class ConstructionAnchorsTest {
         val (part, line) = plated.held("line", Datum.Line(Axis.Z))
         val made = Evaluator().evaluate(part)
         val edge = assertNotNull(
-            edgePointAt(part.id, dittocad.model.document.BodyId(plate.value), Vec3(35.0, 0.0, 0.0), NEAR, made.bodies),
+            edgePointAt(part.id, dittocad.model.document.BodyId(plate.value), Vec3(35.0, 0.0, 0.0), NEAR, made.solids),
         )
         val evaluation = Evaluator().evaluate(Document.of(part).tying(part, line, listOf(HandleNames.FACING), edge), part.id)
         assertEquals(emptyList(), evaluation.problems)
@@ -132,9 +132,9 @@ class ConstructionAnchorsTest {
         val (part, tied) = one.held("tied", Datum.Point())
         val link = SnapLink(SnappedHandle(part.id, HandleOwner.Feature(tied), HandleNames.LOCATION), Anchor.Construction(part.id, target))
         val made = Evaluator().evaluate(part)
-        assertNull(link.notHolding(made.bodies, made.datums), "holds while the point is there")
+        assertNull(link.notHolding(made.solids, made.datums), "holds while the point is there")
         val gone = Evaluator().evaluate(part.copy(features = part.features.filterNot { it.id == target }))
-        assertNotNull(link.notHolding(gone.bodies, gone.datums), "says so once it is gone")
+        assertNotNull(link.notHolding(gone.solids, gone.datums), "says so once it is gone")
     }
 
     @Test
@@ -160,7 +160,7 @@ class ConstructionAnchorsTest {
         val gone = Document.of(part.updating(sketch) { it.copy(definition = SketchFeature(SketchDefinition())) }).linkingSnap(link)
         val evaluation = Evaluator().evaluate(gone, part.id)
         assertNotNull(
-            link.notHolding(evaluation.bodies, evaluation.datums, SketchPoints.of(evaluation.sketches)),
+            link.notHolding(evaluation.solids, evaluation.datums, SketchPoints.of(evaluation.sketches)),
             "the point it was tied to is not drawn",
         )
     }

@@ -404,9 +404,9 @@ data class Ruled(val first: Curve, val second: Curve, val within: ClosedFloating
      */
     internal fun clearance(p: Vec3): Double = searchedBoxes?.minOf { box ->
         val outside = Vec3(
-            max(max(box.min.x - p.x, p.x - box.max.x), 0.0),
-            max(max(box.min.y - p.y, p.y - box.max.y), 0.0),
-            max(max(box.min.z - p.z, p.z - box.max.z), 0.0),
+            max(max(box.minX - p.x, p.x - box.maxX), 0.0),
+            max(max(box.minY - p.y, p.y - box.maxY), 0.0),
+            max(max(box.minZ - p.z, p.z - box.maxZ), 0.0),
         )
         outside.length
     } ?: 0.0

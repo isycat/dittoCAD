@@ -120,11 +120,11 @@ class BlendClosingAtTouchTest {
     /** The edges where the wall's top and its round meet the block. */
     private fun creases(body: Body): List<Edge> {
         val wallTop = body.faces.filter { face ->
-            (face.surface as? Plane)?.let { it.frame.z.z != 0.0 && face.bounds.max.z <= WALL + 1e-9 && face.bounds.min.z >= WALL - 1e-9 } ==
+            (face.surface as? Plane)?.let { it.frame.z.z != 0.0 && face.bounds.maxZ <= WALL + 1e-9 && face.bounds.minZ >= WALL - 1e-9 } ==
                 true ||
                 (face.surface as? Cylinder)?.radius == WALL_ROUND
         }
-        val blockFaces = body.faces.filter { it.bounds.max.z >= HEIGHT - 1e-9 && it.bounds.min.y >= CORNER - 1e-9 }
+        val blockFaces = body.faces.filter { it.bounds.maxZ >= HEIGHT - 1e-9 && it.bounds.minY >= CORNER - 1e-9 }
         return body.edges.filter { edge ->
             body.faces.count { edge in it.edges && it in wallTop } == 1 && body.faces.count { edge in it.edges && it in blockFaces } == 1
         }

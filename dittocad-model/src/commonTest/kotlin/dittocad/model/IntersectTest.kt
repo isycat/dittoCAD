@@ -54,11 +54,11 @@ class IntersectTest {
         operation = operation,
     )
 
-    private fun volume(evaluation: Evaluation, body: BodyId) = MassProperties.of(evaluation.bodies.getValue(body)).volume
+    private fun volume(evaluation: Evaluation, body: BodyId) = MassProperties.of(evaluation.solids.getValue(body)).volume
 
     private fun assertValid(evaluation: Evaluation) {
         assertEquals(emptyList(), evaluation.problems)
-        evaluation.bodies.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
+        evaluation.solids.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
     }
 
     private fun assertNear(expected: Double, actual: Double, what: String) =
@@ -167,9 +167,9 @@ class IntersectTest {
         val (document, round) = withHole.adding("round", cylinder("10 mm", Operation.Intersect()))
         val evaluation = Evaluator().evaluate(document)
         assertValid(evaluation)
-        val made = evaluation.featureBodies.getValue(FeatureId("F1")).getValue(block)
+        val made = evaluation.featureSolids.getValue(FeatureId("F1")).getValue(block)
         assertNear(40.0 * 40.0 * 20.0, MassProperties.of(made).volume, "the block as its extrusion made it")
-        val rounded = evaluation.featureBodies.getValue(round).getValue(block)
+        val rounded = evaluation.featureSolids.getValue(round).getValue(block)
         assertNear(PI * 100.0 * 20.0, MassProperties.of(rounded).volume, "the block as the intersection left it, before the hole")
         assertNear(PI * 100.0 * 30.0, MassProperties.of(evaluation.tools.getValue(round)).volume, "the intersection's own volume")
         assertNear(PI * (100.0 - 9.0) * 20.0, volume(evaluation, block), "the block at the end")

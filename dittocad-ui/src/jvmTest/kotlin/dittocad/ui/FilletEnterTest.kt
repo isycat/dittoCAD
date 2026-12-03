@@ -56,7 +56,7 @@ class FilletEnterTest {
             )
         runEngine()
         val (top, side) = FaceName("F1.top") to FaceName("F1.side0")
-        val edge = Blends.edgesBetween(session.evaluation.bodies.getValue(block), top, side).first()
+        val edge = Blends.edgesBetween(session.evaluation.solids.getValue(block), top, side).first()
         session.view.select(Selection.Edges(listOf(EdgeKey(block.value, edge, setOf(top, side)))))
         val workspace = Workspace(session)
         setContent { App(workspace) }

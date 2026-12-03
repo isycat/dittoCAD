@@ -155,7 +155,8 @@ class PartView(internal val session: Session) {
 
     /**
      * Whether a frame of this view's model has reached the screen: set by what draws the model, off the window's thread,
-     * the first time it has shown one. Until then a file just opened is not yet to be seen, though it is meshed.
+     * the first time a frame drawing a scene with bodies is presented, never by the empty one a file shows while it
+     * opens. Until then a file just opened is not yet to be seen, though it is meshed.
      */
     var presented: Boolean by mutableStateOf(false)
         internal set
@@ -698,12 +699,12 @@ class PartView(internal val session: Session) {
         for (body in scene.bodies) {
             val box = body.box ?: continue
             any = true
-            low[0] = minOf(low[0], box.min.x)
-            low[1] = minOf(low[1], box.min.y)
-            low[2] = minOf(low[2], box.min.z)
-            high[0] = maxOf(high[0], box.max.x)
-            high[1] = maxOf(high[1], box.max.y)
-            high[2] = maxOf(high[2], box.max.z)
+            low[0] = minOf(low[0], box.minX)
+            low[1] = minOf(low[1], box.minY)
+            low[2] = minOf(low[2], box.minZ)
+            high[0] = maxOf(high[0], box.maxX)
+            high[1] = maxOf(high[1], box.maxY)
+            high[2] = maxOf(high[2], box.maxZ)
         }
         return if (any) Aabb(Vec3(low[0], low[1], low[2]), Vec3(high[0], high[1], high[2])) else null
     }
@@ -1325,7 +1326,7 @@ internal fun placedAmongOthers(part: PartId, result: Session.PartResult, placed:
         val id = "$OTHER_PART${part.value}$PART_MARK${it.id}"
         val placement = it.placement?.let(placed::after) ?: placed.takeUnless { at -> at == Transform.IDENTITY }
         if (placement != null) moved()
-        SceneBody(id, it.body, it.mesh, it.color, it.faceColors, it.finish, it.faceFinishes, it.shown, placement)
+        SceneBody(id, it.body, it.mesh, it.color, it.faceColors, it.finish, it.faceFinishes, it.shown, placement, it.own)
     }
 
 // What the id of each body of a part not being edited starts with.

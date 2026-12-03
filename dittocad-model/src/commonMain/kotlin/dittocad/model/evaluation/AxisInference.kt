@@ -20,7 +20,7 @@ object AxisInference {
      * running [axis] in the document, are held: [JointKind.HINGE] where they touch only across the axis,
      * [JointKind.SLIDER] where only along it, else [JointKind.CONCENTRIC], free both ways or held fast by both.
      */
-    fun heldOn(document: Document, bodiesOf: (PartId) -> Collection<Body>, a: PartId, b: PartId, axis: Vec3): JointKind {
+    fun heldOn(document: Document, bodiesOf: (PartId) -> Collection<Volume>, a: PartId, b: PartId, axis: Vec3): JointKind {
         val way = axis.normalized()
         val ones = flatFaces(bodiesOf(a), Joining.placementOf(document, a))
         val others = flatFaces(bodiesOf(b), Joining.placementOf(document, b))
@@ -37,8 +37,10 @@ object AxisInference {
     /** A flat face placed: a point of its plane, its outward normal, its middle and how far it reaches from it. */
     private class Flat(val origin: Vec3, val normal: Vec3, val middle: Vec3, val extent: Double)
 
-    private fun flatFaces(bodies: Collection<Body>, at: Transform): List<Flat> = bodies.flatMap { body ->
-        body.faces.mapNotNull { face ->
+    @OptIn(RawPlacing::class)
+    private fun flatFaces(volumes: Collection<Volume>, placed: Transform): List<Flat> = volumes.flatMap { volume ->
+        val at = volume.own?.let(placed::after) ?: placed
+        volume.solid.faces.mapNotNull { face ->
             val plane = face.surface as? Plane ?: return@mapNotNull null
             val points = face.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }.ifEmpty { return@mapNotNull null }
             val middle = points.reduce { all, next -> all + next } * (1.0 / points.size)

@@ -73,7 +73,16 @@ object StepDocuments {
             part.id to evaluation.bodies.entries.sortedBy { it.key }.map { (id, body) ->
                 // A STEP file holds colours alone: a material is written as the one colour that says most of it.
                 val materials = evaluation.materials[id]
-                StepSolid(nameOf(part, id), body, materials?.body?.exported, materials?.faces.orEmpty().mapValues { it.value.exported })
+                StepSolid(
+                    nameOf(part, id),
+                    // Laid out for the file alone when it is written, and let go before the next is: a placement
+                    // that reflects is no STEP placement, so the file holds the solid where it is.
+                    { body.laidOutOnce() },
+                    materials?.body?.exported,
+                    materials?.faces.orEmpty().mapValues {
+                        it.value.exported
+                    },
+                )
             }
         }
         if (solids.values.all { it.isEmpty() }) throw StepException("$title has no volume to write")

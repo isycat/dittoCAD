@@ -51,7 +51,7 @@ class LinkListTest {
 
     @Test
     fun aSnappedVolumeIsListedTheSameWayAndUnlinkedFromItsRow() = uiTest {
-        val corner = assertNotNull(cornerAt(session.active, BodyId(plate.value), Vec3(40.0, 30.0, 20.0), session.evaluation.bodies))
+        val corner = assertNotNull(cornerAt(session.active, BodyId(plate.value), Vec3(40.0, 30.0, 20.0), session.evaluation.solids))
         session.changeDocument(
             session.document.copy(
                 snapLinks = listOf(SnapLink(SnappedHandle(session.active, HandleOwner.Feature(post), HandleNames.LOCATION), corner)),

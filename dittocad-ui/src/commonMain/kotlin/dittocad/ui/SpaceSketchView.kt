@@ -45,6 +45,7 @@ import dittocad.model.evaluation.cornerAt
 import dittocad.model.evaluation.edgePointOn
 import dittocad.model.evaluation.facePointAt
 import dittocad.model.evaluation.faces
+import dittocad.model.evaluation.laidOutView
 import dittocad.model.evaluation.levelFor
 import dittocad.model.evaluation.plainStanding
 import dittocad.model.evaluation.point
@@ -379,10 +380,10 @@ class SpacePointer(
         // Each linked point's spot moved to where the pointer puts it on its face or edge, and the point with it.
         val slid = drag.sliding.mapNotNull { (id, link) ->
             val wanted = drag.starts[id]?.plus(by) ?: return@mapNotNull null
-            session.slidTo(link.to, wanted, bodies)?.let { anchor -> Triple(id, link, anchor) }
+            session.slidTo(link.to, wanted, bodies.laidOutView())?.let { anchor -> Triple(id, link, anchor) }
         }
         val placed = drag.starts.mapValues { (id, start) ->
-            slid.firstOrNull { it.first == id }?.third?.point(bodies) ?: (start + by)
+            slid.firstOrNull { it.first == id }?.third?.point(bodies.laidOutView()) ?: (start + by)
         }
         // By the point the link holds, not the link itself: from the second step on the document holds the last step's.
         val moved = slid.associate { (_, link, anchor) -> link.handle to anchor }
@@ -434,12 +435,12 @@ class SpacePointer(
 private fun Session.anchorOf(hit: ModelHit): Anchor? {
     val bodies = evaluation.bodies
     return when (hit) {
-        is ModelHit.OnVertex -> cornerAt(active, BodyId(hit.body), hit.at, bodies)
-        is ModelHit.OnEdge -> hit.key.anchorAt(active, hit.at, bodies)
-        is ModelHit.OnFace -> hit.key.anchorAt(active, hit.at, bodies)
+        is ModelHit.OnVertex -> cornerAt(active, BodyId(hit.body), hit.at, bodies.laidOutView())
+        is ModelHit.OnEdge -> hit.key.anchorAt(active, hit.at, bodies.laidOutView())
+        is ModelHit.OnFace -> hit.key.anchorAt(active, hit.at, bodies.laidOutView())
         // An edge's middle is the spot half way along it, wherever it moves (decision 5).
-        is ModelHit.AtMiddle -> hit.key.anchorAt(active, hit.at, bodies)?.copy(along = HALF_WAY)
-        is ModelHit.AtCentre -> centreAt(active, BodyId(hit.key.body), hit.key.inPart(hit.at), bodies)
+        is ModelHit.AtMiddle -> hit.key.anchorAt(active, hit.at, bodies.laidOutView())?.copy(along = HALF_WAY)
+        is ModelHit.AtCentre -> centreAt(active, BodyId(hit.key.body), hit.key.inPart(hit.at), bodies.laidOutView())
     }
 }
 
@@ -466,8 +467,8 @@ private fun SnapLink.slidTo(moved: Map<SnappedHandle, Anchor>): SnapLink =
 private fun Session.facePlaneSpot(plane: SpacePlane, at: Vec3): Anchor? {
     val bodies = evaluation.bodies
     val body = BodyId(plane.body ?: return null)
-    val face = plane.face?.let { name -> bodies[body]?.faceOfName(name) } ?: return null
-    return facePointAt(active, body, face, at, bodies)
+    val face = plane.face?.let { name -> bodies[body]?.solid?.faceOfName(name) } ?: return null
+    return facePointAt(active, body, face, at, bodies.laidOutView())
 }
 
 /** The principal plane square to [axis], whose normal a line held along the axis runs along. */

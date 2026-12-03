@@ -110,7 +110,7 @@ private fun UiRun.blockPostAndFillet(): Session {
     step("an edge of the block picked") {
         val block = session.part.features.first { it.name == BLOCK }.id.value
         val faces = setOf(FaceName("$block.side0"), FaceName("$block.side1"))
-        val body = session.evaluation.bodies.getValue(BodyId(block))
+        val body = session.evaluation.solids.getValue(BodyId(block))
         val edge = Blends.edgesBetween(body, FaceName("$block.side0"), FaceName("$block.side1")).single()
         session.view.select(Selection.Edges(listOf(EdgeKey(block, edge, faces))))
     }

@@ -44,7 +44,7 @@ class ThroughAllFadeTest {
         return drawn.mesh to drawn.shown
     }
 
-    private fun Session.plateHeights() = evaluation.bodies.values.single().bounds.let { it.min.z..it.max.z }
+    private fun Session.plateHeights() = evaluation.bodies.values.single().bounds.let { it.minZ..it.maxZ }
 
     @Test
     fun aCutRunningDownWithoutEndFadesOutBelowThePlate() {

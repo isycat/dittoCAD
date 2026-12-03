@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalAtomicApi::class)
+
 package dittocad.model.evaluation
 
 import dittocad.code.Checked
@@ -41,6 +43,7 @@ import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.forgetLately
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
@@ -113,6 +116,9 @@ import dittocad.model.document.standsIn
 import dittocad.model.document.withLinksMade
 import dittocad.numbers.Message
 import dittocad.numbers.Notation
+import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.sign
@@ -155,8 +161,10 @@ class Evaluator(
      * How many times a part was run, over this evaluator's lifetime: once per evaluation, and once more each time the
      * links made by snapping put what it holds otherwise than it is written, all they place anew at a time.
      */
-    var partRuns: Int = 0
-        private set
+    val partRuns: Int get() = runs.load()
+
+    // Counted from every thread parts are evaluated on side by side ([evaluateAllAsMade]).
+    private val runs = AtomicInt(0)
 
     /** Of [computations], those made of chains apart, ahead of the evaluations that took them: all of them on a part first opened. */
     val computedAhead: Int get() = aheadByGoneParts + parts.values.sumOf { it.did.ahead }
@@ -229,17 +237,23 @@ class Evaluator(
         traces.sharingTraces { it.evaluate(part, shared, links, passing, superseded, solving = solving.reading(part, it::referencedNames)) }
     }
 
-    /** The solids the STEP file [step] that [part] holds reads as, read once for every evaluation of it. */
-    internal fun solidsOf(part: Part, step: PackedText, leave: Boolean = false): List<ImportedSolid> =
-        evaluatorOf(part.id).stepFiles.solidsOf(step, leave)
+    /** The solids of the STEP files parts hold, as this reads them: [Files]. */
+    internal val files = Files()
+
+    /** The solids of the STEP files parts hold, as this reads them once for every evaluation of each part. */
+    internal inner class Files {
+        /** The solids the STEP file [step] that [part] holds reads as, read once for every evaluation of it. */
+        fun of(part: Part, step: PackedText, leave: Boolean = false): List<ImportedSolid> =
+            evaluatorOf(part.id).stepFiles.solidsOf(step, leave)
+
+        /** The solids of the STEP file [step] that [part] holds, where they are read already ([readAhead]); null where not. Reads nothing. */
+        fun kept(part: Part, step: PackedText): List<ImportedSolid>? = parts[part.id]?.stepFiles?.kept?.get(step)
+    }
 
     /** The keys each part's results are kept by: what a test of their size reads. */
     internal val keptBy: Map<PartId, Set<String>> get() = parts.mapValues { it.value.cache.keys }
 
     private fun evaluatorOf(part: PartId): PartEvaluator = parts.getOrPut(part) { PartEvaluator(tolerance, scripts, tasks) }
-
-    /** The solids of the STEP file [step] that [part] holds, where they are read already ([readAhead]); null where not. Reads nothing. */
-    internal fun keptSolidsOf(part: Part, step: PackedText): List<ImportedSolid>? = parts[part.id]?.stepFiles?.kept?.get(step)
 
     /**
      * Gives [to] the solids of every file [document]'s parts hold that this has read and [to] has not: a document read
@@ -355,9 +369,27 @@ class Evaluator(
         val reading = if (across.isEmpty()) document else document.copy(snapLinks = document.snapLinks.map { across[it] ?: it })
         val solving = Solving.of(reading, made, writes)
         return placedSolved(document.part(made), solving) { part, placing ->
-            partRuns++
+            runs.incrementAndFetch()
             evaluate(part, document.parametersAbove(made), reading.linkReads(made), passing, placing, superseded)
         }?.heldAsWritten(across.entries.associate { (written, fixed) -> fixed to written })
+    }
+
+    /**
+     * [parts] of [document], each evaluated as [evaluateAsMade] evaluates it alone, with nothing read across parts: side
+     * by side through [tasks], as each part's evaluations and caches are its own. A document opened as an assembly made
+     * its hundreds of parts one after another on one processor, most of it reading each file's fillets and chamfers
+     * (the RC buggy's 1.1 s of 2.3 s, 2026-12-03). A part with a code feature is evaluated after the others, one by one
+     * on the asking thread, as the language runs one script at a time.
+     */
+    fun evaluateAllAsMade(document: Document, parts: List<PartId>, writes: Notation = Notation.DEFAULT): Map<PartId, Evaluation?> {
+        if (document.parts !== partsLetGo) letGoOfGoneParts(document)
+        // Each part's own evaluator made here, before any runs beside another: from then on the map of them is only read.
+        parts.forEach { evaluatorOf(document.sourceOf(it)) }
+        val (scripted, plain) = parts.partition { part ->
+            document.part(document.sourceOf(part)).features.any { it.definition is CodeFeature }
+        }
+        val together = tasks.all(plain.map { part -> { part to evaluateAsMade(document, part, writes = writes).also { forgetLately() } } })
+        return (together + scripted.map { it to evaluateAsMade(document, it, writes = writes) }).toMap()
     }
 
     // The parts list whose gone parts were last let go of: once a document, never once for each part evaluated in it.
@@ -505,14 +537,14 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val ledger = applied(run, begun, change)
         // A sketch on a face is shown where its face ended up; one whose face is gone says so.
         val placed = run.sketches.mapNotNull { (id, sketch) ->
-            run.uses.solveOf(id, ledger.bodies)?.let { solve ->
-                run.frameOf(id, ledger.bodies)?.let { id to sketch.placing.shown(solve, it) { did.sketchesDrawn++ } }
+            run.uses.solveOf(id, ledger.bodies.laidOutView())?.let { solve ->
+                run.frameOf(id, ledger.bodies.laidOutView())?.let { id to sketch.placing.shown(solve, it) { did.sketchesDrawn++ } }
             }
         }.toMap()
         val faceless = faceless(run, placed.keys)
         ledger.outcomes.putAll(faceless.mapValues { FeatureOutcome.Failed(it.value) })
         ledger.problems += faceless.values
-        val edgeless = edgeless(run, placed, ledger.bodies)
+        val edgeless = edgeless(run, placed, ledger.bodies.laidOutView())
         // What is said of sketches after the steps is written into what the steps left: a later evaluation takes none of it.
         if (faceless.isNotEmpty() || edgeless.isNotEmpty()) skips.forget()
         ledger.outcomes.putAll(edgeless.mapValues { FeatureOutcome.Failed(it.value) })
@@ -548,7 +580,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             orders.taken(),
             end.inOrder,
             end.joins,
-            run.solver.heldAmong(end.bodies, end.outcomes, part),
+            run.solver.heldAmong(end.bodies.laidOutView(), end.outcomes, part),
             end.acted,
         )
     }
@@ -1138,7 +1170,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 is OrderStep.Include -> {
                     // An element its links place anew is left out, and so is every one after it, while the run looks for
                     // more to place or make anew together: what it makes meanwhile would be made again.
-                    val made = run.solver.includedAmong(run.part.element(step.element), run.part, waiting::settle to { bodies }) {
+                    val made = run.solver.includedAmong(run.part.element(step.element), run.part, waiting::settle to bodies::laidOutView) {
                         elementResult(step.element, run, outsideFor(step.element, run, outside))
                     } ?: continue
                     with(compositeActs) { taking(step, made, run) }
@@ -1175,7 +1207,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
     /** Applies the feature of [step] in its turn ([Waiting.inTurn]), as the links that hold it put it, or leaves it out. */
     private fun Ledger.applying(step: OrderStep.Apply, run: Run, waiting: Waiting, ordered: ScopeOrder) {
         // A feature a link holds to a place made before it is applied as the link puts it, or left out.
-        val feature = run.solver.solvedAmong(run.feature(step.feature), bodies) ?: return
+        val feature = run.solver.solvedAmong(run.feature(step.feature), bodies.laidOutView()) ?: return
         // A cutting plane that could not be placed splits nothing; its outcome already says why. A plane on a
         // face is placed as it applies.
         val unplaced = feature.definition is ConstructionFeature && feature.planeOn == null && feature.id !in run.datums
@@ -1311,8 +1343,10 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             val result = known(results, tolerance.linear) { did.resultsChecked++ } ?: watching(tolerance.linear).let { watched ->
                 did.computations++
                 val computed = runCatching {
+                    // Its volumes added up where they stand where carried alike, the one tool laid out once and let go.
                     val tool = made.bodies.keys.sorted().map(made.bodies::getValue)
-                        .reduce { sum, next -> kernel(Booleans.union(sum, next, tolerance)) }
+                        .addedUp { sum, next -> kernel(Booleans.union(sum, next, tolerance)) }
+                        .laidOutOnce()
                     Targeting(watched, FeatureId(element.value), run.part, tolerance).operate(operation, tool)
                 }.getOrElse { thrown ->
                     val problem = problemOf(thrown)
@@ -1388,7 +1422,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val around = run.linksRead(feature).map { it.body }.filter { it !in bodies && it in outside.bodies }
             .map { "$it=${outside.identities[it]}" }
         val seen = if (outside.bodies.isEmpty()) bodies else outside.bodies + bodies
-        val sketched = run.sketchPartsOf(feature, seen)
+        val sketched = run.sketchPartsOf(feature, seen.laidOutView())
         val placed = run.placements.of(run.part.standsIn(feature))
         // The key is all that decides the result, written out, and is written out again only where some part of that is another.
         // The feature's id is part of it: what it makes is named after it, so another feature defined as it once was, as a
@@ -1420,7 +1454,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         return known ?: watching(tolerance.linear).let { watched ->
             did.computations++
             val computed = Computation(feature, run, watched, ::volumesOf, outside.bodies).result().let {
-                if (feature.apart) it.apart(feature.id, bodies, tolerance) else it
+                if (feature.apart) it.apart(feature.id, bodies.laidOutView(), tolerance) else it
             }.namingAmong(bodies)
             val said = if (computed.saysNothing) "" else "|$names"
             Remembered("$given|${watched.seen.joinToString()}$said", watched.seen.toList(), computed, names).also(results::add)
@@ -1433,7 +1467,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         result.made.datum?.let { run.datums[feature.id] = it }
         did.targetsTold += (result.made.outcome as? FeatureOutcome.Done)?.targets?.decisions?.size ?: 0
         record(feature.id, result.made.among(bodies.keys, feature), "${result.key.hashCode()}")
-        run.solver.madeAmong(feature, bodies, result.made.bodies.keys)
+        run.solver.madeAmong(feature, bodies.laidOutView(), result.made.bodies.keys)
         left(OrderStep.Apply(feature.id), result.leads, { result.made.bodies.keys + result.made.removed }) { ++states }
         later?.saw(result.seen, result.made.bodies.keys, result.made.removed)
         used += result.key
@@ -1453,8 +1487,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         private val feature: Feature,
         private val run: Run,
         private val bodies: Watched,
-        private val volumesOf: (FeatureId) -> List<Body> = { emptyList() },
-        private val outside: Map<BodyId, Body> = emptyMap(),
+        private val volumesOf: (FeatureId) -> List<Volume> = { emptyList() },
+        private val outside: Map<BodyId, Volume> = emptyMap(),
     ) : Measures {
         private val turning get() = Turning(run.part, run.datums, place, this)
 
@@ -1469,7 +1503,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
          * The bodies a link finds its face among: this scope's, then those around it; a volume an element's Combine
          * children took into another found as the one that took it in, its faces there by their names.
          */
-        private val linkable: Map<BodyId, Body> by lazy { Linkable(if (outside.isEmpty()) bodies else outside + bodies, bodies) }
+        private val linkable: Map<BodyId, Body> by lazy { Linkable(outside.besides(bodies), bodies) }
 
         private val parameters = run.parameters
 
@@ -1481,15 +1515,25 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
          * before it stands: a fault in computing one feature never takes the evaluation with it.
          */
         fun result(): Computed = runCatching {
-            computed().let {
-                if (it.outcome is FeatureOutcome.Done) it.withBodies(turning.made(feature, it.bodies, tolerance, linkable)) else it
-            }
+            computed().let { if (it.outcome is FeatureOutcome.Done) it.turned() else it }
         }.getOrElse {
             Computed(emptyMap(), emptyList(), FeatureOutcome.Failed(Names.inProblem(run.part, problemOf(it).copy(feature = feature.id))))
         }
 
-        /** This with the turns of faces folded into the feature made, as it is made (owner report 616). */
-        private fun Computed.turned(): Computed = withBodies(turning.folded(feature, bodies, tolerance))
+        /**
+         * This with the turns of faces folded into the feature made, as it is made (owner report 616), each where its
+         * solid stands; then standing where the feature's location and rotation put what it makes.
+         */
+        private fun Computed.turned(): Computed = withStanding { solids, own -> turning.folded(feature, solids, tolerance, own) }
+            .let { folded ->
+                if (!feature.moved) {
+                    folded
+                } else {
+                    folded.carriedBy(feature, { feature.ownMotionIn(place, parameters, linkable, run.datums) }) {
+                        folded.withSolids { solids -> turning.standing(feature, solids, linkable) }
+                    }
+                }
+            }
 
         private fun computed(): Computed = when (val definition = feature.definition) {
             is CodeFeature -> runScript(definition)
@@ -1497,20 +1541,21 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             // is no failure (owner, 2026-11-20).
             is ExtrudeFeature -> if (definition.runs0(::length)) nothingOf(definition, linkable, run.part) else extrude(definition)
             is SketchFeature -> error("a sketch is solved before features apply, never as one")
-            is FaceMoveFeature -> modified(
-                run.part.movedFaces(definition, length(definition.distance, "distance"), bodies, tolerance) { throw FeatureFailure(it) }
-                    .let { moved ->
-                        turning.rotated(definition.rotations, turning.located(definition.locations, moved, tolerance), tolerance)
-                    },
-            ).goingAs(definition, bodies, tolerance)
-            is FaceConstraintFeature -> modified(
-                Constraining(run.part, tolerance) { throw FeatureFailure(it) }.held(
+            // Faces moved, deleted, held or hollowed where each solid stands: what a size decides no rigid motion changes.
+            is FaceMoveFeature -> modifiedVolumes(
+                bodies.facesMoved(run.part, definition, length(definition.distance, "distance"), turning, tolerance),
+            )
+                .goingAs(definition, bodies.standing, tolerance)
+            is FaceConstraintFeature -> modifiedVolumes(
+                bodies.held(
+                    run.part,
                     definition,
                     if (definition.holds.sized) length(definition.distance, definition.holds.word) else 0.0,
-                    bodies,
+                    tolerance,
                 ),
             )
-            is FaceDeleteFeature -> modified(run.part.deletedFaces(definition, bodies, tolerance) { throw FeatureFailure(it) })
+            is FaceDeleteFeature ->
+                modifiedVolumes(bodies.carrying(run.part.deletedFaces(definition, bodies.standing, tolerance) { throw FeatureFailure(it) }))
             is BlendFeature -> blend(definition)
             is ShellFeature -> shelled(definition, bodies, named, parameters)
             is DraftFeature -> drafted(definition, bodies, parameters, place)
@@ -1545,7 +1590,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                         .placedAt(at)
             }
             val applied = when (val operation = definition.operation) {
-                Operation.NewBody -> Computed(made, emptyList(), FeatureOutcome.Done(created = made.keys.toList()))
+                Operation.NewBody -> Computed(made.asVolumes(), emptyList(), FeatureOutcome.Done(created = made.keys.toList()))
                 // The volumes it makes added into the one it acts with.
                 else -> made.values.reduceOrNull { sum, next ->
                     kernel(Booleans.union(sum, next, tolerance))
@@ -1609,36 +1654,35 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                     ),
                 )
             }
-            val (solid, swept) = when (val profile = definition.profile) {
+            val (made, swept) = when (val profile = definition.profile) {
                 is ProfileDefinition.Face -> linked(profile.link, definition)
                 // An outline frozen from a sketch sweeps as the sketch's regions did, so its faces keep their names.
                 is ProfileDefinition.Frozen -> profile.profiles().let { (frame, regions) ->
-                    if (profile.from is Link.Sketch) regionsSwept(regions, frame, definition) else prisms(frame to regions, definition)
+                    Volume.of(
+                        if (profile.from is Link.Sketch) regionsSwept(regions, frame, definition) else prisms(frame to regions, definition),
+                    )
                 } to null
-                else -> sweep(definition) to null
+                else -> Volume.of(sweep(definition)) to null
             }
-            val computed = made(definition.operation, solid)
+            val computed = made(definition.operation, made)
             return if (swept == null) computed else computed.sweeping(swept)
         }
 
         /**
          * The flat face [link] finds among the bodies so far, in all the pieces later features split it into, swept by
-         * [definition]'s distance along its outward normal; with the outline it swept, as unlinking would keep it. While
-         * the face is not there the extrusion waits, its link as it was.
+         * [definition]'s distance along its outward normal where the face's solid stands, kept under that solid's motion;
+         * with the outline it swept in the part, as unlinking would keep it. While the face is not there the extrusion
+         * waits, its link as it was.
          */
-        private fun linked(link: FaceLink, definition: ExtrudeFeature): Pair<Body, ProfileDefinition.Frozen> {
-            val faces = link.faces(linkable)
-            if (faces.isEmpty()) {
-                throw FeatureFailure(
-                    Problem(
-                        "the face it extrudes${FaceLetters.gone(run.part, link)} is not there now",
-                        remedy = "bring the face back, or unlink the extrusion to keep its shape where it last was",
-                    ),
-                )
-            }
-            val outlines = faces.map { kernel(Prisms.outline(it)) }
-            val frozen = frozen(outlines)
-            return prisms(frozen.profiles(), definition) to frozen
+        private fun linked(link: FaceLink, definition: ExtrudeFeature): Pair<Volume, ProfileDefinition.Frozen> {
+            val (faces, on) = link.facesStanding(linkable)?.takeIf { it.first.isNotEmpty() } ?: throw FeatureFailure(
+                Problem(
+                    "the face it extrudes${FaceLetters.gone(run.part, link)} is not there now",
+                    remedy = "bring the face back, or unlink the extrusion to keep its shape where it last was",
+                ),
+            )
+            val standing = frozen(faces.map { kernel(Prisms.outline(it)) })
+            return on.volume(prisms(standing.profiles(), definition)) to standing.carried(on)
         }
 
         /** The regions of [outline] swept by [definition]'s distance along their plane's normal, added together. */
@@ -1671,9 +1715,10 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             // A full round the row asks at the file's own size follows its walls where an edit moved them.
             val files = { run.part.fileSolids { stepFiles.solidsOf(it) } }
             val heldIn = HeldBlends(definition, tolerance, run.part.blendRows { length(it, word) }, files)
-            val touched = bodies.having("edges or held blends of $definition") { id, body ->
+            val standing = bodies.havingStanding("edges or held blends of $definition") { id, body ->
                 blendedEdges(definition, id, body).isNotEmpty() || heldIn.of(body).isNotEmpty()
             }
+            val touched = standing.mapValues { it.value.solid }
             val on = sizeAt(null).let { size ->
                 touched.mapValues { (_, body) -> kernel(heldIn.offWhereResized(body, size.first, size.second)) }
             }
@@ -1699,7 +1744,11 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             if (blending.isEmpty() &&
                 held.isNotEmpty()
             ) {
-                return Computed(held, emptyList(), FeatureOutcome.Done(modified = held.keys.toList(), held = heldFaces))
+                return Computed(
+                    held.standingAs(standing),
+                    emptyList(),
+                    FeatureOutcome.Done(modified = held.keys.toList(), held = heldFaces),
+                )
             }
             if (blending.isEmpty()) {
                 throw FeatureFailure(
@@ -1718,7 +1767,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             }
             // A file's fillets the row made at its size under the blends laid over them are made already ([HeldBlends.offWhereResized]).
             val made = results + held.filter { (id, body) -> body !== touched[id] }
-            return Computed(made, emptyList(), FeatureOutcome.Done(modified = made.keys.toList(), held = heldFaces))
+            return Computed(made.standingAs(standing), emptyList(), FeatureOutcome.Done(modified = made.keys.toList(), held = heldFaces))
         }
 
         /** The other fillet rows that [feature], a fillet, is made together with where their edges meet ([joins]). */
@@ -1730,8 +1779,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
          */
         private fun madeWithAnother(blending: Map<BodyId, List<Edge>>): Computed? {
             if (blending.isNotEmpty() || !joinable(feature)) return null
-            val made = bodies.filterValues { body -> body.faces.any { it.name.value.startsWith("$named[") } }
-            return made.takeIf { it.isNotEmpty() }?.let { Computed(it, emptyList(), FeatureOutcome.Done(modified = it.keys.toList())) }
+            val made = bodies.volumes.filterValues { volume -> volume.solid.faces.any { it.name.value.startsWith("$named[") } }
+            return made.takeIf { it.isNotEmpty() }?.let(::modifiedVolumes)
         }
 
         /**
@@ -1790,13 +1839,12 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
          * the pattern and its place in it, then the source's own names.
          */
         private fun pattern(definition: PatternFeature): Computed {
-            val volume = definition.body?.let(::wholeBody) ?: volumeOf(definition.source)
+            val volume = definition.body?.let { bodies.volume(it) ?: Volume.of(wholeBody(it)) } ?: repeated(definition.source)
             val count = copiesOf(definition.count)
             val grid = Repeats.grid(steps(definition.placement, count), definition.across, count, this)
             val copies = grid.mapIndexed { index, step -> index + 2 to step }.filter { (place, _) -> place !in definition.unlinked }
                 .map { (place, step) ->
-                    BodyId.of(feature.id, "$place") to
-                        volume.transformed(step).renamed { FaceName("$named.$place.${it.value}") }
+                    BodyId.of(feature.id, "$place") to carriedVolume(volume, step) { FaceName("$named.$place.${it.value}") }
                 }
             val made = placed(definition.operation, copies)
             val done = made.outcome as? FeatureOutcome.Done ?: return made
@@ -1804,9 +1852,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         }
 
         /** [copies] made into new bodies, or added into one volume that acts as [operation] says. */
-        private fun placed(operation: Operation, copies: List<Pair<BodyId, Body>>): Computed = when (operation) {
+        private fun placed(operation: Operation, copies: List<Pair<BodyId, Volume>>): Computed = when (operation) {
             Operation.NewBody -> Computed(copies.toMap(), emptyList(), FeatureOutcome.Done(created = copies.map { it.first }))
-            else -> operate(operation, Repeats.added(copies.map { it.second }, ::union))
+            else -> operate(operation, Repeats.added(copies.map { it.second.laidOutOnce() }, ::union))
         }
 
         /** Body [id] as the features before this one left it, for a pattern or a mirror to repeat whole. */
@@ -1817,9 +1865,12 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             ),
         )
 
-        /** What feature [source] made or acted with, as one volume, for a pattern or a mirror to repeat. */
-        private fun volumeOf(source: FeatureId): Body = volumesOf(source).takeIf { it.isNotEmpty() }?.let { Repeats.added(it, ::union) }
-            ?: throw FeatureFailure(
+        /**
+         * What feature [source] made or acted with, as one volume, for a pattern or a mirror to repeat ([addedUp]): its one
+         * volume as it stands, or all of them added up, nothing laid out where they are carried alike.
+         */
+        private fun repeated(source: FeatureId): Volume =
+            volumesOf(source).takeIf { it.isNotEmpty() }?.addedUp(::union) ?: throw FeatureFailure(
                 Problem(
                     "${Names.quoted(run.part, "the element", source)} it repeats made nothing to repeat",
                     remedy = "repeat an element that makes or acts with a volume",
@@ -1831,41 +1882,14 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
          * its operation says. The image's faces are named after the mirror, then the source's own names.
          */
         private fun mirror(definition: MirrorFeature): Computed {
-            val image = (definition.body?.let(::wholeBody) ?: volumeOf(definition.source)).transformed(reflectionIn(definition.plane))
-                .renamed { FaceName("$named.${it.value}") }
-            return made(definition.operation, image)
+            val source = definition.body?.let { bodies.volume(it) ?: Volume.of(wholeBody(it)) } ?: repeated(definition.source)
+            val image = source.withSolid(source.solid.renamed { FaceName("$named.${it.value}") })
+            return made(definition.operation, image.carriedBy(reflectionIn(definition.plane)))
         }
 
         /** The reflection in [plane]: a principal plane through its origin, a construction plane, or a flat face's. */
         private fun reflectionIn(plane: PlaneReference): Transform =
-            frameIn(plane, "reflects in").let { Transform.reflection(it.origin, it.z) }
-
-        /** Where [plane] lies, for a feature that [does] with it: its frame, its normal the plane's. */
-        private fun frameIn(plane: PlaneReference, does: String): Frame = when (plane) {
-            is PlaneReference.Principal -> {
-                val (x, y, z) = plane.origin.zip(AXIS_NAMES) { expression, axis -> length(expression, "origin $axis") }
-                frameOn(plane.plane, Vec3(x, y, z)).transformed(place)
-            }
-            is PlaneReference.Construction -> (run.datums[plane.feature] as? DatumGeometry.Plane)?.frame ?: throw FeatureFailure(
-                Problem(
-                    "${Names.quoted(run.part, "the construction plane", plane.feature)} it $does is not there",
-                    remedy = "choose another plane, or restore that one",
-                ),
-            )
-            is PlaneReference.Face -> {
-                val faces = plane.link.faces(linkable)
-                val face = faces.firstOrNull()?.name
-                (faces.firstOrNull()?.surface as? dittocad.kernel.geometry.Plane)?.frame ?: throw FeatureFailure(
-                    if (face == null) {
-                        Problem("the face it $does${FaceLetters.gone(run.part, plane.link)} is not there now", remedy = PICK_ANOTHER)
-                    } else {
-                        Problem("${face.value} it $does is not flat", faces = listOf(face), remedy = "pick a flat face or a plane")
-                    },
-                )
-            }
-            // Where a plane or face it was linked to lay when the link was cut, in its element's coordinates.
-            is PlaneReference.Fixed -> plane.plane.frame().transformed(place)
-        }
+            turning.frameOf(plane, linkable).let { Transform.reflection(it.origin, it.z) }
 
         /** [first] and [second] added together. */
         private fun union(first: Body, second: Body): Body = kernel(Booleans.union(first, second, tolerance))
@@ -1909,7 +1933,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
 
         /** The targets cut by [definition]'s plane: the side cut away is a box past every body there, cut as any volume is. */
         private fun planeCut(definition: PlaneCutFeature): Computed {
-            val frame = frameIn(definition.plane, "cuts with")
+            val frame = turning.frameOf(definition.plane, linkable, "cuts with")
             val away = if (definition.flipped) -frame.z else frame.z
             val tool = kernel(HalfSpace.beyond(frame.origin, away, bodies.values, named, tolerance))
             return operate(definition.operation, tool)
@@ -2120,11 +2144,14 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         }
 
         /** [solid] as the feature's volume: a body of its own, or what [operation] cuts from, adds to or intersects with its targets. */
-        private fun made(operation: Operation, solid: Body): Computed = when (operation) {
+        private fun made(operation: Operation, solid: Body): Computed = made(operation, Volume.of(solid))
+
+        /** [volume] made into a new body, kept as it stands; or, as the tool, laid out once for the operation alone. */
+        private fun made(operation: Operation, volume: Volume): Computed = when (operation) {
             Operation.NewBody -> BodyId.of(feature.id).let { id ->
-                Computed(mapOf(id to solid), emptyList(), FeatureOutcome.Done(created = listOf(id)))
+                Computed(mapOf(id to volume), emptyList(), FeatureOutcome.Done(created = listOf(id)))
             }
-            else -> operate(operation, turning.acting(feature, solid, linkable))
+            else -> operate(operation, turning.acting(feature, volume.laidOutOnce(), linkable))
         }
 
         /** A sketch's regions carried along a path of another sketch's curves or the part's edges, from where it meets their plane. */
@@ -2358,31 +2385,33 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 it.isNotEmpty()
             }?.let { (if (own) BodyId.of(id) else BodyId.of(id, solid.name)) to it }
         }.toMap()
-        return Computed(made, emptyList(), FeatureOutcome.Done(created = made.keys.toList()), problems = found, colours = colours)
+        return created(made, found, colours)
     }
 
     /**
      * The bodies [definition] shells among [bodies], each hollowed to its walls with the faces it opens on it taken off,
      * the hollow's faces named after [name]: those an open face lies on, and those it names.
      */
-    private fun shelled(definition: ShellFeature, bodies: Map<BodyId, Body>, name: String, parameters: Map<String, Quantity>): Computed {
+    private fun shelled(definition: ShellFeature, bodies: Watched, name: String, parameters: Map<String, Quantity>): Computed {
         val thickness = measuredLength(definition.thickness, "thickness", parameters)
         val open = definition.open.map { FaceName(it.value) }
         val opened = { body: Body ->
             body.faces.filter { face -> open.any { it == face.name || it in face.origins } }.map { it.name }.toSet()
         }
-        val chosen = bodies.having("faces opened by $definition") { id, body ->
+        val chosen = bodies.havingStanding("faces opened by $definition") { id, body ->
             id in definition.bodies || opened(body).isNotEmpty()
         }
         if (chosen.isEmpty()) {
             throw FeatureFailure(NOTHING_TO_HOLLOW)
         }
-        val results = chosen.mapValues { (_, body) -> fromKernel(Shells.shell(body, thickness, opened(body), name, tolerance)) }
-        return Computed(results, emptyList(), FeatureOutcome.Done(modified = results.keys.toList()))
+        val results = chosen.mapValues { (_, volume) ->
+            fromKernel(Shells.shell(volume.solid, thickness, opened(volume.solid), name, tolerance))
+        }
+        return modifiedVolumes(results.standingAs(chosen))
     }
 
     /** The bodies among [bodies] that [definition]'s faces lie on, those faces drafted. */
-    private fun drafted(definition: DraftFeature, bodies: Map<BodyId, Body>, parameters: Map<String, Quantity>, at: Transform): Computed {
+    private fun drafted(definition: DraftFeature, bodies: Watched, parameters: Map<String, Quantity>, at: Transform): Computed {
         val angle = measured(definition.angle, "angle", Dimension.ANGLE, parameters)
         val (x, y, z) = definition.origin.zip(AXIS_NAMES) { expression, axis -> measuredLength(expression, "origin $axis", parameters) }
         val plane = frameOn(definition.plane, Vec3(x, y, z)).transformed(at)
@@ -2391,13 +2420,17 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val drafted = { body: Body ->
             body.faces.filter { face -> named.any { it == face.name || it in face.origins } }.map { it.name }.toSet()
         }
-        val drafting = bodies.having("faces of $definition") { _, body -> drafted(body).isNotEmpty() }
-            .mapValues { (_, body) -> drafted(body) }
+        val drafting = bodies.havingStanding("faces of $definition") { _, body -> drafted(body).isNotEmpty() }
         if (drafting.isEmpty()) {
             throw FeatureFailure(Problem("none of the faces it drafts is there", remedy = "pick faces the part has"))
         }
-        val results = drafting.mapValues { (id, faces) -> fromKernel(Shells.draft(bodies.getValue(id), faces, angle, neutral, tolerance)) }
-        return Computed(results, emptyList(), FeatureOutcome.Done(modified = results.keys.toList()))
+        // The neutral plane, read in the part, carried to where each solid stands: its pull direction carried as a
+        // direction is, so a mirror image tapers as its source does, mirrored.
+        val results = drafting.mapValues { (_, volume) ->
+            val plane = volume.standingPlane(neutral)
+            fromKernel(Shells.draft(volume.solid, drafted(volume.solid), angle, plane, tolerance))
+        }
+        return modifiedVolumes(results.standingAs(drafting))
     }
 
     private fun <T> fromKernel(outcome: Outcome<T>): T = when (outcome) {
@@ -2591,7 +2624,7 @@ private fun cuttingPlane(feature: Feature, datum: DatumGeometry?, bodies: Map<Bo
             )
         }
         is Outcome.Done -> Computed(
-            split.value.pieces,
+            split.value.pieces.asVolumes(),
             split.value.split,
             FeatureOutcome.Done(created = split.value.pieces.keys.toList(), removed = split.value.split, targets = split.value.targets),
             derived = split.value.derived,
@@ -2615,7 +2648,7 @@ private fun missedBy(feature: Feature, part: Part, id: BodyId, body: Body?) = Pr
 private fun Ledger.addingAll(element: Element, part: Part, tolerance: Tolerance) {
     if (!element.joined) return
     val names = { pair: List<BodyId> -> pair.joinToString(" and ") { Names.quotedBody(part, it) } }
-    val all = joiningAll(bodies, tolerance.linear) { first, second ->
+    val all = joiningAll(bodies.laidOutView(), tolerance.linear) { first, second ->
         compositeUnions++
         Booleans.union(first, second, tolerance)
     }
@@ -2636,7 +2669,7 @@ private fun Ledger.addingAll(element: Element, part: Part, tolerance: Tolerance)
  */
 private fun Ledger.joined(all: JoinedAll): Map<BodyId, Set<BodyId>> {
     if (all.absorbed.isEmpty()) return emptyMap()
-    val taking = all.kept.filter { (id, body) -> bodies[id] !== body }.keys
+    val taking = all.kept.filter { (id, body) -> bodies[id]?.laidOut() !== body }.keys
     val identity = "joined:" + bodies.keys.sorted().joinToString(",") { identities[it].orEmpty() }
     all.absorbed.forEach {
         bodies.remove(it)?.let(reach::remove)
@@ -2644,9 +2677,9 @@ private fun Ledger.joined(all: JoinedAll): Map<BodyId, Set<BodyId>> {
         colours.remove(it)
     }
     all.kept.forEach { (id, body) ->
-        if (bodies[id] !== body) {
-            reach.add(body)
-            bodies.put(id, body)?.let(reach::remove)
+        if (bodies[id]?.laidOut() !== body) {
+            reach.add(Volume.of(body))
+            bodies.put(id, Volume.of(body))?.let(reach::remove)
             identities[id] = "$identity:$id"
         }
     }
@@ -2681,8 +2714,7 @@ private fun linkedResult(
     val key = "link $element|${made.bodies.keys.sorted().joinToString(",") { "$it=${made.identities[it]}" }}|$place"
     elementResults[key]?.second?.let { return it.copy(used = it.used + key) }
     val bodies = made.bodies.entries.sortedBy { it.key }.associate { (body, volume) ->
-        BodyId.of(FeatureId(element.value), body.value) to
-            volume.transformed(place).renamed { FaceName("${element.value}.${it.value}") }
+        BodyId.of(FeatureId(element.value), body.value) to carriedVolume(volume, place) { FaceName("${element.value}.${it.value}") }
     }
     val colours = made.colours.mapNotNull { (body, colour) ->
         BodyId.of(FeatureId(element.value), body.value).let { id ->
@@ -2709,18 +2741,114 @@ private fun emptyModel(problems: List<Problem>) = Model(
 )
 
 /** The bodies around a scope, with their cache identities: what the links of the features within it may read. */
-private class Outside(val bodies: Map<BodyId, Body>, val identities: Map<BodyId, String>) {
+private class Outside(val bodies: Map<BodyId, Volume>, val identities: Map<BodyId, String>) {
     companion object {
         val NONE = Outside(emptyMap(), emptyMap())
     }
 }
 
 /** This face move's result, saying whether it took its face out, in or both, as what it made says, from [before]. */
+// Where a face went, read of each solid where it stands before and after: no rigid motion changes which side it went.
 private fun Computed.goingAs(definition: FaceMoveFeature, before: Map<BodyId, Body>, tolerance: Tolerance): Computed =
-    ending((outcome as FeatureOutcome.Done).copy(way = FaceWays.of(definition, before, bodies, tolerance)))
+    ending((outcome as FeatureOutcome.Done).copy(way = FaceWays.of(definition, before, bodies.mapValues { it.value.solid }, tolerance)))
 
 /** [results], the bodies a feature changed in place, as what it computed. */
-private fun modified(results: Map<BodyId, Body>) = Computed(results, emptyList(), FeatureOutcome.Done(modified = results.keys.toList()))
+private fun created(made: Map<BodyId, Volume>, problems: List<Problem>, colours: Map<BodyId, BodyColours>) =
+    Computed(made, emptyList(), FeatureOutcome.Done(created = made.keys.toList()), problems = problems, colours = colours)
+
+/** This with its volumes as [making] gives them, read laid out in the part; itself, nothing laid out, where it gives them back. */
+private inline fun Computed.withSolids(making: (Map<BodyId, Body>) -> Map<BodyId, Body>): Computed {
+    val solids = bodies.laidOutView()
+    val made = making(solids)
+    return if (made === solids) this else withBodies(made.asVolumes())
+}
+
+/**
+ * This with its volumes as [making] gives them, each worked where its solid stands, [own] saying what carries it into
+ * the part, and kept under that motion; itself where it gives them back.
+ */
+@OptIn(RawPlacing::class)
+private inline fun Computed.withStanding(making: (Map<BodyId, Body>, (BodyId) -> Transform?) -> Map<BodyId, Body>): Computed {
+    val solids = bodies.mapValues { it.value.solid }
+    val made = making(solids) { bodies[it]?.own }
+    return if (made === solids) this else withBodies(made.mapValues { (id, body) -> bodies[id]?.withSolid(body) ?: Volume.of(body) })
+}
+
+/**
+ * [volume] where [place] puts a copy of it, an instance's or a pattern's: its solid renamed for the copy and carried by
+ * its motion then [place], which may reflect; nothing laid out.
+ */
+private fun carriedVolume(volume: Volume, place: Transform, name: (FaceName) -> FaceName): Volume =
+    volume.withSolid(volume.solid.renamed(name)).carriedBy(place)
+
+/**
+ * This with the volumes [feature] made carried by its own motion, [motion] (its reflection, location and rotation): each
+ * its solid under that motion, nothing laid out. Where there is none, as where the feature grows them, which no motion
+ * of a solid does, or its mirror plane is a face of what it made, [laidOut] places them.
+ */
+private inline fun Computed.carriedBy(feature: Feature, motion: () -> Transform?, laidOut: () -> Computed): Computed {
+    val made = bodies.filterKeys { it.creator == feature.id }.takeIf { it.isNotEmpty() } ?: return this
+    val carry = motion() ?: return laidOut()
+    return withBodies(bodies + made.mapValues { it.value.carriedBy(carry) })
+}
+
+/** These volumes beside [bodies], which come first, or [bodies] alone where there are none: each read only as asked. */
+private fun Map<BodyId, Volume>.besides(bodies: Watched): Map<BodyId, Body> = if (isEmpty()) bodies else Besides(this, bodies)
+
+/** [around] beside [bodies], which come first, each laid out only as it is read: nothing read until asked. */
+private class Besides(private val around: Map<BodyId, Volume>, private val bodies: Watched) :
+    AbstractMap<BodyId, Body>(),
+    VolumesBehind {
+    override fun volumeOf(id: BodyId): Volume? = if (id in bodies.named) bodies.volume(id) else around[id]
+
+    override val volumes: Map<BodyId, Volume> get() = around + bodies.volumes
+
+    override fun get(key: BodyId): Body? = volumeOf(key)?.laidOut()
+
+    override fun containsKey(key: BodyId): Boolean = bodies.containsKey(key) || key in around
+
+    override val keys: Set<BodyId> get() = around.keys + bodies.keys
+
+    override val size: Int get() = keys.size
+
+    override val entries: Set<Map.Entry<BodyId, Body>> get() = ReadEntries(volumes, Volume::laidOut)
+}
+
+/**
+ * These solids, each made where the volume of [standing] it was made from stands, kept under that volume's motion. What a
+ * blend reads and makes, names and sizes alone, is the same wherever a solid stands, so nothing is laid out for it.
+ */
+private fun Map<BodyId, Body>.standingAs(standing: Map<BodyId, Volume>) =
+    mapValues { (id, body) -> standing[id]?.withSolid(body) ?: Volume.of(body) }
+
+/** [results], volumes a feature changed in place, as what it computed. */
+private fun modifiedVolumes(results: Map<BodyId, Volume>) =
+    Computed(results, emptyList(), FeatureOutcome.Done(modified = results.keys.toList()))
+
+/** The volumes [definition] moves faces of, each worked where its solid stands, [turning] carrying in what it reads in the part. */
+private fun Watched.facesMoved(part: Part, definition: FaceMoveFeature, distance: Double, turning: Turning, tolerance: Tolerance) =
+    carrying(
+        part.movedFaces(definition, distance, standing, tolerance) { throw FeatureFailure(it) }.let { moved ->
+            turning.rotated(definition.rotations, turning.located(definition.locations, moved, tolerance, ::ownOf), tolerance, ::ownOf)
+        },
+    )
+
+/** The volumes [definition] holds a face of [size] from another, worked where the solid with the face it moves stands. */
+private fun Watched.held(part: Part, definition: FaceConstraintFeature, size: Double, tolerance: Tolerance): Map<BodyId, Volume> {
+    val frame = frameHolding(definition)
+    return Constraining(part, tolerance) {
+        throw FeatureFailure(it)
+    }.held(definition, size, inFrameOf(frame)).mapValues { Volume.of(it.value, frame) }
+}
+
+/**
+ * Where [definition] holds its face: where the solid stands that has the face it moves, so the face it holds is read
+ * there too, laid out there only where it lies on a volume of another motion.
+ */
+private fun Watched.frameHolding(definition: FaceConstraintFeature): Transform? = FaceName(definition.moved.value).let { moved ->
+    standing.entries.firstOrNull { (id, solid) -> (definition.body == null || id == definition.body) && solid.faceNamed(moved) != null }
+        ?.let { ownOf(it.key) }
+}
 
 /** What an evaluation is [Prepared] for besides its part: the document's parameters, [shared], and the features links hold, [held]. */
 private data class PreparedFor(val shared: List<Parameter>, val held: Set<FeatureId>)
@@ -3014,7 +3142,7 @@ private fun nothingOf(extrusion: ExtrudeFeature, bodies: Map<BodyId, Body>, part
 
 /** What one feature does to the model, kept in the cache. */
 internal class Computed(
-    val bodies: Map<BodyId, Body>,
+    val bodies: Map<BodyId, Volume>,
     val removed: List<BodyId>,
     val outcome: FeatureOutcome,
     val tool: Body? = null,
@@ -3031,7 +3159,7 @@ internal class Computed(
     val splits: Boolean = false,
 ) {
     /** The same result with [bodies] in place of those it made. */
-    fun withBodies(bodies: Map<BodyId, Body>) =
+    fun withBodies(bodies: Map<BodyId, Volume>) =
         Computed(bodies, removed, outcome, tool, declared, script, handles, datum, derived, problems, colours, splits)
 
     /** The same result with the parameters a script declared, the script itself and its parameters' handles. */
@@ -3071,11 +3199,12 @@ internal class Computed(
      * The same result of acting with a volume, noting whether it [splits] a face: whether a volume it changed has a face
      * named as none of that volume was [before], nor any of the volume it acted with.
      */
-    fun namingAmong(before: Map<BodyId, Body>): Computed {
+    fun namingAmong(before: Map<BodyId, Volume>): Computed {
         val own = tool?.faces?.mapTo(HashSet()) { it.name } ?: return this
-        val split = bodies.any { (id, body) ->
-            val had = before[id]?.faces.orEmpty().mapTo(HashSet()) { it.name }
-            body.faces.any { it.name !in had && it.name !in own }
+        // Names are the same where a solid stands and where it is placed.
+        val split = bodies.any { (id, volume) ->
+            val had = before[id]?.solid?.faces.orEmpty().mapTo(HashSet()) { it.name }
+            volume.solid.faces.any { it.name !in had && it.name !in own }
         }
         if (!split) return this
         return Computed(bodies, removed, outcome, tool, declared, script, handles, datum, derived, problems, colours, splits = true)
@@ -3113,12 +3242,12 @@ internal class Computed(
  */
 private fun Computed.apart(feature: FeatureId, before: Map<BodyId, Body>, tolerance: Tolerance): Computed {
     val done = outcome as? FeatureOutcome.Done ?: return this
-    val (kept, pieces) = apart(feature, bodies, tolerance) { id -> before[id]?.pieces(tolerance)?.size ?: 1 }
+    val (kept, pieces) = apart(feature, bodies.laidOutView(), tolerance) { id -> before[id]?.pieces(tolerance)?.size ?: 1 }
     if (pieces.isEmpty()) return this
     val split = pieces.values.map { it.from }.toSet()
     val made = pieces.keys.toList()
     return Computed(
-        kept,
+        kept.asVolumes(),
         removed + done.modified.filter { it in split },
         done.copy(
             created = done.created.filterNot { it in split } + made,
@@ -3149,7 +3278,7 @@ private fun verbOf(operation: Operation): String = when (operation) {
  * applied in, and what each element made on its own: a [Ledger]'s record, as values, kept for an element in the cache.
  */
 private data class Model(
-    val bodies: Map<BodyId, Body>,
+    val bodies: Map<BodyId, Volume>,
     val identities: Map<BodyId, String>,
     val outcomes: Map<FeatureId, FeatureOutcome>,
     val tools: Map<FeatureId, Body>,
@@ -3159,8 +3288,8 @@ private data class Model(
     val problems: List<Problem>,
     val used: Set<String>,
     val order: List<FeatureId>,
-    val elementBodies: Map<ElementId, Map<BodyId, Body>>,
-    val featureBodies: Map<FeatureId, Map<BodyId, Body>>,
+    val elementBodies: Map<ElementId, Map<BodyId, Volume>>,
+    val featureBodies: Map<FeatureId, Map<BodyId, Volume>>,
     val results: Map<FeatureId, String>,
     val derived: Map<BodyId, Derivation>,
     val colours: Map<BodyId, BodyColours>,
@@ -3183,7 +3312,7 @@ private data class Model(
  * comes after ([CarriedMap]).
  */
 private class Ledger(private val lineage: Lineage, from: Ledger? = null, copying: Boolean = false) {
-    val bodies: MutableMap<BodyId, Body> = from.carried(copying) { it.bodies }
+    val bodies: MutableMap<BodyId, Volume> = from.carried(copying) { it.bodies }
     val identities: MutableMap<BodyId, String> = from.carried(copying) { it.identities }
     val outcomes: MutableMap<FeatureId, FeatureOutcome> = from.carried(copying) { it.outcomes }
     private val tools: MutableMap<FeatureId, Body> = from.carried(copying) { it.tools }
@@ -3193,8 +3322,8 @@ private class Ledger(private val lineage: Lineage, from: Ledger? = null, copying
     val problems: MutableList<Problem> = from?.problems?.let { if (copying) ArrayList(it) else CarriedList(it) } ?: ArrayList()
     val used: MutableSet<String> = from?.used?.let { if (copying) HashSet(it) else CarriedSet(it) } ?: HashSet()
     val order: MutableList<FeatureId> = from?.order?.let { if (copying) ArrayList(it) else CarriedList(it) } ?: ArrayList()
-    val elementBodies: MutableMap<ElementId, Map<BodyId, Body>> = from.carried(copying) { it.elementBodies }
-    private val featureBodies: MutableMap<FeatureId, Map<BodyId, Body>> = from.carried(copying) { it.featureBodies }
+    val elementBodies: MutableMap<ElementId, Map<BodyId, Volume>> = from.carried(copying) { it.elementBodies }
+    private val featureBodies: MutableMap<FeatureId, Map<BodyId, Volume>> = from.carried(copying) { it.featureBodies }
     private val results: MutableMap<FeatureId, String> = from.carried(copying) { it.results }
     private val derived: MutableMap<BodyId, Derivation> = from.carried(copying) { it.derived }
     val colours: MutableMap<BodyId, BodyColours> = from.carried(copying) { it.colours }
@@ -3223,7 +3352,7 @@ private class Ledger(private val lineage: Lineage, from: Ledger? = null, copying
         )
 
     /** What feature [id] acted with, or the bodies it made: the volume a pattern of it repeats. */
-    fun volumesOf(id: FeatureId): List<Body> = tools[id]?.let(::listOf) ?: featureBodies[id]?.values?.toList().orEmpty()
+    fun volumesOf(id: FeatureId): List<Volume> = tools[id]?.let { listOf(Volume.of(it)) } ?: featureBodies[id]?.values?.toList().orEmpty()
 
     /** The bodies around a scope, and theirs with this one's, for an element within it to read links from. */
     fun seen(outside: Outside): Outside = Outside(outside.bodies + bodies, outside.identities + identities)
@@ -3480,13 +3609,13 @@ private fun handlesOf(feature: FeatureId, script: Script, made: Map<BodyId, Body
         val reading = script.declarations.bodies.filter { parameter.name in it.solid.readNames() }
             .mapNotNull { made[BodyId.of(feature, it.name)] }
         val box = reading.ifEmpty { made.values.toList() }.map { it.bounds }.reduceOrNull(Aabb::union) ?: return@mapNotNull null
-        val middle = Vec3((box.min.x + box.max.x) / 2, (box.min.y + box.max.y) / 2, (box.min.z + box.max.z) / 2)
+        val middle = Vec3((box.minX + box.maxX) / 2, (box.minY + box.maxY) / 2, (box.minZ + box.maxZ) / 2)
         val (point, direction) = when (role) {
             ParameterRole.X -> middle to Vec3.X
             ParameterRole.Y -> middle to Vec3.Y
             ParameterRole.Z -> middle to Vec3.Z
-            ParameterRole.WIDTH -> Vec3(box.max.x, middle.y, middle.z) to Vec3.X
-            ParameterRole.HEIGHT -> Vec3(middle.x, middle.y, box.max.z) to Vec3.Z
+            ParameterRole.WIDTH -> Vec3(box.maxX, middle.y, middle.z) to Vec3.X
+            ParameterRole.HEIGHT -> Vec3(middle.x, middle.y, box.maxZ) to Vec3.Z
         }
         val literal = (parameter.value as? Expression.Negation)?.operand ?: parameter.value
         ScriptHandle(parameter.name, role, (literal as? Expression.Literal)?.control, point, direction)
@@ -3601,7 +3730,7 @@ private fun Orders.placedOf(part: Part, end: Model): Map<ElementId?, Map<OrderSt
                 is OrderStep.Apply -> {
                     val made = end.featureBodies[step.feature].orEmpty()
                     val targets = (end.outcomes[step.feature] as? FeatureOutcome.Done)?.targets?.targets.orEmpty()
-                    Reached(made.keys + targets, boxOf(made.values + listOfNotNull(end.tools[step.feature])))
+                    Reached(made.keys + targets, boxOf(made.values + listOfNotNull(end.tools[step.feature]?.let(Volume::of))))
                 }
                 is OrderStep.Include -> end.elementBodies[step.element].orEmpty().let { Reached(it.keys, boxOf(it.values)) }
             }
@@ -3788,11 +3917,11 @@ internal fun unitedApart(solids: List<Body>, tolerance: Tolerance, apart: Boolea
  * begin before it ends, never every box against every other.
  */
 private fun meetingBoxes(boxes: List<Aabb>, margin: Double, met: (Int, Int) -> Unit) {
-    val byStart = boxes.indices.sortedBy { boxes[it].min.x }
+    val byStart = boxes.indices.sortedBy { boxes[it].minX }
     for ((place, a) in byStart.withIndex()) {
-        val end = boxes[a].max.x + margin
+        val end = boxes[a].maxX + margin
         var next = place + 1
-        while (next < byStart.size && boxes[byStart[next]].min.x <= end) {
+        while (next < byStart.size && boxes[byStart[next]].minX <= end) {
             val b = byStart[next++]
             unitedPairsTried++
             if (boxes[a].overlaps(boxes[b], margin)) met(a, b)
@@ -3857,7 +3986,7 @@ private fun Ledger.writes(): Writes = Writes(
 )
 
 /** The volumes written since this began from another ledger. */
-private fun Ledger.bodiesWritten(): Set<BodyId> = (bodies as? CarriedMap<BodyId, Body>)?.changedKeys().orEmpty()
+private fun Ledger.bodiesWritten(): Set<BodyId> = (bodies as? CarriedMap<BodyId, Volume>)?.changedKeys().orEmpty()
 
 /**
  * Writes into [target] what was written here since this began from another ledger: each volume's box taken out of
@@ -3900,4 +4029,3 @@ private fun PartEvaluator.Run.freePath(curves: PathReference.Curves, frame: Fram
 private const val UP_TO_GONE = "bring the face back, or run up to another"
 private const val UP_TO_FLAT = "run up to a flat face"
 private const val CURVED_UP_TO = "running up to a curved face is not built yet"
-private const val PICK_ANOTHER = "bring the face back, or pick another"

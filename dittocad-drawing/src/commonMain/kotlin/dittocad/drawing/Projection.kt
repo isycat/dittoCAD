@@ -3,6 +3,8 @@ package dittocad.drawing
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
@@ -42,7 +44,42 @@ data class ViewLine(val points: List<Vec2>, val kind: LineKind, val arc: SeenArc
 class Projected(val lines: List<ViewLine>, val cuts: List<List<List<Vec2>>>, val picks: ViewPicks = ViewPicks.NONE)
 
 /** What a projection makes: each body's [lines], and the [cuts] a section leaves, before they are placed in a view. */
-internal class ProjectedBodies(val lines: Map<Body, List<ViewLine>>, val cuts: List<List<List<Vec2>>>)
+internal class ProjectedBodies(val lines: Map<SeenSolid, List<ViewLine>>, val cuts: List<List<List<Vec2>>>)
+
+/**
+ * A solid as a drawing sees it: [solid] where it stands, its one copy, carried by [motion] (which may reflect) to where it
+ * is in the part; null where it stands there. Two are the same where they are the same solid under the same motion.
+ */
+internal class SeenSolid(val solid: Body, val motion: Transform?) {
+    private val back: Transform? = motion?.inverse()
+
+    /** [point], of the solid where it stands, where it is in the part. */
+    fun point(point: Vec3): Vec3 = motion?.point(point) ?: point
+
+    /** [direction], of the solid where it stands, as it is in the part. */
+    fun direction(direction: Vec3): Vec3 = motion?.direction(direction) ?: direction
+
+    /** [point], in the part, where the solid stands. */
+    fun back(point: Vec3): Vec3 = back?.point(point) ?: point
+
+    /** [direction], in the part, as the solid stands. */
+    fun backAlong(direction: Vec3): Vec3 = back?.direction(direction) ?: direction
+
+    /** Whether it is a mirror image of its solid. */
+    val reflects: Boolean get() = motion?.reflects == true
+
+    /** A box round it in the part: its solid's box's corners carried there. */
+    val bounds: Aabb by lazy {
+        motion?.let { at -> boxOf(corners(solid.bounds).map(at::point)) } ?: solid.bounds
+    }
+
+    /** This with [solid] in place of its own, under the same motion. */
+    fun with(solid: Body): SeenSolid = SeenSolid(solid, motion)
+
+    override fun equals(other: Any?): Boolean = other is SeenSolid && other.solid === solid && other.motion == motion
+
+    override fun hashCode(): Int = solid.hashCode() xor motion.hashCode()
+}
 
 /**
  * The lines of [bodies], each with its mesh, seen in [frame], in millimetres across and up from where the part's origin
@@ -56,25 +93,25 @@ internal class ProjectedBodies(val lines: Map<Body, List<ViewLine>>, val cuts: L
  * whose boxes in the view overlap its own, so those of a body kept are kept where no body that came or went overlaps it.
  */
 internal class Projection(
-    private val bodies: List<Pair<Body, BodyMesh>>,
+    private val bodies: List<Pair<SeenSolid, BodyMesh>>,
     private val frame: ViewFrame,
     private val tolerance: Tolerance,
     private val hidden: Boolean,
     private val cutFaces: Set<Face> = emptySet(),
-    private val kept: Map<Body, List<ViewLine>> = emptyMap(),
+    private val kept: Map<SeenSolid, List<ViewLine>> = emptyMap(),
 ) {
-    private val boxes = HashMap<Body, SeenBox>()
-    private val outlines = HashMap<Face, Outline>()
+    private val boxes = HashMap<SeenSolid, SeenBox>()
+    private val outlines = HashMap<Pair<Face, SeenSolid>, Outline>()
     private val here = bodies.map { it.first }.toSet()
 
     /** The bodies whose lines are made again: those not kept, and those a body that came or went overlaps. */
-    private val redo: Set<Body> = ((kept.keys - here) + here.filter { it !in kept }).let { changed ->
+    private val redo: Set<SeenSolid> = ((kept.keys - here) + here.filter { it !in kept }).let { changed ->
         here.filter { body -> body !in kept || changed.any { boxOf(it) overlaps boxOf(body) } }.toSet()
     }
 
     /** The bodies that may cross or hide those made again. */
     private val near = bodies.filter { (body, _) -> redo.any { boxOf(it) overlaps boxOf(body) } }
-    private val occluders = Occluders(near.flatMap { (_, mesh) -> mesh.faces.map { it.face } }, frame, tolerance)
+    private val occluders = Occluders(near.flatMap { (body, mesh) -> mesh.faces.map { it.face to body } }, frame, tolerance)
 
     /** How many faces were asked whether they hide a point: the work a view costs, with [looks], [asked] and [unsettled]. */
     val tests: Long get() = occluders.tests
@@ -98,8 +135,8 @@ internal class Projection(
         val candidates = near.flatMap { (body, mesh) ->
             val facesOf = mesh.faces.flatMap { face -> face.face.edges.map { it to face.face } }.groupBy({ it.first }, { it.second })
             (
-                mesh.edges.mapNotNull { line -> edgeCandidate(line.edge, line.points, facesOf[line.edge].orEmpty().distinct()) } +
-                    mesh.faces.filter { it.face.surface !is Plane }.flatMap { outlineCandidates(it.positions, it.triangles, it.face) }
+                mesh.edges.mapNotNull { line -> edgeCandidate(body, line.edge, line.points, facesOf[line.edge].orEmpty().distinct()) } +
+                    mesh.faces.filter { it.face.surface !is Plane }.flatMap { outlineCandidates(body, it.positions, it.triangles, it.face) }
                 ).map { body to it }
         }
         val crossings = Crossings(candidates.map { it.second.seen })
@@ -108,14 +145,15 @@ internal class Projection(
         }
         asked = crossings.asked
         val lines = bodies.associate { (body, _) -> body to if (body in redo) made[body].orEmpty().flatten() else kept.getValue(body) }
-        val cuts = bodies.flatMap { (_, mesh) ->
+        val cuts = bodies.flatMap { (body, mesh) ->
             val lines = mesh.edges.associate { it.edge to it.points }
             mesh.faces.map { it.face }.filter { it in cutFaces }.map { face ->
                 face.loops.map { loop ->
+                    // Each loop runs as it would laid out: a mirror image's the other way round.
                     loop.coedges.flatMap { coedge ->
                         val points = lines.getValue(coedge.edge)
                         (if (coedge.forward) points else points.asReversed()).dropLast(1)
-                    }.map(::seen)
+                    }.map { seen(body.point(it)) }.let { if (body.reflects) it.asReversed() else it }
                 }
             }
         }
@@ -125,7 +163,7 @@ internal class Projection(
     private fun seen(point: Vec3): Vec2 = frame.seen(point, Vec3.ZERO)
 
     /** [body]'s box in the view, from its box's corners. */
-    private fun boxOf(body: Body): SeenBox = boxes.getOrPut(body) { SeenBox.of(body.bounds, frame) }
+    private fun boxOf(body: SeenSolid): SeenBox = boxes.getOrPut(body) { SeenBox.of(body.bounds, frame) }
 
     /**
      * A line a view may draw, before it is split where it is hidden: its points at positions 0, 1 and on along it, [at]
@@ -142,13 +180,14 @@ internal class Projection(
      * The line [edge] makes through [points], between [faces]: none for a seam, where a closed face meets itself; drawn
      * thin where two faces meet smoothly and never hidden then; as its arc where it is a circle seen square.
      */
-    private fun edgeCandidate(edge: Edge, points: List<Vec3>, faces: List<Face>): Candidate? {
+    private fun edgeCandidate(body: SeenSolid, edge: Edge, points: List<Vec3>, faces: List<Face>): Candidate? {
         if (faces.size < 2 && faces.none { it in cutFaces }) return null
         val smooth = faces.size == 2 && faces.none { it in cutFaces } && smoothBetween(edge, faces[0], faces[1])
-        val circle = (edge.curve as? Circle)?.takeIf { abs(abs(it.frame.z dot frame.toward) - 1.0) <= SQUARE }
+        val circle = (edge.curve as? Circle)?.let { body.motion?.let(it::transformed) ?: it }
+            ?.takeIf { abs(abs(it.frame.z dot frame.toward) - 1.0) <= SQUARE }
         val stations = stationsOf(edge, points)
-        val at = { position: Double -> edge.curve.point(between(stations, position)) }
-        val seen = stations.map { seen(edge.curve.point(it)) }
+        val at = { position: Double -> body.point(edge.curve.point(between(stations, position))) }
+        val seen = stations.map { seen(body.point(edge.curve.point(it))) }
         return Candidate(stations.size, at, seen) { runs ->
             runs.filter { !(smooth && it.second == LineKind.HIDDEN) }.map { (run, kind) ->
                 val shown = run.map { seen(it) }
@@ -183,10 +222,12 @@ internal class Projection(
      * The outline of a curved face: where the sides between two of its mesh's triangles of which one faces the reader and
      * one does not say it runs, each point, and each point between, carried onto the exact surface.
      */
-    private fun outlineCandidates(positions: List<Vec3>, triangles: IntArray, face: Face): List<Candidate> {
+    private fun outlineCandidates(body: SeenSolid, positions: List<Vec3>, triangles: IntArray, face: Face): List<Candidate> {
+        // Seen where the solid stands: under a mirror every triangle turns round, which changes no side between two.
+        val toward = body.backAlong(frame.toward)
         val facing = BooleanArray(triangles.size / CORNERS) { triangle ->
             val (a, b, c) = (0 until CORNERS).map { positions[triangles[triangle * CORNERS + it]] }
-            (((b - a) cross (c - a)) dot frame.toward) > 0.0
+            (((b - a) cross (c - a)) dot toward) > 0.0
         }
         val sides = HashMap<Long, Int>()
         val turning = ArrayList<Pair<Int, Int>>()
@@ -204,13 +245,18 @@ internal class Projection(
             }
         }
         if (turning.isEmpty()) return emptyList()
-        val outline = outlines.getOrPut(face) { Outline(face, frame.toward) }
+        val outline = outlines.getOrPut(face to body) { Outline(face, toward) }
         return chained(turning).map { chain ->
-            val points = chain.map { outline.onto(positions[it]) }
+            val standing = chain.map { outline.onto(positions[it]) }
+            val points = standing.map(body::point)
             val at = { position: Double ->
                 val index = floor(position).toInt().coerceIn(0, points.lastIndex - 1)
                 val fraction = position - index
-                if (fraction == 0.0) points[index] else outline.onto(points[index] + (points[index + 1] - points[index]) * fraction)
+                if (fraction == 0.0) {
+                    points[index]
+                } else {
+                    body.point(outline.onto(standing[index] + (standing[index + 1] - standing[index]) * fraction))
+                }
             }
             Candidate(points.size, at, points.map { seen(it) }) { runs ->
                 runs.map { (run, kind) -> ViewLine(run.map { seen(it) }, kind) }

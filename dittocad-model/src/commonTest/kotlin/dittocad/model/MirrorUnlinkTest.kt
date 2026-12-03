@@ -48,11 +48,11 @@ class MirrorUnlinkTest {
         val unlinked = assertNotNull(part.unlinkingMirror(mirror))
         assertTrue(unlinked.feature(mirror).definition is ExtrudeFeature, "a copy of what it reflected")
         val after = evaluate(unlinked)
-        val (old, new) = before.bodies.getValue(BodyId("F2")) to after.bodies.getValue(BodyId("F2"))
+        val (old, new) = before.solids.getValue(BodyId("F2")) to after.solids.getValue(BodyId("F2"))
         assertTrue(old.bounds.min.distanceTo(new.bounds.min) <= 1e-6 && old.bounds.max.distanceTo(new.bounds.max) <= 1e-6, "where it stood")
         assertTrue(abs(MassProperties.of(old).volume - MassProperties.of(new).volume) <= 1e-6, "rounded as it was")
         val wider = unlinked.updating(part.features[0].id) { it.copy(definition = block("20 mm")) }
-        val volume = MassProperties.of(evaluate(wider).bodies.getValue(BodyId("F2"))).volume
+        val volume = MassProperties.of(evaluate(wider).solids.getValue(BodyId("F2"))).volume
         assertTrue(abs(volume - MassProperties.of(new).volume) <= 1e-6, "the source's edit is its own now")
         val saved = Document.of(unlinked)
         assertEquals(saved, DocumentFormat.decode(DocumentFormat.encode(saved)), "the reflection is saved")

@@ -6,6 +6,7 @@ package dittocad.ui
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.model.document.BodyId
 import dittocad.viewport.InPart
+import dittocad.viewport.MeshPlacing
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
@@ -36,12 +37,20 @@ internal fun Session.withLastGood(scene: Scene): Scene =
     lastGoodBodies().takeIf { it.isNotEmpty() }?.let { scene.withOwn(scene.own + it) } ?: scene
 
 // The faces of [held] that [now] does not draw as it did, under an id of their own; null where none changed.
+@OptIn(MeshPlacing::class)
 private fun changedOf(held: SceneBody, now: SceneBody?): SceneBody? {
     if (now != null && now.mesh === held.mesh) return null
     val drawnNow = now?.mesh?.faces.orEmpty().associateBy { it.face.name }
     val changed = held.mesh.faces.filter { face -> drawnNow[face.face.name]?.positions != face.positions }
     if (changed.isEmpty()) return null
-    return SceneBody("$LAST_GOOD${held.id}", held.body, BodyMesh(changed, emptyList()), FADED_COLOUR)
+    return SceneBody(
+        "$LAST_GOOD${held.id}",
+        held.body,
+        BodyMesh(changed, emptyList()),
+        FADED_COLOUR,
+        placement = held.placement,
+        own = held.own,
+    )
 }
 
 // What starts the id of a body of the last good result as the viewport paints it.

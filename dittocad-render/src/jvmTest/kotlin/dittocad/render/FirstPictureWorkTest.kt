@@ -2,6 +2,7 @@ package dittocad.render
 
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.Tessellator
 import dittocad.viewport.Backdrop
@@ -81,6 +82,27 @@ class FirstPictureWorkTest {
         assertEquals(0, first.pipelines, "a first picture after the warm-up compiles no pipeline")
         assertEquals(0, first.shaderModules, "a first picture after the warm-up compiles no shader module")
     }
+
+    /** The warm-up draws mirror images too: the first picture of a model with some compiles nothing either. */
+    @Test
+    fun aViewWarmedUpCompilesNothingForItsFirstMirrorImage() {
+        OffscreenView().warmUp()
+        val before = OffscreenView().gpuWork
+        val view = OffscreenView()
+        val mirror = Transform.reflection(Vec3(-50.0, 0.0, 0.0), Vec3(1.0, 0.0, 0.0))
+        val images = bodies.take(BODIES / 2).map { SceneBody("${it.id} image", it.body, it.mesh, it.color, placement = mirror) }
+        view.drawOnly(
+            frame(Scene(bodies + images)).let {
+                ModelFrame(it.scene, it.sheets, lookOf(it.scene), it.framing, it.backdrop, it.hidden)
+            },
+        )
+        val first = view.gpuWork - before
+        println("the first picture of mirror images after warming up: $first")
+        assertEquals(0, first.pipelines, "a first mirror image after the warm-up compiles no pipeline")
+        assertEquals(0, first.shaderModules, "a first mirror image after the warm-up compiles no shader module")
+    }
+
+    private fun lookOf(scene: Scene) = Look(List(scene.faceCount + 1) { null }, Rgb(14, 15, 18), 1.0)
 
     /**
      * The window's surface is warmed in the smoothing the view draws in alone: that leaves a first picture in it

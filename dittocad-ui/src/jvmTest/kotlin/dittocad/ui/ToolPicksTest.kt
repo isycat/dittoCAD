@@ -24,7 +24,7 @@ class ToolPicksTest {
     private val edge by lazy {
         EdgeKey(
             plate.value,
-            Blends.edgesBetween(sample.evaluation.bodies.getValue(plate), FaceName("F1.top"), FaceName("F1.side0")).first(),
+            Blends.edgesBetween(sample.evaluation.solids.getValue(plate), FaceName("F1.top"), FaceName("F1.side0")).first(),
             faces,
         )
     }

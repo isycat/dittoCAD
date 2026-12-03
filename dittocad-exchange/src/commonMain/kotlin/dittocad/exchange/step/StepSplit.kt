@@ -99,9 +99,9 @@ object StepSplit {
             appendLine("DATA;")
             all.forEach { id ->
                 val entity = file.entities.getValue(id)
-                val source = entity.source
-                entities[id] = StepEntity(id, entity.records, length until length + (source.last + 1 - source.first))
-                append(file.text, source.first, source.last + 1).append('\n')
+                val size = entity.sourceLast + 1 - entity.sourceFirst
+                entities[id] = StepEntity(id, entity.records, length, length + size - 1)
+                append(file.text, entity.sourceFirst, entity.sourceLast + 1).append('\n')
             }
             val representation = "#$next=ADVANCED_BREP_SHAPE_REPRESENTATION('',(#${solid.id}),#${context.id});"
             entities[next] = StepEntity(

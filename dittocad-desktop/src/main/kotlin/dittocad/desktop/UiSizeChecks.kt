@@ -60,7 +60,11 @@ internal fun UiRun.partDrag(session: Session): String {
     if (session.view.camera == camera) fail("$name: a drag on a part not picked did not turn the view")
     // Picked whole, as its row picks it, it is grabbed where it is pressed.
     step("picking the part whole") { session.view.select(Selection.Part(part)) }
-    val grabbedAt = faceMiddleOf(session, part) ?: fail("$name: the part is out of view once the view turned")
+    // Its handles drawn before a point off them is looked for: on a large model they come a few frames after the pick.
+    settled(session, "the part picked whole")
+    // Pressed off its handles: the move handle a part picked whole shows on it opens the move tool, whose drag is
+    // applied with the tool, not let go as a step (the RC buggy's part had it where the check pressed, 2026-12-03).
+    val grabbedAt = offHandles(session, part) ?: fail("$name: no point of the part in view off its handles once the view turned")
     val before = session.document
     val history = session.undoSteps.size
     val away = grabbedAt + Offset(DRAG_PIXELS, DRAG_PIXELS / 2)
@@ -76,7 +80,11 @@ internal fun UiRun.partDrag(session: Session): String {
     if (session.document != before || session.undoSteps.size != history) fail("$name: Escape mid-drag did not take the part back")
     clickAt(grabbedAt, "a part, let go", dragTo = away)
     settled(session, "the part moved")
-    if (session.document == before || session.undoSteps.size != history + 1) fail("$name: a part dragged is not one step")
+    if (session.document == before || session.undoSteps.size != history + 1) {
+        fail(
+            "$name: a part dragged is not one step: moved ${session.document != before}, ${session.undoSteps.size - history} steps to undo",
+        )
+    }
     step("undoing the drag") { session.undo() }
     settled(session, "the drag undone")
     if (session.document != before) fail("$name: undo did not put the part back")
@@ -85,8 +93,15 @@ internal fun UiRun.partDrag(session: Session): String {
     ).name} unpicked; picked, dragged it, Escape took it back, dragged again as one step, undone"
 }
 
-/** Where [part]'s flat face in view nearest the view's middle is on the window; null where none is in view. */
-private fun UiRun.faceMiddleOf(session: Session, part: PartId): Offset? = runCatching { grabPoint(session, part).second }.getOrNull()
+/** The point of the model view over [part] nearest its middle with no handle under the pointer; null where none is. */
+private fun UiRun.offHandles(session: Session, part: PartId): Offset? {
+    val bounds = modelViewBounds()
+    return step("finding points of the part") { grabIn(session, bounds, part, HANDLE_TRIES) }.map { it.second }.firstOrNull { at ->
+        clickAt(at, "the part at $at", clicks = 0)
+        frame("a frame more pointing at $at")
+        step("what is under $at") { session.view.overHandle } == null
+    }
+}
 
 /**
  * A point of the model view nearest its middle where a part, or [only] that part, is under the pointer, and that part:

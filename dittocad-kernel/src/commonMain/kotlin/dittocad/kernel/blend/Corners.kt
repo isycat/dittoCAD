@@ -74,9 +74,9 @@ internal const val SHARED = 0.45
 
 /** The corner of a blend at a vertex where three planar faces meet, built in closed form from the sweeps' contact lines and surfaces. */
 internal class Corners(
-    private val sweeps: Map<Edge, Sweep>,
-    private val arcs: Map<Edge, Rim>,
-    private val alone: Map<Edge, Ending>,
+    internal val sweeps: Map<Edge, Sweep>,
+    internal val arcs: Map<Edge, Rim>,
+    internal val alone: Map<Edge, Ending>,
     val name: String,
     val tolerance: Tolerance,
     /** The resolution the body was made at: a file's faces that run on into each other meet only as nearly as it fits. */
@@ -88,7 +88,8 @@ internal class Corners(
         val edges = turns.flatMap { listOf(it.arriving.edge, it.leaving.edge) }.distinct()
         val faces = turns.map(Turn::face)
         val made = outcomeOf {
-            throughSplit(vertex, turns, edges, faces)
+            easedRun(vertex, turns, edges, faces)
+                ?: throughSplit(vertex, turns, edges, faces)
                 ?: curvedJoint(vertex, turns, edges, faces)
                 ?: straightJoint(vertex, turns, edges, faces)
         }
@@ -152,7 +153,7 @@ internal class Corners(
         edges.takeIf { turns.size == 2 && faces.distinct().size == 2 && it.size == 2 && it.all(::isBlended) }
             ?.let { (a, b) -> SplitThrough(vertex, endingOf(a), endingOf(b), tolerance, fit).joint() }
 
-    private fun isBlended(edge: Edge) = edge in sweeps || edge in arcs || edge in alone
+    internal fun isBlended(edge: Edge) = edge in sweeps || edge in arcs || edge in alone
 
     /** A corner where a blend on a curved edge or face, or a straight one beside curved faces, ends; null at any other. */
     private fun curvedJoint(vertex: Vertex, turns: List<Turn>, edges: List<Edge>, faces: List<Face>): Joint? = when {
@@ -610,20 +611,6 @@ internal class Corners(
     }
 
     /**
-     * How much of [edge] a stretch easing from [vertex] may take: part of it where a blend may ease at its other end
-     * too, down to an arc there or out to nothing, so that a stretch at each end leaves some of the edge between them;
-     * else all of it.
-     */
-    private fun roomAlong(edge: Edge, vertex: Vertex): Double {
-        val far = if (edge.startVertex === vertex) edge.endVertex else edge.startVertex
-        val others = turnsAt(far).flatMap { listOf(it.arriving.edge, it.leaving.edge) }.filter { it !== edge }
-        // A blended edge eases there down to an arc it swallows; one not blended, out from a blend that ends there.
-        val blended = { e: Edge -> e in sweeps || e in arcs || e in alone }
-        val easesThere = others.any { arcs[it]?.swallows == true } || (!blended(edge) && others.any(blended))
-        return EasedStretch.lengthOf(edge) * if (easesThere) SHARED else 1.0
-    }
-
-    /**
      * A rolling ball's, a varying fillet's or a curved chamfer's blend ends at a corner it reaches alone, cut there by the
      * third face; two varying fillets sharing a face at a corner of three meet in a seam, three in a set-back corner, and
      * three fillets of one radius in the ball touching all three faces.
@@ -834,7 +821,7 @@ internal class Corners(
         } ?: return null
     }
 
-    private fun cornerName(faces: List<Face>) = FaceName(faces.map { it.name.value }.sorted().joinToString("|", "$name[", "]"))
+    internal fun cornerName(faces: List<Face>) = FaceName(faces.map { it.name.value }.sorted().joinToString("|", "$name[", "]"))
 
     private companion object {
         const val CORNER_FACES = 3

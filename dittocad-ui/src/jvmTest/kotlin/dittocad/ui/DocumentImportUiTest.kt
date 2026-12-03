@@ -91,8 +91,8 @@ class DocumentImportUiTest {
         assertTrue(Commands.REFRESH_IMPORTS in workspace.commands.filter { it.available(workspace) }.map { it.id })
         partFiles.perform(FileRequest.RefreshImports(session))
         val bounds = session.resultOf(imported.id).evaluation.bodies.values.single().bounds
-        assertEquals(25.0, bounds.max.z - bounds.min.z, 1e-9)
-        assertEquals(60.0, bounds.max.x - bounds.min.x, 1e-9)
+        assertEquals(25.0, bounds.maxZ - bounds.minZ, 1e-9)
+        assertEquals(60.0, bounds.maxX - bounds.minX, 1e-9)
     }
 
     @Test
@@ -106,7 +106,7 @@ class DocumentImportUiTest {
         assertEquals(2, session.document.parts.count { it.assembly == assembly.id && it.from != null })
     }
 
-    private fun depthOf(part: PartId) = session.resultOf(part).evaluation.bodies.values.single().bounds.let { it.max.z - it.min.z }
+    private fun depthOf(part: PartId) = session.resultOf(part).evaluation.bodies.values.single().bounds.let { it.maxZ - it.minZ }
 
     private suspend fun importBracket(): PartId {
         files.stored["bracket.dittocad"] = bracket("10 mm")
@@ -202,7 +202,7 @@ class DocumentImportUiTest {
         val serving = launch { partFiles.serve() }
         partFiles.perform(FileRequest.OpenAt("assembly.dittocad"))
         val opened = workspace.documents.single { it.place == "assembly.dittocad" }
-        until { opened.resultOf(id).evaluation.bodies.values.singleOrNull()?.bounds?.let { it.max.z - it.min.z } == 40.0 }
+        until { opened.resultOf(id).evaluation.bodies.values.singleOrNull()?.bounds?.let { it.maxZ - it.minZ } == 40.0 }
         serving.cancel()
     }
 
@@ -236,7 +236,7 @@ class DocumentImportUiTest {
         assertTrue(web.runCommand(Commands.REFRESH_IMPORTS))
         webFiles.perform(FileRequest.RefreshImports(here, asked = true))
         assertTrue(webFiles.unreadable.isEmpty())
-        assertEquals(20.0, here.resultOf(id).evaluation.bodies.values.single().bounds.let { it.max.z - it.min.z }, 1e-9)
+        assertEquals(20.0, here.resultOf(id).evaluation.bodies.values.single().bounds.let { it.maxZ - it.minZ }, 1e-9)
     }
 
     private companion object {

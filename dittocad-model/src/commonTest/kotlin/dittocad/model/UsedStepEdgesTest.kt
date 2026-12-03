@@ -51,21 +51,21 @@ class UsedStepEdgesTest {
         val imported = part.features.single()
         val evaluation = Evaluator().evaluate(part).also { assertEquals(emptyList(), it.problems) }
         val body = BodyId.of(imported.id)
-        val top = evaluation.bodies.getValue(body).faces.single { face ->
+        val top = evaluation.solids.getValue(body).faces.single { face ->
             (face.surface as? Plane)?.let { abs(it.frame.origin.z - 5.0) < 1e-9 } == true
         }
         val (sketched, sketch) = part.adding("sketch", SketchFeature(SketchDefinition(faceLink = linkTo(body, top.name))))
         val placed = Evaluator().evaluate(sketched).also { assertEquals(emptyList(), it.problems) }
         val frame = assertNotNull(placed.sketches[sketch]).frame
         assertTrue(frame.z.distanceTo(Vec3.Z) < 1e-12, "the sketch faces out of the plate's top")
-        val using = SketchDefinition(faceLink = linkTo(body, top.name)).using(outlineOf(linkTo(body, top.name), placed.bodies), frame)
+        val using = SketchDefinition(faceLink = linkTo(body, top.name)).using(outlineOf(linkTo(body, top.name), placed.solids), frame)
         assertEquals(0, using.unusable)
         assertEquals(4, using.sketch.curves.count { it is SketchCurve.Line })
         assertEquals(1, using.sketch.curves.count { it is SketchCurve.Circle })
         val (raised, extrusion) = sketched.updating(sketch) { it.copy(definition = SketchFeature(using.sketch)) }
             .adding("raised", ExtrudeFeature(ProfileDefinition.Sketched(sketch), "5 mm"))
         val made = Evaluator().evaluate(raised).also { assertEquals(emptyList(), it.problems) }
-        val volume = MassProperties.of(made.bodies.getValue(BodyId.of(extrusion))).volume
+        val volume = MassProperties.of(made.solids.getValue(BodyId.of(extrusion))).volume
         // The plate's top extrudes with its hole, as the face itself would.
         assertTrue(abs(volume - (40.0 * 30.0 - PI * 25.0) * 5.0) < 1e-6, "volume $volume")
     }

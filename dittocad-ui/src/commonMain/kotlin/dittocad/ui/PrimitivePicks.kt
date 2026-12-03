@@ -25,10 +25,11 @@ import dittocad.model.evaluation.Tie
 import dittocad.model.evaluation.centreAt
 import dittocad.model.evaluation.cornerAt
 import dittocad.model.evaluation.facePointAt
+import dittocad.model.evaluation.laidOutView
 import dittocad.model.evaluation.levelFor
 import dittocad.model.evaluation.linkTo
 import dittocad.model.evaluation.plainStanding
-import dittocad.model.evaluation.planeOf
+import dittocad.model.evaluation.planeAmong
 import dittocad.model.evaluation.point
 import dittocad.viewport.FaceKey
 
@@ -64,7 +65,7 @@ internal fun Session.primitivePicks(): PrimitivePicks? {
     val onePlace = faces.size <= 1 && points <= 1 && faces.size + points > 0
     if (!placeable || !onePlace) return null
     return PrimitivePicks(faces.singleOrNull()) {
-        rounds.singleOrNull()?.centreAnchor(active, evaluation.bodies)
+        rounds.singleOrNull()?.centreAnchor(active, evaluation.bodies.laidOutView())
             ?: pickedPlaces().points.singleOrNull()
     }
 }
@@ -86,9 +87,9 @@ internal fun Session.primitivePlace(definition: FeatureDefinition): ((FeatureId)
  */
 private fun Session.standingOn(level: ElementId?, face: FaceKey?, point: Anchor?): ((FeatureId) -> TiedPlace)? {
     val bodies = evaluation.bodies
-    val plane = face?.let { planeOf(FaceReference(it.name.value), listOfNotNull(bodies[BodyId(it.body)])) }
+    val plane = face?.let { planeAmong(FaceReference(it.name.value), bodies.filterKeys { id -> id == BodyId(it.body) }.laidOutView()) }
     val at = point ?: face?.let { Anchor.Centroid(active, listOf(linkTo(BodyId(it.body), it.name))) }
-    val where = at?.point(bodies, evaluation.datums, SketchPoints.of(evaluation.sketches))
+    val where = at?.point(bodies.laidOutView(), evaluation.datums, SketchPoints.of(evaluation.sketches))
     val facing = if (face != null && plane != null) facingTies(face, plane) else emptyList()
     val unfaced = face != null && facing.isEmpty()
     if (at == null || where == null || unfaced) return null
@@ -102,7 +103,7 @@ private fun Session.standingOn(level: ElementId?, face: FaceKey?, point: Anchor?
 
 /** The ties that stand a solid on [face], lying in [plane]: its Z out of the face, its X along the face's; none where unnamed. */
 private fun Session.facingTies(face: FaceKey, plane: Frame): List<Tie> {
-    fun on(point: Vec3) = face.anchorInPart(active, point, evaluation.bodies)
+    fun on(point: Vec3) = face.anchorInPart(active, point, evaluation.bodies.laidOutView())
     val foot = on(plane.origin) ?: return emptyList()
     val along = on(plane.origin + plane.x) ?: return emptyList()
     return listOf(Tie(listOf(HandleNames.FACING), foot), Tie(listOf(HandleNames.AIMING), along))
@@ -144,8 +145,8 @@ internal fun Session.placeAt(feature: FeatureId, pick: Pick) {
     val bodies = evaluation.bodies
     val point: Anchor? = when (pick) {
         is Pick.OnFace -> null
-        is Pick.OnEdge -> pick.key.centreAnchor(active, bodies)
-        is Pick.OnVertex -> pick.key.anchor(active, bodies)
+        is Pick.OnEdge -> pick.key.centreAnchor(active, bodies.laidOutView())
+        is Pick.OnVertex -> pick.key.anchor(active, bodies.laidOutView())
         is Pick.OnDatum -> Anchor.Construction(active, pick.feature)
     }
     val owner = HandleOwner.Feature(feature)
@@ -155,7 +156,7 @@ internal fun Session.placeAt(feature: FeatureId, pick: Pick) {
         point == null -> null
         facing.isEmpty() -> standingOn(made.element, null, point)?.invoke(feature)
         else -> {
-            val where = point.point(bodies, evaluation.datums, SketchPoints.of(evaluation.sketches)) ?: return
+            val where = point.point(bodies.laidOutView(), evaluation.datums, SketchPoints.of(evaluation.sketches)) ?: return
             val scope = evaluation.frames[made.element] ?: Transform.IDENTITY
             TiedPlace(
                 Locating.lengthsWritten(scope.inverse().point(where)),

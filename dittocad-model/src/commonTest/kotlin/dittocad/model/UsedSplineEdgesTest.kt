@@ -86,14 +86,14 @@ class UsedSplineEdgesTest {
         val part = StepDocuments.read(text, "plate.step").document.parts.single()
         val body = BodyId.of(part.features.single().id)
         val evaluation = Evaluator().evaluate(part).also { assertEquals(emptyList(), it.problems) }
-        val top = evaluation.bodies.getValue(body).faces.single { face ->
+        val top = evaluation.solids.getValue(body).faces.single { face ->
             (face.surface as? Plane)?.let { abs(it.frame.origin.z - 5.0) < 1e-9 } == true
         }
         val link = linkTo(body, top.name)
         val (sketched, sketch) = part.adding("sketch", SketchFeature(SketchDefinition(faceLink = link)))
         val placed = Evaluator().evaluate(sketched).also { assertEquals(emptyList(), it.problems) }
         val frame = assertNotNull(placed.sketches[sketch]).frame
-        val using = SketchDefinition(faceLink = link).using(outlineOf(link, placed.bodies), frame)
+        val using = SketchDefinition(faceLink = link).using(outlineOf(link, placed.solids), frame)
         assertEquals(0, using.unusable, "every edge is used")
         val splines = using.sketch.curves.filterIsInstance<SketchCurve.Spline>()
         assertTrue(
@@ -115,7 +115,7 @@ class UsedSplineEdgesTest {
         val raised = raised()
         val made = Evaluator().evaluate(raised.part).also { assertEquals(emptyList(), it.problems) }
         assertEquals(0, assertNotNull(made.sketches[raised.sketch]).freedom.count, "held on the edges")
-        val volume = MassProperties.of(made.bodies.getValue(BodyId.of(raised.extrusion))).volume
+        val volume = MassProperties.of(made.solids.getValue(BodyId.of(raised.extrusion))).volume
         assertTrue(abs(volume - plateVolume) < 1e-6 * plateVolume, "the top extrudes as the plate does: $volume, $plateVolume")
     }
 
@@ -127,7 +127,7 @@ class UsedSplineEdgesTest {
     fun theUsedOutlineFollowsTheImportedSolidsEditsAndSaysWhatIsGone() {
         val raised = raised()
         val (sketch, extrusion) = raised.sketch to raised.extrusion
-        val faces = Evaluator().evaluate(raised.part).bodies.getValue(raised.body).faces
+        val faces = Evaluator().evaluate(raised.part).solids.getValue(raised.body).faces
         val near = faces.single { face ->
             (face.surface as? Plane)?.frame?.let { abs(it.origin.y) < 1e-9 && abs(it.z.y + 1) < 1e-9 } == true
         }
@@ -148,7 +148,7 @@ class UsedSplineEdgesTest {
         val (moved, _) = later.adding("pushed", FaceMoveFeature(FaceReference(near.name.value), "5 mm"), priority = first + 1)
         val after = Evaluator().evaluate(moved).also { assertEquals(emptyList(), it.problems) }
         assertEquals(0, assertNotNull(after.sketches[sketch]).freedom.count, "still held on the edges")
-        val grown = MassProperties.of(after.bodies.getValue(BodyId.of(extrusion))).volume
+        val grown = MassProperties.of(after.solids.getValue(BodyId.of(extrusion))).volume
         assertTrue(abs(grown - (plateVolume + 40.0 * 5.0 * 5.0)) < 1e-5 * plateVolume, "the outline followed the side out: $grown")
         // The hole filled, its edges are gone: the sketch says so of its curves, and keeps them where they were.
         val (filled, _) = moved.adding("filled", FaceDeleteFeature(holeFaces.map { FaceReference(it.name.value) }), priority = first + 2)
@@ -159,7 +159,7 @@ class UsedSplineEdgesTest {
                 gone.problems.all { it.fix != null && it.feature == sketch },
             "$said",
         )
-        val kept = MassProperties.of(gone.bodies.getValue(BodyId.of(extrusion))).volume
+        val kept = MassProperties.of(gone.solids.getValue(BodyId.of(extrusion))).volume
         assertTrue(abs(kept - grown) < 1e-5 * plateVolume, "its hole kept where it was: $kept")
     }
 

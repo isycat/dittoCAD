@@ -70,10 +70,10 @@ class SweepTest {
 
     private fun evaluate(part: Part): Evaluation = Evaluator().evaluate(part).also { evaluation ->
         assertEquals(emptyList(), evaluation.problems)
-        evaluation.bodies.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
+        evaluation.solids.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
     }
 
-    private fun volumeOf(evaluation: Evaluation, id: FeatureId) = MassProperties.of(evaluation.bodies.getValue(BodyId(id.value))).volume
+    private fun volumeOf(evaluation: Evaluation, id: FeatureId) = MassProperties.of(evaluation.solids.getValue(BodyId(id.value))).volume
 
     private fun assertNear(expected: Double, actual: Double, what: String) =
         assertTrue(abs(expected - actual) <= 1e-9 * maxOf(1.0, abs(expected)), "$what: expected $expected, got $actual")
@@ -87,7 +87,7 @@ class SweepTest {
         val evaluation = evaluate(part)
         assertNear(pipe, volumeOf(evaluation, sweep), "the pipe")
         assertNear(2584.7244290365306, volumeOf(evaluation, sweep), "the oracle's volume")
-        val faces = evaluation.bodies.getValue(BodyId(sweep.value)).faces.map { it.name.value }
+        val faces = evaluation.solids.getValue(BodyId(sweep.value)).faces.map { it.name.value }
         assertTrue("${sweep.value}.start" in faces && "${sweep.value}.end" in faces, "an open path ends in the profile: $faces")
         // Listed from its far end, the path is still run from the end on the profile's plane.
         val (backwards, again) = swept(disc(3.0), path, curves.reversed())
@@ -99,7 +99,7 @@ class SweepTest {
     fun aCircleSweptIsOneFaceAlongEachLegThatAnswersToTheNameOfEitherHalf() {
         val (path, curves) = elbow()
         val (part, sweep) = swept(disc(3.0), path, curves)
-        val body = evaluate(part).bodies.getValue(BodyId(sweep.value))
+        val body = evaluate(part).solids.getValue(BodyId(sweep.value))
         assertEquals(5, body.faces.size, "a face round each leg and the two ends: ${body.faces.map { it.name }}")
         // A file saved when the circle was two halves names the second half: its colour goes on the bend's one face.
         val red = Material(Colour(200, 30, 40))
@@ -159,7 +159,7 @@ class SweepTest {
         val (part, sweep) = swept(disc(1.0), sketch, curves)
         val evaluation = evaluate(part)
         assertNear(PI * (40.0 + 2 * PI * 5.0), volumeOf(evaluation, sweep), "the ring")
-        val faces = evaluation.bodies.getValue(BodyId(sweep.value)).faces.map { it.name.value }
+        val faces = evaluation.solids.getValue(BodyId(sweep.value)).faces.map { it.name.value }
         assertTrue(faces.none { it.endsWith(".start") || it.endsWith(".end") }, "a closed path has no ends: $faces")
     }
 
@@ -191,7 +191,7 @@ class SweepTest {
         val (part, _) = swept(disc(3.0, x = 10.0, y = 10.0), path, curves, Operation.Cut(), block)
         val evaluation = evaluate(part)
         val bore = PI * 9.0 * (30.0 + 20.0 * PI / 2 + 10.0)
-        assertNear(40.0 * 20.0 * 60.0 - bore, MassProperties.of(evaluation.bodies.getValue(BodyId("F1"))).volume, "the block less its bore")
+        assertNear(40.0 * 20.0 * 60.0 - bore, MassProperties.of(evaluation.solids.getValue(BodyId("F1"))).volume, "the block less its bore")
     }
 
     @Test

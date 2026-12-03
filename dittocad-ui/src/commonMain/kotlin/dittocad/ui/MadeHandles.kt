@@ -25,8 +25,12 @@ import dittocad.model.document.SweepFeature
 import dittocad.model.evaluation.baseOf
 import dittocad.model.evaluation.makerOf
 import dittocad.viewport.InPart
+import dittocad.viewport.MeshPlacing
 import dittocad.viewport.Scene
+import dittocad.viewport.SceneBody
 import dittocad.viewport.Work
+import dittocad.viewport.drawnAlong
+import dittocad.viewport.drawnAt
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -110,18 +114,24 @@ private class Making(private val feature: Feature, private val scene: Scene) {
         ?: scene.body(body)?.mesh?.faces?.filter { baseOf(it.face.name).value == name }
             ?.minByOrNull { piece -> piece.face.surface.let { it.point(it.parameters(at)) }.distanceTo(at) }
 
-    private fun meshes(prefix: String, suffix: String = ""): List<FaceMesh> = scene.bodies.flatMap { body ->
-        body.mesh.faces.filter { it.face.name.value.startsWith(prefix) && it.face.name.value.endsWith(suffix) }
+    private fun meshes(prefix: String, suffix: String = ""): List<Pair<SceneBody, FaceMesh>> = scene.bodies.flatMap { body ->
+        body.mesh.faces.filter { it.face.name.value.startsWith(prefix) && it.face.name.value.endsWith(suffix) }.map { body to it }
     }
 
-    /** The points of the faces whose names start with [prefix]. */
-    private fun points(prefix: String) = meshes(prefix).flatMap { it.positions }
+    /**
+     * The points of the faces whose names start with [prefix], where each body is drawn: a pattern's copy is its source's
+     * solid plus its place, its mesh standing where the solid does.
+     */
+    @OptIn(MeshPlacing::class)
+    private fun points(prefix: String) = scene.bodies.flatMap { body ->
+        body.mesh.faces.filter { it.face.name.value.startsWith(prefix) }.flatMap { it.positions.map(body::placed) }
+    }
 
     /** A revolve's angle, on its end, where it turns short of a whole turn: round the axis as far as a whole turn. */
     fun turnOf(definition: RevolveFeature, parameters: Map<String, Quantity>, axis: Pair<Vec3, Vec3>): Handle? {
         val angle = quantityOf(definition.angle, parameters, Dimension.ANGLE)?.value ?: return null
         val end = meshes("${feature.id.value}.", ".end").firstOrNull() ?: return null
-        val (at, out) = arrowOn(end) ?: return null
+        val (at, out) = arrowOn(end.first, end.second) ?: return null
         val radius = radiusOf(at, axis).takeIf { it > Tolerance.DEFAULT.linear } ?: return null
         val term = numberTermOf(Target.Size(SizeField.ANGLE), definition.angle, parameters, 1.0 / radius, Dimension.ANGLE) ?: return null
         val says = { length: Double -> startingAngle(length / radius) }
@@ -144,7 +154,7 @@ private class Making(private val feature: Feature, private val scene: Scene) {
         if (length <= Tolerance.DEFAULT.linear) return null
         val portion = quantityOf(definition.portion, parameters, Dimension.NONE)?.value ?: return null
         val end = meshes("${feature.id.value}.", ".end").firstOrNull() ?: return null
-        val (at, out) = arrowOn(end) ?: return null
+        val (at, out) = arrowOn(end.first, end.second) ?: return null
         val term = numberTermOf(Target.Size(SizeField.PORTION), definition.portion, parameters, 1.0 / length, Dimension.NONE) ?: return null
         return Handle(
             HandleName.PORTION,
@@ -269,8 +279,8 @@ private class Making(private val feature: Feature, private val scene: Scene) {
         val thickness = quantityOf(definition.thickness, parameters, Dimension.LENGTH)?.value ?: return emptyList()
         val term = numberTermOf(Target.Size(SizeField.THICKNESS), definition.thickness, parameters, 1.0, Dimension.LENGTH)
             ?: return emptyList()
-        return meshes("${feature.id.value}.").mapNotNull { wall ->
-            arrowOn(wall)?.let { (at, out) ->
+        return meshes("${feature.id.value}.").mapNotNull { (body, wall) ->
+            arrowOn(body, wall)?.let { (at, out) ->
                 Handle(HandleName.THICKNESS, at, out, thickness, Moves.Numbers(listOf(term)), reach = ANGLE_STEP..Double.MAX_VALUE)
             }
         }
@@ -325,10 +335,11 @@ private class Making(private val feature: Feature, private val scene: Scene) {
                 val term =
                     numberTermOf(forked?.let(Target::Half) ?: Target.Size(field), written, parameters, 1 / share, Dimension.LENGTH)
                         ?: return@mapNotNull null
+                val (drawnAt, drawnOut) = drawnOn(body, made.face.name, at, out)
                 Handle(
                     name,
-                    at,
-                    out,
+                    drawnAt,
+                    drawnOut,
                     size * share,
                     Moves.Numbers(listOf(term)),
                     reach = ANGLE_STEP * share..Double.MAX_VALUE,
@@ -336,6 +347,10 @@ private class Making(private val feature: Feature, private val scene: Scene) {
                 )
             }
     }
+
+    /** [at] and [out], worked out where [body]'s solid stands, where the scene draws its face [face]. */
+    private fun drawnOn(body: String, face: FaceName, at: Vec3, out: Vec3): Pair<Vec3, Vec3> =
+        scene.keyNamed(body, face)?.let { it.drawnAt(at) to it.drawnAlong(out) } ?: (at to out)
 }
 
 /**
@@ -364,6 +379,11 @@ private fun arrowOn(face: FaceMesh): Pair<Vec3, Vec3>? {
     val at = middleOf(face.face, face) ?: return null
     return at to face.face.normalAt(at)
 }
+
+/** [arrowOn] [face] of [body], where the body is drawn: its mesh stands where its solid does. */
+@OptIn(MeshPlacing::class)
+private fun arrowOn(body: SceneBody, face: FaceMesh): Pair<Vec3, Vec3>? =
+    arrowOn(face)?.let { (at, out) -> body.placed(at) to body.placedAlong(out) }
 
 private fun middleOf(points: List<Vec3>): Vec3 = points.fold(Vec3.ZERO) { sum, point -> sum + point } / points.size.toDouble()
 

@@ -1,8 +1,11 @@
 package dittocad.kernel.blend
 
+import dittocad.kernel.diagnostics.tried
+import dittocad.kernel.geometry.Bow
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.EasedSpine
 import dittocad.kernel.geometry.Easing
 import dittocad.kernel.geometry.Line
@@ -39,8 +42,11 @@ internal class Ease(
     val roundRoom: Double = room,
 )
 
-/** How a unit of size moves a blend's balls' centres: by [lift] off its edge and, round a circle, [spread] out from its centre. */
-internal class Lay(val lift: Vec3, val spread: Double, val convex: Boolean)
+/**
+ * How a unit of size moves a blend's balls' centres: by [lift] off its edge and, round a circle, [spread] out from its
+ * centre; beside a cylinder, along its [bow] too.
+ */
+internal class Lay(val lift: Vec3, val spread: Double, val convex: Boolean, val bow: Bow? = null)
 
 /**
  * The edge a blend runs on into at a corner, [edge], between the corner's flat face and [side], with [g], the third
@@ -80,10 +86,12 @@ internal class Onward(val edge: Edge, val side: Face, val g: Edge, val sweep: Sw
 internal class EasedStretch(
     private val base: Edge,
     private val at: Vertex,
-    sides: Pair<Face, Face>,
+    val sides: Pair<Face, Face>,
     private val section: Section,
     private val ease: Ease,
     private val lay: Lay,
+    /** The base's parameter the easing starts at: [at]'s, unless the blend it runs on from ends elsewhere. */
+    val start: Double = base.parameterOf(at.position),
 ) {
     private val plane = sides.first
     private val side = sides.second
@@ -95,14 +103,13 @@ internal class EasedStretch(
     private val easing = abs(from - to)
     private val length = lengthFor(ease, curve is Line)
 
-    /** The base's parameter at [at], and where the easing ends, along the edge away from [at]. */
-    val start = base.parameterOf(at.position)
+    /** Where the easing ends, along the edge away from [at]. */
     val end = start + (if (base.startVertex === at) 1.0 else -1.0) * length * perLength
 
     /** Whether the stretch is long enough for its canal's circles to keep apart, on faces square to each other. */
     val fits: Boolean get() = spine.size.keepsCirclesApart(1.0 / perLength)
 
-    val spine = EasedSpine(curve, lay.lift, lay.spread, Easing(from, to, start, end), minOf(start, end)..maxOf(start, end))
+    val spine = EasedSpine(curve, lay.lift, lay.spread, Easing(from, to, start, end), minOf(start, end)..maxOf(start, end), lay.bow)
     val onPlane = ContactCurve(spine, plane.surface)
     val onSide = ContactCurve(spine, side.surface)
 
@@ -174,6 +181,17 @@ internal class EasedStretch(
             return lay?.takeIf {
                 square
             }?.let { EasedStretch(onward.edge, at, plane to onward.side, section, ease, it) }?.takeIf { it.fits }
+        }
+
+        /**
+         * A stretch along the edge of [ball], a rolled blend's, a line, from [at], easing as [ease] says from [start] on
+         * it: between the blend's two faces, each a plane or a cylinder about an axis along the line, not both cylinders,
+         * its balls lying on the side of both that the blend's do ([layAcross]). Null on any other faces, or where some
+         * size the ease passes through has no ball touching both.
+         */
+        fun across(ball: Ending, at: Vertex, ease: Ease, start: Double, tolerance: Tolerance): EasedStretch? {
+            val (sides, lay) = layAcross(ball, ease, tolerance) ?: return null
+            return EasedStretch(ball.edge, at, sides, Section.Round(ball.size), ease, lay, start).takeIf { it.fits }
         }
 
         /** How near square, as a cosine, the faces either side of a stretch's base are. */
@@ -336,4 +354,139 @@ internal class FadedEnd(
             corners = listOf(faded.face(alongPlane, alongSide, listOf(atBlend), name)),
         )
     }
+}
+
+/**
+ * Where a blend [from], rolled along a curved edge, runs on smoothly at [vertex] into the blend [to] of the edge on, of
+ * another size, the two sharing one face and the other face of each running on smoothly into the other's along the third
+ * edge there, [g]: as a foot round runs up an inside corner whose upright round is tighter than it. The size eases from
+ * the one to the other along a stretch of the edge on ([EasedStretch]), within [room] of it, tangent to both blends.
+ */
+internal class EasedRun(
+    private val vertex: Vertex,
+    run: Pair<Ending, Ending>,
+    private val g: Edge,
+    ease: Ease,
+    tolerance: Tolerance,
+    private val name: FaceName,
+) {
+    private val from = run.first
+    private val to = run.second
+    private val shared = listOf(from.first, from.second).single { it === to.first || it === to.second }
+    private val wall = listOf(from.first, from.second).single { it !== shared }
+    private val side = listOf(to.first, to.second).single { it !== shared }
+    private val stretch = EasedStretch.across(to, vertex, ease, to.edge.parameterOf(vertex.position), tolerance)?.let { trial ->
+        // The blend it runs on from ends where its ball first touches the side, on the third edge: where the contacts of
+        // balls of its size between the shared face and the side meet that edge, not always in the vertex's section.
+        val way = (to.edge.curve as Line).direction
+        val onSide = (if (shared === trial.sides.first) trial.onSide else trial.onPlane).point(trial.start)
+        tried { meetingNear(Line(onSide, way), g.curve, onSide, tolerance) }?.let { met ->
+            EasedStretch.across(to, vertex, ease, trial.start + ((met - onSide) dot way) / (way dot way), tolerance)
+        }
+    }
+
+    /** Whether the stretch fits and starts on [from]'s own ball where it ends at the vertex. */
+    val fits: Boolean = stretch != null && listOf(shared, wall).all { face ->
+        val start = (if (face === shared) stretch.onShared else stretch.onOther).point(stretch.start)
+        from.contactOn(face).let { it.point(it.parameter(start)) }.distanceTo(start) <= tolerance.linear
+    }
+
+    private val EasedStretch.onShared get() = if (shared === sides.first) onPlane else onSide
+    private val EasedStretch.onOther get() = if (shared === sides.first) onSide else onPlane
+
+    fun joint(): Joint {
+        val eased = checkNotNull(stretch)
+        val onSharedStart = Vertex(eased.onShared.point(eased.start))
+        val onSideStart = Vertex(eased.onOther.point(eased.start))
+        val onSharedEnd = Vertex(eased.onShared.point(eased.end))
+        val onSideEnd = Vertex(eased.onOther.point(eased.end))
+        val first = shared === eased.sides.first
+        val section = { t: Double, a: Vertex, b: Vertex -> if (first) eased.sectionAt(t, a, b) else eased.sectionAt(t, b, a) }
+        val atFrom = section(eased.start, onSharedStart, onSideStart)
+        val atTo = section(eased.end, onSharedEnd, onSideEnd)
+        val alongShared = along(eased.onShared, onSharedStart, onSharedEnd, vertex.position)
+        val alongSide = along(eased.onOther, onSideStart, onSideEnd, vertex.position)
+        val (alongFirst, alongSecond) = if (first) alongShared to alongSide else alongSide to alongShared
+        return Joint(
+            ends = mapOf(g to onSideStart),
+            contacts = mapOf(
+                (from.edge to shared) to onSharedStart,
+                (from.edge to wall) to onSideStart,
+                (to.edge to shared) to onSharedEnd,
+                (to.edge to side) to onSideEnd,
+            ),
+            links = mapOf(shared to listOf(alongShared), side to listOf(alongSide)),
+            blendEnds = mapOf(from.edge to listOf(atFrom), to.edge to listOf(atTo)),
+            corners = listOf(eased.face(alongFirst, alongSecond, listOf(atFrom, atTo), name)),
+        )
+    }
+}
+
+/**
+ * The two faces of [ball]'s blend, a straight one, the plane first, and how a unit of size moves the centres of balls
+ * touching both on the blend's side: off two planes along the bisector, by `(n₁ + n₂) / (1 + n₁·n₂)`; off a plane and a
+ * cylinder about an axis along the line, along the plane's normal and along its [Bow]. Null for faces of any other kind,
+ * or where a size [ease] passes through has no such ball.
+ */
+private fun layAcross(ball: Ending, ease: Ease, tolerance: Tolerance): Pair<Pair<Face, Face>, Lay>? {
+    val line = ball.edge.curve as? Line ?: return null
+    val centre = ball.centre ?: return null
+    val direction = line.direction.normalized()
+    val foot = line.point(line.parameter(centre))
+    val out = centre - foot
+    val (plane, other) = listOf(ball.first, ball.second).sortedBy { it.surface !is Plane }
+    val flat = plane.surface as? Plane ?: return null
+    val towards = { normal: Vec3 -> if ((normal dot out) < 0.0) -normal else normal }
+    val normal = towards(flat.frame.z)
+    val convex = (plane.normalAt(foot) dot out) < 0.0
+    val lay = when (val wall = other.surface) {
+        is Plane -> towards(wall.frame.z).let { second -> Lay((normal + second) / (1.0 + (normal dot second)), 0.0, convex) }
+        is Cylinder -> {
+            val square = { p: Vec3 -> (p - wall.frame.origin).let { it - direction * (it dot direction) } }
+            val across = (direction cross normal).normalized()
+            val inward = if (square(centre).length > wall.radius) 1.0 else -1.0
+            val bow = Bow(across, square(foot) dot across, (square(foot) dot normal) - inward * wall.radius)
+            Lay(normal, 0.0, convex, bow).takeIf {
+                (wall.frame.z cross direction).length <= tolerance.angular &&
+                    bow.holds(minOf(ease.from, ease.to), maxOf(ease.from, ease.to))
+            }
+        }
+        else -> null
+    } ?: return null
+    return (plane to other) to lay
+}
+
+/**
+ * Two rolled blends of different sizes whose edges run on smoothly into each other at a corner of three faces, sharing
+ * one, the other face of each running on smoothly into the other's along the third edge, not blended ([EasedRun]): the
+ * size eases from one to the other along the straight one. Null at any other corner, or where it has no room.
+ */
+internal fun Corners.easedRun(vertex: Vertex, turns: List<Turn>, edges: List<Edge>, faces: List<Face>): Joint? {
+    if (faces.size != CORNER_FACES || edges.size != CORNER_FACES) return null
+    val blended = edges.filter(::isBlended).takeIf { it.size == 2 && it.all(alone::containsKey) }?.map(alone::getValue) ?: return null
+    val (a, b) = blended.takeIf { (a, b) -> a.size != b.size } ?: return null
+    val tangent = { e: Edge -> e.curve.derivative(e.parameterOf(vertex.position)).normalized() }
+    val g = edges.single { it !== a.edge && it !== b.edge }
+    val beside = turns.filter { it.arriving.edge === g || it.leaving.edge === g }.map(Turn::face).distinct()
+    val smooth = beside.size == 2 && (beside[0].normalAt(vertex.position) - beside[1].normalAt(vertex.position)).length <= SMOOTH
+    if (!smooth || (tangent(a.edge) cross tangent(b.edge)).length > SMOOTH) return null
+    return listOf(a to b, b to a).filter { (_, to) -> to.edge.curve is Line }.firstNotNullOfOrNull { run ->
+        val (from, to) = run
+        val ease = Ease(from.size, to.size, roomAlong(to.edge, vertex), roundRoom = EasedStretch.lengthOf(to.edge) * SHARED)
+        EasedRun(vertex, run, g, ease, tolerance, cornerName(faces)).takeIf { it.fits }?.joint()
+    }
+}
+
+/**
+ * How much of [edge] a stretch easing from [vertex] may take: part of it where a blend may ease at its other end
+ * too, down to an arc there or out to nothing, so that a stretch at each end leaves some of the edge between them;
+ * else all of it.
+ */
+internal fun Corners.roomAlong(edge: Edge, vertex: Vertex): Double {
+    val far = if (edge.startVertex === vertex) edge.endVertex else edge.startVertex
+    val others = turnsAt(far).flatMap { listOf(it.arriving.edge, it.leaving.edge) }.filter { it !== edge }
+    // A blended edge eases there down to an arc it swallows; one not blended, out from a blend that ends there.
+    val blended = { e: Edge -> e in sweeps || e in arcs || e in alone }
+    val easesThere = others.any { arcs[it]?.swallows == true } || (!blended(edge) && others.any(blended))
+    return EasedStretch.lengthOf(edge) * if (easesThere) SHARED else 1.0
 }

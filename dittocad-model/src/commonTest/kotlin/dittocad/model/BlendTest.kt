@@ -37,10 +37,10 @@ class BlendTest {
 
     private fun evaluate(part: Part): Evaluation = Evaluator().evaluate(part).also { evaluation ->
         assertEquals(emptyList(), evaluation.problems)
-        evaluation.bodies.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
+        evaluation.solids.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
     }
 
-    private fun volume(evaluation: Evaluation) = MassProperties.of(evaluation.bodies.getValue(BodyId("F1"))).volume
+    private fun volume(evaluation: Evaluation) = MassProperties.of(evaluation.solids.getValue(BodyId("F1"))).volume
 
     private fun assertNear(expected: Double, actual: Double, what: String) =
         assertTrue(abs(expected - actual) <= 1e-6 * maxOf(1.0, abs(expected)), "$what: expected $expected, got $actual")
@@ -60,7 +60,7 @@ class BlendTest {
     @Test
     fun theFacesABlendMakesAreItsOwn() {
         val (filleted, fillet) = blended(BlendShape.FILLET)
-        val faces = evaluate(filleted).bodies.getValue(BodyId("F1")).faces
+        val faces = evaluate(filleted).solids.getValue(BodyId("F1")).faces
         val made = faces.filter { makerOf(it.name) == fillet }
         assertEquals(1, made.size, "the fillet's face, named ${made.map { it.name }}")
         assertEquals(faces - made.toSet(), faces.filter { makerOf(it.name) == FeatureId("F1") }, "every other face the block's")

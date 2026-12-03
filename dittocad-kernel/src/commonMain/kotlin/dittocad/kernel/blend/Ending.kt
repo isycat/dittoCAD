@@ -229,15 +229,21 @@ private fun Corners.endsOn(
 internal fun Corners.overShortEdge(vertex: Vertex, ending: Ending, turns: List<Turn>, faces: List<Face>): Joint? {
     if (faces.size != CORNER_FACES || turns.size != CORNER_FACES || ending.surface is Ruled) return null
     val z = faces.single { it !== ending.first && it !== ending.second }
-    if (smoothInto(z, vertex, ending, tolerance) != null) return null
-    return listOf(ending.first, ending.second).firstNotNullOfOrNull { f ->
+    val smooth = smoothInto(z, vertex, ending, tolerance)
+    // A face that runs on smoothly into z, as a floor into a round narrower than the blend, holds the other contact's end
+    // on the edge they touch along; the blend's ball does not fit inside that round, so its own contact runs on past it.
+    return listOf(ending.first, ending.second).filter { it !== smooth }.firstNotNullOfOrNull { f ->
         val other = if (f === ending.first) ending.second else ending.first
         val g = between(turns, f, z)
         val far = g.otherVertex(vertex) ?: return@firstNotNullOfOrNull null
         val beyond = turnsAt(far)
         val w = beyond.map(Turn::face).distinct().takeIf { it.size == CORNER_FACES && f in it && z in it }
             ?.single { it !== f && it !== z } ?: return@firstNotNullOfOrNull null
-        val atOther = endOnOther(vertex, ending, between(turns, other, z), other, z) ?: return@firstNotNullOfOrNull null
+        val atOther = if (other === smooth) {
+            tried { meetingNear(ending.contactOn(other), between(turns, other, z).curve, vertex.position, tolerance) }
+        } else {
+            endOnOther(vertex, ending, between(turns, other, z), other, z)
+        } ?: return@firstNotNullOfOrNull null
         overCreaseJoint(
             vertex,
             ending,
@@ -497,7 +503,11 @@ private fun Corners.onwardPast(vertex: Vertex, ending: Ending, other: Face, z: F
     val cut = if (takes) {
         beyond(z, vertex.position + onward.normalized() * ending.size, tolerance)
     } else {
-        beyond(z, nearest, tolerance) && crossings(ending.contactOn(other), z.surface, vertex.position, ending.size, tolerance).isNotEmpty()
+        // Where the blend only touches the third face at the corner, as a foot round reaching a wall its face runs on
+        // into, it stands past it a little way on.
+        val ahead = vertex.position + onward.normalized() * ending.size
+        (beyond(z, nearest, tolerance) || beyond(z, ending.surface.point(ending.surface.parameters(ahead)), tolerance)) &&
+            crossings(ending.contactOn(other), z.surface, vertex.position, ending.size, tolerance).isNotEmpty()
     }
     if (!cut) {
         fail(
@@ -522,7 +532,7 @@ private fun requireOn(edge: Edge, point: Vec3, near: Double) {
  * one it runs on into touch along: the contact only touches that next face, there, and no crossing of the two is there
  * to find. Found from [near] by going to the nearest point of each in turn.
  */
-private fun meetingNear(contact: Curve, line: Curve, near: Vec3, tolerance: Tolerance): Vec3 {
+internal fun meetingNear(contact: Curve, line: Curve, near: Vec3, tolerance: Tolerance): Vec3 {
     val found = (0 until MEETING_STEPS).fold(near) { at, _ -> contact.point(contact.parameter(line.point(line.parameter(at)))) }
     val off = line.point(line.parameter(found)).distanceTo(found)
     if (off > tolerance.linear) failShort(NOT_REACHING, off, listOf(near))

@@ -45,6 +45,36 @@ class FailureLettersTest {
         assertEquals(emptyList(), found, "failure texts naming a face or an edge by a number")
     }
 
+    /** Every refusal the interface writes in place offers at least one thing to try. */
+    @Test
+    fun everyRefusalOffersSomethingToTry() {
+        val root = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "settings.gradle.kts").isFile }
+        val sources = File(root, "dittocad-ui/src/commonMain").walk().filter { it.extension == "kt" }.toList()
+        val call = "refuse(Problem("
+        val bare = sources.flatMap { file ->
+            val text = file.readText()
+            generateSequence(text.indexOf(call)) { text.indexOf(call, it + 1).takeIf { next -> next >= 0 } }
+                .takeWhile { it >= 0 }
+                .filterNot { start -> "remedy =" in callAt(text, start + call.length) }
+                .map { start -> "${file.name}:${text.take(start).count { it == '\n' } + 1}" }
+                .toList()
+        }
+        assertEquals(emptyList(), bare, "refusals that offer nothing to try")
+    }
+
+    // The arguments of the call whose opening bracket ends just before [from], up to its closing bracket.
+    private fun callAt(text: String, from: Int): String {
+        var depth = 1
+        val end = (from until text.length).first { index ->
+            when (text[index]) {
+                '(' -> depth++
+                ')' -> depth--
+            }
+            depth == 0
+        }
+        return text.substring(from, end)
+    }
+
     private companion object {
         val STRING = Regex(""""(?:[^"\\]|\\.)*"""")
     }

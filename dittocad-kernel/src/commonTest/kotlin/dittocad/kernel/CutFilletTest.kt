@@ -40,7 +40,7 @@ class CutFilletTest {
 
     /** The pieces the groove leaves of the front wall, at [wall]. */
     private fun Body.wallPieces(wall: Double = 10.0) =
-        faces.filter { it.surface is Plane && abs(it.bounds.min.y - wall) < 1e-9 && abs(it.bounds.max.y - wall) < 1e-9 }
+        faces.filter { it.surface is Plane && abs(it.bounds.minY - wall) < 1e-9 && abs(it.bounds.maxY - wall) < 1e-9 }
 
     @Test
     fun theGrooveCutsTheWallInPiecesAndIntoTheFilletAtItsFoot() {
@@ -84,7 +84,7 @@ class CutFilletTest {
     @Test
     fun theFloorMovedTakesItsFilletsWithItAcrossTheGroove() {
         val body = tray()
-        val floor = body.faces.single { it.surface is Plane && abs(it.bounds.min.z - 5.0) < 1e-9 && abs(it.bounds.max.z - 5.0) < 1e-9 }
+        val floor = body.faces.single { it.surface is Plane && abs(it.bounds.minZ - 5.0) < 1e-9 && abs(it.bounds.maxZ - 5.0) < 1e-9 }
         val moved = Shells.moveFace(body, floor.name, -1.0).orThrow()
         val pocket = box(40.0, 20.0, 10.0, Vec3(10.0, 10.0, 4.0), "pocket")
         val cut = Booleans.subtract(box(60.0, 40.0, 10.0, name = "block"), pocket).orThrow()

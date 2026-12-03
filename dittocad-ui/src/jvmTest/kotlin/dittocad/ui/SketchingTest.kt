@@ -74,7 +74,7 @@ class SketchingTest {
 
         assertTrue(workspace.runCommand(SketchCommands.EXTRUDE))
         part.typeDepth()
-        val body = part.evaluation.bodies.getValue(BodyId("F2"))
+        val body = part.evaluation.solids.getValue(BodyId("F2"))
         assertTrue(abs(MassProperties.of(body).volume - 30.0 * 20.0 * 10.0) < 1e-6, "30 by 20, 10 deep")
         assertEquals(null, part.view.sketch.feature, "extruding finishes the sketch")
     }

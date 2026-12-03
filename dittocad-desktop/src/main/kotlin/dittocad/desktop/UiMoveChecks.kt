@@ -60,7 +60,7 @@ internal fun UiRun.movePastCutter(): String {
     clickAt(Offset(view.left + INTO_VOID, view.top + INTO_VOID), "nothing, in the view's corner")
     settled(session, "the box moved").takeIf { it.isNotEmpty() }?.let { fail("$name: moving the box: ${it.joinToString("; ")}") }
     if (step("the move tool") { session.view.tool } != null) fail("$name: a click on nothing left the move tool open")
-    val left = step("where the box stands") { bodyOf(session, box).bounds.min.x }
+    val left = step("where the box stands") { bodyOf(session, box).bounds.minX }
     if (abs(left + BLOCK_X) > NEAR) {
         val location = step("the box's location") { session.part.feature(box.creator).location }
         fail("$name: a click on nothing after the move left the box at x = $left, its location $location: the move was taken back")

@@ -43,7 +43,7 @@ class FullRoundTest {
         val round = Blends.fillet(rib, top, 1.0, "round").orThrow()
         val halves = round.faces.filter { it.surface is Cylinder }
         assertEquals(1, halves.size, "the two fillets are one face: ${round.faces.map { it.name.value }}")
-        assertTrue(round.faces.none { abs(it.bounds.max.z - 10.0) < 1e-9 && it.bounds.min.z > 9.0 }, "nothing is left of the top")
+        assertTrue(round.faces.none { abs(it.bounds.maxZ - 10.0) < 1e-9 && it.bounds.minZ > 9.0 }, "nothing is left of the top")
         val properties = checkedProperties(round)
         assertNear(2.0 * 28.0 * 10.0 - 28.0 * (2.0 - PI / 2.0), properties.volume, what = "the volume:")
     }

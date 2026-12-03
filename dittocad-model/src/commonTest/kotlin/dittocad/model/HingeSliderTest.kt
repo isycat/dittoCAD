@@ -53,7 +53,7 @@ class HingeSliderTest {
     private fun bodies(document: Document) = { part: PartId -> Evaluator().evaluate(document.part(part)).bodies.values }
 
     private fun round(document: Document, part: PartId) =
-        Evaluator().evaluate(document.part(part)).bodies.values.flatMap { it.faces }.first { it.surface is Cylinder }.name.value
+        Evaluator().evaluate(document.part(part)).solids.values.flatMap { it.faces }.first { it.surface is Cylinder }.name.value
 
     /** The document with [kind] between the hole and the pin, limited from [from] to [to], placed so it holds. */
     private fun joined(kind: JointKind, from: String, to: String): Document {

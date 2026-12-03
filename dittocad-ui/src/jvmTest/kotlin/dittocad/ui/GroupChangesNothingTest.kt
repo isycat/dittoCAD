@@ -70,7 +70,7 @@ class GroupChangesNothingTest {
     /** Every face each feature reads, by feature: what grouping must keep. */
     private fun references(session: Session) = session.part.features.associate { it.id to it.definition.facesRead.toSet() }
 
-    private fun shape(session: Session) = session.evaluation.bodies.toSortedMap(compareBy { it.value }).map { (id, body) ->
+    private fun shape(session: Session) = session.evaluation.solids.toSortedMap(compareBy { it.value }).map { (id, body) ->
         Triple(id, MassProperties.of(body).volume, body.bounds)
     }
 

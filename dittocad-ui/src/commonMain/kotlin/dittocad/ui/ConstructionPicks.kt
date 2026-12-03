@@ -30,6 +30,8 @@ import dittocad.viewport.FaceKey
 import dittocad.viewport.InPart
 import dittocad.viewport.drawnAt
 import dittocad.viewport.inPart
+import dittocad.viewport.partAlong
+import dittocad.viewport.partOf
 import kotlin.math.abs
 
 /**
@@ -44,11 +46,12 @@ internal object ConstructionPicks {
      * numbers are those of a corner; otherwise the plane through its corner and a step along each of its own axes.
      */
     fun planeOn(face: FaceKey): Datum? {
+        // Written in the part's own frame, where its solid's face is carried.
         val plane = face.face.surface as? Plane ?: return null
-        val corner = face.face.edges.firstOrNull()?.startVertex?.position ?: plane.frame.origin
-        val frame = plane.frame
-        return parallelTo(frame.z)?.let { Datum.Plane(it, written(corner)) }
-            ?: Datum.ThroughPoints(listOf(corner, corner + frame.x * STEP, corner + frame.y * STEP).map(::written))
+        val corner = face.partOf(face.face.edges.firstOrNull()?.startVertex?.position ?: plane.frame.origin)
+        val (x, y, z) = Triple(face.partAlong(plane.frame.x), face.partAlong(plane.frame.y), face.partAlong(plane.frame.z))
+        return parallelTo(z)?.let { Datum.Plane(it, written(corner)) }
+            ?: Datum.ThroughPoints(listOf(corner, corner + x * STEP, corner + y * STEP).map(::written))
     }
 
     /** The plane through [points], three of them not on one line; null otherwise. */

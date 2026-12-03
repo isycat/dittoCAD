@@ -35,10 +35,10 @@ import kotlin.test.assertTrue
 class PatternTest {
     private fun evaluate(part: Part, evaluator: Evaluator = Evaluator()): Evaluation = evaluator.evaluate(part).also { evaluation ->
         assertEquals(emptyList(), evaluation.problems)
-        evaluation.bodies.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
+        evaluation.solids.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
     }
 
-    private fun massOf(evaluation: Evaluation, id: BodyId) = MassProperties.of(evaluation.bodies.getValue(id))
+    private fun massOf(evaluation: Evaluation, id: BodyId) = MassProperties.of(evaluation.solids.getValue(id))
 
     private fun assertNear(expected: Double, actual: Double, what: String) =
         assertTrue(abs(expected - actual) <= 1e-6 * maxOf(1.0, abs(expected)), "$what: expected $expected, got $actual")
@@ -133,7 +133,7 @@ class PatternTest {
             val copy = BodyId.of(pattern, "$place")
             assertNear(expected, massOf(evaluation, copy).centroid, "copy $place")
             assertNear(1000.0, massOf(evaluation, copy).volume, "copy $place's volume")
-            val names = evaluation.bodies.getValue(copy).faces.map { it.name.value }
+            val names = evaluation.solids.getValue(copy).faces.map { it.name.value }
             assertTrue(
                 names.all {
                     it.startsWith("${pattern.value}.$place.${source.value}.")

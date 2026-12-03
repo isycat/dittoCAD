@@ -28,7 +28,7 @@ class SquareToCurveWayTest {
 
     @Test
     fun aPlaneSquareToTheRimAtThePointPicked() {
-        val rim = session.evaluation.bodies.values.single().edges.first { (it.curve as? Circle)?.frame?.origin?.z == 20.0 }
+        val rim = session.evaluation.solids.values.single().edges.first { (it.curve as? Circle)?.frame?.origin?.z == 20.0 }
         session.view.select(
             Selection.Mixed(emptyList(), listOf(EdgeKey(withBoss.second.value, rim, emptySet())), emptyList(), listOf(withPoint.second)),
         )
@@ -42,7 +42,7 @@ class SquareToCurveWayTest {
 
     @Test
     fun aLineTangentToTheRimWhereItPassesNearestThePoint() {
-        val rim = session.evaluation.bodies.values.single().edges.first { (it.curve as? Circle)?.frame?.origin?.z == 20.0 }
+        val rim = session.evaluation.solids.values.single().edges.first { (it.curve as? Circle)?.frame?.origin?.z == 20.0 }
         session.view.select(
             Selection.Mixed(emptyList(), listOf(EdgeKey(withBoss.second.value, rim, emptySet())), emptyList(), listOf(withPoint.second)),
         )

@@ -24,10 +24,10 @@ class SmoothEdgeFilletTest {
         val atOrigin = { edge: Edge -> edge.midpoint.x < 1.0 && edge.midpoint.y < 1.0 }
         val others = Blends.fillet(block, block.edges.filter { upright(it) && !atOrigin(it) }, outer, "o").orThrow()
         val rounded = Blends.fillet(others, others.edges.filter { upright(it) && atOrigin(it) }, first, "c").orThrow()
-        val top = rounded.faces.single { it.bounds.min.z > HEIGHT - 0.1 }.name
+        val top = rounded.faces.single { it.bounds.minZ > HEIGHT - 0.1 }.name
         val shelled = Shells.shell(rounded, WALL, setOf(top), "s").orThrow()
         if (floor == 0.0) return shelled
-        val bottom = shelled.faces.single { abs(it.bounds.min.z - WALL) < 1e-9 && abs(it.bounds.max.z - WALL) < 1e-9 }
+        val bottom = shelled.faces.single { abs(it.bounds.minZ - WALL) < 1e-9 && abs(it.bounds.maxZ - WALL) < 1e-9 }
         return Blends.fillet(shelled, bottom.edges, floor, "f").orThrow()
     }
 
@@ -51,7 +51,7 @@ class SmoothEdgeFilletTest {
                 val what = "corner $outer, floor $floor"
                 assertEquals(checkedProperties(made).volume + outside, checkedProperties(filleted).volume, 1e-6, what)
                 assertEquals(made.faces.size, filleted.faces.size, "$what: ${filleted.faces.map { it.name }}")
-                assertTrue(filleted.faces.none { it.bounds.max.z > HEIGHT + 1e-9 }, "$what: nothing stands above the rim")
+                assertTrue(filleted.faces.none { it.bounds.maxZ > HEIGHT + 1e-9 }, "$what: nothing stands above the rim")
             }
         }
     }

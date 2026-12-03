@@ -59,6 +59,30 @@ internal fun UiRun.sendToSlicer(): String {
         "$triangles triangles with sides bound to 5 mm"
 }
 
+/**
+ * What is picked sent to a slicer the check adds, which copies the 3MF it is given: the copy, in millimetres, in a check
+ * folder of its own; null where Send to slicer does not run on what is picked.
+ */
+internal fun UiRun.sendPicked(): File? {
+    val received = checkFolder("slicer-sent").toFile()
+    val copy = File(received, "received.3mf")
+    val windows = System.getProperty("os.name").orEmpty().startsWith("Windows")
+    val command = if (windows) "cmd /c copy /y \"\$file\" \"${copy.absolutePath}\"" else "cp \"\$file\" \"${copy.absolutePath}\""
+    val slicer = Slicer("Check slicer", command, MeshForm.THREE_MF)
+    step("adding the check's slicer and choosing it") {
+        val slicers = workspace.slicers
+        slicers.add()
+        slicers.edit(slicers.entries.lastIndex, slicer)
+        slicers.choose(slicer)
+        workspace.meshExporting.change(workspace.meshExporting.settings.copy(unit = MeshUnit.MILLIMETRE))
+    }
+    if (!step("Send to slicer") { workspace.runCommand(Commands.SEND_TO_SLICER) }) return null
+    if (!settles("the mesh sent", SENT_SECONDS) { copy.isFile && copy.length() > 0 }) {
+        fail("$name: the slicer was given no file within ${SENT_SECONDS}s (${workspace.notices.of(workspace.shown)?.text})")
+    }
+    return copy
+}
+
 /** Export mesh on [part] picked whole opens the export dialog for it, offering the mesh forms alone; closed again. */
 private fun UiRun.exportMeshOffers(part: PartId) {
     val exporting = step("Export mesh on the part") {

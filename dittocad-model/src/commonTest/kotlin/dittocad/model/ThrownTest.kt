@@ -60,8 +60,8 @@ class ThrownTest {
         assertTrue("fault of its own" in problem.message, "it says the fault is dittoCAD's own: ${problem.message}")
         assertTrue(says !in problem.message && says in problem.fault.orEmpty(), "what was thrown kept for a report: ${problem.fault}")
         assertTrue(evaluation.outcomes[code] is FeatureOutcome.Failed, "the feature failed")
-        assertEquals(setOf(BodyId.of(plate), BodyId.of(after)), evaluation.bodies.keys, "the rest is made")
-        assertEquals(2000.0, evaluation.bodies.getValue(BodyId.of(plate)).properties.volume, 1e-9, "the plate before it is whole")
+        assertEquals(setOf(BodyId.of(plate), BodyId.of(after)), evaluation.solids.keys, "the rest is made")
+        assertEquals(2000.0, evaluation.solids.getValue(BodyId.of(plate)).properties.volume, 1e-9, "the plate before it is whole")
         // And again, from what is kept: the same, with nothing thrown out of the evaluator.
         assertEquals(listOf(problem), evaluator.evaluate(part).problems)
     }

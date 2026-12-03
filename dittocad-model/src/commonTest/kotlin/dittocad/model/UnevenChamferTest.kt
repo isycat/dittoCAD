@@ -30,7 +30,7 @@ class UnevenChamferTest {
     private fun volume(part: Part): Double {
         val evaluation = Evaluator().evaluate(part)
         assertEquals(emptyList(), evaluation.problems)
-        val body = evaluation.bodies.getValue(BodyId("F1"))
+        val body = evaluation.solids.getValue(BodyId("F1"))
         assertEquals(emptyList(), BodyCheck.findings(body))
         return MassProperties.of(body).volume
     }

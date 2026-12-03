@@ -68,7 +68,7 @@ class ImportedSolidTest {
         assertEquals(emptyList(), session.evaluation.problems.map { it.said.toString() })
         assertEquals(listOf(feature.id), session.part.features.map { it.id }, "no element added")
         assertEquals(1, session.part.features.single().faceLocations.size, "the top's location, held by the solid")
-        assertEquals(10.0 * 4.0 * 5.0, MassProperties.of(session.evaluation.bodies.values.single()).volume, 1e-9, "the top 3 up")
+        assertEquals(10.0 * 4.0 * 5.0, MassProperties.of(session.evaluation.solids.values.single()).volume, 1e-9, "the top 3 up")
     }
 
     /** A face of a solid moved where nothing is added lists no row of an extension: the solid alone stands. */
@@ -100,14 +100,14 @@ class ImportedSolidTest {
             "drilled",
         )
         val solid = opened.part.features.single()
-        val (id, body) = opened.evaluation.bodies.entries.single()
+        val (id, body) = opened.evaluation.solids.entries.single()
         val wall = body.faces.single { it.surface is Cylinder }
         opened.view.select(Selection.Faces(listOf(FaceKey(id.value, wall))))
         assertTrue(Workspace(opened).runCommand(Commands.DELETE))
         assertEquals(listOf(solid.id), opened.part.features.filter { it.definition is ImportedFeature }.map { it.id }, "the solid stays")
         opened.part.features.single { it.definition is FaceDeleteFeature }
         assertEquals(emptyList(), opened.evaluation.problems.map { it.said.toString() })
-        val healed = opened.evaluation.bodies.values.single()
+        val healed = opened.evaluation.solids.values.single()
         assertEquals(10.0 * 4.0 * 2.0, MassProperties.of(healed).volume, 1e-9, "the block whole")
     }
 
@@ -133,7 +133,7 @@ class ImportedSolidTest {
      */
     @Test
     fun aDeleteThatCannotBeHealedIsNotKeptAndSaysWhy() {
-        val (id, body) = session.evaluation.bodies.entries.single()
+        val (id, body) = session.evaluation.solids.entries.single()
         val top = body.faces.first { it.surface is Plane && it.normalAt(it.edges.first().startVertex.position).z > 0.99 }
         val picked = Selection.Faces(listOf(FaceKey(id.value, top)))
         session.view.select(picked)
@@ -157,16 +157,16 @@ class ImportedSolidTest {
         val pocket = Solids.box(Vec3(20.0, 10.0, 10.0), "pocket", Frame.WORLD.copy(origin = Vec3(20.0, 15.0, 5.0))).orThrow()
         val file = StepExport.write("plate", listOf(StepSolid("plate", Booleans.subtract(plate, pocket).orThrow())), "2026-11-16T00:00:00")
         val session = Session(StepDocuments.read(file, "plate.step").document, "plate")
-        val (id, body) = session.evaluation.bodies.entries.single()
+        val (id, body) = session.evaluation.solids.entries.single()
         assertEquals(23000.0, MassProperties.of(body).volume, 1e-6)
         // A wall of the pocket reaches the top of the plate and not its bottom, and is no side of the plate.
-        val wall = body.faces.first { it.surface is Plane && it.bounds.min.z > 1.0 && it.bounds.max.z > 9.0 && it.bounds.max.y < 39.0 }
+        val wall = body.faces.first { it.surface is Plane && it.bounds.minZ > 1.0 && it.bounds.maxZ > 9.0 && it.bounds.maxY < 39.0 }
         session.view.select(Selection.Faces(listOf(FaceKey(id.value, wall))))
         assertTrue(Workspace(session).runCommand(Commands.DELETE))
         val deleted = session.part.features.mapNotNull { it.definition as? FaceDeleteFeature }.single()
         assertEquals(5, deleted.faces.size, "the pocket's four walls and its floor")
         assertEquals(emptyList(), session.failures().map { it.why })
-        assertEquals(24000.0, MassProperties.of(session.evaluation.bodies.values.single()).volume, 1e-6)
+        assertEquals(24000.0, MassProperties.of(session.evaluation.solids.values.single()).volume, 1e-6)
         assertEquals("Delete 5 faces together", session.view.announced?.name)
         session.undo()
         assertEquals(1, session.part.features.size, "one step undoes it")

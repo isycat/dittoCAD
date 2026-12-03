@@ -107,7 +107,7 @@ class MoveLinkCutTest {
             Reaching(feature, handle),
             Reach(point, Offset.Zero, handle.lengthReaching(point), Snapped.FACE, free = handle.free),
         )
-        assertEquals(20.0, session.evaluation.bodies.getValue(block).bounds.max.z, 1e-9, "block's top level with the raise's")
+        assertEquals(20.0, session.evaluation.bodies.getValue(block).bounds.maxZ, 1e-9, "block's top level with the raise's")
         assertNull(session.linkOffer, "no link to the raise, which comes after the hole")
         assertTrue(session.document.snapLinks.isEmpty())
         assertTrue(block in checkNotNull(session.evaluation.targetsOf(hole)).targets, "the hole still cuts block")

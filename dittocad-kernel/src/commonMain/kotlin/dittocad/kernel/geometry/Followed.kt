@@ -442,9 +442,9 @@ private class Following(
             if (bend * reach <= TRUSTED) reach * (1.0 + bend * reach) else reach * FAR
 
         fun outside(box: Aabb, p: Vec3): Double {
-            val x = max(max(box.min.x - p.x, 0.0), p.x - box.max.x)
-            val y = max(max(box.min.y - p.y, 0.0), p.y - box.max.y)
-            val z = max(max(box.min.z - p.z, 0.0), p.z - box.max.z)
+            val x = max(max(box.minX - p.x, 0.0), p.x - box.maxX)
+            val y = max(max(box.minY - p.y, 0.0), p.y - box.maxY)
+            val z = max(max(box.minZ - p.z, 0.0), p.z - box.maxZ)
             return sqrt(x * x + y * y + z * z)
         }
     }

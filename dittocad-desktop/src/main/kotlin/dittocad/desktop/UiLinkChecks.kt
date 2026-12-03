@@ -92,7 +92,7 @@ internal fun UiRun.moveFace(): String {
     key(KeyEvent.VK_ENTER, '\n', "Enter, Apply")
     settled(session, "the face moved").takeIf { it.isNotEmpty() }?.let { fail("$name: moving the face: ${it.joinToString("; ")}") }
     val after = step("the box after") { bodyOf(session, box).bounds }
-    if (abs(after.max.z - before.max.z - LIFT) > NEAR) fail("$name: the top moved ${after.max.z - before.max.z} mm up, not $LIFT")
+    if (abs(after.maxZ - before.maxZ - LIFT) > NEAR) fail("$name: the top moved ${after.maxZ - before.maxZ} mm up, not $LIFT")
     val held = step("the box's features") { session.part.features.size to session.part.feature(box.creator).faceLocations.size }
     if (held != 1 to 1) fail("$name: the face moved left ${held.first} features and ${held.second} face locations in the box, not 1 and 1")
     return "moved a box's top $LIFT mm up with the move tool on the face: the box's own face location, nothing added"

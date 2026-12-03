@@ -27,8 +27,8 @@ class RoundReadHeldJvmTest {
     /** A plate with its top's four edges rounded. */
     private fun rounded(at: Int): Body {
         val plate = box(Vec3(60.0 + at, 40.0, 10.0), "plate$at").orThrow()
-        val top = plate.faces.first { it.surface is Plane && it.bounds.min.z > 9.0 }.name
-        val sides = plate.faces.filter { it.surface is Plane && it.bounds.max.z - it.bounds.min.z > 9.0 }.map { it.name }
+        val top = plate.faces.first { it.surface is Plane && it.bounds.minZ > 9.0 }.name
+        val sides = plate.faces.filter { it.surface is Plane && it.bounds.maxZ - it.bounds.minZ > 9.0 }.map { it.name }
         val edges = sides.flatMap { Blends.edgesBetween(plate, it, top) }
         return Blends.fillet(plate, edges, 2.0, "edge").orThrow()
     }

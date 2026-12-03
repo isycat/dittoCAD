@@ -102,22 +102,42 @@ class PackedText private constructor(
             return PackedText(packed(data.size) { data[it].toInt() and BYTE_MASK }, data.size, text.length, text.hashCode())
         }
 
-        // The bytes [byteAt] gives, [size] of them, packed.
+        /**
+         * How many times packing [text] reads one of its characters: a few times each at most, as each run of four is
+         * rolled on from the one before and those seen are kept beside where they were seen. A test counts it.
+         */
+        internal fun reads(text: String): Int {
+            var reads = 0
+            packed(text.length) {
+                reads++
+                text[it].code
+            }
+            return reads
+        }
+
+        // The bytes [byteAt] gives, [size] of them, packed. Each run of four is the one before it rolled on by a byte,
+        // and the run seen in each place of the table is kept beside where it was seen, so a run is matched with no byte
+        // asked again. Asking four bytes for each run, and four more for the one it was matched with, was a seventh of
+        // reading the RC buggy.
         private inline fun packed(size: Int, byteAt: (Int) -> Int): ByteArray {
             val out = Writing(size / 2 + 1)
             // The last place each run of four bytes was seen, by the run, in a table of a place for every sixteen bytes of the
             // text: it finds as many runs as one of a place for each byte did on the RC buggy's solids, for a sixteenth of the garbage.
             val bits = bitsFor(size ushr SPARSE_SHIFT)
             val seen = IntArray(1 shl bits) { -1 }
+            val seenRuns = IntArray(1 shl bits)
             var at = 0
             var anchor = 0
+            var run = if (size >= Int.SIZE_BYTES) fourAt(0, byteAt) else 0
             while (at + Int.SIZE_BYTES <= size) {
-                val run = fourAt(at, byteAt)
                 val slot = slotOf(run, bits)
                 val earlier = seen[slot]
+                val earlierRun = seenRuns[slot]
                 seen[slot] = at
-                if (earlier < 0 || fourAt(earlier, byteAt) != run) {
+                seenRuns[slot] = run
+                if (earlier < 0 || earlierRun != run) {
                     at++
+                    if (at + Int.SIZE_BYTES <= size) run = rolled(run, byteAt(at + Int.SIZE_BYTES - 1))
                     continue
                 }
                 var length = Int.SIZE_BYTES
@@ -127,9 +147,17 @@ class PackedText private constructor(
                 out.number(length - Int.SIZE_BYTES)
                 out.number(at - earlier)
                 // Each place within the run is seen too, so later text finds the latest of it: half the bytes without.
-                for (within in at + 1..minOf(at + length, size) - Int.SIZE_BYTES) seen[slotOf(fourAt(within, byteAt), bits)] = within
+                val last = minOf(at + length, size) - Int.SIZE_BYTES
+                var within = run
+                for (place in at + 1..last) {
+                    within = rolled(within, byteAt(place + Int.SIZE_BYTES - 1))
+                    val inner = slotOf(within, bits)
+                    seen[inner] = place
+                    seenRuns[inner] = within
+                }
                 at += length
                 anchor = at
+                if (at + Int.SIZE_BYTES <= size) run = fourAt(at, byteAt)
             }
             if (anchor < size) {
                 out.number(size - anchor)
@@ -137,6 +165,9 @@ class PackedText private constructor(
             }
             return out.packed()
         }
+
+        // The run of four after [run], one byte on: its first byte gone and [next] after its last.
+        private fun rolled(run: Int, next: Int): Int = (run ushr Byte.SIZE_BITS) or (next shl (Short.SIZE_BITS + Byte.SIZE_BITS))
 
         private inline fun fourAt(at: Int, byteAt: (Int) -> Int): Int = byteAt(at) or (byteAt(at + 1) shl Byte.SIZE_BITS) or
             (byteAt(at + 2) shl Short.SIZE_BITS) or (byteAt(at + Int.SIZE_BYTES - 1) shl (Short.SIZE_BITS + Byte.SIZE_BITS))

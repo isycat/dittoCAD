@@ -234,12 +234,26 @@ fun Shells.shiftFaceWhile(
                 shiftedAlone(body, shifted, by, tolerance, going)
             } catch (refused: FailureException) {
                 // A round hole whose faces would meet the body's differently where it is sent is filled and bored again there.
-                // Where the faces round it then meet differently, they meet anew as they then do ([Reimprint]).
-                Bores.shifted(body, shifted, by, tolerance) ?: reimprinted(body, shifted, by, tolerance)
-                    ?: unroundedShift(body, face, by, tolerance, going) ?: throw refused
+                // Fillets beside it come off and go back round it where it went; and where the faces round it then meet
+                // differently, they meet anew as they then do ([Reimprint]).
+                Bores.shifted(body, shifted, by, tolerance) ?: unroundedShift(body, face, by, tolerance, going)
+                    ?: reimprinted(body, shifted, by, tolerance) ?: slabShifted(body, shifted, by, tolerance) ?: throw refused
             }
         }
     }
+}
+
+/**
+ * [face] of [body], a flat face carried [by] along its own normal, moved by the slab it sweeps, as a move of it along its
+ * normal is where its faces cannot meet anew ([Slabs]): added past where a wall beside it ends, or pushed in past where
+ * its walls end. Null where it is not flat, goes another way, or no slab holds.
+ */
+private fun slabShifted(body: Body, face: Face, by: Vec3, tolerance: Tolerance): Body? {
+    if (face.surface !is Plane) return null
+    val normal = face.normalAt(face.edges.first().midpoint)
+    val distance = by dot normal
+    if ((by - normal * distance).length > tolerance.linear) return null
+    return Slabs.moved(body, face.name, distance, tolerance) ?: Slabs.pushedPast(body, face.name, distance, tolerance)
 }
 
 /** [face], [shifted], of [body] carried [by], the faces that go with it carried too and the rest meeting it anew. */

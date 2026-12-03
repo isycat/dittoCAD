@@ -43,7 +43,7 @@ import kotlin.test.assertTrue
 class ConstructionPicksTest {
     private val sample = Session(SampleModel.document(), SampleModel.TITLE)
     private val workspace = Workspace(sample)
-    private val plate get() = sample.evaluation.bodies.getValue(BodyId("F1"))
+    private val plate get() = sample.evaluation.solids.getValue(BodyId("F1"))
 
     private fun offered() = workspace.selectionActions().map { it.id }
 
@@ -285,7 +285,7 @@ class ConstructionPicksTest {
         val extent = assertIs<Extent.UpToFace>((sample.part.feature(pin).definition as ExtrudeFeature).extent)
         assertEquals("F1.top", extent.link.made)
         assertIs<FeatureOutcome.Done>(sample.evaluation.outcomes[pin])
-        assertEquals(20.0, sample.evaluation.bodies.getValue(BodyId(pin.value)).bounds.max.z, 1e-6, "up to the top's plane")
+        assertEquals(20.0, sample.evaluation.bodies.getValue(BodyId(pin.value)).bounds.maxZ, 1e-6, "up to the top's plane")
         assertEquals(top.body, extent.link.body.value)
         val pinned = sample.part.feature(pin)
         val handles = handlesOf(pinned, sample.evaluation.parameters.inScope, sample.evaluation.sketches, sample.view.camera.right)

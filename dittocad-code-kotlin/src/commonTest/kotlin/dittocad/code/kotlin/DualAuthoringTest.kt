@@ -57,7 +57,7 @@ class DualAuthoringTest {
         document.updating(FeatureId("F1")) { it.copy(definition = CodeFeature(source)) }
 
     private fun volume(document: Part, body: String = "F1/block") =
-        MassProperties.of(evaluator().evaluate(document).bodies.getValue(BodyId(body))).volume
+        MassProperties.of(evaluator().evaluate(document).solids.getValue(BodyId(body))).volume
 
     @Test
     fun aVisualCutAppliesToACodeBodyAndFollowsCodeEdits() {
@@ -71,7 +71,7 @@ class DualAuthoringTest {
         val after = evaluator().evaluate(edited)
         assertEquals(listOf(BodyId("F1/block")), after.targetsOf(FeatureId("F2"))!!.targets)
         assertNear(27000.0 - PI * 16.0 * 25.0, volume(edited))
-        assertTrue(after.bodies.getValue(BodyId("F1/block")).faceNamed(FaceName("F1/block.box0.bottom")) != null)
+        assertTrue(after.solids.getValue(BodyId("F1/block")).faceNamed(FaceName("F1/block.box0.bottom")) != null)
     }
 
     @Test
@@ -116,8 +116,8 @@ class DualAuthoringTest {
         assertEquals(CodeFeature("val plate by volume(box(w, 40.mm, h / 2).move(5.mm, 0.mm, w))\n"), code)
         val back = assertIs<Conversion.Converted>(Conversions(scripts).toVisual(code as CodeFeature, parameters))
         assertEquals(extrude, back.definition)
-        val visual = evaluator().evaluate(document).bodies.getValue(BodyId("F1"))
-        val coded = evaluator().evaluate(document.updating(id) { it.copy(definition = code) }).bodies.getValue(BodyId("F1/plate"))
+        val visual = evaluator().evaluate(document).solids.getValue(BodyId("F1"))
+        val coded = evaluator().evaluate(document.updating(id) { it.copy(definition = code) }).solids.getValue(BodyId("F1/plate"))
         assertNear(MassProperties.of(visual).volume, MassProperties.of(coded).volume)
     }
 
@@ -130,8 +130,8 @@ class DualAuthoringTest {
         val code = assertIs<CodeFeature>(assertIs<Conversion.Converted>(Conversions(scripts).toCode(document.feature(id))).definition)
         assertEquals(source, code.source)
         assertEquals(extrude, assertIs<Conversion.Converted>(Conversions(scripts).toVisual(code, emptyMap())).definition)
-        val visual = evaluator().evaluate(document).bodies.getValue(BodyId("F1"))
-        val coded = evaluator().evaluate(document.updating(id) { it.copy(definition = code) }).bodies.getValue(BodyId("F1/plate"))
+        val visual = evaluator().evaluate(document).solids.getValue(BodyId("F1"))
+        val coded = evaluator().evaluate(document.updating(id) { it.copy(definition = code) }).solids.getValue(BodyId("F1/plate"))
         assertNear(MassProperties.of(visual).volume, MassProperties.of(coded).volume)
         assertEquals(visual.bounds, coded.bounds)
     }

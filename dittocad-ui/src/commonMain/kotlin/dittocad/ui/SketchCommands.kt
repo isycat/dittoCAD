@@ -422,7 +422,12 @@ object SketchCommands {
             val solved = part.evaluation.sketches[sketch] ?: return@Command
             val flipped = sketchOf(part, sketch)?.flippedOffset(solved, index)
             if (flipped == null) {
-                part.refuse(Problem("the other side has no room: a circle or an arc there is smaller than the offset"))
+                part.refuse(
+                    Problem(
+                        "the other side has no room: a circle or an arc there is smaller than the offset",
+                        remedy = "Offset by less, or keep it on this side",
+                    ),
+                )
                 return@Command
             }
             part.editSketch(sketch) { it.flippedOffset(solved, index) ?: it }

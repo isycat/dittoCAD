@@ -41,7 +41,7 @@ class FailingToolStaysTest {
 
     private fun filletTheTopEdge() {
         val faces = setOf(FaceName("F1.top"), FaceName("F1.side0"))
-        val edge = Blends.edgesBetween(session.evaluation.bodies.getValue(BodyId("F1")), FaceName("F1.top"), FaceName("F1.side0")).single()
+        val edge = Blends.edgesBetween(session.evaluation.solids.getValue(BodyId("F1")), FaceName("F1.top"), FaceName("F1.side0")).single()
         session.view.select(Selection.Edges(listOf(EdgeKey("F1", edge, faces))))
         assertTrue(workspace.runCommand(Commands.FILLET))
         assertTrue(session.openTool() is OpenTool.Operation, "the fillet open as a tool")

@@ -39,7 +39,8 @@ fun Part.pressingOrPulling(
  * those after it, a blend round its edges, a draft, a shell, follow the move rather than limit it (report 311). A new
  * face move takes its place by the part's order as dependencies, priorities and effects give it, the faces sketches lie
  * on aside, made at [level]: where the new face move goes, which for a face of a composite's one solid is after the
- * composite, never among the pieces it joins. Null where nothing before it left the body.
+ * composite, never among the pieces it joins. Null where nothing before it left the body. Its solid where it stands, as
+ * the move itself is worked: how far a face goes no rigid motion changes, so nothing is laid out.
  */
 fun Evaluation.bodyBeforeFaceMove(
     part: Part,
@@ -63,7 +64,7 @@ fun Evaluation.bodyBeforeFaceMove(
         }.toSet()
     }
     val last = order.asReversed().firstOrNull { id -> id in before && featureBodies[id]?.containsKey(on) == true } ?: return null
-    return joinedBefore(part, on, last, before) ?: featureBodies[last]?.get(on)
+    return joinedBefore(part, on, last, before) ?: featureBodies[last]?.get(on)?.solid
 }
 
 /**
@@ -76,7 +77,7 @@ private fun Evaluation.joinedBefore(part: Part, on: BodyId, last: FeatureId, bef
     val inside = part.within(composite)
     val pieces = part.features.filter { it.element in inside }
     if (part.featureOrNull(last)?.element !in inside || pieces.any { it.id !in before }) return null
-    return elementBodies[composite]?.get(on)
+    return elementBodies[composite]?.get(on)?.solid
 }
 
 /** Whether this face move cuts, the face pushed in: its distance is written negative. */
@@ -175,7 +176,8 @@ internal fun Part.movedFaces(
                 is Outcome.Failed -> refuse(
                     Problem(
                         withCause(
-                            "${face.name.value} cannot move ${definition.distance} that way",
+                            // As the inspector says it: cut by the size shown, or extended by it, never by a signed distance.
+                            "${face.name.value} cannot be ${asTyped(definition.distance)}",
                             "${moved.failure.said}",
                         ),
                         at = moved.failure.at,
@@ -186,4 +188,10 @@ internal fun Part.movedFaces(
             }
         }
     }
+}
+
+/** A face's move by [distance] as the inspector shows it: "cut 70 mm" for one in, "extended 70 mm" for one out. */
+private fun asTyped(distance: String): String {
+    val typed = distance.trim()
+    return if (typed.startsWith('-')) "cut ${typed.drop(1).trim()}" else "extended $typed"
 }

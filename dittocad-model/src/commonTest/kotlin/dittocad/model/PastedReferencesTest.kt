@@ -45,8 +45,8 @@ class PastedReferencesTest {
         val again = Evaluator().evaluate(alone)
         assertTrue(built.problems.isEmpty(), "${built.problems}")
         assertTrue(again.problems.isEmpty(), "${again.problems}")
-        val volume = built.bodies.values.single().properties.volume
-        assertTrue(abs(volume - again.bodies.values.single().properties.volume) <= 1e-9 * volume)
-        assertEquals(built.bodies.values.single().faces.size, again.bodies.values.single().faces.size)
+        val volume = built.solids.values.single().properties.volume
+        assertTrue(abs(volume - again.solids.values.single().properties.volume) <= 1e-9 * volume)
+        assertEquals(built.solids.values.single().faces.size, again.solids.values.single().faces.size)
     }
 }

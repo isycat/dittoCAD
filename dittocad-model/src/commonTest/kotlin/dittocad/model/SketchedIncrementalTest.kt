@@ -72,7 +72,7 @@ class SketchedIncrementalTest {
         return evaluator.computations - before
     }
 
-    private fun volumes(evaluator: Evaluator, part: Part) = evaluator.evaluate(part).bodies.mapValues { it.value.properties.volume }
+    private fun volumes(evaluator: Evaluator, part: Part) = evaluator.evaluate(part).solids.mapValues { it.value.properties.volume }
 
     private fun editsReachOnlyTheirOwnPlate(linked: Boolean, through: Boolean) {
         val what = "${if (linked) "linked" else "named"}, ${if (through) "through all" else "to a depth"}"

@@ -69,7 +69,7 @@ private fun UiRun.along(session: Session, box: String, line: dittocad.model.docu
 
 /** The edge between [box]'s first two sides, which stands upright. */
 private fun uprightEdge(session: Session, box: String) = Blends.edgesBetween(
-    session.evaluation.bodies.getValue(BodyId(box)),
+    session.evaluation.solids.getValue(BodyId(box)),
     FaceName("$box.${FACES[0]}"),
     FaceName("$box.${FACES[1]}"),
 ).single()

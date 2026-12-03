@@ -49,7 +49,7 @@ class FaceMoveOrderTest {
     private fun volume(part: Part): Pair<Double, List<String>> {
         val evaluation = Evaluator().evaluate(part)
         assertEquals(emptyList(), evaluation.problems)
-        val body = evaluation.bodies.getValue(BodyId("F1"))
+        val body = evaluation.solids.getValue(BodyId("F1"))
         assertEquals(emptyList(), BodyCheck.findings(body))
         return MassProperties.of(body).volume to evaluation.order.map { id -> part.features.single { it.id == id }.name }
     }

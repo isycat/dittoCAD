@@ -18,8 +18,8 @@ import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
 import dittocad.viewport.InPart
 import dittocad.viewport.drawnWith
-import dittocad.viewport.inPart
 import dittocad.viewport.placedBy
+import dittocad.viewport.standingAt
 import kotlin.math.acos
 
 /**
@@ -37,7 +37,7 @@ fun between(a: Pick, b: Pick, notation: Notation): List<Annotation> {
     // Worked out where the first's volume stands, the vertex carried there from where it is drawn, and drawn where the
     // first is: no volume moved for it. A face and an edge are picked together only within one part, whose volumes
     // stand placed alike.
-    val vertex = { key: dittocad.viewport.VertexKey -> one.inPart(key.position) }
+    val vertex = { key: dittocad.viewport.VertexKey -> one.standingAt(key.position) }
     return when {
         one is Pick.OnFace && other is Pick.OnVertex -> listOf(
             across(vertex(other.key), footOn(one.key.face.surface), notation) { foot -> outOf(one.key, foot) },
@@ -56,10 +56,10 @@ fun between(a: Pick, b: Pick, notation: Notation): List<Annotation> {
 }
 
 /** [point], where it is drawn, in the frame [this] pick's solid stands in; as it is for construction geometry. */
-private fun Pick.inPart(point: Vec3): Vec3 = when (this) {
-    is Pick.OnFace -> key.inPart(point)
-    is Pick.OnEdge -> key.inPart(point)
-    is Pick.OnVertex -> key.inPart(point)
+private fun Pick.standingAt(point: Vec3): Vec3 = when (this) {
+    is Pick.OnFace -> key.standingAt(point)
+    is Pick.OnEdge -> key.standingAt(point)
+    is Pick.OnVertex -> key.standingAt(point)
     is Pick.OnDatum -> point
 }
 

@@ -51,8 +51,8 @@ class ReimprintCurvedTest {
 
     private fun side(body: Body): List<Face> = listOf(
         body.faces.single {
-            it.surface is Plane && it.normalAt(it.edges.first().midpoint).x > 0.5 && it.bounds.min.x > WIDE - 1e-9 &&
-                it.bounds.max.x < WIDE + 1e-9
+            it.surface is Plane && it.normalAt(it.edges.first().midpoint).x > 0.5 && it.bounds.minX > WIDE - 1e-9 &&
+                it.bounds.maxX < WIDE + 1e-9
         },
     )
 

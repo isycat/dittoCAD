@@ -40,7 +40,7 @@ internal fun UiRun.codeNames(): String {
     return "a box named \"$NAMED\" converted to code declares `$VALUE`, the same ${"%.0f".format(after)} mm³"
 }
 
-private fun volumeOf(session: Session) = session.evaluation.bodies.values.sumOf { MassProperties.of(it).volume }
+private fun volumeOf(session: Session) = session.evaluation.solids.values.sumOf { MassProperties.of(it).volume }
 
 private const val NAMED = "Through hole"
 private const val VALUE = "throughHole"

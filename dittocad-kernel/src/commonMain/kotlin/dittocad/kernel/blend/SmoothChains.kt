@@ -1,5 +1,6 @@
 package dittocad.kernel.blend
 
+import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
@@ -12,11 +13,13 @@ import dittocad.kernel.topology.locate
 
 /**
  * The chains of edges that run on smoothly into each other, each holding an edge whose section changes as it goes
- * ([Wedge.varying]), with the straight edges of the chain: each chain is cut by one cutter ([ChainCut]), in order
- * from one end to the other, or round from any one where it closes.
+ * ([Wedge.varying]), or an arc that runs on smoothly into an arc of another circle, with the straight and circular
+ * edges of the chain: each chain is cut by one cutter ([ChainCut]), in order from one end to the other, or round from
+ * any one where it closes. Two arcs' rings cut one after the other would touch along the section they share, their
+ * surfaces smooth across it.
  */
-internal fun smoothChains(wedges: List<Wedge>): List<List<Wedge>> {
-    val linkable = wedges.filter { !it.concave && (it.varying != null || it.edge.curve is Line) }
+internal fun smoothChains(wedges: List<Wedge>, tolerance: Tolerance): List<List<Wedge>> {
+    val linkable = wedges.filter { !it.concave && (it.varying != null || it.edge.curve is Line || it.edge.curve is Circle) }
     val next = { from: Wedge, at: Vertex -> linkable.singleOrNull { it !== from && runOnAt(from.edge, it.edge, at) } }
     val far = { wedge: Wedge, at: Vertex -> if (wedge.edge.startVertex === at) wedge.edge.endVertex else wedge.edge.startVertex }
     // The edges from [seed] on past [at], each into the next, as far as the chain goes or until it comes back round.
@@ -24,7 +27,7 @@ internal fun smoothChains(wedges: List<Wedge>): List<List<Wedge>> {
         generateSequence(next(seed, at)?.let { it to far(it, at) }) { (wedge, there) -> next(wedge, there)?.let { it to far(it, there) } }
             .map { it.first }.takeWhile { it !== seed }.take(linkable.size).toList()
     }
-    return linkable.filter { it.varying != null }.fold(emptyList()) { made, seed ->
+    return linkable.filter { it.varying != null || turnsOn(it, next, tolerance) }.fold(emptyList()) { made, seed ->
         if (made.any { seed in it }) return@fold made
         val ahead = if (seed.edge.isClosed) emptyList() else walk(seed, seed.edge.endVertex)
         val round = ahead.isNotEmpty() && listOf(seed.edge.startVertex).any { at -> runOnAt(ahead.last().edge, seed.edge, at) }
@@ -32,6 +35,12 @@ internal fun smoothChains(wedges: List<Wedge>): List<List<Wedge>> {
         made + listOf(behind.reversed() + seed + ahead)
     }
 }
+
+/** Whether [arc], an arc of a circle, runs on smoothly ([next]) into an arc of another circle at either end. */
+private fun turnsOn(arc: Wedge, next: (Wedge, Vertex) -> Wedge?, tolerance: Tolerance): Boolean =
+    arc.edge.curve is Circle && listOf(arc.edge.startVertex, arc.edge.endVertex).any { at ->
+        next(arc, at)?.edge?.curve?.let { it is Circle && !it.coincidesWith(arc.edge.curve, tolerance) } == true
+    }
 
 /** The vertex [one] and [other] share. */
 internal fun shared(one: Wedge, other: Wedge): Vertex =
@@ -50,8 +59,10 @@ internal fun closesOnItself(chain: List<Wedge>): Boolean = if (chain.size == 1) 
  */
 internal fun endsPast(chain: List<Wedge>, pieces: List<VaryingSection>, past: (Wedge, Vertex) -> Double): Pair<Double, Double> {
     val reach = { wedge: Wedge, piece: VaryingSection, end: Vertex ->
-        val other = if (wedge.edge.startVertex === end) wedge.edge.endVertex else wedge.edge.startVertex
-        piece.at(end.position + (end.position - other.position).normalized() * past(wedge, end))
+        val edge = wedge.edge
+        val last = end === edge.endVertex
+        val out = edge.curve.derivative(if (last) edge.end else edge.start).normalized() * if (last) 1.0 else -1.0
+        piece.at(end.position + out * past(wedge, end))
     }
     if (chain.size == 1) {
         val (wedge, piece) = chain.single() to pieces.single()

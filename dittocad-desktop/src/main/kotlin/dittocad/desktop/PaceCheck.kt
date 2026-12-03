@@ -74,6 +74,12 @@ private const val STALL_NANOS = 40_000_000L
 private const val STALLS_TOLD = 3
 private const val MOST_STALLS_TOLD = 8
 
+/** How many of a phase's late frames have their anatomy told. */
+private const val ANATOMIES_TOLD = 16
+
+/** A frame over this, a refresh at 60 Hz, has its anatomy told. */
+private const val ANATOMY_NANOS = 16_700_000L
+
 private const val NANOS_IN_SECOND = 1_000_000_000L
 private const val NANOS_IN_MILLI = 1e6
 
@@ -120,6 +126,8 @@ internal suspend fun orbitCheck(
 ) {
     surfaceNow = surface
     watch = StallWatch.asked()
+    // Where the watch is not asked for, each slow frame is told by what the window's thread did in it, nothing sampled.
+    anatomy = if (watch == null) findLayer(window)?.let(::FrameAnatomy) else null
     // The refresh the model's frames are measured against: the screen's nearest the window, off-screen as it is.
     refreshPeriod = window.graphicsConfiguration.device.displayMode.refreshRate.takeIf { it > 0 }?.let { NANOS_IN_SECOND / it } ?: 0L
     val limit = seconds * NANOS_IN_SECOND
@@ -167,6 +175,11 @@ internal suspend fun orbitCheck(
     // Untouched, as a person leaves a file open: what the app keeps of the memory it took once nothing works.
     paced("at rest", REST_NANOS) {}
     watch?.close()
+    anatomy?.let {
+        println("orbit check, who asked Swing to paint:")
+        println(it.askersSaid())
+    }
+    anatomy?.close()
 }
 
 /**
@@ -381,14 +394,18 @@ private suspend fun paced(name: String, each: (Int) -> Unit = {}, more: () -> Bo
     val began = last
     val surfaceBefore = surfaceNow()
     val allocatedBefore = allocated()
+    val eachBefore = allocatedByThread()
     val ownBefore = threads.currentThreadAllocatedBytes
     // When the slowest frame ended, by the clock: what a recording of the run is searched at.
     var worst = 0L to java.time.LocalTime.now()
     var told = 0
     var slowestTold = 0L
+    var cpuLast = threads.currentThreadCpuTime
+    var anatomyTold = 0
     while (more()) {
         withFrameNanos { each(took.size) }
         val now = System.nanoTime()
+        val cpu = threads.currentThreadCpuTime
         took += now - last
         if (now - last > worst.first) worst = now - last to java.time.LocalTime.now()
         // The first few slow frames, and after them each slower than any told: the worst of a phase is always told.
@@ -398,6 +415,11 @@ private suspend fun paced(name: String, each: (Int) -> Unit = {}, more: () -> Bo
             slowestTold = maxOf(slowestTold, now - last)
             watch?.tell(name, last, now)
         }
+        if (now - last > ANATOMY_NANOS && anatomyTold < ANATOMIES_TOLD) {
+            anatomy?.let { println("orbit check, $name, a frame of ${it.said(last, now, cpu - cpuLast)}") }
+            anatomyTold++
+        }
+        cpuLast = cpu
         last = now
     }
     if (took.isEmpty()) return 0
@@ -421,6 +443,19 @@ private suspend fun paced(name: String, each: (Int) -> Unit = {}, more: () -> Bo
             "${surface.joinedAside - surfaceBefore.joinedAside} joined aside",
     )
     surface.times?.since(began, refreshPeriod)?.let { println("orbit check, $name, the model's frames: ${paceSaid(it, seconds)}") }
+    heldSaid(name, allocatedBefore, ownBefore, eachBefore)
+    wgpuHeldSaid()?.let { println("orbit check, $name, wgpu holds $it") }
+    println("orbit check, $name, wgpu's own GPU memory: ${wgpuMemorySaid()}")
+    buffersSaid(name)
+    HeldGeometry.said()?.let { println("orbit check, $name, the views hold for the GPU: $it") }
+    return took.size
+}
+
+/**
+ * What the GPU and the heap hold after phase [name], and what it allocated since all threads had allocated
+ * [allocatedBefore], the window's [ownBefore] and each [eachBefore]: all, the window's own, and the threads that most.
+ */
+private fun heldSaid(name: String, allocatedBefore: Long, ownBefore: Long, eachBefore: Map<Long, Long>) {
     val held = GpuHeld.now()
     val heap = Runtime.getRuntime()
     println(
@@ -429,13 +464,9 @@ private suspend fun paced(name: String, each: (Int) -> Unit = {}, more: () -> Bo
             "the heap is ${heap.totalMemory() / BYTES_IN_MB} MB, " +
             "${(heap.totalMemory() - heap.freeMemory()) / BYTES_IN_MB} MB of it in use; " +
             "${(allocated() - allocatedBefore) / BYTES_IN_MB} MB allocated, " +
-            "${(threads.currentThreadAllocatedBytes - ownBefore) / BYTES_IN_MB} MB of it on the window's thread",
+            "${(threads.currentThreadAllocatedBytes - ownBefore) / BYTES_IN_MB} MB of it on the window's thread; " +
+            "most on ${mostAllocating(eachBefore)}",
     )
-    wgpuHeldSaid()?.let { println("orbit check, $name, wgpu holds $it") }
-    println("orbit check, $name, wgpu's own GPU memory: ${wgpuMemorySaid()}")
-    buffersSaid(name)
-    HeldGeometry.said()?.let { println("orbit check, $name, the views hold for the GPU: $it") }
-    return took.size
 }
 
 /** What the JVM holds outside its heap for buffers handed to native code, kool's vertex data among it, said for [name]. */
@@ -449,6 +480,20 @@ private val threads = java.lang.management.ManagementFactory.getThreadMXBean() a
 
 /** The bytes every live thread has allocated so far. */
 private fun allocated(): Long = threads.totalThreadAllocatedBytes
+
+/** The bytes each live thread has allocated so far, by its id. */
+private fun allocatedByThread(): Map<Long, Long> {
+    val ids = threads.allThreadIds
+    return ids.zip(threads.getThreadAllocatedBytes(ids).asIterable()).toMap()
+}
+
+/** The threads that allocated most since [before], each with what it allocated: who makes the collector run. */
+private fun mostAllocating(before: Map<Long, Long>): String = allocatedByThread()
+    .map { (id, bytes) -> id to bytes - (before[id] ?: 0L) }
+    .sortedByDescending { it.second }.take(THREADS_TOLD)
+    .joinToString { (id, bytes) -> "${threads.getThreadInfo(id)?.threadName ?: "a thread gone"} ${bytes / BYTES_IN_MB} MB" }
+
+private const val THREADS_TOLD = 4
 
 /** [pace], of frames presented over [seconds] seconds, in words and milliseconds. */
 internal fun paceSaid(pace: Pace, seconds: Double): String {
@@ -485,6 +530,9 @@ private var refreshPeriod = 0L
 
 // Where the threads stood in slow frames, where asked for (-Ddittocad.stallWatch=true).
 private var watch: StallWatch? = null
+
+// What the window's thread did in slow frames, where the watch is not asked for.
+private var anatomy: FrameAnatomy? = null
 
 // The model surface's counts as the check runs: none where the model is not drawn on a surface of its own.
 private var surfaceNow: () -> SurfaceCounts = { SurfaceCounts(0, 0) }

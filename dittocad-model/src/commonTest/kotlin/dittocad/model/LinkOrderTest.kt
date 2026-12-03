@@ -48,10 +48,10 @@ class LinkOrderTest {
     /** The place on the top of [maker]'s volume, among [evaluation]'s bodies, at its middle. */
     private fun topOf(part: Part, evaluation: Evaluation, maker: FeatureId): Anchor.OnFace {
         val body = BodyId(maker.value)
-        val solid = evaluation.bodies.getValue(body)
+        val solid = evaluation.solids.getValue(body)
         val top = solid.faces.first { it.surface is Plane && it.normalAt(it.edges.first().startVertex.position).z > 0.99 }
         val middle = (solid.bounds.min + solid.bounds.max) * 0.5
-        return assertIs(facePointAt(part.id, body, top, middle.copy(z = solid.bounds.max.z), evaluation.bodies))
+        return assertIs(facePointAt(part.id, body, top, middle.copy(z = solid.bounds.maxZ), evaluation.solids))
     }
 
     /** [part]'s document with the post's height linked to the plate's top. */

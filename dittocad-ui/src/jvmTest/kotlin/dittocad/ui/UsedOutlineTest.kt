@@ -52,7 +52,7 @@ class UsedOutlineTest {
         part.typeDepth()
         val raised = part.part.features.last().id
         fun volume() = MassProperties.of(
-            part.evaluation.bodies.values.first {
+            part.evaluation.solids.values.first {
                 it.faces.any { face -> face.name.value.startsWith(raised.value) }
             },
         ).volume

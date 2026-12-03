@@ -72,7 +72,7 @@ private fun BorderSide.holds(span: ParameterSpan, spline: BSplineSurface): Boole
  * border, each three numbers, m's degree; and how slowly m may run at least, squared.
  */
 private class Rim(val span: ParameterSpan, val points: List<Vec3>, val outward: List<Vec3>) {
-    val leastSpeedSquared: Double = product(outward, outward).min()
+    val leastSpeedSquared: Double = leastOf(product(outward, outward), 0.0, 1.0)
 
     /** The strip past this rim, [width] out in its own parameter, ordered as the surface's parameters run. */
     fun strip(side: BorderSide, width: Double): SpanPatch {
@@ -167,6 +167,31 @@ private class Rim(val span: ParameterSpan, val points: List<Vec3>, val outward: 
             return Rim(patch.span, elevated(border, outward.size - 1), outward)
         }
     }
+}
+
+/**
+ * The least a polynomial over [from] to [to] of the outward way's parameter may come to, proven, by its Bernstein
+ * coefficients [c] there: the least of them where all lie above nought, else the least of its two halves', de
+ * Casteljau's, halved on until they do or the stretch can be halved no further. A rim whose outward way runs slowly
+ * somewhere had coefficients below nought though it never stops, and its strips were not made: the curve past the
+ * border was then followed by bends of the spline's pieces, thousands made a meeting (cup's cone face moved out).
+ */
+private fun leastOf(c: DoubleArray, from: Double, to: Double): Double {
+    val least = c.min()
+    val middle = (from + to) / 2
+    // All above nought, or an end at or below it, where the polynomial is its end coefficient: told either way.
+    val told = least > 0.0 || minOf(c.first(), c.last()) <= 0.0
+    if (told || middle <= from || middle >= to) return least
+    // De Casteljau's steps at the middle: the low half's coefficients are each step's first, the high half's its last.
+    val work = c.copyOf()
+    val low = DoubleArray(c.size)
+    val high = DoubleArray(c.size)
+    for (step in c.indices) {
+        low[step] = work[0]
+        high[c.size - 1 - step] = work[c.size - 1 - step]
+        for (k in 0 until c.size - 1 - step) work[k] = (work[k] + work[k + 1]) / 2
+    }
+    return minOf(leastOf(low, from, middle), leastOf(high, middle, to))
 }
 
 /** The Bernstein coefficients of the dot product of two vectors of polynomials, by Bernstein's rule for products. */

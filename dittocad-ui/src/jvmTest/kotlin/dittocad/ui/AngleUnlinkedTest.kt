@@ -23,7 +23,7 @@ class AngleUnlinkedTest {
     private val session = Session(withBox.first, "box")
     private val box = withBox.second
 
-    private fun uprightAt(x: Double, y: Double) = session.evaluation.bodies.values.single().edges.first { edge ->
+    private fun uprightAt(x: Double, y: Double) = session.evaluation.solids.values.single().edges.first { edge ->
         edge.curve is Line &&
             listOf(edge.startVertex, edge.endVertex).all { abs(it.position.x - x) < 1e-9 && abs(it.position.y - y) < 1e-9 }
     }
@@ -36,7 +36,7 @@ class AngleUnlinkedTest {
     @Test
     fun aPlaneAtAnAngleAboutAnEdgeKeepsPassingThroughItOnceItsFaceIsUnlinked() {
         val edge = uprightAt(40.0, 30.0)
-        val faces = session.evaluation.bodies.values.single().faces.filter { edge in it.edges }.map { it.name }.toSet()
+        val faces = session.evaluation.solids.values.single().faces.filter { edge in it.edges }.map { it.name }.toSet()
         session.view.select(Selection.Edges(listOf(EdgeKey(box.value, edge, faces))))
         assertTrue(
             Workspace(session).runWay(

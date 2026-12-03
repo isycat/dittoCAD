@@ -39,7 +39,7 @@ class TangentPlaneFollowsTest {
     private val withHole = Part().adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("70 mm", "40 mm"), "20 mm")).first
         .adding("hole", hole("40 mm")).first
     private val holeId = withHole.features.last().id
-    private val bodies = Evaluator().evaluate(withHole).bodies
+    private val bodies = Evaluator().evaluate(withHole).solids
     private val side = bodies.getValue(BodyId("F1")).faces.first { it.surface is Cylinder }
     private val touches = Vec3(32.108848609, 18.684808102, 40.0)
     private val at = checkNotNull(facePointAt(withHole.id, BodyId("F1"), side, touches, bodies))

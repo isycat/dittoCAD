@@ -33,6 +33,7 @@ import dittocad.model.evaluation.linkTo
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
 import dittocad.viewport.InPart
+import dittocad.viewport.partAlong
 import kotlin.math.abs
 
 /**
@@ -101,7 +102,8 @@ private fun Session.patternAlong(feature: FeatureId, face: FaceKey) {
  */
 private fun Session.alongFace(pattern: PatternFeature, face: FaceKey): PatternFeature? {
     if (pattern.placement !is Placement.Along) return null
-    val normal = (face.face.surface as? Plane)?.let { plane -> if (face.forward) plane.frame.z else -plane.frame.z } ?: return null
+    val normal =
+        (face.face.surface as? Plane)?.let { plane -> face.partAlong(if (face.forward) plane.frame.z else -plane.frame.z) } ?: return null
     val axis = Axis.entries.firstOrNull { abs(abs(normal.along(it)) - 1.0) <= SQUARE } ?: return null
     val bounds = volumesOf(Repeated(pattern.source, pattern.body)).map { it.bounds }.reduceOrNull(Aabb::union) ?: return null
     val spacing = spacingOf(bounds, axis) * (if (normal.along(axis) < 0) -1 else 1)

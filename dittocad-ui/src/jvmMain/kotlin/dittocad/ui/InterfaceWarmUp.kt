@@ -96,9 +96,18 @@ private class WarmUp(private val session: Session) : AutoCloseable {
         if (step >= picks.size + 2 * TAB_TURNS) return false
         if (frame % FRAMES_EACH == 0) {
             val pick = picks.getOrNull(step)
-            // Then the start page and the part's tab in turn: the part's tab shown again composes its whole part screen
-            // anew, as a tab first shown does, with no second model for the engine to evaluate ahead of a file opened.
-            if (pick != null) pick() else workspace.open(if (step % 2 == 0) Tab.Start else Tab.Part(session))
+            // Then the start page and the part's tab in turn, the window's content composed anew for the tab each time:
+            // the part's whole screen is then composed as a tab first shown composes it, with no second model for the
+            // engine to evaluate ahead of a file opened. Shown again in the same content, a part's screen kept while
+            // the start page showed would compose nothing.
+            when {
+                pick != null -> pick()
+                step % 2 == 0 -> workspace.open(Tab.Start)
+                else -> {
+                    workspace.open(Tab.Part(session))
+                    scene.setContent { App(workspace) }
+                }
+            }
         }
         time += FRAME_NANOS
         scene.render(time)

@@ -60,7 +60,7 @@ class GrooveEndRoundsRemovalTest {
     fun theCeilingsFilletComesOffFromUnderTheRounds() {
         val body = built(rounded = true)
         val ceiling = Rounds.withSwept(body).filter { abs(it.radius - FILLET) < 1e-9 }
-            .first { round -> body.faceOfName(round.face)!!.bounds.let { it.max.x < 0.0 && it.min.z > 0.0 } }
+            .first { round -> body.faceOfName(round.face)!!.bounds.let { it.maxX < 0.0 && it.minZ > 0.0 } }
         val made = Rounds.remove(body, setOf(ceiling.face)).orThrow()
         assertEquals(emptyList(), BodyCheck.findingsSince(made, listOf(body), Tolerance.DEFAULT.over(body)), "sound")
         assertTrue(made.faces.none { it.name in ceiling.chain + ceiling.face }, "the fillet is gone")

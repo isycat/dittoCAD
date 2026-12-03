@@ -66,7 +66,7 @@ data class Transform(val row0: Vec3, val row1: Vec3, val row2: Vec3, val transla
 
     /** The least box holding [box] carried by this motion: its middle carried, its half-sizes by the rows' sizes along each. */
     fun placed(box: Aabb): Aabb {
-        val (middle, half) = (box.min + box.max) / 2.0 to (box.max - box.min) / 2.0
+        val (middle, half) = box.center to box.size / 2.0
         val reach = Vec3(spread(row0, half), spread(row1, half), spread(row2, half))
         val at = point(middle)
         return Aabb(at - reach, at + reach)
@@ -126,54 +126,73 @@ data class Transform(val row0: Vec3, val row1: Vec3, val row2: Vec3, val transla
     }
 }
 
-/** An axis-aligned box. */
-data class Aabb(val min: Vec3, val max: Vec3) {
-    fun overlaps(other: Aabb, margin: Double = 0.0): Boolean = min.x <= other.max.x + margin &&
-        other.min.x <= max.x + margin &&
-        min.y <= other.max.y + margin &&
-        other.min.y <= max.y + margin &&
-        min.z <= other.max.z + margin &&
-        other.min.z <= max.z + margin
+/**
+ * An axis-aligned box, its corners kept as six numbers in the box itself: hundreds of thousands are kept at once (an
+ * edge's, a face's, a tree node's), and two corner points besides took half as much again as the box.
+ */
+class Aabb(val minX: Double, val minY: Double, val minZ: Double, val maxX: Double, val maxY: Double, val maxZ: Double) {
+    constructor(min: Vec3, max: Vec3) : this(min.x, min.y, min.z, max.x, max.y, max.z)
 
-    fun contains(p: Vec3, margin: Double = 0.0): Boolean = p.x >= min.x - margin &&
-        p.x <= max.x + margin &&
-        p.y >= min.y - margin &&
-        p.y <= max.y + margin &&
-        p.z >= min.z - margin &&
-        p.z <= max.z + margin
+    /** The least corner, made when asked. */
+    val min: Vec3 get() = Vec3(minX, minY, minZ)
 
-    fun including(p: Vec3) = Aabb(
-        Vec3(min(min.x, p.x), min(min.y, p.y), min(min.z, p.z)),
-        Vec3(max(max.x, p.x), max(max.y, p.y), max(max.z, p.z)),
-    )
+    /** The most corner, made when asked. */
+    val max: Vec3 get() = Vec3(maxX, maxY, maxZ)
+
+    operator fun component1(): Vec3 = min
+
+    operator fun component2(): Vec3 = max
+
+    override fun equals(other: Any?): Boolean = this === other ||
+        (
+            other is Aabb && minX == other.minX && minY == other.minY && minZ == other.minZ && maxX == other.maxX &&
+                maxY == other.maxY && maxZ == other.maxZ
+            )
+
+    // Stepped as a data class steps its fields' hashes.
+    override fun hashCode(): Int = min.hashCode() * (Int.SIZE_BITS - 1) + max.hashCode()
+
+    override fun toString(): String = "Aabb(min=$min, max=$max)"
+
+    fun overlaps(other: Aabb, margin: Double = 0.0): Boolean = minX <= other.maxX + margin &&
+        other.minX <= maxX + margin &&
+        minY <= other.maxY + margin &&
+        other.minY <= maxY + margin &&
+        minZ <= other.maxZ + margin &&
+        other.minZ <= maxZ + margin
+
+    fun contains(p: Vec3, margin: Double = 0.0): Boolean = p.x >= minX - margin &&
+        p.x <= maxX + margin &&
+        p.y >= minY - margin &&
+        p.y <= maxY + margin &&
+        p.z >= minZ - margin &&
+        p.z <= maxZ + margin
+
+    fun including(p: Vec3) = Aabb(min(minX, p.x), min(minY, p.y), min(minZ, p.z), max(maxX, p.x), max(maxY, p.y), max(maxZ, p.z))
 
     /** This box grown to hold [other]'s corners, as including each would, with no box made between. */
     fun union(other: Aabb): Aabb = Aabb(
-        Vec3(
-            min(min(min.x, other.min.x), other.max.x),
-            min(min(min.y, other.min.y), other.max.y),
-            min(min(min.z, other.min.z), other.max.z),
-        ),
-        Vec3(
-            max(max(max.x, other.min.x), other.max.x),
-            max(max(max.y, other.min.y), other.max.y),
-            max(max(max.z, other.min.z), other.max.z),
-        ),
+        min(min(minX, other.minX), other.maxX),
+        min(min(minY, other.minY), other.maxY),
+        min(min(minZ, other.minZ), other.maxZ),
+        max(max(maxX, other.minX), other.maxX),
+        max(max(maxY, other.minY), other.maxY),
+        max(max(maxZ, other.minZ), other.maxZ),
     )
 
     /** The box grown by [margin] on every side. */
-    fun grown(margin: Double): Aabb = Vec3(margin, margin, margin).let { Aabb(min - it, max + it) }
+    fun grown(margin: Double): Aabb = Aabb(minX - margin, minY - margin, minZ - margin, maxX + margin, maxY + margin, maxZ + margin)
 
     /** Whether the segment from [origin] along the unit [direction] for [length] passes within [margin] of the box. */
     fun meetsSegment(origin: Vec3, direction: Vec3, length: Double, margin: Double): Boolean {
         // Slab by slab, number by number: asked of every box a search's segments pass, the pairs and triples each made
         // were the most a solid's check made of any one thing.
-        val lx = min.x - margin
-        val ly = min.y - margin
-        val lz = min.z - margin
-        val hx = max.x + margin
-        val hy = max.y + margin
-        val hz = max.z + margin
+        val lx = minX - margin
+        val ly = minY - margin
+        val lz = minZ - margin
+        val hx = maxX + margin
+        val hy = maxY + margin
+        val hz = maxZ + margin
         val outside = (direction.x == 0.0 && origin.x !in lx..hx) || (direction.y == 0.0 && origin.y !in ly..hy) ||
             (direction.z == 0.0 && origin.z !in lz..hz)
         if (outside) return false
@@ -192,22 +211,27 @@ data class Aabb(val min: Vec3, val max: Vec3) {
 
     /** The box's eight corners. */
     val corners: List<Vec3>
-        get() = listOf(min.x, max.x).flatMap { x -> listOf(min.y, max.y).flatMap { y -> listOf(min.z, max.z).map { z -> Vec3(x, y, z) } } }
+        get() = listOf(minX, maxX).flatMap { x -> listOf(minY, maxY).flatMap { y -> listOf(minZ, maxZ).map { z -> Vec3(x, y, z) } } }
 
     /** How far the box reaches along the unit [direction] from [origin]: the most any point of it lies ahead. */
     fun reachAlong(origin: Vec3, direction: Vec3): Double = corners.maxOf { (it - origin) dot direction }
 
     /** The box both boxes cover; inverted along an axis where they do not overlap. */
     fun intersection(other: Aabb): Aabb = Aabb(
-        Vec3(max(min.x, other.min.x), max(min.y, other.min.y), max(min.z, other.min.z)),
-        Vec3(min(max.x, other.max.x), min(max.y, other.max.y), min(max.z, other.max.z)),
+        max(minX, other.minX),
+        max(minY, other.minY),
+        max(minZ, other.minZ),
+        min(maxX, other.maxX),
+        min(maxY, other.maxY),
+        min(maxZ, other.maxZ),
     )
 
-    val size: Vec3 get() = max - min
+    val size: Vec3 get() = Vec3(maxX - minX, maxY - minY, maxZ - minZ)
 
-    val center: Vec3 get() = (min + max) * 0.5
+    val center: Vec3 get() = Vec3((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5)
 
     companion object {
+
         /** The box round [points], found in one pass with no box made for each point (a face's rim has thousands). */
         fun of(points: Iterable<Vec3>): Aabb {
             val first = points.first()
@@ -221,9 +245,23 @@ data class Aabb(val min: Vec3, val max: Vec3) {
                 highY = max(highY, p.y)
                 highZ = max(highZ, p.z)
             }
-            return Aabb(Vec3(lowX, lowY, lowZ), Vec3(highX, highY, highZ))
+            return Aabb(lowX, lowY, lowZ, highX, highY, highZ)
         }
     }
+}
+
+/** The least corner's number along [axis], 0 for x, 1 for y, 2 for z: read with no corner made. */
+fun Aabb.least(axis: Int): Double = when (axis) {
+    0 -> minX
+    1 -> minY
+    else -> minZ
+}
+
+/** The most corner's number along [axis], as [least]. */
+fun Aabb.most(axis: Int): Double = when (axis) {
+    0 -> maxX
+    1 -> maxY
+    else -> maxZ
 }
 
 /**

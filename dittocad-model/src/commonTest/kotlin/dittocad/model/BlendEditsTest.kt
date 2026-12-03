@@ -59,13 +59,13 @@ class BlendEditsTest {
     /** [part] evaluated: nothing fails, the block is sound and [blend] still has faces of its own on it. */
     private fun holding(part: Part, blend: FeatureId, what: String): Evaluation = Evaluator().evaluate(part).also { evaluation ->
         assertEquals(emptyList(), evaluation.problems, what)
-        val solid = evaluation.bodies.getValue(body)
+        val solid = evaluation.solids.getValue(body)
         assertEquals(emptyList(), BodyCheck.findings(solid), what)
         assertTrue(solid.faces.any { makerOf(it.name) == blend }, "$what: the blend's faces are gone")
     }
 
     private fun assertVolume(expected: Double, evaluation: Evaluation, what: String) {
-        val volume = MassProperties.of(evaluation.bodies.getValue(body)).volume
+        val volume = MassProperties.of(evaluation.solids.getValue(body)).volume
         assertTrue(abs(expected - volume) <= 1e-6 * expected, "$what: expected $expected mm³, got $volume")
     }
 

@@ -26,9 +26,10 @@ internal class PutBackNames(
         namesBy { side -> (if (kept(side)) null else gone()[side])?.flatMap(pieces)?.distinct() ?: pieces(side) }
     }
 
-    /** The nearest of [names] not yet taken to [face], taken now. */
-    fun nearest(names: List<FaceName>?, face: Face): FaceName? =
-        names.orEmpty().filter { it !in taken }.minByOrNull { places.getValue(it).distanceTo(face.bounds.center) }?.also(taken::add)
+    /** The nearest of [names] not yet taken to [face], taken now; one [was] did not have, a piece made since, last. */
+    fun nearest(names: List<FaceName>?, face: Face): FaceName? = names.orEmpty().filter {
+        it !in taken
+    }.minByOrNull { places[it]?.distanceTo(face.bounds.center) ?: Double.MAX_VALUE }?.also(taken::add)
 
     /**
      * The name of [face], a new blend face between the faces named [sides]; null where none of the chain rounded them.
@@ -66,6 +67,8 @@ internal class PutBackNames(
                 }
             }
         }
-        return fillets.distinct().groupBy({ it.first }, { it.second }) + balls
+        // A fillet's own name comes first: a face of the chain that is no member beside one member alone, as a fillet a
+        // later row laid on the same chain when a row is resized alone, is known by that member's two faces too.
+        return balls + fillets.distinct().groupBy({ it.first }, { it.second })
     }
 }

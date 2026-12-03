@@ -29,7 +29,7 @@ import kotlin.test.assertIs
 class AimingSettlesTest {
     private val plate = Part().withParameter("thickness", "20 mm")
         .adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("70 mm", "40 mm"), "thickness")).first
-    private val bodies = Evaluator().evaluate(plate).bodies
+    private val bodies = Evaluator().evaluate(plate).solids
     private val body = BodyId("F1")
     private val far = checkNotNull(cornerAt(plate.id, body, Vec3(0.0, 40.0, 20.0), bodies))
     private val near = checkNotNull(cornerAt(plate.id, body, Vec3(0.0, 0.0, 20.0), bodies))

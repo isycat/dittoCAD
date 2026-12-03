@@ -56,8 +56,8 @@ class InstanceTest {
 
     /** The instance's volumes are the source's, every one, moved by [by] and otherwise the same, vertex for vertex. */
     private fun assertSameBut(evaluation: Evaluation, source: ElementId, instance: ElementId, by: Vec3) {
-        val originals = evaluation.elementBodies.getValue(source)
-        val copies = evaluation.bodies.filterKeys { it.creator.value == instance.value }
+        val originals = evaluation.elementSolids.getValue(source)
+        val copies = evaluation.solids.filterKeys { it.creator.value == instance.value }
         assertEquals(originals.size, copies.size, "a volume for each of the source's: ${copies.keys} for ${originals.keys}")
         originals.forEach { (id, original) ->
             val copy = assertNotNull(copies[BodyId.of(FeatureId(instance.value), id.value)], "a copy of $id")
@@ -178,20 +178,20 @@ class InstanceTest {
     @Test
     fun unlinkedAnInstanceHoldsACopyOfItsSourceStandingWhereItStood() {
         val (part, instance) = lug().instancing(lug, "lug 2", listOf("30 mm", "0 mm", "0 mm"))
-        val before = evaluate(part).bodies.getValue(BodyId.of(FeatureId(instance.value), "F1"))
+        val before = evaluate(part).solids.getValue(BodyId.of(FeatureId(instance.value), "F1"))
         val unlinked = assertNotNull(part.unlinkingInstance(instance))
         val element = unlinked.element(instance)
         assertNull(element.link, "no longer linked")
         assertEquals("lug 2", element.name)
         val features = unlinked.features.filter { it.element == instance }
         assertEquals(2, features.size, "the plate and the pin, copied")
-        val after = evaluate(unlinked).bodies.getValue(BodyId(features.first().id.value))
+        val after = evaluate(unlinked).solids.getValue(BodyId(features.first().id.value))
         assertNear(before.bounds.min, after.bounds.min, "the copy stands where the instance stood")
         assertNear(MassProperties.of(before).volume, MassProperties.of(after).volume, "and is as big")
         val thicker = unlinked.updating(FeatureId("F1")) { it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = "5 mm")) }
         assertNear(
             plateAndPin,
-            MassProperties.of(evaluate(thicker).bodies.getValue(BodyId(features.first().id.value))).volume,
+            MassProperties.of(evaluate(thicker).solids.getValue(BodyId(features.first().id.value))).volume,
             "and no longer follows it",
         )
     }

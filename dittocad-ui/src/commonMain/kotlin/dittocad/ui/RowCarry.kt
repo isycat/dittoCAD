@@ -386,7 +386,9 @@ fun Session.step(up: Boolean) {
     val (item, place) = stepped(up) ?: return
     when (place) {
         is RowPlace.To -> change(place.part)
-        is RowPlace.Held -> refuse(Problem(place.why, feature = (item as? Selection.Feature)?.id))
+        is RowPlace.Held -> refuse(
+            Problem(place.why, feature = (item as? Selection.Feature)?.id, remedy = "Move what holds it there first"),
+        )
         null -> Unit
     }
 }

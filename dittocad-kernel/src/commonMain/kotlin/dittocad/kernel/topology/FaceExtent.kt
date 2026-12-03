@@ -79,10 +79,14 @@ internal val Face.closelyBoxed: Boolean get() = surface.let { !it.isSearched || 
  */
 internal fun Face.spanAlong(axis: Vec3): ClosedFloatingPointRange<Double>? {
     val crests = knownTurns(axis) ?: return null
-    val rim = edges.flatMap { edge ->
-        listOf(edge.startVertex.position, edge.endVertex.position) + edge.extremes(axis).map(edge.curve::point)
+    // Along an axis of the box, an edge's kept bounds hold its highest and lowest points: measured once for every face it bounds.
+    val rim = if (axis in AXES) {
+        edges.flatMap { edge -> edge.bounds.let { listOf(it.min dot axis, it.max dot axis) } }
+    } else {
+        edges.flatMap { edge -> listOf(edge.startVertex.position, edge.endVertex.position) + edge.extremes(axis).map(edge.curve::point) }
+            .map { it dot axis }
     }
-    val heights = (rim + crests.filter { locate(it, Tolerance.DEFAULT) != Containment.OUTSIDE }).map { it dot axis }
+    val heights = rim + crests.filter { locate(it, Tolerance.DEFAULT) != Containment.OUTSIDE }.map { it dot axis }
     return if (heights.isEmpty()) null else (heights.min() - reach)..(heights.max() + reach)
 }
 

@@ -12,6 +12,7 @@ import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Evaluator
+import dittocad.model.evaluation.laidOut
 import dittocad.viewport.Picking
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
@@ -83,7 +84,9 @@ internal fun platesTimings(): List<Timing> {
         evaluator.evaluate(part)
         evaluator.computations - evaluator.computedAhead
     }
-    val meshed = opened.bodies.values.sumOf { body -> Tessellator(CHORD).mesh(body).orThrow().faces.sumOf { it.triangles.size / CORNERS } }
+    val meshed = opened.bodies.values.laidOut().sumOf { body ->
+        Tessellator(CHORD).mesh(body).orThrow().faces.sumOf { it.triangles.size / CORNERS }
+    }
     val computed = { count: Int, most: Long -> Counted("features computed", count.toLong(), most) }
     val opening = "open the $PLATES-plate, ${PLATES * HOLES}-hole part: evaluate its $features features, cold"
     val undoing = "undo an edit of the last pattern's count"
@@ -100,7 +103,7 @@ internal fun platesTimings(): List<Timing> {
             Evaluator(tasks = SideBySide).evaluate(part)
         },
         time("open it: mesh its ${opened.bodies.size} volumes, 0.02 mm chord", 1, 3, Counted("triangles", meshed.toLong(), MESH_MOST)) {
-            opened.bodies.values.forEach { Tessellator(CHORD).mesh(it).orThrow() }
+            opened.bodies.values.forEach { Tessellator(CHORD).mesh(it.laidOut()).orThrow() }
         },
         time("edit one plate's thickness", warmups = 2, runs = 5, work = computed(thicker, THICKER_MOST)) {
             warm.evaluate(part.withThickness(middle, thicknesses.next()))
@@ -112,7 +115,7 @@ internal fun platesTimings(): List<Timing> {
             warm.evaluate(part.withCount(PLATES - 1, HOLES - 1))
             warm.evaluate(part)
         },
-    ) + platesViewTimings(opened.bodies.values.toList())
+    ) + platesViewTimings(opened.bodies.values.laidOut())
 }
 
 /** What picking on the 25-plate part is made of, the scene's indexes included. */

@@ -54,7 +54,7 @@ class LargeSketchWorkTest {
         val evaluation = Evaluator().evaluate(extruded(squares(50, gap = 20.0)))
         assertEquals(emptyList(), evaluation.problems)
         assertEquals(0L, Booleans.runs - before, "squares apart are one body together, with no union run")
-        val volume = MassProperties.of(evaluation.bodies.getValue(BodyId("F2"))).volume
+        val volume = MassProperties.of(evaluation.solids.getValue(BodyId("F2"))).volume
         assertTrue(abs(volume - 50 * 500.0) < 1e-6, "every square a block: $volume")
     }
 
@@ -70,7 +70,7 @@ class LargeSketchWorkTest {
         val before = Booleans.runs
         val evaluation = Evaluator().evaluate(extruded(sketch))
         assertEquals(emptyList(), evaluation.problems)
-        val bar = evaluation.bodies.getValue(BodyId("F2"))
+        val bar = evaluation.solids.getValue(BodyId("F2"))
         assertTrue(abs(MassProperties.of(bar).volume - 10 * 500.0) < 1e-6)
         assertEquals(1, bar.shells.size, "one bar")
         assertEquals(0L, Booleans.runs - before, "squares that share whole sides are joined along them, with no union run")
@@ -163,7 +163,7 @@ class LargeSketchWorkTest {
             assertEquals(emptyList(), evaluation.problems)
             assertEquals(1L, evaluator.regionsExtruded - swept, "the moved square's block alone swept again, at step $step")
             assertTrue(unitedPairsTried - tried <= PAIRS_PER_BLOCK * 200, "pairs tried: ${unitedPairsTried - tried}")
-            val volume = MassProperties.of(evaluation.bodies.getValue(BodyId("F2"))).volume
+            val volume = MassProperties.of(evaluation.solids.getValue(BodyId("F2"))).volume
             assertTrue(abs(volume - 200 * 500.0) < 1e-6, "every square still a block: $volume")
         }
     }

@@ -24,7 +24,7 @@ class LinkPartsReleasedTest {
     private val post = withPost.second
     private val session = Session(withPost.first.updating(post) { it.copy(location = listOf("-30 mm", "0 mm", "0 mm")) }, "plate")
     private val corner =
-        assertNotNull(cornerAt(session.active, BodyId(withPlate.second.value), Vec3(40.0, 30.0, 20.0), session.evaluation.bodies))
+        assertNotNull(cornerAt(session.active, BodyId(withPlate.second.value), Vec3(40.0, 30.0, 20.0), session.evaluation.solids))
     private val link = SnapLink(SnappedHandle(session.active, HandleOwner.Feature(post), HandleNames.LOCATION), corner)
 
     @Test

@@ -57,7 +57,7 @@ internal fun Feature.makerFaceLocationSolved(link: SnapLink, reached: RunSoFar, 
     val (directions, target) = link.faceTarget(reached) ?: return null
     val was = locationsHeld.lastOrNull { it.face == owner.face && it.body == owner.body }?.location ?: AT_ORIGIN
     val values = lengthsOf(was) ?: return null
-    val middle = middleOf(face)
+    val middle = face.middle
     val by = reaching(middle, directions, target.first, target.second, writes)
         ?.let { reach -> shiftOf(owner, face, (reach - middle) to directions, carry to reached) } ?: return null
     val now = keptWritten(was, values, values + by)
@@ -69,12 +69,16 @@ internal fun Feature.makerFaceLocationSolved(link: SnapLink, reached: RunSoFar, 
  * [carried]'s carry taking what this writes to where the face is made: as far, taken back, where this does not turn it;
  * else as far as its turned face slides there ([TurnedSlide]).
  */
-private fun Feature.shiftOf(owner: HandleOwner.Face, face: Face, by: Pair<Vec3, List<Vec3>>, carried: Pair<OwnMotion, RunSoFar>): Vec3? {
+private fun Feature.shiftOf(
+    owner: HandleOwner.Face,
+    face: StandingFace,
+    by: Pair<Vec3, List<Vec3>>,
+    carried: Pair<OwnMotion, RunSoFar>,
+): Vec3? {
     val (carry, reached) = carried
     val turns = rotationsHeld.filter { it.face == owner.face }
     if (turns.isEmpty()) return carry.back.direction(by.first)
-    val body = reached.bodies.values.firstOrNull { face in it.faces } ?: return null
-    return turnedSlideOf(turns, body to face, carry, reached)?.shiftFor(by.first, by.second)
+    return turnedSlideOf(turns, face, carry, reached)?.shiftFor(by.first, by.second)
 }
 
 /**
@@ -98,16 +102,16 @@ internal fun Feature.facingSolved(link: SnapLink, reached: RunSoFar, writes: Not
     if (!reached.applied || link.handle.names != listOf(HandleNames.FACING)) return null
     val carry = carry(reached) ?: return null
     val own = flatFaceOf(owner.face, owner.body, reached) ?: return null
-    val other = (link.to as? Anchor.OnFace)?.takeIf { it.part == link.handle.part }?.face?.faces(reached.bodies)?.firstOrNull()
-        ?.takeIf { it.surface is Plane } ?: return null
-    val middle = middleOf(own)
-    val normal = own.normalAt(middle).normalized()
-    val facing = other.normalAt(middleOf(other)).normalized().let { if (it dot normal < 0.0) -it else it }
+    val other = (link.to as? Anchor.OnFace)?.takeIf { it.part == link.handle.part }?.face?.firstStanding(reached.bodies)
+        ?.takeIf { it.face.surface is Plane } ?: return null
+    val middle = own.middle
+    val normal = own.normal.normalized()
+    val facing = other.normal.normalized().let { if (it dot normal < 0.0) -it else it }
     val across = normal cross facing
     if (across.length <= PARALLEL) return this
     val axis = across.normalized()
     val angle = atan2(across.length, normal dot facing)
-    val line = edgeAlong(own, axis) ?: lastLine(owner, axis, carry.carry) ?: Line(middle, axis)
+    val line = edgeAlong(own.face, own.on.backAlong(axis))?.let(own.on::line) ?: lastLine(owner, axis, carry.carry) ?: Line(middle, axis)
     return turnedAbout(owner, line, if (line.direction dot axis < 0.0) -angle else angle, carry to reached, writes)
 }
 

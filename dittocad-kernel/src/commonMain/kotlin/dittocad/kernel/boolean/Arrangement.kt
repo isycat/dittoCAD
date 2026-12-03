@@ -21,6 +21,7 @@ import dittocad.kernel.geometry.Meet
 import dittocad.kernel.geometry.OffsetSurface
 import dittocad.kernel.geometry.Parabola
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
@@ -258,6 +259,9 @@ internal class Arrangement(
     private val stoppedOff = HashMap<Vertex, Double>()
 
     private val vertexSets = HashMap<Face, List<Vertex>>()
+
+    /** How far each vertex asked after lies off each face's surface ([offOf]). */
+    private val vertexOffs = HashMap<Face, HashMap<Vertex, Double>>()
     private val boundaries = HashMap<Face, List<Edge>>()
 
     /** How many pairs of faces, one of each solid, have boxes that meet: the pairs looked at. */
@@ -676,8 +680,18 @@ internal class Arrangement(
         if (closing || liesAlong(face, other) || liesAlong(other, face)) return null
         return (vertexSet(face) + vertexSet(other)).distinct().filter { vertex ->
             val reach = reachOf(vertex) * PASSED_BY
-            shared.contains(vertex.position, reach) && listOf(face, other).all { abs(it.surface.signedDistance(vertex.position)) <= reach }
+            shared.contains(vertex.position, reach) && listOf(face, other).all { offOf(vertex, it) <= reach }
         }.map { it.position }
+    }
+
+    /**
+     * How far [vertex] lies off [face]'s surface, worked out once: a vertex is asked after against each face it is
+     * stopped on, its own included, once for every face either meets, and each asked a whole search of a spline's or an
+     * offset wall's nearest.
+     */
+    private fun offOf(vertex: Vertex, face: Face): Double = vertexOffs.getOrPut(face, ::HashMap).getOrPut(vertex) {
+        BooleanWork.vertexOffs++
+        abs(face.surface.signedDistance(vertex.position))
     }
 
     /**
@@ -742,12 +756,7 @@ internal class Arrangement(
      * off it, and the tolerance. A curve of its surface further out than that is no curve of the face, and is not sought.
      */
     private fun reachPast(face: Face): Double = reachesPast.getOrPut(face) {
-        val out = face.edges.maxOfOrNull { edge ->
-            (0..REACH_SAMPLES).maxOf { k ->
-                face.surface.beyond(edge.curve.point(edge.start + (edge.end - edge.start) * k / REACH_SAMPLES))
-            } +
-                (strays[edge] ?: 0.0)
-        } ?: 0.0
+        val out = face.edges.maxOfOrNull { edge -> edgePast(face.surface, edge, tolerance.linear) + (strays[edge] ?: 0.0) } ?: 0.0
         out + tolerance.linear
     }
 
@@ -852,15 +861,19 @@ internal class Arrangement(
      * it: there each lies at its own farthest, on its boundary or touching the plane, so neither passes through the other
      * and neither is cut. Their surfaces may meet beyond the faces all the same, and in no simple curve: two fillets
      * that touch at one point lie on a cylinder and a torus that share a whole circle, or on a cylinder and a pipe whose
-     * end ball is the cylinder's. The plane is square to an axis, or, where a surface would be searched, to an axis of
+     * end ball is the cylinder's. The plane is square to an axis, or, where the surfaces would be traced, to an axis of
      * either face: of its cylinder, cone or torus, or of a circle or ellipse it ends on, where two fillets that meet
-     * along a slanted rim part. Only faces whose reach along an axis is their own ([closelyBoxed]) are told apart so.
+     * along a slanted rim part, or where a fillet's straight piece runs on into its arc along a slanted edge. Only faces
+     * whose reach along an axis is their own ([closelyBoxed]) are told apart so.
      */
     private fun eitherSideOfAPlane(face: Face, other: Face): Boolean {
         if (!face.closelyBoxed || !other.closelyBoxed || coincident(face, other, tolerance)) return false
         val (a, b) = face.extent to other.extent
         val square = AXES.any { axis -> apart((a.min dot axis)..(a.max dot axis), (b.min dot axis)..(b.max dot axis)) }
-        if (square || !(face.surface.isSearched || other.surface.isSearched)) return square
+        // Two curved faces are traced too, as a fillet's cylinder and the torus of the arc it runs on into, which share
+        // the section where they join and meet beyond it in curves through that section's sides.
+        val traced = face.surface.isSearched || other.surface.isSearched || (face.surface !is Plane && other.surface !is Plane)
+        if (square || !traced) return square
         return (axesOf(face) + axesOf(other)).any { axis ->
             val (along, otherAlong) = (face.spanAlong(axis) ?: return@any false) to (other.spanAlong(axis) ?: return@any false)
             apart(along, otherAlong)
@@ -1158,8 +1171,8 @@ private fun apexOn(cone: Surface, other: Surface, tolerance: Tolerance): Boolean
 
 /** Where two boxes overlap, grown a little so a curve on the overlap's face is wholly inside it. */
 private fun overlap(a: Aabb, b: Aabb): Aabb {
-    val low = Vec3(maxOf(a.min.x, b.min.x), maxOf(a.min.y, b.min.y), maxOf(a.min.z, b.min.z))
-    val high = Vec3(minOf(a.max.x, b.max.x), minOf(a.max.y, b.max.y), minOf(a.max.z, b.max.z))
+    val low = Vec3(maxOf(a.minX, b.minX), maxOf(a.minY, b.minY), maxOf(a.minZ, b.minZ))
+    val high = Vec3(minOf(a.maxX, b.maxX), minOf(a.maxY, b.maxY), minOf(a.maxZ, b.maxZ))
     val margin = (high - low).length * OVERLAP_MARGIN + OVERLAP_FLOOR
     return Aabb(low - Vec3(margin, margin, margin), high + Vec3(margin, margin, margin))
 }
@@ -1187,7 +1200,7 @@ internal fun disambiguated(faces: List<Face>): List<Face> = faces.groupBy { it.n
     if (same.size == 1) {
         same
     } else {
-        same.sortedWith(compareBy({ it.bounds.min.x }, { it.bounds.min.y }, { it.bounds.min.z }))
+        same.sortedWith(compareBy({ it.bounds.minX }, { it.bounds.minY }, { it.bounds.minZ }))
             .mapIndexed { index, face -> Face(face.surface, face.forward, face.loops, FaceName("$name#$index"), face.origins) }
     }
 }
@@ -1271,10 +1284,23 @@ private fun Surface.sampleBeside(p: Vec3, before: Vec2?, within: Double): Vec2 =
 }
 
 /** Whether an edge of [face] lies more than [precision] past its surface's border, the slope carried on there. */
-private fun liesPast(face: Face, precision: Double): Boolean = face.edges.any { edge ->
-    (0..REACH_SAMPLES).any { k ->
-        face.surface.beyond(edge.curve.point(edge.start + (edge.end - edge.start) * k / REACH_SAMPLES)) >
-            precision
+private fun liesPast(face: Face, precision: Double): Boolean =
+    face.edges.any { edge -> edgePast(face.surface, edge, precision) > precision }
+
+/**
+ * How far [edge] lies past the border of [surface] at most, at [REACH_SAMPLES] steps along it ([beyond]), each sample's
+ * nearest point searched for from the one before ([sampleBeside]), taken where it comes within [precision]: where a
+ * sample lies that near the surface, it lies no further than that past the border, as its nearest over the whole surface
+ * says. Each sample searching the whole surface was a fifth of a cup face's move.
+ */
+private fun edgePast(surface: Surface, edge: Edge, precision: Double): Double {
+    if (surface is Ruled || surface.splineBase == null) {
+        return (0..REACH_SAMPLES).maxOf { k -> surface.beyond(edge.curve.point(edge.start + (edge.end - edge.start) * k / REACH_SAMPLES)) }
+    }
+    var before: Vec2? = null
+    return (0..REACH_SAMPLES).maxOf { k ->
+        val p = edge.curve.point(edge.start + (edge.end - edge.start) * k / REACH_SAMPLES)
+        surface.beyond(p, surface.sampleBeside(p, before, precision).also { before = it })
     }
 }
 

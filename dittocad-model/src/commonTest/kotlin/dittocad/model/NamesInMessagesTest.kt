@@ -88,7 +88,7 @@ class NamesInMessagesTest {
         assertTrue(round, "a loop names its way round: $said")
         // UX-33: a face no longer there named only in words; one there that only a number would say, by its letter.
         assertTrue(said.none { "hole 4" in it || "side 1" in it }, "no face by a number: $said")
-        assertTrue(said.any { it.startsWith("face A cannot move") && "curved" in it }, "a face the kernel names, by its letter: $said")
+        assertTrue(said.any { it.startsWith("face A cannot be cut") && "curved" in it }, "a face the kernel names, by its letter: $said")
     }
 
     @Test

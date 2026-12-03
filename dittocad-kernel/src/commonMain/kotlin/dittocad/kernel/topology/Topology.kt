@@ -705,8 +705,30 @@ class Face internal constructor(
     @Volatile
     internal var isTile: Boolean = false
 
-    /** The pieces a face is worked out in ([tilesOf]); the face itself, where it is not [tiled]. */
-    val tiles: List<Face> get() = work.tiles
+    /**
+     * The pieces a face is worked out in ([tilesOf]); the face itself, where it is not [tiled]. A face sharing the work of
+     * another under another name ([shareWork], a file's solid named into a part) has those pieces under its own name and
+     * as its own: pieces named as the other face's, or the other face itself, made a cut through a ball of a renamed
+     * solid meet itself (RC buggy front suspension, 2026-12-03).
+     */
+    val tiles: List<Face> get() {
+        val shared = work
+        if (shared.face === this) return shared.tiles
+        return ownTiles ?: shared.tiles.map { tile ->
+            if (tile === shared.face) {
+                this
+            } else {
+                Face(tile.surfaceHeld, tile.forward, tile.loops, name, origins).also {
+                    it.isTile = true
+                    it.shareWork(tile)
+                }
+            }
+        }.also { ownTiles = it }
+    }
+
+    // The pieces of a face sharing another's work, under this face's own name ([tiles]).
+    @Volatile
+    private var ownTiles: List<Face>? = null
 
     /** The boundary in the surface's parameters, by which a face on a surface no plane scans is located. */
     internal val rim: ParameterRim get() = work.rim
@@ -1098,7 +1120,11 @@ internal fun <T> reachable(seed: T, neighbours: (T) -> List<T>): List<T> {
     return found
 }
 
-internal class KeptAnswer(val value: Any, val read: Set<Face>)
+/**
+ * An answer kept with a body, and the faces it was read from: held as a plain array, as they are only ever looked
+ * through once ([keptOrCarried]), never as a set of their own.
+ */
+internal class KeptAnswer(val value: Any, val read: Array<Face>)
 
 /**
  * What others worked out of a body, by their own keys, each with the faces it was read from ([keptOrCarried]); one
@@ -1120,8 +1146,8 @@ fun <T : Any> Body.keptOrCarried(key: Any, make: () -> Pair<T, Set<Face>>): T {
         return it.value as T
     }
     val descent = descent
-    val carried = descent?.from?.kept?.get(key)?.takeIf { kept -> descent.gone.none { it in kept.read } }
-    val answer = carried ?: make().let { (value, read) -> KeptAnswer(value, read) }
+    val carried = descent?.from?.kept?.get(key)?.takeIf { kept -> kept.read.none { it in descent.gone } }
+    val answer = carried ?: make().let { (value, read) -> KeptAnswer(value, read.toTypedArray()) }
     answers.kept = answers.kept + (key to answer)
     @Suppress("UNCHECKED_CAST")
     return answer.value as T

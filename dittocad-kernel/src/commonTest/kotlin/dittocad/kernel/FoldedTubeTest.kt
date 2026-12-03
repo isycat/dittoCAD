@@ -24,9 +24,9 @@ class FoldedTubeTest {
         faces.any(a) && faces.any(b)
     }
 
-    private val top = { face: Face -> face.surface !is Cylinder && abs(face.bounds.min.z - 10.0) < 1e-9 }
-    private val front = { face: Face -> face.surface !is Cylinder && abs(face.bounds.max.y) < 1e-9 }
-    private val end = { face: Face -> face.surface !is Cylinder && abs(face.bounds.max.x) < 1e-9 }
+    private val top = { face: Face -> face.surface !is Cylinder && abs(face.bounds.minZ - 10.0) < 1e-9 }
+    private val front = { face: Face -> face.surface !is Cylinder && abs(face.bounds.maxY) < 1e-9 }
+    private val end = { face: Face -> face.surface !is Cylinder && abs(face.bounds.maxX) < 1e-9 }
 
     @Test
     fun aTubeThatComesToAPointRoundFromItsFaceHasItsBendBoundedByTheFace() {

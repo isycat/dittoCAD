@@ -34,11 +34,12 @@ class DrawingOutlinesTest {
     /** The lines of [bodies] seen from [direction], about the origin, hidden ones too; and the projection that made them. */
     private fun projected(bodies: List<Body>, direction: ViewDirection): Pair<List<ViewLine>, Projection> {
         val tessellator = Tessellator(CHORD)
-        val projection = Projection(bodies.map { it to tessellator.mesh(it).orThrow() }, ViewFrame.of(direction), Tolerance.DEFAULT, true)
+        val meshed = bodies.map { SeenSolid(it, null) to tessellator.mesh(it).orThrow() }
+        val projection = Projection(meshed, ViewFrame.of(direction), Tolerance.DEFAULT, true)
         return projection.project().lines.values.flatten() to projection
     }
 
-    private fun bodiesOf(part: Part) = Evaluator().evaluate(part).bodies.values.filterNot { it.isEmpty }
+    private fun bodiesOf(part: Part) = Evaluator().evaluate(part).bodies.values.filterNot { it.isEmpty }.map { it.laidOut() }
 
     /** A ring of radius 15 about the y axis, its tube of radius 5 round a circle at y 10. */
     private val ring = run {

@@ -32,7 +32,7 @@ class DragStepShownTest {
         fun next() = waiting.removeFirst()()
     }
 
-    private fun Session.volume() = MassProperties.of(evaluation.bodies.values.single()).volume
+    private fun Session.volume() = MassProperties.of(evaluation.solids.values.single()).volume
 
     @Test
     fun aStepThatComesAfterALaterOneWasAskedIsShown() {

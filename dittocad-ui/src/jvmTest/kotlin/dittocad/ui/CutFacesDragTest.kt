@@ -38,7 +38,7 @@ class CutFacesDragTest {
         return Session(part, "pockets")
     }
 
-    private fun Session.volume() = evaluation.bodies.values.sumOf { MassProperties.of(it).volume }
+    private fun Session.volume() = evaluation.solids.values.sumOf { MassProperties.of(it).volume }
 
     @Test
     fun everyFaceACutLeavesDragsEachWay() {

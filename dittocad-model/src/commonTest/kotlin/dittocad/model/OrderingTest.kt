@@ -34,7 +34,7 @@ class OrderingTest {
     )
     private val plate = ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "10 mm")
 
-    private fun volumeOf(document: Part): Double = MassProperties.of(Evaluator().evaluate(document).bodies.getValue(BodyId("F2"))).volume
+    private fun volumeOf(document: Part): Double = MassProperties.of(Evaluator().evaluate(document).solids.getValue(BodyId("F2"))).volume
 
     @Test
     fun aHoleAddedBeforeTheBossItCrossesStillCutsTheBoss() {

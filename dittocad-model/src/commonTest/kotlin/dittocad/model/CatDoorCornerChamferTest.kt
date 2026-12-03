@@ -22,7 +22,7 @@ class CatDoorCornerChamferTest {
     private fun volumeWith(inner: List<String>): Pair<Double, List<String>> {
         val document = CAT_DOOR_INNER_CORNER_CHAMFER.replace(corner, inner.joinToString(",") { """{"first": "F2.top", "second": "$it"}""" })
         val evaluation = Evaluator().evaluate(DocumentFormat.decode(document).parts.single())
-        return evaluation.bodies.values.sumOf { it.properties.volume } to evaluation.problems.map { it.said.toString() }
+        return evaluation.solids.values.sumOf { it.properties.volume } to evaluation.problems.map { it.said.toString() }
     }
 
     @Test

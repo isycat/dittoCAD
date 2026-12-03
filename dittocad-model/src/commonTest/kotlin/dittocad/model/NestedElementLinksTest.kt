@@ -55,16 +55,16 @@ class NestedElementLinksTest {
     /** [part] with [element]'s location along Z linked to the plate's top, then the plate made 26 mm thick. */
     private fun linked(part: Part, element: ElementId): Document {
         val evaluation = Evaluator().evaluate(part)
-        val solid = evaluation.bodies.getValue(BodyId(plate.value))
+        val solid = evaluation.solids.getValue(BodyId(plate.value))
         val top = solid.faces.first { it.surface is Plane && it.normalAt(it.edges.first().startVertex.position).z > 0.99 }
         val middle = (solid.bounds.min + solid.bounds.max) * 0.5
         val anchor =
-            assertIs<Anchor.OnFace>(facePointAt(part.id, BodyId(plate.value), top, middle.copy(z = solid.bounds.max.z), evaluation.bodies))
+            assertIs<Anchor.OnFace>(facePointAt(part.id, BodyId(plate.value), top, middle.copy(z = solid.bounds.maxZ), evaluation.solids))
         val handle = SnappedHandle(part.id, HandleOwner.Element(element), listOf(HandleNames.LOCATION[2]))
         return Document.of(part).linkingSnap(SnapLink(handle, anchor)).updatingPart(part.id) { it.withParameter("thickness", "26 mm") }
     }
 
-    private fun footOf(evaluation: dittocad.model.evaluation.Evaluation) = evaluation.bodies.getValue(BodyId(post.value)).bounds.min.z
+    private fun footOf(evaluation: dittocad.model.evaluation.Evaluation) = evaluation.bodies.getValue(BodyId(post.value)).bounds.minZ
 
     @Test
     fun anElementWithinAnotherLinkedToThePlatesTopBringsWhatItHoldsThereInOneEvaluation() {

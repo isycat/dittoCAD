@@ -42,7 +42,7 @@ class FaceMoveTest {
     /** The piece of the notched plate's end face on the low side of the hole. */
     private fun lowPiece(plate: Body) = plate.faces.first { face ->
         val at = face.edges.first().startVertex.position
-        abs(face.normalAt(at).x - 1.0) < 1e-9 && face.bounds.max.y < 20.0
+        abs(face.normalAt(at).x - 1.0) < 1e-9 && face.bounds.maxY < 20.0
     }
 
     /**

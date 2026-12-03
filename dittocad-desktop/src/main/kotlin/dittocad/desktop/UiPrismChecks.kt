@@ -58,8 +58,8 @@ internal fun UiRun.prismOnFace(): String {
 /** Fails unless [prism]'s base is at [base], its volume rising out of it, as it stands [stage]. */
 private fun UiRun.stands(session: Session, prism: FeatureId, base: Vec3, stage: String) {
     val (bottom, centroid) = step("the prism, $stage") {
-        val body = session.evaluation.bodies[BodyId.of(prism)] ?: fail("$name: $stage, the prism makes no volume")
-        body.bounds.min.z to MassProperties.of(body).centroid
+        val body = session.evaluation.solids[BodyId.of(prism)] ?: fail("$name: $stage, the prism makes no volume")
+        body.bounds.minZ to MassProperties.of(body).centroid
     }
     val offBase = Vec3(centroid.x, centroid.y, bottom) - base
     if (offBase.length > CLOSE || centroid.z <= base.z) {

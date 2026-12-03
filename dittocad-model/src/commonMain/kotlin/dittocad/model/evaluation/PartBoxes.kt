@@ -62,7 +62,7 @@ class PartBoxes private constructor(
         fun of(
             document: Document,
             madeOf: (PartId) -> Any,
-            bodiesOf: (PartId) -> Collection<Body>,
+            bodiesOf: (PartId) -> Collection<Volume>,
             placements: Map<PartId, Transform>,
             before: PartBoxes? = null,
             made: Map<PartId, *>? = null,
@@ -113,7 +113,7 @@ class PartBoxes private constructor(
         private fun PartBoxes.again(
             document: Document,
             madeOf: (PartId) -> Any,
-            bodiesOf: (PartId) -> Collection<Body>,
+            bodiesOf: (PartId) -> Collection<Volume>,
             now: Read,
             changed: Set<PartId>,
         ): PartBoxes {
@@ -142,12 +142,12 @@ class PartBoxes private constructor(
         // Every pair whose boxes meet, in the document's order, the boxes swept along x in order of their lowest x: each
         // held only against those it may reach along x, never against every other part.
         private fun allPairs(placed: Map<PartId, Placed>, order: Map<PartId, Int>): List<Pair<PartId, PartId>> {
-            val sorted = placed.entries.sortedBy { it.value.box.min.x }
+            val sorted = placed.entries.sortedBy { it.value.box.minX }
             val pairs = ArrayList<Pair<PartId, PartId>>()
             sorted.forEachIndexed { i, (a, one) ->
                 for (j in i + 1 until sorted.size) {
                     val (b, other) = sorted[j]
-                    if (other.box.min.x > one.box.max.x) break
+                    if (other.box.minX > one.box.maxX) break
                     if (one.box.overlaps(other.box)) pairs += if (order.getValue(a) < order.getValue(b)) a to b else b to a
                 }
             }

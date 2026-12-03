@@ -55,24 +55,24 @@ class SplitFacePlacesTest {
     fun aCornerOfASplitFaceReadsWhatMadeTheFaceAndNotTheCut() {
         val part = part()
         val evaluation = Evaluator().evaluate(part)
-        assertTrue(evaluation.bodies.getValue(body).faces.any { "~" in it.name.value }, "the hole splits a face of the plate")
+        assertTrue(evaluation.solids.getValue(body).faces.any { "~" in it.name.value }, "the hole splits a face of the plate")
         val at = Vec3(70.0, 0.0, 0.0)
-        val corner = assertNotNull(cornerAt(part.id, body, at, evaluation.bodies), "the plate's corner beside the hole")
+        val corner = assertNotNull(cornerAt(part.id, body, at, evaluation.solids), "the plate's corner beside the hole")
         assertEquals(setOf(plate), corner.reads(), "the corner is the plate's, wherever the hole is")
-        assertNear(at, corner.point(evaluation.bodies), "found where it was snapped")
+        assertNear(at, corner.point(evaluation.solids), "found where it was snapped")
         val plateAlone = Part().adding("plate", part.features.first().definition).first
-        assertNear(at, corner.point(Evaluator().evaluate(plateAlone).bodies), "and without the hole")
+        assertNear(at, corner.point(Evaluator().evaluate(plateAlone).solids), "and without the hole")
     }
 
     @Test
     fun aPointOnASplitFaceReadsWhatMadeTheFaceAndNotTheCut() {
         val part = part()
         val evaluation = Evaluator().evaluate(part)
-        val piece = evaluation.bodies.getValue(body).faces.first { "~" in it.name.value }
+        val piece = evaluation.solids.getValue(body).faces.first { "~" in it.name.value }
         val at = Vec3(70.0, 4.0, 10.0)
-        val onFace = assertNotNull(facePointAt(part.id, body, piece, at, evaluation.bodies), "a point on a piece of the split end")
+        val onFace = assertNotNull(facePointAt(part.id, body, piece, at, evaluation.solids), "a point on a piece of the split end")
         assertEquals(setOf(plate), onFace.reads())
-        assertNear(at, onFace.point(evaluation.bodies), "found where it was snapped")
+        assertNear(at, onFace.point(evaluation.solids), "found where it was snapped")
     }
 
     @Test
@@ -80,7 +80,7 @@ class SplitFacePlacesTest {
         val part = part()
         val evaluation = Evaluator().evaluate(part)
         val along = assertNotNull(
-            edgePointAt(part.id, body, Vec3(70.0, 6.0, 0.0), 1.0, evaluation.bodies),
+            edgePointAt(part.id, body, Vec3(70.0, 6.0, 0.0), 1.0, evaluation.solids),
             "the trimmed bottom edge",
         )
         assertTrue(hole in along.reads(), "where it lies along the edge depends on the hole")

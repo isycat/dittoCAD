@@ -32,7 +32,7 @@ class NotchedBlendTest {
     private fun Session.topEdges(): List<EdgeKey> =
         Pickables(view.shown).edges.map { it.key }.filter { key -> key.faces.any { it.value == "F1.top" } }
 
-    private fun Session.faces() = evaluation.bodies.values.single().faces.size
+    private fun Session.faces() = evaluation.solids.values.single().faces.size
 
     @Test
     fun everyTopEdgeIsBlendedTheShortOnesBesideTheNotchAmongThem() {

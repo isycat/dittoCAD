@@ -40,7 +40,7 @@ private fun Session.boundsOf(parts: List<PartId>): Aabb? = parts.flatMap { part 
 
 /** Along X, a whole number of millimetres, half as far again as [bounds] is wide, so a copy stands apart from it. */
 private fun besides(bounds: Aabb?): Transform {
-    val wide = bounds?.let { it.max.x - it.min.x } ?: 0.0
+    val wide = bounds?.let { it.maxX - it.minX } ?: 0.0
     return Transform.translation(Vec3(ceil(wide * COPY_SPREAD).coerceAtLeast(1.0), 0.0, 0.0))
 }
 

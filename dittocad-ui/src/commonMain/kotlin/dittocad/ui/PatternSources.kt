@@ -101,7 +101,7 @@ private fun Session.takeWay(name: String, sources: PatternSources) {
 internal fun Session.mirrorParts() {
     val sources = partsToPattern() ?: return
     val bounds = boundsOf(sources)
-    val at = bounds?.let { ceil(it.max.x + (it.max.x - it.min.x) * MIRROR_CLEAR) } ?: 0.0
+    val at = bounds?.let { ceil(it.maxX + (it.maxX - it.minX) * MIRROR_CLEAR) } ?: 0.0
     val name = freeName(MIRROR, document.patterns.map { it.name })
     val way = PatternWay.Mirror(listOf(1.0, 0.0, 0.0), startingSize(at))
     changeDocument(document.patterningParts(sources.parts, name, way, sources.assemblies))

@@ -52,10 +52,10 @@ class LinkedRunsTest {
     /** A place on the plate's top, among [part]'s bodies. */
     private fun plateTop(part: Part): Anchor.OnFace {
         val evaluation = Evaluator().evaluate(part)
-        val solid = evaluation.bodies.getValue(BodyId(plate.value))
+        val solid = evaluation.solids.getValue(BodyId(plate.value))
         val top = solid.faces.first { it.surface is Plane && it.normalAt(it.edges.first().startVertex.position).z > 0.99 }
         val point = solid.bounds.max.copy(x = 500.0, y = 20.0)
-        return assertIs(facePointAt(part.id, BodyId(plate.value), top, point, evaluation.bodies))
+        return assertIs(facePointAt(part.id, BodyId(plate.value), top, point, evaluation.solids))
     }
 
     /** [part] with each of [elements]' location along Z linked to the plate's top, then the plate made 26 mm thick. */
@@ -113,7 +113,7 @@ class LinkedRunsTest {
         assertEquals(8, evaluation.links.held.size, "the window has no link left to follow")
         part.features.filter { it.element in elements }.forEach { post ->
             assertEquals("26 mm", (evaluation.solved.getValue(post.id).definition as ExtrudeFeature).distance)
-            assertEquals(26.0, evaluation.bodies.getValue(BodyId(post.id.value)).bounds.max.z, 1e-9, "its top on the plate's")
+            assertEquals(26.0, evaluation.bodies.getValue(BodyId(post.id.value)).bounds.maxZ, 1e-9, "its top on the plate's")
         }
     }
 
@@ -137,6 +137,6 @@ class LinkedRunsTest {
         val (runs, evaluation) = runsOf(part, document)
         assertEquals(2, runs, "one run finding them all, one with them made")
         assertEquals(8, evaluation.links.held.size, "the window has no link left to follow")
-        posts.forEach { assertEquals(26.0, evaluation.bodies.getValue(BodyId(it.value)).bounds.max.z, 1e-9, "its top on the plate's") }
+        posts.forEach { assertEquals(26.0, evaluation.bodies.getValue(BodyId(it.value)).bounds.maxZ, 1e-9, "its top on the plate's") }
     }
 }

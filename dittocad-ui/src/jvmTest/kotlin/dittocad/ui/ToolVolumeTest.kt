@@ -124,8 +124,8 @@ class ToolVolumeTest {
         val shown = sample.view.shown
         val aim = Aim(shown, Picking(shown), sample.view.camera, WIDTH to HEIGHT, SNAP)
         val edges = Pickables(shown).edges.filter { it.key.body == "F1" }
-        val behind = edges.first { it.key.edge.bounds.min.y > BACK && it.key.edge.bounds.max.z < BOTTOM }
-        val front = edges.first { it.key.edge.bounds.max.y < FRONT && it.key.edge.bounds.min.z > TOP }
+        val behind = edges.first { it.key.edge.bounds.minY > BACK && it.key.edge.bounds.maxZ < BOTTOM }
+        val front = edges.first { it.key.edge.bounds.maxY < FRONT && it.key.edge.bounds.minZ > TOP }
         val hidden = runsOf(behind.points, aim)
         assertTrue(hidden.isNotEmpty() && hidden.none { it.seen }, "the plate's bottom back edge, all behind the plate")
         val seen = runsOf(front.points, aim)

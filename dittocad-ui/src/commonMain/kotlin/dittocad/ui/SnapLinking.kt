@@ -27,6 +27,7 @@ import dittocad.model.evaluation.edgePointAt
 import dittocad.model.evaluation.faceMoving
 import dittocad.model.evaluation.facePointAt
 import dittocad.model.evaluation.featuresIn
+import dittocad.model.evaluation.laidOutView
 import dittocad.model.evaluation.linkReads
 import dittocad.model.evaluation.linkWouldCycle
 import dittocad.model.evaluation.orderOf
@@ -202,7 +203,8 @@ internal fun Session.following(document: Document, link: SnapLink): Document? {
 }
 
 /** Where [link]'s place is in its part's evaluation shown now; null while what it names is not there. */
-private fun Session.placeNow(link: SnapLink): Vec3? = resultOf(link.to.part).evaluation.let { link.to.point(it.bodies, it.datums) }
+private fun Session.placeNow(link: SnapLink): Vec3? =
+    resultOf(link.to.part).evaluation.let { link.to.point(it.bodies.laidOutView(), it.datums) }
 
 /** Whether the engine solved [link] as it went: in its part's evaluation, or where it placed the parts. */
 private fun Session.heldByEngine(link: SnapLink): Boolean =
@@ -333,8 +335,8 @@ private fun Session.anchorOf(target: SnapTarget, bodyRefused: (PartId, BodyId) -
     return parts.firstNotNullOfOrNull { part ->
         val bodies = resultOf(part).evaluation.bodies
         val near = bodies.filterKeys { !bodyRefused(part, it) }
-        anchorIn(part, near, target)?.takeIf { anchor ->
-            !refused(part, anchor) && anchor.point(bodies)?.let { (it - target.point).length <= NEAR } == true
+        anchorIn(part, near.laidOutView(), target)?.takeIf { anchor ->
+            !refused(part, anchor) && anchor.point(bodies.laidOutView())?.let { (it - target.point).length <= NEAR } == true
         }
     }
 }

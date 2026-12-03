@@ -49,7 +49,7 @@ class CuttingPlaneCommandTest {
     private val behind = pieceId(plane, BodyId("F1"), Side.BEHIND, 1)
     private val inFront = pieceId(plane, BodyId("F1"), Side.IN_FRONT, 1)
 
-    private fun volume(session: Session, body: BodyId) = MassProperties.of(session.evaluation.bodies.getValue(body)).volume
+    private fun volume(session: Session, body: BodyId) = MassProperties.of(session.evaluation.solids.getValue(body)).volume
 
     private fun assertNear(expected: Double, actual: Double, what: String) =
         assertTrue(abs(expected - actual) <= 1e-9 * maxOf(1.0, abs(expected)), "$what: expected $expected, got $actual")
@@ -218,7 +218,7 @@ class CuttingPlaneCommandTest {
         val plate = ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "10 mm")
         val post = ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "30 mm")
         val session = Session(Part().adding("plate", plate).first.adding("post", post).first, "plate")
-        val top = session.evaluation.bodies.getValue(BodyId("F1")).faces.single { it.name.value == "F1.top" }
+        val top = session.evaluation.solids.getValue(BodyId("F1")).faces.single { it.name.value == "F1.top" }
         session.view.select(Selection.Faces(listOf(FaceKey("F1", top))))
         assertTrue(Workspace(session).runCommand(Commands.CUT_WITH_FACE))
         val made = session.part.features.last()

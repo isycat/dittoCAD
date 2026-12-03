@@ -31,10 +31,10 @@ class BlendFacesTest {
 
     private fun evaluate(part: Part): Evaluation = Evaluator().evaluate(part).also { evaluation ->
         assertEquals(emptyList(), evaluation.problems)
-        evaluation.bodies.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
+        evaluation.solids.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
     }
 
-    private fun volume(part: Part) = MassProperties.of(evaluate(part).bodies.getValue(BodyId("F1"))).volume
+    private fun volume(part: Part) = MassProperties.of(evaluate(part).solids.getValue(BodyId("F1"))).volume
 
     private fun assertNear(expected: Double, actual: Double, what: String) =
         assertTrue(abs(expected - actual) <= 1e-6 * maxOf(1.0, abs(expected)), "$what: expected $expected, got $actual")
@@ -66,7 +66,7 @@ class BlendFacesTest {
         ).first
         val byFace = notched.blending(BlendFeature(emptyList(), "1 mm", faces = listOf(top)))
         val byEdges = notched.blending(BlendFeature(topEdges, "1 mm"))
-        val round = evaluate(byFace).bodies.getValue(BodyId("F1")).faces.filter { it.name.value.startsWith("F3[") }
+        val round = evaluate(byFace).solids.getValue(BodyId("F1")).faces.filter { it.name.value.startsWith("F3[") }
         assertTrue(volume(byFace) < volume(byEdges), "the notch's edges round the top are blended too")
         assertTrue(round.size > topEdges.size, "a round face for each edge round the top, the notch's among them: ${round.size}")
     }
@@ -113,7 +113,7 @@ class BlendFacesTest {
             "corner",
             BlendFeature(listOf(EdgeReference(FaceReference("F1.side0"), FaceReference("F1.side1"))), "5 mm"),
         ).first
-        val arcFace = evaluate(rounded).bodies.getValue(BodyId("F1")).faces.single { it.name.value.startsWith("F2") }.name.value
+        val arcFace = evaluate(rounded).solids.getValue(BodyId("F1")).faces.single { it.name.value.startsWith("F2") }.name.value
         val first = EdgeReference(FaceReference("F1.side0"), top)
         val three = listOf(first, EdgeReference(FaceReference("F1.side1"), top), EdgeReference(FaceReference(arcFace), top))
         // As a file of format 133 wrote it, with the switch on.

@@ -25,7 +25,7 @@ class PickedInElementConstructionTest {
     }
 
     private fun Session.corners(): List<Vec3> =
-        evaluation.bodies.values.single().faces.flatMap { face -> face.edges.map { it.startVertex.position } }.distinct()
+        evaluation.solids.values.single().faces.flatMap { face -> face.edges.map { it.startVertex.position } }.distinct()
 
     @Test
     fun aPointPickedOnACornerLiesOnThatCorner() {

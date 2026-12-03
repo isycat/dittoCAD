@@ -53,7 +53,7 @@ class FaceLinkTest {
     private fun evaluate(part: Part): Evaluation = Evaluator().evaluate(part)
 
     private fun volumeOf(evaluation: Evaluation, feature: FeatureId): Double =
-        MassProperties.of(evaluation.bodies.getValue(BodyId(feature.value))).volume
+        MassProperties.of(evaluation.solids.getValue(BodyId(feature.value))).volume
 
     private fun assertNear(expected: Double, actual: Double, what: String) =
         assertTrue(abs(expected - actual) <= 1e-9 * maxOf(1.0, abs(expected)), "$what: expected $expected, got $actual")
@@ -63,7 +63,7 @@ class FaceLinkTest {
         val evaluation = evaluate(part())
         assertEquals(emptyList(), evaluation.problems)
         assertNear(10.0 * 10.0 * 3.0, volumeOf(evaluation, raised), "the block on the pocket's floor")
-        assertNear(5.0, evaluation.bodies.getValue(BodyId("F3")).bounds.min.z, "it stands on the floor")
+        assertNear(5.0, evaluation.bodies.getValue(BodyId("F3")).bounds.minZ, "it stands on the floor")
         assertTrue(part().isLinked(raised))
     }
 
@@ -83,7 +83,7 @@ class FaceLinkTest {
     fun theLinkFollowsTheFaceWhereAnEditMovesIt() {
         val moved = evaluate(part("20 mm"))
         val box = moved.bodies.getValue(BodyId("F3")).bounds
-        assertNear(20.0, box.min.x, "the block moved with the pocket")
+        assertNear(20.0, box.minX, "the block moved with the pocket")
         assertNear(10.0 * 10.0 * 3.0, volumeOf(moved, raised), "the block")
     }
 
@@ -97,7 +97,7 @@ class FaceLinkTest {
         val stays = evaluate(unlinked.updating(pocket) { part("100 mm").feature(pocket) })
         assertIs<FeatureOutcome.Done>(stays.outcomes[raised])
         assertNear(10.0 * 10.0 * 3.0, volumeOf(stays, raised), "the unlinked block keeps its place")
-        assertNear(10.0, stays.bodies.getValue(BodyId("F3")).bounds.min.x, "where the floor was")
+        assertNear(10.0, stays.bodies.getValue(BodyId("F3")).bounds.minX, "where the floor was")
         assertNull(unlinked.unlinked(raised, evaluation), "an unlinked extrusion has nothing to unlink")
         assertNull(part("100 mm").unlinked(raised, evaluate(part("100 mm"))), "nor one whose face is not there")
     }

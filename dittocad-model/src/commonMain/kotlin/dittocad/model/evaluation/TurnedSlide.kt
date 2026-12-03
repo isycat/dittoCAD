@@ -50,11 +50,10 @@ class TurnedSlide internal constructor(val slide: Vec3, val out: Vec3) {
 fun Feature.turnedSlideOf(face: FaceReference, body: BodyId?, place: Transform, evaluation: Evaluation): TurnedSlide? {
     val turns = rotationsHeld.filter { it.face == face }
     val values = evaluation.parameters.inScope
-    val reached = RunSoFar(evaluation.bodies, place, values, { _, _ -> null }, applied = true, datums = evaluation.datums)
+    val reached = RunSoFar(evaluation.bodies.laidOutView(), place, values, { _, _ -> null }, applied = true, datums = evaluation.datums)
     val made = flatFaceOf(face, body, reached)?.takeIf { turns.isNotEmpty() } ?: return null
-    val on = evaluation.bodies.values.firstOrNull { made in it.faces }
-    val carry = motionIn(place, values, evaluation.bodies, evaluation.datums)?.from(place)
-    return if (on == null || carry == null) null else turnedSlideOf(turns, on to made, carry, reached)
+    val carry = motionIn(place, values, reached.bodies, evaluation.datums)?.from(place) ?: return null
+    return turnedSlideOf(turns, made, carry, reached)
 }
 
 /**
@@ -62,17 +61,17 @@ fun Feature.turnedSlideOf(face: FaceReference, body: BodyId?, place: Transform, 
  * taking what its holder writes to where the face is made; null where it turns about a line of its own other than as
  * its last turn, or a corner meets other than one straight edge.
  */
-internal fun turnedSlideOf(turns: List<FaceRotation>, face: Pair<Body, Face>, carry: OwnMotion, reached: RunSoFar): TurnedSlide? {
+internal fun turnedSlideOf(turns: List<FaceRotation>, face: StandingFace, carry: OwnMotion, reached: RunSoFar): TurnedSlide? {
     // The holder's own motion, where its scope stands: its faces turn before it carries them.
     val back = reached.place after carry.back
     val own = turns.filter { it.face in it.about.faces }
     // A turn about a line of the face's own is measured once the face stands turned so: only the last may be one.
     if (own.size > 1 || own.any { it != turns.last() }) return null
     val turned = turns.fold(Transform.IDENTITY) { so, turn -> (linearOf(turn, back, reached) ?: return null) after so }
-    val (body, made) = face
-    val normal = made.normalAt(middleOf(made)).normalized()
+    // Read where the face's solid stands, the slide carried into the part as the normal is.
+    val normal = face.normal.normalized()
     val out = if (own.isEmpty()) 1.0 else ownLineOut(own.single(), face, normal, reached)
-    val slide = slideOf(body, made, normal)
+    val slide = slideOf(face, normal)
     return if (slide == null || out == null) {
         null
     } else {
@@ -87,19 +86,17 @@ internal fun turnedSlideOf(turns: List<FaceRotation>, face: Pair<Body, Face>, ca
  * slides as the corners do along the edges round it; the face turns about the line there. Null where the line is not
  * there, the neighbour is not flat, or the line would not slide so.
  */
-private fun ownLineOut(turn: FaceRotation, face: Pair<Body, Face>, normal: Vec3, reached: RunSoFar): Double? {
+private fun ownLineOut(turn: FaceRotation, face: StandingFace, normal: Vec3, reached: RunSoFar): Double? {
     val angle = angleOf(turn, reached) ?: return null
     return when (val about = turn.about) {
         is RotationAxis.Edge -> lineOfEdge(about.edge, reached.bodies)?.direction?.let { along ->
             val beside = FaceName(listOf(about.edge.first, about.edge.second).first { it != turn.face }.value)
-            val flat = reached.bodies.values.firstNotNullOfOrNull { body ->
-                body.faceCalled(beside)
-            }?.surface as? Plane
+            val flat = reached.bodies.foundStanding({ body -> (body.faceCalled(beside)?.surface as? Plane)?.frame?.z }) { direction(it) }
             // The edge slides across itself within the neighbour's plane.
-            flat?.let { edgeSlideOut(flat.frame.z cross along, normal, Transform.rotation(along, -angle).direction(normal)) }
+            flat?.let { edgeSlideOut(flat cross along, normal, Transform.rotation(along, -angle).direction(normal)) }
         }
         is RotationAxis.OwnAxis -> ownAxisOf(about, reached.bodies)?.direction?.let { along ->
-            slideOf(face.first, face.second, Transform.rotation(along, -angle).direction(normal))?.let { it dot normal }
+            slideOf(face, Transform.rotation(along, -angle).direction(normal))?.let { it dot normal }
         }
         else -> null
     }
@@ -121,6 +118,14 @@ private fun outAlong(slide: Vec3, move: Vec3, directions: List<Vec3>): Double? {
     val out = (move dot axis) / (slide dot axis)
     return out.takeIf { directions.all { abs((slide dot it) * out - (move dot it)) <= MET } }
 }
+
+/**
+ * How far [standing]'s middle moves, in the part, as its plane goes out a unit along [normal], a way in the part, each
+ * corner sliding along the one other edge that meets it on its solid, read where that stands; null where a corner meets
+ * none, more than one, or a curved one, or one along the face.
+ */
+private fun slideOf(standing: StandingFace, normal: Vec3): Vec3? =
+    slideOf(standing.on.solid, standing.face, standing.on.backAlong(normal))?.let(standing.on::direction)
 
 /**
  * How far [face]'s middle moves as its plane goes out a unit along [normal], each corner sliding along the one other

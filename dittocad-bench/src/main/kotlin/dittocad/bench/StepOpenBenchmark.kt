@@ -142,7 +142,7 @@ private fun opened(text: String, name: String, chord: Double) {
     val document = read.document
     val evaluator = read.solids ?: Evaluator(tasks = Together)
     val bodies = document.parts.flatMap { evaluator.evaluate(document, it.id).bodies.values }
-    val sources = bodies.map { it.motion?.source ?: it }.distinct()
+    val sources = bodies.map { it.solidRead() }.distinct()
     Together.all(sources.map { body -> { Tessellator(chord, tasks = Together).mesh(body) } })
 }
 

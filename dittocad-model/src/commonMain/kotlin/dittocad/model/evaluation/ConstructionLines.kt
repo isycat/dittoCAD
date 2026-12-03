@@ -19,7 +19,8 @@ import kotlin.math.abs
  * [datum] says; null while the face is not there or is not round, which [noAxis] says.
  */
 internal fun lineOnAxis(datum: Datum.OnAxis, linkable: Map<BodyId, Body>): DatumGeometry.Line? =
-    datum.link.faces(linkable).firstNotNullOfOrNull(::axisOf)?.let { running(it.origin, it.direction, datum.runs) }
+    datum.link.facesStanding(linkable)?.let { (faces, on) -> faces.firstNotNullOfOrNull(::axisOf)?.let(on::line) }
+        ?.let { running(it.origin, it.direction, datum.runs) }
 
 /**
  * Where construction geometry that finds its own place on the model lies among [linkable], with [parameters] in scope: a

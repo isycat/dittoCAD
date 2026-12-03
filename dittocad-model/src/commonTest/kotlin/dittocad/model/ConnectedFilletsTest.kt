@@ -45,7 +45,7 @@ class ConnectedFilletsTest {
                 val part = filleted(radii, order, priorities)
                 val evaluation = Evaluator().evaluate(part)
                 assertTrue(evaluation.problems.isEmpty(), "$order $priorities: ${evaluation.problems}")
-                val body = evaluation.bodies.values.single()
+                val body = evaluation.solids.values.single()
                 assertEquals(1, body.faces.count { it.surface is SetbackPatch }, "$order $priorities: one set-back corner")
                 // Each row's fillet face is named after that row.
                 order.forEachIndexed { rank, index ->
@@ -56,7 +56,7 @@ class ConnectedFilletsTest {
                 MassProperties.of(body).volume
             }
         }
-        val box = Evaluator().evaluate(Part().adding("block", block).first).bodies.values.single()
+        val box = Evaluator().evaluate(Part().adding("block", block).first).solids.values.single()
         val radiiOf = edges.zip(listOf(2.0, 3.0, 4.0)).associate { (edge, radius) ->
             Blends.edgesBetween(box, FaceName(edge.first.value), FaceName(edge.second.value)).single() to radius
         }
@@ -69,6 +69,6 @@ class ConnectedFilletsTest {
     fun filletsOfOneRadiusMeetingAtACornerMeetInABall() {
         val evaluation = Evaluator().evaluate(filleted(listOf("3 mm", "3 mm", "3 mm"), listOf(2, 0, 1)))
         assertTrue(evaluation.problems.isEmpty(), "${evaluation.problems}")
-        assertEquals(1, evaluation.bodies.values.single().faces.count { it.surface is Sphere }, "one ball at the corner")
+        assertEquals(1, evaluation.solids.values.single().faces.count { it.surface is Sphere }, "one ball at the corner")
     }
 }

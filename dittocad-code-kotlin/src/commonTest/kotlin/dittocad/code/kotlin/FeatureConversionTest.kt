@@ -48,7 +48,7 @@ class FeatureConversionTest {
     private fun volumeOf(part: Part): Double {
         val evaluation = Evaluator(scripts = scripts).evaluate(part)
         assertEquals(emptyList(), evaluation.problems)
-        return evaluation.bodies.values.sumOf { MassProperties.of(it).volume }
+        return evaluation.solids.values.sumOf { MassProperties.of(it).volume }
     }
 
     private fun converted(part: Part, feature: FeatureId = plate): Part {

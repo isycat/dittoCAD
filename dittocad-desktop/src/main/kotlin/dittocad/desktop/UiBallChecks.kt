@@ -29,7 +29,7 @@ internal fun UiRun.ballOneFace(): String {
         session
     }
     settled(session, "the ball made").takeIf { it.isNotEmpty() }?.let { fail("$name: ${it.joinToString("; ")}") }
-    val ball = step("the ball's volume") { session.evaluation.bodies.entries.singleOrNull()?.value }
+    val ball = step("the ball's volume") { session.evaluation.solids.entries.singleOrNull()?.value }
         ?: fail("$name: the ball made no one volume")
     if (ball.faces.size != 1 || ball.edges.isNotEmpty()) {
         fail("$name: the ball has ${ball.faces.size} faces and ${ball.edges.size} edges, not one face and none")

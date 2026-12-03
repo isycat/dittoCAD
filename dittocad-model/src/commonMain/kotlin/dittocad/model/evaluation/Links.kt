@@ -71,7 +71,8 @@ fun Part.unlinked(feature: FeatureId, evaluation: Evaluation): Part? =
  * The plane of the flat face [link] finds among [bodies], as a sketch drawn on it sees it: the face's own axes, its
  * normal pointing out of the body. Null where no such face is there, or the face is not flat.
  */
-internal fun planeOf(link: FaceLink, bodies: Map<BodyId, Body>): Frame? = link.faces(bodies).firstOrNull()?.let(::planeOf)
+internal fun planeOf(link: FaceLink, bodies: Map<BodyId, Body>): Frame? =
+    link.firstStanding(bodies)?.let { standing -> planeOf(standing.face)?.let(standing.on::plane) }
 
 /** The plane of the flat [face], its normal pointing out of the body; null where the face is not flat. */
 internal fun planeOf(face: dittocad.kernel.topology.Face): Frame? {

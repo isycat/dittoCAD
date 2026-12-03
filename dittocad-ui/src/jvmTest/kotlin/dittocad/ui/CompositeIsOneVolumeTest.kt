@@ -42,7 +42,7 @@ class CompositeIsOneVolumeTest {
             face.face.normalAt(face.face.edges.first().startVertex.position).x < -0.99
     }
 
-    private fun Session.volume() = evaluation.bodies.values.sumOf { MassProperties.of(it).volume }
+    private fun Session.volume() = evaluation.solids.values.sumOf { MassProperties.of(it).volume }
 
     @Test
     fun aFacePickedLightsTheCompositeAndNoChild() {

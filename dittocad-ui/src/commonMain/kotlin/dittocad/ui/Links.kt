@@ -34,6 +34,7 @@ import dittocad.model.document.SnapLink
 import dittocad.model.document.snapLinksOf
 import dittocad.model.evaluation.SketchPoints
 import dittocad.model.evaluation.frozenOf
+import dittocad.model.evaluation.laidOutView
 import dittocad.model.evaluation.linksOf
 import dittocad.model.evaluation.notHolding
 import dittocad.model.evaluation.relinking
@@ -101,7 +102,9 @@ fun SnapLinkRows(session: Session, links: List<SnapLink>) = links.forEach { link
         UnlinkButton { session.unlinkSnap(link) }
     }
     // A part that cannot hold says so here, with why; it holds again once what it is tied to is back.
-    session.resultOf(link.to.part).evaluation.let { link.notHolding(it.bodies, it.datums, SketchPoints.of(it.sketches)) }?.let { problem ->
+    session.resultOf(link.to.part).evaluation.let {
+        link.notHolding(it.bodies.laidOutView(), it.datums, SketchPoints.of(it.sketches))
+    }?.let { problem ->
         Text(
             "Not holding: ${problem.message}",
             style = MaterialTheme.typography.bodySmall,

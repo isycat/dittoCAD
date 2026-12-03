@@ -5,7 +5,6 @@ import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
-import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
@@ -25,10 +24,13 @@ import dittocad.model.document.rotatingFace
 import dittocad.model.document.rotationHolderOf
 import dittocad.model.evaluation.Locating
 import dittocad.model.evaluation.OwnMotion
+import dittocad.model.evaluation.StandingFace
 import dittocad.model.evaluation.TurnedSlide
+import dittocad.model.evaluation.laidOutView
 import dittocad.model.evaluation.levelFor
 import dittocad.model.evaluation.middleOf
 import dittocad.model.evaluation.motionIn
+import dittocad.model.evaluation.standingAs
 import dittocad.model.evaluation.turnedSlideOf
 
 /*
@@ -37,11 +39,14 @@ import dittocad.model.evaluation.turnedSlideOf
  * cut of it alone; never an element of its own.
  */
 
-/** [mover]'s face as the part being edited has it now, on its own body where it names one; null where it is not there. */
-internal fun Session.faceOf(mover: Mover.Face): Pair<BodyId, Face>? {
+/**
+ * [mover]'s face as the part being edited has it now, on its own body where it names one, read where that body's solid
+ * stands, nothing laid out; null where it is not there.
+ */
+internal fun Session.faceOf(mover: Mover.Face): Pair<BodyId, StandingFace>? {
     val name = FaceName(mover.face.value)
-    return madeFrom.evaluation.bodies.entries.filter { mover.body == null || it.key == mover.body }.firstNotNullOfOrNull { (id, body) ->
-        body.faceNamed(name)?.let { id to it }
+    return madeFrom.evaluation.bodies.entries.filter { mover.body == null || it.key == mover.body }.firstNotNullOfOrNull { (id, volume) ->
+        volume.solid.faceNamed(name)?.let { id to StandingFace(it, volume.standingAs(id)) }
     }
 }
 
@@ -81,7 +86,7 @@ private fun Session.slideOf(part: Part, mover: Mover.Face, holder: Feature?): Tu
 private fun Session.carryOf(part: Part, mover: Mover.Face, holder: Feature?): OwnMotion {
     val values = madeFrom.evaluation.parameters.inScope
     val scope = Locating.frameOf(part, scopeOf(part, mover), values)
-    val own = holder?.motionIn(scope, values, madeFrom.evaluation.bodies, madeFrom.evaluation.datums) ?: OwnMotion.NONE
+    val own = holder?.motionIn(scope, values, madeFrom.evaluation.bodies.laidOutView(), madeFrom.evaluation.datums) ?: OwnMotion.NONE
     return own.from(scope)
 }
 
@@ -102,10 +107,11 @@ internal fun Session.facePlaceOf(mover: Mover.Face, document: Document): Transfo
  * it goes where the face goes however its edges are split.
  */
 internal fun Session.faceOriginOf(mover: Mover.Face): Vec3 {
-    val face = faceOf(mover)?.second ?: return Vec3.ZERO
+    val standing = faceOf(mover)?.second ?: return Vec3.ZERO
+    val face = standing.face
     val middle = middleOf(face)
-    val axis = (face.surface as? Cylinder)?.frame ?: return middle
-    return axis.origin + axis.z * ((middle - axis.origin) dot axis.z)
+    val axis = (face.surface as? Cylinder)?.frame ?: return standing.on.point(middle)
+    return standing.on.point(axis.origin + axis.z * ((middle - axis.origin) dot axis.z))
 }
 
 /** [document] with [mover]'s face carried by [by], in the view's coordinates: its location set so. */
@@ -162,4 +168,4 @@ internal fun Session.openFaceMove(handle: ToolHandle) {
 
 /** Whether [tool] rotates what it moves: a face only where it is flat, as a round face's rotation is not made. */
 internal fun Session.rotates(tool: MoveTool): Boolean =
-    tool.movers.none { mover -> mover is Mover.Face && faceOf(mover)?.second?.surface !is dittocad.kernel.geometry.Plane }
+    tool.movers.none { mover -> mover is Mover.Face && faceOf(mover)?.second?.face?.surface !is dittocad.kernel.geometry.Plane }

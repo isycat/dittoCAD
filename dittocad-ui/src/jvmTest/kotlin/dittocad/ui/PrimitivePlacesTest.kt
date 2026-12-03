@@ -35,11 +35,11 @@ class PrimitivePlacesTest {
         return session.part.features.last().id
     }
 
-    private fun mass(feature: FeatureId) = MassProperties.of(session.evaluation.bodies.getValue(BodyId.of(feature)))
+    private fun mass(feature: FeatureId) = MassProperties.of(session.evaluation.solids.getValue(BodyId.of(feature)))
 
     /** The flat face of [feature]'s volume square to Z, at [z]. */
     private fun faceAt(feature: FeatureId, z: Double): FaceKey = session.scene.faces.single { key ->
-        key.body == BodyId.of(feature).value && (key.face.surface as? Plane)?.frame?.let {
+        key.body == BodyId.of(feature).value && key.plane?.frame?.let {
             abs(abs(it.z.z) - 1) < NEAR && abs(it.origin.z - z) < NEAR
         } == true
     }
@@ -123,7 +123,7 @@ class PrimitivePlacesTest {
         session.setSize(prism, ToolInput.Size(SizeField.ANGLE, "0 deg"), "45 deg")
         // A square of half-diagonal 10 turned 45 degrees: its sides along X and Y, 2 * 10 / sqrt(2) long.
         assertEquals(200.0 * 20, mass(prism).volume, 1e-6)
-        val body = session.evaluation.bodies.getValue(BodyId.of(prism))
+        val body = session.evaluation.solids.getValue(BodyId.of(prism))
         val xs = body.vertices.map { it.position.x }
         assertEquals(10 / sqrt(2.0), xs.max(), 1e-9, "its sides square to X once turned")
     }

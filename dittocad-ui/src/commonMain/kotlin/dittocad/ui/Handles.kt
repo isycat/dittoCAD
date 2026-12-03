@@ -43,6 +43,10 @@ import dittocad.model.evaluation.placement
 import dittocad.model.evaluation.planeOf
 import dittocad.viewport.FaceKey
 import dittocad.viewport.InPart
+import dittocad.viewport.drawnAlong
+import dittocad.viewport.drawnAt
+import dittocad.viewport.standingAlong
+import dittocad.viewport.standingAt
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -285,8 +289,13 @@ sealed interface Target {
     data class Half(val at: dittocad.model.document.FaceReference) : Target
 }
 
-/** Whether [this] number is where a sketch's point is or how big its free circle is, kept as a number, not written. */
-private val Target.isPlace: Boolean get() = this is Target.Of && (inner is Target.SketchPoint || inner is Target.SketchRadius)
+/**
+ * Whether [this] number is where a sketch's point is or how big its free circle is, kept as a number, not written; or
+ * where a handle moving things along a way stands, which only says how far to carry them: rounded, it carries them
+ * by the rounding as well.
+ */
+private val Target.isPlace: Boolean get() =
+    this is Target.Along || (this is Target.Of && (inner is Target.SketchPoint || inner is Target.SketchRadius))
 
 /** [millimetres] in full, as a place is kept. */
 private fun placeOf(millimetres: Double) = "$millimetres mm"
@@ -557,19 +566,25 @@ private fun drawnAt(extrude: ExtrudeFeature, numbers: Numbers): Pair<Frame, Vec3
  * pointing the way the face moves out; without a mesh, where it is.
  */
 fun handlesMoving(face: FaceKey, handles: List<Handle>, mesh: FaceMesh?): List<Handle> = handles.mapNotNull { handle ->
+    // Worked out where the face's solid stands, the handle carried there from where it is drawn, and drawn back.
     val surface = face.face.surface
-    val normal = surface.normal(surface.parameters(handle.at))
-    val moves = abs(surface.signedDistance(handle.at)) <= ON_FACE && abs(normal dot handle.direction) >= ALONG_NORMAL
+    val (at, along) = face.standingAt(handle.at) to face.standingAlong(handle.direction)
+    val normal = surface.normal(surface.parameters(at))
+    val moves = abs(surface.signedDistance(at)) <= ON_FACE && abs(normal dot along) >= ALONG_NORMAL
     // Only a handle that moves the face is looked for on it: a prism's every wall has a handle, and each look scans the face.
     if (!moves) return@mapNotNull null
     val middle = mesh?.let { middleOf(face.face, it) }
-    val onFace = Located.on(face.face, handle.at) != Containment.OUTSIDE
+    val onFace = Located.on(face.face, at) != Containment.OUTSIDE
     when {
         // A radius's handle stays on the edge of the circle as seen, where it is on the face: a curved face's middle
         // can be anywhere round it.
         handle.axis != null && onFace -> handle
         middle == null -> handle.takeIf { onFace }
-        else -> handle.movedTo(middle, surface.normal(surface.parameters(middle)) * sign(normal dot handle.direction), longestEdgeOf(face))
+        else -> handle.movedTo(
+            face.drawnAt(middle),
+            face.drawnAlong(surface.normal(surface.parameters(middle))) * sign(normal dot along),
+            longestEdgeOf(face),
+        )
     }
 }
 
@@ -597,7 +612,8 @@ fun faceMoveHandleOf(
     val name = if (moving == null) HandleName.FACE_MOVE else HandleName.DISTANCE
     // Written to the micrometre, a drag stops at the micrometre each end of what the faces round it allow is.
     val inside = reachEnd(reach.start, inward = 1.0)..reachEnd(reach.endInclusive, inward = -1.0)
-    return Handle(name, middle, face.face.normalAt(middle), value, moves, lying = longestEdgeOf(face), free = true, reach = inside)
+    val (at, out) = face.drawnAt(middle) to face.drawnAlong(face.face.normalAt(middle))
+    return Handle(name, at, out, value, moves, lying = longestEdgeOf(face), free = true, reach = inside)
 }
 
 /**
@@ -645,7 +661,7 @@ private const val ON_AXIS = 1e-3
 /** The way [face]'s longest straight edge runs, where it has one. */
 private fun longestEdgeOf(face: FaceKey): Vec3? = face.face.edges.filter { it.curve is Line }
     .maxByOrNull { it.startVertex.position.distanceTo(it.endVertex.position) }
-    ?.let { (it.endVertex.position - it.startVertex.position).normalized() }
+    ?.let { face.drawnAlong((it.endVertex.position - it.startVertex.position).normalized()) }
 
 /** The point of triangle [corners] nearest [point]. */
 private fun closestOn(point: Vec3, corners: Triple<Vec3, Vec3, Vec3>): Vec3 {

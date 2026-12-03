@@ -32,11 +32,11 @@ class LocationTest {
 
     private fun evaluate(part: Part): Evaluation = Evaluator().evaluate(part).also { evaluation ->
         assertEquals(emptyList(), evaluation.problems)
-        evaluation.bodies.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
+        evaluation.solids.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
     }
 
     private fun corners(evaluation: Evaluation, body: BodyId = block): Pair<Vec3, Vec3> {
-        val points = evaluation.bodies.getValue(body).vertices.map { it.position }
+        val points = evaluation.solids.getValue(body).vertices.map { it.position }
         return Vec3(points.minOf { it.x }, points.minOf { it.y }, points.minOf { it.z }) to
             Vec3(points.maxOf { it.x }, points.maxOf { it.y }, points.maxOf { it.z })
     }
@@ -51,7 +51,7 @@ class LocationTest {
         val (low, high) = corners(evaluation)
         assertNear(Vec3(5.0, -10.0, 2.5), low)
         assertNear(Vec3(45.0, 20.0, 22.5), high)
-        assertTrue(evaluation.bodies.getValue(block).faces.any { it.name.value == "F1.top" }, "the top keeps its name")
+        assertTrue(evaluation.solids.getValue(block).faces.any { it.name.value == "F1.top" }, "the top keeps its name")
     }
 
     @Test
@@ -61,7 +61,7 @@ class LocationTest {
         val (low, high) = corners(evaluation)
         assertNear(Vec3(10.0, -40.0, 0.0), low)
         assertNear(Vec3(40.0, 0.0, 20.0), high)
-        assertEquals(40.0 * 30.0 * 20.0, MassProperties.of(evaluation.bodies.getValue(block)).volume, 1e-6)
+        assertEquals(40.0 * 30.0 * 20.0, MassProperties.of(evaluation.solids.getValue(block)).volume, 1e-6)
     }
 
     @Test
@@ -72,7 +72,7 @@ class LocationTest {
         val (low, high) = corners(evaluation)
         assertNear(Vec3(20.0, 15.0, 5.0), low)
         assertNear(Vec3(40.0, 30.0, 15.0), high)
-        assertEquals(20.0 * 15.0 * 10.0, MassProperties.of(evaluation.bodies.getValue(block)).volume, 1e-6)
+        assertEquals(20.0 * 15.0 * 10.0, MassProperties.of(evaluation.solids.getValue(block)).volume, 1e-6)
     }
 
     @Test
@@ -114,7 +114,7 @@ class LocationTest {
             ),
         )
         val evaluation = evaluate(withHole)
-        val volume = MassProperties.of(evaluation.bodies.getValue(block)).volume
+        val volume = MassProperties.of(evaluation.solids.getValue(block)).volume
         assertTrue(kotlin.math.abs(volume - 40.0 * 30.0 * 20.0) < 1e-6, "the hole stayed with its cutter, clear of the block: $volume")
         assertNear(Vec3(0.0, 0.0, 50.0), corners(evaluation).first)
     }

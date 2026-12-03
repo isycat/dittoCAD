@@ -22,12 +22,12 @@ class PrismsTest {
     fun aFacePulledSweepsOutOfItsBodyAndPushedSweepsIntoIt() {
         val pulled = Prisms.of(top, 5.0, "pull").orThrow()
         assertSolid(pulled, 40.0 * 40.0 * 5.0, 2 * 1600.0 + 4 * 40.0 * 5.0, faces = 6)
-        assertNear(25.0, pulled.bounds.max.z)
+        assertNear(25.0, pulled.bounds.maxZ)
         val pushed = Prisms.of(top, -5.0, "push").orThrow()
-        assertNear(15.0, pushed.bounds.min.z)
-        assertNear(20.0, pushed.bounds.max.z)
+        assertNear(15.0, pushed.bounds.minZ)
+        assertNear(20.0, pushed.bounds.maxZ)
         val bottom = block.faces.single { it.name == FaceName("box.bottom") }
-        assertNear(-3.0, Prisms.of(bottom, 3.0, "under").orThrow().bounds.min.z, what = "the bottom's outward normal points down")
+        assertNear(-3.0, Prisms.of(bottom, 3.0, "under").orThrow().bounds.minZ, what = "the bottom's outward normal points down")
     }
 
     @Test

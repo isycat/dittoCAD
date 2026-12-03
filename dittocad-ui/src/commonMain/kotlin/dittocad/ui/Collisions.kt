@@ -377,7 +377,7 @@ internal class Colliding private constructor(
         } else {
             asking.pending.keys.sumOf { part ->
                 partsTallied++
-                made(part).bodies.values.count { meshOf(part, it) == null }
+                made(part).bodies.values.count { meshOf(part, it.solid) == null }
             }
         }
 

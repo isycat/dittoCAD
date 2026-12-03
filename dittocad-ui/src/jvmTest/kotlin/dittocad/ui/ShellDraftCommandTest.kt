@@ -6,6 +6,7 @@ import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ShellFeature
+import dittocad.model.document.SketchPlane
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -55,6 +56,16 @@ class ShellDraftCommandTest {
         assertEquals(emptyList(), sample.evaluation.problems)
         val sizes = drivenSizes(made(), sample.evaluation.parameters.inScope, sample.view.camera, scene = sample.view.shown)
         assertEquals(listOf(SizeField.ANGLE.label), sizes.map { it.label }, "its angle shown on the model")
+    }
+
+    @Test
+    fun aFaceSquareToTheZIsDraftedFromAPlaneItCanBeDraftedFrom() {
+        val top = plateFaces("top")
+        sample.view.select(Selection.Faces(top))
+        workspace.runCommand(Commands.DRAFT)
+        val draft = made().definition as DraftFeature
+        assertEquals(SketchPlane.XZ, draft.plane, "pulled along the part's y, which runs along the top")
+        assertEquals(emptyList(), sample.evaluation.problems, "drafted, not failing")
     }
 
     @Test

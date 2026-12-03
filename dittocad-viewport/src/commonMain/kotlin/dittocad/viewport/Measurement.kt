@@ -25,7 +25,9 @@ fun pickExact(scene: Scene, ray: Ray, tolerance: Tolerance = Tolerance.DEFAULT):
         }
         val reach = along.origin.distanceTo(body.body.bounds.center) + body.body.bounds.size.length
         val drawn = scene.drawnPlacement(at)
-        body.body.faces.mapNotNull { face -> nearestHit(face, along, reach, tolerance)?.let { it to FaceKey(body.id, face, drawn) } }
+        body.body.faces.mapNotNull { face ->
+            nearestHit(face, along, reach, tolerance)?.let { it to FaceKey(body.id, face, drawn, body.own) }
+        }
     }.minByOrNull { it.first }?.second
 }
 

@@ -21,7 +21,7 @@ class PickedSpansTest {
     private val session =
         Session(Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm")).first, "block")
 
-    private fun body() = session.evaluation.bodies.getValue(BodyId("F1"))
+    private fun body() = session.evaluation.solids.getValue(BodyId("F1"))
 
     private fun corner(at: Vec3): Vertex = body().edges.flatMap { listOf(it.startVertex, it.endVertex) }.first {
         it.position.distanceTo(at) <

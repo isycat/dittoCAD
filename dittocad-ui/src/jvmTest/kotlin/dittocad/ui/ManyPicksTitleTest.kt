@@ -31,7 +31,7 @@ class ManyPicksTitleTest {
         val faces = setOf(FaceName("F1.top"), FaceName(side))
         return EdgeKey(
             "F1",
-            Blends.edgesBetween(session.evaluation.bodies.getValue(BodyId("F1")), FaceName("F1.top"), FaceName(side)).single(),
+            Blends.edgesBetween(session.evaluation.solids.getValue(BodyId("F1")), FaceName("F1.top"), FaceName(side)).single(),
             faces,
         )
     }

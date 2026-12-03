@@ -55,7 +55,7 @@ class ImportedVolumesTest {
         assertEquals(emptyList(), evaluation.problems)
         assertEquals(part.features.map { BodyId.of(it.id) }, evaluation.bodies.keys.toList(), "each the volume of its own feature")
         // The same solids, in the same places, as the whole file reads.
-        StepImport.read(text).zip(evaluation.bodies.values) { whole, own ->
+        StepImport.read(text).zip(evaluation.solids.values) { whole, own ->
             assertEquals(MassProperties.of(whole.body).volume, MassProperties.of(own).volume)
             assertTrue(whole.body.bounds.min.distanceTo(own.bounds.min) <= 1e-12)
             assertTrue(whole.body.bounds.max.distanceTo(own.bounds.max) <= 1e-12)

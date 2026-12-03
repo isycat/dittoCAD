@@ -22,7 +22,28 @@ class SightTreeKeepsNodesTest {
         assertTrue(bytes < (lows.size + highs.size) * Double.SIZE_BYTES, "$bytes bytes kept for $ITEMS boxes")
     }
 
+    @Test
+    fun theTreeKeepsItsNodesBoxesInFloatsHoldingWhatTheyHold() {
+        // Corners no float writes exactly: each node's box rounded outward, so the root still holds every box.
+        val lows = DoubleArray(ITEMS * AXES) { it * THIRD }
+        val highs = DoubleArray(ITEMS * AXES) { it * THIRD + 1.0 }
+        val held = arraysHeld(SightTree(lows, highs)).keys
+        assertTrue(held.none { it is DoubleArray }, "numbers kept in double precision")
+        val boxes = held.filterIsInstance<FloatArray>()
+        assertTrue(boxes.size == 2, "a node's least and most corners, ${boxes.size} arrays of floats")
+        val (least, most) = boxes.sortedBy { it[0] }
+        for (axis in 0 until AXES) {
+            assertTrue(
+                (0 until ITEMS).all {
+                    least[axis] <= lows[it * AXES + axis] && most[axis] >= highs[it * AXES + axis]
+                },
+                "the root holds every box",
+            )
+        }
+    }
+
     private companion object {
+        const val THIRD = 1.0 / 3
         const val ITEMS = 1000
         const val AXES = 3
     }

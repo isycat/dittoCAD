@@ -38,7 +38,7 @@ class RegionSplitTest {
         val regions = session.regionsIn(ProfileDefinition.Sketched(sketch))
         assertEquals(2, regions.size)
         // A chamfer of the second pad's top edge, and a cut through both pads, read what the extrusion made.
-        val top = session.evaluation.bodies.values.flatMap { it.faces }.map { it.name.value }.filter { it.endsWith(".top") }
+        val top = session.evaluation.solids.values.flatMap { it.faces }.map { it.name.value }.filter { it.endsWith(".top") }
         assertEquals(listOf("${extrusion.value}.r0.top", "${extrusion.value}.r1.top"), top.sorted())
         val edge = EdgeReference(FaceReference("${extrusion.value}.r1.side0"), FaceReference("${extrusion.value}.r1.top"))
         val (chamfered, chamfer) = session.part.adding("chamfer", BlendFeature(listOf(edge), "1 mm", BlendShape.CHAMFER))

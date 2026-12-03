@@ -18,6 +18,7 @@ import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.Tie
 import dittocad.model.evaluation.edgePointAt
 import dittocad.model.evaluation.facePointAt
+import dittocad.model.evaluation.laidOutView
 import dittocad.model.evaluation.linkTo
 import dittocad.viewport.FaceKey
 import dittocad.viewport.inPart
@@ -70,11 +71,11 @@ internal object SurfaceWays {
      */
     fun planeTangentTies(session: Session): List<Tie>? {
         val (key, touches) = session.touching() ?: return null
-        val at = key.anchorAt(session.active, touches, session.evaluation.bodies) ?: return null
+        val at = key.anchorAt(session.active, touches, session.evaluation.bodies.laidOutView()) ?: return null
         val part = session.active
         // Its x along the axis, as it was made: aimed at the place on the face a step along the axis from where it touches.
         val way = (key.analytic as Cylinder).frame.z.normalized()
-        val aim = key.anchorAt(session.active, touches + way, session.evaluation.bodies) ?: return null
+        val aim = key.anchorAt(session.active, touches + way, session.evaluation.bodies.laidOutView()) ?: return null
         return listOf(
             // Out from the axis: the way across the cylinder from the place opposite to where it touches.
             Tie(listOf(HandleNames.FACING), Anchor.Between(part, listOf(at.copy(at = listOf(at.at[0] + PI, at.at[1])), at))),
@@ -107,7 +108,7 @@ internal object SurfaceWays {
     /** The point part way along the one edge picked, straight or curved, linked to it, its portion open to type. */
     fun pointAlong(session: Session): Datum? {
         val key = (session.view.selection as? Selection.Edges)?.edges?.singleOrNull()?.let(session.view.shown::asDrawn) ?: return null
-        val anchor = edgePointAt(session.active, BodyId(key.body), key.inPart(key.midpoint), NEAR, session.evaluation.bodies)
+        val anchor = edgePointAt(session.active, BodyId(key.body), key.inPart(key.midpoint), NEAR, session.evaluation.bodies.laidOutView())
             ?: return null
         return Datum.Between(listOf(anchor), along = PORTION)
     }

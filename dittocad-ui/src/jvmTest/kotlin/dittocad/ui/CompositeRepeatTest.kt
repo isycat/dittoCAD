@@ -29,13 +29,13 @@ class CompositeRepeatTest {
     fun theCompositePickedIsPatternedAndMirroredWhole() {
         listOf(Commands.PATTERN, Commands.MIRROR).forEach { command ->
             val session = tray()
-            val faces = session.evaluation.bodies.values.single().faces.size
+            val faces = session.evaluation.solids.values.single().faces.size
             assertTrue(Workspace(session).runCommand(command), "$command offered on the composite")
             val made = session.part.features.last()
             assertNull(made.element, "$command: after the composite")
             assertEquals(emptyList(), session.evaluation.problems.map { it.said }, "$command")
-            assertTrue(session.evaluation.bodies.size >= 2, "$command: the solid and its copies")
-            session.evaluation.bodies.values.forEach { assertEquals(faces, it.faces.size, "$command: the whole L each time") }
+            assertTrue(session.evaluation.solids.size >= 2, "$command: the solid and its copies")
+            session.evaluation.solids.values.forEach { assertEquals(faces, it.faces.size, "$command: the whole L each time") }
         }
     }
 }

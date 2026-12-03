@@ -59,13 +59,13 @@ class LinkSolvingTest {
     /** The place on the top of [maker]'s volume, among [evaluation]'s bodies, at its middle. */
     private fun topOf(part: Part, evaluation: Evaluation, maker: FeatureId): Anchor.OnFace {
         val body = BodyId(maker.value)
-        val solid = evaluation.bodies.getValue(body)
+        val solid = evaluation.solids.getValue(body)
         val top = solid.faces.first { it.surface is Plane && it.normalAt(it.edges.first().startVertex.position).z > 0.99 }
         val middle = (solid.bounds.min + solid.bounds.max) * 0.5
-        return assertIs(facePointAt(part.id, body, top, middle.copy(z = solid.bounds.max.z), evaluation.bodies))
+        return assertIs(facePointAt(part.id, body, top, middle.copy(z = solid.bounds.maxZ), evaluation.solids))
     }
 
-    private fun heightOf(evaluation: Evaluation, maker: FeatureId) = evaluation.bodies.getValue(BodyId(maker.value)).bounds.max.z
+    private fun heightOf(evaluation: Evaluation, maker: FeatureId) = evaluation.bodies.getValue(BodyId(maker.value)).bounds.maxZ
 
     /** [document] with [held]'s size [name] linked to the top of [to], standing [offset] off it. */
     private fun linking(
@@ -237,7 +237,7 @@ class LinkSolvingTest {
         val solved = evaluation.solved.getValue(post).definition as ExtrudeFeature
         assertEquals("30 mm", (solved.profile as ProfileDefinition.Rectangle).width, "its far side stays at -20")
         assertEquals(listOf("-50 mm", "0 mm", "0 mm"), solved.origin, "its near side at the second's middle, x -50")
-        assertEquals(-50.0, evaluation.bodies.getValue(BodyId(post.value)).bounds.min.x, 1e-9)
+        assertEquals(-50.0, evaluation.bodies.getValue(BodyId(post.value)).bounds.minX, 1e-9)
     }
 
     @Test
@@ -288,7 +288,7 @@ class LinkSolvingTest {
         val solved = evaluation.solved.getValue(post).definition as ExtrudeFeature
         assertEquals("20 mm", (solved.profile as ProfileDefinition.Rectangle).width)
         assertEquals(listOf("-40 mm", "0 mm", "0 mm"), solved.origin, "10 mm out as it is made, 20 mm where it stands")
-        assertEquals(-50.0, evaluation.bodies.getValue(BodyId(post.value)).bounds.min.x, 1e-9)
+        assertEquals(-50.0, evaluation.bodies.getValue(BodyId(post.value)).bounds.minX, 1e-9)
     }
 
     /** [document] with [held]'s location along its own axes [names] linked to the top of [to], at the point [from] its origin. */
@@ -309,7 +309,7 @@ class LinkSolvingTest {
         val linked = locating(Document.of(placed(listOf("-30 mm", "0 mm", "5 mm"))), post, plate, listOf(HandleNames.LOCATION[2]))
         val document = thick(linked, "26 mm")
         val evaluation = Evaluator().evaluate(document, document.parts.single().id)
-        assertEquals(26.0, evaluation.bodies.getValue(BodyId(post.value)).bounds.min.z, 1e-9, "its origin, its foot, on the plate's top")
+        assertEquals(26.0, evaluation.bodies.getValue(BodyId(post.value)).bounds.minZ, 1e-9, "its origin, its foot, on the plate's top")
         assertEquals(listOf("-30 mm", "0 mm", "26 mm"), evaluation.solved.getValue(post).location, "only its z moved, as written")
         assertEquals(1, evaluation.links.held.size, "the window has no link left to follow")
     }
@@ -324,7 +324,7 @@ class LinkSolvingTest {
         listOf(grown to 26.0, reflected to 16.0).forEach { (part, foot) ->
             val document = thick(locating(Document.of(part), post, plate, listOf(HandleNames.LOCATION[2])), "26 mm")
             val evaluation = Evaluator().evaluate(document, document.parts.single().id)
-            assertEquals(foot, evaluation.bodies.getValue(BodyId(post.value)).bounds.min.z, 1e-9, "its origin on the plate's top")
+            assertEquals(foot, evaluation.bodies.getValue(BodyId(post.value)).bounds.minZ, 1e-9, "its origin on the plate's top")
             assertEquals(listOf("-30 mm", "0 mm", "26 mm"), evaluation.solved.getValue(post).location)
             assertEquals(1, evaluation.links.held.size, "the window has no link left to follow")
         }
@@ -338,7 +338,7 @@ class LinkSolvingTest {
         val document = thick(linked, "26 mm")
         val evaluation = Evaluator().evaluate(document, document.parts.single().id)
         val box = evaluation.bodies.getValue(BodyId(post.value)).bounds
-        val top = Vec3((box.min.x + box.max.x) * 0.5, (box.min.y + box.max.y) * 0.5, box.max.z)
+        val top = Vec3((box.minX + box.maxX) * 0.5, (box.minY + box.maxY) * 0.5, box.maxZ)
         assertTrue((top - Vec3(35.0, 20.0, 26.0)).length <= 1e-9, "the middle of its top at the plate top's, not $top")
         assertEquals(listOf("40 mm", "15 mm", "16 mm"), evaluation.solved.getValue(post).location)
     }
@@ -392,7 +392,7 @@ class LinkSolvingTest {
         val (part, element) = heldByElement(listOf("-30 mm", "0 mm", "5 mm"))
         val document = thick(elementOnPlate(Document.of(part), element), "26 mm")
         val evaluation = Evaluator().evaluate(document, document.parts.single().id)
-        assertEquals(26.0, evaluation.bodies.getValue(BodyId(post.value)).bounds.min.z, 1e-9, "the post's foot on the plate's top")
+        assertEquals(26.0, evaluation.bodies.getValue(BodyId(post.value)).bounds.minZ, 1e-9, "the post's foot on the plate's top")
         assertEquals(listOf("-30 mm", "0 mm", "26 mm"), evaluation.links.elements.getValue(element).location)
         assertEquals(1, evaluation.links.held.size, "the window has no link left to follow")
         val written = document.parts.single().solvedAs(evaluation)
@@ -433,7 +433,7 @@ class LinkSolvingTest {
         val placed = evaluation.links.elements.getValue(element)
         assertEquals(listOf("-25 mm", "5 mm", "5 mm"), placed.origin, "its middle its own origin")
         assertEquals(listOf("-25 mm", "5 mm", "26 mm"), placed.location)
-        assertEquals(21.0, evaluation.bodies.getValue(BodyId(post.value)).bounds.min.z, 1e-9)
+        assertEquals(21.0, evaluation.bodies.getValue(BodyId(post.value)).bounds.minZ, 1e-9)
         assertEquals(1, evaluation.links.held.size, "the window has no link left to follow")
     }
 
@@ -464,7 +464,7 @@ class LinkSolvingTest {
         val solved = evaluation.solved.getValue(post).definition as ExtrudeFeature
         assertEquals("5 mm", (solved.profile as ProfileDefinition.Rectangle).width, "its far side stays at y 10")
         assertEquals(listOf("-25 mm", "0 mm", "0 mm"), solved.origin, "its near side at the second's middle, y 5")
-        assertEquals(5.0, evaluation.bodies.getValue(BodyId(post.value)).bounds.min.y, 1e-9)
+        assertEquals(5.0, evaluation.bodies.getValue(BodyId(post.value)).bounds.minY, 1e-9)
     }
 
     @Test
@@ -558,7 +558,7 @@ class LinkSolvingTest {
         )
     }
 
-    private fun footOf(evaluation: Evaluation, maker: FeatureId) = evaluation.bodies.getValue(BodyId(maker.value)).bounds.min.z
+    private fun footOf(evaluation: Evaluation, maker: FeatureId) = evaluation.bodies.getValue(BodyId(maker.value)).bounds.minZ
 
     @Test
     fun aFacesLocationHeldByAPostTurnedByItsOwnRotationIsBroughtToThePlatesTopInOneEvaluation() {
@@ -629,7 +629,7 @@ class LinkSolvingTest {
     }
 
     private fun normalOf(evaluation: Evaluation, maker: FeatureId, face: String): Vec3 =
-        evaluation.bodies.getValue(BodyId(maker.value)).faces.single { it.name.value == "${maker.value}.$face" }.let { found ->
+        evaluation.solids.getValue(BodyId(maker.value)).faces.single { it.name.value == "${maker.value}.$face" }.let { found ->
             found.normalAt(found.edges.first().startVertex.position).normalized()
         }
 

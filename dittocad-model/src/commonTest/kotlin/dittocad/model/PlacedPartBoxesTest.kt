@@ -16,6 +16,7 @@ import dittocad.model.evaluation.EditedMap
 import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.PlacedPartBoxes
 import dittocad.model.evaluation.SnapScope
+import dittocad.model.evaluation.Volume
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -41,14 +42,14 @@ class PlacedPartBoxesTest {
         .let { Transform.translation(Vec3(random.nextDouble(0.0, SPREAD), random.nextDouble(0.0, SPREAD), 0.0)) after it }
 
     /** What the parts were made as: an object for each part, a part made anew a new one, and its volumes. */
-    private class Made(val token: Any, val bodies: List<Body>)
+    private class Made(val token: Any, val bodies: List<Volume>)
 
     @Test
     fun boxesKeptFromDragToDragAreTheBoxesFoundFromNothingAndFindTheSameNearParts() {
         val random = Random(SEED)
         val parts = (1..PARTS).map { Part(PartId("P$it"), "Part $it") }
         val start = Joining.placing(Document(parts = parts, nextPart = PARTS + 1), parts.associate { it.id to at(random) })
-        var made: EditedMap<PartId, Made> = EditedMap.of(parts.associate { it.id to Made(Any(), listOf(cube)) })
+        var made: EditedMap<PartId, Made> = EditedMap.of(parts.associate { it.id to Made(Any(), listOf(Volume.of(cube))) })
         var document = start
         var kept = PlacedPartBoxes.of(document, { made.getValue(it).bodies }, { made.getValue(it).token }, made)
         assertEquals(PARTS, kept.partsLookedAt, "every part looked at the first time")
@@ -60,7 +61,7 @@ class PlacedPartBoxesTest {
             val moved = parts.shuffled(random).take(1 + drag % 3).map { it.id }
             repeat(STEPS) { document = Joining.placing(document, moved.associateWith { at(random) }) }
             val remade = parts[random.nextInt(PARTS)].id
-            made = made.edited(mapOf(remade to Made(Any(), listOf(if (drag % 2 == 0) bar else cube))))
+            made = made.edited(mapOf(remade to Made(Any(), listOf(Volume.of(if (drag % 2 == 0) bar else cube)))))
             val bodiesOf = { id: PartId -> made.getValue(id).bodies }
             val tokenOf = { id: PartId -> made.getValue(id).token }
             kept = PlacedPartBoxes.of(document, bodiesOf, tokenOf, made, kept)

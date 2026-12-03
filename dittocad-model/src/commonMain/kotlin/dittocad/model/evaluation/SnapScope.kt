@@ -27,12 +27,15 @@ import dittocad.model.document.PartId
  */
 class SnapScope(
     private val start: Document,
-    bodiesOf: (PartId) -> Collection<Body>,
+    bodiesOf: (PartId) -> Collection<Volume>,
     val moving: PartId,
     // The parts' boxes as [start] places them, kept from drag to drag ([PlacedPartBoxes]).
     private val boxes: PlacedPartBoxes = PlacedPartBoxes.of(start, bodiesOf),
 ) {
-    /** A body of another part near: its part, its place among the parts, the body, its place among the part's, and its placement. */
+    /**
+     * A body of another part near: its part, its place among the parts, its solid where it stands, its place among the
+     * part's, and how that solid is placed: carried into its part, then where the part is placed.
+     */
     internal class Near(val part: PartId, val partIndex: Int, val body: Body, val bodyIndex: Int, val at: Transform)
 
     /**
@@ -40,6 +43,7 @@ class SnapScope(
      * the parts and their volumes: the parts near found down the kept boxes as the drag began, and any of [placedSince],
      * the parts that may have been placed anew since, looked at where they are now.
      */
+    @OptIn(RawPlacing::class)
     internal fun bodiesNear(document: Document, box: Aabb, reach: Double, placedSince: Collection<PartId>): List<Near> {
         val moved = placedSince.filter { it != moving }.mapNotNull { part ->
             boxes[part]?.takeIf { Joining.placementOf(document, part) != it.at }?.let { part to it }
@@ -51,7 +55,7 @@ class SnapScope(
             .flatMap { (part, index, entry) ->
                 val at = Joining.placementOf(document, part)
                 entry.bodies.withIndex().filter { Interference.placedBox(it.value.bounds, at).overlaps(box, reach) }
-                    .map { Near(part, index, it.value, it.index, at) }
+                    .map { Near(part, index, it.value.solid, it.index, it.value.own?.let(at::after) ?: at) }
             }
     }
 

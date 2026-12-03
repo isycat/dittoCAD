@@ -37,9 +37,9 @@ class SegmentThroughBoxJvmTest {
     // The slabs folded as they were.
     private fun folded(box: Aabb, origin: Vec3, direction: Vec3, length: Double, margin: Double): Boolean {
         val slabs = listOf(
-            Triple(origin.x, direction.x, box.min.x to box.max.x),
-            Triple(origin.y, direction.y, box.min.y to box.max.y),
-            Triple(origin.z, direction.z, box.min.z to box.max.z),
+            Triple(origin.x, direction.x, box.minX to box.maxX),
+            Triple(origin.y, direction.y, box.minY to box.maxY),
+            Triple(origin.z, direction.z, box.minZ to box.maxZ),
         )
         val (near, far) = slabs.fold(0.0 to length) { (near, far), (from, along, slab) ->
             val (low, high) = slab.first - margin to slab.second + margin

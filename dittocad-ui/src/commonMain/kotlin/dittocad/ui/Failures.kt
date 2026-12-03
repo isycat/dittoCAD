@@ -1,6 +1,3 @@
-// It finds where a failure lies among the part's own solids where they stand ([InPart]).
-@file:OptIn(InPart::class)
-
 package dittocad.ui
 
 import androidx.compose.foundation.layout.Arrangement
@@ -164,7 +161,7 @@ private fun Session.placeOf(problem: Problem, of: Part = part): Work {
 
 /** Whether [point] is within the box of what the part being edited draws. */
 private fun Session.onThePart(point: Vec3): Boolean =
-    view.shown.bodies.any { !ofAnotherPart(it.id) && it.body.bounds.contains(point, Tolerance.DEFAULT.linear) }
+    view.shown.bodies.any { !ofAnotherPart(it.id) && it.bounds.contains(point, Tolerance.DEFAULT.linear) }
 
 /**
  * What [feature]'s row says failed: why it failed, or why the first problem found in what it made is one, though it
@@ -364,7 +361,9 @@ fun FailureOverlay(session: Session, camera: () -> Camera, width: Int, height: I
                 tagged[index].forEach { (_, middle) ->
                     val tag = placeables[next++]
                     val on = seen.project(middle, width, height)?.pixel ?: OFF_VIEW
-                    tag.place(IntOffset((on.x - tag.width / 2.0).roundToInt(), (on.y - tag.height / 2.0).roundToInt()))
+                    // On the face the marker stands on, beside the marker, never under it.
+                    val aside = if (middle == anchor) MARKER.roundToPx() / 2 + LETTER_GAP.roundToPx() + tag.width / 2 else 0
+                    tag.place(IntOffset((on.x + aside - tag.width / 2.0).roundToInt(), (on.y - tag.height / 2.0).roundToInt()))
                 }
             }
         }
@@ -522,6 +521,7 @@ const val REPORT_IT = "Report it"
 val LocalReportFault = staticCompositionLocalOf<(() -> Unit)?> { null }
 
 private val MARKER = 22.dp
+private val LETTER_GAP = 4.dp
 private val MARKER_ICON = 16.dp
 private val CARD_WIDTH = 340.dp
 private val CARD_TOP = 64.dp

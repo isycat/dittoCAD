@@ -1171,6 +1171,12 @@ has a test:
   inspector of what has a problem (the feature, its element, its volume) has its card at its foot. A problem found in
   what a feature made is that feature's, the feature that made the face it is about, never the volume's first maker,
   and its card says "Problem in", not "failed", where the feature was made.
+- **A failure says where by lighting it, never by numbers** (UX-33). A face a failure cannot name in words (a file's
+  face, a numbered side, a fillet's face) is "face A", "face B", the same letter wherever it says it, and the letter is
+  drawn on the face, beside the marker where the marker stands on it, while the card shows (over the model, or in the
+  inspector with what failed picked). A face named in words (top of "block") stays so. A face no longer there is
+  named only in words, or not at all, since nothing can show it. A move says "cut" or "extended" by the size the
+  inspector shows, never a signed distance (FailureLettersTest, `failure-letters`).
 - **Enter edits what is picked** (owner, 2026-11-24), whatever kind of pick it is. On what has an edit context Enter
   opens it; on what has none, as a face, it opens the size of its first handle to type, as a tap on that handle does,
   which clicking off takes and Escape puts back; edges, vertices, picks of several kinds and a volume, which show no

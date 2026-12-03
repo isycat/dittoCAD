@@ -35,7 +35,7 @@ class SameElementsSameShapeTest {
     }
 
     /** The block's shape: its faces' names and bounds. */
-    private fun Session.shape(): List<String> = evaluation.bodies.getValue(BodyId("F2/block")).faces.map { face ->
+    private fun Session.shape(): List<String> = evaluation.solids.getValue(BodyId("F2/block")).faces.map { face ->
         "${face.name.value.replace(BLEND_ID, "blend[")} ${face.bounds.toString().replace(NEGATIVE_ZERO, "0.0")}"
     }.sorted()
 

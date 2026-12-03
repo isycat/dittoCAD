@@ -55,8 +55,8 @@ private class Keeping(
 ) {
     /** Where the surface is asked after, in the quadric's frame: a piece of it whose points all lie outside keeps anything. */
     private val within = near?.let { box ->
-        listOf(box.min.x, box.max.x).flatMap { x ->
-            listOf(box.min.y, box.max.y).flatMap { y -> listOf(box.min.z, box.max.z).map { Vec3(x, y, it) } }
+        listOf(box.minX, box.maxX).flatMap { x ->
+            listOf(box.minY, box.maxY).flatMap { y -> listOf(box.minZ, box.maxZ).map { Vec3(x, y, it) } }
         }
             .map(quadric.frame).let { corners -> corners.drop(1).fold(Aabb(corners.first(), corners.first()), Aabb::including) }
     }

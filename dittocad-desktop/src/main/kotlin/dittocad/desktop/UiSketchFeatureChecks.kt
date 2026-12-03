@@ -80,7 +80,7 @@ private fun UiRun.extruded(session: Session, sketch: FeatureId): FeatureId {
 /** How high the boss on the box's top is typed, as the extrusion's 0 is given a height. */
 private const val BOSS_HEIGHT = "10 mm"
 
-private fun bodiesTop(session: Session) = session.evaluation.bodies.values.maxOf { it.bounds.max.z }
+private fun bodiesTop(session: Session) = session.evaluation.bodies.values.maxOf { it.bounds.maxZ }
 
 internal const val REVOLVE_SKETCH_CHECK = "revolve-sketch"
 
@@ -114,7 +114,7 @@ internal fun UiRun.revolveSketch(): String {
     made(session, SketchCommands.REVOLVE, RevolveFeature::class)
     val revolve = step("the revolve") { session.part.features.last() }
     val volume = step("the ring's volume") {
-        session.evaluation.bodies[BodyId(revolve.id.value)]?.let { MassProperties.of(it).volume }
+        session.evaluation.solids[BodyId(revolve.id.value)]?.let { MassProperties.of(it).volume }
     } ?: fail("$name: the revolve made no volume")
     val wanted = PI * (OUTER * OUTER - INNER * INNER) * HEIGHT
     if (abs(volume - wanted) > wanted * SHARE_CLOSE) fail("$name: the ring is $volume mm³, not $wanted")

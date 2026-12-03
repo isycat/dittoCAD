@@ -603,6 +603,7 @@ internal class Resurfacing(
                 findings.flatMap { it.faces }.distinct(),
             )
         }
+        refuseClosedToNothing(body, laid, tolerance, CLOSES)
         val gone = body.faces.map { face -> abs(move.distanceOf(face)).takeUnless { stays(face) } }
         return if (move.onItsWay) moved else notPassedThrough(moved, gone, tolerance, CLOSES)
     }
@@ -1028,7 +1029,8 @@ internal class Resurfacing(
 
     /** Where faces [a] and [b]'s offsets meet near [edge], from [start] to [end], running the way [edge] ran. */
     private fun met(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Triple<Curve, Double, Double> =
-        kept(edge, start, end)?.takeIf { edge !in anew && fittedStill(a, b, surfaces) } ?: searched(edge, a, b, start, end)
+        kept(edge, start, end)?.takeIf { edge !in anew && fittedStill(a, b, surfaces) }
+            ?: if (touchingStill(edge, a, b)) unsearched(edge, a to b, start to end) ?: unfound(edge) else searched(edge, a, b, start, end)
 
     private fun searched(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Triple<Curve, Double, Double> {
         val (first, second) = surfaces.getValue(a) to surfaces.getValue(b)
@@ -1062,11 +1064,7 @@ internal class Resurfacing(
         val (curves, byEnds) = meetingIn(edge, first to second, Triple(start, end, middle), searching) { reaches(it, emptySet()) }
         val reached = curves.filter { reaches(it, byEnds) }
         if (reached.isEmpty()) unsearched(edge, a to b, start to end)?.let { return it }
-        val found = reached.minByOrNull { miss(it, byEnds) } ?: fail(
-            FailureKind.UNSUPPORTED_GEOMETRY,
-            "where two faces' offsets meet near an edge was not found",
-            listOf(edge.midpoint),
-        )
+        val found = reached.minByOrNull { miss(it, byEnds) } ?: unfound(edge)
         val between = (a.surface to b.surface) to (surfaces.getValue(a) to surfaces.getValue(b))
         val (crossing, passed) = runOf(edge, heldAs(move, a, b, between), found, start to end, tolerance)
         if (passed) closedUp(a, b, start)
@@ -1086,6 +1084,17 @@ internal class Resurfacing(
         }
         return spanOf(curve, start, end, edge.isClosed, tolerance)
     }
+
+    /**
+     * Whether [a] and [b] stay where they were and touch along [edge]: they meet along its own line alone, no other line
+     * of theirs is the edge, and a search where two surfaces only touch is long and finds none.
+     */
+    private fun touchingStill(edge: Edge, a: Face, b: Face): Boolean =
+        edge !in anew && edge.curve !is TouchingBranch && stays(a) && stays(b) && smoothAlong(edge, a, b, tolerance)
+
+    /** Refuses [edge], where its faces' offsets were found to meet nowhere near it. */
+    private fun unfound(edge: Edge): Nothing =
+        fail(FailureKind.UNSUPPORTED_GEOMETRY, "where two faces' offsets meet near an edge was not found", listOf(edge.midpoint))
 
     /** [edge]'s curve between [ends] where a search of the offsets of its faces [between] finds none: carried along, or its own. */
     private fun unsearched(edge: Edge, between: Pair<Face, Face>, ends: Pair<Vec3, Vec3>): Triple<Curve, Double, Double>? {
@@ -1232,7 +1241,8 @@ private fun fittedStill(a: Face, b: Face, surfaces: Map<Face, Surface>): Boolean
  * Whether [a] and [b] meet smoothly along [edge]: at its middle their normals are one, or lie so near that either
  * surface moved by less than the resolution would touch the other and not cross it, as a file's fillet meets the
  * face it runs out on. Surfaces that cross at a small angle and bend apart across the edge lie within the angle's
- * square over twice that bend of each other between their two crossings. A surface whose bend is not known crosses.
+ * square over twice that bend of each other between their two crossings, and within the faces by no more than the
+ * angle over their size. A surface whose bend is not known crosses, but for that.
  */
 internal fun smoothAlong(edge: Edge, a: Face, b: Face, tolerance: Tolerance): Boolean {
     val middle = edge.midpoint
@@ -1246,7 +1256,11 @@ internal fun smoothAlong(edge: Edge, a: Face, b: Face, tolerance: Tolerance): Bo
     val bend = across?.let { outcomeOf { abs((a.surface.hessian(middle) + b.surface.hessian(middle) * sense).form(it)) }.orNull() }
     // A file's B-spline round touches its sides as nearly as the file fits it, not as the tolerance asks.
     val gap = if (a.surface is BSplineSurface || b.surface is BSplineSurface) maxOf(tolerance.linear, LOOSEST_FIT) else tolerance.linear
-    return bend != null && apart * apart <= 2.0 * bend * gap
+    // However little they bend apart, within the faces themselves they part by no more than the angle over their size:
+    // two pieces of one of a file's rounds either side of a section, alike in bend, whose normals the file left that
+    // little apart.
+    val parting = apart * maxOf(a.bounds.size.length, b.bounds.size.length)
+    return parting <= gap || (bend != null && apart * apart <= 2.0 * bend * gap)
 }
 
 /**
@@ -1413,6 +1427,17 @@ private fun bridging(
         placed.add(made)
         bridged to emptySet()
     }
+}
+
+/**
+ * Refuses, as [refusal] says, the move that made [laid] of [body] where it brings a flat face to no width, as a step's riser once its floor
+ * comes flush with the top: that face has closed up, and what is left either side of it is for the faces round it to
+ * meet anew ([Reimprint]). One that had no width before, as a point a file wrote as a face, is as it was.
+ */
+private fun refuseClosedToNothing(body: Body, laid: Body, tolerance: Tolerance, refusal: String) {
+    val noWidth = { face: Face -> face.surface is Plane && face.boundedArea() <= tolerance.linear * face.bounds.size.length }
+    val shut = body.faces.zip(laid.faces).firstOrNull { (was, now) -> was !== now && noWidth(now) && !noWidth(was) }?.second ?: return
+    fail(FailureKind.UNSUPPORTED_GEOMETRY, "$refusal: ${shut.name} closes to no width", listOf(shut.bounds.center), listOf(shut.name))
 }
 
 /** How a move is refused that closes up every face it moves: past where they close it goes no further. */

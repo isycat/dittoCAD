@@ -252,6 +252,23 @@ class RoundAnewTest {
         }
     }
 
+    /**
+     * A top ringed by rounds over leaning sides, a pocket cut up under it from below: dragged down past the pocket's
+     * roof, the top opens into it, so its faces meet differently, and each round is still made anew between the top
+     * where it now lies and the side it stays on. The body is the track made that high with the same pocket.
+     */
+    @Test
+    fun aTopRingedByRoundsDraggedDownIntoAPocketUnderItOpensIntoIt() = listOf(DRAFT, 1.0 / 3.0).forEach { lean ->
+        val pocket = { high: Double -> box(4.0, 12.0, high, Vec3(8.0, -9.0, -1.0), "pocket") }
+        val track = Booleans.subtract(track(TALL, lean), pocket(TALL)).orThrow()
+        val top = track.faces.first { it.surface is Plane && it.normalAt(it.edges.first().midpoint).z > 0.5 }
+        val moved = Shells.shiftFace(track, top.name, Vec3(0.0, 0.0, -2.0)).orThrow()
+        val made = Booleans.subtract(track(TALL - 2.0, lean), pocket(TALL)).orThrow()
+        assertNear(checkedProperties(made).volume, checkedProperties(moved).volume, what = "leaning $lean:")
+        // The top's pieces either side of the pocket each answer to the top, as the fillets put back find them so.
+        assertTrue(moved.faces.count { top.name in it.origins } >= 1, "leaning $lean: the top answers to its name")
+    }
+
     /** The flat side of [track] that faces back along y, the outer one where [outer] and the hole's else. */
     private fun sideOf(track: Body, outer: Boolean): Face = track.faces.single { face ->
         val at = face.edges.first().midpoint
@@ -376,17 +393,20 @@ class RoundAnewTest {
     }
 
     /**
-     * A slot's wall goes on into the slot until the slot closes, its round ends left no width, and back from it until
-     * the face the slot is cut in closes between the wall and the round along that face's rim: real ends both, found to
-     * the range's micrometre.
+     * A slot's wall goes on into the slot until the slot closes, its round ends left no width, and on past that, the
+     * slot filled; and back from it until the face the slot is cut in closes between the wall and the round along that
+     * face's rim: a real end, found to the range's micrometre.
      */
     @Test
-    fun theRangeOfASlotsWallEndsWhereTheSlotClosesAndWhereTheFaceItIsCutInDoes() {
+    fun theRangeOfASlotsWallRunsPastWhereTheSlotClosesAndEndsWhereTheFaceItIsCutInDoes() {
         val track = track(TALL, DRAFT)
-        val range = Shells.moveRange(track, sideOf(track, outer = false).name)
+        val side = sideOf(track, outer = false).name
+        val range = Shells.moveRange(track, side)
         val slot = 2 * (HALF - INNER)
         val strip = INNER + OUTER - LIP * sqrt(1.0 + DRAFT * DRAFT) - (TALL - LIP) * DRAFT
-        assertTrue(abs(range.endInclusive - slot) <= 2e-3, "in $slot as far as the slot closes: $range")
+        assertTrue(range.endInclusive > slot + PAST_SLOT, "in past $slot, where the slot closes: $range")
+        val closed = checkedProperties(Shells.moveFace(track, side, slot).orThrow()).volume
+        assertNear(closed, checkedProperties(Shells.moveFace(track, side, slot + PAST_SLOT).orThrow()).volume, what = "filled past it:")
         assertTrue(abs(range.start + strip) <= 2e-3, "back $strip as far as the face above closes: $range")
     }
 
@@ -420,6 +440,9 @@ class RoundAnewTest {
 
         /** A draft of one degree, as the sides of a file's slots lean: its tangent. */
         const val DRAFT = 0.017455064928217585
+
+        /** How far past where the slot closes its wall is moved. */
+        const val PAST_SLOT = 0.1
 
         /** A move as small as a drag's first step. */
         const val SLIGHT = 0.005

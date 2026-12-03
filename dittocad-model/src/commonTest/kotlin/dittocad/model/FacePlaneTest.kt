@@ -88,9 +88,9 @@ class FacePlaneTest {
         listOf("10 mm" to 6.0, "12 mm" to 8.0).forEach { (height, level) ->
             val evaluation = cut(height)
             assertNear(level, planeAt(evaluation, plane).origin.z, "the plane 4 under a top at $height")
-            assertEquals(setOf(behind, inFront), evaluation.bodies.keys, "the plate gives way to its two pieces")
-            assertNear(1200.0 * level, MassProperties.of(evaluation.bodies.getValue(behind)).volume, "under the plane")
-            assertNear(1200.0 * 4.0, MassProperties.of(evaluation.bodies.getValue(inFront)).volume, "over the plane")
+            assertEquals(setOf(behind, inFront), evaluation.solids.keys, "the plate gives way to its two pieces")
+            assertNear(1200.0 * level, MassProperties.of(evaluation.solids.getValue(behind)).volume, "under the plane")
+            assertNear(1200.0 * 4.0, MassProperties.of(evaluation.solids.getValue(inFront)).volume, "over the plane")
         }
     }
 
@@ -110,17 +110,17 @@ class FacePlaneTest {
         val (raised, boss) = withSketch.adding("boss", ExtrudeFeature(ProfileDefinition.Sketched(sketch), "2 mm"))
         val (mirrored, image) = raised.adding("image", MirrorFeature(plate, PlaneReference.Construction(plane)))
         val evaluation = evaluate(mirrored)
-        val body = { feature: FeatureId -> evaluation.bodies.getValue(BodyId.of(feature)) }
-        assertNear(15.0, body(post).bounds.max.z, "the post runs up to the plane")
-        assertNear(15.0, body(boss).bounds.min.z, "the boss stands on the plane")
-        assertNear(20.0, body(image).bounds.min.z, "the plate reflected in the plane lies 5 above it")
+        val body = { feature: FeatureId -> evaluation.solids.getValue(BodyId.of(feature)) }
+        assertNear(15.0, body(post).bounds.maxZ, "the post runs up to the plane")
+        assertNear(15.0, body(boss).bounds.minZ, "the boss stands on the plane")
+        assertNear(20.0, body(image).bounds.minZ, "the plate reflected in the plane lies 5 above it")
         assertNear(40.0 * 30.0 * 10.0, MassProperties.of(body(image)).volume, "the plate's image")
         val thicker = mirrored.updating(plate) { feature ->
             feature.copy(definition = (feature.definition as ExtrudeFeature).copy(distance = "12 mm"))
         }
         val moved = evaluate(thicker)
-        assertNear(17.0, moved.bodies.getValue(BodyId.of(post)).bounds.max.z, "the post follows the plane")
-        assertNear(17.0, moved.bodies.getValue(BodyId.of(boss)).bounds.min.z, "the boss too")
+        assertNear(17.0, moved.bodies.getValue(BodyId.of(post)).bounds.maxZ, "the post follows the plane")
+        assertNear(17.0, moved.bodies.getValue(BodyId.of(boss)).bounds.minZ, "the boss too")
     }
 
     /** [sketch] with a 5 mm square at its origin. */

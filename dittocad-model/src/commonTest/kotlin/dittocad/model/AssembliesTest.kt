@@ -43,7 +43,7 @@ class AssembliesTest {
     private fun plate(width: String) = ExtrudeFeature(ProfileDefinition.Rectangle(width, "10 mm"), "4 mm")
 
     private fun volume(document: Document, part: PartId) =
-        MassProperties.of(Evaluator().evaluate(document, part).bodies.values.single()).volume
+        MassProperties.of(Evaluator().evaluate(document, part).solids.values.single()).volume
 
     private fun near(expected: Double, actual: Double) = abs(expected - actual) <= 1e-9 * maxOf(1.0, abs(expected))
 

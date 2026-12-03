@@ -112,7 +112,7 @@ class ChamferEntryTest {
         val by = 0.3
         assertIs<Outcome.Failed>(ChamferMoves.moved(body, chamfer, by), "cut again, it is refused")
         val moved = assertIs<Outcome.Done<Body>>(Shells.moveFace(body, pulled, by), "alone, it moves").value
-        val first = assertNotNull(body.faceNamed(pulled)).bounds.min.x < 18.0
+        val first = assertNotNull(body.faceNamed(pulled)).bounds.minX < 18.0
         val nativeAt = { distance: Double ->
             val size = 4.0 * (1.0 - distance / (16.0 / hypot(4.0, 4.0)))
             if (first) ell(size, 4.0) else ell(4.0, size)

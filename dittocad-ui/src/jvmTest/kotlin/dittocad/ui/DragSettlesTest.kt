@@ -35,7 +35,7 @@ class DragSettlesTest {
 
     private val first = FeatureId("F2")
 
-    private fun faces(evaluation: Evaluation) = evaluation.bodies.mapValues { (_, body) -> body.faces.map { it.name.value } }
+    private fun faces(evaluation: Evaluation) = evaluation.solids.mapValues { (_, body) -> body.faces.map { it.name.value } }
 
     private fun Session.shown() = resultOf(active).evaluation
 

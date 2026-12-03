@@ -24,9 +24,13 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
+import dittocad.viewport.FaceKey
 import dittocad.viewport.InPart
 import dittocad.viewport.Scene
 import dittocad.viewport.Work
+import dittocad.viewport.drawnAlong
+import dittocad.viewport.drawnAt
+import dittocad.viewport.drawnWith
 import kotlin.math.abs
 
 /**
@@ -83,7 +87,7 @@ internal val blendPlacesFound = Work()
  */
 private fun placesOf(feature: Feature, blend: BlendFeature, scene: Scene, parameters: Map<String, Quantity>): List<BlendPlace> {
     blendPlacesFound.add()
-    val made = MadeFaces.of(scene).of(feature.id).map { Made(it.body.body, it.mesh.face, it.mesh.positions) }
+    val made = MadeFaces.of(scene).of(feature.id).map { Made(it.body.body, it.mesh.face, it.mesh.positions, it.key) }
     val sides = (blend.edgesNamed.flatMap { listOf(it.first.value, it.second.value) } + blend.chains.map { it.along.value }).toSet()
     return made.flatMap { face ->
         val half = halfOf(blend, face.body, face.face)
@@ -91,10 +95,11 @@ private fun placesOf(feature: Feature, blend: BlendFeature, scene: Scene, parame
         val value = evaluateExpression(written, parameters).valueOrNull()?.takeIf { it.dimension == Dimension.LENGTH }
             ?: return@flatMap emptyList()
         val label = sizeLabel(written, value)
+        // Worked out where the face's solid stands, and drawn where its key is.
         when (blend.shape) {
             BlendShape.FILLET -> filletPlaces(face, "R $label")
             BlendShape.CHAMFER -> chamferPlaces(face, sides, value.value, label)
-        }.map { BlendPlace(it, half) }
+        }.map { BlendPlace(it.drawnWith(face.key), half) }
     }
 }
 
@@ -112,7 +117,7 @@ internal fun standsFor(driven: Annotation, own: Annotation): Boolean = when (dri
 }
 
 /** A face a blend made, of [body], with the [points] of its mesh. */
-private class Made(val body: Body, val face: Face, val points: List<Vec3>) {
+private class Made(val body: Body, val face: Face, val points: List<Vec3>, val key: FaceKey) {
     val middle: Vec3 = points.fold(Vec3.ZERO) { sum, point -> sum + point } / points.size.coerceAtLeast(1).toDouble()
     val reach: Double = points.maxOfOrNull { it.distanceTo(middle) }?.takeIf { it > 0.0 } ?: 1.0
 }
@@ -130,6 +135,10 @@ private class Place(
     // A chamfer's edge, along which its arrows read, whichever way along it faces the viewer less.
     val along: Vec3? = null,
 ) {
+    /** This place, worked out where [key]'s solid stands, where [key] is drawn. */
+    fun drawnWith(key: FaceKey): Place =
+        Place(annotation.drawnWith(key), key.drawnAt(at), key.drawnAlong(out), key.drawnAt(beyond), offMiddle, along?.let(key::drawnAlong))
+
     /** Its size as [camera] sees it: a chamfer's arrows reading the way along its edge that does not face the viewer. */
     fun seenBy(camera: Camera): Annotation = when {
         along == null || annotation !is Annotation.Span -> annotation

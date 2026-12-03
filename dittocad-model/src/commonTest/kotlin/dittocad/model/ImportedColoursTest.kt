@@ -49,7 +49,7 @@ class ImportedColoursTest {
             val id = BodyId.of(use.id)
             val face = FaceName("${use.id.value}/${top.value}")
             assertEquals(BodyMaterials(Material(red), mapOf(face to Material(teal))), evaluation.materials[id], "${use.name}'s colours")
-            assertEquals(true, evaluation.bodies.getValue(id).faces.any { it.name == face }, "the coloured face is one of ${use.name}'s")
+            assertEquals(true, evaluation.solids.getValue(id).faces.any { it.name == face }, "the coloured face is one of ${use.name}'s")
         }
     }
 
@@ -65,7 +65,7 @@ class ImportedColoursTest {
         val part = document.parts.single()
         val feature = part.features.single()
         val id = BodyId.of(feature.id)
-        val face = Evaluator().evaluate(part).bodies.getValue(id).faces.first { it.name.value.endsWith(top.value) }.name
+        val face = Evaluator().evaluate(part).solids.getValue(id).faces.first { it.name.value.endsWith(top.value) }.name
         val brushed = Material(teal, metallic = 1.0, roughness = 0.35)
         val chosen = part.copy(features = listOf(feature.copy(material = brushed, faceMaterials = mapOf(face.value to Material(red)))))
         assertEquals(BodyMaterials(brushed, mapOf(face to Material(red))), Evaluator().evaluate(chosen).materials[id])

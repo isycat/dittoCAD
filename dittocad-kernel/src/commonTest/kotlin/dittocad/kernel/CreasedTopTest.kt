@@ -1,5 +1,6 @@
 package dittocad.kernel
 
+import dittocad.kernel.boolean.BooleanWork
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
@@ -34,6 +35,9 @@ private const val TURN = 0.35
 
 /** The most the top is asked while one cutter is taken from the block and the block kept within it, a quarter above what it takes. */
 private const val CUT_ASKS = 53_000L
+
+/** Vertices' distances off faces worked out to tell where cuts stop, over the eight Booleans: 128 when each was asked anew for each pair of faces. */
+private const val VERTEX_OFFS = 96L
 
 private fun height(x: Double) = 2.0 + 0.3 * sin(1.7 * x)
 
@@ -102,6 +106,7 @@ class CreasedTopTest {
         val block = blockUnderWave()
         val whole = checkedProperties(block).volume
         val top = checkNotNull(block.faceNamed(FaceName("top"))).surface as BSplineSurface
+        val measured = BooleanWork.vertexOffs
         listOf(1.13, 2.21, 1.205, 1.2).forEach { x ->
             val tool = cutter(Vec3(x, 1.0, -0.5))
             val before = top.evaluations
@@ -116,5 +121,7 @@ class CreasedTopTest {
             assertTrue(checkedProperties(shared).volume > 1.0, "the cutter at $x takes ${checkedProperties(shared).volume}")
             assertTrue(asked <= CUT_ASKS, "the cutter at $x asks the top $asked times")
         }
+        val offs = BooleanWork.vertexOffs - measured
+        assertTrue(offs <= VERTEX_OFFS, "$offs distances of vertices off faces, where cuts stop")
     }
 }

@@ -24,7 +24,7 @@ class ClickWaysTest {
         setContent { App(workspace) }
         repeat(3) { mainClock.advanceTimeByFrame() }
         waitForIdle()
-        val body = session.evaluation.bodies.values.single()
+        val body = session.evaluation.solids.values.single()
         val ways = HoldTools.ALL.sumOf { it.ways.size }
         body.edges.filter { it.curve is Line }.take(PICKS).forEach { edge ->
             val faces = body.faces.filter { edge in it.edges }.map { it.name }.toSet()

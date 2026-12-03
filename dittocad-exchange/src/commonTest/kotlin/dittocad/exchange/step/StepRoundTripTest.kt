@@ -122,6 +122,22 @@ class StepRoundTripTest {
         roundTrip("bend", bend)
     }
 
+    /** A solid made for the file alone is made when it is written, once, so no two such are ever held side by side. */
+    @Test
+    fun eachSolidIsMadeOnceWhenItIsWritten() {
+        val made = ArrayList<String>()
+        val solids = listOf("one", "two").mapIndexed { index, name ->
+            StepSolid(name, { box(1.0, 1.0, 1.0, at = Vec3(index * 2.0, 0.0, 0.0), name = name).also { made += name } })
+        }
+        assertEquals(emptyList(), made, "nothing made before writing")
+        val text = StepExport.write("two", solids, "2026-11-10T00:00:00")
+        assertEquals(listOf("one", "two"), made, "each made once, in turn")
+        val bodies = listOf("one", "two").mapIndexed { index, name ->
+            StepSolid(name, box(1.0, 1.0, 1.0, at = Vec3(index * 2.0, 0.0, 0.0), name = name))
+        }
+        assertEquals(StepExport.write("two", bodies, "2026-11-10T00:00:00"), text, "written as the bodies themselves are")
+    }
+
     @Test
     fun theFileIsPlainAp242InMillimetres() {
         val text = StepExport.write("block", listOf(StepSolid("block", box(1.0, 2.0, 3.0))), "2026-11-10T00:00:00")

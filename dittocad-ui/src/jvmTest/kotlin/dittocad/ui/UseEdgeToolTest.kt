@@ -75,7 +75,7 @@ class UseEdgeToolTest {
 
     @Test
     fun aClickOnABSplineEdgeDrawsItAsASplineOfItsShapeHeldOnTheEdge() {
-        val (body, solid) = part.evaluation.bodies.entries.single()
+        val (body, solid) = part.evaluation.solids.entries.single()
         // The bulging side and a half of the hole, along the top of the plate.
         val top = solid.edges.filter { it.curve is BSplineCurve && it.midpoint.z > 4.0 }
         val side = top.single { it.midpoint.y > 31.0 }
@@ -123,8 +123,8 @@ class UseEdgeToolTest {
 
     @Test
     fun theOutlineOffsetOutKeepsTheSplinesShapeJoinsItsCornersRoundAndFollowsItsSize() {
-        val (body, _) = part.evaluation.bodies.entries.single()
-        val top = part.evaluation.bodies.getValue(body).faces.single { face ->
+        val (body, _) = part.evaluation.solids.entries.single()
+        val top = part.evaluation.solids.getValue(body).faces.single { face ->
             (face.surface as? dittocad.kernel.geometry.Plane)?.let { kotlin.math.abs(it.frame.origin.z - 5.0) < 1e-9 } == true
         }
         part.newSketch(faceLink = dittocad.model.evaluation.linkTo(body, top.name))
@@ -202,7 +202,7 @@ class UseEdgeToolTest {
         val start: Vec2
 
         init {
-            val (body, solid) = part.evaluation.bodies.entries.single()
+            val (body, solid) = part.evaluation.solids.entries.single()
             val top = solid.faces.single { face ->
                 (face.surface as? dittocad.kernel.geometry.Plane)?.let { kotlin.math.abs(it.frame.origin.z - 5.0) < 1e-9 } == true
             }

@@ -8,6 +8,7 @@ import dittocad.model.document.Direction
 import dittocad.model.document.HandleNames
 import dittocad.model.evaluation.Tie
 import dittocad.model.evaluation.edgePointOn
+import dittocad.model.evaluation.laidOutView
 import dittocad.viewport.EdgeKey
 
 /**
@@ -54,5 +55,6 @@ internal object CurveWays {
     }
 
     /** The place on [edge] nearest [point], where it is drawn, as a link names it. */
-    private fun alongNearest(session: Session, edge: EdgeKey, point: Vec3) = edge.anchorAt(session.active, point, session.evaluation.bodies)
+    private fun alongNearest(session: Session, edge: EdgeKey, point: Vec3) =
+        edge.anchorAt(session.active, point, session.evaluation.bodies.laidOutView())
 }

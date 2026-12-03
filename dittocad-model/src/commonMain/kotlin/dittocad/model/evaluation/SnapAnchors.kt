@@ -120,12 +120,23 @@ fun Document.linkReads(part: PartId): Map<FeatureId, Set<FeatureId>> {
 
 /**
  * Where [this] anchor is among [bodies] and construction geometry [datums] now; null while what it names is not there.
+ * A place on a volume its motion carries into the part is found where its solid stands, and only the point carried out.
  */
 fun Anchor.point(
     bodies: Map<BodyId, Body>,
     datums: Map<FeatureId, DatumGeometry> = emptyMap(),
     points: SketchPoints = SketchPoints.NONE,
-): Vec3? = when (this) {
+): Vec3? = standing(bodies).let { standing ->
+    if (standing ==
+        null
+    ) {
+        pointAmong(bodies, datums, points)
+    } else {
+        standing.anchor.pointAmong(standing.solids, datums, points)?.let(standing.own::point)
+    }
+}
+
+private fun Anchor.pointAmong(bodies: Map<BodyId, Body>, datums: Map<FeatureId, DatumGeometry>, points: SketchPoints): Vec3? = when (this) {
     is Anchor.Corner -> cornersOf(faces, bodies).minByOrNull { (it - near.vec()).length } ?: planesMeet(faces, bodies)
     is Anchor.OnEdge -> edgesOf(faces, bodies).minByOrNull {
         it.distanceTo(near.vec())
@@ -144,8 +155,10 @@ fun Anchor.point(
  * parts; null where no round edge of two faces has its centre there.
  */
 fun centreAt(part: PartId, body: BodyId, point: Vec3, bodies: Map<BodyId, Body>): Anchor.Centre? {
-    val found = bodies[body] ?: return null
-    return found.edges.filter { edge -> (edge.curve as? Circle)?.let { (it.frame.origin - point).length <= ON } == true }
+    // Looked for where the solid stands, the point carried there; the anchor keeps the point it was handed.
+    val (found, own) = bodies.standingOf(body) ?: return null
+    val at = own?.inverse()?.point(point) ?: point
+    return found.edges.filter { edge -> (edge.curve as? Circle)?.let { (it.frame.origin - at).length <= ON } == true }
         .firstNotNullOfOrNull { edge ->
             found.facesOn(edge).map { linkTo(body, it.name) }.distinct().takeIf {
                 it.size ==
@@ -160,9 +173,12 @@ fun centreAt(part: PartId, body: BodyId, point: Vec3, bodies: Map<BodyId, Body>)
  * the corner away, by the flat faces whose planes still meet there. Null where none is there.
  */
 fun cornerAt(part: PartId, body: BodyId, point: Vec3, bodies: Map<BodyId, Body>): Anchor.Corner? {
-    val found = bodies[body] ?: return null
-    val meeting = found.faces.filter { face -> point in cornersOf(face) }.takeIf { it.size >= MEETING }
-        ?: found.faces.filter { face -> face.surface is Plane && abs(face.surface.signedDistance(point)) <= ON }
+    val (found, own) = bodies.standingOf(body) ?: return null
+    val at = own?.inverse()?.point(point) ?: point
+    // A point carried back by a motion lands within the kernel's resolution of the corner, not on it exactly.
+    val meets = { face: Face -> if (own == null) at in cornersOf(face) else cornersOf(face).any { (it - at).length <= ON } }
+    val meeting = found.faces.filter(meets).takeIf { it.size >= MEETING }
+        ?: found.faces.filter { face -> face.surface is Plane && abs(face.surface.signedDistance(at)) <= ON }
     return Anchor.Corner(part, meeting.map { linkTo(body, it.name) }.distinct(), point.list())
         .takeIf { anchor -> anchor.faces.size >= MEETING && anchor.point(bodies)?.let { (it - point).length <= ON } == true }
         ?.wholeWhereSame(bodies)
@@ -173,18 +189,24 @@ fun cornerAt(part: PartId, body: BodyId, point: Vec3, bodies: Map<BodyId, Body>)
  * along it is; null where no edge of two faces is within [near] of it.
  */
 fun edgePointAt(part: PartId, body: BodyId, point: Vec3, near: Double, bodies: Map<BodyId, Body>): Anchor.OnEdge? {
-    val found = bodies[body] ?: return null
-    val edge = found.edges.minByOrNull { it.distanceTo(point) }?.takeIf { it.distanceTo(point) <= near } ?: return null
+    val (found, own) = bodies.standingOf(body) ?: return null
+    val at = own?.inverse()?.point(point) ?: point
+    val edge = found.edges.minByOrNull { it.distanceTo(at) }?.takeIf { it.distanceTo(at) <= near } ?: return null
     val faces = found.facesOn(edge).map { linkTo(body, it.name) }.distinct().takeIf { it.size == PARTED } ?: return null
-    val along = (edge.parameterOf(point) - edge.start) / (edge.end - edge.start)
+    val along = (edge.parameterOf(at) - edge.start) / (edge.end - edge.start)
     return Anchor.OnEdge(part, faces, along, point.list())
 }
 
-/** The point [point] of face [face] of [body], among [bodies] of part [part]; null where the face is not there. */
+/**
+ * The point [point] of face [face] of [body], among [bodies] of part [part]; null where the face is not there. Its
+ * parameters are read on the face where its solid stands, the point carried there.
+ */
 fun facePointAt(part: PartId, body: BodyId, face: Face, point: Vec3, bodies: Map<BodyId, Body>): Anchor.OnFace? {
     val link = linkTo(body, face.name)
-    val at = face.surface.parameters(point)
-    return Anchor.OnFace(part, link, listOf(at.x, at.y)).takeIf { link.faces(bodies).firstOrNull() === face }?.wholeWhereSame(bodies)
+    val (solid, own) = bodies.standingOf(body) ?: return null
+    val standing = link.faces(mapOf(body to solid)).firstOrNull()?.takeIf { it.name == face.name } ?: return null
+    val at = standing.surface.parameters(own?.inverse()?.point(point) ?: point)
+    return Anchor.OnFace(part, link, listOf(at.x, at.y)).wholeWhereSame(bodies)
 }
 
 /** The point [point] on principal plane [plane], in part [part]. */

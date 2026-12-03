@@ -27,8 +27,8 @@ class ImportedSolidSharedTest {
     fun aSolidStandingWhereItsFilePutItCopiesNoSurface() {
         val part = Part().adding("Block", ImportedFeature("block.step", file, Transform.IDENTITY.numbers())).first
         val evaluator = Evaluator()
-        val made = evaluator.evaluate(part).bodies.values.single()
-        val read = checkNotNull(evaluator.keptSolidsOf(part, file)).single().body
+        val made = evaluator.evaluate(part).solids.values.single()
+        val read = checkNotNull(evaluator.files.kept(part, file)).single().body
         assertEquals(read.faces.size, made.faces.size)
         val copied = made.faces.zip(read.faces).count { (face, wasRead) -> face.surface !== wasRead.surface }
         assertEquals(0, copied, "surfaces copied of ${read.faces.size}")

@@ -48,7 +48,7 @@ class ProfilesTogetherTest {
     private val sketch: FeatureId = made.second
     private val top = session.scene.faces.first { it.body == "F1" && it.face.name == FaceName("F1.top") }
     private val edge by lazy {
-        val body = session.evaluation.bodies.getValue(BodyId("F1"))
+        val body = session.evaluation.solids.getValue(BodyId("F1"))
         EdgeKey(
             "F1",
             Blends.edgesBetween(body, FaceName("F1.top"), FaceName("F1.side0")).first(),
@@ -64,7 +64,7 @@ class ProfilesTogetherTest {
         session.scene.faces.first { it.body == "F1" && abs((it.face.surface as? Plane)?.frame?.z?.y ?: 0.0) > ALONG }
     }
     private val alongY by lazy {
-        val body = session.evaluation.bodies.getValue(BodyId("F1"))
+        val body = session.evaluation.solids.getValue(BodyId("F1"))
         val beside = body.faces.first { face ->
             face.name != FaceName("F1.top") && face.surface is Plane &&
                 face.edges.any { it in topEdges(body) } &&

@@ -12,8 +12,9 @@ import dittocad.model.document.SnapLink
 import dittocad.model.document.SnappedHandle
 import dittocad.model.document.rotationHolderOf
 import dittocad.model.document.rotationsOf
-import dittocad.model.evaluation.faces
-import dittocad.model.evaluation.middleOf
+import dittocad.model.evaluation.StandingFace
+import dittocad.model.evaluation.firstStanding
+import dittocad.model.evaluation.laidOutView
 import kotlin.math.abs
 import kotlin.math.atan2
 
@@ -40,23 +41,26 @@ internal fun Session.parallelFollowed(document: Document, link: SnapLink): Docum
     val owner = link.handle.of as? HandleOwner.Face ?: return null
     val mover = Mover.Face(owner.face, owner.body)
     val (own, other) = facesOf(mover, link) ?: return null
-    val middle = middleOf(own)
-    val normal = own.normalAt(middle).normalized()
-    val facing = other.normalAt(middleOf(other)).normalized().let { if (it dot normal < 0.0) -it else it }
+    val middle = own.middle
+    val normal = own.normal.normalized()
+    val facing = other.normal.normalized().let { if (it dot normal < 0.0) -it else it }
     val across = normal cross facing
     if (across.length <= PARALLEL) return null
     val axis = across.normalized()
     val angle = atan2(across.length, normal dot facing)
-    val line = edgeAlong(own, axis) ?: lastLine(mover, axis) ?: Line(middle, axis)
+    val line = edgeAlong(own.face, own.on.backAlong(axis))?.let(own.on::line) ?: lastLine(mover, axis) ?: Line(middle, axis)
     // About a line set apart from the axis the turn is the same: the line runs the same way.
     return faceTurned(document, mover, line, if (line.direction dot axis < 0.0) -angle else angle)
 }
 
-/** [mover]'s face and the face [link] is to, both flat, in one part; null where either is not there. */
-private fun Session.facesOf(mover: Mover.Face, link: SnapLink): Pair<Face, Face>? {
-    val own = faceOf(mover)?.second?.takeIf { it.surface is Plane }
+/**
+ * [mover]'s face and the face [link] is to, both flat, in one part, each read where its solid stands; null where either
+ * is not there.
+ */
+private fun Session.facesOf(mover: Mover.Face, link: SnapLink): Pair<StandingFace, StandingFace>? {
+    val own = faceOf(mover)?.second?.takeIf { it.face.surface is Plane }
     val to = (link.to as? Anchor.OnFace)?.takeIf { it.part == link.handle.part }
-    val other = to?.face?.faces(resultOf(to.part).evaluation.bodies)?.firstOrNull()?.takeIf { it.surface is Plane }
+    val other = to?.face?.firstStanding(resultOf(to.part).evaluation.bodies.laidOutView())?.takeIf { it.face.surface is Plane }
     return if (own == null || other == null) null else own to other
 }
 

@@ -33,7 +33,7 @@ class InferredToolsTest {
     private val sample = Session(SampleModel.document(), SampleModel.TITLE)
     private val workspace = Workspace(sample)
     private val view get() = sample.view
-    private val plate get() = sample.evaluation.bodies.getValue(BodyId(PLATE))
+    private val plate get() = sample.evaluation.solids.getValue(BodyId(PLATE))
     private val rim: EdgeKey get() =
         Pickables(view.shown).edges.map { it.key }.first { it.body == PLATE && (it.edge.curve as? Circle)?.radius == HOLE_RADIUS }
 

@@ -29,7 +29,7 @@ class BossOverPlateEdgeTest {
     /** The boss's foot: on the plate, and with [under] the round edge under its overhang too. */
     private fun foot(body: Body, under: Boolean): List<Edge> = body.edges.filter { edge ->
         abs(edge.midpoint.z - PLATE) < 1e-9 && edge.curve !is Line &&
-            (under || body.faces.any { edge in it.edges && it.bounds.min.x < 1.0 })
+            (under || body.faces.any { edge in it.edges && it.bounds.minX < 1.0 })
     }
 
     /** What a blend of [area] whose middle lies [off] from the boss's axis adds round half the boss. */
@@ -44,8 +44,8 @@ class BossOverPlateEdgeTest {
         assertEquals(halfRing(ROUND, RADIUS + MIDDLE), checkedProperties(fillet).volume - before, 1e-9, "the fillet adds half a ring")
         assertEquals(halfRing(SIZE * SIZE / 2, RADIUS + SIZE / 3), checkedProperties(chamfer).volume - before, 1e-9, "the chamfer")
         // The plate's side runs up over the round's end.
-        val side = fillet.faces.single { it.surface is Plane && abs(it.bounds.min.x - 40.0) < 1e-9 && abs(it.bounds.max.x - 40.0) < 1e-9 }
-        assertEquals(PLATE + SIZE, side.bounds.max.z, 1e-9, "the side's top: ${side.bounds}")
+        val side = fillet.faces.single { it.surface is Plane && abs(it.bounds.minX - 40.0) < 1e-9 && abs(it.bounds.maxX - 40.0) < 1e-9 }
+        assertEquals(PLATE + SIZE, side.bounds.maxZ, 1e-9, "the side's top: ${side.bounds}")
     }
 
     @Test

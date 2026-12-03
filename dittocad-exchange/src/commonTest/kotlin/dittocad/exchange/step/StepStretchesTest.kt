@@ -92,6 +92,27 @@ class StepStretchesTest {
         assertEquals("line ${LONG + HEADER_LINES}: expected '#'", refused.message)
     }
 
+    /**
+     * Instances numbered out of order, across stretches, are found by number and listed by type in the order of their
+     * numbers, as are those numbered far apart; one numbered twice is the later.
+     */
+    @Test
+    fun instancesAreFoundByNumberHoweverTheFileNumbersThem() {
+        val backwards = StepFile.parse(fileOf(points(1..LONG).reversed().joinToString("\n")), Backwards())
+        assertEquals((1..LONG).toList(), backwards.ofType("CARTESIAN_POINT").map { it.id })
+        assertEquals(listOf(StepValue.Number(7.0), StepValue.Number(0.5), StepValue.Number(-2e-3)), pointOf(backwards, 7))
+        assertEquals(LONG, backwards.lastId)
+        assertEquals(1, backwards.scans, "indexed as it was read")
+        val apart = StepFile.parse(fileOf((points(1..SHORT) + points(LONG * LONG..LONG * LONG)).joinToString("\n")), Backwards())
+        assertEquals(SHORT + 1, apart.entities.size)
+        assertEquals(LONG * LONG, apart.lastId)
+        assertEquals(listOf(1, 2, LONG * LONG), apart.ofType("CARTESIAN_POINT").map { it.id }.filter { it <= 2 || it > SHORT })
+        val twice = StepFile.parse(fileOf((points(1..SHORT) + "#5=VERTEX_POINT('',#1);").joinToString("\n")), Backwards())
+        assertEquals(SHORT, twice.entities.size)
+        assertEquals("VERTEX_POINT", twice.entities.getValue(5).type)
+        assertEquals(SHORT - 1, twice.ofType("CARTESIAN_POINT").size)
+    }
+
     private fun pointOf(file: StepFile, id: Int): List<StepValue> =
         (file.entities.getValue(id).attributes().last() as StepValue.Items).values
 

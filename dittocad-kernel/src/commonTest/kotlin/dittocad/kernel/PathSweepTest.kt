@@ -264,7 +264,7 @@ class PathSweepTest {
         val solid = swept(bar, down)
         assertSolid(solid, 12.0 * travel, 14.0 * travel + 2 * 12.0, faces = 10)
         // The bar's far side, 1 outside the path, turns 9 from the axis, which stands at z = -10.
-        assertNear(-19.0, solid.bounds.min.z, what = "lowest")
+        assertNear(-19.0, solid.bounds.minZ, what = "lowest")
     }
 
     @Test

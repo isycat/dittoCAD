@@ -7,6 +7,7 @@ import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
@@ -47,7 +48,9 @@ class DrawingEvaluator(private val chord: Double = DEFAULT_CHORD, private val to
      * lengths written in [notation].
      */
     fun evaluate(drawing: Drawing, evaluation: Evaluation?, notation: Notation = Notation.ON_MODEL): DrawnDrawing {
-        val bodies = evaluation?.bodies?.values?.filterNot { it.isEmpty }.orEmpty()
+        // Each volume the one solid it is read from, carried where it is: nothing laid out, one mesh for every placing of it.
+        val bodies = evaluation?.bodies?.values?.filterNot { it.isEmpty }
+            ?.map { SeenSolid(it.solidRead(), it.movedBy().takeUnless { motion -> motion == Transform.IDENTITY }) }.orEmpty()
         val box = bodies.map { it.bounds }.reduceOrNull(Aabb::union)
         val unmade = when {
             evaluation == null -> DrawingProblem("its part ${drawing.part} is not in the document", fix = "choose a part to draw")
@@ -55,7 +58,7 @@ class DrawingEvaluator(private val chord: Double = DEFAULT_CHORD, private val to
             else -> null
         }
         if (evaluation == null || box == null) return DrawnDrawing(drawing, emptyList(), emptyList(), listOfNotNull(unmade))
-        meshes = bodies.mapNotNull { body -> (meshes[body] ?: meshOf(body))?.let { body to it } }.toMap()
+        meshes = bodies.map { it.solid }.distinct().mapNotNull { solid -> (meshes[solid] ?: meshOf(solid))?.let { solid to it } }.toMap()
         val run = Run(drawing, evaluation, bodies, (box.min + box.max) * HALF, projections)
         projections = emptyMap()
         drawing.views.forEach { run.made(it, emptySet()) }
@@ -79,13 +82,13 @@ class DrawingEvaluator(private val chord: Double = DEFAULT_CHORD, private val to
     private enum class Side { KEPT, GONE, CROSSED }
 
     /** A view's projection as last made: what it depended on, what it shows, and each body's lines before they were placed. */
-    private class Kept(val key: ProjectionKey, val shown: Projected, val lines: Map<Body, List<ViewLine>>)
+    private class Kept(val key: ProjectionKey, val shown: Projected, val lines: Map<SeenSolid, List<ViewLine>>)
 
     /** What a view's projection depends on: if all of it is the same, so is the projection. */
     private data class ProjectionKey(
         val frame: ViewFrame,
         val middle: Vec3,
-        val bodies: List<Body>,
+        val bodies: List<SeenSolid>,
         val scale: Double,
         val hidden: Boolean,
         val cut: Cut?,
@@ -98,7 +101,7 @@ class DrawingEvaluator(private val chord: Double = DEFAULT_CHORD, private val to
     private inner class Run(
         val drawing: Drawing,
         val evaluation: Evaluation,
-        val bodies: List<Body>,
+        val bodies: List<SeenSolid>,
         val middle: Vec3,
         val kept: Map<ViewId, Kept>,
     ) {
@@ -210,8 +213,10 @@ class DrawingEvaluator(private val chord: Double = DEFAULT_CHORD, private val to
         /** The view [key] says, keeping what can be kept of [last], the same view as it was last seen the same way. */
         private fun project(key: ProjectionKey, last: Kept?): Kept? {
             val seen = if (key.cut == null) run.bodies else cutBodies(key.cut) ?: return null
-            val cutFaces = key.cut?.let { cut -> seen.flatMap { it.faces }.filter { face -> onPlane(face, cut) }.toSet() }.orEmpty()
-            val meshed = seen.mapNotNull { body -> (meshes[body] ?: meshOf(body))?.let { body to it } }
+            val cutFaces = key.cut?.let { cut ->
+                seen.flatMap { body -> body.solid.faces.filter { face -> onPlane(face, body, cut) } }.toSet()
+            }.orEmpty()
+            val meshed = seen.mapNotNull { body -> (meshes[body.solid] ?: meshOf(body.solid))?.let { body to it } }
             val projection = Projection(meshed, key.frame, tolerance, key.hidden, cutFaces, last?.lines.orEmpty())
             val made = projection.project()
             work += projection
@@ -229,7 +234,7 @@ class DrawingEvaluator(private val chord: Double = DEFAULT_CHORD, private val to
          * The bodies with what lies beyond [cut] taken away. A body wholly this side of it is kept as it is, and one
          * wholly beyond is gone, without a Boolean: only those the cut crosses are cut.
          */
-        private fun cutBodies(cut: Cut): List<Body>? {
+        private fun cutBodies(cut: Cut): List<SeenSolid>? {
             val sides = run.bodies.groupBy { body ->
                 val reach = corners(body.bounds).map { (it - cut.point) dot cut.away }
                 when {
@@ -240,22 +245,32 @@ class DrawingEvaluator(private val chord: Double = DEFAULT_CHORD, private val to
             }
             val crossed = sides[Side.CROSSED].orEmpty()
             if (crossed.isEmpty()) return sides[Side.KEPT].orEmpty()
-            val space = when (val made = HalfSpace.beyond(cut.point, cut.away, crossed, CUT_NAME, tolerance)) {
-                is Outcome.Done -> made.value
-                is Outcome.Failed -> return problem("the cut could not be made: ${made.failure.message}")
-            }
             work = work.copy(cut = work.cut + crossed.size)
-            val left = crossed.map { Booleans.subtract(it, space, tolerance) }
+            // Each cut where its solid stands, the cut's plane carried there.
+            val left = crossed.map { body ->
+                when (
+                    val made = HalfSpace.beyond(
+                        body.back(cut.point),
+                        body.backAlong(cut.away),
+                        listOf(body.solid),
+                        CUT_NAME,
+                        tolerance,
+                    )
+                ) {
+                    is Outcome.Done -> Booleans.subtract(body.solid, made.value, tolerance)
+                    is Outcome.Failed -> return problem("the cut could not be made: ${made.failure.message}")
+                }
+            }
             val failed = left.filterIsInstance<Outcome.Failed>().firstOrNull()
             return if (failed != null) {
                 problem("the cut could not be made through the part: ${failed.failure.message}")
             } else {
                 // In the part's order, so a section lists its bodies as the part does.
-                val made = crossed.zip(left.map { it.orNull() }).toMap()
+                val made = crossed.zip(left.map { cut -> cut.orNull() }).toMap()
                 val kept = sides[Side.KEPT].orEmpty().toSet()
                 run.bodies.mapNotNull { body ->
                     when (body) {
-                        in made -> made[body]?.takeIf { !it.isEmpty }
+                        in made -> made[body]?.takeIf { !it.isEmpty }?.let(body::with)
                         in kept -> body
                         else -> null
                     }
@@ -263,10 +278,10 @@ class DrawingEvaluator(private val chord: Double = DEFAULT_CHORD, private val to
             }
         }
 
-        private fun onPlane(face: Face, cut: Cut): Boolean {
+        private fun onPlane(face: Face, on: SeenSolid, cut: Cut): Boolean {
             val plane = face.surface as? Plane ?: return false
-            return abs(abs(plane.frame.z dot cut.away) - 1.0) <= tolerance.angular &&
-                abs((plane.frame.origin - cut.point) dot cut.away) <= tolerance.linear
+            return abs(abs(on.direction(plane.frame.z) dot cut.away) - 1.0) <= tolerance.angular &&
+                abs((on.point(plane.frame.origin) - cut.point) dot cut.away) <= tolerance.linear
         }
     }
 

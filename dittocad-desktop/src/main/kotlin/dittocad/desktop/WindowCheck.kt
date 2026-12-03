@@ -341,6 +341,8 @@ private class WindowRun(
         println("Window check: $name: the warm-up compiled ${surface.warmUpCompiled ?: "nothing yet"}")
         // The exe's wgpu library must be the one its kool reads: built from the repository's own patches.
         wgpuLibraryDiffers()?.let { stop("wgpu's library is not the repository's: $it") }
+        // Measuring only: holds the check still once the model is shown, so live memory can be read at rest.
+        System.getProperty("dittocad.check.restHold")?.toLongOrNull()?.let { Thread.sleep(TimeUnit.SECONDS.toMillis(it)) }
         val at = clickFace(session)
         pointerRateCheck(layer, session, at, pace)?.let { stop("$name: $it") }
         hover(at)
@@ -348,6 +350,7 @@ private class WindowRun(
         // Once frames of the model, not only of its opening, have been presented: an orbit presents several.
         screenshot()
         holeShot(session)
+        edgePicked(session)
         startPageAndBack(session, at)
         resize(session, at)
         println(
@@ -391,6 +394,21 @@ private class WindowRun(
         val saved = folder.resolve("${file.nameWithoutExtension}-hole-rim.png")
         check(ImageIO.write(picture.toAwtImage(), "png", saved)) { "No PNG writer" }
         println("Window check: $name's hole rim, its face picked, looked into at 38 degrees: ${saved.absolutePath}")
+    }
+
+    /**
+     * An edge picked, as a click on one picks it, and its inspector, sizes and words drawn: the deploy trains the app's
+     * AOT cache on this check, and a first click on an edge loaded their classes on the window's thread, 107-175 ms
+     * frames clicking on the Wabeco and the RC buggy (pace probe, 2026-12-03).
+     */
+    private fun edgePicked(session: Session) {
+        val edge = onWindowThread { anEdge(session) } ?: return println("Window check: $name shows no edge to pick")
+        onWindowThread { session.view.select(Selection.Edges(listOf(edge))) }
+        // The edge lit is a frame of the model; the inspector is composed in the window frame before it.
+        presents("$name's edge picked")
+        answers("$name's edge picked")
+        onWindowThread { session.view.select(Selection.Empty) }
+        println("Window check: $name: an edge picked and its inspector drawn")
     }
 
     /** The GPU presents a frame more than it had within [SHOW_LIMIT_SECONDS]. */

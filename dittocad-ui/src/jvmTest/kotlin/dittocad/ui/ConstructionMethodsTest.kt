@@ -27,7 +27,7 @@ class ConstructionMethodsTest {
     private val sample = Session(SampleModel.document(), SampleModel.TITLE)
     private val workspace = Workspace(sample)
     private val view get() = sample.view
-    private val plate get() = sample.evaluation.bodies.getValue(BodyId("F1"))
+    private val plate get() = sample.evaluation.solids.getValue(BodyId("F1"))
 
     private fun way(id: String) = (HoldTools.ALL).flatMap { it.ways }.first { it.id == id }
 

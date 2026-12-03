@@ -20,6 +20,7 @@ import dittocad.model.evaluation.cornerAt
 import dittocad.model.evaluation.edgePointOn
 import dittocad.model.evaluation.facePointAt
 import dittocad.model.evaluation.facingWay
+import dittocad.model.evaluation.laidOutView
 import dittocad.model.evaluation.levelFor
 import dittocad.model.evaluation.linkedPlace
 import dittocad.model.evaluation.pickedGeometry
@@ -40,9 +41,9 @@ internal fun Session.pickedPlaces(): PickedPlaces {
         .filter { it in evaluation.datums }.distinct()
     fun construction(kind: (DatumGeometry) -> Boolean) =
         datums.filter { evaluation.datums[it]?.let(kind) == true }.map { Anchor.Construction(active, it) }
-    val vertices = picks.flatMap { it.vertices }.map { it.anchor(active, bodies) }
-    val edges = picks.flatMap { it.edges }.filter { it.isAlong(Line::class) }.map { it.startAnchor(active, bodies) }
-    val faces = picks.flatMap { it.faces }.filter { it.isOn(Plane::class) }.map { it.originAnchor(active, bodies) }
+    val vertices = picks.flatMap { it.vertices }.map { it.anchor(active, bodies.laidOutView()) }
+    val edges = picks.flatMap { it.edges }.filter { it.isAlong(Line::class) }.map { it.startAnchor(active, bodies.laidOutView()) }
+    val faces = picks.flatMap { it.faces }.filter { it.isOn(Plane::class) }.map { it.originAnchor(active, bodies.laidOutView()) }
     val sketched = view.selection.rows.filterIsInstance<Selection.SketchedPoints>().flatMap { picked ->
         picked.points.map { Anchor.Sketched(active, picked.sketch, it) }
     }
@@ -73,7 +74,7 @@ internal object ConstructionTies {
         // Lines that cross are square to it; parallel ones are, with the way from one to the other.
         val square = Anchor.Square(session.active, listOf(a ?: return null, b ?: return null))
         val apart = Anchor.Square(session.active, listOf(a, Anchor.Between(session.active, listOf(a, b))))
-        val across = session.evaluation.let { square.facingWay(it.bodies, it.datums) } != null
+        val across = session.evaluation.let { square.facingWay(it.bodies.laidOutView(), it.datums) } != null
         ties(a, if (across) square else apart)
     }
 
@@ -122,8 +123,9 @@ internal fun located(at: Anchor): List<Tie> = listOf(Tie(HandleNames.LOCATION, a
  * where neither ties it, or where it is not placed now.
  */
 internal fun Session.tiedMade(way: Way, datum: Datum): Pair<ConstructionFeature, (FeatureId) -> TiedPlace>? {
-    val geometry = pickedGeometry(datum) ?: linkedPlace(datum, evaluation.bodies, evaluation.parameters.inScope) ?: return null
-    val ties = way.ties?.invoke(this) ?: datum.ties(active, geometry, evaluation.bodies) ?: return null
+    val geometry =
+        pickedGeometry(datum) ?: linkedPlace(datum, evaluation.bodies.laidOutView(), evaluation.parameters.inScope) ?: return null
+    val ties = way.ties?.invoke(this) ?: datum.ties(active, geometry, evaluation.bodies.laidOutView()) ?: return null
     val level = part.levelFor(ConstructionFeature(datum), view.editing, evaluation)
     val standing = plainStanding(geometry, evaluation.frames[level] ?: Transform.IDENTITY)
     return ConstructionFeature(standing.datum) to { feature ->

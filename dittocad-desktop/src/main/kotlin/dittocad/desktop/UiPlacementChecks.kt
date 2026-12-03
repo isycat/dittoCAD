@@ -36,7 +36,7 @@ internal fun UiRun.madeInPlace(): String {
     }
     placed(session, holder, Commands.SHELL, "Shell")
     step("an upright edge picked") {
-        val body = session.evaluation.bodies.getValue(box)
+        val body = session.evaluation.solids.getValue(box)
         val faces = UPRIGHT.map { FaceName("${box.value}.$it") }
         val edge = Blends.edgesBetween(body, faces[0], faces[1]).single()
         session.view.select(Selection.Edges(listOf(EdgeKey(box.value, edge, faces.toSet()))))

@@ -312,6 +312,14 @@ the corner, every join tangent. A file's round is of the radius only as nearly a
 as nearly as that (`FilletOntoRoundsOfItsSizeTest`). A ball larger than a round beside it, which overruns the round onto
 its far face, is not built yet.
 
+A convex fillet whose contact passes off one of its flat faces along part of the edge only, as where a wall falls less
+far than the fillet reaches down it before a ledge stands out from it, keeps its surface there and ends on the ledge,
+as other modellers' keep-surface does, and runs on whole beside it (`SectionCut.passing`): the stretches are found
+exactly, where the contact's line crosses the face's edges, and the one-piece cut takes nothing behind each flat face
+across those edges within the stretch each spans; a face the contact runs on into smoothly, as a round, is no step
+(`FilletOverPartStepTest`). Curved faces beyond, as a groove's round at the edge's end, are not done this way: a
+curved surface's body side is not local, and such ends need the fillet swept.
+
 Open: where the third face at a blend's end runs on smoothly from the blend's wall, the contact on its other face
 crosses the third face twice, as far from the vertex each way (the vertex lies on the line through the contact's centre
 square to the third face). The nearer is taken, so for a blend in an inside corner the last digits of the body decide

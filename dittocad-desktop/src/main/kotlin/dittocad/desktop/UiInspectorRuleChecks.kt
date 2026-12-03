@@ -17,7 +17,7 @@ internal const val INSPECTOR_RULES_CHECK = "inspector-rules"
 internal fun UiRun.inspectorRules(): String {
     val (session, box) = boxDocument()
     step("an edge picked") {
-        val edge = session.evaluation.bodies.getValue(box).edges.first()
+        val edge = session.evaluation.solids.getValue(box).edges.first()
         session.view.select(Selection.Edges(listOf(EdgeKey(box.value, edge, emptySet()))))
     }
     if (!settles("the edge's ends read") { texts().any(COORDINATES::matches) }) {

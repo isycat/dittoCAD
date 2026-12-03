@@ -82,7 +82,7 @@ class LinkedConstructionsTest {
     @Test
     fun aPointAtACornerFollowsItAndStandsAfterIt() {
         val session = session()
-        val block = session.evaluation.bodies.values.first { body -> body.faces.any { it.name.value.startsWith("F1.") } }
+        val block = session.evaluation.solids.values.first { body -> body.faces.any { it.name.value.startsWith("F1.") } }
         val corner = block.vertices.first { it.position.distanceTo(Vec3(40.0, 30.0, 0.0)) < 1e-9 }
         session.view.select(Selection.Vertices(listOf(VertexKey("F1", corner, emptySet()))))
         assertTrue(Workspace(session).runCommand(Commands.POINT_AT_CORNER))

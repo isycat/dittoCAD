@@ -6,6 +6,7 @@ import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.asSpline
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -57,8 +58,10 @@ fun usedPlaces(sketch: SketchDefinition, frame: Frame, bodies: Map<BodyId, Body>
     val found = sketch.constraints.withIndex().mapNotNull { (index, constraint) ->
         val uses = constraint as? SketchConstraint.UsesEdge ?: return@mapNotNull null
         val curve = curves[uses.curve] ?: return@mapNotNull null
-        val edge = edgeOf(uses.edge, bodies)
-        val place = edge?.let { placeOf(it, frame, uses.half) }
+        // Found where its solid stands and seen from the sketch's plane carried there: where it lies in the plane is the same.
+        val found = standingEdgeOf(uses.edge, bodies)
+        val edge = found?.first
+        val place = found?.let { (on, own) -> placeOf(on, own?.let { frame.transformed(it.inverse()) } ?: frame, uses.half) }
         Triple(index, place?.takeIf { fits(curve, it) }, problemOf(curve, place, index, found = edge != null))
     }
     return UsedPlaces(
@@ -69,6 +72,17 @@ fun usedPlaces(sketch: SketchDefinition, frame: Frame, bodies: Map<BodyId, Body>
 
 /** Whether any of [sketch]'s curves uses an edge of the model. */
 fun usesEdges(sketch: SketchDefinition): Boolean = sketch.constraints.any { it is SketchConstraint.UsesEdge }
+
+/**
+ * The edge [used] names among [bodies] on its solid where it stands, with the motion carrying that into the part: the
+ * pieces counted in the order their middles lie in the part, as [edgeOf] counts them. Null where it is not there.
+ */
+private fun standingEdgeOf(used: UsedEdge, bodies: Map<BodyId, Body>): Pair<Edge, Transform?>? {
+    val (body, own) = bodies.standingOf(used.body) ?: return null
+    val edges = Blends.edgesBetween(body, FaceName(used.edge.first.value), FaceName(used.edge.second.value))
+    val inPart = { edge: Edge -> own?.point(edge.midpoint) ?: edge.midpoint }
+    return edges.sortedWith(compareBy({ inPart(it).x }, { inPart(it).y }, { inPart(it).z })).getOrNull(used.piece)?.let { it to own }
+}
 
 /** The edge [used] names among [bodies]; null where it is not there. */
 fun edgeOf(used: UsedEdge, bodies: Map<BodyId, Body>): Edge? {

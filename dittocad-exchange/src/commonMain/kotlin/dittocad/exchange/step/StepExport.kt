@@ -36,15 +36,29 @@ import kotlin.math.atan
 
 /**
  * A solid to exchange: a body under the name it is known by, in its [colour] and its faces in theirs, where it has them,
- * and the [accuracy] it was read to where it came from a file: written again, it is stated as no finer.
+ * and the [accuracy] it was read to where it came from a file: written again, it is stated as no finer. The body is
+ * [made] when the solid is written, once, and let go once it is: a solid laid out for the file alone is never held
+ * beside the next.
  */
 class StepSolid(
     val name: String,
-    val body: Body,
+    private val made: () -> Body,
     val colour: Colour? = null,
     val faceColours: Map<FaceName, Colour> = emptyMap(),
     val accuracy: Double = 0.0,
-)
+) {
+    /** A solid of [body], as it is. */
+    constructor(
+        name: String,
+        body: Body,
+        colour: Colour? = null,
+        faceColours: Map<FaceName, Colour> = emptyMap(),
+        accuracy: Double = 0.0,
+    ) : this(name, { body }, colour, faceColours, accuracy)
+
+    /** The body, made for writing it. */
+    fun body(): Body = made()
+}
 
 /**
  * A part to exchange in an assembly: its [solids] under its [name], in its own placement, used once at each of
@@ -272,11 +286,12 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
      * material; STEP writes a void as the closed shell around it, turned round.
      */
     fun solids(solid: StepSolid): List<String> {
-        fit = maxOf(fit, solid.body.fit)
+        val body = solid.body()
+        fit = maxOf(fit, body.fit)
         held = maxOf(held, solid.accuracy)
         // Each shell's faces in the body's own order, so a reader builds the same body, face for face.
-        val order = solid.body.faces.withIndex().associate { (index, face) -> face to index }
-        val shells = solid.body.shells.map { shell -> shell.sortedBy(order::getValue) }
+        val order = body.faces.withIndex().associate { (index, face) -> face to index }
+        val shells = body.shells.map { shell -> shell.sortedBy(order::getValue) }
         // A solid of one shell is that shell; of more, each that bounds material is an outer one, told by its volume.
         val (outer, voids) = if (shells.size == 1) shells to emptyList() else shells.partition { MassProperties.of(Body(it)).volume > 0.0 }
         return outer.map { shell ->
@@ -298,6 +313,10 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
             }
             solid.colour?.let { styled += brep to it }
             brep
+        }.also {
+            // No other solid shares its edges or corners: they go with it, so the body can.
+            vertices.clear()
+            edges.clear()
         }
     }
 

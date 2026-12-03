@@ -31,7 +31,7 @@ class InstanceInPlaceTest {
         val ofSource = drawing.every.filter { drawing.partOf(it.id) == source }
         assertTrue(ofSource.isNotEmpty(), "the source is drawn too, where it stands")
         // The others stand where the assembly places them, carried to where the part opened is drawn.
-        val offset = ofSource.minOf { drawing.scene.seenAfter(it.body.bounds).min.x } - own.minOf { it.body.bounds.min.x }
+        val offset = ofSource.minOf { drawing.scene.seenAfter(it.body.bounds).minX } - own.minOf { it.body.bounds.minX }
         assertEquals(-200.0, offset, 1e-6, "the source stands 200 mm to the instance's left, seen from it")
         val name = session.part.features.first().name
         session.update(session.part.features.first().id) { it.copy(name = "$name renamed") }

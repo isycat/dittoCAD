@@ -32,7 +32,7 @@ class LinkedMidpointTest {
         block(height).let { it.adding("point", ConstructionFeature(ends(block("10 mm")))).first }
 
     private fun corners(part: Part): Datum.Between {
-        val bodies = Evaluator().evaluate(part).bodies
+        val bodies = Evaluator().evaluate(part).solids
         val bounds = bodies.getValue(body).bounds
         return Datum.Between(listOf(bounds.min, bounds.max).map { assertNotNull(cornerAt(part.id, body, it, bodies), "corner at $it") })
     }
@@ -48,7 +48,7 @@ class LinkedMidpointTest {
 
     @Test
     fun theMidpointOfTwoCornersFollowsThemAsTheBlockGrows() {
-        val bounds = Evaluator().evaluate(block("10 mm")).bodies.getValue(body).bounds
+        val bounds = Evaluator().evaluate(block("10 mm")).solids.getValue(body).bounds
         val centre = (bounds.min + bounds.max) / 2.0
         assertNear(centre, pointOf(part("10 mm", ::corners)), "midway between the corners")
         assertNear(Vec3(centre.x, centre.y, 10.0), pointOf(part("20 mm", ::corners)), "the top corner rose 10 mm, so the point rose 5")
@@ -57,9 +57,9 @@ class LinkedMidpointTest {
     @Test
     fun theMiddleOfAnEdgeFollowsTheEdge() {
         val ends = { part: Part ->
-            val bodies = Evaluator().evaluate(part).bodies
+            val bodies = Evaluator().evaluate(part).solids
             val bounds = bodies.getValue(body).bounds
-            val middle = Vec3(bounds.max.x, bounds.max.y, (bounds.min.z + bounds.max.z) / 2.0)
+            val middle = Vec3(bounds.maxX, bounds.maxY, (bounds.minZ + bounds.maxZ) / 2.0)
             Datum.Between(listOf(assertNotNull(edgePointAt(part.id, body, middle, 1e-6, bodies)).copy(along = 0.5)))
         }
         val top = Evaluator().evaluate(block("20 mm")).bodies.getValue(body).bounds.max

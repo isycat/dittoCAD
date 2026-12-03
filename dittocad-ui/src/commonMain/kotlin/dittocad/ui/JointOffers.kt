@@ -16,6 +16,7 @@ import dittocad.viewport.InPart
 import dittocad.viewport.drawnAlong
 import dittocad.viewport.drawnAt
 import dittocad.viewport.inPart
+import dittocad.viewport.standingAt
 import kotlin.math.abs
 
 /**
@@ -74,7 +75,7 @@ internal class JointSearch(mine: List<FaceKey>, theirs: List<FaceKey>, free: (Fa
         val origin: Vec3 = frame?.origin?.let(key::drawnAt) ?: Vec3.ZERO
 
         /** [point], where drawn, in its volume's own frame. */
-        fun own(point: Vec3): Vec3 = key.inPart(point)
+        fun own(point: Vec3): Vec3 = key.standingAt(point)
     }
 
     /** How many pairs were weighed: what the search cost, for tests. */

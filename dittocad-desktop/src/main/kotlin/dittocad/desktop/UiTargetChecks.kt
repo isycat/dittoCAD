@@ -103,7 +103,7 @@ private fun UiRun.toggle(block: BodyId) {
 
 private fun cutBy(session: Session, cut: FeatureId) = session.evaluation.targetsOf(cut)?.targets.orEmpty()
 
-private fun volumeOf(session: Session, body: BodyId) = session.evaluation.bodies[body]?.let { MassProperties.of(it).volume } ?: 0.0
+private fun volumeOf(session: Session, body: BodyId) = session.evaluation.solids[body]?.let { MassProperties.of(it).volume } ?: 0.0
 
 private fun textOf(node: androidx.compose.ui.semantics.SemanticsNode): String =
     node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text)?.joinToString { it.text }.orEmpty()

@@ -9,9 +9,10 @@ import kotlin.test.Test
 import kotlin.test.assertTrue
 
 /**
- * A face is seen over its surface's parameters from samples along each of its edges, and on a spline each sample is
- * searched for from the one before it: the wall's whole spread is searched for an edge's first sample, not for every
- * one. Each sample searching the whole spread was a fifth of a cup face's move.
+ * A face is seen over its surface's parameters from samples along each of its edges, and told how far its edges lie
+ * past its spline's border from samples along them too: on a spline each sample is searched for from the one before it,
+ * and the wall's whole spread is searched for an edge's first sample, not for every one. Each sample searching the whole
+ * spread was a fifth of a cup face's move.
  */
 class EdgeSampleSearchTest {
     @Test
@@ -22,12 +23,13 @@ class EdgeSampleSearchTest {
         val before = wall.searches
         Booleans.intersect(prism, block).orThrow()
         val searched = wall.searches - before
-        // 307 when every sample searched the whole spread.
+        // 307 when every sample searched the whole spread; 239 when the samples telling how far an edge lies past the
+        // spline's border still did.
         assertTrue(searched <= MOST_SEARCHES, "$searched searches of the wall's whole spread")
     }
 
     private companion object {
         const val LONG = 16
-        const val MOST_SEARCHES = 250L
+        const val MOST_SEARCHES = 180L
     }
 }

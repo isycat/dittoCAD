@@ -45,18 +45,18 @@ class FaceMoveTest {
 
     private fun evaluate(document: Part): Evaluation = Evaluator().evaluate(document).also { evaluation ->
         assertEquals(emptyList(), evaluation.problems)
-        evaluation.bodies.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
+        evaluation.solids.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
     }
 
-    private fun volume(evaluation: Evaluation) = MassProperties.of(evaluation.bodies.getValue(plate)).volume
+    private fun volume(evaluation: Evaluation) = MassProperties.of(evaluation.solids.getValue(plate)).volume
 
     private fun assertNear(expected: Double, actual: Double, what: String) =
         assertTrue(abs(expected - actual) <= 1e-9 * maxOf(1.0, abs(expected)), "$what: expected $expected, got $actual")
 
     /** The pieces of the plate's top, the left one first. */
-    private fun topPieces(evaluation: Evaluation): List<Face> = evaluation.bodies.getValue(plate).faces
+    private fun topPieces(evaluation: Evaluation): List<Face> = evaluation.solids.getValue(plate).faces
         .filter { FaceName("F1.top") in it.origins }
-        .sortedBy { it.bounds.min.x }
+        .sortedBy { it.bounds.minX }
 
     private val slottedVolume = 60.0 * 40.0 * 10.0
 

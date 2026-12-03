@@ -29,7 +29,7 @@ class LinkedElementDragTest {
     }
     private val session = Session(part, "instanced")
 
-    private fun tops(): List<Double> = session.evaluation.bodies.values.map { body -> body.vertices.maxOf { it.position.z } }.sorted()
+    private fun tops(): List<Double> = session.evaluation.solids.values.map { body -> body.vertices.maxOf { it.position.z } }.sorted()
 
     @Test
     fun anInstanceFollowsItsSourcesTopDraggedAtEachStep() {

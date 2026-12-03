@@ -298,7 +298,7 @@ internal fun UiRun.addPartPlus(): String {
 internal fun UiRun.constructionPointClick(): String {
     val (session, box) = boxDocument()
     val top = step("the box's size") { bodyOf(session, box).bounds }
-    val middle = Vec3((top.min.x + top.max.x) / 2, (top.min.y + top.max.y) / 2, top.max.z)
+    val middle = Vec3((top.minX + top.maxX) / 2, (top.minY + top.maxY) / 2, top.maxZ)
     val points = listOf("on the top" to middle, "clear above it" to middle + Vec3(0.0, 0.0, CLEAR_ABOVE))
     val made = points.map { (what, at) ->
         val id = step("a construction point $what") {

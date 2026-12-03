@@ -257,8 +257,8 @@ private fun Offset.clear(piece: Piece, p: Vec3, reach: Double): Boolean {
 
 /** How far the point of [box] nearest [p] lies from it: nothing inside it. */
 private fun nearest(box: Aabb, p: Vec3): Double {
-    val x = maxOf(box.min.x - p.x, 0.0, p.x - box.max.x)
-    val y = maxOf(box.min.y - p.y, 0.0, p.y - box.max.y)
-    val z = maxOf(box.min.z - p.z, 0.0, p.z - box.max.z)
+    val x = maxOf(box.minX - p.x, 0.0, p.x - box.maxX)
+    val y = maxOf(box.minY - p.y, 0.0, p.y - box.maxY)
+    val z = maxOf(box.minZ - p.z, 0.0, p.z - box.maxZ)
     return sqrt(x * x + y * y + z * z)
 }

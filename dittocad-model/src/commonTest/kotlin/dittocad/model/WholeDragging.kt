@@ -16,6 +16,7 @@ import dittocad.model.evaluation.JointHolds
 import dittocad.model.evaluation.Made
 import dittocad.model.evaluation.NO_ORIGINS
 import dittocad.model.evaluation.Pull
+import dittocad.model.evaluation.Volume
 import dittocad.model.evaluation.groundedOf
 import dittocad.model.evaluation.startOf
 import dittocad.constraints.PartId as Placed
@@ -28,7 +29,7 @@ internal object WholeDragging {
     /** Every part of [document] placed as [pull] drags its part, every other part held; null where the joints cannot hold. */
     fun dragged(
         document: Document,
-        bodiesOf: (PartId) -> Collection<Body>,
+        bodiesOf: (PartId) -> Collection<Volume>,
         parameters: Map<String, Quantity>,
         pull: Pull,
         originOf: (PartId, ElementId?) -> Vec3 = NO_ORIGINS,
@@ -63,7 +64,7 @@ internal fun Document.placedAs(moved: Map<PartId, Transform>): Map<PartId, Trans
  * The parts of [document] placed as its joints hold, every joint solved at once, as before the joints were placed piece
  * by piece (PERF-60): the answer [Joining.placed] and [Joining.placedAgain] must give.
  */
-internal fun wholePlaced(document: Document, bodiesOf: (PartId) -> Collection<Body>): Joined {
+internal fun wholePlaced(document: Document, bodiesOf: (PartId) -> Collection<Volume>): Joined {
     val holds = JointHolds(Made(bodiesOf, NO_ORIGINS, emptyMap()))
     val start = startOf(document)
     val relations = holds.relationsOf(document, start)

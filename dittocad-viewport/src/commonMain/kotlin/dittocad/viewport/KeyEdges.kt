@@ -12,5 +12,5 @@ fun FaceKey.circleCentres(): List<Vec3> = face.edges.mapNotNull { (it.curve as? 
 fun FaceKey.edgesWith(other: FaceKey): List<EdgeKey> = if (other.body != body) {
     emptyList()
 } else {
-    face.edges.distinct().filter { it in other.face.edges }.map { EdgeKey(body, it, setOf(name, other.name), drawn) }
+    face.edges.distinct().filter { it in other.face.edges }.map { EdgeKey(body, it, setOf(name, other.name), drawn, own) }
 }

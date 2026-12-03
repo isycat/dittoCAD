@@ -12,6 +12,7 @@ import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -20,6 +21,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.EdgeChains
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.over
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.EdgeReference
@@ -83,7 +85,7 @@ class BlendsAsFeaturesTest {
     private fun bodyOf(part: Part, evaluator: Evaluator = Evaluator()): Body {
         val evaluation = evaluator.evaluate(part)
         assertTrue(evaluation.problems.isEmpty(), "${evaluation.problems}")
-        return evaluation.bodies.values.single()
+        return evaluation.solids.values.single()
     }
 
     /** The part a STEP file of [body] opens as, as a file from another system would: its blends rows as it is read. */
@@ -194,7 +196,7 @@ class BlendsAsFeaturesTest {
         val read = opened(roundTopped(5.0))
         val evaluator = Evaluator()
         val base = evaluator.evaluate(read)
-        val body = base.bodies.values.single()
+        val body = base.solids.values.single()
         val wall = body.faces.single { face ->
             face.surface is Plane && (face.normalAt(face.edges.first().midpoint) dot Vec3.X) > 1.0 - 1e-9
         }
@@ -204,7 +206,7 @@ class BlendsAsFeaturesTest {
             val scope = read.locationHolderOf(reference)?.element ?: read.levelFor(FaceMoveFeature(reference, "0 mm"), null, base)
             val after = evaluator.evaluate(read.locatingFace(location, scope))
             assertTrue(after.problems.isEmpty(), "${after.problems}")
-            val now = after.bodies.values.single()
+            val now = after.solids.values.single()
             val moved = now.faceNamed(wall.name)?.surface as Plane
             assertEquals(5.0 + by, moved.signedDistance(Vec3.ZERO).let(::abs), 1e-6, "the wall where it was dragged")
             assertSameVolume(roundTopped(5.0 + by / 2).properties.volume, now.properties.volume)
@@ -433,6 +435,33 @@ class BlendsAsFeaturesTest {
         assertSameVolume(sharpVolume, bodyOf(read.deleting(read.rows().toSet())).properties.volume)
     }
 
+    /**
+     * Opening a file reads its fillets at the resolution its solid is read at, which a file's looseness makes coarser
+     * than the model's; making what was opened asks each row's fillets at that same resolution, so nothing read as the
+     * file opened is read again. The RC buggy's rows read hundreds of faces again, a tenth of making it (2026-12-03).
+     */
+    @Test
+    fun makingAnOpenedFileReadsNoFilletAgain() {
+        val rounded = Part().adding("block", block).first.adding("round", BlendFeature(topEdges, "3 mm")).first
+        // Its rounds written a little wider than their edges lie, as a file from another system may write them.
+        val fitted = Body(
+            bodyOf(rounded).faces.map { face ->
+                val cylinder = face.surface as? Cylinder ?: return@map face
+                Face(cylinder.copy(radius = cylinder.radius + LOOSER), face.forward, face.loops, face.name)
+            },
+        )
+        val step = StepExport.write("block", listOf(StepSolid("block", fitted)), "")
+        val opened = StepDocuments.read(step, "block.step")
+        val part = opened.document.parts.single()
+        assertTrue(Tolerance.DEFAULT.over(fitted) != Tolerance.DEFAULT, "the file is looser than the model's resolution")
+        val evaluator = Evaluator()
+        opened.solids?.lendFiles(evaluator, opened.document)
+        val before = RoundWork.roundsIn
+        assertEquals(listOf("3 mm"), part.sizes())
+        bodyOf(part, evaluator)
+        assertEquals(0L, RoundWork.roundsIn - before, "faces read again as fillets")
+    }
+
     @Test
     fun aSolidWithoutFilletsHasNoRows() {
         val read = readBack(Part().adding("block", block).first)
@@ -447,6 +476,9 @@ class BlendsAsFeaturesTest {
         const val TOP = 12.0
         const val BOTTOM = -3.0
         const val KINK = 0.15
+
+        // How much wider a file's rounds are written than their edges lie: looser than the model's resolution.
+        const val LOOSER = 2e-6
 
         // How far the middle control point of a fitted ball corner is moved off the ball: its middle then lies about half a
         // micrometre off, past the file's own fit and within what files fit ball corners to.

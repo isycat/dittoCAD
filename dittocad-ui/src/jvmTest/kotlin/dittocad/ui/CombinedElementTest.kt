@@ -28,13 +28,13 @@ class CombinedElementTest {
     @Test
     fun groupedVolumesThatMeetAreOneSolidWithTheEdgesWhereTheyMeet() {
         val session = Session(Document.of(part()), "tray")
-        val volume = session.evaluation.bodies.values.sumOf { MassProperties.of(it).volume }
+        val volume = session.evaluation.solids.values.sumOf { MassProperties.of(it).volume }
         session.view.select(rowsOf(session.part.features.map { Selection.Feature(it.id) }))
         session.group()
         val element = session.part.elements.single()
         assertTrue(element.joined, "Combine children on")
         assertEquals(emptyList(), session.evaluation.problems)
-        val solid = session.evaluation.bodies.values.single()
+        val solid = session.evaluation.solids.values.single()
         assertEquals(1, solid.shells.size)
         assertEquals(volume, MassProperties.of(solid).volume, 1e-6 * volume, "the same shape")
         val shown = session.scene.faces.map { it.body }.toSet()
@@ -57,12 +57,12 @@ class CombinedElementTest {
         session.view.select(rowsOf(session.part.features.map { Selection.Feature(it.id) }))
         session.group()
         val element = session.part.elements.single().id
-        val solid = session.evaluation.bodies.values.single()
+        val solid = session.evaluation.solids.values.single()
         session.view.enter(element)
         assertEquals(2, session.scene.faces.map { it.body }.toSet().size, "the tray and the boss, each its own")
         assertTrue(session.part.elements.single().joined, "the document keeps Combine children on")
         session.view.enter(null)
         assertEquals(1, session.scene.faces.map { it.body }.toSet().size, "one solid in the part")
-        assertEquals(solid.faces.size, session.evaluation.bodies.values.single().faces.size)
+        assertEquals(solid.faces.size, session.evaluation.solids.values.single().faces.size)
     }
 }

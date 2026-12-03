@@ -8,8 +8,8 @@ internal fun reshown(kept: Session.PartResult, part: Part, colours: Int): Sessio
     val painting = Painting(part, kept.evaluation, colours, Session.PALETTE)
     val scene =
         Scene(
-            kept.evaluation.bodies.entries.map { (id, body) ->
-                painting.sceneBody(id, body, kept.meshes.byBody.getValue(body).first)
+            kept.evaluation.bodies.entries.map { (id, volume) ->
+                painting.sceneBody(id, volume, kept.meshes.byBody.getValue(volume.solid).first)
             },
         )
     return Session.PartResult(part, kept.shared, kept.evaluation, scene, colours, kept.meshes, painting, kept.making, links = kept.links)

@@ -751,7 +751,7 @@ object ChamferMoves {
                 hits.entries.sortedWith(compareBy({ -it.value }, { it.key.name })).firstOrNull()?.key
                     ?: shape.pieces.minBy { it.bounds.center.distanceTo(face.bounds.center) }
             }
-            val placed = compareBy<Face>({ it.bounds.min.x }, { it.bounds.min.y }, { it.bounds.min.z })
+            val placed = compareBy<Face>({ it.bounds.minX }, { it.bounds.minY }, { it.bounds.minZ })
             val renamed = fresh.groupBy { over.getValue(it) }.flatMap { (piece, faces) ->
                 faces.sortedWith(placed).mapIndexed { index, face ->
                     val name = if (index == 0) piece.name else FaceName("${piece.name}#$index")

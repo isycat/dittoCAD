@@ -87,7 +87,7 @@ class LargeSketchDragTest {
         val points = session.evaluation.sketches.getValue(sketch).geometry.points
         val corners = this.corners[2].map { points.getValue(it) }
         val area = abs((corners[1].x - corners[0].x) * (corners[3].y - corners[0].y))
-        val shown = MassProperties.of(session.evaluation.bodies.getValue(BodyId(blocks.value))).volume
+        val shown = MassProperties.of(session.evaluation.solids.getValue(BodyId(blocks.value))).volume
         return shown to 5 * (49 * 100.0 + area)
     }
 

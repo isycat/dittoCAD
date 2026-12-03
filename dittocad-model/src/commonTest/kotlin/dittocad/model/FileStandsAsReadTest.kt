@@ -44,7 +44,7 @@ class FileStandsAsReadTest {
         assertTrue(part.features.any { it.definition is BlendFeature }, "the file's round is a row")
         val opened = Evaluator().evaluate(part)
         assertEquals(emptyList(), opened.problems.map { it.said.toString() })
-        val body = opened.bodies.values.single()
+        val body = opened.solids.values.single()
         assertEquals(1, frontTop(body).size, "the edge the file leaves sharp stays sharp")
         assertEquals(1, body.faces.count { it.surface is Cylinder }, "one round, the file's")
         assertTrue(
@@ -70,7 +70,7 @@ class FileStandsAsReadTest {
         assertEquals(2, part.features.count { it.definition is BlendFeature }, "a row for each size")
         val opened = Evaluator().evaluate(part)
         assertEquals(emptyList(), opened.problems.map { it.said.toString() })
-        val body = opened.bodies.values.single()
+        val body = opened.solids.values.single()
         assertEquals(2, body.faces.count { it.surface is Cylinder }, "the file's two rounds")
         assertTrue(
             abs(body.properties.volume - twice.properties.volume) < 1e-6,
@@ -84,7 +84,7 @@ class FileStandsAsReadTest {
             },
         )
         assertEquals(emptyList(), resized.problems.map { it.said.toString() })
-        val radii = resized.bodies.values.single().faces.mapNotNull { (it.surface as? Cylinder)?.radius }.sorted()
+        val radii = resized.solids.values.single().faces.mapNotNull { (it.surface as? Cylinder)?.radius }.sorted()
         assertEquals(2, radii.size, "$radii")
         assertTrue(abs(radii[0] - 2.5) < 1e-6 && abs(radii[1] - 3.0) < 1e-6, "$radii")
     }

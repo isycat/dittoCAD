@@ -205,7 +205,14 @@ internal class ChainCut(
         requireMeeting(curves)
         // The chain's sections: where it starts, between each two stretches, and where it ends.
         val (first, last) = stretches.first() to stretches.last()
-        val (startAt, endAt) = ends?.takeUnless { closed } ?: (first.from to last.to)
+        // Round a circle an end is taken the turn nearer where its stretch begins or ends, not the other way round it.
+        val near = { stretch: Stretch, t: Double, to: Double ->
+            stretch.piece.path.period?.let { p -> to + wrapped(t - to + p / 2, 0.0, p) - p / 2 } ?: t
+        }
+        val (startAt, endAt) = ends?.takeUnless {
+            closed
+        }?.let { (start, end) -> near(first, start, first.from) to near(last, end, last.to) }
+            ?: (first.from to last.to)
         val corners = stretches.indices.map { i ->
             val t = if (i == 0) startAt else stretches[i].from
             curves[i].map { Vertex(it.point(t)) }

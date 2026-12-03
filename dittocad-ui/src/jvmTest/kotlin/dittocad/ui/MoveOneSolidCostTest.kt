@@ -60,11 +60,12 @@ class MoveOneSolidCostTest {
         assertTrue(session.part.elements.size == 1 && session.part.features.all { it.element != null }, "one element holds them all")
         assertEquals(solids, session.scene.bodies.size)
         val meshes = session.scene.bodies.associate { it.id to it.mesh }
+        val owns = session.scene.bodies.associate { it.id to it.own }
         assertEquals(Triple(0, 0, 1), costOf(session) { moved(it, 3, "5 mm") }, "no file read, no body meshed, one solid computed")
         assertEquals(Triple(0, 0, 1), costOf(session) { moved(it, 3, "9 mm") }, "and again")
-        assertEquals(solids - 1, session.scene.bodies.count { meshes[it.id] === it.mesh }, "every other volume keeps its mesh")
-        val shifted = session.scene.bodies.single { meshes[it.id] !== it.mesh }
-        assertTrue(shifted.mesh.faces.all { it.face in shifted.body.faces }, "the moved mesh lies on the moved faces")
+        assertEquals(solids, session.scene.bodies.count { meshes[it.id] === it.mesh }, "every volume keeps its mesh, the moved one too")
+        val shifted = session.scene.bodies.single { owns[it.id] != it.own }
+        assertTrue(shifted.mesh.faces.all { it.face in shifted.body.faces }, "the moved one drawn from its own faces, by its motion")
     }
 
     @Test

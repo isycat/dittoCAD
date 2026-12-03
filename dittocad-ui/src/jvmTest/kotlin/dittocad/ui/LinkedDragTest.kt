@@ -53,7 +53,7 @@ class LinkedDragTest {
     private fun bodyOf(feature: FeatureId): FeatureId =
         (session.part.feature(feature).definition as? FaceMoveFeature)?.let { FeatureId(it.face.value.substringBefore('.')) } ?: feature
 
-    private fun topOf(id: FeatureId): Double = session.evaluation.bodies.getValue(BodyId(id.value)).vertices.maxOf { it.position.z }
+    private fun topOf(id: FeatureId): Double = session.evaluation.solids.getValue(BodyId(id.value)).vertices.maxOf { it.position.z }
 
     /** A 10 mm square post 10 mm tall standing at [x], its top snapped and linked to the face at [onTop]. */
     private fun postLinkedTo(x: Int, onTop: Vec3): FeatureId {
@@ -259,7 +259,7 @@ class LinkedDragTest {
         settle()
         val post = grownAsMade()
         val before = session.evaluation.bodies.getValue(BodyId(post.value)).bounds
-        assertEquals(-60.0, before.min.x, 1e-9, "grown about the part's zero")
+        assertEquals(-60.0, before.minX, 1e-9, "grown about the part's zero")
         session.change(assertNotNull(session.centred(session.document, Mover.Volume(post)).partsById[session.active]))
         settle()
         assertEquals(before, session.evaluation.bodies.getValue(BodyId(post.value)).bounds, "its origin is where it grows about")
@@ -334,7 +334,7 @@ class LinkedDragTest {
         assertEquals(List(6) { RUNS_ONE_LINK }, dragged(listOf(post), heldAt = ::footOf), "engine runs at each step")
     }
 
-    private fun footOf(id: FeatureId): Double = session.evaluation.bodies.getValue(BodyId(id.value)).vertices.minOf { it.position.z }
+    private fun footOf(id: FeatureId): Double = session.evaluation.solids.getValue(BodyId(id.value)).vertices.minOf { it.position.z }
 
     @Test
     fun aPostInAnElementMovedByTheElementsLocationFollowsTheTopInTheSameRun() {

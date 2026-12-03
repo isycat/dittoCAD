@@ -24,14 +24,14 @@ object Collisions {
     /** The first pair of [document]'s parts, one of them [moving], that run into each other; pairs in [already] left out. */
     fun first(
         document: Document,
-        bodiesOf: (PartId) -> Collection<Body>,
+        bodiesOf: (PartId) -> Collection<Volume>,
         moving: Set<PartId>,
         meshes: Meshes,
         already: Set<Set<PartId>> = emptySet(),
     ): Pair<PartId, PartId>? = Collider(document, bodiesOf, meshes).first(document, moving, already)
 
     /** Every pair of [document]'s parts, one of them [of], that run into each other. */
-    fun pairs(document: Document, bodiesOf: (PartId) -> Collection<Body>, meshes: Meshes, of: Set<PartId>? = null): Set<Set<PartId>> =
+    fun pairs(document: Document, bodiesOf: (PartId) -> Collection<Volume>, meshes: Meshes, of: Set<PartId>? = null): Set<Set<PartId>> =
         Collider(document, bodiesOf, meshes).pairs(document, of ?: document.parts.mapTo(HashSet()) { it.id })
 
     /** How many pairs of triangles have been compared for meshes crossing, and points asked whether they lie in a body: work, counted. */
@@ -54,7 +54,7 @@ object Collisions {
  */
 class Collider(
     private val start: Document,
-    private val bodiesOf: (PartId) -> Collection<Body>,
+    private val bodiesOf: (PartId) -> Collection<Volume>,
     private val meshes: Collisions.Meshes,
     // The parts' boxes as [start] places them, kept from motion to motion ([PlacedPartBoxes]).
     private val boxes: PlacedPartBoxes = PlacedPartBoxes.of(start, bodiesOf),
@@ -117,14 +117,23 @@ class Collider(
     private fun collide(document: Document, one: PartId, other: PartId): Boolean {
         val (at, theirs) = Joining.placementOf(document, one) to Joining.placementOf(document, other)
         val into = theirs.inverse() after at
-        return bodiesOf(one).any { body ->
-            val box = into.placed(body.bounds)
-            bodiesOf(other).any { them ->
+        return bodiesOf(one).any { mine ->
+            val box = into.placed(mine.bounds)
+            bodiesOf(other).any { theirs ->
                 Collisions.boxesTested++
-                them.bounds.overlaps(box) &&
-                    (cross(one to body, into, other to them) || holds(them, body, into) || holds(body, them, into.inverse()))
+                theirs.bounds.overlaps(box) && standingInto(mine, into, theirs).let { carried ->
+                    val (body, them) = mine.solid to theirs.solid
+                    cross(one to body, carried, other to them) || holds(them, body, carried) || holds(body, them, carried.inverse())
+                }
             }
         }
+    }
+
+    /** How [mine]'s solid, where it stands, is carried into where [theirs]'s stands, [into] carrying [mine]'s part into [theirs]'s. */
+    @OptIn(RawPlacing::class)
+    private fun standingInto(mine: Volume, into: Transform, theirs: Volume): Transform {
+        val placed = mine.own?.let(into::after) ?: into
+        return theirs.own?.let { it.inverse() after placed } ?: placed
     }
 
     /**

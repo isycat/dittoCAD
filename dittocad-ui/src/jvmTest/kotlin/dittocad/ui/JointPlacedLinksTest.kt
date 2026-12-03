@@ -69,7 +69,7 @@ class JointPlacedLinksTest {
         session.view.select(round(plate))
         session.view.select(round(pin), adding = true)
         assertTrue(Workspace(session).runCommand(Commands.JOIN))
-        val pinBodies = session.resultOf(pin).evaluation.bodies
+        val pinBodies = session.resultOf(pin).evaluation.solids
         val body = pinBodies.keys.single()
         val top = pinBodies.getValue(body).faces.single { it.surface is Plane && it.normalAt(TOP).z > 0.99 }
         val link = SnapLink(

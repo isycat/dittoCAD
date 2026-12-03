@@ -33,7 +33,7 @@ class LinkAgainTest {
     private val session = Session(made.first, "plate")
     private val plate = BodyId(withPlate.second.value)
 
-    private fun corner(at: Vec3) = assertNotNull(cornerAt(session.active, plate, at, session.evaluation.bodies))
+    private fun corner(at: Vec3) = assertNotNull(cornerAt(session.active, plate, at, session.evaluation.solids))
 
     private val link =
         SnapLink(SnappedHandle(session.active, HandleOwner.Feature(made.second), HandleNames.LOCATION), corner(Vec3(0.0, 0.0, 20.0)))
@@ -51,7 +51,7 @@ class LinkAgainTest {
         session.bringTo(waiting, Reach(far, Offset.Zero, 0.0, Snapped.VERTEX, free = true))
         val again = session.document.snapLinks.single()
         assertEquals(link.handle, again.handle, "the same part, holding the same")
-        assertEquals(0.0, assertNotNull(again.to.point(session.evaluation.bodies)).distanceTo(far), WRITTEN, "tied to the corner picked")
+        assertEquals(0.0, assertNotNull(again.to.point(session.evaluation.solids)).distanceTo(far), WRITTEN, "tied to the corner picked")
         assertTrue((markerAt() - far).length <= WRITTEN, "brought there: ${markerAt()}")
         session.changeDocument(session.document.updatingPart(session.active) { it.withParameter("thickness", "26 mm") })
         assertTrue((markerAt() - Vec3(40.0, 30.0, 26.0)).length <= WRITTEN, "and follows it: ${markerAt()}")
@@ -61,10 +61,10 @@ class LinkAgainTest {
     fun aFacingIsLinkedAgainToTheFaceClicked() {
         val (withPlane, plane) = made.first.adding("flat", ConstructionFeature(Datum.Plane()))
         session.change(withPlane)
-        val top = session.evaluation.bodies.getValue(plate).faces.first { it.normalAt(Vec3(20.0, 15.0, 20.0)).z > 0.99 }
+        val top = session.evaluation.solids.getValue(plate).faces.first { it.normalAt(Vec3(20.0, 15.0, 20.0)).z > 0.99 }
         val facing = SnapLink(
             SnappedHandle(session.active, HandleOwner.Feature(plane), listOf(HandleNames.FACING)),
-            assertNotNull(facePointAt(session.active, plate, top, Vec3(20.0, 15.0, 20.0), session.evaluation.bodies)),
+            assertNotNull(facePointAt(session.active, plate, top, Vec3(20.0, 15.0, 20.0), session.evaluation.solids)),
         )
         session.changeDocument(session.document.copy(snapLinks = listOf(facing)))
         session.linkAgain(facing)

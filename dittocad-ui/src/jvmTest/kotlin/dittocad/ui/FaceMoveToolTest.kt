@@ -30,7 +30,7 @@ class FaceMoveToolTest {
         key.face.surface is Plane && key.face.normalAt(key.face.edges.first().midpoint).distanceTo(normal) < 1e-9
     }
 
-    private fun Session.volume() = MassProperties.of(evaluation.bodies.values.single()).volume
+    private fun Session.volume() = MassProperties.of(evaluation.solids.values.single()).volume
 
     @Test
     fun theTopMovedUpByItsArrowIsTheBlocksTopLocation() {

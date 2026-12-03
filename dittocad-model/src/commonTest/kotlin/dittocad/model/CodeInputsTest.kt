@@ -39,7 +39,7 @@ class CodeInputsTest {
         val (part, code) = one.adding("pad", CodeFeature(pad, inputs = mapOf("wall" to FaceLink(BodyId(blockId.value), "F1.top"))))
         val evaluation = evaluate(part)
         assertTrue(evaluation.problems.isEmpty(), "${evaluation.problems}")
-        val made = MassProperties.of(evaluation.bodies.getValue(BodyId("$code/pad")))
+        val made = MassProperties.of(evaluation.solids.getValue(BodyId("$code/pad")))
         assertEquals(10.0 * 10.0 * 2.0, made.volume, 1e-6)
         assertEquals(21.0, made.centroid.z, 1e-6, "the pad sits on the top face, at z 20 to 22")
     }
@@ -51,7 +51,7 @@ class CodeInputsTest {
         val (part, _) = two.adding("taller", FaceMoveFeature(FaceReference("F1.top"), "5 mm"))
         val evaluation = evaluate(part)
         assertTrue(evaluation.problems.isEmpty(), "${evaluation.problems}")
-        val made = MassProperties.of(evaluation.bodies.getValue(BodyId("$code/pad")))
+        val made = MassProperties.of(evaluation.solids.getValue(BodyId("$code/pad")))
         assertEquals(26.0, made.centroid.z, 1e-6, "the pad follows the face the press-pull raised to z 25")
     }
 
@@ -67,10 +67,10 @@ class CodeInputsTest {
         val (part, below) = two.adding("below", CodeFeature(lifted, inputs = mapOf("wall" to FaceLink(BodyId(blockId.value), "F1.bottom"))))
         val evaluation = evaluate(part)
         assertTrue(evaluation.problems.isEmpty(), "${evaluation.problems}")
-        val onTop = MassProperties.of(evaluation.bodies.getValue(BodyId("$top/pad")))
+        val onTop = MassProperties.of(evaluation.solids.getValue(BodyId("$top/pad")))
         assertEquals(10.0 * 10.0 * 2.0, onTop.volume, 1e-6, "the pad's sides are the square root of the face's area")
         assertEquals(9.0, onTop.centroid.z, 1e-6, "lifted 3 mm along the top's normal, up")
-        val under = MassProperties.of(evaluation.bodies.getValue(BodyId("$below/pad")))
+        val under = MassProperties.of(evaluation.solids.getValue(BodyId("$below/pad")))
         assertEquals(-2.0, under.centroid.z, 1e-6, "dropped 3 mm along the bottom's normal, down")
     }
 

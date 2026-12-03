@@ -50,7 +50,7 @@ class RoundsTest {
     /** The 60 by 40 by 10 plate with its top's long front edge rounded at [radius]. */
     private fun edged(radius: Double): Body {
         val plate = box(60.0, 40.0, 10.0, name = "plate")
-        val front = plate.faces.first { it.surface is Plane && it.bounds.max.y < 1e-9 }.name
+        val front = plate.faces.first { it.surface is Plane && it.bounds.maxY < 1e-9 }.name
         return Blends.fillet(plate, Blends.edgesBetween(plate, front, top), radius, "edge").orThrow()
     }
 
@@ -71,7 +71,7 @@ class RoundsTest {
         val body = rimmed(pocketed, 2.0)
         val round = roundFace(body)
         val read = Rounds.roundOf(body, round)
-        val bottom = body.faces.first { it.surface is Plane && it.bounds.max.z < 1e-9 }.name
+        val bottom = body.faces.first { it.surface is Plane && it.bounds.maxZ < 1e-9 }.name
         val longer = Shells.moveFace(body, bottom, 5.0).orThrow()
         val before = RoundWork.roundsIn
         val rechecked = RoundWork.edgesRechecked
@@ -98,7 +98,7 @@ class RoundsTest {
         }
         Rounds.roundOf(body, rim.name)
         assertEquals(rim.name.value, read(body))
-        val bottom = body.faces.first { it.surface is Plane && it.bounds.max.z < 1e-9 }.name
+        val bottom = body.faces.first { it.surface is Plane && it.bounds.maxZ < 1e-9 }.name
         val longer = Shells.moveFace(body, bottom, 5.0).orThrow()
         assertEquals(rim.name.value, longer.keptOrCarried<String>("rim") { error("read again on a body that kept its faces") })
         val deeper = Shells.moveFace(body, top, 2.0).orThrow()

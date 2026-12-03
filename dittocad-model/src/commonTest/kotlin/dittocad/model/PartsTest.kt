@@ -36,7 +36,7 @@ class PartsTest {
             .updatingPart(lid) { it.withParameter("width", "thickness * 5").adding("cover", plate("width")).first } to lid
     }
 
-    private fun volume(evaluation: Evaluation) = MassProperties.of(evaluation.bodies.values.single()).volume
+    private fun volume(evaluation: Evaluation) = MassProperties.of(evaluation.solids.values.single()).volume
 
     private fun assertNear(expected: Double, actual: Double, what: String) =
         assertTrue(abs(expected - actual) <= 1e-9 * maxOf(1.0, abs(expected)), "$what: expected $expected, got $actual")

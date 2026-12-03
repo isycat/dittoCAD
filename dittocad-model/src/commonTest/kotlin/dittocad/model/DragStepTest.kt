@@ -61,9 +61,9 @@ class DragStepTest {
         return made to Work(computations - before.computed, resultsChecked - before.checked)
     }
 
-    private fun volumes(evaluation: Evaluation) = evaluation.bodies.mapValues { it.value.properties.volume }
+    private fun volumes(evaluation: Evaluation) = evaluation.solids.mapValues { it.value.properties.volume }
 
-    private fun faces(evaluation: Evaluation) = evaluation.bodies.mapValues { (_, body) -> body.faces.map { it.name.value } }
+    private fun faces(evaluation: Evaluation) = evaluation.solids.mapValues { (_, body) -> body.faces.map { it.name.value } }
 
     private fun said(evaluation: Evaluation) = evaluation.problems.map { "${it.feature}: ${it.said}" }
 
@@ -73,8 +73,8 @@ class DragStepTest {
         assertEquals(said(fresh), said(passed), "the problems, $what")
         assertEquals(fresh.outcomes.mapValues { it.value::class }, passed.outcomes.mapValues { it.value::class }, "the outcomes, $what")
         assertEquals(fresh.bodies.keys, passed.bodies.keys, "the volumes there, $what")
-        fresh.bodies.forEach { (id, body) ->
-            val other = passed.bodies.getValue(id)
+        fresh.solids.forEach { (id, body) ->
+            val other = passed.solids.getValue(id)
             val (volume, otherVolume) = body.properties.volume to other.properties.volume
             assertTrue(abs(volume - otherVolume) <= NEAR * volume, "the volume of $id, $what: $volume, $otherVolume")
             assertEquals(body.faces.map { it.name.value }.sorted(), other.faces.map { it.name.value }.sorted(), "the faces of $id, $what")

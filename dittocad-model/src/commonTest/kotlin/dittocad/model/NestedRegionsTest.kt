@@ -74,7 +74,7 @@ class NestedRegionsTest {
         MassProperties.of(Solids.extrude(region.profile, Frame.WORLD, 1.0, "r").orThrow()).volume
 
     private fun volume(profile: ProfileDefinition.Sketched): Double =
-        MassProperties.of(evaluated(part(profile)).bodies.getValue(made)).volume
+        MassProperties.of(evaluated(part(profile)).solids.getValue(made)).volume
 
     private fun assertNear(expected: Double, actual: Double, what: String) =
         assertTrue(abs(expected - actual) <= 1e-6 * maxOf(1.0, abs(expected)), "$what: expected $expected, got $actual")
@@ -107,7 +107,7 @@ class NestedRegionsTest {
             .adding("turned", RevolveFeature(ProfileDefinition.Sketched(sketch), RevolveAxis.OfSketch(SketchDirection.Y), "360 deg")).first
         // Pappus: each region's area round the y axis at its centroid's distance, the plate's 30 less its holes'.
         val moment = 1600.0 * 30.0 - 400.0 * 24.0 - PI * 9.0 * 42.0 + (PI * 36.0 - PI * 4.0) * 24.0
-        assertNear(2 * PI * moment, MassProperties.of(evaluated(turned).bodies.getValue(made)).volume, "the same regions turned")
+        assertNear(2 * PI * moment, MassProperties.of(evaluated(turned).solids.getValue(made)).volume, "the same regions turned")
     }
 
     @Test
@@ -119,7 +119,7 @@ class NestedRegionsTest {
 
     @Test
     fun aRegionSweptWithTheLoopsInsideItIsOneWholeVolume() {
-        val body = evaluated(part(ProfileDefinition.Sketched(sketch, regions().map { it.name }))).bodies.getValue(made)
+        val body = evaluated(part(ProfileDefinition.Sketched(sketch, regions().map { it.name }))).solids.getValue(made)
         assertNear(1600.0 * 10.0, MassProperties.of(body).volume, "the outline's whole inside")
         assertEquals(6, body.faces.size, "one block: its holes closed, their walls gone")
     }

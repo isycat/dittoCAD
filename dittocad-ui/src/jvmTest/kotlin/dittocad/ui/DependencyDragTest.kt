@@ -32,7 +32,7 @@ class DependencyDragTest {
         val two = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm")).first
             .adding("post", ExtrudeFeature(ProfileDefinition.Circle("5 mm"), "20 mm", origin = listOf("80 mm", "0 mm", "0 mm"))).first
         val session = Session(two, "blocks")
-        val body = session.evaluation.bodies.getValue(BodyId("F1"))
+        val body = session.evaluation.solids.getValue(BodyId("F1"))
         val faces = setOf(FaceName("F1.side0"), FaceName("F1.side1"))
         val edge = Blends.edgesBetween(body, FaceName("F1.side0"), FaceName("F1.side1")).single()
         session.view.select(Selection.Edges(listOf(EdgeKey("F1", edge, faces))))

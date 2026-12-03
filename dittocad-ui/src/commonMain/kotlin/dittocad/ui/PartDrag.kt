@@ -120,7 +120,7 @@ internal fun Session.dragPart(drag: PartDrag, ray: Ray, through: Boolean = false
 /** [drag]'s joints' solve, made at its first step from whether the joints held as the last drag began ([Dragging]). */
 private fun Session.draggingOf(
     drag: PartDrag,
-    bodies: (PartId) -> Collection<dittocad.kernel.topology.Body>,
+    bodies: (PartId) -> Collection<dittocad.model.evaluation.Volume>,
     parameters: Map<String, dittocad.code.units.Quantity>,
     origins: (PartId, dittocad.model.document.ElementId?) -> Vec3,
 ): Dragging =
@@ -195,7 +195,7 @@ private fun Session.turnOf(
     drag: PartDrag,
     inside: Set<PartId>,
     seen: Vec3,
-    bodies: (PartId) -> Collection<dittocad.kernel.topology.Body>,
+    bodies: (PartId) -> Collection<dittocad.model.evaluation.Volume>,
 ): Transform {
     // The middle of its volumes' middles, where they stand.
     val middles = inside.flatMap { part -> bodies(part).map { Joining.placementOf(document, part).point(it.bounds.center) } }
@@ -219,7 +219,7 @@ private fun Session.runsIntoOutside(
     drag: PartDrag,
     inside: Set<PartId>,
     next: Map<PartId, Transform>,
-    bodies: (PartId) -> Collection<dittocad.kernel.topology.Body>,
+    bodies: (PartId) -> Collection<dittocad.model.evaluation.Volume>,
 ): Pair<PartId, PartId>? {
     val collider = colliderOf(drag, bodies)
     val already = drag.already ?: run {
@@ -242,7 +242,7 @@ private fun Session.turnPart(
     drag: PartDrag,
     seen: Vec3,
     through: Boolean,
-    bodies: (PartId) -> Collection<dittocad.kernel.topology.Body>,
+    bodies: (PartId) -> Collection<dittocad.model.evaluation.Volume>,
 ): Boolean {
     val held = document.joints.any { !it.holds.stops && (it.a.part == drag.part || it.b.part == drag.part) }
     val own = bodies(drag.part).takeUnless { held || it.isEmpty() } ?: return false
@@ -293,7 +293,7 @@ private fun Session.partDragWords(
 private fun Session.runsInto(
     drag: PartDrag,
     next: Map<PartId, Transform>,
-    bodies: (PartId) -> Collection<dittocad.kernel.topology.Body>,
+    bodies: (PartId) -> Collection<dittocad.model.evaluation.Volume>,
 ): Pair<PartId, PartId>? {
     val moving = next.filter { (part, at) -> at != Joining.placementOf(document, part) }.keys
     if (moving.isEmpty()) return null
@@ -306,7 +306,7 @@ private fun Session.runsInto(
 private fun Session.passedThrough(
     drag: PartDrag,
     next: Map<PartId, Transform>,
-    bodies: (PartId) -> Collection<dittocad.kernel.topology.Body>,
+    bodies: (PartId) -> Collection<dittocad.model.evaluation.Volume>,
 ): List<PartId> {
     val collider = colliderOf(drag, bodies)
     val already = drag.already ?: collider.pairs(document, setOf(drag.part)).also { drag.already = it }
@@ -315,7 +315,7 @@ private fun Session.passedThrough(
 }
 
 /** [drag]'s [Collider], made from the document as it is at the drag's first step. */
-private fun Session.colliderOf(drag: PartDrag, bodies: (PartId) -> Collection<dittocad.kernel.topology.Body>): Collider =
+private fun Session.colliderOf(drag: PartDrag, bodies: (PartId) -> Collection<dittocad.model.evaluation.Volume>): Collider =
     drag.collider ?: Collider(document, bodies, collisionMeshes(), placedBoxes()).also { drag.collider = it }
 
 /** The parts of [next] placed there, a step of [drag]: its collider told which have moved from where it found them. */

@@ -30,7 +30,7 @@ class MadeAfterShellTest {
     )
     private val workspace = Workspace(session)
 
-    private fun body() = session.evaluation.bodies.getValue(BodyId("F1"))
+    private fun body() = session.evaluation.solids.getValue(BodyId("F1"))
 
     private fun pickEdge(first: String, second: String) {
         val faces = setOf(FaceName(first), FaceName(second))
@@ -87,7 +87,7 @@ class MadeAfterShellTest {
             val block = ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm")
             val inside = Session(holding.adding("block", block, element = element).first, "block")
             val commands = Workspace(inside)
-            val body = { inside.evaluation.bodies.getValue(BodyId("F1")) }
+            val body = { inside.evaluation.solids.getValue(BodyId("F1")) }
             val faces = { names: List<String> ->
                 Selection.Faces(names.map { name -> FaceKey("F1", body().faces.single { it.name == FaceName(name) }) })
             }

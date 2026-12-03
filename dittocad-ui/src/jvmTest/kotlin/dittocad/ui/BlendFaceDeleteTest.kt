@@ -30,7 +30,7 @@ class BlendFaceDeleteTest {
     private val sides = listOf("F1.side0", "F1.side2")
 
     private fun blended(shape: BlendShape) {
-        val body = session.evaluation.bodies.getValue(BodyId("F1"))
+        val body = session.evaluation.solids.getValue(BodyId("F1"))
         val edges = sides.map { side ->
             val edge = Blends.edgesBetween(body, FaceName("F1.top"), FaceName(side)).single()
             EdgeKey("F1", edge, setOf(FaceName("F1.top"), FaceName(side)))
@@ -43,7 +43,7 @@ class BlendFaceDeleteTest {
     private fun blend() = session.part.features.last().definition as? BlendFeature
 
     private fun deleteFaceAlong(side: String) {
-        val face = session.evaluation.bodies.getValue(BodyId("F1")).faces.single {
+        val face = session.evaluation.solids.getValue(BodyId("F1")).faces.single {
             it.name.value.startsWith("F2[") && side in it.name.value
         }
         session.view.select(Selection.Faces(listOf(FaceKey("F1", face))))

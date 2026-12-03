@@ -23,6 +23,9 @@ import dittocad.model.evaluation.middleOf
 import dittocad.model.evaluation.pressingOrPulling
 import dittocad.viewport.FaceKey
 import dittocad.viewport.InPart
+import dittocad.viewport.drawnAt
+import dittocad.viewport.inPart
+import dittocad.viewport.inPartAlong
 
 /** The faces picked, where they are faces of the model a press or pull moves, none of a tool's; null where none are. */
 internal fun Session.facesToMove(): List<FaceKey>? =
@@ -94,30 +97,14 @@ private const val TURN_ANGLE = "10 deg"
  * face that is not flat.
  */
 internal fun Session.faceRingsOf(face: FaceKey): List<Handle> {
-    val plane = face.face.surface as? Plane ?: return emptyList()
+    // Drawn where the face is; what the turn is written with, in the part's own frame.
+    val plane = face.plane ?: return emptyList()
     if (face.face.edges.isEmpty()) return emptyList()
-    val middle = middleOf(face.face)
+    val middle = face.drawnAt(middleOf(face.face))
     val reference = referenceOf(face)
+    val (origin, normal) = face.inPart(plane.frame.origin) to face.inPartAlong(plane.frame.z)
     // About the axis picked for it, one ring, round the point of the axis nearest the face's middle.
-    view.faceAxis?.let { axis ->
-        val line = axisLine(axis) ?: return emptyList()
-        val centre = line.origin + line.direction * ((middle - line.origin) dot line.direction)
-        val spin = Target.FaceSpin(reference, Line(line.origin, line.direction), plane.frame.origin, plane.frame.z, face.body, axis = axis)
-        return listOf(
-            Handle(
-                HandleName.TURN_ABOUT_LINE,
-                centre,
-                line.direction,
-                0.0,
-                Moves.Numbers(listOf(Term(spin, 0.0, RADIANS_PER_DEGREE, writing = ::startingAngle))),
-                free = true,
-                // A ring about a line picked, none of the model's axes, as the move tool's about a line is.
-                gizmoAxis = ALONG_ITS_NORMAL,
-                says = { startingAngle(it * RADIANS_PER_DEGREE) },
-                ring = true,
-            ),
-        )
-    }
+    view.faceAxis?.let { axis -> return listOfNotNull(ringAbout(axis, face, middle, origin to normal)) }
     return listOf(plane.frame.x, plane.frame.y).mapIndexed { axis, direction ->
         val about = Line(middle, direction.normalized())
         Handle(
@@ -128,7 +115,14 @@ internal fun Session.faceRingsOf(face: FaceKey): List<Handle> {
             Moves.Numbers(
                 listOf(
                     Term(
-                        Target.FaceSpin(reference, about, plane.frame.origin, plane.frame.z, face.body, axis),
+                        Target.FaceSpin(
+                            reference,
+                            Line(face.inPart(middle), face.inPartAlong(about.direction)),
+                            origin,
+                            normal,
+                            face.body,
+                            axis,
+                        ),
                         0.0,
                         RADIANS_PER_DEGREE,
                         writing = ::startingAngle,
@@ -141,6 +135,32 @@ internal fun Session.faceRingsOf(face: FaceKey): List<Handle> {
             ring = true,
         )
     }
+}
+
+/** The ring that turns [face] about [axis], round the point of it nearest [middle]; null where [axis] is not there. */
+private fun Session.ringAbout(axis: RotationAxis, face: FaceKey, middle: Vec3, plane: Pair<Vec3, Vec3>): Handle? {
+    val line = axisLine(axis) ?: return null
+    val centre = line.origin + line.direction * ((middle - line.origin) dot line.direction)
+    val spin = Target.FaceSpin(
+        referenceOf(face),
+        Line(face.inPart(line.origin), face.inPartAlong(line.direction)),
+        plane.first,
+        plane.second,
+        face.body,
+        axis = axis,
+    )
+    return Handle(
+        HandleName.TURN_ABOUT_LINE,
+        centre,
+        line.direction,
+        0.0,
+        Moves.Numbers(listOf(Term(spin, 0.0, RADIANS_PER_DEGREE, writing = ::startingAngle))),
+        free = true,
+        // A ring about a line picked, none of the model's axes, as the move tool's about a line is.
+        gizmoAxis = ALONG_ITS_NORMAL,
+        says = { startingAngle(it * RADIANS_PER_DEGREE) },
+        ring = true,
+    )
 }
 
 /** Whether Rotate turns a face: one flat face picked alone, of no tool, outside a sketch and any tool. */

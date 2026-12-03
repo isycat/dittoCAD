@@ -53,8 +53,8 @@ class LinkedToMovedFaceTest {
         session.applyTool()
     }
 
-    private fun topOf(session: Session): Pair<BodyId, String> = session.evaluation.bodies.entries.firstNotNullOf { (id, body) ->
-        body.faces.firstOrNull { face -> face.bounds.min.z > 9.999 && face.bounds.max.z < 10.001 && face.bounds.max.x > 99.0 }
+    private fun topOf(session: Session): Pair<BodyId, String> = session.evaluation.solids.entries.firstNotNullOf { (id, body) ->
+        body.faces.firstOrNull { face -> face.bounds.minZ > 9.999 && face.bounds.maxZ < 10.001 && face.bounds.maxX > 99.0 }
             ?.let { id to it.name.value }
     }
 
@@ -68,7 +68,7 @@ class LinkedToMovedFaceTest {
         assertNotNull(session.linkOffer, "a link to the top is offered")
         session.answerLink(LinkAnswer.YES)
         assertEquals(1, session.document.snapLinks.size, "linked")
-        assertEquals(10.0, session.evaluation.bodies.getValue(block).bounds.min.z, 1e-9, "on the top")
+        assertEquals(10.0, session.evaluation.bodies.getValue(block).bounds.minZ, 1e-9, "on the top")
     }
 
     private fun pushedUp(session: Session, by: Double) {
@@ -87,7 +87,7 @@ class LinkedToMovedFaceTest {
         val handle = handles.single()
         val point = Vec3(50.0, 50.0, 10.0 + by)
         session.bringTo(Reaching(feature, handle), Reach(point, Offset.Zero, handle.lengthReaching(point), Snapped.FACE, free = true))
-        assertEquals(10.0 + by, session.evaluation.bodies.getValue(on).bounds.max.z, 1e-6, "the top dragged up")
+        assertEquals(10.0 + by, session.evaluation.bodies.getValue(on).bounds.maxZ, 1e-6, "the top dragged up")
     }
 
     @Test
@@ -95,7 +95,7 @@ class LinkedToMovedFaceTest {
         val session = model(split = true)
         linkedOntoTop(session)
         draggedUp(session, 5.0)
-        assertEquals(15.0, session.evaluation.bodies.getValue(block).bounds.min.z, 1e-6, "on the split top dragged 5 mm up")
+        assertEquals(15.0, session.evaluation.bodies.getValue(block).bounds.minZ, 1e-6, "on the split top dragged 5 mm up")
     }
 
     @Test
@@ -103,7 +103,7 @@ class LinkedToMovedFaceTest {
         val session = model(split = false)
         linkedOntoTop(session)
         draggedUp(session, 5.0)
-        assertEquals(15.0, session.evaluation.bodies.getValue(block).bounds.min.z, 1e-6, "on the top dragged 5 mm up")
+        assertEquals(15.0, session.evaluation.bodies.getValue(block).bounds.minZ, 1e-6, "on the top dragged 5 mm up")
     }
 
     @Test
@@ -111,17 +111,17 @@ class LinkedToMovedFaceTest {
         val session = model(split = false)
         linkedOntoTop(session)
         pushedUp(session, 5.0)
-        assertEquals(15.0, session.evaluation.bodies.getValue(block).bounds.min.z, 1e-6, "on the top pulled 5 mm up")
+        assertEquals(15.0, session.evaluation.bodies.getValue(block).bounds.minZ, 1e-6, "on the top pulled 5 mm up")
     }
 
     @Test
     fun aBlockLinkedToASplitTopFollowsTheTopPulledUp() {
         val session = model(split = true)
-        val faces = session.evaluation.bodies.values.sumOf { it.faces.size }
+        val faces = session.evaluation.solids.values.sumOf { it.faces.size }
         linkedOntoTop(session)
         pushedUp(session, 5.0)
-        assertEquals(faces, session.evaluation.bodies.values.sumOf { it.faces.size }, "no face more or less")
-        assertEquals(15.0, session.evaluation.bodies.getValue(block).bounds.min.z, 1e-6, "on the split top pulled 5 mm up")
+        assertEquals(faces, session.evaluation.solids.values.sumOf { it.faces.size }, "no face more or less")
+        assertEquals(15.0, session.evaluation.solids.getValue(block).bounds.minZ, 1e-6, "on the split top pulled 5 mm up")
     }
 
     /**
@@ -146,25 +146,25 @@ class LinkedToMovedFaceTest {
                 ),
             ).first
         val session = Session(part, "smoke")
-        val plateBody = session.evaluation.bodies.getValue(plate)
+        val plateBody = session.evaluation.solids.getValue(plate)
         val pieces = plateBody.faces.filter { it.name.value.startsWith("F1.side1") }
         assertEquals(2, pieces.size, "the hole splits the side in two: ${plateBody.faces.map { it.name }}")
-        val piece = pieces.maxBy { it.bounds.max.y }
-        val at = Vec3(70.0, (piece.bounds.min.y + piece.bounds.max.y) / 2, 10.0)
-        val anchor = assertNotNull(facePointAt(session.active, plate, piece, at, session.evaluation.bodies))
+        val piece = pieces.maxBy { it.bounds.maxY }
+        val at = Vec3(70.0, (piece.bounds.minY + piece.bounds.maxY) / 2, 10.0)
+        val anchor = assertNotNull(facePointAt(session.active, plate, piece, at, session.evaluation.solids))
         val link = SnapLink(SnappedHandle(session.active, HandleOwner.Feature(block.creator), listOf(HandleNames.LOCATION[0])), anchor)
         session.changeDocument(session.document.copy(snapLinks = listOf(link)))
-        val before = session.evaluation.bodies.getValue(block).bounds.min.x
+        val before = session.evaluation.solids.getValue(block).bounds.minX
         val cut = session.part.adding("cut", FaceMoveFeature(FaceReference(piece.name.value), "-6.5 mm")).first
         session.change(cut)
         assertEquals(
             63.5,
-            session.evaluation.bodies.getValue(plate).faces.single {
+            session.evaluation.solids.getValue(plate).faces.single {
                 it.name == piece.name
-            }.bounds.min.x,
+            }.bounds.minX,
             1e-6,
             "the piece cut back",
         )
-        assertEquals(before - 6.5, session.evaluation.bodies.getValue(block).bounds.min.x, 1e-6, "the block follows the piece")
+        assertEquals(before - 6.5, session.evaluation.bodies.getValue(block).bounds.minX, 1e-6, "the block follows the piece")
     }
 }

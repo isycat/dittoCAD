@@ -85,7 +85,7 @@ class StepExportNestingTest {
                 name,
             )
             val volume = { d: Document, id: dittocad.model.document.PartId ->
-                evaluator.evaluate(d, id).bodies.values.sumOf { it.properties.volume }
+                evaluator.evaluate(d, id).solids.values.sumOf { it.properties.volume }
             }
             assertTrue(kotlin.math.abs(volume(document, was.id) - volume(opened, now.id)) < 1e-6, name)
             assertEquals(emptyList(), evaluator.evaluate(opened, now.id).problems, name)
@@ -108,7 +108,7 @@ class StepExportNestingTest {
         }
         assertEquals(listOf("Foot", "Leg", "Leg 2", "Peg", "Peg 2", "Plate"), names.sorted())
         val opened = StepDocuments.read(written(withCopy), "Kit.step").document
-        val volume = { d: Document -> d.parts.sumOf { p -> evaluator.evaluate(d, p.id).bodies.values.sumOf { it.properties.volume } } }
+        val volume = { d: Document -> d.parts.sumOf { p -> evaluator.evaluate(d, p.id).solids.values.sumOf { it.properties.volume } } }
         assertTrue(kotlin.math.abs(volume(withCopy) - volume(opened)) < 1e-6, "${volume(withCopy)} against ${volume(opened)}")
         assertEquals(withCopy.parts.size, opened.parts.size)
     }

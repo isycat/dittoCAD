@@ -39,7 +39,7 @@ class SeparateByElementTest {
         return Session(part, "separate")
     }
 
-    private fun Session.volumes() = listOf("F1", "F2").map { MassProperties.of(evaluation.bodies.getValue(BodyId(it))).volume }
+    private fun Session.volumes() = listOf("F1", "F2").map { MassProperties.of(evaluation.solids.getValue(BodyId(it))).volume }
 
     private fun assertNear(expected: List<Double>, actual: List<Double>, what: String) =
         assertTrue(expected.zip(actual).all { (e, a) -> abs(e - a) <= 1e-9 * e }, "$what: expected $expected, got $actual")

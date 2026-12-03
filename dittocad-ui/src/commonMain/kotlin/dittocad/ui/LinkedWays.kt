@@ -10,6 +10,7 @@ import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.evaluation.centreAt
 import dittocad.model.evaluation.edgePointAt
+import dittocad.model.evaluation.laidOutView
 import dittocad.model.evaluation.linkTo
 import dittocad.model.evaluation.point
 import dittocad.model.evaluation.whole
@@ -52,9 +53,12 @@ internal object LinkedWays {
             ?: return fixed
         val first = ends(session, a) ?: return fixed
         val other = ends(session, b) ?: return fixed
-        val (start, end) = first.map { it.point(session.evaluation.bodies) ?: return fixed }
+        val (start, end) = first.map { it.point(session.evaluation.bodies.laidOutView()) ?: return fixed }
         val along = (end - start).normalized()
-        val third = other.maxBy { anchor -> anchor.point(session.evaluation.bodies)?.let { ((it - start) cross along).length } ?: 0.0 }
+        val third = other.maxBy { anchor ->
+            anchor.point(session.evaluation.bodies.laidOutView())?.let { ((it - start) cross along).length }
+                ?: 0.0
+        }
         return Datum.Through(first + third)
     }
 
@@ -71,10 +75,10 @@ internal object LinkedWays {
         val bodies = session.evaluation.bodies
         // The circle in its part, where what names it stands.
         val (origin, normal) = key.inPart(circle.frame.origin) to key.inPartAlong(circle.frame.z)
-        val centre = centreAt(session.active, BodyId(key.body), origin, bodies)
-        val on = edgePointAt(session.active, BodyId(key.body), key.inPart(key.midpoint), LINKED, bodies)
+        val centre = centreAt(session.active, BodyId(key.body), origin, bodies.laidOutView())
+        val on = edgePointAt(session.active, BodyId(key.body), key.inPart(key.midpoint), LINKED, bodies.laidOutView())
         val places = listOfNotNull(centre) + listOf(0.0, QUARTER).mapNotNull { along -> on?.copy(along = along) }
-        val points = places.mapNotNull { it.point(bodies) }.takeIf { it.size == THREE && it[0].distanceTo(origin) <= LINKED }
+        val points = places.mapNotNull { it.point(bodies.laidOutView()) }.takeIf { it.size == THREE && it[0].distanceTo(origin) <= LINKED }
             ?: return null
         val facing = ((points[1] - points[0]) cross (points[2] - points[0])) dot normal
         return Datum.Through(if (facing > 0) places else listOf(places[0], places[2], places[1]))
@@ -86,16 +90,16 @@ internal object LinkedWays {
         // Its ends in its part, where the features that name them stand.
         val drawn = session.view.shown.asDrawn(key)
         val (start, end) = drawn.inPart(drawn.startPosition) to drawn.inPart(drawn.endPosition)
-        val on = edgePointAt(session.active, BodyId(key.body), (start + end) / 2.0, LINKED, bodies) ?: return null
+        val on = edgePointAt(session.active, BodyId(key.body), (start + end) / 2.0, LINKED, bodies.laidOutView()) ?: return null
         val both = listOf(on.copy(along = 0.0), on.copy(along = 1.0))
-            .sortedBy { anchor -> anchor.point(bodies)?.distanceTo(start) ?: Double.POSITIVE_INFINITY }
-        val found = both.map { it.point(bodies) ?: return null }
+            .sortedBy { anchor -> anchor.point(bodies.laidOutView())?.distanceTo(start) ?: Double.POSITIVE_INFINITY }
+        val found = both.map { it.point(bodies.laidOutView()) ?: return null }
         return both.takeIf { found[0].distanceTo(start) <= LINKED && found[1].distanceTo(end) <= LINKED }
     }
 
     // Whether [anchor] is found at [at] now.
     private fun found(session: Session, anchor: Anchor, at: Vec3): Boolean =
-        anchor.point(session.evaluation.bodies)?.let { it.distanceTo(at) <= LINKED } == true
+        anchor.point(session.evaluation.bodies.laidOutView())?.let { it.distanceTo(at) <= LINKED } == true
 
     // How near a place found again must be to where it was picked; a quarter of the way round a circle; three faces.
     private const val LINKED = 1e-6

@@ -30,7 +30,7 @@ class SphereTest {
 
     private fun evaluate(part: Part): Evaluation = Evaluator(scripts = scripts).evaluate(part).also { evaluation ->
         assertEquals(emptyList(), evaluation.problems)
-        evaluation.bodies.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
+        evaluation.solids.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
     }
 
     private fun ball(radius: Double) = 4.0 / 3 * PI * radius * radius * radius
@@ -41,7 +41,7 @@ class SphereTest {
     @Test
     fun aSphereStandsAtItsCentreWithItsVolume() {
         val (part, id) = Part().adding("ball", sphere("10 mm", listOf("5 mm", "0 mm", "-2 mm")))
-        val body = evaluate(part).bodies.getValue(BodyId.of(id))
+        val body = evaluate(part).solids.getValue(BodyId.of(id))
         assertNear(ball(10.0), MassProperties.of(body).volume, "volume")
         val points = body.faces.flatMap { face -> face.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) } }
         assertTrue(points.all { kotlin.math.abs(it.distanceTo(Vec3(5.0, 0.0, -2.0)) - 10.0) <= 1e-9 }, "every vertex on the ball")
@@ -51,7 +51,7 @@ class SphereTest {
     fun aSphereCutAtABlocksCornerTakesAnEighthOfItself() {
         val (block, _) = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm"))
         val (part, _) = block.adding("hollow", sphere("10 mm", operation = Operation.Cut()))
-        val left = MassProperties.of(evaluate(part).bodies.getValue(BodyId("F1"))).volume
+        val left = MassProperties.of(evaluate(part).solids.getValue(BodyId("F1"))).volume
         assertNear(40.0 * 30.0 * 20.0 - ball(10.0) / 8, left, "block less the corner's eighth")
     }
 
@@ -62,7 +62,7 @@ class SphereTest {
         val code = assertIs<Conversion.Converted>(Conversions(scripts).toCode(part.feature(id))).definition
         assertIs<CodeFeature>(code)
         assertTrue("sphere(12.mm).move(1.mm, 2.mm, 3.mm)" in code.source, code.source)
-        assertNear(ball(12.0), MassProperties.of(evaluate(Part().adding("ball", code).first).bodies.values.single()).volume, "script")
+        assertNear(ball(12.0), MassProperties.of(evaluate(Part().adding("ball", code).first).solids.values.single()).volume, "script")
         val back = assertIs<Conversion.Converted>(Conversions(scripts).toVisual(code, emptyMap())).definition
         assertEquals(made, back)
     }
@@ -77,7 +77,8 @@ class SphereTest {
     @Test
     fun aSphereOfAFileFromBeforeIsReadAsASolidMadeAsASphere() {
         val part = Part().adding("ball", sphere("7.5 mm", listOf("1 mm", "0 mm", "0 mm"), Operation.Cut())).first
-        val now = DocumentFormat.encode(Document.of(part))
+        // Files of format 83 were JSON: the document's tree as JSON is what one was, but for what changed since.
+        val now = DocumentFormat.treeOf(Document.of(part)).toString()
         val solid = Regex(""""kind": ?"imported"""")
         assertTrue(solid.containsMatchIn(now), now)
         // As format 83 wrote it: a kind of its own, its radius on the definition.

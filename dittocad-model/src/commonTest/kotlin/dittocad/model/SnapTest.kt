@@ -20,6 +20,8 @@ import dittocad.model.evaluation.Pull
 import dittocad.model.evaluation.Snap
 import dittocad.model.evaluation.SnapScope
 import dittocad.model.evaluation.Snapping
+import dittocad.model.evaluation.Volume
+import dittocad.model.evaluation.laidOut
 import kotlin.math.PI
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -180,13 +182,13 @@ class SnapTest {
         }
         val placed = Joining.placing(document, mapOf(p2 to Transform.translation(Vec3(15.0, 15.0, 11.5))))
         val bodies = placed.parts.associate { it.id to Evaluator().evaluate(it).bodies.values }
-        val plateFaces = bodies.getValue(p1).sumOf { it.faces.size }
-        val blockFaces = bodies.getValue(p2).sumOf { it.faces.size }
+        val plateFaces = bodies.getValue(p1).sumOf { it.solid.faces.size }
+        val blockFaces = bodies.getValue(p2).sumOf { it.solid.faces.size }
         assertTrue(plateFaces > HOLES, "the plate holed: $plateFaces faces")
         val scope = SnapScope(placed, bodies::getValue, p2)
         val pull = Pull(p2, Vec3(5.0, 5.0, 5.0), Vec3(20.0, 20.0, 16.5))
         val (before, seenBefore) = Snapping.pairsWeighed to Snapping.facesSeen
-        val snap = Snapping.snapped(placed, bodies::getValue, emptyMap(), pull, 3.0, scope = scope)
+        val snap = Snapping.snapped(placed, { bodies.getValue(it) }, emptyMap(), pull, 3.0, scope = scope)
         assertEquals(JointKind.MATE, assertNotNull(snap).joint.holds, "flat on the plate")
         val weighed = Snapping.pairsWeighed - before
         assertTrue(weighed <= blockFaces * NEAR_FACES, "$weighed pairs weighed of ${blockFaces * plateFaces}")
@@ -196,7 +198,7 @@ class SnapTest {
         // The trees are made once a drag: the next step indexes nothing again.
         val indexed = scope.facesIndexed
         assertEquals(blockFaces + plateFaces, indexed, "each body's faces put in its trees once")
-        Snapping.snapped(placed, bodies::getValue, emptyMap(), pull, 3.0, scope = scope)
+        Snapping.snapped(placed, { bodies.getValue(it) }, emptyMap(), pull, 3.0, scope = scope)
         assertEquals(indexed, scope.facesIndexed, "a second step indexes nothing")
     }
 
@@ -250,14 +252,14 @@ class SnapTest {
      * Whether [document]'s part 2, dragged to [where] turned [degrees] about X, snaps at all; failing where it snaps
      * otherwise than weighing every pair does.
      */
-    private fun snapsAsEveryPair(document: Document, bodies: Map<PartId, Collection<Body>>, where: Vec3, degrees: Double): Boolean {
+    private fun snapsAsEveryPair(document: Document, bodies: Map<PartId, Collection<Volume>>, where: Vec3, degrees: Double): Boolean {
         val at = Transform.translation(where) after Transform.rotation(Vec3.X, degrees * PI / 180.0)
         val placed = Joining.placing(document, mapOf(p2 to at))
         val grabbed = Vec3(2.0, 2.0, 2.0)
         val pull = Pull(p2, grabbed, at.point(grabbed))
         val scope = SnapScope(placed, bodies::getValue, p2)
-        val narrowed = Snapping.snapped(placed, bodies::getValue, emptyMap(), pull, 3.0, scope = scope)
-        val every = EveryPairSnapping.snapped(placed, bodies::getValue, emptyMap(), pull, 3.0)
+        val narrowed = Snapping.snapped(placed, { bodies.getValue(it) }, emptyMap(), pull, 3.0, scope = scope)
+        val every = EveryPairSnapping.snapped(placed, { bodies.getValue(it) }, emptyMap(), pull, 3.0)
         assertEquals(every?.joint, narrowed?.joint, "the same joint at $where turned $degrees")
         assertEquals(every?.placements, narrowed?.placements?.let { placed.placedAs(it) }, "the same placements at $where turned $degrees")
         return every != null

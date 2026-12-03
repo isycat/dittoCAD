@@ -69,7 +69,7 @@ class AbuttedRegionsTest {
             (Solids.extrude(region.profile, solved.frame, 5.0, "F2.r$index") as Outcome.Done).value
         }
             .reduce { sum, next -> done(Booleans.union(sum, next)) }
-        assertEquals(told(united), told(evaluation.bodies.values.single()))
+        assertEquals(told(united), told(evaluation.solids.values.single()))
     }
 
     @Test

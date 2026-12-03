@@ -204,8 +204,8 @@ class ModelViewTest {
         fun layer(faces: List<dittocad.viewport.FaceKey>) = HiddenLayer(faces, 0xff4c8dff.toInt(), 0.08f, 0.3f, 7f, 2f)
         val bare = drawn()
         fun changed(p: Pixels) = (0 until width).sumOf { x -> (0 until height).count { y -> p[x, y] != bare[x, y] } }
-        val bottom = scene.faces.first { it.body == "plate" && plate.faces.minBy { f -> f.bounds.max.z }.name == it.face.name }
-        val top = scene.faces.first { it.body == "plate" && plate.faces.maxBy { f -> f.bounds.min.z }.name == it.face.name }
+        val bottom = scene.faces.first { it.body == "plate" && plate.faces.minBy { f -> f.bounds.maxZ }.name == it.face.name }
+        val top = scene.faces.first { it.body == "plate" && plate.faces.maxBy { f -> f.bounds.minZ }.name == it.face.name }
         val underneath = drawn(layer(listOf(bottom)))
         writeImage("hidden-bottom", underneath)
         assertTrue(changed(underneath) > 5_000, "the bottom, hidden under the plate, is striped: ${changed(underneath)} pixels")
@@ -232,7 +232,7 @@ class ModelViewTest {
         fun drawn(shown: Scene, seen: Camera, layers: List<HiddenLayer>) = ReadbackImage().imageOf(
             ModelFrame(shown, emptyList(), plain, Framing(seen, width, height), Backdrop(BACKGROUND, null), layers),
         ).pixels()
-        val bottom = standing.faces.first { plate.faces.minBy { f -> f.bounds.max.z }.name == it.face.name }
+        val bottom = standing.faces.first { plate.faces.minBy { f -> f.bounds.maxZ }.name == it.face.name }
         fun layer() = listOf(HiddenLayer(listOf(bottom), 0xff4c8dff.toInt(), 0.08f, 0.3f, 7f, 2f))
         // The same view of each: the camera carried as the part is.
         val there = camera.copy(target = camera.target + away)

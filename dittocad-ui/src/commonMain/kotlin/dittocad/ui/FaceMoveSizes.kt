@@ -12,6 +12,9 @@ import dittocad.model.evaluation.Problem
 import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
 import dittocad.viewport.InPart
+import dittocad.viewport.drawnAt
+import dittocad.viewport.standingAlong
+import dittocad.viewport.standingAt
 import kotlin.math.sign
 
 /**
@@ -29,7 +32,13 @@ internal fun faceMoveSize(session: Session, shown: Pair<FeatureId?, List<Handle>
         val reach = handle.reach
         val changes = handle.drag(length)?.takeIf { reach == null || length in reach }
         if (changes == null) {
-            session.refuse(Problem("The face cannot move ${startingSize(length - handle.length)} from where it is", at = listOf(handle.at)))
+            session.refuse(
+                Problem(
+                    "The face cannot move ${startingSize(length - handle.length)} from where it is",
+                    at = listOf(handle.at),
+                    remedy = REACHABLE,
+                ),
+            )
         } else {
             session.dragTo(feature, changes)
         }
@@ -66,7 +75,7 @@ internal fun tappedSize(
         handle.numberOf(expression, parameters)?.let { length ->
             val changes = handle.drag(length)?.takeIf { handle.reach == null || length in checkNotNull(handle.reach) }
             if (changes == null) {
-                session.refuse(Problem("${handle.name} cannot be ${handle.written(length)}", at = listOf(handle.at)))
+                session.refuse(Problem("${handle.name} cannot be ${handle.written(length)}", at = listOf(handle.at), remedy = REACHABLE))
             } else {
                 session.dragTo(feature, changes)
             }
@@ -100,15 +109,16 @@ private fun radiusMove(
     set: (Double) -> Unit,
 ): Pair<DrivenSize, (String) -> Unit>? {
     val cylinder = face.face.surface as? Cylinder ?: return null
+    // Worked out where the face's solid stands, the handle carried there from where it is drawn, and drawn back.
     val axis = cylinder.frame
-    val offset = handle.at - axis.origin
-    val centre = axis.origin + axis.z * (offset dot axis.z)
+    val at = face.standingAt(handle.at)
+    val centre = axis.origin + axis.z * ((at - axis.origin) dot axis.z)
     // The face's outside is away from its axis on a post, toward it in a hole: a bigger radius moves one out, the other in.
-    val outward = sign((handle.at - centre) dot handle.direction).takeIf { it != 0.0 } ?: return null
+    val outward = sign((at - centre) dot face.standingAlong(handle.direction)).takeIf { it != 0.0 } ?: return null
     val size = DrivenSize(
         SizeField.RADIUS.label,
         startingSize(cylinder.radius),
-        Annotation.Radius(centre, handle.at, "R ${Units.onModel.length(cylinder.radius)}"),
+        Annotation.Radius(face.drawnAt(centre), handle.at, "R ${Units.onModel.length(cylinder.radius)}"),
         measured = true,
         key = if (handle.name == HandleName.FACE_MOVE) HandleName.FACE_MOVE else FACE_RADIUS,
     )
@@ -149,3 +159,6 @@ internal fun tapKeyOf(handle: Handle): String = handle.of?.let { "${sizeLabelOf(
 
 // The key of a moved round face's radius, apart from the distance of the press-pull that moved it.
 internal const val FACE_RADIUS = "face radius"
+
+// What a size refused for being out of reach offers to try.
+internal const val REACHABLE = "Type a size it can reach"

@@ -37,7 +37,7 @@ class CutThroughTwoTest {
         return Session(part, "blocks")
     }
 
-    private fun Session.volumeOf(body: BodyId) = MassProperties.of(evaluation.bodies.getValue(body)).volume
+    private fun Session.volumeOf(body: BodyId) = MassProperties.of(evaluation.solids.getValue(body)).volume
 
     private fun Session.cutBy(cut: FeatureId) = checkNotNull(evaluation.targetsOf(cut)).targets
 

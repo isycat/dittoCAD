@@ -72,7 +72,7 @@ class CutterScenarioTest {
 
     private fun assertValid(evaluation: Evaluation) {
         assertTrue(evaluation.problems.isEmpty(), "problems: ${evaluation.problems}")
-        evaluation.bodies.values.forEach {
+        evaluation.solids.values.forEach {
             assertTrue(BodyCheck.findings(it).isEmpty(), "invalid body: ${BodyCheck.findings(it)}")
         }
     }
@@ -93,8 +93,8 @@ class CutterScenarioTest {
         assertEquals(listOf(left, right), evaluation.targetsOf(cut)!!.targets)
         assertTrue(evaluation.targetsOf(cut)!!.decisions.all { it.reason == TargetReason.OVERLAPS })
         val expected = cutBlockVolume(12.0, 10.0)
-        assertNear(expected, volume(evaluation.bodies.getValue(left)))
-        assertNear(expected, volume(evaluation.bodies.getValue(right)))
+        assertNear(expected, volume(evaluation.solids.getValue(left)))
+        assertNear(expected, volume(evaluation.solids.getValue(right)))
         assertNear(
             PI * 144.0 * 30.0,
             volume(evaluation.tools.getValue(cut)),
@@ -110,7 +110,7 @@ class CutterScenarioTest {
         val evaluation = evaluator.evaluate(document().withParameter("hole", "8 mm"))
         assertValid(evaluation)
         assertEquals(1, evaluator.computations - before, "only the cut reads 'hole'")
-        assertNear(cutBlockVolume(8.0, 10.0), volume(evaluation.bodies.getValue(left)))
+        assertNear(cutBlockVolume(8.0, 10.0), volume(evaluation.solids.getValue(left)))
     }
 
     @Test
@@ -160,7 +160,7 @@ class CutterScenarioTest {
             val cold = Evaluator().evaluate(part(right, far))
             assertEquals(cold.bodies.keys, warm.bodies.keys, "right at $right, far at $far")
             assertEquals(cold.targetsOf(FeatureId("F4"))?.targets, warm.targetsOf(FeatureId("F4"))?.targets, "right at $right, far at $far")
-            cold.bodies.forEach { (id, body) -> assertNear(volume(body), volume(warm.bodies.getValue(id))) }
+            cold.solids.forEach { (id, body) -> assertNear(volume(body), volume(warm.solids.getValue(id))) }
         }
         assertEquals(listOf(BodyId("F1"), BodyId("F3")), kept.evaluate(part("120 mm", "50 mm")).targetsOf(FeatureId("F4"))?.targets)
     }
@@ -212,7 +212,7 @@ class CutterScenarioTest {
         assertValid(evaluation)
         assertEquals(listOf(left), evaluation.targetsOf(cut)!!.targets)
         assertEquals(TargetReason.EXCLUDED, evaluation.targetsOf(cut)!!.decisions.single { it.body == right }.reason)
-        assertNear(32000.0, volume(evaluation.bodies.getValue(right)))
+        assertNear(32000.0, volume(evaluation.solids.getValue(right)))
     }
 
     @Test
@@ -248,7 +248,7 @@ class CutterScenarioTest {
         val pocket = evaluation.tools.getValue(FeatureId("F2")).bounds
         assertEquals(Vec3(5.0, 5.0, 6.0), pocket.min, "the pocket starts where its corner is drawn and goes down")
         assertEquals(Vec3(15.0, 25.0, 10.0), pocket.max)
-        assertNear(40.0 * 40.0 * 10.0 - 10.0 * 20.0 * 4.0, volume(evaluation.bodies.getValue(BodyId("F1"))), "the pocket's volume")
+        assertNear(40.0 * 40.0 * 10.0 - 10.0 * 20.0 * 4.0, volume(evaluation.solids.getValue(BodyId("F1"))), "the pocket's volume")
     }
 
     private fun assertNear(expected: Double, actual: Double, what: String = "") {

@@ -29,7 +29,7 @@ class GearScriptTest {
     private fun volumeOf(source: String): Double {
         val evaluation = evaluate(source)
         assertEquals(emptyList(), evaluation.problems, source)
-        val body = evaluation.bodies.values.single()
+        val body = evaluation.solids.values.single()
         assertEquals(emptyList(), BodyCheck.findings(body), source)
         return MassProperties.of(body).volume
     }

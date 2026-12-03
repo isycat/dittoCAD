@@ -191,3 +191,18 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
   while nothing else runs, the least work first. The warnings list the measured largest first and the rest after them in
   the order found, each moving into place as it is measured. Measuring every collision was about 40% of the RC buggy's
   search.
+
+## 2026-12-03
+
+### Decided by Fable while the owner was away; hers to reverse
+
+- **A placed file solid stands where its file has it (PERF-44 step 5).** Approved with changes
+  (`design/placed-solids-stand.md`, review `design/placed-solids-stand-review-fable.md`). An evaluated volume is a
+  runtime pair, the standing solid plus its motion, answering in its part's frame. The evaluation's bodies map holds
+  these pairs, so every reader fails to compile until it is converted. There is no opt-in gate, and no body claims a
+  motion it does not have. A feature that edits a placed solid builds its tool in the part's frame as it does now, then
+  carries the finished tool to the standing solid by the motion's inverse. In-place face edits carry their points,
+  directions, axes and planes through one entry. A volume is laid out only through one counted call. Open, draw, pick,
+  drag and a context switch never make it, and linked instances and pattern copies are counted until they are
+  converted. The motion is recorded as a dependency. Tests compare face names and counts, references found again in a
+  saved document, and sizes shown exactly as on the same part unplaced. This adds no element kind and no stored type.

@@ -62,7 +62,7 @@ class FilletIntoAWallTest {
         assertEquals(emptyList(), BodyCheck.findings(filleted), "a sound solid")
         val rounds = filleted.faces.filter { it.surface is Cylinder }
         assertEquals(2, rounds.size, "one round on each sloping edge")
-        assertTrue(rounds.all { it.bounds.max.z <= WALL + 1e-9 }, "no round reaches into the wall: ${rounds.map { it.bounds }}")
+        assertTrue(rounds.all { it.bounds.maxZ <= WALL + 1e-9 }, "no round reaches into the wall: ${rounds.map { it.bounds }}")
         assertEquals(step.faces.size + 2, filleted.faces.size, "the rounds and no other face")
         // Each round takes the corner between the arc and the edge, a prism along the edge cut by the wall and the upright:
         // its section's area times the length along the edge, between those planes, of the line through its centroid.
@@ -112,7 +112,7 @@ class FilletIntoAWallTest {
         val filleted = Blends.fillet(drafted, edges, RADIUS, "round").orThrow()
         assertEquals(emptyList(), BodyCheck.findings(filleted), "a sound solid")
         val rounds = filleted.faces.filter { it.surface is Cylinder }
-        assertTrue(rounds.all { it.bounds.max.z <= WALL + 1e-6 }, "no round reaches into the wall: ${rounds.map { it.bounds }}")
+        assertTrue(rounds.all { it.bounds.maxZ <= WALL + 1e-6 }, "no round reaches into the wall: ${rounds.map { it.bounds }}")
         assertEquals(drafted.faces.size + 2, filleted.faces.size, "the rounds and no other face")
         val taken = drafted.properties.volume - filleted.properties.volume
         assertTrue(taken > 0.0 && taken < 2 * RADIUS * RADIUS * (1 - PI / 4) * 16.0, "the rounds take a little: $taken")
@@ -121,7 +121,7 @@ class FilletIntoAWallTest {
         val made = cut.faces.filter { it.name.value.startsWith("round") }
         assertTrue(
             made.all {
-                it.bounds.max.z <= WALL + 1e-6
+                it.bounds.maxZ <= WALL + 1e-6
             },
             "nothing cut reaches into the wall: ${made.map { it.name.value to it.bounds }}",
         )
@@ -141,7 +141,7 @@ class FilletIntoAWallTest {
         val made = filleted.faces.filter { it.name.value.startsWith("round") }
         assertTrue(
             made.all {
-                it.bounds.max.z <= WALL + 1e-6
+                it.bounds.maxZ <= WALL + 1e-6
             },
             "nothing of the round reaches into the wall: ${made.map { it.name.value to it.bounds }}",
         )
@@ -167,7 +167,7 @@ class FilletIntoAWallTest {
         val made = filleted.faces.filter { it.name.value.startsWith("round") }
         assertTrue(
             made.all {
-                it.bounds.max.z <= WALL + FILE_RESOLUTION
+                it.bounds.maxZ <= WALL + FILE_RESOLUTION
             },
             "nothing of the round reaches into the wall: ${made.map { it.name.value to it.bounds }}",
         )
@@ -262,7 +262,7 @@ class FilletIntoAWallTest {
             val made = filleted.faces.filter { it.name.value.startsWith("round") }
             assertTrue(
                 made.all {
-                    it.bounds.max.x <= 0.05
+                    it.bounds.maxX <= 0.05
                 },
                 "nothing of the rounds reaches into the upright: ${made.map { it.name.value to it.bounds }}",
             )

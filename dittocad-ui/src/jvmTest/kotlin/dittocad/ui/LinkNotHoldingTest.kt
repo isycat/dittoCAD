@@ -30,9 +30,9 @@ class LinkNotHoldingTest {
         val (withPlate, plate) = Part().adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("70 mm", "40 mm"), "20 mm"))
         val (part, plane) = withPlate.adding("plane", ConstructionFeature(Datum.Plane(SketchPlane.XY)))
         val session = Session(part, "held")
-        val top = session.evaluation.bodies.getValue(BodyId(plate.value)).faces
+        val top = session.evaluation.solids.getValue(BodyId(plate.value)).faces
             .single { it.surface is Plane && (it.normalAt(middleOf(it)) dot Vec3.Z) > 0.5 }
-        val anchor = assertNotNull(facePointAt(part.id, BodyId(plate.value), top, middleOf(top), session.evaluation.bodies))
+        val anchor = assertNotNull(facePointAt(part.id, BodyId(plate.value), top, middleOf(top), session.evaluation.solids))
         val link = SnapLink(SnappedHandle(part.id, HandleOwner.Feature(plane), listOf(HandleNames.FACING)), anchor)
         session.changeDocument(session.document.linkingSnap(link))
         session.change(session.part.updating(plate) { it.copy(suppressed = true) })

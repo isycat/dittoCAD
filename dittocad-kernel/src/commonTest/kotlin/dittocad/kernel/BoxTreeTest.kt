@@ -124,11 +124,11 @@ class BoxTreeTest {
             val clear = random.nextDouble(20.0, 60.0)
             val counts = { p: Vec3 -> p.distanceTo(at) <= margin && p.length >= clear }
             val holds = { box: Aabb ->
-                val far = Vec3(maxOf(-box.min.x, box.max.x), maxOf(-box.min.y, box.max.y), maxOf(-box.min.z, box.max.z))
+                val far = Vec3(maxOf(-box.minX, box.maxX), maxOf(-box.minY, box.maxY), maxOf(-box.minZ, box.maxZ))
                 val gap = Vec3(
-                    maxOf(box.min.x - at.x, 0.0, at.x - box.max.x),
-                    maxOf(box.min.y - at.y, 0.0, at.y - box.max.y),
-                    maxOf(box.min.z - at.z, 0.0, at.z - box.max.z),
+                    maxOf(box.minX - at.x, 0.0, at.x - box.maxX),
+                    maxOf(box.minY - at.y, 0.0, at.y - box.maxY),
+                    maxOf(box.minZ - at.z, 0.0, at.z - box.maxZ),
                 )
                 far.length >= clear && gap.length <= margin
             }

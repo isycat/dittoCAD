@@ -107,7 +107,7 @@ class PartGrabTest {
         session.view.drawing.partOf(it.body) == right &&
             it.name.value.endsWith("top")
     }
-        .bounds.min.x
+        .bounds.minX
 
     @Test
     fun aPartPickedIsGrabbedAndTheDragIsOneUndo() {

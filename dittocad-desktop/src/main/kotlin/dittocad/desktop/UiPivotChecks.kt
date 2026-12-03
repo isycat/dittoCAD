@@ -93,7 +93,7 @@ internal fun UiRun.rotateAboutPivot(): String {
     if (abs(now[0] - was[1]) > NEAR || abs(now[1] - was[0]) > NEAR) {
         fail("$name: a quarter about Z did not lay the box across: ${was.sizes()} to ${now.sizes()}")
     }
-    val corners = listOf(after.min.x, after.max.x).flatMap { x -> listOf(after.min.y, after.max.y).map { y -> Vec3(x, y, corner.z) } }
+    val corners = listOf(after.minX, after.maxX).flatMap { x -> listOf(after.minY, after.maxY).map { y -> Vec3(x, y, corner.z) } }
     if (corners.none { (it - corner).length <= NEAR }) fail("$name: the corner picked at $corner moved: the box is now $after")
     if (step("the part's features") { session.part.features.size } != count) fail("$name: rotating about a pivot added an element")
     if (step("the box's tool") { session.view.tool } != null) fail("$name: Enter left Rotate open")
@@ -132,7 +132,7 @@ private fun UiRun.cornerInView(session: Session, box: BodyId): Pair<Vec3, Offset
         val camera = session.view.camera
         val picking = Picking(session.view.drawing.scene)
         val made = bodyOf(session, box).bounds
-        listOf(made.min.x, made.max.x).flatMap { x -> listOf(made.min.y, made.max.y).map { y -> Vec3(x, y, made.max.z) } }
+        listOf(made.minX, made.maxX).flatMap { x -> listOf(made.minY, made.maxY).map { y -> Vec3(x, y, made.maxZ) } }
             .filter { seen(picking, camera, it) }
             .firstNotNullOfOrNull { corner ->
                 camera.project(corner, bounds.width.toInt(), bounds.height.toInt())?.pixel

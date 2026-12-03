@@ -27,10 +27,11 @@ internal inline fun Surface.fitsAbout(p: Vec3, reach: Double, out: () -> Double,
 }
 
 /**
- * How sharply each open side of a B-spline surface bends along itself, as a curve in space: read at a spread of its
+ * How sharply each open side of a B-spline surface bends along itself within the surface: read at a spread of its
  * points, each standing for the side as far about it as its neighbours lie. A nearest that a search for a point past
  * the side finds on it is alone ([BSplineSurface.alone]) only where the side bends gently as well as the surface: a side
- * that curls outward brings the surface beside it nearer the point. A side the surface closes on, its seam, is no side.
+ * that curls outward across the surface brings the surface beside it nearer the point; its bend off the surface is the
+ * surface's own. A side the surface closes on, its seam, is no side.
  */
 internal class SideBends private constructor(private val sides: List<Side>) {
     /**
@@ -104,16 +105,25 @@ internal class SideBends private constructor(private val sides: List<Side>) {
         /** A side at [at] read at [along], the surface and its derivatives at each point by [read]. */
         private fun side(alongV: Boolean, at: Double, along: List<Double>, read: (Double) -> BSplineSurface.Curved): Side {
             val values = along.map(read)
-            val bends = DoubleArray(values.size) { k ->
-                val (slope, turn) = values[k].let { if (alongV) it.dv to it.dvv else it.du to it.duu }
-                val speed = slope.length
-                if (speed <= STOPPED) Double.NaN else (slope cross turn).length / (speed * speed * speed)
-            }
+            val bends = DoubleArray(values.size) { k -> sideways(values[k], alongV) }
             val carried = DoubleArray(values.size) { k -> carriedBend(values[k], alongV) }
             val points = values.map { it.point }
             val apart = points.zipWithNext { a, b -> a.distanceTo(b) }
             val stands = DoubleArray(points.size) { k -> maxOf(apart.getOrElse(k - 1) { 0.0 }, apart.getOrElse(k) { 0.0 }) }
             return Side(alongV, at, points, bends, carried, stands)
+        }
+
+        /**
+         * How sharply the side bends at [c] within the surface, its geodesic curvature: the part of its turn that lies
+         * along the surface across the side. The part off the surface is the surface's own bend along the side, which
+         * [BSplineSurface.alone] bounds by the surface's bends. No number where the side all but stops or the surface has
+         * no normal.
+         */
+        private fun sideways(c: BSplineSurface.Curved, alongV: Boolean): Double {
+            val (slope, turn) = if (alongV) c.dv to c.dvv else c.du to c.duu
+            val (raised, speed) = (c.du cross c.dv) to slope.length
+            if (speed <= STOPPED || raised.length <= STOPPED) return Double.NaN
+            return abs((slope cross turn) dot raised.normalized()) / (speed * speed * speed)
         }
 
         /**

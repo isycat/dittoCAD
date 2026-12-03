@@ -630,8 +630,8 @@ class WindowContentTest {
         // A button clicked keeps the keyboard no more than a row: Ctrl+Space opens the palette, not the button again.
         val features = session.part.features.size
         // A corner picked, the action bar's Point at vertex places a point at it at once, opening nothing to type in.
-        val block = session.evaluation.bodies.values.first()
-        val corner = VertexKey(session.evaluation.bodies.keys.first().value, block.edges.first().startVertex, emptySet())
+        val block = session.evaluation.solids.values.first()
+        val corner = VertexKey(session.evaluation.solids.keys.first().value, block.edges.first().startVertex, emptySet())
         session.view.select(Selection.Vertices(listOf(corner)))
         waitForIdle()
         onNode(hasContentDescription("Point at vertex", substring = true)).performClick()

@@ -32,7 +32,7 @@ class CatDoorRimPastWallTest {
         val evaluation = Evaluator().evaluate(part.copy(features = features))
         val what = "the ${rims.word}'s ${shape.word} of $size mm"
         assertEquals(emptyList(), evaluation.problems.map { it.toString() }, "$what builds")
-        val body = evaluation.bodies.values.single()
+        val body = evaluation.solids.values.single()
         assertEquals(emptyList(), BodyCheck.findings(body).map { it.toString() }, "$what is a valid solid")
         return MassProperties.of(body).volume
     }

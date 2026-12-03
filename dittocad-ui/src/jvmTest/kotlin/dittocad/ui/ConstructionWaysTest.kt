@@ -36,7 +36,7 @@ class ConstructionWaysTest {
     private val session = Session(part, SampleModel.TITLE)
     private val workspace = Workspace(session)
 
-    private fun corner(x: Double, y: Double, z: Double) = session.evaluation.bodies.getValue(BodyId("F1")).edges
+    private fun corner(x: Double, y: Double, z: Double) = session.evaluation.solids.getValue(BodyId("F1")).edges
         .flatMap { listOf(it.startVertex, it.endVertex) }.first { it.position == Vec3(x, y, z) }.let { VertexKey("F1", it, emptySet()) }
 
     private fun made(command: String, picked: Selection): DatumGeometry {

@@ -32,7 +32,7 @@ class MoveConfirmOnNothingTest {
     private val workspace = Workspace(session)
     private val block = BodyId("F1")
 
-    private fun left() = session.evaluation.bodies.getValue(block).bounds.min.x
+    private fun left() = session.evaluation.bodies.getValue(block).bounds.minX
 
     /** The block moved 30 mm along -X, then a click in the view's corner, on nothing. */
     private fun ComposeUiTest.movedThenClickedOnNothing() {
@@ -65,7 +65,7 @@ class MoveConfirmOnNothingTest {
 
     @Test
     fun aClickOnNothingConfirmsTheMoveAndLeavesWhatIsOpenUnderItAsItIs() = uiTest {
-        val top = session.evaluation.bodies.getValue(block).faces.single { it.name == FaceName("F1.top") }
+        val top = session.evaluation.solids.getValue(block).faces.single { it.name == FaceName("F1.top") }
         session.view.select(Selection.Faces(listOf(FaceKey("F1", top))))
         assertTrue(workspace.runCommand(Commands.CHAMFER))
         assertTrue(session.openTool() is OpenTool.Operation, "the chamfer open in its context")

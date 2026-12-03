@@ -48,7 +48,7 @@ class CutToolTest {
 
     private fun Session.cutting(id: FeatureId) = (part.feature(id).definition as ConstructionFeature).cutting
 
-    private fun Session.volume(body: BodyId) = MassProperties.of(evaluation.bodies.getValue(body)).volume
+    private fun Session.volume(body: BodyId) = MassProperties.of(evaluation.solids.getValue(body)).volume
 
     private fun pieces(by: FeatureId, of: FeatureId) = Side.entries.map { pieceId(by, BodyId(of.value), it, 1) }.toSet()
 

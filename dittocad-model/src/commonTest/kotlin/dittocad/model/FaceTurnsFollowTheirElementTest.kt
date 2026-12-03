@@ -32,7 +32,7 @@ class FaceTurnsFollowTheirElementTest {
         val here = Evaluator().evaluate(part(listOf("0 mm", "0 mm", "0 mm")))
         val there = Evaluator().evaluate(part(listOf("50 mm", "30 mm", "5 mm")))
         assertTrue(here.problems.isEmpty() && there.problems.isEmpty(), "${here.problems} ${there.problems}")
-        val (was, now) = here.bodies.values.single() to there.bodies.values.single()
+        val (was, now) = here.solids.values.single() to there.solids.values.single()
         assertEquals(MassProperties.of(was).volume, MassProperties.of(now).volume, 1e-6, "the same shape")
         val step = Vec3(50.0, 30.0, 5.0)
         assertTrue((now.bounds.min - (was.bounds.min + step)).length < 1e-6, "${was.bounds} moved to ${now.bounds}")

@@ -179,19 +179,22 @@ private fun FaceMoveFeature.movesAlone(owner: HandleOwner.Face): Boolean =
  * stands, carried by its distance along its normal and by its location; once it has, where it is.
  */
 private fun middleReached(move: FaceMoveFeature, location: Vec3, reached: RunSoFar): Vec3? {
-    val face = flatFaceOf(move, reached) ?: return null
-    val middle = middleOf(face)
+    val face = flatFaceOf(move.face, move.body, reached) ?: return null
+    val middle = face.middle
     if (reached.applied) return middle
-    return numberOf(move.distance)?.let { middle + face.normalAt(middle) * it + reached.place.direction(location) }
+    return numberOf(move.distance)?.let { middle + face.normal * it + reached.place.direction(location) }
 }
 
-/** [move]'s one face as the run has [reached] it, where it is flat. */
-private fun flatFaceOf(move: FaceMoveFeature, reached: RunSoFar): Face? = flatFaceOf(move.face, move.body, reached)
-
-/** The one face [face] names, on [body] where it names one, as the run has [reached] it, where it is flat. */
-internal fun flatFaceOf(face: FaceReference, body: BodyId?, reached: RunSoFar): Face? =
-    (if (body == null) reached.bodies.values else listOfNotNull(reached.bodies[body]))
-        .mapNotNull { it.faceOfName(FaceName(face.value)) }.singleOrNull()?.takeIf { it.surface is Plane }
+/**
+ * The one face [face] names, on [body] where it names one, as the run has [reached] it, where it is flat: read where its
+ * solid stands, nothing laid out.
+ */
+internal fun flatFaceOf(face: FaceReference, body: BodyId?, reached: RunSoFar): StandingFace? {
+    val name = FaceName(face.value)
+    val solids = if (body == null) reached.bodies.standingSolids() else listOfNotNull(reached.bodies.standingSolid(body))
+    return solids.mapNotNull { on -> on.solid.faceOfName(name)?.let { StandingFace(it, on) } }.singleOrNull()
+        ?.takeIf { it.face.surface is Plane }
+}
 
 private const val AXES = 3
 private val UNIT = listOf(Vec3.X, Vec3.Y, Vec3.Z)

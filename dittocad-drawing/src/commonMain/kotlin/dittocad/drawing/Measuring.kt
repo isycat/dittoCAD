@@ -5,7 +5,6 @@ import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
-import dittocad.kernel.topology.Edge
 import dittocad.model.document.DimensionKind
 import dittocad.model.document.DistanceWay
 import dittocad.model.document.DrawingDimension
@@ -13,7 +12,6 @@ import dittocad.model.document.EdgeAnchor
 import dittocad.model.document.EdgePoint
 import dittocad.model.document.UsedEdge
 import dittocad.model.evaluation.Evaluation
-import dittocad.model.evaluation.edgeOf
 import dittocad.numbers.Notation
 import kotlin.math.abs
 
@@ -77,7 +75,7 @@ internal class Measuring(
         problem = DrawingProblem(said, view.view.id, dimension.id, fix)
     }
 
-    private fun edge(used: UsedEdge): Edge? = edgeOf(used, evaluation.bodies) ?: problem(
+    private fun edge(used: UsedEdge): PartEdge? = edgeIn(used, evaluation.bodies) ?: problem(
         "the edge between ${used.edge.first} and ${used.edge.second} it measures is not in the part any more",
         "remove the dimension, or bring the edge back",
     )
@@ -85,7 +83,7 @@ internal class Measuring(
     /** The circle of the round edge [used], seen round in the view. */
     private fun round(used: UsedEdge): Circle? {
         val circle = edge(used)?.let { edge ->
-            edge.curve as? Circle ?: problem("the edge it measures is not round", "measure a round edge")
+            edge.circle ?: problem("the edge it measures is not round", "measure a round edge")
         }
         return when {
             circle == null -> null
@@ -97,14 +95,13 @@ internal class Measuring(
 
     private fun anchor(anchor: EdgeAnchor): Vec3? {
         val edge = edge(anchor.edge) ?: return null
-        val ends = listOf(edge.startVertex.position, edge.endVertex.position).sortedWith(compareBy({ it.x }, { it.y }, { it.z }))
         return when (anchor.point) {
-            EdgePoint.FIRST -> ends.first()
-            EdgePoint.LAST -> ends.last()
+            EdgePoint.FIRST -> edge.ends.first()
+            EdgePoint.LAST -> edge.ends.last()
             EdgePoint.MIDDLE -> edge.midpoint
-            EdgePoint.CENTRE -> when (val curve = edge.curve) {
-                is Circle -> curve.frame.origin
-                is Ellipse -> curve.frame.origin
+            EdgePoint.CENTRE -> when (val curve = edge.edge.curve) {
+                is Circle -> edge.point(curve.frame.origin)
+                is Ellipse -> edge.point(curve.frame.origin)
                 else -> problem("the edge it measures from has no centre", "measure from a round edge's centre or an end")
             }
         }

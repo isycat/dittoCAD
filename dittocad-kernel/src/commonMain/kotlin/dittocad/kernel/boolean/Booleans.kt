@@ -170,6 +170,11 @@ internal object BooleanWork {
     var sides = 0L
         internal set
 
+    /** How many vertices' distances off a face's surface were worked out, to tell where curves stop ([Arrangement]). */
+    @Volatile
+    var vertexOffs = 0L
+        internal set
+
     fun sought() {
         holes++
     }

@@ -67,8 +67,8 @@ object StandardSheet {
 
     /** How large, on paper, a view in [frame] at [scale] draws a part whose volumes lie in [box]. */
     fun sizeOf(box: Aabb, frame: ViewFrame, scale: Double): Vec2 {
-        val corners = listOf(box.min.x, box.max.x).flatMap { x ->
-            listOf(box.min.y, box.max.y).flatMap { y -> listOf(box.min.z, box.max.z).map { z -> frame.seen(Vec3(x, y, z), Vec3.ZERO) } }
+        val corners = listOf(box.minX, box.maxX).flatMap { x ->
+            listOf(box.minY, box.maxY).flatMap { y -> listOf(box.minZ, box.maxZ).map { z -> frame.seen(Vec3(x, y, z), Vec3.ZERO) } }
         }
         return Vec2(corners.maxOf { it.x } - corners.minOf { it.x }, corners.maxOf { it.y } - corners.minOf { it.y }) * scale
     }

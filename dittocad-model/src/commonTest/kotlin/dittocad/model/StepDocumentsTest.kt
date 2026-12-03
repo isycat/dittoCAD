@@ -41,7 +41,7 @@ class StepDocumentsTest {
 
     private val evaluator = Evaluator()
 
-    private fun volumes(document: Document) = evaluator.evaluate(document, document.parts.single().id).bodies.values.map {
+    private fun volumes(document: Document) = evaluator.evaluate(document, document.parts.single().id).solids.values.map {
         MassProperties.of(it).volume
     }
 
@@ -58,7 +58,7 @@ class StepDocumentsTest {
         assertEquals(emptyList(), evaluation.problems)
         assertEquals(part.features.map { BodyId.of(it.id) }, evaluation.bodies.keys.toList(), "each the volume of its own feature")
         assertEquals(volumes(document).sorted(), volumes(opened.document).sorted())
-        evaluation.bodies.forEach { (body, solid) ->
+        evaluation.solids.forEach { (body, solid) ->
             val faces = solid.faces.map { it.name.value }
             assertTrue(faces.all { it.startsWith("${body.value}/F") }, "the file's face names under the feature's own: $faces")
         }

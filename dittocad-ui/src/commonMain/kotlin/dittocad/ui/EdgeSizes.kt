@@ -16,8 +16,8 @@ import dittocad.viewport.FaceKey
 import dittocad.viewport.InPart
 import dittocad.viewport.VertexKey
 import dittocad.viewport.drawnWith
-import dittocad.viewport.inPartAlong
 import dittocad.viewport.placedBy
+import dittocad.viewport.standingAlong
 import kotlin.math.PI
 import kotlin.math.acos
 
@@ -83,7 +83,7 @@ internal fun edgeSizesFacing(edges: List<EdgeKey>, facesOf: (EdgeKey) -> List<Fa
         1 -> {
             // Worked out where its volume stands, drawn where its key is: the view's way looked along carried back there.
             val key = edges.single()
-            edgeSize(key, facesOf(key), notation).let { size -> { facing -> listOf(size(key.inPartAlong(facing)).drawnWith(key)) } }
+            edgeSize(key, facesOf(key), notation).let { size -> { facing -> listOf(size(key.standingAlong(facing)).drawnWith(key)) } }
         }
         2 -> edgesRelation(edges[0], edges[1], notation).let { { _ -> it } }
         else -> { _ -> emptyList() }

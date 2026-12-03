@@ -792,9 +792,9 @@ private class Cover(
 
     /** How far [p] lies outside the region: nothing within it. */
     private fun outside(p: Vec3): Double = Vec3(
-        max(max(region.min.x - p.x, p.x - region.max.x), 0.0),
-        max(max(region.min.y - p.y, p.y - region.max.y), 0.0),
-        max(max(region.min.z - p.z, p.z - region.max.z), 0.0),
+        max(max(region.minX - p.x, p.x - region.maxX), 0.0),
+        max(max(region.minY - p.y, p.y - region.maxY), 0.0),
+        max(max(region.minZ - p.z, p.z - region.maxZ), 0.0),
     ).length
 
     private fun count(at: Vec3) {
@@ -985,9 +985,9 @@ private class Cover(
             val highY = corner shr 1 and 1 != 0
             val highZ = corner shr 2 and 1 != 0
             if (unsplit(highX, splitX) || unsplit(highY, splitY) || unsplit(highZ, splitZ)) continue
-            val lowX = half(box.min.x, size.x, splitX, highX)
-            val lowY = half(box.min.y, size.y, splitY, highY)
-            val lowZ = half(box.min.z, size.z, splitZ, highZ)
+            val lowX = half(box.minX, size.x, splitX, highX)
+            val lowY = half(box.minY, size.y, splitY, highY)
+            val lowZ = half(box.minZ, size.z, splitZ, highZ)
             out += Aabb(
                 Vec3(lowX, lowY, lowZ),
                 Vec3(lowX + across(size.x, splitX), lowY + across(size.y, splitY), lowZ + across(size.z, splitZ)),
@@ -1236,9 +1236,9 @@ internal class Marcher(
 
     /** How far [p] lies outside the bounds: nothing within them. */
     private fun outside(p: Vec3): Double = Vec3(
-        max(max(bounds.min.x - p.x, p.x - bounds.max.x), 0.0),
-        max(max(bounds.min.y - p.y, p.y - bounds.max.y), 0.0),
-        max(max(bounds.min.z - p.z, p.z - bounds.max.z), 0.0),
+        max(max(bounds.minX - p.x, p.x - bounds.maxX), 0.0),
+        max(max(bounds.minY - p.y, p.y - bounds.maxY), 0.0),
+        max(max(bounds.minZ - p.z, p.z - bounds.maxZ), 0.0),
     ).length
 
     /**

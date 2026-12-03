@@ -95,7 +95,7 @@ class PlacedKeysTest {
     @Test
     fun aPickedFaceOfAPlacedPartAnswersWhereItWasPicked() {
         val nets = MovedCopies.nets
-        val top = solid.faces.filter { it.surface is Plane }.maxBy { it.bounds.min.z }
+        val top = solid.faces.filter { it.surface is Plane }.maxBy { it.bounds.minZ }
         val above = placement.point(top.bounds.center + Vec3(0.0, 0.0, FAR))
         val ray = Ray(above, placement.direction(Vec3(0.0, 0.0, -1.0)))
         val (picked, along) = assertNotNull(Picking(placed).hitAt(ray), "the top face is met")

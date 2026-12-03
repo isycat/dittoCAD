@@ -50,7 +50,7 @@ class EveryWayFollowsTest {
     private val session = Session(part, "every way")
     private val workspace = Workspace(session)
 
-    private val plate get() = session.evaluation.bodies.getValue(BodyId("F1"))
+    private val plate get() = session.evaluation.solids.getValue(BodyId("F1"))
 
     private fun corner(x: Double, y: Double, z: Double): VertexKey =
         VertexKey("F1", plate.edges.flatMap { listOf(it.startVertex, it.endVertex) }.first { it.position == Vec3(x, y, z) }, emptySet())

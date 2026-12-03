@@ -240,13 +240,13 @@ internal fun UiRun.compositeBlends(): String? {
         settled(session, "$command undone")
         if (outcome is FeatureOutcome.Done) null else "$command on the join: $outcome"
     }
-    val faces = step("the solid's faces") { session.evaluation.bodies.values.single().faces.size }
+    val faces = step("the solid's faces") { session.evaluation.bodies.values.single().solid.faces.size }
     val repeats = listOf(Commands.PATTERN, Commands.MIRROR).map { command ->
         step("picking the composite's row") { session.view.select(Selection.Element(session.part.elements.single().id)) }
         if (!step("running $command") { workspace.runCommand(command) }) return@map "$command is not offered on the composite"
         settled(session, "$command made")
         val made = session.part.features.last()
-        val copies = step("the copies") { session.evaluation.bodies.values.map { it.faces.size } }
+        val copies = step("the copies") { session.evaluation.bodies.values.map { it.solid.faces.size } }
         key(KeyEvent.VK_ESCAPE, '\u001b', "Escape")
         settled(session, "$command left")
         step("undoing $command") { if (made.id in session.part.featurePlaces) session.undo() }

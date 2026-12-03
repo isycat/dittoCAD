@@ -19,8 +19,10 @@ import dittocad.kernel.geometry.splineQuadricBranches
 import dittocad.kernel.geometry.tracedBranches
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.test.Test
@@ -31,6 +33,9 @@ import kotlin.test.assertTrue
 
 private const val SPANS = 4
 private const val SIDE = 8.0
+private const val TWISTED_SPANS = 6
+private const val TWIST_A_POINT = 2.0
+private const val TWISTED_LEAN = 1.5
 
 /**
  * Where a B-spline meets a plane or a cylinder is traced in the spline's parameters, from its implicit value along the
@@ -121,6 +126,77 @@ class SplineQuadricTraceTest {
     /** A cylinder whose wall runs across the sheet's corner meets it there and on past both its borders, as a walk finds. */
     @Test
     fun aCylinderAcrossTheSheetsCornerMeetsItPastBothBorders() = matches(Cylinder(Frame(Vec3(0.0, 0.0, 0.0), Vec3.X, Vec3.Y), 1.5))
+
+    /**
+     * A ruled strip whose lines lean along its border and turn about it, two radians a control point: the way out past
+     * the border runs slowly in places, though it never stops, and the Bernstein coefficients of its speed fall below
+     * nought there. Its strips are made all the same, the least speed proven by halving, and a cylinder lying across the
+     * border is traced in the spline's parameters, through every point a walk finds. Such a rim was left to be followed by the bends
+     * of the spline's pieces, thousands of them a meeting (a cup's cone face moved out, meeting six B-spline rounds).
+     */
+    @Test
+    fun aCylinderPastABorderTheWayOutRunsSlowlyAlongIsTracedInTheStrips() {
+        val low = (0 until TWISTED_SPANS + 3).map { i -> Vec3(i * 2.0, sin(i * 0.7) * 1.5, 0.0) }
+        val high = low.mapIndexed { i, at ->
+            at + Vec3(TWISTED_LEAN * cos(i * 0.9), sin(i * TWIST_A_POINT) * 2.0, cos(i * TWIST_A_POINT) * 2.0)
+        }
+        val strip = BSplineSurface(
+            1,
+            3,
+            listOf(0.0, 0.0, 1.0, 1.0),
+            List(4) { 0.0 } + (1 until TWISTED_SPANS).map(Int::toDouble) + List(4) { TWISTED_SPANS.toDouble() },
+            listOf(low, high),
+        )
+        val on = Vec2(1.0, 2.5)
+        val pin = Cylinder(Frame.fromZ(strip.point(on) + strip.normal(on) * 1.2, strip.derivatives(on).first.normalized()), 1.5)
+        val box = Aabb(strip.box.min - Vec3(3.0, 3.0, 3.0), strip.box.max + Vec3(3.0, 3.0, 3.0))
+        val walked = tracedBranches(strip, pin, box).curves.filterIsInstance<IntersectionCurve>()
+        val found = assertNotNull(splineQuadricBranches(strip, pin, box), "traced in the spline's parameters").curves
+            .filterIsInstance<IntersectionCurve>()
+        // The walk breaks one branch in two where it passes the strip's far border; the trace follows it through.
+        assertEquals(walked.size - 1, found.size, "the walk's branches, the broken one whole")
+        found.flatMap { it.trace.points }.forEach { p ->
+            assertTrue(abs(strip.signedDistance(p)) <= Tolerance.DEFAULT.linear, "$p on the strip")
+            assertTrue(abs(pin.signedDistance(p)) <= Tolerance.DEFAULT.linear, "$p on the cylinder")
+        }
+        walked.flatMap { it.trace.points }.filter { box.contains(it, 0.0) }.forEach { p ->
+            val margin = walked.maxOf { it.errorBound } + found.maxOf { it.errorBound } + Tolerance.DEFAULT.linear
+            // Each follows a curve past the border as far as the margin and one knot or step more, not to the same knot.
+            val pastMargin = strip.beyond(p) > box.size.length * PAST_BORDER
+            assertTrue(pastMargin || found.any { it.trace.passes(p, margin) }, "$p walked lies on a branch traced")
+        }
+    }
+
+    /**
+     * One cubic span split in two at its middle, the halves given knot spans one and two units long: the same surface, its
+     * tangent kept across the knot but its rates along the border halved there. Each strip past the border reaches as
+     * far as curves are followed at its slowest, so the second half's reaches a quarter as far out in its parameter, and a
+     * curve leaving the first half's strip further out than that finds no strip beside it. It ends there, as far out as
+     * curves are followed, and the cylinder lying across the border is traced in the spline's parameters, as a walk finds
+     * it. Such an end was taken for one that meets nothing, and the meeting was followed by the bends of the spline's
+     * pieces instead, thousands of them (a cup's cone face moved out, meeting six B-spline rounds).
+     */
+    @Test
+    fun aCylinderPastABorderWhoseRatesChangeAtAKnotIsTracedInTheStrips() {
+        val low = halved(listOf(Vec3(0.0, 0.0, 0.0), Vec3(3.0, 2.0, 0.0), Vec3(6.0, -2.0, 0.5), Vec3(9.0, 0.0, 0.0)))
+        val high = halved(listOf(Vec3(0.5, 0.0, 2.0), Vec3(3.0, 0.5, 2.5), Vec3(6.5, -0.5, 1.5), Vec3(9.0, 1.0, 2.0)))
+        val split = BSplineSurface(1, 3, listOf(0.0, 0.0, 1.0, 1.0), List(4) { 0.0 } + List(3) { 1.0 } + List(4) { 3.0 }, listOf(low, high))
+        val on = Vec2(1.0, 1.0)
+        val pin = Cylinder(Frame.fromZ(split.point(on) + split.derivatives(on).first.normalized() * 0.35, split.normal(on)), 0.5)
+        val box = Aabb(split.box.min - Vec3(3.0, 3.0, 3.0), split.box.max + Vec3(3.0, 3.0, 3.0))
+        val walked = tracedBranches(split, pin, box).curves.filterIsInstance<IntersectionCurve>()
+        val found = assertNotNull(splineQuadricBranches(split, pin, box), "traced in the spline's parameters").curves
+        assertTrue(walked.isNotEmpty())
+        sameBranches(found.filterIsInstance<IntersectionCurve>(), walked, split, pin, box)
+    }
+
+    /** The control points of a cubic Bézier's two halves, de Casteljau's, the middle one shared. */
+    private fun halved(points: List<Vec3>): List<Vec3> {
+        val (a, b, c, d) = points
+        val (ab, bc, cd) = Triple((a + b) * 0.5, (b + c) * 0.5, (c + d) * 0.5)
+        val (abc, bcd) = (ab + bc) * 0.5 to (bc + cd) * 0.5
+        return listOf(a, ab, abc, (abc + bcd) * 0.5, bcd, cd, d)
+    }
 
     /**
      * A bore written as a B-spline closed round its circle, a pin through it square to its axis, clear of its rims: a

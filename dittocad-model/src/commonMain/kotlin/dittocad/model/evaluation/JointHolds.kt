@@ -150,7 +150,7 @@ internal class JointHolds(private val made: Made, val problems: MutableMap<Int, 
         if (joint.a.part == joint.b.part) refused(joint, "its two faces are of one part", "join faces of two parts")
         val (a, b) = listOf(joint.a, joint.b).mapIndexed { index, end ->
             if (end.isOrigin) return@mapIndexed originReference(joint, end, made, index == 1)
-            faceOf(end, made)?.let { Reference.of(Placed(end.part.value), it) }
+            placedFaceOf(end, made)?.let { (face, own) -> Reference.of(Placed(end.part.value), face)?.carriedBy(own) }
                 ?: refused(joint, "its ${if (index == 0) "first" else "second"} face is not there", "join faces the parts have")
         }
         return a to b
@@ -197,9 +197,25 @@ internal class JointHolds(private val made: Made, val problems: MutableMap<Int, 
         }
     }
 
-    private fun faceOf(end: PartFace, made: Made): Face? {
+    // The face [end] names, of the solid it stands on, read where that solid stands.
+    private fun faceOf(end: PartFace, made: Made): Face? = placedFaceOf(end, made)?.first
+
+    /** The face [end] names where its solid stands, and the motion carrying that solid into its part; nothing laid out. */
+    @OptIn(RawPlacing::class)
+    private fun placedFaceOf(end: PartFace, made: Made): Pair<Face, Transform?>? {
         val name = FaceName(end.face.value)
-        return made.bodiesOf(end.part).firstNotNullOfOrNull { body -> body.faceNamed(name) }
+        return made.bodiesOf(end.part).firstNotNullOfOrNull { volume -> volume.solid.faceNamed(name)?.let { it to volume.own } }
+    }
+
+    // This reference carried into its part by [own], where its solid stands apart from the part's frame.
+    private fun Reference.carriedBy(own: Transform?): Reference = if (own == null) {
+        this
+    } else {
+        when (this) {
+            is Reference.Point -> placed(own)
+            is Reference.Axis -> placed(own)
+            is Reference.PlaneFace -> placed(own)
+        }
     }
 
     /** The size [written] gives [joint], in millimetres or radians; [Refused] where it gives none of its kind. */

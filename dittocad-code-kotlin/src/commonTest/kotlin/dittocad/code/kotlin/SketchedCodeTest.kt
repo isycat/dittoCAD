@@ -84,13 +84,13 @@ class SketchedCodeTest {
     private fun evaluated(part: Part, evaluator: Evaluator = Evaluator(scripts = scripts)): Evaluation =
         evaluator.evaluate(part).also { assertEquals(emptyList(), it.problems) }
 
-    private fun volumeOf(evaluation: Evaluation): Double = evaluation.bodies.values.sumOf { MassProperties.of(it).volume }
+    private fun volumeOf(evaluation: Evaluation): Double = evaluation.solids.values.sumOf { MassProperties.of(it).volume }
 
     @Test
     fun aScriptExtrudesTheRegionsOfTheSketchItIsBoundTo() {
         val evaluation = evaluated(scripted())
         assertNear(40.0 * 20.0 * 10.0 - PI * 25.0 * 10.0, volumeOf(evaluation))
-        val body = evaluation.bodies.getValue(BodyId("F2/plate"))
+        val body = evaluation.solids.getValue(BodyId("F2/plate"))
         assertTrue(body.faces.any { it.name.value == "F2/plate.extrude0.top" }, body.faces.map { it.name.value }.toString())
         assertNear(volumeOf(evaluated(sketched())), volumeOf(evaluation))
     }

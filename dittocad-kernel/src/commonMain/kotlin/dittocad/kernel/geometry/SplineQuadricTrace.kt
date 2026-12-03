@@ -134,10 +134,14 @@ private class InParameters(
 
     /**
      * Whether an arc's end that meets no other may end a branch: outside the bounds, on the far end of a strip past the
-     * border, as far out as curves are followed there, or in a piece at a corner the two touch at.
+     * border, as far out as curves are followed there, or in a piece at a corner the two touch at. An end past the border
+     * as far out as that in space ends a branch too, wherever it lies in its strip: each strip reaches that far at its
+     * slowest point and further elsewhere, so a curve leaving one strip for the next past that distance may find the
+     * next one ending short of it, where the spline's rates along its border change at a knot it keeps its tangent across.
      */
     private fun mayEnd(knot: ArcKnot, same: Double): Boolean =
-        !bounds.contains(knot.point, 0.0) || strips?.atFarEnd(knot.uv.x, knot.uv.y, same) == true || stopOf(knot, same) != null
+        !bounds.contains(knot.point, 0.0) || strips?.atFarEnd(knot.uv.x, knot.uv.y, same) == true || stopOf(knot, same) != null ||
+            (strips != null && !spline.spanHolds(knot.uv) && spline.beyond(knot.point) >= outTo)
 
     private fun stopOf(knot: ArcKnot, same: Double): Pair<ParameterSpan, Pair<Vec2, Vec3>>? = stops.firstOrNull { (span, _) ->
         knot.uv.x >= span.fromU - same && knot.uv.x <= span.toU + same && knot.uv.y >= span.fromV - same && knot.uv.y <= span.toV + same

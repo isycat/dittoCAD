@@ -27,7 +27,7 @@ class CloneChangesNothingTest {
     private fun faceIds() = session.scene.faces.map { it.body to it.face.name.value }.toSet()
 
     /** Every volume, by where it stands and how much it holds: what cloning may not change. */
-    private fun volumes(evaluation: Evaluation) = evaluation.bodies.values.map { body ->
+    private fun volumes(evaluation: Evaluation) = evaluation.solids.values.map { body ->
         MassProperties.of(body).volume to body.bounds
     }.sortedBy { it.first }
 

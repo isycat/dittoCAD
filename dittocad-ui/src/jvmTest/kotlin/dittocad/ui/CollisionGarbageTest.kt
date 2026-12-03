@@ -55,7 +55,7 @@ class CollisionGarbageTest {
         val search = Colliding.Search(opened.document, { opened.resultOf(it).evaluation }, assertNotNull(opened.placing), before = null)
         while (!search.done) search.step()
         val collision = search.found().collisions.single()
-        val parts = opened.document.parts.flatMap { opened.resultOf(it.id).evaluation.bodies.values }
+        val parts = opened.document.parts.flatMap { opened.resultOf(it.id).evaluation.solids.values }
         val searched = parts.flatMap { body -> body.faces.map { it.surface } }.toSet()
         val traced = parts.flatMap { body -> body.edges.map { it.curve } }.toSet()
         collision.overlap.forEach { piece ->

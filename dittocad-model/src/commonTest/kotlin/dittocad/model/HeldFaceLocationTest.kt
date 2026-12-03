@@ -49,11 +49,11 @@ class HeldFaceLocationTest {
     /** [part] with the post's top linked by its own place along Z to the plate's top, then the plate made 26 mm thick. */
     private fun linked(part: Part): Document {
         val evaluation = Evaluator().evaluate(part)
-        val solid = evaluation.bodies.getValue(BodyId(plate.value))
+        val solid = evaluation.solids.getValue(BodyId(plate.value))
         val face = solid.faces.first { it.surface is Plane && it.normalAt(it.edges.first().startVertex.position).z > 0.99 }
         val middle = (solid.bounds.min + solid.bounds.max) * 0.5
         val anchor =
-            assertIs<Anchor.OnFace>(facePointAt(part.id, BodyId(plate.value), face, middle.copy(z = solid.bounds.max.z), evaluation.bodies))
+            assertIs<Anchor.OnFace>(facePointAt(part.id, BodyId(plate.value), face, middle.copy(z = solid.bounds.maxZ), evaluation.solids))
         val handle = SnappedHandle(part.id, HandleOwner.Face(top), listOf(HandleNames.LOCATION[2]))
         return Document.of(part).linkingSnap(SnapLink(handle, anchor)).let { document ->
             document.updatingPart(part.id) { it.withParameter("thickness", "26 mm") }
@@ -61,7 +61,7 @@ class HeldFaceLocationTest {
     }
 
     private fun middleOfTop(evaluation: Evaluation): Vec3 =
-        middleOf(evaluation.bodies.getValue(BodyId(post.value)).faces.single { it.name.value == top.value })
+        middleOf(evaluation.solids.getValue(BodyId(post.value)).faces.single { it.name.value == top.value })
 
     @Test
     fun aFaceLocatedAndTurnedByWhatMadeItIsBroughtToItsPlaceInOneEvaluation() {
@@ -110,7 +110,7 @@ class HeldFaceLocationTest {
         val document = Document.of(grown).linkingSnap(SnapLink(handle, anchor)).updatingPart(grown.id) { it.withParameter("tilt", "6 deg") }
         val evaluation = Evaluator().evaluate(document, document.parts.single().id)
         val normal = { maker: FeatureId, face: String ->
-            evaluation.bodies.getValue(BodyId(maker.value)).faces.single { it.name.value == "${maker.value}.$face" }
+            evaluation.solids.getValue(BodyId(maker.value)).faces.single { it.name.value == "${maker.value}.$face" }
                 .let { it.normalAt(middleOf(it)).normalized() }
         }
         assertEquals(0.0, (normal(post, "top") cross normal(plate, "top")).length, 1e-9, "the grown top parallel to the plate's")

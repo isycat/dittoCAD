@@ -38,7 +38,7 @@ class FilletSideInPiecesTest {
             listOf(edge.startVertex, edge.endVertex).all { abs(it.position.x - LENGTH) < 1e-9 && abs(it.position.y - WIDTH) < 1e-9 }
         }
         val corner = Blends.fillet(block, listOf(upright), CORNER, "v").orThrow()
-        val top = corner.faces.single { face -> (face.surface as? Plane)?.let { face.bounds.min.z > HEIGHT - 1e-9 } == true }
+        val top = corner.faces.single { face -> (face.surface as? Plane)?.let { face.bounds.minZ > HEIGHT - 1e-9 } == true }
         val rim = top.edges.filter { edge -> edge.midpoint.x > LENGTH - CORNER - 1e-9 && edge.midpoint.y > WIDTH - CORNER - 1e-9 }
             .ifEmpty { error("no rim") } + top.edges.filter { edge ->
             val m = edge.midpoint

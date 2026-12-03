@@ -60,7 +60,7 @@ class IncrementalTest {
         return evaluator.computations - before
     }
 
-    private fun volumes(evaluation: Evaluation): Map<String, Double> = evaluation.bodies.entries.associate { (id, body) ->
+    private fun volumes(evaluation: Evaluation): Map<String, Double> = evaluation.solids.entries.associate { (id, body) ->
         id.value to
             body.properties.volume
     }

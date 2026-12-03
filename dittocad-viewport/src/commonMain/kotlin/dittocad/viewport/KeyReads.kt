@@ -34,8 +34,8 @@ fun Annotation.drawnWith(key: EdgeKey): Annotation = placedBy(key.drawn)
 fun nearestOf(a: FaceKey, meshA: FaceMesh, b: FaceKey, meshB: FaceMesh, meshTolerance: Double): Nearest =
     nearestOf(meshA, meshB, meshTolerance, placedA = a.drawn, placedB = b.drawn)
 
-/** This size, drawn where [key] is, where [key]'s solid stands: the one way a drawn size is read in its part. */
-fun Annotation.inPartOf(key: FaceKey): Annotation = placedBy(key.drawn?.inverse())
+/** This size, drawn where [key] is, where [key]'s solid stands: where it is worked with the solid's own faces. */
+fun Annotation.standingOf(key: FaceKey): Annotation = placedBy(key.drawn?.inverse())
 
 /** [points], of [this] key's solid where it stands, where they are drawn: [points] themselves where it is drawn where it stands. */
 fun EdgeKey.drawnPoints(points: List<Vec3>): List<Vec3> = drawn?.let { move -> points.map(move::point) } ?: points

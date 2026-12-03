@@ -4,6 +4,7 @@ import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Transform
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
@@ -15,7 +16,9 @@ import dittocad.model.document.TargetScope
 
 /**
  * Acting with a volume, as [maker] does, on the targets a scope picks among [bodies]: a cut, an add or an
- * intersection. A feature's volume and a composite element's act the one way (owner, 2026-11-25).
+ * intersection. A feature's volume and a composite element's act the one way (owner, 2026-11-25). The tool, made in the
+ * part, is carried to where each target's solid stands and acts on it there, the target keeping its motion: the small
+ * operand goes to the large one, and no placed solid is laid out for it.
  */
 internal class Targeting(
     private val bodies: Watched,
@@ -24,25 +27,39 @@ internal class Targeting(
     private val tolerance: Tolerance,
 ) {
     /** [operation] applied with [tool] to the targets its scope picks. */
-    fun operate(operation: Operation, tool: Body): Computed = when (operation) {
-        Operation.NewBody -> error("a new body acts on no targets")
-        is Operation.Cut -> cut(tool, resolve(tool, operation.targets, Acting.CUTTING))
-        is Operation.Add -> add(tool, resolve(tool, operation.targets, Acting.ADDING).resolution)
-        is Operation.Intersect -> intersect(tool, resolve(tool, operation.targets, Acting.INTERSECTING))
+    fun operate(operation: Operation, tool: Body): Computed = Tool(tool).let { at ->
+        when (operation) {
+            Operation.NewBody -> error("a new body acts on no targets")
+            is Operation.Cut -> cut(at, resolve(at, operation.targets, Acting.CUTTING))
+            is Operation.Add -> add(at, resolve(at, operation.targets, Acting.ADDING).resolution)
+            is Operation.Intersect -> intersect(at, resolve(at, operation.targets, Acting.INTERSECTING))
+        }
+    }
+
+    /** [made], the tool in the part, and carried once to where the solids of each motion stand ([carriedTo]). */
+    private class Tool(val made: Body) {
+        private val carried = HashMap<Transform, Body>()
+
+        fun at(own: Transform?): Body = own?.let { carried.getOrPut(it) { made.carriedTo(it) } } ?: made
+
+        /** The tool where [volume]'s solid stands: carried whole, so a mirror image is cut as its source would be, mirrored. */
+        @OptIn(RawPlacing::class)
+        fun at(volume: Volume): Body = at(volume.own)
     }
 
     /**
      * The targets [scope] picks for [tool], and for each body found overlapping it what deciding so already made: what
      * the body shares with the tool, or for a cut what the tool leaves of it, so no body is worked through twice.
      */
-    private class Resolved(val resolution: TargetResolution, val made: Map<BodyId, Body>)
+    private class Resolved(val resolution: TargetResolution, val made: Map<BodyId, Volume>)
 
-    private fun resolve(tool: Body, scope: TargetScope, acting: Acting): Resolved {
+    private fun resolve(at: Tool, scope: TargetScope, acting: Acting): Resolved {
+        val tool = at.made
         val missing = scope.include.filterNot { it in bodies }
         if (missing.isNotEmpty()) throw FeatureFailure(notThere(part, missing))
         val candidates = bodies.named.sorted().filter { it.creator != maker }
         val toolFaces = tool.faces.flatMapTo(HashSet()) { it.origins }
-        val decided = candidates.map { decide(it, tool, scope, acting, toolFaces) }
+        val decided = candidates.map { decide(it, at, scope, acting, toolFaces) }
         if (scope.mode == TargetMode.INFERRED) bodies.apartFrom(tool.bounds, decided.map { it.first })
         return Resolved(
             TargetResolution(decided.map { it.first }.filter { it.reason.recorded }),
@@ -55,22 +72,25 @@ internal class Targeting(
      * tool, or for a cut what the tool leaves of it. A cut has taken from a body when it leaves faces of the tool's
      * on it, and what it took is the body's volume less what is left.
      */
-    private fun decide(id: BodyId, tool: Body, scope: TargetScope, acting: Acting, toolFaces: Set<FaceName>): Pair<TargetDecision, Body?> =
+    private fun decide(id: BodyId, at: Tool, scope: TargetScope, acting: Acting, toolFaces: Set<FaceName>): Pair<TargetDecision, Volume?> =
         when {
             id in scope.exclude -> TargetDecision(id, TargetReason.EXCLUDED) to null
             scope.mode == TargetMode.LISTED ->
                 TargetDecision(id, if (id in scope.include) TargetReason.LISTED else TargetReason.NOT_LISTED) to null
             id in scope.include -> TargetDecision(id, TargetReason.FORCED_IN) to null
-            bodies.clearOf(id, tool.bounds) -> TargetDecision(id, TargetReason.APART) to null
+            bodies.clearOf(id, at.made.bounds) -> TargetDecision(id, TargetReason.APART) to null
             acting == Acting.CUTTING -> {
-                val body = bodies.getValue(id)
-                val left = kernel(Booleans.subtract(body, tool, tolerance))
+                val target = checkNotNull(bodies.volume(id))
+                val body = target.solid
+                val left = kernel(Booleans.subtract(body, at.at(target), tolerance))
                 val took = left.isEmpty || left.faces.any { face -> face.origins.any(toolFaces::contains) }
                 val volume = if (took) body.properties.volume - (if (left.isEmpty) 0.0 else left.properties.volume) else 0.0
-                TargetDecision(id, if (volume > MIN_OVERLAP) TargetReason.OVERLAPS else TargetReason.TOUCHES_ONLY, volume) to left
+                val reason = if (volume > MIN_OVERLAP) TargetReason.OVERLAPS else TargetReason.TOUCHES_ONLY
+                TargetDecision(id, reason, volume) to target.withSolid(left)
             }
             else -> {
-                val body = bodies.getValue(id)
+                val target = checkNotNull(bodies.volume(id))
+                val (body, tool) = target.solid to at.at(target)
                 val shared = kernel(Booleans.intersect(body, tool, tolerance))
                 val volume = if (shared.isEmpty) 0.0 else MassProperties.of(shared).volume
                 val reason = when {
@@ -78,7 +98,7 @@ internal class Targeting(
                     acting == Acting.ADDING && sharesFace(body, tool) -> TargetReason.SHARES_FACE
                     else -> TargetReason.TOUCHES_ONLY
                 }
-                TargetDecision(id, reason, volume) to shared
+                TargetDecision(id, reason, volume) to target.withSolid(shared)
             }
         }
 
@@ -86,16 +106,19 @@ internal class Targeting(
     private fun sharesFace(body: Body, tool: Body): Boolean =
         kernel(Booleans.union(body, tool, tolerance)).shells.size < body.shells.size + tool.shells.size
 
-    private fun cut(tool: Body, targets: Resolved): Computed =
-        eachTarget(tool, targets.resolution) { targets.made[it] ?: kernel(Booleans.subtract(bodies.getValue(it), tool, tolerance)) }
+    private fun cut(at: Tool, targets: Resolved): Computed = eachTarget(at.made, targets.resolution) { id ->
+        targets.made[id]
+            ?: checkNotNull(bodies.volume(id)).let { it.withSolid(kernel(Booleans.subtract(it.solid, at.at(it), tolerance))) }
+    }
 
-    /** Each target keeps what it shares with [tool], found already when the target was decided by its overlap. */
-    private fun intersect(tool: Body, targets: Resolved): Computed = eachTarget(tool, targets.resolution) {
-        targets.made[it] ?: kernel(Booleans.intersect(bodies.getValue(it), tool, tolerance))
+    /** Each target keeps what it shares with the tool, found already when the target was decided by its overlap. */
+    private fun intersect(at: Tool, targets: Resolved): Computed = eachTarget(at.made, targets.resolution) { id ->
+        targets.made[id]
+            ?: checkNotNull(bodies.volume(id)).let { it.withSolid(kernel(Booleans.intersect(it.solid, at.at(it), tolerance))) }
     }
 
     /** Every target replaced by what [result] makes of it; a target left empty shows nothing there, and is still kept. */
-    private fun eachTarget(tool: Body, targets: TargetResolution, result: (BodyId) -> Body): Computed {
+    private fun eachTarget(tool: Body, targets: TargetResolution, result: (BodyId) -> Volume): Computed {
         val results = targets.targets.associateWith(result)
         val changed = results.filterValues { !it.isEmpty }
         val removed = results.keys.filterNot { it in changed }
@@ -107,17 +130,28 @@ internal class Targeting(
         )
     }
 
-    /** [tool] added to [targets], merged into the first; meeting none, it is a volume of its own, as a new body is. */
-    private fun add(tool: Body, targets: TargetResolution): Computed {
+    /**
+     * The tool added to [targets], merged into the first; meeting none, it is a volume of its own, as a new body is. The
+     * merge is worked where the target of most faces stands: a target of another motion is laid out there, counted.
+     */
+    private fun add(at: Tool, targets: TargetResolution): Computed {
+        val tool = at.made
         val chosen = targets.targets
         if (chosen.isEmpty()) {
             val id = BodyId.of(maker)
-            return Computed(mapOf(id to tool), emptyList(), FeatureOutcome.Done(created = listOf(id), targets = targets), tool)
+            return Computed(mapOf(id to Volume.of(tool)), emptyList(), FeatureOutcome.Done(created = listOf(id), targets = targets), tool)
         }
-        val merged = chosen.fold(tool) { added, target -> kernel(Booleans.union(bodies.getValue(target), added, tolerance)) }
+        val volumes = chosen.associateWith { checkNotNull(bodies.volume(it)) }
+
+        // The merge is worked where one target stands; the others and the tool carried there whole.
+        @OptIn(RawPlacing::class)
+        val frame = volumes.values.maxBy { it.solid.faces.size }.own
+        val merged = chosen.fold(at.at(frame)) { added, target ->
+            kernel(Booleans.union(volumes.getValue(target).inFrameOf(frame), added, tolerance))
+        }
         val (keeper, absorbed) = chosen.first() to chosen.drop(1)
         return Computed(
-            mapOf(keeper to merged),
+            mapOf(keeper to Volume.of(merged, frame)),
             absorbed,
             FeatureOutcome.Done(modified = listOf(keeper), removed = absorbed, targets = targets),
             tool,

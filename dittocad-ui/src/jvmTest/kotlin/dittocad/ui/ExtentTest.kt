@@ -25,7 +25,7 @@ class ExtentTest {
     @Test
     fun theThroughHoleRunWithoutEndDownwardCutsWhatItsDistanceCut() = uiTest {
         val session = Session(SampleModel.document(), SampleModel.TITLE)
-        val before = session.evaluation.bodies.mapValues { MassProperties.of(it.value).volume }
+        val before = session.evaluation.solids.mapValues { MassProperties.of(it.value).volume }
         setContent { App(Workspace(session)) }
         onAllNodesWithTag(VOLUME_ROW)[2].performClick()
         onNodeWithText("Infinite").performClick()
@@ -35,7 +35,7 @@ class ExtentTest {
         assertEquals(Extent.ThroughAll(Direction.AGAINST), hole.extent)
         assertEquals(emptyList(), session.evaluation.problems)
         before.forEach { (body, volume) ->
-            val now = MassProperties.of(session.evaluation.bodies.getValue(body)).volume
+            val now = MassProperties.of(session.evaluation.solids.getValue(body)).volume
             assertTrue(abs(now - volume) < 1e-9 * volume, "$body: $now, not $volume as the 40 mm cut left it")
         }
     }

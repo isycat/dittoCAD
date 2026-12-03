@@ -29,7 +29,7 @@ import dittocad.constraints.PartId as Placed
  */
 class Dragging(
     start: Document,
-    bodiesOf: (PartId) -> Collection<Body>,
+    bodiesOf: (PartId) -> Collection<Volume>,
     private val parameters: Map<String, Quantity>,
     val part: PartId,
     originOf: (PartId, ElementId?) -> Vec3 = NO_ORIGINS,

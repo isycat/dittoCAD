@@ -115,7 +115,7 @@ class SketchWorkTest {
         val extrusion = part.part.features.last()
         val profile = (extrusion.definition as ExtrudeFeature).profile as ProfileDefinition.Sketched
         assertEquals(listOf(square), profile.regions)
-        val volume = MassProperties.of(part.evaluation.bodies.getValue(BodyId(extrusion.id.value))).volume
+        val volume = MassProperties.of(part.evaluation.solids.getValue(BodyId(extrusion.id.value))).volume
         assertTrue(abs(volume - 20.0 * 20.0 * 10.0) < 1.0, "the right region alone, 20 by 20 to the pixel, 10 deep: $volume")
     }
 
@@ -582,7 +582,7 @@ class SketchWorkTest {
     @Test
     fun aCutFromASketchOnAFaceGoesThroughThePartBeneath() {
         val sample = Session(SampleModel.document(), SampleModel.TITLE)
-        val before = MassProperties.of(sample.evaluation.bodies.getValue(BodyId("F1"))).volume
+        val before = MassProperties.of(sample.evaluation.solids.getValue(BodyId("F1"))).volume
         val top = sample.scene.faces.first { it.body == "F1" && it.face.name.value.startsWith("F1.top") }
         sample.view.select(top)
         val places = Workspace(sample)
@@ -595,7 +595,7 @@ class SketchWorkTest {
                 true
             },
         )
-        val after = MassProperties.of(sample.evaluation.bodies.getValue(BodyId("F1"))).volume
+        val after = MassProperties.of(sample.evaluation.solids.getValue(BodyId("F1"))).volume
         assertTrue(abs(before - after - PI * 9.0 * 20.0) < 0.5, "a 3 mm hole through the 20 mm plate: $before to $after")
     }
 }

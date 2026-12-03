@@ -55,10 +55,10 @@ class CuttingPlaneTest {
 
     private fun evaluate(part: Part): Evaluation = Evaluator().evaluate(part).also { evaluation ->
         assertEquals(emptyList(), evaluation.problems.map { it.message })
-        evaluation.bodies.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
+        evaluation.solids.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
     }
 
-    private fun volume(evaluation: Evaluation, body: BodyId) = MassProperties.of(evaluation.bodies.getValue(body)).volume
+    private fun volume(evaluation: Evaluation, body: BodyId) = MassProperties.of(evaluation.solids.getValue(body)).volume
 
     private fun assertNear(expected: Double, actual: Double, what: String) =
         assertTrue(abs(expected - actual) <= 1e-9 * maxOf(1.0, abs(expected)), "$what: expected $expected, got $actual")
@@ -69,15 +69,15 @@ class CuttingPlaneTest {
         assertEquals(setOf(behind, inFront), evaluation.bodies.keys, "the block gives way to its two pieces, and nothing else is made")
         assertNear(1000.0, volume(evaluation, behind), "behind x = 10")
         assertNear(1000.0, volume(evaluation, inFront), "in front of x = 10")
-        assertNear(10.0, evaluation.bodies.getValue(behind).bounds.max.x, "behind ends on the plane")
-        assertNear(10.0, evaluation.bodies.getValue(inFront).bounds.min.x, "in front starts on the plane")
+        assertNear(10.0, evaluation.bodies.getValue(behind).bounds.maxX, "behind ends on the plane")
+        assertNear(10.0, evaluation.bodies.getValue(inFront).bounds.minX, "in front starts on the plane")
         assertEquals(Derivation(source, cutter, Side.BEHIND, 1, 1), evaluation.derived[behind])
         assertEquals(Derivation(source, cutter, Side.IN_FRONT, 1, 1), evaluation.derived[inFront])
         val done = assertIs<FeatureOutcome.Done>(evaluation.outcomes[cutter])
         assertEquals(listOf(source), done.removed)
         assertEquals(listOf(TargetReason.CROSSES), done.targets?.decisions?.map { it.reason })
         assertEquals(emptyMap(), evaluation.tools, "a cutting plane acts with no volume")
-        val names = evaluation.bodies.getValue(behind).faces.map { it.name.value }
+        val names = evaluation.solids.getValue(behind).faces.map { it.name.value }
         assertTrue(names.any { it.startsWith("F2.cut") }, "the face on the plane is the plane's: $names")
     }
 
@@ -193,8 +193,8 @@ class CuttingPlaneTest {
         val evaluation = evaluate(fork(Cutting(separate = false)))
         val plane = FeatureId("F4")
         val tops = pieceId(plane, BodyId("F1"), Side.IN_FRONT, 1)
-        assertEquals(setOf(pieceId(plane, BodyId("F1"), Side.BEHIND, 1), tops), evaluation.bodies.keys)
-        assertEquals(2, evaluation.bodies.getValue(tops).shells.size, "both tops in one volume")
+        assertEquals(setOf(pieceId(plane, BodyId("F1"), Side.BEHIND, 1), tops), evaluation.solids.keys)
+        assertEquals(2, evaluation.solids.getValue(tops).shells.size, "both tops in one volume")
         assertNear(2 * 5.0 * 10.0 * 7.0, volume(evaluation, tops), "both tops")
     }
 

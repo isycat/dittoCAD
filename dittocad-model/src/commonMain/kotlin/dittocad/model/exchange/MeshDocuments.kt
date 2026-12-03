@@ -18,6 +18,7 @@ import dittocad.model.document.PartId
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.Joining
+import dittocad.model.evaluation.RawPlacing
 import dittocad.model.evaluation.evaluateExpression
 import kotlinx.serialization.Serializable
 import kotlin.math.PI
@@ -136,6 +137,8 @@ object MeshDocuments {
      * volume's mesh taken from [kept] where it is there, the rest meshed side by side through [tasks]: the files, and
      * the meshes of every volume written, to keep for the next.
      */
+    // A volume's raw motion places its one mesh whole; a placement in a mirror turns its triangles round (SolidMesh.placed).
+    @OptIn(RawPlacing::class)
     @Suppress("LongParameterList")
     fun write(
         document: Document,
@@ -157,7 +160,9 @@ object MeshDocuments {
             evaluation.bodies.entries.sortedBy { it.key }.map { (id, body) ->
                 val name = StepDocuments.nameOf(part, id).let { if (several) "${part.name} $it" else it }
                 // A file holding colours alone gets a material as the one colour that says most of it, as STEP does.
-                Volume(MeshSolid(name, body, group = part.name, colour = evaluation.materials[id]?.body?.exported), placement)
+                // The solid meshed where it stands and placed by its motion too: one mesh however many parts place it.
+                val solid = MeshSolid(name, body.solid, group = part.name, colour = evaluation.materials[id]?.body?.exported)
+                Volume(solid, body.own?.let { placement after it } ?: placement)
             }
         }
         if (volumes.isEmpty()) throw StepException("$title has no volume to write")

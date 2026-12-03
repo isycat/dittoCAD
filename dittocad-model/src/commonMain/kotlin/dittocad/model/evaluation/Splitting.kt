@@ -165,8 +165,8 @@ private fun together(first: Body, second: Body): Body = Body(first.faces + secon
 /** Whether the corners of [body]'s box lie on both sides of the plane in [frame], each farther from it than [tolerance]. */
 private fun crosses(body: Body, frame: Frame, tolerance: Tolerance): Boolean {
     val box = body.bounds
-    val heights = listOf(box.min.x, box.max.x).flatMap { x ->
-        listOf(box.min.y, box.max.y).flatMap { y -> listOf(box.min.z, box.max.z).map { z -> (Vec3(x, y, z) - frame.origin) dot frame.z } }
+    val heights = listOf(box.minX, box.maxX).flatMap { x ->
+        listOf(box.minY, box.maxY).flatMap { y -> listOf(box.minZ, box.maxZ).map { z -> (Vec3(x, y, z) - frame.origin) dot frame.z } }
     }
     return heights.any { it > tolerance.linear } && heights.any { it < -tolerance.linear }
 }

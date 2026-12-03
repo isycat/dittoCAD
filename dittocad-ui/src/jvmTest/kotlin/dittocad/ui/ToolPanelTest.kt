@@ -74,7 +74,7 @@ class ToolPanelTest {
             OpenTool.PickCurves -> sample.view.pickingCurves = CurvePicking(FeatureId("F1"))
             // A fillet as it is made opens in its own context, taking the edges clicked next.
             is OpenTool.Operation -> {
-                val edge = Blends.edgesBetween(sample.evaluation.bodies.getValue(plate), FaceName("F1.top"), FaceName("F1.side0")).first()
+                val edge = Blends.edgesBetween(sample.evaluation.solids.getValue(plate), FaceName("F1.top"), FaceName("F1.side0")).first()
                 sample.view.select(Selection.Edges(listOf(EdgeKey(plate.value, edge, setOf(FaceName("F1.top"), FaceName("F1.side0"))))))
                 assertTrue(workspace.runCommand(Commands.FILLET))
                 return

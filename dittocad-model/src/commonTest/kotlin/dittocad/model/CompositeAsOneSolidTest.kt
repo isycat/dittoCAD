@@ -87,7 +87,7 @@ class CompositeAsOneSolidTest {
         listOf(false, true).forEach { nested ->
             val part = tray(nested)
             val evaluation = Evaluator().evaluate(part)
-            val whole = evaluation.bodies.values.single()
+            val whole = evaluation.solids.values.single()
             listOf(
                 PatternFeature(FeatureId("F1"), Placement.Along(Axis.X, "50 mm"), "2", Operation.NewBody, BodyId("F1")),
                 MirrorFeature(FeatureId("F1"), PlaneReference.Principal(), Operation.NewBody, BodyId("F1")),
@@ -97,7 +97,7 @@ class CompositeAsOneSolidTest {
                 val made = Evaluator().evaluate(part.adding("it", definition, element = level).first)
                 assertEquals(emptyList(), made.problems.map { it.said }, "nested $nested, $definition")
                 assertEquals(2, made.bodies.size, "nested $nested, $definition: the solid and its copy")
-                made.bodies.values.forEach { body ->
+                made.solids.values.forEach { body ->
                     assertEquals(whole.faces.size, body.faces.size, "nested $nested, $definition: the whole L each time")
                 }
             }

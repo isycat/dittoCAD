@@ -41,7 +41,7 @@ class ConfirmToolTest {
     private val workspace = Workspace(session)
 
     private fun chamferTheTop() {
-        val top = session.evaluation.bodies.getValue(BodyId("F1")).faces.single { it.name == FaceName("F1.top") }
+        val top = session.evaluation.solids.getValue(BodyId("F1")).faces.single { it.name == FaceName("F1.top") }
         session.view.select(Selection.Faces(listOf(FaceKey("F1", top))))
         assertTrue(workspace.runCommand(Commands.CHAMFER))
         assertTrue(session.openTool() is OpenTool.Operation, "the chamfer open in its context")

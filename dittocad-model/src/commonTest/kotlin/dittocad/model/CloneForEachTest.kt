@@ -56,7 +56,7 @@ class CloneForEachTest {
     }
 
     private fun volumes(part: Part) = Evaluator().evaluate(part).let { evaluation ->
-        listOf("F1", "F2").map { MassProperties.of(evaluation.bodies.getValue(BodyId(it))).volume }
+        listOf("F1", "F2").map { MassProperties.of(evaluation.solids.getValue(BodyId(it))).volume }
     }
 
     private fun near(expected: List<Double>, actual: List<Double>) = expected.zip(actual).all { (e, a) -> abs(e - a) <= 1e-9 * e }

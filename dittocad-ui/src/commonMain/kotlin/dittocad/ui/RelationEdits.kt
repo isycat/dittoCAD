@@ -25,7 +25,8 @@ import dittocad.viewport.InPart
 import dittocad.viewport.Scene
 import dittocad.viewport.Work
 import dittocad.viewport.drawnAlong
-import dittocad.viewport.inPartOf
+import dittocad.viewport.drawnAt
+import dittocad.viewport.standingOf
 import kotlin.math.abs
 import kotlin.math.sign
 
@@ -36,16 +37,18 @@ import kotlin.math.sign
  */
 internal fun Session.setSpan(move: SpanMove, wanted: Double, current: Double): String? {
     val (maker, handles) = faceMoveHandles(this, move.face)
-    val normal = move.face.face.normalAt(move.at)
+    // The handles stand where the face is drawn: the move's point and normal, found where its solid stands, are drawn there too.
+    val at = move.face.drawnAt(move.at)
+    val normal = move.face.drawnAlong(move.face.face.normalAt(move.at))
     // How far the face goes out along its normal, and so how far each handle's length goes.
     val out = (wanted - current) / move.rate
     val reaching = handles.mapNotNull { handle ->
         val step = handle.axis?.let { (on, along) ->
-            val radial = (move.at - on).let { it - along * (it dot along) }.normalized()
+            val radial = (at - on).let { it - along * (it dot along) }.normalized()
             normal dot radial
         } ?: (handle.direction dot normal).takeIf { abs(abs(it) - 1.0) <= ALONG }
         step?.let { handle to it }
-    }.minByOrNull { (handle, _) -> handle.at.distanceTo(move.at) } ?: return NOTHING_MOVES
+    }.minByOrNull { (handle, _) -> handle.at.distanceTo(at) } ?: return NOTHING_MOVES
     val (handle, step) = reaching
     val changes = handle.drag(handle.length + out * step) ?: return "what sizes the face cannot take it that far"
     dragTo(maker, changes)
@@ -119,7 +122,12 @@ private fun angleSize(session: Session, kind: RelationKind, drawn: Annotation.An
     return size to { expression: String ->
         quantityOf(expression, session.evaluation.parameters.inScope, Dimension.ANGLE)?.let {
             if (!session.setTurn(still, turned, drawn, it.value)) {
-                session.refuse(Problem("${kind.label} cannot be $expression: the rotation of the face there has no angle to add to"))
+                session.refuse(
+                    Problem(
+                        "${kind.label} cannot be $expression: the rotation of the face there has no angle to add to",
+                        remedy = "Set the angle on the element that made the face",
+                    ),
+                )
             }
         }
         Unit
@@ -151,14 +159,18 @@ internal fun Session.setShownSize(face: FaceKey?, feature: FeatureId?, size: Dri
 internal fun Session.setMoved(move: SpanMove, label: String, expression: String, current: Double) {
     val wanted = lengthOf(expression, evaluation.parameters.inScope) ?: return
     setSpan(move, wanted, current)?.let { why ->
-        refuse(Problem("$label cannot be $expression: $why", at = listOf(move.at), faces = listOf(move.face.name)))
+        refuse(Problem("$label cannot be $expression: $why", at = listOf(move.at), faces = listOf(move.face.name), remedy = REACHABLE))
     }
 }
 
 /** Sets [size], one of [face]'s own sizes no number drives, to [expression], moving the face it ends on; refused saying why. */
 internal fun Session.setFaceSpan(face: FaceKey, size: DrivenSize, expression: String) {
     val span = size.annotation as? Annotation.Span ?: return
-    val move = spanMoveOf(face, span) ?: return refuse(Problem("${size.label} cannot be $expression: $NOTHING_MOVES"))
+    val move =
+        spanMoveOf(face, span)
+            ?: return refuse(
+                Problem("${size.label} cannot be $expression: $NOTHING_MOVES", remedy = "Size it on the element that made the face"),
+            )
     setMoved(move, size.label, expression, span.from.distanceTo(span.to))
 }
 
@@ -201,7 +213,7 @@ private const val MOST_SPAN_MOVES = 64
 
 private fun Session.spanMoveFound(face: FaceKey, drawn: Annotation.Span): SpanMove? {
     // Found where the face's solid stands, the span drawn where the face is gone back there.
-    val span = drawn.inPartOf(view.shown.asDrawn(face)) as Annotation.Span
+    val span = drawn.standingOf(view.shown.asDrawn(face)) as Annotation.Span
     val faces = view.shown.facesOf(face.body)
     val others = faces.filter { it != face && it.isOn(Plane::class) && toolOf(it.body) == null }
     fun at(from: Vec3, to: Vec3) = others.filter { abs((it.face.surface as Plane).signedDistance(to)) <= ON_PLANE }

@@ -200,7 +200,7 @@ internal object MeshOverlap {
             if (!own.contains(p)) return false
             val x = p.x + NUDGE
             val y = p.y + NUDGE * NUDGE_Y
-            return tree.countMeeting(Vec3(x, y, p.z), UP, own.max.z - p.z) { crossedAbove(it, x, y, p.z) } % 2 == 1
+            return tree.countMeeting(Vec3(x, y, p.z), UP, own.maxZ - p.z) { crossedAbove(it, x, y, p.z) } % 2 == 1
         }
 
         /** Whether triangle [t] lies over the point at [x], [y] across X and Y, higher than [z] there. */

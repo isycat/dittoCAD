@@ -55,12 +55,14 @@ import dittocad.model.evaluation.PlacedPartBoxes
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.TargetChange
 import dittocad.model.evaluation.TargetsBefore
+import dittocad.model.evaluation.Volume
 import dittocad.model.evaluation.buildsOn
 import dittocad.model.evaluation.eachChangedSince
 import dittocad.model.evaluation.edited
 import dittocad.model.evaluation.elementMaking
 import dittocad.model.evaluation.followingInstances
 import dittocad.model.evaluation.isMirrorImage
+import dittocad.model.evaluation.laidOutView
 import dittocad.model.evaluation.leadSharedWith
 import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.placedBounds
@@ -761,9 +763,9 @@ class Session(
      */
     private fun inOperation(feature: FeatureId): Scene {
         val own = evaluation.featureBodies[feature].orEmpty()
-        val drawn = own.map { (id, body) ->
-            scene.body(id.value)?.takeIf { it.body === body }
-                ?: sceneBody(id, body)
+        val drawn = own.map { (id, volume) ->
+            scene.body(id.value)?.takeIf { volume.drawnBy(it) }
+                ?: sceneBody(id, volume)
         }
         val around = scene.bodies.filter { BodyId(it.id) !in own }
         return Scene(drawn + around)
@@ -786,15 +788,15 @@ class Session(
         val around = scene.bodies.filter {
             part.elementMaking(BodyId(it.id)) !in inside
         }
-        val drawn = own.map { (id, body) ->
-            scene.body(id.value)?.takeIf { it.body === body }
-                ?: sceneBody(id, body)
+        val drawn = own.map { (id, volume) ->
+            scene.body(id.value)?.takeIf { volume.drawnBy(it) }
+                ?: sceneBody(id, volume)
         }
         return Scene(drawn + around)
     }
 
-    /** [body], made with [id], as the view draws it in the part being edited: see [Painting]. */
-    private fun sceneBody(id: BodyId, body: Body) = painting.sceneBody(id, body, meshOf(body).first)
+    /** [volume], made with [id], as the view draws it in the part being edited: see [Painting]. */
+    private fun sceneBody(id: BodyId, volume: Volume) = painting.sceneBody(id, volume, meshOf(volume.solid).first)
 
     /** The colours the part being edited is drawn in: see [Painting]. */
     internal val painting: Painting get() = resultOf(active).painting
@@ -853,7 +855,9 @@ class Session(
         }
         // A part imported from another document is that document's to change, but for its parameters' values (report 516).
         if (!refreshing) {
-            changed.firstNotNullOfOrNull { (was, next) -> was.importChanged(next) }?.let { why -> return refuse(Problem(why)) }
+            changed.firstNotNullOfOrNull { (was, next) ->
+                was.importChanged(next)
+            }?.let { why -> return refuse(Problem(why, remedy = "Change it in the document it comes from")) }
         }
         // Each part changed as it keeps its imports' values, found by the part it replaces, never by a map of every part.
         val keptValues = changed.map { (was, next) -> next to was.keepingImportValues(next) }
@@ -956,12 +960,17 @@ class Session(
     /** [atRest], for a search finished where nothing runs beside the engine ([searchCollisions]) as it ends. */
     internal val comeToRest: () -> Unit = ::atRest
 
+    /** How many times the document has come to rest: counted, for a test. */
+    internal var rests = 0
+        private set
+
     /**
      * Once nothing works behind the document: what the searches read of the shapes of parts not open is let go, read
      * again when a search next needs it, and the memory the work left unused is handed back. The open part's stays, as
      * dragging its faces reads it.
      */
     private fun atRest() {
+        rests++
         val open = resultOf(active)
         val was = rested
         AtRest.comeToRest { use ->
@@ -971,10 +980,14 @@ class Session(
             }
             open.scene.found.eachChangedSince(was?.scene ?: SceneBodies.NONE, changed)
             val evaluation = open.evaluation
-            evaluation.bodies.eachChangedSince(was?.bodies.orEmpty(), changed)
+            // A volume is held in use by its solid, which picks and drags read.
+            val solids: (dittocad.model.evaluation.Volume?, dittocad.model.evaluation.Volume?) -> Unit = { before, now ->
+                changed(before?.solid, now?.solid)
+            }
+            evaluation.bodies.eachChangedSince(was?.bodies.orEmpty(), solids)
             evaluation.tools.eachChangedSince(was?.tools.orEmpty(), changed)
             evaluation.featureBodies.eachChangedSince(was?.featureBodies.orEmpty()) { before, now ->
-                now.orEmpty().eachChangedSince(before.orEmpty(), changed)
+                now.orEmpty().eachChangedSince(before.orEmpty(), solids)
             }
         }
         rested = RestedUse(open.scene.found, open.evaluation.bodies, open.evaluation.tools, open.evaluation.featureBodies)
@@ -987,9 +1000,9 @@ class Session(
      */
     private class RestedUse(
         val scene: SceneBodies,
-        val bodies: Map<BodyId, Body>,
+        val bodies: Map<BodyId, dittocad.model.evaluation.Volume>,
         val tools: Map<FeatureId, Body>,
-        val featureBodies: Map<FeatureId, Map<BodyId, Body>>,
+        val featureBodies: Map<FeatureId, Map<BodyId, dittocad.model.evaluation.Volume>>,
     )
 
     private var rested: RestedUse? = null
@@ -1159,7 +1172,13 @@ class Session(
         asked.toShow(colliding)?.let { colliding = it }
         // What was read of the shapes of the parts no pair being asked or next reads is let go now, not when the document
         // comes to rest: the open part's stays, as dragging its faces reads it.
-        asked.partsResting().forEach { part -> if (part != active) resultOf(part).evaluation.bodies.values.forEach(Body::letGoOfReads) }
+        asked.partsResting().forEach { part ->
+            if (part !=
+                active
+            ) {
+                resultOf(part).evaluation.bodies.values.forEach { it.solid.letGoOfReads() }
+            }
+        }
         told.after(asked, colliding?.collisions?.size ?: 0)
         if (asked.done) {
             collisionSearch = null
@@ -1185,10 +1204,17 @@ class Session(
     private fun measureOn(measuring: Colliding.Search) {
         if (collisionMeasuring !== measuring) return
         measuring.toShow(colliding)?.let { colliding = it }
-        measuring.partsResting().forEach { part -> if (part != active) resultOf(part).evaluation.bodies.values.forEach(Body::letGoOfReads) }
+        measuring.partsResting().forEach { part ->
+            if (part !=
+                active
+            ) {
+                resultOf(part).evaluation.bodies.values.forEach { it.solid.letGoOfReads() }
+            }
+        }
         if (measuring.done) {
             collisionMeasuring = null
             collisionPairsAsked += measuring.uncounted()
+            println("collision search: every collision measured, ${colliding?.collisions?.size ?: 0} collisions")
             if (!evaluating) atRest()
         } else if (!evaluating && !gesturing && collisionSearch == null) {
             evaluations.runBehind(measuring::step) { measureOn(it) }
@@ -1251,8 +1277,8 @@ class Session(
         internal fun leadOf(count: Int): Lead? {
             lead?.takeIf { it.count == count }?.let { return it }
             val own = scene.own
-            val bodies = evaluation.bodies.values.take(count)
-            val found = bodies.associateWith { meshes.byBody[it] }
+            val volumes = evaluation.bodies.values.take(count)
+            val found = volumes.map { it.solid }.associateWith { meshes.byBody[it] }
             if (own.size != evaluation.bodies.size || count > own.size || null in found.values) return null
             val drawn = if (count == own.size) scene.found else SceneBodies(own.subList(0, count).toList())
             val meshes = found.mapValues { checkNotNull(it.value) }
@@ -1262,7 +1288,7 @@ class Session(
                 meshes,
                 meshes.values.any { it.first.passing },
                 meshes.values.flatMap { it.second },
-                bodies.map { it.bounds }.reduceOrNull(Aabb::union),
+                volumes.map { it.bounds }.reduceOrNull(Aabb::union),
             )
         }
 
@@ -1307,12 +1333,12 @@ class Session(
          * found here, never found again but where [drawn] change it, as a box at its edge. Null where [scene] cannot
          * draw them so ([SceneBodies.patched]).
          */
-        fun patched(drawn: List<SceneBody>, was: List<Body>, found: Meshes): Lead? {
+        fun patched(drawn: List<SceneBody>, was: List<Volume>, found: Meshes): Lead? {
             if (drawn.isEmpty()) return this
             val scene = scene.patched(drawn) ?: return null
             val made = drawn.associate { it.body to found.byBody.getValue(it.body) }
-            val meshes = PatchedMap.of(meshes, was.filter { it !in made }, made)
-            val gone = was.mapNotNull { this.meshes[it] }
+            val meshes = PatchedMap.of(meshes, was.map { it.solid }.filter { it !in made }, made)
+            val gone = was.mapNotNull { this.meshes[it.solid] }
             val passing = if (gone.any { it.first.passing }) {
                 meshes.values.any { it.first.passing }
             } else {
@@ -1323,7 +1349,7 @@ class Session(
             val refused = if (same) refused else scene.bodies.flatMap { meshes.getValue(it.body).second }
             val box = bounds
             val bounds = if (box != null && was.all { it.bounds.clearInside(box) }) {
-                drawn.fold(box) { all, body -> all.union(body.body.bounds) }
+                drawn.fold(box) { all, body -> all.union(body.bounds) }
             } else {
                 boundsOf(scene.bodies)
             }
@@ -1604,18 +1630,18 @@ private fun boundsOf(bodies: List<SceneBody>): Aabb? {
     val high = DoubleArray(3) { Double.NEGATIVE_INFINITY }
     for (at in bodies.indices) {
         val box = bodies[at].body.bounds
-        low[0] = minOf(low[0], box.min.x)
-        low[1] = minOf(low[1], box.min.y)
-        low[2] = minOf(low[2], box.min.z)
-        high[0] = maxOf(high[0], box.max.x)
-        high[1] = maxOf(high[1], box.max.y)
-        high[2] = maxOf(high[2], box.max.z)
+        low[0] = minOf(low[0], box.minX)
+        low[1] = minOf(low[1], box.minY)
+        low[2] = minOf(low[2], box.minZ)
+        high[0] = maxOf(high[0], box.maxX)
+        high[1] = maxOf(high[1], box.maxY)
+        high[2] = maxOf(high[2], box.maxZ)
     }
     return Aabb(Vec3(low[0], low[1], low[2]), Vec3(high[0], high[1], high[2]))
 }
 
 /** Whether this lies inside [box] clear of each of its sides: taken out of what [box] bounds, it leaves [box] as it is. */
 private fun Aabb.clearInside(box: Aabb): Boolean =
-    listOf(min.x - box.min.x, min.y - box.min.y, min.z - box.min.z, box.max.x - max.x, box.max.y - max.y, box.max.z - max.z).all {
+    listOf(min.x - box.minX, min.y - box.minY, min.z - box.minZ, box.maxX - max.x, box.maxY - max.y, box.maxZ - max.z).all {
         it > 0.0
     }

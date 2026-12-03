@@ -34,7 +34,18 @@ sealed interface StepValue {
  * units are, `#20 = (LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI., .METRE.));`, each by its type name. Where it was read
  * from a file, [source] is where its text lies in it, from its `#` to its `;`.
  */
-class StepEntity(val id: Int, val records: Map<String, List<StepValue>>, val source: IntRange = IntRange.EMPTY) {
+class StepEntity internal constructor(
+    val id: Int,
+    val records: Map<String, List<StepValue>>,
+    internal val sourceFirst: Int,
+    internal val sourceLast: Int,
+) {
+    constructor(id: Int, records: Map<String, List<StepValue>>, source: IntRange = IntRange.EMPTY) :
+        this(id, records, source.first, source.last)
+
+    // Kept as its two ends: a range held for each instance was a twentieth of what reading a file made.
+    val source: IntRange get() = sourceFirst..sourceLast
+
     /** The type of a simple instance; of a complex one, its partial types joined. */
     val type: String get() = records.keys.singleOrNull() ?: records.keys.joinToString(" ")
 
@@ -50,9 +61,16 @@ class StepException(val said: Message) : Exception(said.toString()) {
 }
 
 /** The data section of a STEP file, by instance id, and the header's schema names; [text] is the file it was read from. */
-class StepFile(val schemas: List<String>, val entities: Map<Int, StepEntity>, val text: String = "") {
+class StepFile internal constructor(
+    val schemas: List<String>,
+    val entities: Map<Int, StepEntity>,
+    val text: String,
+    private val indexed: Index?,
+) {
+    constructor(schemas: List<String>, entities: Map<Int, StepEntity>, text: String = "") : this(schemas, entities, text, null)
+
     /** [entity]'s instance as the file writes it, byte for byte. */
-    fun source(entity: StepEntity): String = text.substring(entity.source.first, entity.source.last + 1)
+    fun source(entity: StepEntity): String = text.substring(entity.sourceFirst, entity.sourceLast + 1)
 
     operator fun get(reference: StepValue): StepEntity {
         val id = (reference as? StepValue.Reference)?.id ?: throw StepException("expected a reference, found $reference")
@@ -60,13 +78,14 @@ class StepFile(val schemas: List<String>, val entities: Map<Int, StepEntity>, va
     }
 
     /** The instances with a record of each type, in the order of their ids, and the highest id. */
-    private class Index(val byType: Map<String, List<StepEntity>>, val lastId: Int)
+    internal class Index(val byType: Map<String, List<StepEntity>>, val lastId: Int)
 
     /**
-     * The file's index, made in one pass over it the first time it is asked for, so no reader scans every instance
-     * again for each type it wants.
+     * The file's index: the one its parse made, stretch by stretch side by side, or one made in one pass over it the
+     * first time it is asked for, so no reader scans every instance again for each type it wants.
      */
     private val index: Index by lazy {
+        indexed?.let { return@lazy it }
         scans++
         val byType = HashMap<String, MutableList<StepEntity>>()
         var last = 0
@@ -78,7 +97,7 @@ class StepFile(val schemas: List<String>, val entities: Map<Int, StepEntity>, va
     }
 
     /** How many times every instance of the file was visited: once, by the index of types, however many readers ask. */
-    internal var scans = 0
+    internal var scans = if (indexed == null) 0 else 1
         private set
 
     /** Every instance with a record of [type]. */
@@ -107,15 +126,84 @@ class StepFile(val schemas: List<String>, val entities: Map<Int, StepEntity>, va
 }
 
 /** The instances read from one stretch of a file's data section, and where the reading of it stopped. */
-private class Stretch(val instances: List<StepEntity>, val end: Int)
+private class Stretch(val instances: List<StepEntity>, val end: Int, val byType: Map<String, List<StepEntity>>)
+
+/**
+ * Texts kept once each, found by the characters they are written in: one already kept is given back with no text cut
+ * for it. A name or a string cut from the file and then looked up made a text for each of the file's hundreds of
+ * thousands, a fifth of what reading it made, to keep a few hundred.
+ */
+private class Kept {
+    private var slots = arrayOfNulls<String>(2)
+    private var size = 0
+
+    /** The text kept that [text] holds from [start] to before [end], kept now where none is. */
+    fun of(text: String, start: Int, end: Int): String {
+        var hash = 0
+        for (i in start until end) hash = HASH_STEP * hash + text[i].code
+        var slot = hash and (slots.size - 1)
+        while (true) {
+            val kept = slots[slot] ?: break
+            if (kept.length == end - start && text.regionMatches(start, kept, 0, end - start)) return kept
+            slot = (slot + 1) and (slots.size - 1)
+        }
+        val made = text.substring(start, end)
+        slots[slot] = made
+        if (++size * 2 > slots.size) grow()
+        return made
+    }
+
+    private fun grow() {
+        val old = slots
+        slots = arrayOfNulls(old.size * 2)
+        old.forEach { kept ->
+            if (kept != null) {
+                var slot = kept.hashCode() and (slots.size - 1)
+                while (slots[slot] != null) slot = (slot + 1) and (slots.size - 1)
+                slots[slot] = kept
+            }
+        }
+    }
+
+    private companion object {
+        // The step String's own hash takes from one character to the next, read off the hash of two characters, so a
+        // text kept is placed again by its hashCode as the table grows.
+        val HASH_STEP = "\u0001\u0000".hashCode()
+    }
+}
+
+/**
+ * Instances by id, each in the slot of its id: a file numbers its instances about one after another, and a table of
+ * them hashed one by one took as long to fill as the file took to read side by side.
+ */
+private class ById(private val slots: Array<StepEntity?>, override val size: Int) : AbstractMap<Int, StepEntity>() {
+    override fun get(key: Int): StepEntity? = slots.getOrNull(key)
+
+    override fun containsKey(key: Int): Boolean = get(key) != null
+
+    override val entries: Set<Map.Entry<Int, StepEntity>> = object : AbstractSet<Map.Entry<Int, StepEntity>>() {
+        override val size: Int get() = this@ById.size
+
+        override fun iterator(): Iterator<Map.Entry<Int, StepEntity>> = slots.asSequence().filterNotNull().map(::Slot).iterator()
+    }
+
+    private class Slot(override val value: StepEntity) : Map.Entry<Int, StepEntity> {
+        override val key: Int get() = value.id
+
+        override fun equals(other: Any?): Boolean = other is Map.Entry<*, *> && other.key == key && other.value == value
+
+        override fun hashCode(): Int = key.hashCode() xor value.hashCode()
+    }
+}
 
 /** A reader of the exchange structure's text from [at] on: comments skipped, instances parsed into their records. */
 private class Parser(private val text: String, private var at: Int = 0) {
     // Names, enumerations and texts read once a stretch, each kept once: a file writes the same few thousands of times
     // over, and the RC buggy's front suspension held a name, an empty text and a .T. for every instance as it was read.
-    private val names = HashMap<String, String>()
+    private val names = Kept()
     private val enumerations = HashMap<String, StepValue.Enumeration>()
     private val texts = HashMap<String, StepValue.Text>()
+    private val strings = Kept()
 
     fun file(tasks: Tasks): StepFile {
         expectWord("ISO-10303-21")
@@ -125,12 +213,21 @@ private class Parser(private val text: String, private var at: Int = 0) {
         expect(';')
         skipSpace()
         val stretches = stretches(tasks)
-        // The table is made at its full size: growing it instance by instance copies it over and over.
-        val room = stretches.sumOf { it.instances.size } * TABLE_ROOM_NUMERATOR / TABLE_ROOM_DENOMINATOR + 1
-        val table = stretches.fold(LinkedHashMap<Int, StepEntity>(room)) { table, stretch ->
-            stretch.instances.associateByTo(table) { it.id }
+        val count = stretches.sumOf { it.instances.size }
+        val lastId = stretches.maxOfOrNull { stretch -> stretch.instances.maxOfOrNull { it.id } ?: 0 } ?: 0
+        // Numbers far apart are kept in a table hashed, and an instance numbered twice in one, the later kept.
+        if (lastId > 2 * count) return StepFile(schemas, stretches.flatMap { it.instances }.associateBy { it.id }, text)
+        val slots = arrayOfNulls<StepEntity>(lastId + 1)
+        stretches.forEach { stretch -> stretch.instances.forEach { slots[it.id] = it } }
+        val unique = slots.count { it != null }
+        if (unique < count) return StepFile(schemas, stretches.flatMap { it.instances }.associateBy { it.id }, text)
+        val types = stretches.flatMapTo(HashSet()) { it.byType.keys }
+        val byType = types.associateWith { type ->
+            stretches.flatMap { it.byType[type].orEmpty() }.let { found ->
+                if ((1 until found.size).all { found[it - 1].id < found[it].id }) found else found.sortedBy { it.id }
+            }
         }
-        return StepFile(schemas, table, text)
+        return StepFile(schemas, ById(slots, count), text, StepFile.Index(byType, lastId))
     }
 
     /**
@@ -154,11 +251,35 @@ private class Parser(private val text: String, private var at: Int = 0) {
     /** The instances from the cursor up to [until], or to the end of the data section. */
     private fun stretch(until: Int): Stretch {
         val instances = ArrayList<StepEntity>()
+        // The instances with a record of each type, grouped as they are read.
+        val byType = HashMap<String, MutableList<StepEntity>>()
         while (true) {
             skipSpace()
-            if (at >= until || peekWord(END)) return Stretch(instances, at)
-            instances += instance()
+            if (at >= until || peekWord(END)) return Stretch(instances, at, byType)
+            instances += instance(byType)
         }
+    }
+
+    /** The instance at the cursor, added to [byType] under each type it has a record of. */
+    private fun instance(byType: HashMap<String, MutableList<StepEntity>>): StepEntity {
+        val start = at
+        expect('#')
+        val id = natural()
+        expect('=')
+        skipSpace()
+        if (peek() == '(') {
+            val records = complex()
+            expect(';')
+            val entity = StepEntity(id, records, start, at - 1)
+            for ((type, _) in records) byType.getOrPut(type) { ArrayList() } += entity
+            return entity
+        }
+        val type = keyword()
+        val attributes = parameters()
+        expect(';')
+        val entity = StepEntity(id, mapOf(type to attributes), start, at - 1)
+        byType.getOrPut(type) { ArrayList() } += entity
+        return entity
     }
 
     /** Where an instance seems to begin at the head of a line, at or after [from]: null where none does. */
@@ -192,17 +313,6 @@ private class Parser(private val text: String, private var at: Int = 0) {
                     (attributes.firstOrNull() as? StepValue.Items)?.values.orEmpty().filterIsInstance<StepValue.Text>().map { it.value }
             }
         }
-    }
-
-    private fun instance(): StepEntity {
-        val start = at
-        expect('#')
-        val id = natural()
-        expect('=')
-        skipSpace()
-        val records = if (peek() == '(') complex() else mapOf(keyword() to parameters())
-        expect(';')
-        return StepEntity(id, records, start until at)
     }
 
     /** The partial records of a complex instance, between its brackets. */
@@ -328,7 +438,7 @@ private class Parser(private val text: String, private var at: Int = 0) {
     private fun real(start: Int, mantissa: Long, power: Int, bare: Boolean): StepValue? {
         val reckoned = reckoned(mantissa, power)
         return when {
-            reckoned != null -> StepValue.Number(if (text[start] == '-') -reckoned else reckoned)
+            !reckoned.isNaN() -> StepValue.Number(if (text[start] == '-') -reckoned else reckoned)
             bare -> null
             else -> StepValue.Number(text.substring(start, at).toDouble())
         }
@@ -337,10 +447,11 @@ private class Parser(private val text: String, private var at: Int = 0) {
     /**
      * The double nearest [mantissa] times ten to the [power]. Where digits were [cut] from it the number lies between it
      * and the next whole number, so where both round to one double, that is the nearest; where they differ, none is given.
+     * None is NaN, never a number written: a double boxed for each number read was a twentieth of what reading made.
      */
-    private fun reckoned(mantissa: Long, power: Int): Double? = when {
-        cut -> Decimals.over(mantissa, -power)?.takeIf { it == Decimals.over(mantissa + 1, -power) }
-        else -> scaled(mantissa, power) ?: Decimals.over(mantissa, -power)
+    private fun reckoned(mantissa: Long, power: Int): Double = when {
+        cut -> Decimals.over(mantissa, -power)?.takeIf { it == Decimals.over(mantissa + 1, -power) } ?: Double.NaN
+        else -> scaled(mantissa, power).takeUnless { it.isNaN() } ?: Decimals.over(mantissa, -power) ?: Double.NaN
     }
 
     /** The digits at the cursor read as a whole number after those of [before]: -1 once they are too many to hold exactly. */
@@ -369,10 +480,10 @@ private class Parser(private val text: String, private var at: Int = 0) {
 
     /**
      * [mantissa] times ten to the [power], where a double holds both the mantissa and that power of ten exactly: their
-     * product or quotient, rounded once, is the double nearest the number written. Null for any other.
+     * product or quotient, rounded once, is the double nearest the number written. NaN for any other.
      */
-    private fun scaled(mantissa: Long, power: Int): Double? = when {
-        mantissa !in 0..EXACT || power < -TENS.lastIndex || power > TENS.lastIndex -> null
+    private fun scaled(mantissa: Long, power: Int): Double = when {
+        mantissa !in 0..EXACT || power < -TENS.lastIndex || power > TENS.lastIndex -> Double.NaN
         power < 0 -> mantissa.toDouble() / TENS[-power]
         else -> mantissa.toDouble() * TENS[power]
     }
@@ -405,9 +516,16 @@ private class Parser(private val text: String, private var at: Int = 0) {
      */
     private fun string(): String {
         expect('\'')
-        // Most strings hold no apostrophe, and most of those nothing at all: they are cut from the text as they stand.
+        // Most strings hold no apostrophe, and most of those nothing at all: they are taken from the text as they stand,
+        // each kept once.
         val end = text.indexOf('\'', at)
-        if (end >= 0 && text.getOrNull(end + 1) != '\'') return decoded(unbroken(text.substring(at, end))).also { at = end + 1 }
+        if (end >= 0 && text.getOrNull(end + 1) != '\'') {
+            var plain = true
+            for (i in at until end) if (text[i] == '\\' || text[i] == '\n' || text[i] == '\r') plain = false
+            val read = if (plain) strings.of(text, at, end) else decoded(unbroken(text.substring(at, end)))
+            at = end + 1
+            return read
+        }
         val out = StringBuilder()
         while (true) {
             val c = text.getOrNull(at++) ?: fail("a string runs to the end of the file")
@@ -460,10 +578,17 @@ private class Parser(private val text: String, private var at: Int = 0) {
     private fun keyword(): String {
         skipSpace()
         val start = at
-        while (peek()?.let { it.isLetterOrDigit() || it == '_' || it == '-' } == true) at++
+        var upper = true
+        while (at < text.length) {
+            val c = text[at]
+            if (!(c.isLetterOrDigit() || c == '_' || c == '-')) break
+            if (c.isLowerCase()) upper = false
+            at++
+        }
         if (start == at) fail("expected a name")
+        if (upper) return names.of(text, start, at)
         val name = text.substring(start, at).uppercase()
-        return names.getOrPut(name) { name }
+        return names.of(name, 0, name.length)
     }
 
     /** An instance's number: the digits at the cursor. */
@@ -535,10 +660,6 @@ private class Parser(private val text: String, private var at: Int = 0) {
 
         /** The marks of ASCII, all but its controls and its space. */
         val MARKS = '!'..'~'
-
-        /** A table of a load of three quarters has room for its entries at four thirds their number. */
-        const val TABLE_ROOM_NUMERATOR = 4
-        const val TABLE_ROOM_DENOMINATOR = 3
 
         /** What \S\ adds to the character after it. */
         const val LATIN_HIGH = 128

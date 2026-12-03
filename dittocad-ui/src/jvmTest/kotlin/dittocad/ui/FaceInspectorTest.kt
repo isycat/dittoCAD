@@ -34,13 +34,13 @@ class FaceInspectorTest {
 
     private fun filleted(): FaceKey {
         val faces = setOf(FaceName("F1.top"), FaceName("F1.side0"))
-        val edge = Blends.edgesBetween(session.evaluation.bodies.getValue(BodyId("F1")), FaceName("F1.top"), FaceName("F1.side0")).single()
+        val edge = Blends.edgesBetween(session.evaluation.solids.getValue(BodyId("F1")), FaceName("F1.top"), FaceName("F1.side0")).single()
         session.view.select(Selection.Edges(listOf(EdgeKey("F1", edge, faces))))
         assertTrue(workspace.runCommand(Commands.FILLET))
         assertEquals(session.part.features.last().id, session.view.operation, "made, it goes on taking picks in its own context")
         // Done with: its context left, as Escape leaves it.
         session.view.enter(null)
-        val round = session.evaluation.bodies.getValue(BodyId("F1")).faces.first { it.name.value.startsWith("F2[") }
+        val round = session.evaluation.solids.getValue(BodyId("F1")).faces.first { it.name.value.startsWith("F2[") }
         return FaceKey("F1", round)
     }
 
@@ -64,7 +64,7 @@ class FaceInspectorTest {
 
     @Test
     fun aSideFaceOffersNoneOfItsExtrusionsKindOrProfileAndADragAddsNoRow() = uiTest {
-        val faces = session.evaluation.bodies.getValue(BodyId("F1")).faces
+        val faces = session.evaluation.solids.getValue(BodyId("F1")).faces
         session.view.select(Selection.Faces(listOf(FaceKey("F1", faces.single { it.name == FaceName("F1.side0") }))))
         setContent { DittoTheme { InspectorContent(session) } }
         listOf("Type", "Profile", "Rectangle", "Extrusion").forEach {
@@ -83,7 +83,7 @@ class FaceInspectorTest {
 
     @Test
     fun anExtrusionsFaceShowsTheExtrusion() = uiTest {
-        val top = session.evaluation.bodies.getValue(BodyId("F1")).faces.single { it.name == FaceName("F1.top") }
+        val top = session.evaluation.solids.getValue(BodyId("F1")).faces.single { it.name == FaceName("F1.top") }
         session.view.select(Selection.Faces(listOf(FaceKey("F1", top))))
         setContent { DittoTheme { InspectorContent(session) } }
         listOf("Width", "Height", "Distance").forEach {
@@ -93,7 +93,7 @@ class FaceInspectorTest {
 
     @Test
     fun anExtrusionsFaceShowsNoneOfWhatPlacesItAndOnlyItsFarEndHowFarItRuns() = uiTest {
-        val faces = session.evaluation.bodies.getValue(BodyId("F1")).faces
+        val faces = session.evaluation.solids.getValue(BodyId("F1")).faces
         fun pick(name: String) = session.view.select(Selection.Faces(listOf(FaceKey("F1", faces.single { it.name == FaceName(name) }))))
         pick("F1.side0")
         setContent { DittoTheme { InspectorContent(session) } }

@@ -46,7 +46,7 @@ class SketchDxfTest {
         val part = drawn.adding("plate", ExtrudeFeature(ProfileDefinition.Sketched(id), "5 mm")).first
         val evaluation = Evaluator().evaluate(part)
         assertEquals(emptyList(), evaluation.problems)
-        return evaluation.bodies.values.sumOf { MassProperties.of(it).volume }
+        return evaluation.solids.values.sumOf { MassProperties.of(it).volume }
     }
 
     @Test

@@ -39,8 +39,13 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
     override fun parameters(p: Vec3): Vec2 = known.firstOrNull { it.first == p }?.second ?: searched(p).also { known(p, it) }
 
     private fun searched(p: Vec3): Vec2 {
-        val seed = base.movedSpread.nearest(p, distance) ?: base.parameters(p)
-        return listOf(seed, base.parameters(p)).map { refined(it, p) }.minBy { point(it).distanceTo(p) }
+        val seed = base.movedSpread.nearest(p, distance)
+        // A point the steps from the spread's nearest settle on within the tolerance of [p] is its foot: the base is not
+        // searched whole as well, two whole searches of each point asked of a cup's offset walls.
+        // Off the offset, the steps from the seed are kept, not taken again beside those from the base's nearest.
+        val fromSeed = seed?.let { refined(it, p) }
+        if (fromSeed != null && point(fromSeed).distanceTo(p) <= Tolerance.DEFAULT.linear) return fromSeed
+        return listOfNotNull(fromSeed, refined(base.parameters(p), p)).minBy { point(it).distanceTo(p) }
     }
 
     /**
@@ -143,17 +148,46 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
 
     private val crossFloor: Double by lazy { base.crossFloor() }
 
-    /** Gauss–Newton steps on the offset from [start] towards the foot of [p], held within the base's parameters. */
-    private fun refined(start: Vec2, p: Vec3): Vec2 = (0 until NEAREST_STEPS).fold(start) { uv, _ ->
-        val (du, dv) = derivatives(uv)
-        val miss = p - point(uv)
-        val (a, b, c) = Triple(du dot du, du dot dv, dv dot dv)
-        val determinant = a * c - b * b
-        if (determinant <= 0.0) return uv
-        val (r, s) = (miss dot du) to (miss dot dv)
-        val next = held(Vec2(uv.x + (c * r - b * s) / determinant, uv.y + (a * s - b * r) / determinant))
-        if (next == uv) return uv
-        next
+    /** How many steps towards a foot were taken ([refined]): the work a settled step spares. */
+    internal val steps: Long get() = stepped.count
+
+    private val stepped = WorkCounted()
+
+    /**
+     * Gauss–Newton steps on the offset from [start] towards the foot of [p], held within the base's parameters, until a
+     * step moves the point less than the linear tolerance and brings it no nearer square to the offset than the one
+     * before: steps carried on from there only turned its last digits over, all the steps allowed for most points asked,
+     * and the nearer of the two is kept. A step that moves it further may only be passing a turn, so stepping goes on.
+     */
+    private fun refined(start: Vec2, p: Vec3): Vec2 {
+        var uv = start
+        var kept = start
+        var before = Double.POSITIVE_INFINITY
+        var was: Vec3? = null
+        repeat(NEAREST_STEPS) {
+            stepped.add()
+            val (du, dv) = derivatives(uv)
+            val at = point(uv)
+            val miss = p - at
+            val (a, b, c) = Triple(du dot du, du dot dv, dv dot dv)
+            val determinant = a * c - b * b
+            val (r, s) = (miss dot du) to (miss dot dv)
+            // How far the miss lies off square to the offset, in parts of the derivatives' lengths.
+            val off = r * r / a + s * s / c
+            val stop = when {
+                determinant <= 0.0 -> uv
+                off >= before && (was?.distanceTo(at) ?: before) < Tolerance.DEFAULT.linear -> kept
+                else -> null
+            }
+            if (stop != null) return stop
+            before = off
+            kept = uv
+            was = at
+            val next = held(Vec2(uv.x + (c * r - b * s) / determinant, uv.y + (a * s - b * r) / determinant))
+            if (next == uv) return uv
+            uv = next
+        }
+        return uv
     }
 
     private fun held(uv: Vec2): Vec2 {

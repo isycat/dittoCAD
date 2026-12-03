@@ -52,7 +52,7 @@ class SketchLinkDragStepTest {
 
     private fun pixel(at: Vec3): Offset = camera.project(at, size.first, size.second)!!.pixel.let { Offset(it.x.toFloat(), it.y.toFloat()) }
 
-    private val top get() = part.evaluation.bodies.getValue(BodyId("F1")).faces.first { it.name == FaceName("F1.top") }
+    private val top get() = part.evaluation.solids.getValue(BodyId("F1")).faces.first { it.name == FaceName("F1.top") }
 
     @Test
     fun aPointLinkedToAFaceStaysOnItInEachLiveStepOfADrag() {

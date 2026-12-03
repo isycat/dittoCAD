@@ -11,6 +11,7 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.scaled
@@ -43,53 +44,84 @@ internal class Turning(
 
     private fun refuse(problem: Problem): Nothing = measures.refuse(problem)
 
-    /** [made] with the turns of faces folded into [feature] applied, one after another, as it is made (owner report 616). */
-    fun folded(feature: Feature, made: Map<BodyId, Body>, tolerance: Tolerance): Map<BodyId, Body> =
-        rotated(feature.faceRotations, located(feature.faceLocations, made, tolerance), tolerance)
+    /**
+     * [made] with the turns of faces folded into [feature] applied, one after another, as it is made (owner report 616);
+     * each solid where it stands, [own] carrying it into the part.
+     */
+    fun folded(
+        feature: Feature,
+        made: Map<BodyId, Body>,
+        tolerance: Tolerance,
+        own: (BodyId) -> Transform? = NOT_MOVED,
+    ): Map<BodyId, Body> = rotated(feature.faceRotations, located(feature.faceLocations, made, tolerance, own), tolerance, own)
 
     /**
      * [made] with the face each of [locations] names carried whole by it, read in the scope's own coordinates, one after
-     * another: the faces round it stretch or shrink to meet it.
+     * another: the faces round it stretch or shrink to meet it. Each solid of [made] stands where [own] carries it into
+     * the part from, so the move is carried there first.
      */
-    fun located(locations: List<FaceLocation>, made: Map<BodyId, Body>, tolerance: Tolerance): Map<BodyId, Body> =
-        locations.fold(made) { so, location ->
-            val (x, y, z) = location.location.zip(AXES) { expression, axis -> length(expression, "face location $axis") }
-            val by = place.direction(Vec3(x, y, z))
-            val name = FaceName(location.face.value)
-            val moving = so.filterKeys { location.body == null || it == location.body }.filterValues { it.named(name) != null }
-            if (moving.isEmpty()) {
-                refuse(Problem("the face it moves${FaceLetters.gone(part, location.face.value)} is not there", remedy = RESTORE_FACE))
-            }
-            if (by.length <= tolerance.linear) return@fold so
-            so + moving.mapValues { (_, body) ->
-                val face = checkNotNull(body.named(name))
-                when (val moved = Shells.shiftFace(body, face.name, by, tolerance)) {
-                    is Outcome.Done -> moved.value
-                    is Outcome.Failed -> refuse(
-                        Problem(
-                            "${faceName(location.face)} cannot move so: ${moved.failure.said}",
-                            at = moved.failure.at,
-                            faces = listOf(face.name),
-                            remedy = "move it less far",
-                        ),
-                    )
-                }
+    fun located(
+        locations: List<FaceLocation>,
+        made: Map<BodyId, Body>,
+        tolerance: Tolerance,
+        own: (BodyId) -> Transform? = NOT_MOVED,
+    ): Map<BodyId, Body> = locations.fold(made) { so, location ->
+        val (x, y, z) = location.location.zip(AXES) { expression, axis -> length(expression, "face location $axis") }
+        val by = place.direction(Vec3(x, y, z))
+        val name = FaceName(location.face.value)
+        val moving = so.filterKeys { location.body == null || it == location.body }.filterValues { it.named(name) != null }
+        if (moving.isEmpty()) {
+            refuse(Problem("the face it moves${FaceLetters.gone(part, location.face.value)} is not there", remedy = RESTORE_FACE))
+        }
+        if (by.length <= tolerance.linear) return@fold so
+        so + moving.mapValues { (id, body) ->
+            val face = checkNotNull(body.named(name))
+            when (val moved = Shells.shiftFace(body, face.name, own(id)?.inverse()?.direction(by) ?: by, tolerance)) {
+                is Outcome.Done -> moved.value
+                is Outcome.Failed -> refuse(
+                    Problem(
+                        "${faceName(location.face)} cannot move so: ${moved.failure.said}",
+                        at = moved.failure.at,
+                        faces = listOf(face.name),
+                        remedy = "move it less far",
+                    ),
+                )
             }
         }
+    }
 
     /** [made] with each of [rotations] applied, one after another. */
-    fun rotated(rotations: List<FaceRotation>, made: Map<BodyId, Body>, tolerance: Tolerance): Map<BodyId, Body> =
-        rotations.fold(made) { so, turn -> so + turned(turn, measures.angle(turn.angle, "angle"), so, tolerance) }
+    fun rotated(
+        rotations: List<FaceRotation>,
+        made: Map<BodyId, Body>,
+        tolerance: Tolerance,
+        own: (BodyId) -> Transform? = NOT_MOVED,
+    ): Map<BodyId, Body> = rotations.fold(made) { so, turn -> so + turned(turn, measures.angle(turn.angle, "angle"), so, tolerance, own) }
 
     /**
      * The bodies among [bodies] with the face [definition] names turned by [angle] radians about its line, on each body
-     * that has the face: its plane turns, the faces round it stretching or shrinking to meet it.
+     * that has the face: its plane turns, the faces round it stretching or shrinking to meet it. A line not read off the
+     * body itself is carried to where its solid stands, from where [own] carries it into the part.
      */
-    fun turned(definition: FaceRotation, angle: Double, bodies: Map<BodyId, Body>, tolerance: Tolerance): Map<BodyId, Body> {
+    fun turned(
+        definition: FaceRotation,
+        angle: Double,
+        bodies: Map<BodyId, Body>,
+        tolerance: Tolerance,
+        own: (BodyId) -> Transform? = NOT_MOVED,
+    ): Map<BodyId, Body> {
         val name = FaceName(definition.face.value)
         val turning = bodies.filterKeys { definition.body == null || it == definition.body }.mapNotNull { (id, body) ->
-            body.named(name)?.let { face -> id to (face to lineOf(definition, body, face)) }
+            body.named(name)?.let { face ->
+                val line = lineOf(definition, body, face)
+                id to (face to if (definition.about.onBody) line else line.carriedTo(own(id)))
+            }
         }.toMap()
+
+        // Turned where a mirror image's solid stands, a turn goes the other way round unless the line read there turns
+        // round with the image too ([turnsRoundInAMirror]).
+        fun angleFor(id: BodyId, face: Face) =
+            if (own(id)?.reflects == true && !turnsRoundInAMirror(definition.about, bodies.getValue(id), face)) -angle else angle
         if (turning.isEmpty()) {
             refuse(
                 Problem(
@@ -101,7 +133,7 @@ internal class Turning(
         if (abs(angle) <= tolerance.angular) return turning.mapValues { (id, _) -> bodies.getValue(id) }
         return turning.mapValues { (id, turned) ->
             val (face, line) = turned
-            when (val moved = Shells.turnFace(bodies.getValue(id), face.name, line, angle, tolerance)) {
+            when (val moved = Shells.turnFace(bodies.getValue(id), face.name, line, angleFor(id, face), tolerance)) {
                 is Outcome.Done -> moved.value
                 is Outcome.Failed -> refuse(
                     Problem(
@@ -137,16 +169,12 @@ internal class Turning(
         return scaled(feature.scale, place.point(origin), reflected).mapValues { (_, body) -> body.transformed(motion) }
     }
 
-    /** [made] with [feature]'s face turns folded in, then standing where its location and rotation put it. */
-    fun made(feature: Feature, made: Map<BodyId, Body>, tolerance: Tolerance, linkable: Map<BodyId, Body>): Map<BodyId, Body> =
-        standing(feature, folded(feature, made, tolerance), linkable)
-
     /**
      * [made] with the volumes [feature] makes standing where its location and rotation put them, at its own step: what
      * follows adds to them or cuts from them where they stand, and a cutter left where it is cuts them only where they
      * meet it there (owner report 662).
      */
-    private fun standing(feature: Feature, made: Map<BodyId, Body>, linkable: Map<BodyId, Body>): Map<BodyId, Body> {
+    fun standing(feature: Feature, made: Map<BodyId, Body>, linkable: Map<BodyId, Body>): Map<BodyId, Body> {
         if (!feature.moved) return made
         val own = made.filterKeys { it.creator == feature.id }.takeIf { it.isNotEmpty() } ?: return made
         return made + placed(feature, own, linkable)
@@ -156,14 +184,30 @@ internal class Turning(
     fun acting(feature: Feature, tool: Body, linkable: Map<BodyId, Body>): Body =
         if (feature.moved) placed(feature, mapOf(BodyId.of(feature.id) to tool), linkable).values.single() else tool
 
-    /** Where [plane] lies among [bodies]: a principal plane through its point, a construction plane, a flat face's, or one fixed. */
-    private fun frameOf(plane: PlaneReference, bodies: Map<BodyId, Body>): Frame = when (plane) {
-        is PlaneReference.Principal -> plane.origin.zip(AXES) { expression, axis -> length(expression, "mirror origin $axis") }
+    /**
+     * Where [plane] lies among [bodies], for a feature that [does] with it: a principal plane through its point, a
+     * construction plane, a flat face's, read where its solid stands and carried out keeping its side, or one fixed. Its
+     * frame, its normal the plane's.
+     */
+    fun frameOf(plane: PlaneReference, bodies: Map<BodyId, Body>, does: String = "reflects in"): Frame = when (plane) {
+        is PlaneReference.Principal -> plane.origin.zip(AXES) { expression, axis -> length(expression, "origin $axis") }
             .let { (x, y, z) -> frameOn(plane.plane, Vec3(x, y, z)).transformed(place) }
-        is PlaneReference.Construction -> (datums[plane.feature] as? DatumGeometry.Plane)?.frame
-            ?: refuse(Problem("the construction plane it reflects in is not there", remedy = "reflect in a plane the part has"))
-        is PlaneReference.Face -> (plane.link.faces(bodies).firstOrNull()?.surface as? Plane)?.frame
-            ?: refuse(Problem("the face it reflects in is not there now, or is not flat", remedy = "bring the face back, or pick another"))
+        is PlaneReference.Construction -> (datums[plane.feature] as? DatumGeometry.Plane)?.frame ?: refuse(
+            Problem(
+                "${Names.quoted(part, "the construction plane", plane.feature)} it $does is not there",
+                remedy = "choose another plane, or restore that one",
+            ),
+        )
+        is PlaneReference.Face -> plane.link.firstStanding(bodies).let { standing ->
+            (standing?.face?.surface as? Plane)?.frame?.let(standing.on::plane) ?: refuse(
+                if (standing == null) {
+                    Problem("the face it $does${FaceLetters.gone(part, plane.link)} is not there now", remedy = PICK_ANOTHER_FACE)
+                } else {
+                    Problem("${standing.face.name.value} it $does is not flat", faces = listOf(standing.face.name), remedy = PICK_FLAT)
+                },
+            )
+        }
+        // Where a plane or face it was linked to lay when the link was cut, in its element's coordinates.
         is PlaneReference.Fixed -> plane.plane.frame().transformed(place)
     }
 
@@ -236,8 +280,7 @@ internal class Turning(
 
     /** The straight edge [about] names; one of [face]'s own run the way its loop runs it, so a positive turn goes out. */
     private fun edgeLine(about: RotationAxis.Edge, body: Body, face: Face): Line {
-        val (first, second) = body.named(FaceName(about.edge.first.value)) to body.named(FaceName(about.edge.second.value))
-        val edge = first?.edges?.firstOrNull { edge -> edge.curve is Line && second?.edges?.contains(edge) == true } ?: refuse(
+        val edge = sharedEdge(about, body) ?: refuse(
             Problem(
                 "${faceName(about.edge.first)} and ${faceName(about.edge.second)} meet along no straight edge to turn about",
                 faces = listOf(face.name),
@@ -249,11 +292,43 @@ internal class Turning(
         return if (forward) Line(start, (end - start).normalized()) else Line(end, (start - end).normalized())
     }
 
+    /**
+     * Whether the line [about] names, read off [body] where it stands, runs the other way round on its mirror image laid
+     * out, so a turn about it keeps its angle where the solid stands: a round face's axis (its frame turns round under a
+     * mirror), a flat face's own y axis (its plane keeps its normal, so its y turns round), and an edge of the face turned
+     * (run as its loop runs it, which the mirror reverses). A line carried in from the part, a flat face's own x axis, or
+     * an edge off the face turned keeps its way, so the turn goes the other way round where the solid stands.
+     */
+    private fun turnsRoundInAMirror(about: RotationAxis, body: Body, face: Face): Boolean = when (about) {
+        is RotationAxis.OfFace -> true
+        is RotationAxis.OwnAxis -> about.which != 0
+        is RotationAxis.Edge -> sharedEdge(about, body)?.let { edge -> face.loops.any { loop -> loop.coedges.any { it.edge == edge } } } ==
+            true
+        is RotationAxis.Construction, is RotationAxis.Principal, is RotationAxis.Fixed -> false
+    }
+
+    private fun sharedEdge(about: RotationAxis.Edge, body: Body): Edge? {
+        val (first, second) = body.named(FaceName(about.edge.first.value)) to body.named(FaceName(about.edge.second.value))
+        return first?.edges?.firstOrNull { edge -> edge.curve is Line && second?.edges?.contains(edge) == true }
+    }
+
     // A face there as a failure names it: by its name in the model, named as a user calls it as the evaluation says it.
     private fun faceName(face: FaceReference) = face.value
 }
 
 private fun Body.named(name: FaceName): Face? = faceNamed(name)
+
+private val NOT_MOVED: (BodyId) -> Transform? = { null }
+
+// Whether the line it names is read off the body it turns a face of, so lies where that body's solid stands.
+private val RotationAxis.onBody: Boolean
+    get() = when (this) {
+        is RotationAxis.Edge, is RotationAxis.OfFace, is RotationAxis.OwnAxis -> true
+        is RotationAxis.Construction, is RotationAxis.Principal, is RotationAxis.Fixed -> false
+    }
+
+/** This line, read in the part, where a solid moved by [own] stands. */
+private fun Line.carriedTo(own: Transform?): Line = own?.inverse()?.let { Line(it.point(origin), it.direction(direction)) } ?: this
 
 private fun unitAlong(axis: Axis): Vec3 = when (axis) {
     Axis.X -> Vec3.X
@@ -262,16 +337,22 @@ private fun unitAlong(axis: Axis): Vec3 = when (axis) {
 }
 
 private val AXES = listOf("x", "y", "z")
+private const val PICK_ANOTHER_FACE = "bring the face back, or pick another"
+private const val PICK_FLAT = "pick a flat face or a plane"
 
-/** The straight edge along which the faces [edge] names meet, among [bodies], run from its first vertex to its last. */
-fun lineOfEdge(edge: EdgeReference, bodies: Map<BodyId, Body>): Line? = bodies.values.firstNotNullOfOrNull { body ->
+/**
+ * The straight edge along which the faces [edge] names meet, among [bodies], run from its first vertex to its last: read
+ * where its solid stands and carried into the part.
+ */
+fun lineOfEdge(edge: EdgeReference, bodies: Map<BodyId, Body>): Line? = bodies.foundStanding({ body ->
     val second = body.named(FaceName(edge.second.value))
     body.named(FaceName(edge.first.value))?.edges?.firstOrNull { it.curve is Line && second?.edges?.contains(it) == true }
-}?.let { found -> Line(found.startVertex.position, (found.endVertex.position - found.startVertex.position).normalized()) }
+        ?.let { found -> Line(found.startVertex.position, (found.endVertex.position - found.startVertex.position).normalized()) }
+}) { line(it) }
 
-/** The axis of the round face [face] names, among [bodies]: a cylinder's or a cone's. */
+/** The axis of the round face [face] names, among [bodies]: a cylinder's or a cone's, read where its solid stands. */
 fun axisOfFace(face: FaceReference, bodies: Map<BodyId, Body>): Line? =
-    bodies.values.firstNotNullOfOrNull { body -> axisOf(body.named(FaceName(face.value))) }
+    bodies.foundStanding({ body -> axisOf(body.named(FaceName(face.value))) }) { line(it) }
 
 /** The axis of round [face], a cylinder's or a cone's; null for any other face. */
 internal fun axisOf(face: Face?): Line? = when (val round = face?.surface) {
@@ -287,10 +368,10 @@ fun middleOf(face: Face): Vec3 {
 }
 
 /** The axis of its own [about] names, among [bodies]: in the flat face's plane, through the middle of its corners. */
-fun ownAxisOf(about: RotationAxis.OwnAxis, bodies: Map<BodyId, Body>): Line? = bodies.values.firstNotNullOfOrNull { body ->
+fun ownAxisOf(about: RotationAxis.OwnAxis, bodies: Map<BodyId, Body>): Line? = bodies.foundStanding({ body ->
     body.named(FaceName(about.face.value))?.let { face ->
         (face.surface as? Plane)?.frame?.let { frame -> Line(middleOf(face), (if (about.which == 0) frame.x else frame.y).normalized()) }
     }
-}
+}) { line(it) }
 
 private const val RESTORE_FACE = "move a face the part has, or restore the element that made this one"

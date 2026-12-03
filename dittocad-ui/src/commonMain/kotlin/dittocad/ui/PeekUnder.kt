@@ -1,10 +1,10 @@
 package dittocad.ui
 
-import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BodyId
 import dittocad.model.document.FeatureId
+import dittocad.model.evaluation.Volume
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
@@ -13,11 +13,11 @@ import dittocad.viewport.SceneBody
  * What [feature], an operation, acts on, seen under it in its edit context (report 648): the bodies it changed as they
  * stood before it, and every other body as the part has it; what it made from nothing is left out.
  */
-internal fun Session.underOperation(feature: FeatureId, drawn: (BodyId, Body) -> SceneBody): Scene {
+internal fun Session.underOperation(feature: FeatureId, drawn: (BodyId, Volume) -> SceneBody): Scene {
     val own = evaluation.featureBodies[feature].orEmpty()
     val earlier = evaluation.order.takeWhile { it != feature }.asReversed()
     val before = own.keys.mapNotNull { id ->
-        earlier.firstNotNullOfOrNull { evaluation.featureBodies[it]?.get(id) }?.let { body -> drawn(id, body) }
+        earlier.firstNotNullOfOrNull { evaluation.featureBodies[it]?.get(id) }?.let { volume -> drawn(id, volume) }
     }
     return Scene(before + scene.bodies.filter { BodyId(it.id) !in own })
 }

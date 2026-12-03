@@ -19,7 +19,7 @@ class EdgePointOnTest {
     @Test
     fun anEdgeIsNamedByItsOwnFacesFromItsCorner() {
         val part = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("60 mm", "40 mm"), "20 mm")).first
-        val bodies = Evaluator().evaluate(part).bodies
+        val bodies = Evaluator().evaluate(part).solids
         val block = bodies.getValue(BodyId("F1"))
         val corner = Vec3(60.0, 0.0, 0.0)
         for (edge in block.edges.filter { corner == it.startVertex.position || corner == it.endVertex.position }) {

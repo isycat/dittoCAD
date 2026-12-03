@@ -44,7 +44,7 @@ class LinksAcrossPartsTest {
 
     /** The two parts, the marker's point held to the plate's top corner at its far end, the plate [thickness] thick. */
     private fun document(thickness: String): Pair<Document, SnapLink> {
-        val bodies = Evaluator().evaluate(plate).bodies
+        val bodies = Evaluator().evaluate(plate).solids
         val corner = checkNotNull(cornerAt(plate.id, BodyId(FeatureId("F1").value), Vec3(40.0, 30.0, 20.0), bodies))
         val link = SnapLink(SnappedHandle(marker.id, HandleOwner.Feature(point), HandleNames.LOCATION), corner)
         val parts = listOf(plate.withParameter("thickness", thickness), marker)

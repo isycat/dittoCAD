@@ -43,7 +43,7 @@ class ThroughPlacesTest {
 
     /** The upright edge at the block's far corner, as a line from its foot up, running as [runs] says. */
     private fun upright(runs: Direction) = { part: Part ->
-        val bodies = Evaluator().evaluate(part).bodies
+        val bodies = Evaluator().evaluate(part).solids
         val top = bodies.getValue(body).bounds.max
         val on = assertNotNull(edgePointAt(part.id, body, Vec3(top.x, top.y, top.z / 2), 1e-6, bodies))
         val ends = listOf(on.copy(along = 0.0), on.copy(along = 1.0)).sortedBy { assertNotNull(it.point(bodies)).z }
@@ -52,7 +52,7 @@ class ThroughPlacesTest {
 
     /** Three corners of the block's top. */
     private val top = { part: Part ->
-        val bodies = Evaluator().evaluate(part).bodies
+        val bodies = Evaluator().evaluate(part).solids
         val high = bodies.getValue(body).bounds.max
         Datum.Through(
             listOf(Vec3(0.0, 0.0, high.z), Vec3(high.x, 0.0, high.z), high).map {

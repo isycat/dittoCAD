@@ -6,7 +6,6 @@ import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
-import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Frame
@@ -20,7 +19,6 @@ import kotlin.math.cos
 import kotlin.math.tan
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertIs
 
 private const val ROOT = 0.4
 private const val FLOOR = 14.0
@@ -34,8 +32,8 @@ private val KNOTS = listOf(0.0, 0.0, 1.0, 1.0)
 /**
  * A groove's flank moved further than the flat root beside it is wide (the teeth of a rack cut in a file's column, a
  * scale's marks: half the flat faces of such solids would not be moved half a millimetre). The root closes and the
- * flank meets the one across it, where the two lean apart; where they stand square to the root there is nothing
- * for them to meet in, and the move is refused.
+ * flank meets the one across it, where the two lean apart; where they stand square to the root, moved past the one
+ * across it, it fills the groove.
  */
 class GrooveFlankTest {
     /** A groove across the way out from the Z axis at [AT] up it, its root [root] wide at [FLOOR] out and its far flank [nearer]. */
@@ -117,8 +115,11 @@ class GrooveFlankTest {
     }
 
     @Test
-    fun aWallMovedPastTheWallAcrossASquareGrooveIsRefused() {
+    fun aWallMovedPastTheWallAcrossASquareGrooveFillsIt() {
         val column = column(groove(0.0))
-        assertIs<Outcome.Failed>(Shells.moveFace(column, farFlank(column), PAST))
+        val moved = Shells.moveFace(column, farFlank(column), PAST).orThrow()
+        val whole = cylinder(17.5, 60.0, Frame(Vec3.ZERO, -Vec3.X, -Vec3.Y), "col")
+        assertNear(checkedProperties(whole).volume, checkedProperties(moved).volume, what = "no groove left:")
+        assertEquals(whole.faces.size, moved.faces.size, "a plain column: ${moved.faces.map { it.name.value }}")
     }
 }

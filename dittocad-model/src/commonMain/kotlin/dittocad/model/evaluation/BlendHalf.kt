@@ -32,7 +32,8 @@ fun Body.shellAt(at: FaceReference): List<Face>? = shells.firstOrNull { shell ->
  */
 fun Evaluation.blendHalves(blend: FeatureId, definition: BlendFeature): List<BlendHalf> =
     featureBodies[blend].orEmpty().flatMap { (id, body) ->
-        val shells = body.shells
+        // Its pieces and their faces' names, read where its solid stands.
+        val shells = body.solid.shells
         val pieces = shells.indices.map {
             it to shells[it].filter { face -> makerOf(face.name) == blend }
         }.filter { it.second.isNotEmpty() }

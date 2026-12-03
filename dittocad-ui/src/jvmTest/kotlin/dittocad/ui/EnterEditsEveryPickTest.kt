@@ -30,7 +30,7 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class EnterEditsEveryPickTest {
     private val part = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm")).first
-    private val body = Session(part, "block").evaluation.bodies.getValue(BodyId("F1"))
+    private val body = Session(part, "block").evaluation.solids.getValue(BodyId("F1"))
     private val top = FaceKey("F1", body.faces.single { it.name == FaceName("F1.top") })
     private val edge = body.edges.first { it in top.face.edges }.let { edge ->
         EdgeKey("F1", edge, body.faces.filter { edge in it.edges }.map { it.name }.toSet())

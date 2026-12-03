@@ -1,6 +1,5 @@
 package dittocad.model.evaluation
 
-import dittocad.kernel.check.areaMoments
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.model.document.Anchor
@@ -33,16 +32,16 @@ internal fun pointBetween(datum: Datum.Between, linkable: Map<BodyId, Body>, alo
  * later features split it into; a failure where one is not there now, or they bound no area.
  */
 fun pointAtCentroid(datum: Datum.Centroid, linkable: Map<BodyId, Body>): DatumGeometry.Point {
-    val faces = datum.faces.distinct().flatMap { link ->
-        link.faces(linkable).takeIf { it.isNotEmpty() } ?: throw FeatureFailure(
+    val links = datum.faces.distinct()
+    if (links.any { link -> link.facesStanding(linkable)?.first.isNullOrEmpty() }) {
+        throw FeatureFailure(
             Problem(
                 "a face it is the centroid of is not there now",
                 remedy = "bring it back, or unlink the point to keep it where it last lay",
             ),
         )
     }
-    val (area, moment) = faces.map { it.areaMoments() }
-        .fold(0.0 to Vec3.ZERO) { (area, moment), (own, ownMoment) -> area + own to moment + ownMoment }
-    if (area <= 0.0) throw FeatureFailure(Problem("the faces it is the centroid of bound no area"))
-    return DatumGeometry.Point(moment / area)
+    // Each face read where its solid stands, its moment carried into the part: nothing laid out.
+    val centroid = centroidStanding(links, linkable) ?: throw FeatureFailure(Problem("the faces it is the centroid of bound no area"))
+    return DatumGeometry.Point(centroid)
 }

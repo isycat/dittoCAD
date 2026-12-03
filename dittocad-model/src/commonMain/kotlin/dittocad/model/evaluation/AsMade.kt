@@ -17,16 +17,22 @@ import kotlin.math.round
  */
 
 /** The middle of the box round what [feature] makes among [bodies], to the micrometre: where its handle stands while it stands as made. */
-fun middleMadeBy(feature: FeatureId, bodies: Map<BodyId, Body>): Vec3? = middleOf(bodies.filterKeys { it.creator == feature })
+fun middleMadeBy(feature: FeatureId, bodies: Map<BodyId, Body>): Vec3? = middleOf(bodies) { it.creator == feature }
 
 /** The middle of what element [element] of [part] holds among [bodies], however deep, as [middleMadeBy] finds a volume's. */
 fun middleMadeWithin(part: Part, element: ElementId, bodies: Map<BodyId, Body>): Vec3? {
     val held = part.within(element)
-    return middleOf(bodies.filterKeys { part.featureOrNull(it.creator)?.element in held })
+    return middleOf(bodies) { part.featureOrNull(it.creator)?.element in held }
 }
 
-private fun middleOf(bodies: Map<BodyId, Body>): Vec3? = bodies.values.map { it.bounds }.reduceOrNull { all, box -> all.union(box) }
-    ?.let { (it.min + it.max) * HALF }?.let { Vec3(micrometres(it.x), micrometres(it.y), micrometres(it.z)) }
+/**
+ * The middle of the box round those of [bodies] [taken] keeps: each placed volume's box its solid's carried by its
+ * motion ([Volume.bounds]), nothing laid out to find it.
+ */
+private fun middleOf(bodies: Map<BodyId, Body>, taken: (BodyId) -> Boolean): Vec3? =
+    ((bodies as? VolumesBehind)?.volumes?.filterKeys(taken)?.values?.map { it.bounds } ?: bodies.filterKeys(taken).values.map { it.bounds })
+        .reduceOrNull { all, box -> all.union(box) }
+        ?.let { (it.min + it.max) * HALF }?.let { Vec3(micrometres(it.x), micrometres(it.y), micrometres(it.z)) }
 
 /**
  * This feature, standing as made in a scope standing at [place], given [middle] for its own origin, its location following,

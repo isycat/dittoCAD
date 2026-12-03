@@ -42,8 +42,8 @@ class ContactRoundANarrowRoundTest {
 
     /** The edges where the ledge, above the floor, meets the block. */
     private fun creases(body: Body): List<Edge> {
-        val block = body.faces.filter { it.bounds.max.z >= HEIGHT - NEAR && it.bounds.min.y >= CORNER - NEAR }
-        val ledge = body.faces.filter { it.bounds.max.z <= TOP + NEAR && it.bounds.max.z >= NEAR }
+        val block = body.faces.filter { it.bounds.maxZ >= HEIGHT - NEAR && it.bounds.minY >= CORNER - NEAR }
+        val ledge = body.faces.filter { it.bounds.maxZ <= TOP + NEAR && it.bounds.maxZ >= NEAR }
         return body.edges.filter { edge ->
             body.faces.count { edge in it.edges && it in ledge } == 1 && body.faces.count { edge in it.edges && it in block } == 1
         }

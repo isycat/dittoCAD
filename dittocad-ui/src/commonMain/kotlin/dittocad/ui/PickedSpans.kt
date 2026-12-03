@@ -10,8 +10,8 @@ import dittocad.kernel.math.Vec3
 import dittocad.model.evaluation.Problem
 import dittocad.viewport.Annotation
 import dittocad.viewport.InPart
-import dittocad.viewport.inPartOf
 import dittocad.viewport.placedBy
+import dittocad.viewport.standingOf
 import kotlin.math.abs
 
 /**
@@ -41,7 +41,7 @@ internal fun Session.setPickedSpan(size: DrivenSize, expression: String) {
     val shown = size.annotation
     val current = lengthOf(shown) ?: return
     val move = pickedBodies().firstNotNullOfOrNull { moveOf(it, shown) }
-        ?: return refuse(Problem("${size.label} cannot be $expression: $NOTHING_ENDS"))
+        ?: return refuse(Problem("${size.label} cannot be $expression: $NOTHING_ENDS", remedy = "Pick a face that ends it, and size that"))
     setMoved(move, size.label, expression, current)
 }
 
@@ -91,7 +91,7 @@ internal fun Session.pickedSpanShown(): ByView<Pair<String, Annotation>?>? = whe
 /** The move that sets [size] on [body]: of the flat face that ends a span, or of the round face a radius is of. */
 private fun Session.moveOf(body: String, drawn: Annotation): SpanMove? =
     // Drawn where its volume is placed, found where the volume stands: each of the body's faces is drawn alike.
-    when (val size = view.shown.facesOf(body).firstOrNull()?.let(drawn::inPartOf) ?: drawn) {
+    when (val size = view.shown.facesOf(body).firstOrNull()?.let(drawn::standingOf) ?: drawn) {
         is Annotation.Span -> spanEnd(body, size)
         is Annotation.Radius -> roundMoveOf(body, size)
         else -> null

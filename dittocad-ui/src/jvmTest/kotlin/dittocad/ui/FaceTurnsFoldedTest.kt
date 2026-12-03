@@ -34,7 +34,7 @@ class FaceTurnsFoldedTest {
         return Transform.rotation(ring.direction, Math.toRadians(degrees), ring.at)
     }
 
-    private fun normal() = (top().face.surface as Plane).frame.z.normalized()
+    private fun normal() = checkNotNull(top().plane).frame.z.normalized()
 
     @Test
     fun turnsOfOneFaceAreOneTurnFoldedIntoWhatMadeIt() {

@@ -48,8 +48,9 @@ internal class ShiftMove(
 ) : SurfaceMove {
     private val shift = Transform.translation(by)
 
-    // The shift's way as long as the body is wide: a face runs on along it or not however short the move.
-    private val along = by.normalized() * reach
+    // The shift's way as long as the body is wide: a face runs on along it or not however short the move. A move that
+    // carries no face, only rounds made anew in place ([ResizedInPlace]), has none.
+    private val along = if (by.length > 0.0) by.normalized() * reach else Vec3.ZERO
 
     private val rounds: Map<FaceName, RoundAnew> = anew.associateBy { it.face }
 

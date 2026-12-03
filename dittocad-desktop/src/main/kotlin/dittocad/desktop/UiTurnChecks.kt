@@ -26,6 +26,7 @@ import dittocad.ui.turnPickedFace
 import dittocad.viewport.FaceKey
 import dittocad.viewport.InPart
 import dittocad.viewport.Picking
+import dittocad.viewport.drawnAt
 import java.awt.event.KeyEvent
 import kotlin.math.abs
 
@@ -224,7 +225,8 @@ internal fun UiRun.faceMiddle(session: Session, face: FaceKey): Offset? {
     val bounds = modelViewBounds()
     return step("finding the face's middle on the window") {
         val corners = face.face.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }.distinct()
-        val middle = corners.fold(Vec3.ZERO) { sum, corner -> sum + corner } * (1.0 / corners.size)
+        // Where it is drawn: a file's solid placed in its part stands apart from where the view draws it.
+        val middle = face.drawnAt(corners.fold(Vec3.ZERO) { sum, corner -> sum + corner } * (1.0 / corners.size))
         val camera = session.view.camera
         middle.takeIf { seen(Picking(session.view.drawing.scene), camera, it) }
             ?.let { camera.project(it, bounds.width.toInt(), bounds.height.toInt())?.pixel }
@@ -243,7 +245,7 @@ private fun UiRun.type(text: String) = text.forEach { char -> key(KeyEvent.getEx
 
 private fun UiRun.boundsOf(session: Session, box: BodyId): Aabb = bodyOf(session, box).bounds
 
-internal fun sizes(box: Aabb) = listOf(box.max.x - box.min.x, box.max.y - box.min.y, box.max.z - box.min.z)
+internal fun sizes(box: Aabb) = listOf(box.maxX - box.minX, box.maxY - box.minY, box.maxZ - box.minZ)
 
 internal fun List<Double>.sizes() = joinToString(" x ") { "%.1f".format(it) }
 

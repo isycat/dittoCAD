@@ -27,7 +27,7 @@ class PatternRoundAxisTest {
     // The plate's hole, of radius 8, along Z through (70, 20).
     private val hole: FaceKey get() = view.shown.faces.first { it.body == "F1" && (it.face.surface as? Cylinder)?.radius == 8.0 }
 
-    private fun corners(id: BodyId) = sample.evaluation.bodies.getValue(id).edges.flatMap {
+    private fun corners(id: BodyId) = sample.evaluation.solids.getValue(id).edges.flatMap {
         listOf(it.startVertex.position, it.endVertex.position)
     }
 

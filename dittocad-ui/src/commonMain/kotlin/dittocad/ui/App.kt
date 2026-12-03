@@ -74,12 +74,14 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.isPrimaryPressed
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -198,13 +200,26 @@ private fun WindowContent(workspace: Workspace, window: TitleBarWindow?, icon: P
                     Column(Modifier.fillMaxSize()) {
                         DittoTitleBar(workspace, window, icon)
                         FileTypesBar(workspace.fileTypes)
-                        when (val tab = workspace.shown) {
-                            is Tab.Part -> key(tab.session) { PartScreen(workspace, tab.session) }
-                            is Tab.Drawing -> key(tab) { DrawingScreen(workspace, tab, Modifier.weight(1f)) }
-                            Tab.Start -> StartPage(workspace, Modifier.weight(1f))
-                            Tab.Settings -> SettingsPage(workspace, Modifier.weight(1f))
-                            // An empty view while the file is read, the opening's bar over it.
-                            is Tab.Reading -> Box(Modifier.weight(1f).fillMaxWidth())
+                        // The part last shown stays composed while another tab shows, laid out and drawn only once it
+                        // shows again: coming back to it from the start page composed and laid its whole screen out
+                        // anew, a frame of 18 to 30 ms on the RC buggy (PERF-18). A closed part's tab goes with it.
+                        val tab = workspace.shown
+                        val kept = remember { KeptPart() }
+                        kept.tab = (tab as? Tab.Part ?: kept.tab)?.takeIf { it in workspace.tabs }
+                        ShownOrKept(tab is Tab.Part, Modifier.weight(1f).fillMaxWidth()) {
+                            Column(Modifier.fillMaxSize()) {
+                                kept.tab?.let { part -> key(part.session) { KeptPartScreen(workspace, part.session, tab == part) } }
+                            }
+                            Column(Modifier.fillMaxSize()) {
+                                when (tab) {
+                                    is Tab.Part -> Unit
+                                    is Tab.Drawing -> key(tab) { DrawingScreen(workspace, tab, Modifier.weight(1f)) }
+                                    Tab.Start -> StartPage(workspace, Modifier.weight(1f))
+                                    Tab.Settings -> SettingsPage(workspace, Modifier.weight(1f))
+                                    // An empty view while the file is read, the opening's bar over it.
+                                    is Tab.Reading -> Box(Modifier.weight(1f).fillMaxWidth())
+                                }
+                            }
                         }
                     }
                     OpeningBar(workspace, Modifier.align(Alignment.Center))
@@ -361,16 +376,53 @@ private fun keyDown(workspace: Workspace, event: KeyEvent): Boolean {
 internal fun Workspace.keysTaken(keys: String, name: String?): Boolean = name?.let(heldKeys::repeats) == true ||
     holdMenus.keys(this, keys) || answerQuestion(keys) || front?.wayKey(keys) == true || pressTool(keys, name) || runKeys(keys)
 
+/** The part last shown, kept composed while another tab shows: see [ShownOrKept]. */
+private class KeptPart {
+    var tab: Tab.Part? = null
+}
+
+/**
+ * The kept part's screen, [shown] or not: left for another tab, it gives up the keyboard, which goes home as it went
+ * when the part's screen was let go, and tells the semantics nothing.
+ */
+@Composable
+private fun ColumnScope.KeptPartScreen(workspace: Workspace, session: Session, shown: Boolean) {
+    var holdsKeys by remember { mutableStateOf(false) }
+    val home = LocalHome.current
+    if (!shown && holdsKeys) SideEffect { home?.requestFocus() }
+    // Hidden, nothing of it is told to the semantics: not to a screen reader, not to a test.
+    val told = if (shown) Modifier else Modifier.clearAndSetSemantics {}
+    Column(
+        Modifier.weight(1f).fillMaxWidth().then(told).onFocusChanged {
+            holdsKeys = it.hasFocus
+        },
+    ) { PartScreen(workspace, session, shown) }
+}
+
+/**
+ * The kept part's screen, first, and the screen of the tab shown otherwise, second: only the one showing is measured,
+ * placed and drawn. Unplaced, the part's screen takes no pointer, draws nothing, and its viewport asks nothing of the
+ * GPU, while what it composed waits for its return.
+ */
+@Composable
+private fun ShownOrKept(partShown: Boolean, modifier: Modifier, content: @Composable () -> Unit) =
+    Layout(content, modifier) { screens, constraints ->
+        val shown = screens.getOrNull(if (partShown) 0 else 1)?.measure(constraints)
+        layout(constraints.maxWidth, constraints.maxHeight) { shown?.place(0, 0) }
+    }
+
 /**
  * A part as it is worked on: the viewport under everything, the selection's actions beside the selection, the panels
  * floating at the edges with the view cube, the status line along the bottom, and the right button's menu.
  */
 @Composable
-private fun ColumnScope.PartScreen(workspace: Workspace, session: Session) {
+private fun ColumnScope.PartScreen(workspace: Workspace, session: Session, shown: Boolean) {
     // Every size is shown to the places the document shown sets.
     val decimals = remember(session) { derivedStateOf { session.document.decimals } }.value
-    SideEffect { Units.decimals = decimals }
+    if (shown) SideEffect { Units.decimals = decimals }
     var menuAt by remember { mutableStateOf<Offset?>(null) }
+    // Its menu closes as it is left for another tab, as it did when the part was composed only while it showed.
+    LaunchedEffect(shown) { if (!shown) menuAt = null }
     LaunchedEffect(session.view.turning) {
         session.view.turning?.let { direction ->
             turnView(session, direction, session.view.turningRight)

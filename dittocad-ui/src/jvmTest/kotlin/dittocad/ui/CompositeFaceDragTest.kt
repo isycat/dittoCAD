@@ -28,7 +28,7 @@ class CompositeFaceDragTest {
         return Session(DocumentFormat.decode(text), "asd")
     }
 
-    private fun Session.volume() = evaluation.bodies.values.sumOf { MassProperties.of(it).volume }
+    private fun Session.volume() = evaluation.solids.values.sumOf { MassProperties.of(it).volume }
 
     @Test
     fun groupingLeavesTheHoleCuttingWithNothingSaid() {

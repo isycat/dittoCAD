@@ -40,29 +40,29 @@ class LinkHoldingTest {
     /** The plane held facing the plate's top. */
     private fun facingTop(): SnapLink {
         val evaluation = Evaluator().evaluate(part)
-        val top = evaluation.bodies.getValue(BodyId(plate.value)).faces.single {
+        val top = evaluation.solids.getValue(BodyId(plate.value)).faces.single {
             it.surface is Plane &&
                 (it.normalAt(middleOf(it)) dot Vec3.Z) > 0.5
         }
-        val anchor = assertNotNull(facePointAt(part.id, BodyId(plate.value), top, middleOf(top), evaluation.bodies))
+        val anchor = assertNotNull(facePointAt(part.id, BodyId(plate.value), top, middleOf(top), evaluation.solids))
         return SnapLink(SnappedHandle(part.id, HandleOwner.Feature(plane), listOf(HandleNames.FACING)), anchor)
     }
 
     @Test
     fun aPartTiedToAFaceThatIsThereHolds() {
         val link = facingTop()
-        assertNull(link.notHolding(Evaluator().evaluate(Document.of(part).copy(snapLinks = listOf(link)), part.id).bodies))
+        assertNull(link.notHolding(Evaluator().evaluate(Document.of(part).copy(snapLinks = listOf(link)), part.id).solids))
     }
 
     @Test
     fun aPartTiedToAFaceThatIsGoneSaysSoNamingItAndHoldsAgainWhenItIsBack() {
         val link = facingTop()
         val gone = part.updating(plate) { it.copy(suppressed = true) }
-        val problem = assertNotNull(link.notHolding(Evaluator().evaluate(Document.of(gone).copy(snapLinks = listOf(link)), part.id).bodies))
+        val problem = assertNotNull(link.notHolding(Evaluator().evaluate(Document.of(gone).copy(snapLinks = listOf(link)), part.id).solids))
         assertTrue("not there" in problem.message, problem.message)
         assertEquals(listOf("${plate.value}.top"), problem.faces.map { it.value }, "the face it is tied to, named")
         assertNull(
-            link.notHolding(Evaluator().evaluate(Document.of(part).copy(snapLinks = listOf(link)), part.id).bodies),
+            link.notHolding(Evaluator().evaluate(Document.of(part).copy(snapLinks = listOf(link)), part.id).solids),
             "back, it holds",
         )
     }

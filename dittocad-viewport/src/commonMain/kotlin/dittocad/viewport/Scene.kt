@@ -80,12 +80,13 @@ class SceneBody(
      */
     @property:MeshPlacing
     val placement: Transform? = null,
+    /**
+     * How its [body]'s points are carried into the frame of the part it is a volume of, where values written into the
+     * part's features stand: a file's solid placed in its part stands apart from the part's frame. Null where the body
+     * stands in the part's frame. Its keys carry it ([FaceKey.own]).
+     */
+    val own: Transform? = null,
 ) {
-    init {
-        // Drawn on its source's triangles under the motion, a mirror would turn them round: a mirror image is a volume of its own.
-        require(placement?.reflects != true) { "a scene body is placed rigidly" }
-    }
-
     /** [point], of its body or mesh, where it is drawn. */
     @MeshPlacing
     fun placed(point: Vec3): Vec3 = placement?.point(point) ?: point
@@ -101,6 +102,10 @@ class SceneBody(
     // Its mesh's box where it is drawn, found the first time asked.
     @Volatile
     private var boxFound: Aabb? = null
+
+    /** A box round its volume where it is drawn: its solid's exact box where it stands, carried there. */
+    @OptIn(InPart::class, MeshPlacing::class)
+    val bounds: Aabb get() = placed(body.bounds)
 
     /** The box of its mesh where it is drawn; null where the mesh has no point. */
     val box: Aabb?
@@ -133,7 +138,7 @@ class SceneBody(
     /** Whether it draws as [other] does: the same id, body and mesh, in the same colours and finishes, as much shown. */
     fun looksAs(other: SceneBody): Boolean = id == other.id && body === other.body && mesh === other.mesh && color == other.color &&
         faceColors == other.faceColors && finish == other.finish && faceFinishes == other.faceFinishes && shown == other.shown &&
-        placement == other.placement
+        placement == other.placement && own == other.own
 
     // Its faces as keys drawn where a scene draws it, named the first time a scene asks: once a body for each way it is
     // seen, however many scenes draw it so.
@@ -147,7 +152,7 @@ class SceneBody(
     internal fun keys(work: Work, seen: Transform?): List<FaceKey> {
         val drawn = seen?.let { carried -> placement?.let(carried::after) ?: carried } ?: placement
         keys?.let { (by, kept) -> if (by == drawn) return kept }
-        return keysNamed(id, mesh, drawn, work).also { keys = drawn to it }
+        return keysNamed(id, mesh, drawn, own, work).also { keys = drawn to it }
     }
 }
 
@@ -588,11 +593,12 @@ private const val MESHES_KEPT = 8
  * The faces of [mesh] as keys of body [id] drawn by [drawn], as named last for it so, else named, [work] counting each
  * face named.
  */
-private fun keysNamed(id: String, mesh: BodyMesh, drawn: Transform?, work: Work): List<FaceKey> {
+private fun keysNamed(id: String, mesh: BodyMesh, drawn: Transform?, own: Transform?, work: Work): List<FaceKey> {
     val kept = keysOfMeshes
-    kept.firstOrNull { (named, by, keys) -> named.get() === mesh && by == drawn && (keys.isEmpty() || keys.first().body == id) }
-        ?.let { return it.third }
-    return mesh.faces.map { FaceKey(id, it.face, drawn) }.also { keys ->
+    kept.firstOrNull { (named, by, keys) ->
+        named.get() === mesh && by == drawn && (keys.isEmpty() || (keys.first().body == id && keys.first().own == own))
+    }?.let { return it.third }
+    return mesh.faces.map { FaceKey(id, it.face, drawn, own) }.also { keys ->
         work.add(keys.size)
         keysOfMeshes = (listOf(Triple(Weak(mesh), drawn, keys)) + kept.filter { it.first.get() != null }).take(MESHES_KEPT)
     }

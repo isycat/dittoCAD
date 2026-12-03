@@ -33,7 +33,7 @@ class BallJointTest {
     }, emptyMap())
 
     private fun ball(document: Document, part: PartId) =
-        Evaluator().evaluate(document.part(part)).bodies.values.flatMap { it.faces }.first { it.surface is Sphere }.name.value
+        Evaluator().evaluate(document.part(part)).solids.values.flatMap { it.faces }.first { it.surface is Sphere }.name.value
 
     @Test
     fun twoBallsJoinedShareOneCentreAndStillTurn() {

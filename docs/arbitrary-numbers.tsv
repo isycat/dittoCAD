@@ -9,8 +9,6 @@ caps	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/f3d/F3dDesign.kt	
 caps	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/sheet/SheetDxf.kt	DASH_COUNT	73
 caps	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/step/CubicFit.kt	MAX_PIECES	4096
 caps	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/step/Instances.kt	MAX_DEPTH	64
-caps	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/step/Part21.kt	TABLE_ROOM_DENOMINATOR	3
-caps	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/step/Part21.kt	TABLE_ROOM_NUMERATOR	4
 caps	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/step/StepSplit.kt	FIRST_ROOM	256
 caps	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/step/StepSplit.kt	FIRST_ROOM	64
 caps	dittocad-exchange/src/commonMain/kotlin/dittocad/exchange/step/StepSplit.kt	LIMIT	256

@@ -119,8 +119,11 @@ internal class Numerators(patch: SpanPatch) {
 
     /** [SpanPatch.formSpread]. */
     fun plainForm(): PlainForm? {
-        val (w, polys) = (single ?: return null) to plain!!
-        val (nu, nv) = polys[0] to polys[1]
+        // Named one by one, not taken apart from pairs, which a patch's bend made one of each time it was asked.
+        val w = single ?: return null
+        val polys = plain!!
+        val nu = polys[0]
+        val nv = polys[1]
         // Each product's coefficients worked into one array, read and worked over again by the next: one made for all
         // six, as long as the longest, a second derivative's with the cross product's parts, whose degrees are nu's and nv's.
         val crossP = nu.p + nv.p
@@ -133,17 +136,20 @@ internal class Numerators(patch: SpanPatch) {
         // How far a polynomial of one part, its first [size] coefficients of the array worked, over W to [power], lies
         // from [middle] anywhere: by its coefficients.
         fun from(size: Int, power: Int, middle: Double): Double {
-            val scale = (1..power).fold(1.0) { product, _ -> product / w }
+            var scale = 1.0
+            repeat(power) { scale /= w }
             var most = Double.NEGATIVE_INFINITY
             for (k in 0 until size) most = maxOf(most, abs(scratch[k] * scale - middle))
             return most * ROUNDED
         }
-        val (su, sv) = atMiddle[1][0] to atMiddle[0][1]
+        val su = atMiddle[1][0]
+        val sv = atMiddle[0][1]
         val first = Triple(from(dot(nu, nu), TWO, su dot su), from(dot(nu, nv), TWO, su dot sv), from(dot(nv, nv), TWO, sv dot sv))
         // S_u × S_v, part by part, times W².
-        val cross = listOf(1 to 2, 2 to 0, 0 to 1).map { (a, b) -> nu.crossPart(a, nv, b) }
+        val cross = listOf(nu.crossPart(1, nv, 2), nu.crossPart(2, nv, 0), nu.crossPart(0, nv, 1))
         val c0 = su cross sv
-        val (scaled, size) = c0 * (w * w) to c0.length
+        val scaled = c0 * (w * w)
+        val size = c0.length
         var off = 0.0
         for (k in cross[0].c.indices) {
             val x = cross[0].c[k] - scaled.x

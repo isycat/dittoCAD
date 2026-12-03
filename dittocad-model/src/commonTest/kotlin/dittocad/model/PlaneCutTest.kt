@@ -49,10 +49,10 @@ class PlaneCutTest {
 
     private fun evaluate(part: Part): Evaluation = Evaluator().evaluate(part).also { evaluation ->
         assertEquals(emptyList(), evaluation.problems)
-        evaluation.bodies.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
+        evaluation.solids.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
     }
 
-    private fun volume(evaluation: Evaluation, body: String) = MassProperties.of(evaluation.bodies.getValue(BodyId(body))).volume
+    private fun volume(evaluation: Evaluation, body: String) = MassProperties.of(evaluation.solids.getValue(BodyId(body))).volume
 
     private fun assertNear(expected: Double, actual: Double, what: String) =
         assertTrue(abs(expected - actual) <= 1e-9 * maxOf(1.0, abs(expected)), "$what: expected $expected, got $actual")
@@ -62,13 +62,13 @@ class PlaneCutTest {
         val (part, plane) = cut(block, atTen)
         val kept = evaluate(part)
         assertNear(10.0 * 20.0 * 10.0, volume(kept, "F1"), "the block behind x = 10")
-        assertNear(10.0, kept.bodies.getValue(BodyId("F1")).bounds.max.x, "cut on the plane")
-        val faces = kept.bodies.getValue(BodyId("F1")).faces.map { it.name.value }
+        assertNear(10.0, kept.solids.getValue(BodyId("F1")).bounds.maxX, "cut on the plane")
+        val faces = kept.solids.getValue(BodyId("F1")).faces.map { it.name.value }
         assertTrue(faces.any { it.startsWith("${plane.value}.") }, "the cut face is named after the cut: $faces")
         assertEquals(listOf(BodyId("F1")), assertIs<FeatureOutcome.Done>(kept.outcomes[plane]).modified)
         val other = evaluate(cut(block, atTen, flipped = true).first)
         assertNear(30.0 * 20.0 * 10.0, volume(other, "F1"), "flipped, the block in front of x = 10")
-        assertNear(10.0, other.bodies.getValue(BodyId("F1")).bounds.min.x, "cut on the plane")
+        assertNear(10.0, other.bodies.getValue(BodyId("F1")).bounds.minX, "cut on the plane")
     }
 
     @Test

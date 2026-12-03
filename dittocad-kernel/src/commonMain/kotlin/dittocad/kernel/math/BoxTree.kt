@@ -91,12 +91,12 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
         val most = DoubleArray(3) { Double.NEGATIVE_INFINITY }
         for (at in from until to) {
             val box = boxes[indices[at]]
-            least[0] = minOf(least[0], box.min.x)
-            least[1] = minOf(least[1], box.min.y)
-            least[2] = minOf(least[2], box.min.z)
-            most[0] = maxOf(most[0], box.max.x)
-            most[1] = maxOf(most[1], box.max.y)
-            most[2] = maxOf(most[2], box.max.z)
+            least[0] = minOf(least[0], box.minX)
+            least[1] = minOf(least[1], box.minY)
+            least[2] = minOf(least[2], box.minZ)
+            most[0] = maxOf(most[0], box.maxX)
+            most[1] = maxOf(most[1], box.maxY)
+            most[2] = maxOf(most[2], box.maxZ)
         }
         val size = Vec3(most[0] - least[0], most[1] - least[1], most[2] - least[2])
         val axis = when {
@@ -113,9 +113,9 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
     /** Twice the middle of box [index] along [axis]. */
     private fun place(boxes: List<Aabb>, index: Int, axis: Int): Double = boxes[index].let {
         when (axis) {
-            0 -> it.min.x + it.max.x
-            1 -> it.min.y + it.max.y
-            else -> it.min.z + it.max.z
+            0 -> it.minX + it.maxX
+            1 -> it.minY + it.maxY
+            else -> it.minZ + it.maxZ
         }
     }
 
@@ -332,12 +332,12 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
 
         /** [given] placed by [into] into the walk's [slot]. */
         fun place(given: Aabb, slot: Int) {
-            node[0] = given.min.x
-            node[1] = given.min.y
-            node[2] = given.min.z
-            node[MOST] = given.max.x
-            node[MOST + 1] = given.max.y
-            node[MOST + 2] = given.max.z
+            node[0] = given.minX
+            node[1] = given.minY
+            node[2] = given.minZ
+            node[MOST] = given.maxX
+            node[MOST + 1] = given.maxY
+            node[MOST + 2] = given.maxZ
             place(node, 0, slot)
         }
 
@@ -372,12 +372,12 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
         }
 
         /** Whether the box whose corners start at [a] in [first] overlaps [box] within [margin]: as [Aabb.overlaps], number for number. */
-        private fun meets(first: DoubleArray, a: Int, box: Aabb, margin: Double): Boolean = first[a] <= box.max.x + margin &&
-            box.min.x <= first[a + MOST] + margin &&
-            first[a + 1] <= box.max.y + margin &&
-            box.min.y <= first[a + MOST + 1] + margin &&
-            first[a + 2] <= box.max.z + margin &&
-            box.min.z <= first[a + MOST + 2] + margin
+        private fun meets(first: DoubleArray, a: Int, box: Aabb, margin: Double): Boolean = first[a] <= box.maxX + margin &&
+            box.minX <= first[a + MOST] + margin &&
+            first[a + 1] <= box.maxY + margin &&
+            box.minY <= first[a + MOST + 1] + margin &&
+            first[a + 2] <= box.maxZ + margin &&
+            box.minZ <= first[a + MOST + 2] + margin
 
         /** The squared length of the diagonal of the box whose corners start at [a] in [corners]. */
         private fun diagonal(corners: DoubleArray, a: Int): Double {
@@ -449,12 +449,12 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
     }
 
     /** Whether the box whose corners start at [at] in [corners] meets [box] within [margin]: as [Aabb.overlaps], number for number. */
-    private fun overlaps(corners: DoubleArray, at: Int, box: Aabb, margin: Double): Boolean = corners[at] <= box.max.x + margin &&
-        box.min.x <= corners[at + MOST] + margin &&
-        corners[at + 1] <= box.max.y + margin &&
-        box.min.y <= corners[at + MOST + 1] + margin &&
-        corners[at + 2] <= box.max.z + margin &&
-        box.min.z <= corners[at + MOST + 2] + margin
+    private fun overlaps(corners: DoubleArray, at: Int, box: Aabb, margin: Double): Boolean = corners[at] <= box.maxX + margin &&
+        box.minX <= corners[at + MOST] + margin &&
+        corners[at + 1] <= box.maxY + margin &&
+        box.minY <= corners[at + MOST + 1] + margin &&
+        corners[at + 2] <= box.maxZ + margin &&
+        box.minZ <= corners[at + MOST + 2] + margin
 
     /** The box [k] of a leaf's [corners]. */
     private fun boxAt(corners: DoubleArray, k: Int): Aabb = (k * CORNER_NUMBERS).let { at ->
@@ -471,9 +471,9 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
 
     /** How far [point] lies outside [box]: nothing inside it. */
     private fun gap(box: Aabb, point: Vec3): Double {
-        val x = maxOf(box.min.x - point.x, 0.0, point.x - box.max.x)
-        val y = maxOf(box.min.y - point.y, 0.0, point.y - box.max.y)
-        val z = maxOf(box.min.z - point.z, 0.0, point.z - box.max.z)
+        val x = maxOf(box.minX - point.x, 0.0, point.x - box.maxX)
+        val y = maxOf(box.minY - point.y, 0.0, point.y - box.maxY)
+        val z = maxOf(box.minZ - point.z, 0.0, point.z - box.maxZ)
         return sqrt(x * x + y * y + z * z)
     }
 
@@ -575,12 +575,12 @@ fun interface IndexPair {
  */
 private fun leafBox(boxes: List<Aabb>, indices: IntArray, from: Int, to: Int): Aabb {
     val first = boxes[indices[from]]
-    var lx = first.min.x
-    var ly = first.min.y
-    var lz = first.min.z
-    var hx = first.max.x
-    var hy = first.max.y
-    var hz = first.max.z
+    var lx = first.minX
+    var ly = first.minY
+    var lz = first.minZ
+    var hx = first.maxX
+    var hy = first.maxY
+    var hz = first.maxZ
     for (at in from + 1 until to) {
         val (low, high) = boxes[indices[at]]
         lx = min(min(lx, low.x), high.x)

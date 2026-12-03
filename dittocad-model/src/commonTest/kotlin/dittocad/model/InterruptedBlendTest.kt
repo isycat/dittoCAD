@@ -56,7 +56,7 @@ class InterruptedBlendTest {
 
     private fun assertChamferedEachSide(evaluation: Evaluation, what: String) {
         assertEquals(emptyList(), evaluation.problems, what)
-        val body = evaluation.bodies.getValue(block)
+        val body = evaluation.solids.getValue(block)
         assertEquals(emptyList(), BodyCheck.findings(body), what)
         val volume = MassProperties.of(body).volume
         assertTrue(abs(volume - expected) <= 1e-6 * expected, "$what: expected $expected, got $volume")
@@ -97,7 +97,7 @@ class InterruptedBlendTest {
                 },
                 "the pull first",
             )
-            val volume = MassProperties.of(evaluation.bodies.getValue(block)).volume
+            val volume = MassProperties.of(evaluation.solids.getValue(block)).volume
             assertTrue(
                 abs(volume - (40.0 * 20.0 * 35.0 - 2.0 * 40.0)) <= 1e-6,
                 "a block 35 mm tall, chamfered along its raised edge: $volume",

@@ -39,7 +39,7 @@ fun Part.levelFor(definition: FeatureDefinition, asked: ElementId?, evaluation: 
     val onFaces = listOfNotNull(drawn?.face, drawn?.faceLink?.let { FaceReference(it.made) }, extruded?.let { FaceReference(it.made) })
     val faces = (definition.facesRead + definition.facesMoved + onFaces).map { baseOf(FaceName(it.value)) }.toSet()
     val named: Set<BodyId> = definition.bodiesRead.toSet() + targets?.include.orEmpty() + listOfNotNull(definition.repeatedBody) +
-        evaluation.bodies.filterValues { body -> body.faces.any { baseOf(it.name) in faces } }.keys
+        evaluation.bodies.filterValues { volume -> volume.solid.faces.any { baseOf(it.name) in faces } }.keys
     // Held to some volumes, it builds on those alone, whatever else the faces it names lie on.
     val bodies = definition.heldTo?.toSet() ?: named
     val read = (definition.sketchesRead + listOfNotNull(definition.repeated, drawn?.on, drawn?.parent)).mapNotNull(::featureOrNull)

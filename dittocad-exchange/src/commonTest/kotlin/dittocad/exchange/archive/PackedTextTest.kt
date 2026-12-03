@@ -64,6 +64,18 @@ class PackedTextTest {
         assertTrue(packed.heldBytes * 2 < bytes, "${packed.heldBytes} bytes held for $bytes")
     }
 
+    /**
+     * Packing reads each character a few times at most: once as the runs roll on, and once more where it is written as it
+     * is or twice where it is matched with what came before. Reading four for each run and four for the one it matched,
+     * it read each about five times.
+     */
+    @Test
+    fun packingReadsEachCharacterAboutOnce() {
+        val text = NIST_FTC_11.repeat(3)
+        val reads = PackedText.reads(text)
+        assertTrue(reads <= text.length * 3, "$reads characters read packing ${text.length}")
+    }
+
     @Test
     fun everyUseOfASolidHoldsItsOnePackedText() {
         val block = Solids.box(Vec3(10.0, 4.0, 2.0), "block", Frame.WORLD).orThrow()

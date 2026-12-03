@@ -68,7 +68,7 @@ class OutlineRegionsTest {
     private fun areaOf(region: SketchRegion) = measuresOf(listOf(region)).area
 
     private fun volumeOf(feature: FeatureId) = MassProperties.of(
-        part.evaluation.bodies.values.first { it.faces.any { face -> face.name.value.startsWith(feature.value) } },
+        part.evaluation.solids.values.first { it.faces.any { face -> face.name.value.startsWith(feature.value) } },
     ).volume
 
     private fun assertNear(expected: Double, actual: Double, what: String) =

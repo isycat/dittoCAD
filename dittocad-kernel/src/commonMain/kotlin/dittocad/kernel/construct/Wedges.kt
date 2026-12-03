@@ -12,6 +12,7 @@ import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
+import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
@@ -26,6 +27,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.locate
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 /**
  * A chain of fillets taken off by filling the space between it and the sharp edge it rounds, or cutting it away in an
@@ -105,14 +107,43 @@ internal object Wedges {
             val was = wasByName[name]
             face != null && was != null && was.surface::class != face.surface::class
         }
-        val renamed = named(made.faces, was.faces.map { it.name }.filter { it !in chain && it in byName && !gone(it) }, rounds)
-        if (renamed.any {
-                it.name.value.startsWith(PREFIX)
-            }
-        ) {
-            unsupported(rounds, "rounding it again left faces of its own where the solid had none")
-        }
+        val renamed =
+            namedBack(made.faces, was, rounds, was.faces.map { it.name }.filter { it !in chain && it in byName && !gone(it) }, tolerance)
         return Body(renamed, null)
+    }
+
+    /**
+     * [blended], [sharp] with the chain [rounds] of [was] blended anew in an inside corner, with every round
+     * hole that crossed the chain in [was] cut through again where the new fillet stands in it: a fillet blended anew
+     * along an edge that ends on such a hole runs on into it, as the hole was cut through the fillet after it was made.
+     * Round an outside edge a fillet takes off and leaves no material in a hole: [blended] as it is. A round of [was]'s
+     * own, as a pocket's upright corner round a floor's round ends on, is no hole.
+     */
+    fun cutAgain(blended: Body, sharp: Body, was: Body, rounds: List<Round>, tolerance: Tolerance): Body {
+        if (rounds.all { it.arc.convex }) return blended
+        val fillets by lazy { Rounds.of(was, tolerance).flatMapTo(HashSet()) { it.chain } }
+        // Only a hole a face of the new fillet goes into holds any of it: the faces [sharp] has no name for.
+        val had = sharp.faces.mapTo(HashSet()) { it.name }
+        val laid = blended.faces.filter { it.name !in had }.flatMap { it.edges }.distinct().flatMap(::samples)
+        val walls = crossing(was, rounds, strict = false).filter { (_, hole) -> hole }.map { it.first }
+            .filter { wall -> laid.any { insideWall(wall, it, tolerance) } && wall.name !in fillets }
+        // Each hole's solid runs on past the ends of its wall as far as the wall lies from its axis, clear of its ends.
+        val cut = walls.map { solidAlong(it, reachOf(it), HOLE, tolerance) }.fold(blended) { cut, hole ->
+            val within = Booleans.intersect(cut, hole, tolerance).orFail().takeIf { !it.isEmpty } ?: return@fold cut
+            val added = Booleans.subtract(within, sharp, tolerance).orFail().takeIf { !it.isEmpty } ?: return@fold cut
+            Booleans.subtract(cut, added, tolerance).orFail()
+        }
+        if (cut === blended) return blended
+        // Each piece of the new fillet the holes leave takes the name of the piece of the old one it stands where, as
+        // near as any: the holes part the fillet as they parted it before.
+        val names = rounds.mapTo(HashSet()) { it.face }
+        val old = was.faces.filter { it.name in names || it.name in PinchedPieces.of(was, rounds, tolerance) }
+            .filter { cut.faceOfName(it.name) == null }
+        val renamed = nearestOf(cut.faces.filter { it.name !in had && it.name !in names }, old)
+        return Body(
+            cut.faces.map { face -> renamed[face]?.let { face.named(it) } ?: face },
+            null,
+        )
     }
 
     /**
@@ -211,6 +242,46 @@ internal object Wedges {
             }
             wanted.firstOrNull(taken::add)?.let { face.named(it) } ?: face
         }
+    }
+
+    /**
+     * [faces], a chain of [was]'s [rounds] put back, under the names they had: [kept] those outside the chain ([named]),
+     * a piece of a fillet more than its names go round named after the old piece it stands where, or numbered after it.
+     * Refused where a face is left with a tool's name: made where the solid had none.
+     */
+    private fun namedBack(faces: List<Face>, was: Body, rounds: List<Round>, kept: List<FaceName>, tolerance: Tolerance): List<Face> {
+        val chain = rounds.flatMap { it.chain }
+        val named = named(faces, kept, rounds)
+        // A piece of a fillet more than the chain's names go round, as one a hole pinched off at a point, takes the name
+        // of the piece of the old fillet it stands where.
+        val pinched = PinchedPieces.of(was, rounds, tolerance).let { names -> was.faces.filter { it.name in names } }
+        val taken = named.mapTo(HashSet()) { it.name }
+        val nearest = nearestOf(named.filter { it.name.value.startsWith(ROUND) }, pinched.filter { it.name !in taken })
+        // Any other piece of a fillet a hole parts takes the fillet's name with the first number after it no face bears,
+        // as pieces of one face a Boolean parts are numbered.
+        taken += nearest.values
+        return named.map { face ->
+            nearest[face]?.let { return@map face.named(it) }
+            val round = ownName(face, chain, ROUND) ?: return@map face
+            val free = generateSequence(1) { it + 1 }.map { FaceName("${round.value}#$it") }.first { it !in taken }
+            face.named(free).also { taken += free }
+        }.also { renamed ->
+            if (renamed.any { it.name.value.startsWith(PREFIX) || it.name.value.startsWith(ROUND) }) {
+                unsupported(rounds, "rounding it again left faces of its own where the solid had none")
+            }
+        }
+    }
+
+    /** Each of [pieces] with the name of the one of [old] it stands nearest, nearest first, no name taken twice. */
+    private fun nearestOf(pieces: List<Face>, old: List<Face>): Map<Face, FaceName> {
+        val left = old.toMutableList()
+        val gap = { a: Face, b: Face -> a.bounds.center.distanceTo(b.bounds.center) }
+        return pieces.sortedBy { piece -> left.minOfOrNull { gap(it, piece) } }.mapNotNull { piece ->
+            left.minByOrNull { gap(it, piece) }?.let { nearest ->
+                left.remove(nearest)
+                piece to nearest.name
+            }
+        }.toMap()
     }
 
     /** The name among [names] that [face], a face of a tool named [prefix] and one of them, takes: that one. */
@@ -445,11 +516,13 @@ internal object Wedges {
             return meeting.maxOfOrNull { face ->
                 val normal = face.normalAt(at.position)
                 val slant = normal dot way
-                val hole = face.name in holes
-                if (slant == 0.0 || (!hole && (slant < 0.0) == round.arc.convex)) {
-                    0.0
-                } else {
-                    lines.maxOf { ((at.position - it) dot normal) / slant } + (if (hole) radius else 0.0)
+                val wall = axisOf(face)
+                when {
+                    // A hole's wall is met where each line goes into it, on its own round surface: a wall meeting the end
+                    // smoothly, as one tangent to a face the fillet rounds, still stands across the lines further on.
+                    face.name in holes && wall != null -> lines.maxOf { into(face.surface, wall, it, way) } + radius
+                    abs(slant) <= PARALLEL || (slant < 0.0) == round.arc.convex -> 0.0
+                    else -> lines.maxOf { ((at.position - it) dot normal) / slant }
                 }
             }?.coerceAtLeast(0.0) ?: 0.0
         }
@@ -471,6 +544,32 @@ internal object Wedges {
     /** A solid to be made once its name is known. */
     private fun interface Named {
         fun named(name: String): Body
+    }
+
+    /**
+     * How far from [from] on [way] the line goes into the round wall on [surface] about [axis], a cylinder or cone:
+     * where it crosses that surface first, if ahead; none where it misses the wall or starts within it.
+     */
+    private fun into(surface: Surface, axis: Frame, from: Vec3, way: Vec3): Double {
+        val (radius, slope) = when (surface) {
+            is Cone -> surface.radius to surface.slope
+            is Cylinder -> surface.radius to 0.0
+            else -> return 0.0
+        }
+        // Square to the axis the point lies radius + slope * v from it, v its height along it: a quadratic in t.
+        val o = from - axis.origin
+        val v0 = o dot axis.z
+        val dv = way dot axis.z
+        val p = o - axis.z * v0
+        val d = way - axis.z * dv
+        val r0 = radius + slope * v0
+        val a = (d dot d) - slope * slope * dv * dv
+        val b = 2.0 * ((p dot d) - slope * dv * r0)
+        val c = (p dot p) - r0 * r0
+        val disc = b * b - 4.0 * a * c
+        if (abs(a) <= PARALLEL || disc < 0.0) return 0.0
+        val roots = listOf((-b - sqrt(disc)) / (2.0 * a), (-b + sqrt(disc)) / (2.0 * a)).sorted()
+        return roots.first().coerceAtLeast(0.0).takeIf { roots.last() >= 0.0 } ?: 0.0
     }
 
     private fun across(v: Vec3, axis: Vec3): Vec3 = v - axis * (v dot axis)
@@ -656,9 +755,9 @@ internal object Wedges {
 
     /**
      * The faces that cross [rounds] where they are no rails of them, each with whether it is a round hole's wall or else a
-     * round boss's: a face that is neither is refused.
+     * round boss's: a face that is neither is refused, or left out where not [strict].
      */
-    private fun crossing(body: Body, rounds: List<Round>): List<Pair<Face, Boolean>> {
+    private fun crossing(body: Body, rounds: List<Round>, strict: Boolean = true): List<Pair<Face, Boolean>> {
         val chain = rounds.flatMap { it.chain }.toSet()
         val rails = rounds.flatMap(Round::rails).toSet()
         val neighbours = facesOfEdges(body)
@@ -668,14 +767,52 @@ internal object Wedges {
         // A face the chain rounds, as a shoulder a fillet runs along, ends a piece of it but crosses none.
         val rounded = rounds.flatMapTo(HashSet()) { it.sides.first + it.sides.second }
         return body.faces.filter { it.name in chain && (it.name in back || it.surface is Sphere) }.flatMap { face ->
-            face.edges.filter { it !in rails }.flatMap { edge -> neighbours[edge].orEmpty() }
-        }.filter { it.name !in chain && it.name !in rounded && it.surface !is Plane }.distinct().map { face ->
-            val axis =
-                axisOf(face) ?: unsupported(rounds, "a face crossing the fillet, ${face.name.value}, that is not a round hole or rail")
+            face.edges.filter { it !in rails }.flatMap { edge -> neighbours[edge].orEmpty().filter { !endsAlong(face, it) } }
+        }.filter { it.name !in chain && it.name !in rounded && it.surface !is Plane }.distinct().mapNotNull { face ->
+            val axis = axisOf(face) ?: if (strict) {
+                unsupported(rounds, "a face crossing the fillet, ${face.name.value}, that is not a round hole or rail")
+            } else {
+                return@mapNotNull null
+            }
             val point = face.edges.first().midpoint
             val out = (point - axis.origin) - axis.z * ((point - axis.origin) dot axis.z)
             face to ((face.normalAt(point) dot out) < 0)
         }
+    }
+
+    /**
+     * Whether [end], a cone's face, stands round an axis that runs along [fillet]'s, a straight fillet's: the fillet
+     * ends on it, as a ring's tick mark runs out through the chamfer round its rim, and it crosses nothing. A cylinder
+     * round such an axis meets the fillet only along its length.
+     */
+    private fun endsAlong(fillet: Face, end: Face): Boolean {
+        val way = (fillet.surface as? Cylinder)?.frame?.z ?: return false
+        val axis = (end.surface as? Cone)?.frame?.z ?: return false
+        return abs(abs(way dot axis) - 1.0) <= SAME
+    }
+
+    /** How far [wall], a round hole's, lies from its axis at most. */
+    private fun reachOf(wall: Face): Double {
+        val axis = axisOf(wall) ?: return 0.0
+        return wall.edges.flatMap(::samples).maxOf { (it - axis.origin).let { d -> (d - axis.z * (d dot axis.z)).length } }
+    }
+
+    /**
+     * Whether [point] lies inside the whole round wall [wall] lies on, a hole's cylinder or cone, by more than [tolerance],
+     * between the ends of the wall along its axis: in the hole, not past where it ends.
+     */
+    private fun insideWall(wall: Face, point: Vec3, tolerance: Tolerance): Boolean {
+        val axis = axisOf(wall) ?: return false
+        val along = wall.edges.flatMap(::samples).map { (it - axis.origin) dot axis.z }
+        val v = (point - axis.origin) dot axis.z
+        if (v < along.min() || v > along.max()) return false
+        val off = ((point - axis.origin) - axis.z * v).length
+        val radius = when (val surface = wall.surface) {
+            is Cone -> surface.radius + surface.slope * v
+            is Cylinder -> surface.radius
+            else -> return false
+        }
+        return off < radius - tolerance.linear
     }
 
     /** The axis of [face], a round hole's or rail's wall: straight, or drafted as a cone; null where it is neither. */

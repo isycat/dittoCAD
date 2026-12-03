@@ -281,7 +281,7 @@ class InterferenceTest {
         // Each cube a little into the next, every one in two pairs or more.
         val placements = ids.mapIndexed { index, id -> id to Transform.translation(Vec3(9.0 * index, 0.0, 0.0)) }.toMap()
         val made = ids.associateWith { Evaluator().evaluate(row.part(it)).bodies.values.toList() }
-        val one = (dittocad.kernel.mesh.Tessellator(0.02).mesh(made.getValue(p1).single()) as Outcome.Done).value
+        val one = (dittocad.kernel.mesh.Tessellator(0.02).mesh(made.getValue(p1).single().laidOut()) as Outcome.Done).value
         val shared = Interference.candidates(row, { made.getValue(it) }, placements, { _, _ -> one }, meshTolerance = 0.02)
         val apart = Interference.candidates(row, { made.getValue(it) }, placements, meshOf(), meshTolerance = 0.02)
         val left = shared.pairs.flatMap { it.toList() }.groupingBy { it }.eachCount().toMutableMap()

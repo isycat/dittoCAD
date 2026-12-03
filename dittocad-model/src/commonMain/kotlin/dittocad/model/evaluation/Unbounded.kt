@@ -3,7 +3,6 @@ package dittocad.model.evaluation
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
-import dittocad.kernel.topology.Body
 import dittocad.model.document.Direction
 import kotlin.math.ceil
 import kotlin.math.max
@@ -26,8 +25,8 @@ internal fun unbounded(frame: Frame, direction: Direction, box: Aabb?): Pair<Lon
 // How far past the last body an extrusion without end runs, in millimetres.
 private const val PAST = 1.0
 
-/** The box [bodies] lie in together; null of none. */
-internal fun boxOf(bodies: Collection<Body>): Aabb? = Reach().also { reach -> bodies.forEach(reach::add) }.box { bodies }
+/** The box [volumes] lie in together; null of none. */
+internal fun boxOf(volumes: Collection<Volume>): Aabb? = Reach().also { reach -> volumes.forEach(reach::add) }.box { volumes }
 
 /**
  * The box all the volumes of a scope lie in together, kept as they come, change and go, so asking how far they reach
@@ -45,7 +44,7 @@ internal class Reach {
     private var box: Aabb? = null
 
     /** The volumes come since the box was last asked for, not yet measured. */
-    private var coming = ArrayList<Body>()
+    private var coming = ArrayList<Volume>()
 
     // Of those, the ones that came before this was copied from another ([copy]): shared with it, never changed; and
     // by their places there, which are gone since.
@@ -83,12 +82,12 @@ internal class Reach {
     }
 
     /** [body] is one of them now. */
-    fun add(body: Body) {
+    fun add(body: Volume) {
         box = null
         if (!lost) coming += body
     }
 
-    private fun counted(body: Body) {
+    private fun counted(body: Volume) {
         val (low, high) = body.bounds.let { it.min.list() to it.max.list() }
         for (axis in 0 until AXES) {
             if (count == 0 || low[axis] < least[axis]) {
@@ -108,7 +107,7 @@ internal class Reach {
     }
 
     /** [body], one of them till now, is no longer. */
-    fun remove(body: Body) {
+    fun remove(body: Volume) {
         box = null
         if (lost) return
         val waiting = coming.indexOfLast { it === body }
@@ -129,7 +128,7 @@ internal class Reach {
     }
 
     /** Forgets [body] where it is among those inherited and not measured yet; false where it is not. */
-    private fun forgetInherited(body: Body): Boolean {
+    private fun forgetInherited(body: Volume): Boolean {
         val shared = inherited ?: return false
         val gone = inheritedGone ?: EditedList.filled(shared.bodies.size, false)
         val place = shared.placeOf(body) { gone[it] } ?: return false
@@ -144,13 +143,13 @@ internal class Reach {
     }
 
     // Volumes shared among copies, never changed; each body's last place among them found once.
-    private class Shared(val bodies: List<Body>) {
-        private val places: Map<Body, Int> by lazy {
-            HashMap<Body, Int>(2 * bodies.size).also { places -> bodies.forEachIndexed { place, body -> places[body] = place } }
+    private class Shared(val bodies: List<Volume>) {
+        private val places: Map<Volume, Int> by lazy {
+            HashMap<Volume, Int>(2 * bodies.size).also { places -> bodies.forEachIndexed { place, body -> places[body] = place } }
         }
 
         // The last place of [body] that is not [gone]: its last place, else, where it is there more than once, one before.
-        fun placeOf(body: Body, gone: (Int) -> Boolean): Int? {
+        fun placeOf(body: Volume, gone: (Int) -> Boolean): Int? {
             var place = places[body] ?: return null
             while (place >= 0 && (bodies[place] !== body || gone(place))) place--
             return place.takeIf { it >= 0 }
@@ -158,7 +157,7 @@ internal class Reach {
     }
 
     /** The box they lie in together, found anew from [all] of them where a side lost its last; null of none. */
-    fun box(all: () -> Collection<Body>): Aabb? {
+    fun box(all: () -> Collection<Volume>): Aabb? {
         if (lost) {
             lost = false
             count = 0

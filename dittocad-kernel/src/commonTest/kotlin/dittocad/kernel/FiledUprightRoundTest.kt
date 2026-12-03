@@ -45,7 +45,7 @@ class FiledUprightRoundTest {
         listOf(true, false).forEach { top ->
             val face = filed.faces.filter {
                 it.surface is Plane
-            }.let { flat -> if (top) flat.maxBy { it.bounds.max.z } else flat.minBy { it.bounds.min.z } }
+            }.let { flat -> if (top) flat.maxBy { it.bounds.maxZ } else flat.minBy { it.bounds.minZ } }
             listOf(0.5, -0.5, 0.05, -0.05, 0.005).forEach { distance ->
                 val moved = Shells.moveFace(filed, face.name, distance).orThrow()
                 assertNear(

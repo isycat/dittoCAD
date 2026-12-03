@@ -39,7 +39,7 @@ class MovedBlockCutTest {
 
     private fun volume(part: Part): Double = Evaluator().evaluate(part).let { evaluation ->
         assertTrue(evaluation.problems.isEmpty(), "problems: ${evaluation.problems}")
-        evaluation.bodies.values.sumOf { MassProperties.of(it).volume }
+        evaluation.solids.values.sumOf { MassProperties.of(it).volume }
     }
 
     private fun assertNear(expected: Double, actual: Double) = assertTrue(abs(expected - actual) < 1e-3, "expected $expected, was $actual")

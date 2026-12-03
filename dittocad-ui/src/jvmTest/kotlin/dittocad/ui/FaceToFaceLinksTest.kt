@@ -41,7 +41,7 @@ class FaceToFaceLinksTest {
         key.face.surface is Plane && key.face.normalAt(key.face.edges.first().midpoint).distanceTo(normal) < 1e-9
     }
 
-    private fun Session.volume() = MassProperties.of(evaluation.bodies.values.single()).volume
+    private fun Session.volume() = MassProperties.of(evaluation.solids.values.single()).volume
 
     // A 60 x 40 x 10 plate, a hole of radius 5 through it at (20, 20) and one of radius 3 at (40, 25).
     private val plate = Part()
@@ -119,7 +119,7 @@ class FaceToFaceLinksTest {
         assertEquals(40.0, axis().x, 1e-9, "on the hole's axis")
         assertEquals(25.0, axis().y, 1e-9, "on the hole's axis")
         // A solid the move made wrong, a hole of the top lying in the counterbore's mouth and its shell inside out, is no answer.
-        session.evaluation.bodies.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it), "a sound solid") }
+        session.evaluation.solids.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it), "a sound solid") }
         session.update(FeatureId("F3")) {
             it.copy(definition = (it.definition as ExtrudeFeature).copy(origin = listOf("45 mm", "20 mm", "15 mm")))
         }

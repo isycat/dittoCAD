@@ -37,11 +37,13 @@ internal inline fun Surface.bendAbout(p: Vec3, reach: Double, out: () -> Double 
 /**
  * How far [p] lies past the border of a surface that has one, a B-spline's or its offset's, measured along the surface's slope there:
  * nothing where the nearest point to it lies inside the border. Out there its signed distance is from that slope carried on.
+ * Its nearest point's parameters may be given, found already.
  */
-internal fun Surface.beyond(p: Vec3): Double {
+internal fun Surface.beyond(p: Vec3, nearest: Vec2? = null): Double {
     if (this is Ruled) return beyondFace(p)
     val spline = splineBase ?: return 0.0
-    val uv = parameters(p)
+    // [nearest], where given, the parameters of p's nearest point found already.
+    val uv = nearest ?: parameters(p)
     val insideU = periodU != null || (uv.x > spline.spanU.start && uv.x < spline.spanU.endInclusive)
     if (insideU && uv.y > spline.spanV.start && uv.y < spline.spanV.endInclusive) return 0.0
     val (offset, normal) = (p - point(uv)) to normal(uv)

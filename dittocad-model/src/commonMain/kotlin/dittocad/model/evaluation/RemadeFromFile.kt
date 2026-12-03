@@ -319,7 +319,7 @@ internal fun Evaluator.ownBodyOf(feature: Feature, part: Part, with: List<Featur
     val read = alone.flatMap { it.definition.sketchesRead }.toSet()
     val sketches = part.features.filter { it.definition is SketchFeature && it.id in read }.map { it.copy(element = null) }
     val evaluation = evaluate(part.copy(features = sketches + alone))
-    return evaluation.bodies.values.singleOrNull()
+    return evaluation.bodies.values.singleOrNull()?.laidOut()
 }
 
 /** How near a face made again lies to the face read from a file: within what a file's solid is drawn to. */

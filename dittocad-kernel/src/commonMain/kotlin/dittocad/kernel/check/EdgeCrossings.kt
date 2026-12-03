@@ -247,12 +247,12 @@ internal fun misses(surface: Surface, a: Aabb, b: Aabb, margin: Double): Boolean
     }
     if (!measured) return false
     // Number by number, as the vectors work them: asked of every pair of edge pieces near a face.
-    val hx = min(a.max.x, b.max.x)
-    val hy = min(a.max.y, b.max.y)
-    val hz = min(a.max.z, b.max.z)
-    val mx = (max(a.min.x, b.min.x) + hx) * MIDDLE
-    val my = (max(a.min.y, b.min.y) + hy) * MIDDLE
-    val mz = (max(a.min.z, b.min.z) + hz) * MIDDLE
+    val hx = min(a.maxX, b.maxX)
+    val hy = min(a.maxY, b.maxY)
+    val hz = min(a.maxZ, b.maxZ)
+    val mx = (max(a.minX, b.minX) + hx) * MIDDLE
+    val my = (max(a.minY, b.minY) + hy) * MIDDLE
+    val mz = (max(a.minZ, b.minZ) + hz) * MIDDLE
     val dx = mx - hx
     val dy = my - hy
     val dz = mz - hz

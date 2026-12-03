@@ -8,6 +8,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.UsedEdge
 import dittocad.model.evaluation.Problem
+import dittocad.model.evaluation.laidOutView
 import dittocad.model.evaluation.outlineOf
 import dittocad.model.evaluation.usedEdgeOf
 import dittocad.model.evaluation.using
@@ -24,7 +25,7 @@ fun Session.outlineToUse(sketch: FeatureId): OutlineToUse? {
     val link = definition.faceLink ?: return null
     val solved = evaluation.sketches[sketch] ?: return null
     val taken = definition.constraints.filterIsInstance<SketchConstraint.UsesEdge>().map { it.edge }.toSet()
-    return outlineOf(link, evaluation.bodies).filter {
+    return outlineOf(link, evaluation.bodies.laidOutView()).filter {
         it.first !in taken
     }.takeIf { it.isNotEmpty() }?.let { OutlineToUse(it, solved.frame) }
 }
@@ -50,7 +51,7 @@ fun Session.useEdge(sketch: FeatureId, body: BodyId, edge: Edge, at: Vec3) {
         ?: return refuse(
             Problem(EDGE_NOT_USED + "the sketch has not solved yet", at = listOf(at), remedy = "Fix what the sketch says first"),
         )
-    val used = usedEdgeOf(body, edge, evaluation.bodies) ?: return refuse(
+    val used = usedEdgeOf(body, edge, evaluation.bodies.laidOutView()) ?: return refuse(
         Problem(EDGE_NOT_USED + "it is not between two faces of a solid", at = listOf(at), remedy = "Click an edge where two faces meet"),
     )
     val taken = definition.constraints.filterIsInstance<SketchConstraint.UsesEdge>().any { it.edge == used }

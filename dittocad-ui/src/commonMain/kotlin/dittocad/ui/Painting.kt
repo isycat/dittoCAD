@@ -15,6 +15,8 @@ import dittocad.model.document.Material
 import dittocad.model.document.Part
 import dittocad.model.evaluation.BodyMaterials
 import dittocad.model.evaluation.Evaluation
+import dittocad.model.evaluation.RawPlacing
+import dittocad.model.evaluation.Volume
 import dittocad.viewport.Finish
 import dittocad.viewport.InPart
 import dittocad.viewport.MeshPlacing
@@ -82,12 +84,20 @@ internal class Painting(part: Part, private val evaluation: Evaluation, private 
             shown.faceFinishes,
             shown.shown,
             shown.placement,
+            shown.own,
         )
     }
 
-    /** [body], made with [id], as the view draws it with [mesh]. */
-    fun sceneBody(id: BodyId, body: Body, mesh: BodyMesh): SceneBody {
-        val chosen = chosenFor(id) ?: return SceneBody(id.value, body, mesh, partColour, finish = INHERITED_FINISH)
+    /**
+     * [volume], made with [id], as the view draws it with [mesh], its solid's where it stands: the solid read where it
+     * stands and drawn carried into the part ([SceneBody.own]), nothing of it laid out for the part.
+     */
+    // Drawn through its raw motion; no volume reflects yet (a mirror image is laid out), as SceneBody requires.
+    @OptIn(RawPlacing::class)
+    fun sceneBody(id: BodyId, volume: Volume, mesh: BodyMesh): SceneBody {
+        val (body, own) = volume.solid to volume.own
+        val chosen =
+            chosenFor(id) ?: return SceneBody(id.value, body, mesh, partColour, finish = INHERITED_FINISH, placement = own, own = own)
         return SceneBody(
             id.value,
             body,
@@ -96,6 +106,8 @@ internal class Painting(part: Part, private val evaluation: Evaluation, private 
             chosen.faces.mapValues { rgbOf(it.value.base) },
             chosen.body?.finish() ?: INHERITED_FINISH,
             chosen.faces.mapValues { it.value.finish() },
+            placement = own,
+            own = own,
         )
     }
 
@@ -125,9 +137,9 @@ internal val INHERITED_FINISH = Finish(metallic = 0.6, roughness = 0.3)
 internal fun inheritedMaterial(colour: Rgb): Material =
     Material(Colour(colour.red, colour.green, colour.blue), INHERITED_FINISH.metallic, INHERITED_FINISH.roughness)
 
-/** [bodies] as the view draws them, each with its mesh, [meshOf]: see [Painting.sceneBody]. */
-internal fun Painting.sceneOf(bodies: Map<BodyId, Body>, meshOf: (Body) -> BodyMesh): List<SceneBody> =
-    bodies.entries.map { (id, body) -> sceneBody(id, body, meshOf(body)) }
+/** [volumes] as the view draws them, each with its solid's mesh, [meshOf]: see [Painting.sceneBody]. */
+internal fun Painting.sceneOf(volumes: Map<BodyId, Volume>, meshOf: (Body) -> BodyMesh): List<SceneBody> =
+    volumes.entries.map { (id, volume) -> sceneBody(id, volume, meshOf(volume.solid)) }
 
 /**
  * A scene of [drawn], each body [before] drew as it is drawn now drawn by the same scene body, with what it keeps of
@@ -135,3 +147,7 @@ internal fun Painting.sceneOf(bodies: Map<BodyId, Body>, meshOf: (Body) -> BodyM
  */
 internal fun List<SceneBody>.keepingBodiesOf(before: Scene?): List<SceneBody> =
     if (before == null) this else map { drawn -> before.body(drawn.id)?.takeIf { it.looksAs(drawn) } ?: drawn }
+
+/** Whether [shown] draws this volume as it is now: its solid, under its motion. */
+@OptIn(RawPlacing::class, InPart::class)
+internal fun Volume.drawnBy(shown: SceneBody): Boolean = shown.body === solid && shown.own == own

@@ -51,12 +51,12 @@ class MultiFacePullTest {
         session.view.select(Selection.Faces(listOf(session.face("F1", Vec3.X), session.face("F2", Vec3.Z))))
         session.pull({ handles -> handles.first { it.direction.distanceTo(Vec3.X) < 1e-9 } }, 2.0)
         assertEquals(emptyList(), session.evaluation.problems)
-        assertEquals(42.0, session.bounds("F1").max.x, 1e-9, "the side meets the second block")
-        assertEquals(session.bounds("F2").min.x, session.bounds("F1").max.x, 1e-9)
-        assertEquals(22.0, session.bounds("F2").max.z, 1e-9, "the other picked face, not parallel, moved as far")
-        assertEquals(20.0, session.bounds("F1").max.z, 1e-9, "nothing unpicked moved")
+        assertEquals(42.0, session.bounds("F1").maxX, 1e-9, "the side meets the second block")
+        assertEquals(session.bounds("F2").minX, session.bounds("F1").maxX, 1e-9)
+        assertEquals(22.0, session.bounds("F2").maxZ, 1e-9, "the other picked face, not parallel, moved as far")
+        assertEquals(20.0, session.bounds("F1").maxZ, 1e-9, "nothing unpicked moved")
         session.undo()
-        assertEquals(40.0 to 20.0, session.bounds("F1").max.x to session.bounds("F2").max.z, "one step undoes both")
+        assertEquals(40.0 to 20.0, session.bounds("F1").maxX to session.bounds("F2").maxZ, "one step undoes both")
     }
 
     @Test
@@ -67,7 +67,7 @@ class MultiFacePullTest {
         assertEquals(2, handles.size, "an arrow on each, the code block's too")
         session.pull({ it.maxBy { handle -> handle.at.x } }, 5.0)
         assertEquals(emptyList(), session.evaluation.problems)
-        assertEquals(25.0 to 25.0, session.bounds("F1").max.z to session.bounds("F2").max.z)
+        assertEquals(25.0 to 25.0, session.bounds("F1").maxZ to session.bounds("F2").maxZ)
         val source = (session.part.feature(FeatureId("F2")).definition as CodeFeature).source
         assertTrue("box(40.mm, 40.mm, 25.mm)" in source, source)
     }
@@ -92,9 +92,9 @@ class MultiFacePullTest {
         set("30 mm")
         session.typed.end(kept = true)
         assertEquals(emptyList(), session.evaluation.problems)
-        assertEquals(30.0 to 30.0, session.bounds("F1").max.z to session.bounds("F2").max.z)
-        assertEquals(92.0, session.bounds("F2").max.x, 1e-9, "the side picked moved out as far")
+        assertEquals(30.0 to 30.0, session.bounds("F1").maxZ to session.bounds("F2").maxZ)
+        assertEquals(92.0, session.bounds("F2").maxX, 1e-9, "the side picked moved out as far")
         session.undo()
-        assertEquals(20.0 to 82.0, session.bounds("F2").max.z to session.bounds("F2").max.x)
+        assertEquals(20.0 to 82.0, session.bounds("F2").maxZ to session.bounds("F2").maxX)
     }
 }

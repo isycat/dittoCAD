@@ -148,8 +148,10 @@ private class Lines(private val part: Part, private val evaluation: Evaluation) 
     /** The plane [face] lies in as [feature] left it: null where it is not there, or not flat. */
     private fun planeOf(feature: Feature, face: FaceReference): Flat? {
         val name = FaceName(face.value)
-        val found = evaluation.featureBodies[feature.id].orEmpty().values.firstNotNullOfOrNull { body -> body.named(name) }
-        return (found?.surface as? Plane)?.frame?.let { Flat(it.origin, it.z.normalized()) }
+        // Found on the solid where it stands, its plane alone carried into the part.
+        val (volume, found) = evaluation.featureBodies[feature.id].orEmpty().values
+            .firstNotNullOfOrNull { volume -> volume.solid.named(name)?.let { volume to it } } ?: return null
+        return (found.surface as? Plane)?.frame?.let(volume::plane)?.let { Flat(it.origin, it.z.normalized()) }
     }
 }
 
@@ -192,14 +194,17 @@ private class Loops(private val part: Part, private val evaluation: Evaluation) 
 
     /**
      * The body [feature] blends as the features before it left it, before any fillet it was made together with ([joins]):
-     * null where it blends none, or more than one.
+     * null where it blends none, or more than one. Its solid where it stands: how its edges chain, by names, no rigid motion
+     * changes.
      */
     private fun before(feature: Feature): Body? {
         val id = evaluation.featureBodies[feature.id]?.keys?.singleOrNull() ?: return null
         val at = evaluation.order.indexOf(feature.id).takeIf { it > 0 } ?: return null
         val own = "${feature.id.value}["
         return evaluation.order.subList(0, at).asReversed().firstNotNullOfOrNull { step ->
-            evaluation.featureBodies[step]?.get(id)?.takeIf { body -> body.faces.none { it.name.value.startsWith(own) } }
+            evaluation.featureBodies[step]?.get(id)?.takeIf { volume ->
+                volume.solid.faces.none { it.name.value.startsWith(own) }
+            }?.solid
         }
     }
 

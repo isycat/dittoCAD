@@ -28,11 +28,11 @@ class HoleInShelledFloorTest {
     )
     private val workspace = Workspace(session)
 
-    private fun volume() = MassProperties.of(session.evaluation.bodies.getValue(BodyId("F1"))).volume
+    private fun volume() = MassProperties.of(session.evaluation.solids.getValue(BodyId("F1"))).volume
 
     @Test
     fun aHoleSketchedOnTheShelledFloorGoesAfterTheShellAndCutsTheFloor() {
-        val floor = session.evaluation.bodies.getValue(BodyId("F1")).faces
+        val floor = session.evaluation.solids.getValue(BodyId("F1")).faces
             .single { face -> face.surface is Plane && face.edges.all { abs(it.startVertex.position.z - FLOOR) < 1e-9 } }
         session.view.select(Selection.Faces(listOf(FaceKey("F1", floor))))
         assertEquals(true, workspace.runCommand(SketchCommands.SKETCH_ON))

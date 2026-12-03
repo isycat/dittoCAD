@@ -14,7 +14,7 @@ import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
 import dittocad.viewport.InPart
 import dittocad.viewport.drawnAt
-import dittocad.viewport.inPart
+import dittocad.viewport.standingAt
 
 /**
  * A place a press held still offers to snap to, where something waits for a place (owner report 630): [point], what it
@@ -45,7 +45,7 @@ internal fun Session.roundPlaces(face: FaceKey, point: Vec3, rims: List<EdgeKey>
     // Worked out where the face's volume stands, [point] gone back there, and the places carried where it is drawn: a
     // part placed among others draws its solid's own volume moved.
     val placed = view.shown.asDrawn(face)
-    val own = placed.inPart(point)
+    val own = placed.standingAt(point)
     val drawn = { at: Vec3 -> placed.drawnAt(at) }
     val nearest = rims.sortedBy { it.edge.distanceTo(own) }
     // Rims named alike, as a cylinder's two circles are, numbered nearest first; pointing at a row lights its rim.
@@ -125,7 +125,7 @@ internal fun Session.chooseInSketch(feature: FeatureId, item: SketchItem, adding
     val sketch = sketchOf(this, feature)
     val solved = evaluation.sketches[feature]
     val takes = item in mode.picked || (sketch != null && solved != null && kind.accepts(mode.picked + item, sketch, solved))
-    if (!takes) return refuse(Problem("${kind.title} takes ${kind.wants()}"))
+    if (!takes) return refuse(Problem("${kind.title} takes ${kind.wants()}", remedy = "Pick ${kind.wants()}"))
     mode.pick(item, adding = true)
     if (sketch != null && !kind.wantsMore(Picks(mode.picked, sketch))) constrainArmed(feature)
 }

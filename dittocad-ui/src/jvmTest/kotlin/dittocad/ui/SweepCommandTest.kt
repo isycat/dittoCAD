@@ -79,7 +79,7 @@ class SweepCommandTest {
         assertEquals("path 2", session.nameOf((sweep.path as PathReference.Curves).sketch))
         assertEquals(profile, (sweep.profile as ProfileDefinition.Sketched).sketch)
         assertIs<FeatureOutcome.Done>(session.evaluation.outcomes[made.id])
-        assertEquals(4.0 * 4 * 30, MassProperties.of(session.evaluation.bodies.getValue(BodyId(made.id.value))).volume, 1e-6)
+        assertEquals(4.0 * 4 * 30, MassProperties.of(session.evaluation.solids.getValue(BodyId(made.id.value))).volume, 1e-6)
     }
 
     @Test
@@ -116,7 +116,7 @@ class SweepCommandTest {
         assertIs<ProfileDefinition.Face>(sweep.profile, "the face itself, linked, as an extrusion of a face is")
         assertEquals(PathReference.Edges(listOfNotNull(edgeReferenceOf(upright))), sweep.path)
         assertIs<FeatureOutcome.Done>(session.evaluation.outcomes[made.id])
-        assertEquals(40.0 * 30 * 20, MassProperties.of(session.evaluation.bodies.getValue(BodyId(made.id.value))).volume, 1e-6)
+        assertEquals(40.0 * 30 * 20, MassProperties.of(session.evaluation.solids.getValue(BodyId(made.id.value))).volume, 1e-6)
     }
 
     @Test
@@ -129,6 +129,6 @@ class SweepCommandTest {
         assertIs<ProfileDefinition.Face>(assertIs<SweepFeature>(session.part.feature(made).definition).profile)
         session.pickEdge(made, assertNotNull(edgeReferenceOf(upright)), adding = false)
         assertIs<FeatureOutcome.Done>(session.evaluation.outcomes[made])
-        assertEquals(40.0 * 30 * 20, MassProperties.of(session.evaluation.bodies.getValue(BodyId(made.value))).volume, 1e-6)
+        assertEquals(40.0 * 30 * 20, MassProperties.of(session.evaluation.solids.getValue(BodyId(made.value))).volume, 1e-6)
     }
 }

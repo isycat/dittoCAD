@@ -56,7 +56,7 @@ class NumeratorsGarbageJvmTest {
         const val ASKED = 20_000
         const val ROUNDS = 2_000
 
-        /** What each patch's polynomials leave: 5,680 bytes measured, and 11,840 before. */
+        /** What each patch's polynomials may leave: 5,577 bytes measured since the cross product's parts are made without pairs, 11,840 before. */
         const val BYTES_EACH = 5_680L
     }
 }

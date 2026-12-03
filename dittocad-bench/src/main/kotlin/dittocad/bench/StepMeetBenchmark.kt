@@ -81,8 +81,8 @@ private class Met(val face: Face, val rims: List<Vec3>, val crossings: List<Vec3
 
 /** The box two faces share, grown as a cut grows it before it looks for their curves in it. */
 private fun shared(a: Aabb, b: Aabb): Aabb {
-    val low = Vec3(maxOf(a.min.x, b.min.x), maxOf(a.min.y, b.min.y), maxOf(a.min.z, b.min.z))
-    val high = Vec3(minOf(a.max.x, b.max.x), minOf(a.max.y, b.max.y), minOf(a.max.z, b.max.z))
+    val low = Vec3(maxOf(a.minX, b.minX), maxOf(a.minY, b.minY), maxOf(a.minZ, b.minZ))
+    val high = Vec3(minOf(a.maxX, b.maxX), minOf(a.maxY, b.maxY), minOf(a.maxZ, b.maxZ))
     val margin = ((high - low).length * SHARED_MARGIN + SHARED_FLOOR).let { Vec3(it, it, it) }
     return Aabb(low - margin, high + margin)
 }

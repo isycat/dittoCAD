@@ -68,7 +68,7 @@ object Interference {
      */
     fun of(
         document: Document,
-        bodiesOf: (PartId) -> Collection<Body>,
+        bodiesOf: (PartId) -> Collection<Volume>,
         placements: Map<PartId, Transform>,
         threshold: Real = Real.ZERO,
     ): List<Collision> = candidates(document, bodiesOf, placements, threshold = threshold).let { found ->
@@ -85,7 +85,7 @@ object Interference {
      */
     fun candidates(
         document: Document,
-        bodiesOf: (PartId) -> Collection<Body>,
+        bodiesOf: (PartId) -> Collection<Volume>,
         placements: Map<PartId, Transform>,
         meshOf: (PartId, Body) -> BodyMesh? = { _, _ -> null },
         threshold: Real = Real.ZERO,
@@ -119,7 +119,7 @@ object Interference {
      * ([MeshOverlap]); a body with no mesh is.
      */
     class Candidates internal constructor(
-        private val own: Map<PartId, List<Body>>,
+        private val volumes: Map<PartId, List<Volume>>,
         private val placements: Map<PartId, Transform>,
         /** The parts' boxes, which the next search starts from ([PartBoxes.of]). */
         val boxes: PartBoxes,
@@ -129,6 +129,9 @@ object Interference {
     ) {
         /** The pairs of parts whose boxes meet. */
         val pairs: List<Pair<PartId, PartId>> get() = boxes.pairs
+
+        // The parts' volumes laid out in their parts, which the exact search intersects ([Volume.laidOut]).
+        private val own: Map<PartId, List<Body>> = volumes.mapValues { (_, each) -> each.map(Volume::laidOut) }
 
         // How near one mesh must come to the other for the two to be intersected exactly: within what the two meshes may
         // each be off their solids, whatever the threshold, so an overlap thinner than the threshold is still found and
@@ -398,9 +401,9 @@ object Interference {
         fun likelyWork(pair: Pair<PartId, PartId>): Long {
             val (a, b) = pair
             val (atA, atB) = (placements[a] ?: Transform.IDENTITY) to (placements[b] ?: Transform.IDENTITY)
-            return own.getValue(a).sumOf { one ->
+            return volumes.getValue(a).sumOf { one ->
                 val box = placedBox(one.placedBounds(), atA)
-                own.getValue(b).filter { placedBox(it.placedBounds(), atB).overlaps(box) }.sumOf { other ->
+                volumes.getValue(b).filter { placedBox(it.placedBounds(), atB).overlaps(box) }.sumOf { other ->
                     // Each read through the solid it was moved from, which every placement of it shares: none moved for it.
                     likelyWork(one.solidRead(), atA after one.movedBy(), other.solidRead(), atB after other.movedBy())
                 }

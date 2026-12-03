@@ -77,12 +77,12 @@ class ConstructionTest {
         val evaluator = Evaluator()
         val evaluation = evaluator.evaluate(document)
         assertEquals(emptyList(), evaluation.problems)
-        assertNear(20.0 * 10.0 * 15.0, MassProperties.of(evaluation.bodies.getValue(BodyId(raised.value))).volume, "up to 15 mm")
+        assertNear(20.0 * 10.0 * 15.0, MassProperties.of(evaluation.solids.getValue(BodyId(raised.value))).volume, "up to 15 mm")
         val moved = evaluator.evaluate(document.withParameter("h", "-8 mm"))
         assertEquals(emptyList(), moved.problems)
-        val body = moved.bodies.getValue(BodyId(raised.value))
+        val body = moved.solids.getValue(BodyId(raised.value))
         assertNear(20.0 * 10.0 * 8.0, MassProperties.of(body).volume, "down to the plane below, 8 mm")
-        assertNear(-8.0, body.bounds.min.z, "the block runs down to the plane")
+        assertNear(-8.0, body.bounds.minZ, "the block runs down to the plane")
     }
 
     @Test
@@ -92,9 +92,9 @@ class ConstructionTest {
         val (withSketch, sketch) = planes.adding("ring", SketchFeature(circle))
         val document = withSketch.adding("post", ExtrudeFeature(ProfileDefinition.Sketched(sketch), "4 mm")).first
         val evaluation = evaluate(document)
-        val post = evaluation.bodies.values.single()
+        val post = evaluation.solids.values.single()
         assertNear(PI * 9.0 * 4.0, MassProperties.of(post).volume, "the post")
-        assertNear(15.0, post.bounds.min.z, "it stands on the plane")
+        assertNear(15.0, post.bounds.minZ, "it stands on the plane")
     }
 
     @Test

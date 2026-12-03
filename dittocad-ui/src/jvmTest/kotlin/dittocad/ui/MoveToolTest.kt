@@ -77,10 +77,10 @@ class MoveToolTest {
         sample.openMove(ToolHandle.MOVE)
         setContent { App(workspace) }
         dragRight(HandleName.LOCATION[0])
-        val x = boundsOf(plate).min.x - before.min.x
+        val x = boundsOf(plate).minX - before.minX
         assertTrue(x > 0.0, "dragged to the right, it moves along X: $x")
         dragRight(HandleName.LOCATION[0])
-        val further = boundsOf(plate).min.x - before.min.x
+        val further = boundsOf(plate).minX - before.minX
         assertTrue(further > x, "a second drag sets the same location: $x, then $further")
         assertEquals(features, sample.part.features.map { it.id }, "nothing added, however many drags")
         val mover = Mover.Volume(plate.creator)
@@ -135,8 +135,8 @@ class MoveToolTest {
         assertEquals(Dimension.ANGLE, quantityOf(note, emptyMap(), Dimension.ANGLE)?.dimension, "shown as an angle: $note")
         set(definitionOf("90", size.dimension))
         val turned = boundsOf(plate)
-        assertEquals(20.0, turned.max.y - turned.min.y, 1e-6, "90 typed turns it a quarter about X")
-        assertEquals(40.0, turned.max.z - turned.min.z, 1e-6)
+        assertEquals(20.0, turned.maxY - turned.minY, 1e-6, "90 typed turns it a quarter about X")
+        assertEquals(40.0, turned.maxZ - turned.minZ, 1e-6)
     }
 
     /**
@@ -153,12 +153,12 @@ class MoveToolTest {
         turn(HandleName.TURN[0], 90.0)
         // The plate, 70 x 40 x 20, turned a quarter about X through its middle: 20 deep and 40 high.
         val turned = boundsOf(plate)
-        assertEquals(20.0, turned.max.y - turned.min.y, 1e-6)
-        assertEquals(40.0, turned.max.z - turned.min.z, 1e-6)
+        assertEquals(20.0, turned.maxY - turned.minY, 1e-6)
+        assertEquals(40.0, turned.maxZ - turned.minZ, 1e-6)
         assertEquals(HandleName.TURN, handles().map { it.name }, "all three rings still show, about its own axes as they now lie")
         turn(HandleName.TURN[2], 90.0)
         val twice = boundsOf(plate)
-        assertEquals(70.0, twice.max.z - twice.min.z, 1e-6, "its own Z, after the first turn, lay along the view's Y")
+        assertEquals(70.0, twice.maxZ - twice.minZ, 1e-6, "its own Z, after the first turn, lay along the view's Y")
         assertEquals(3, plateFeature().rotation.size, "one rotation, three angles: ${plateFeature().rotation}")
         assertTrue(workspace.runKeys("Space"))
         assertEquals(ToolHandle.MOVE, sample.view.tool?.handle, "Space switches back to the arrows, never to a scale")
@@ -255,7 +255,7 @@ class MoveToolTest {
         val rings = handles()
         assertEquals(2, rings.size)
         assertTrue(rings.all { it.ring && abs(it.direction.z) <= 1e-9 }, "both in the face's plane")
-        assertTrue(rings.all { abs(it.at.z - boundsOf(plate).max.z) <= 1e-9 }, "on the face, never at the origin")
+        assertTrue(rings.all { abs(it.at.z - boundsOf(plate).maxZ) <= 1e-9 }, "on the face, never at the origin")
         val count = sample.part.features.size
         sample.beginGesture()
         sample.dragTo(null, checkNotNull(rings.first().drag(10.0)))
@@ -355,8 +355,8 @@ class MoveToolTest {
         turn(HandleName.TURN_ABOUT_LINE, 90.0)
         // The plate, 70 x 40, a quarter turned about the upright hole: 40 x 70.
         val turned = boundsOf(plate)
-        assertEquals(40.0, turned.max.x - turned.min.x, 1e-6)
-        assertEquals(70.0, turned.max.y - turned.min.y, 1e-6)
+        assertEquals(40.0, turned.maxX - turned.minX, 1e-6)
+        assertEquals(70.0, turned.maxY - turned.minY, 1e-6)
         assertEquals(listOf(HandleName.TURN_ABOUT_LINE), handles().map { it.name }, "its ring stays about the hole")
     }
 
@@ -415,7 +415,7 @@ class MoveToolTest {
         val mover = Mover.Volume(plate.creator)
         val origin = sample.originOf(mover)
         sample.dragTo(null, listOf(Change(Target.Rotation(mover, 2), "90 deg")))
-        val vertices = sample.evaluation.bodies.getValue(plate).vertices.map { it.position }
+        val vertices = sample.evaluation.solids.getValue(plate).vertices.map { it.position }
         assertTrue(vertices.any { (it - target).length < 1e-6 }, "the corner stays where it landed: $vertices")
         assertEquals(origin, sample.originOf(mover), "and the origin is as it was")
     }

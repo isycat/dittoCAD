@@ -39,16 +39,16 @@ class RoundFaceConstraintTest {
 
     private fun evaluate(part: Part): Evaluation = Evaluator().evaluate(part).also { evaluation ->
         assertEquals(emptyList(), evaluation.problems)
-        evaluation.bodies.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
+        evaluation.solids.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
     }
 
-    private fun wall(feature: String): FaceReference = evaluate(plate).bodies.getValue(BodyId("F1")).faces
+    private fun wall(feature: String): FaceReference = evaluate(plate).solids.getValue(BodyId("F1")).faces
         .single { it.surface is Cylinder && it.name.value.startsWith("$feature.") }.name.value.let(::FaceReference)
 
-    private fun cylinder(evaluation: Evaluation, wall: FaceReference) = evaluation.bodies.getValue(BodyId("F1")).faces
+    private fun cylinder(evaluation: Evaluation, wall: FaceReference) = evaluation.solids.getValue(BodyId("F1")).faces
         .single { it.name.value == wall.value }.surface as Cylinder
 
-    private fun volume(evaluation: Evaluation) = MassProperties.of(evaluation.bodies.getValue(BodyId("F1"))).volume
+    private fun volume(evaluation: Evaluation) = MassProperties.of(evaluation.solids.getValue(BodyId("F1"))).volume
 
     @Test
     fun aHoleHeldConcentricWithAWiderHoleItWouldLieInsideIsRefused() {
@@ -78,7 +78,7 @@ class RoundFaceConstraintTest {
                 ),
             ).first
             .adding("pin", hole("3 mm", "40 mm", "25 mm")).first
-        val walls = Evaluator().evaluate(bored).bodies.getValue(BodyId("F1")).faces.filter { it.surface is Cylinder }
+        val walls = Evaluator().evaluate(bored).solids.getValue(BodyId("F1")).faces.filter { it.surface is Cylinder }
         val (big, small) = listOf("F2.", "F3.").map { prefix ->
             FaceReference(walls.single { it.name.value.startsWith(prefix) }.name.value)
         }
@@ -111,11 +111,11 @@ class RoundFaceConstraintTest {
         ExtrudeFeature(ProfileDefinition.Circle(radius), "10 mm", origin = listOf(x, "20 mm", "0 mm"), operation = Operation.NewBody)
 
     private fun roundOf(evaluation: Evaluation, body: String) =
-        evaluation.bodies.getValue(BodyId(body)).faces.single { it.surface is Cylinder }
+        evaluation.solids.getValue(BodyId(body)).faces.single { it.surface is Cylinder }
 
     /** The plate's end at x = 60. */
-    private fun end(): FaceReference = evaluate(plate).bodies.getValue(BodyId("F1")).faces
-        .single { it.surface is Plane && abs((it.surface as Plane).frame.origin.x - 60.0) < 1e-9 && it.bounds.min.x > 59.0 }
+    private fun end(): FaceReference = evaluate(plate).solids.getValue(BodyId("F1")).faces
+        .single { it.surface is Plane && abs((it.surface as Plane).frame.origin.x - 60.0) < 1e-9 && it.bounds.minX > 59.0 }
         .name.value.let(::FaceReference)
 
     @Test
@@ -147,7 +147,7 @@ class RoundFaceConstraintTest {
             "round",
             BlendFeature(listOf(EdgeReference(FaceReference("F1.side0"), FaceReference("F1.top"))), radius),
         ).first
-        val was = evaluate(rounded("3 mm")).bodies.getValue(BodyId("F1"))
+        val was = evaluate(rounded("3 mm")).solids.getValue(BodyId("F1"))
         val fillet = FaceReference(Rounds.of(was).single().face.value)
         val held = rounded("3 mm").adding("size", FaceConstraintFeature(fillet, fillet, FaceConstraintKind.RADIUS, "1.5 mm")).first
         assertEquals(volume(evaluate(rounded("1.5 mm"))), volume(evaluate(held)), 1e-9, "as rounded at 1.5")

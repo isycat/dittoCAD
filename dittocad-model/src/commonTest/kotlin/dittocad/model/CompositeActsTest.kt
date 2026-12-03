@@ -13,6 +13,8 @@ import dittocad.model.document.TargetMode
 import dittocad.model.document.TargetScope
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
+import dittocad.model.evaluation.LaidOut
+import dittocad.model.evaluation.instancing
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -46,7 +48,7 @@ class CompositeActsTest {
     private fun Part.acting(element: ElementId, operation: Operation) =
         copy(elements = elements.map { if (it.id == element) it.copy(operation = operation) else it })
 
-    private fun Evaluation.volumeOf(body: String) = MassProperties.of(bodies.getValue(BodyId(body))).volume
+    private fun Evaluation.volumeOf(body: String) = MassProperties.of(solids.getValue(BodyId(body))).volume
 
     private fun Evaluation.clean() = assertTrue(problems.isEmpty(), "$problems")
 
@@ -96,7 +98,7 @@ class CompositeActsTest {
         val evaluation = Evaluator().evaluate(crossOn(Operation.Add()).first)
         evaluation.clean()
         assertEquals(setOf(BodyId("F1")), evaluation.bodies.keys, "one volume, the plate's")
-        val solid = evaluation.bodies.getValue(BodyId("F1"))
+        val solid = evaluation.solids.getValue(BodyId("F1"))
         assertEquals(1, solid.shells.size)
         assertNear(40.0 * 40.0 * 10.0 + crossArea * 30.0, evaluation.volumeOf("F1"), "the cross above and below the plate added")
     }
@@ -160,6 +162,25 @@ class CompositeActsTest {
             ).first
         val evaluation = Evaluator().evaluate(part)
         assertNear(40.0 * 40.0 * 10.0, evaluation.volumeOf("F1"), "the plate outside the composite is not cut by its child")
+    }
+
+    /**
+     * An instance of a cutting composite, placed elsewhere, cuts with its source's solids carried where it is placed: those
+     * added where they stand and the one tool laid out once for the cut, kept by no volume, joined or not.
+     */
+    @Test
+    fun anInstanceOfACompositeCutsWithItsSourcesSolidsAddedWhereTheyStand() {
+        listOf(true, false).forEach { joined ->
+            val (part, cross) = crossOn(Operation.Cut())
+            val apart = part.copy(elements = part.elements.map { if (it.id == cross) it.copy(joined = joined) else it })
+            val (instanced, instance) = apart.instancing(cross, "other cross", listOf("20 mm", "20 mm", "0 mm"))
+            val cutting = instanced.acting(instance, Operation.Cut())
+            val before = LaidOut.count
+            val evaluation = Evaluator().evaluate(cutting)
+            evaluation.clean()
+            assertEquals(before + 1, LaidOut.count, "the instance's one tool laid out, joined $joined")
+            assertNear(40.0 * 40.0 * 10.0 - 2 * crossArea * 10.0, evaluation.volumeOf("F1"), "both crosses taken out")
+        }
     }
 
     private fun assertNear(expected: Double, actual: Double, what: String) =

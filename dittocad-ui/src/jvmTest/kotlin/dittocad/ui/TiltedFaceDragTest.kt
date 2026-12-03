@@ -39,7 +39,7 @@ class TiltedFaceDragTest {
     private fun dragged(part: Part) {
         val session = Session(part, "tilted")
         val mover = Mover.Face(top)
-        fun middle() = middleOf(session.evaluation.bodies.getValue(BodyId(post.value)).faces.single { it.name.value == top.value })
+        fun middle() = middleOf(session.evaluation.solids.getValue(BodyId(post.value)).faces.single { it.name.value == top.value })
         val before = middle()
         val found = session.faceLocationIn(session.document, mover)
         val next: Document = session.faceMoved(session.document, mover, Vec3(0.0, 0.0, 4.0))

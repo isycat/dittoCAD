@@ -51,7 +51,7 @@ class FacingLinksTest {
         .adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("width", "40 mm"), "20 mm")).first
         .adding("plane", ConstructionFeature(Datum.Plane(SketchPlane.XY))).first
 
-    private fun body(evaluation: Evaluation) = evaluation.bodies.getValue(BodyId(plate.value))
+    private fun body(evaluation: Evaluation) = evaluation.solids.getValue(BodyId(plate.value))
 
     private fun faceFacing(evaluation: Evaluation, way: Vec3): Face =
         body(evaluation).faces.single { it.surface is Plane && (it.normalAt(middleOf(it)) dot way) > 1 - NEAR }
@@ -60,7 +60,7 @@ class FacingLinksTest {
     private fun linkedTo(document: Document, part: Part, way: Vec3, vararg names: List<String>): Document {
         val evaluation = Evaluator().evaluate(part)
         val face = faceFacing(evaluation, way)
-        val anchor = assertIs<Anchor.OnFace>(facePointAt(part.id, BodyId(plate.value), face, middleOf(face), evaluation.bodies))
+        val anchor = assertIs<Anchor.OnFace>(facePointAt(part.id, BodyId(plate.value), face, middleOf(face), evaluation.solids))
         return names.fold(document) { linked, held ->
             linked.linkingSnap(SnapLink(SnappedHandle(part.id, HandleOwner.Feature(plane), held), anchor))
         }
@@ -95,8 +95,8 @@ class FacingLinksTest {
         val evaluation = Evaluator().evaluate(document, part.id)
         assertEquals(emptyList(), evaluation.problems)
         val bounds = evaluation.bodies.getValue(BodyId(post.value)).bounds
-        assertEquals(4.0, bounds.max.x - bounds.min.x, NEAR, "the post runs along X from the side: $bounds")
-        assertTrue(abs(bounds.min.x - 90.0) <= NEAR || abs(bounds.max.x - 90.0) <= NEAR, "and starts on the widened side: $bounds")
+        assertEquals(4.0, bounds.maxX - bounds.minX, NEAR, "the post runs along X from the side: $bounds")
+        assertTrue(abs(bounds.minX - 90.0) <= NEAR || abs(bounds.maxX - 90.0) <= NEAR, "and starts on the widened side: $bounds")
     }
 
     @Test
@@ -125,7 +125,7 @@ class FacingLinksTest {
         val evaluation = Evaluator().evaluate(part)
         val top = faceFacing(evaluation, Vec3.Z)
         // Its middle is (width / 2, 20, 20): from the part's zero the plane's x axis turns towards it about Z.
-        val corner = assertIs<Anchor.OnFace>(facePointAt(part.id, BodyId(plate.value), top, Vec3(35.0, 20.0, 20.0), evaluation.bodies))
+        val corner = assertIs<Anchor.OnFace>(facePointAt(part.id, BodyId(plate.value), top, Vec3(35.0, 20.0, 20.0), evaluation.solids))
         val document = Document.of(
             part,
         ).linkingSnap(SnapLink(SnappedHandle(part.id, HandleOwner.Feature(plane), listOf(HandleNames.AIMING)), corner))

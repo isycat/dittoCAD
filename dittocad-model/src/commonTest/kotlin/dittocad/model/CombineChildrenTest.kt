@@ -42,7 +42,7 @@ class CombineChildrenTest {
         val evaluation = Evaluator().evaluate(tray())
         assertTrue(evaluation.problems.isEmpty(), "${evaluation.problems}")
         assertEquals(setOf(BodyId("F1"), BodyId("F3")), evaluation.bodies.keys, "the wall is added to the floor, kept under its id")
-        val floor = evaluation.bodies.getValue(BodyId("F1"))
+        val floor = evaluation.solids.getValue(BodyId("F1"))
         assertEquals(1, floor.shells.size, "one closed solid, no seam between floor and wall")
         assertNear(40.0 * 20.0 * 2.0 + 40.0 * 2.0 * 10.0, MassProperties.of(floor).volume, "both volumes, once")
     }
@@ -54,9 +54,9 @@ class CombineChildrenTest {
         val part = tray().adding("raised", ExtrudeFeature(wallTop, "3 mm")).first
         val evaluation = Evaluator().evaluate(part)
         assertTrue(evaluation.problems.isEmpty(), "${evaluation.problems}")
-        val raised = evaluation.bodies.getValue(BodyId("F4"))
+        val raised = evaluation.solids.getValue(BodyId("F4"))
         assertNear(40.0 * 2.0 * 3.0, MassProperties.of(raised).volume, "the wall's top, raised 3 mm")
-        assertNear(12.0, raised.bounds.min.z, "standing on the wall's top")
+        assertNear(12.0, raised.bounds.minZ, "standing on the wall's top")
     }
 
     @Test
@@ -73,7 +73,7 @@ class CombineChildrenTest {
             ).first
         val evaluation = Evaluator().evaluate(part)
         assertTrue(evaluation.problems.isEmpty(), "${evaluation.problems}")
-        val solid = evaluation.bodies.values.single()
+        val solid = evaluation.solids.values.single()
         assertEquals(1, solid.shells.size)
         // An L extruded has its two ends, six sides: the floor's and the wall's flush faces are one face each.
         assertEquals(8, solid.faces.size, "${solid.faces.map { it.name.value }}")

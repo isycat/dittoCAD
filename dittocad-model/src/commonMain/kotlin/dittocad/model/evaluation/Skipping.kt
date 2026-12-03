@@ -42,7 +42,7 @@ internal class Later {
      * as [bodies] and [identities] have them: none of them touched by a later step, read by one, or reaching where one
      * looked past them. Boxes are compared within [linear].
      */
-    fun leaves(changed: Set<BodyId>, bodies: Map<BodyId, Body>, identities: Map<BodyId, String>, linear: Double): Boolean {
+    fun leaves(changed: Set<BodyId>, bodies: Map<BodyId, Volume>, identities: Map<BodyId, String>, linear: Double): Boolean {
         if (readsAll || changed.any { it in touched }) return false
         return changed.all { id -> reading[id].orEmpty().all { it.holdsBeside(bodies, identities, linear, changed) } } &&
             beside.all { it.holdsBeside(bodies, identities, linear, changed) }

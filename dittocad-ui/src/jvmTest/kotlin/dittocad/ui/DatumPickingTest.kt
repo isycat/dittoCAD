@@ -141,7 +141,7 @@ class DatumPickingTest {
     fun linesAndPointsAreMadeFromTheMenuAndALineRunsOneWayAsARay() = uiTest {
         val workspace = Workspace(sample, modelDrawing = testModelDrawing())
         setContent { App(workspace) }
-        val corner = sample.evaluation.bodies.getValue(dittocad.model.document.BodyId("F1")).edges
+        val corner = sample.evaluation.solids.getValue(dittocad.model.document.BodyId("F1")).edges
             .flatMap { listOf(it.startVertex, it.endVertex) }.first { it.position == Vec3(0.0, 0.0, 20.0) }
         // Nothing picked: the line tool opens, and P in it chooses Line through point, which waits for its point.
         clickAt(pixel(Vec3(55.0, 20.0, 80.0)), MouseButton.Secondary)
@@ -171,7 +171,7 @@ class DatumPickingTest {
         assertIs<Datum.Point>((point.definition as ConstructionFeature).datum, "a plain point")
         val anchor = assertIs<Anchor.Corner>(sample.document.snapLinks.single { it.handle.of == HandleOwner.Feature(point.id) }.to)
         assertEquals(listOf(0.0, 0.0, 20.0), anchor.near)
-        assertTrue(checkNotNull(anchor.point(sample.evaluation.bodies)).distanceTo(Vec3(0.0, 0.0, 20.0)) < 1e-9, "found at the corner")
+        assertTrue(checkNotNull(anchor.point(sample.evaluation.solids)).distanceTo(Vec3(0.0, 0.0, 20.0)) < 1e-9, "found at the corner")
         assertEquals(Selection.Feature(sample.part.features.last().id), sample.view.selection, "the new point is selected")
     }
 }

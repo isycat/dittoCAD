@@ -127,8 +127,8 @@ internal class BoxTree(lows: DoubleArray, highs: DoubleArray, private val leaf: 
                     low = min(low, lows[item + axis])
                     high = max(high, highs[item + axis])
                 }
-                nodeLows[at + axis] = below(low)
-                nodeHighs[at + axis] = above(high)
+                nodeLows[at + axis] = floatBelow(low)
+                nodeHighs[at + axis] = floatAbove(high)
             }
             firsts[node] = from
             sizes[node] = until - from
@@ -169,19 +169,6 @@ internal class BoxTree(lows: DoubleArray, highs: DoubleArray, private val leaf: 
                 corners[index * AXES + 2] = at.z
             }
             return corners
-        }
-
-        /** [value] in single precision, rounded down where it is not exact. */
-        private fun below(value: Double): Float = value.toFloat().let { if (it.toDouble() > value) -upFrom(-it) else it }
-
-        /** [value] in single precision, rounded up where it is not exact. */
-        private fun above(value: Double): Float = value.toFloat().let { if (it.toDouble() < value) upFrom(it) else it }
-
-        /** The float just above [value], a finite one: kotlin.math has none for floats on every platform. */
-        private fun upFrom(value: Float): Float = when {
-            value == 0f -> Float.MIN_VALUE
-            value > 0f -> Float.fromBits(value.toRawBits() + 1)
-            else -> Float.fromBits(value.toRawBits() - 1)
         }
 
         /** How many nodes a tree of [count] items has, halved as [build] halves them. */

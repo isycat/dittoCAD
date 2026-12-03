@@ -9,6 +9,7 @@ import dittocad.model.document.FaceReference
 import dittocad.model.document.RotationAxis
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.axisOfFace
+import dittocad.model.evaluation.laidOutView
 import dittocad.model.evaluation.lineOfEdge
 import dittocad.model.evaluation.ownAxisOf
 
@@ -23,9 +24,9 @@ internal fun Session.turnAbout(pick: Pick?): Boolean {
         // A circle or an arc rotates it about the axis of the round face it bounds (report 521).
         is Pick.OnEdge -> roundAxisOf(pick.key)?.also { view.announce(AXIS_FROM_ROUND) }?.let { lineOf(it) }
             ?: pick.key.takeIf { it.isAlong(Line::class) }?.faces?.map { FaceReference(it.value) }?.sortedBy { it.value }
-                ?.takeIf { it.size == 2 }?.let { (first, second) -> lineOfEdge(EdgeReference(first, second), bodies) }
+                ?.takeIf { it.size == 2 }?.let { (first, second) -> lineOfEdge(EdgeReference(first, second), bodies.laidOutView()) }
         is Pick.OnFace -> pick.key.takeIf { it.isOn(Cylinder::class) || it.isOn(Cone::class) }
-            ?.let { axisOfFace(FaceReference(it.name.value), bodies) }?.also { view.announce(AXIS_FROM_ROUND) }
+            ?.let { axisOfFace(FaceReference(it.name.value), bodies.laidOutView()) }?.also { view.announce(AXIS_FROM_ROUND) }
         is Pick.OnDatum -> (evaluation.datums[pick.feature] as? DatumGeometry.Line)?.let { Line(it.origin, it.direction) }
         is Pick.OnVertex, null -> null
     } ?: return false
@@ -77,9 +78,9 @@ internal fun Session.axisLine(axis: RotationAxis): Line? = lineOf(axis)
 
 /** Where [about] lies in the part being edited now; null where it is not there. */
 private fun Session.lineOf(about: RotationAxis): Line? = when (about) {
-    is RotationAxis.Edge -> lineOfEdge(about.edge, evaluation.bodies)
-    is RotationAxis.OfFace -> axisOfFace(about.face, evaluation.bodies)
-    is RotationAxis.OwnAxis -> ownAxisOf(about, evaluation.bodies)
+    is RotationAxis.Edge -> lineOfEdge(about.edge, evaluation.bodies.laidOutView())
+    is RotationAxis.OfFace -> axisOfFace(about.face, evaluation.bodies.laidOutView())
+    is RotationAxis.OwnAxis -> ownAxisOf(about, evaluation.bodies.laidOutView())
     is RotationAxis.Construction -> (evaluation.datums[about.feature] as? DatumGeometry.Line)?.let { Line(it.origin, it.direction) }
     is RotationAxis.Principal, is RotationAxis.Fixed -> null
 }

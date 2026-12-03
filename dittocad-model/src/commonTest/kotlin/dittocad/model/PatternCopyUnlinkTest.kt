@@ -34,7 +34,7 @@ class PatternCopyUnlinkTest {
     private fun evaluate(part: Part): Evaluation = Evaluator().evaluate(part).also { assertEquals(emptyList(), it.problems) }
 
     private fun assertSame(before: Evaluation, was: BodyId, after: Evaluation, now: BodyId) {
-        val (old, new) = before.bodies.getValue(was) to after.bodies.getValue(now)
+        val (old, new) = before.solids.getValue(was) to after.solids.getValue(now)
         assertTrue(old.bounds.min.distanceTo(new.bounds.min) <= 1e-6 && old.bounds.max.distanceTo(new.bounds.max) <= 1e-6, "$was as $now")
         val (oldMass, newMass) = MassProperties.of(old) to MassProperties.of(new)
         assertTrue(oldMass.centroid.distanceTo(newMass.centroid) <= 1e-6, "$was's centroid as $now's")
@@ -139,7 +139,7 @@ class PatternCopyUnlinkTest {
         )
         val (part, pattern) = holed.adding("holes", PatternFeature(hole, Placement.Along(Axis.X, "20 mm"), "4", Operation.Cut()))
         val before = evaluate(part)
-        val volume = { evaluation: Evaluation -> MassProperties.of(evaluation.bodies.getValue(BodyId("F1"))).volume }
+        val volume = { evaluation: Evaluation -> MassProperties.of(evaluation.solids.getValue(BodyId("F1"))).volume }
         assertEquals(listOf(2, 3, 4), part.copiesOf(pattern, before))
         val (unlinked, copy) = assertNotNull(part.unlinkingCopy(pattern, 3, before))
         val after = evaluate(unlinked)
@@ -191,7 +191,7 @@ class PatternCopyUnlinkTest {
         val along = Placement.Along(spacing = "20 mm", along = RotationAxis.Construction(line))
         val (part, pattern) = lined.adding("holes", PatternFeature(hole, along, "3", Operation.Cut()))
         val before = evaluate(part)
-        val plateOf = { evaluation: Evaluation -> evaluation.bodies.getValue(BodyId("F1")) }
+        val plateOf = { evaluation: Evaluation -> evaluation.solids.getValue(BodyId("F1")) }
         val (unlinked, copy) = assertNotNull(part.unlinkingCopy(pattern, 3, before))
         val after = evaluate(unlinked)
         assertTrue(

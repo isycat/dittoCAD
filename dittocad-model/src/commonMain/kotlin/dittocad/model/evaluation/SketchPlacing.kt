@@ -11,7 +11,7 @@ import dittocad.model.document.FaceLink
  * that changes neither finds neither again, however many sketches the part holds.
  */
 internal class SketchPlacing {
-    private val volumes = arrayOfNulls<Body>(KEPT)
+    private val volumes = arrayOfNulls<Volume>(KEPT)
     private val planes = arrayOfNulls<Frame>(KEPT)
     private var next = 0
     private var shownBy: SketchSolve? = null
@@ -22,10 +22,11 @@ internal class SketchPlacing {
      * it was read off: a sketch is asked where it lies as each element that sweeps it applies and again as it is shown.
      */
     fun planeOn(link: FaceLink, bodies: Map<BodyId, Body>): Frame? {
-        val volume = bodies[link.body] ?: return null
-        val at = volumes.indexOfFirst { it === volume }
+        val volume = bodies.volumeOf(link.body) ?: return null
+        val at = volumes.indexOfFirst { it == volume }
         if (at >= 0) return planes[at]
-        return planeOf(link, mapOf(link.body to volume)).also {
+        // Read off the solid where it stands, the plane alone carried into the part.
+        return planeOf(link, mapOf(link.body to volume.solid))?.let(volume::plane).also {
             volumes[next] = volume
             planes[next] = it
             next = (next + 1) % KEPT

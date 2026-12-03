@@ -41,18 +41,18 @@ class SeveralFacesMoveTest {
         assertEquals(SizeField.DISTANCE, session.view.opening?.field, "its distance open to type")
         assertEquals(before + 1, session.historyLength, "one step to undo")
         assertEquals(emptyList(), session.evaluation.problems)
-        assertEquals(15.0, bounds().max.z, 1e-9, "the top 5 mm up")
-        assertEquals(45.0, bounds().max.x, 1e-9, "the right side 5 mm out")
+        assertEquals(15.0, bounds().maxZ, 1e-9, "the top 5 mm up")
+        assertEquals(45.0, bounds().maxX, 1e-9, "the right side 5 mm out")
         // Applied, each face is the block's own face moved: no element is kept for it (report 166).
         session.applyTool()
         assertEquals(emptyList(), session.part.features.filter { it.definition is FaceMoveFeature }, "no element kept")
         assertEquals(2, session.part.features.single().faceLocations.size, "the block holds both faces' places")
         assertEquals(emptyList(), session.evaluation.problems)
-        assertEquals(15.0, bounds().max.z, 1e-9, "the top still 5 mm up")
-        assertEquals(45.0, bounds().max.x, 1e-9, "the right side still 5 mm out")
+        assertEquals(15.0, bounds().maxZ, 1e-9, "the top still 5 mm up")
+        assertEquals(45.0, bounds().maxX, 1e-9, "the right side still 5 mm out")
         session.undo()
-        assertEquals(10.0, bounds().max.z, 1e-9, "one step to undo")
-        assertEquals(40.0, bounds().max.x, 1e-9)
+        assertEquals(10.0, bounds().maxZ, 1e-9, "one step to undo")
+        assertEquals(40.0, bounds().maxX, 1e-9)
     }
 
     /** One of its faces gone, the face move moves the rest; its last gone, it goes. */

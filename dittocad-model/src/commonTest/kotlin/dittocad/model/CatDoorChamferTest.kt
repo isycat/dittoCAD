@@ -18,7 +18,7 @@ class CatDoorChamferTest {
     fun rimChamferAfterShellAndFilletsBuildsAndMeshes() {
         val evaluation = Evaluator().evaluate(DocumentFormat.decode(CAT_DOOR_HANDLE).parts.single())
         assertEquals(emptyList(), evaluation.problems)
-        val refused = evaluation.bodies.values.flatMap { body ->
+        val refused = evaluation.solids.values.flatMap { body ->
             body.faces.mapNotNull { face ->
                 val mesh = Tessellator(CHORD).mesh(Body(listOf(face)))
                 (mesh as? Outcome.Failed)?.let { "${face.name}: ${it.failure.said}" }

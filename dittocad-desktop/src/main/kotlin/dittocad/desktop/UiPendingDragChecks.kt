@@ -63,7 +63,7 @@ internal fun UiRun.linkQuestion(): String {
     }
     settled(session, "the post made").takeIf { it.isNotEmpty() }?.let { fail("$name: the post: ${it.joinToString("; ")}") }
     step("framing both") { session.view.frame() }
-    val corner = step("the box's corner") { bodyOf(session, box).bounds.let { it.min.copy(z = it.max.z) } }
+    val corner = step("the box's corner") { bodyOf(session, box).bounds.let { it.min.copy(z = it.maxZ) } }
     fun ask(what: String) {
         step("picking the post") { session.view.select(Selection.Feature(post)) }
         val arrow = "$DRAG_HANDLE:${HandleName.LOCATION[0]}"

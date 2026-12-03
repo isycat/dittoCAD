@@ -94,11 +94,10 @@ interface BodyPacks {
 
 /** Runs and packs made as they are asked for: a view on a thread of its own with nothing to make them ahead. */
 class PacksMadeHere(override val mostLines: Int = MOST_LINES) : BodyPacks {
-    private val scratch = OutlineScratch()
+    // What each works in is its own and let go once it is made: none kept at rest ([RunsAhead]).
+    override fun packOf(mesh: BodyMesh): BodyPack = BodyPack.of(mesh, OutlineScratch())
 
-    override fun packOf(mesh: BodyMesh): BodyPack = BodyPack.of(mesh, scratch)
-
-    override fun runOf(meshes: List<BodyMesh>): BatchRun = BatchRun.of(meshes, scratch, mostLines)
+    override fun runOf(meshes: List<BodyMesh>): BatchRun = BatchRun.of(meshes, OutlineScratch(), mostLines)
 }
 
 /** The meshes a view uploads for [scene]'s bodies: each body's own, or the one it is a rigid move of. */

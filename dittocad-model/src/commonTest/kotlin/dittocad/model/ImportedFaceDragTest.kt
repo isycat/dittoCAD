@@ -35,7 +35,7 @@ class ImportedFaceDragTest {
 
     /** The name of the block's flat face whose outward normal is [out]. */
     private fun faceFacing(out: Vec3): FaceReference {
-        val body = Evaluator().evaluate(imported.first).bodies.values.single()
+        val body = Evaluator().evaluate(imported.first).solids.values.single()
         val face = body.faces.single { face ->
             face.surface is Plane && (face.normalAt(face.edges.first().midpoint) dot out) > 1.0 - 1e-9
         }

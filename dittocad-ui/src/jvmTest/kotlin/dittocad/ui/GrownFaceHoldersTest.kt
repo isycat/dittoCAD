@@ -38,12 +38,12 @@ class GrownFaceHoldersTest {
 
     private fun shown(document: Document) = session.change(assertNotNull(document.partsById[session.active]))
 
-    private fun topFace(): Face = session.evaluation.bodies.getValue(BodyId(post.value)).faces.single { it.name.value == "F1.top" }
+    private fun topFace(): Face = session.evaluation.solids.getValue(BodyId(post.value)).faces.single { it.name.value == "F1.top" }
 
     @Test
     fun aFaceMovedOnAGrownVolumeMovesAsFarAsItIsDragged() {
         shown(session.faceMoved(session.document, top, Vec3(0.0, 0.0, 4.0)))
-        assertEquals(24.0, session.evaluation.bodies.getValue(BodyId(post.value)).bounds.max.z, 1e-9, "its top 4 mm up")
+        assertEquals(24.0, session.evaluation.bodies.getValue(BodyId(post.value)).bounds.maxZ, 1e-9, "its top 4 mm up")
         val found = session.faceLocationIn(session.document, top)
         assertTrue((found - Vec3(0.0, 0.0, 4.0)).length <= 1e-9, "where the view finds it moved: $found")
     }

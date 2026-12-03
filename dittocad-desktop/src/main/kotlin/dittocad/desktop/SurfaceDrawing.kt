@@ -1,10 +1,15 @@
 package dittocad.desktop
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.awt.SwingPanel
-import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import dittocad.render.PresentTimes
 import dittocad.render.SurfaceAsked
 import dittocad.render.SurfacePicture
@@ -160,24 +165,65 @@ private class WindowSurface(private val window: () -> Window?) : ModelSurface {
     }
 
     /**
-     * An empty see-through panel where the viewport is: Compose leaves its layer clear there, so the window's own
-     * surface, where the model is, shows through, under everything the viewport draws.
+     * The see-through panel over the model's place, made once for the window and added to Compose's own panel under its
+     * layer, where Compose's Swing interop puts one: not through SwingPanel, whose bridge schedules an update on every
+     * placement of the viewport and of everything round it, and paints the whole window again after each, a wait of
+     * about a refresh on the window's thread with every click that opened or closed a panel (PERF-18).
+     */
+    private var hole: Hole? = null
+
+    /** Whether a viewport shows the model now: the hole calls for the last frame again only then. */
+    private var hosted = false
+
+    private fun holeIn(window: Window): Hole? = hole ?: findLayer(window)?.parent?.let { pane ->
+        Hole { if (hosted) view?.again() }.apply {
+            isOpaque = false
+            isEnabled = false
+            isFocusable = false
+            // At the end of its layer, as Compose's interop adds one: under Compose's own layer.
+            pane.add(this)
+            hole = this
+        }
+    }
+
+    /**
+     * Where the viewport is: Compose leaves its layer clear there, so the window's own surface, where the model is, shows
+     * through, under everything the viewport draws. The hole is moved only when the viewport has moved: Swing paints
+     * the window again for a move, never for a viewport placed where it was.
      */
     @Composable
-    override fun Host(modifier: Modifier) = SwingPanel(
-        // It takes no pointer, key or focus: those stay the viewport's.
-        factory = {
-            Hole { view?.again() }.apply {
-                isOpaque = false
-                isEnabled = false
-                isFocusable = false
-            }
-        },
-        modifier = modifier.onGloballyPositioned {
-            val bounds = it.boundsInWindow()
-            place = Rectangle(bounds.left.roundToInt(), bounds.top.roundToInt(), bounds.width.roundToInt(), bounds.height.roundToInt())
-        },
-    )
+    override fun Host(modifier: Modifier) {
+        val density = LocalDensity.current.density
+        DisposableEffect(Unit) {
+            hosted = true
+            onDispose { hosted = false }
+        }
+        Box(
+            modifier.drawBehind { drawRect(Color.Black, blendMode = BlendMode.Clear) }.onGloballyPositioned { laid ->
+                val bounds = laid.boundsInRoot()
+                val shown = window() ?: return@onGloballyPositioned
+                val found = holeIn(shown) ?: return@onGloballyPositioned
+                val pane = found.parent ?: return@onGloballyPositioned
+                // Compose's root is its panel's corner: the panel's place in the window, summed from its parents, which
+                // asks the screen nothing.
+                val (x, y) = generateSequence<java.awt.Component>(pane) { it.parent }.takeWhile { it !is Window }
+                    .fold(0 to 0) { (x, y), part -> x + part.x to y + part.y }
+                place = Rectangle(
+                    (x * density + bounds.left).roundToInt(),
+                    (y * density + bounds.top).roundToInt(),
+                    bounds.width.roundToInt(),
+                    bounds.height.roundToInt(),
+                )
+                val inPane = Rectangle(
+                    (bounds.left / density).roundToInt(),
+                    (bounds.top / density).roundToInt(),
+                    (bounds.width / density).roundToInt(),
+                    (bounds.height / density).roundToInt(),
+                )
+                if (found.bounds != inPane) found.bounds = inPane
+            },
+        )
+    }
 }
 
 /**

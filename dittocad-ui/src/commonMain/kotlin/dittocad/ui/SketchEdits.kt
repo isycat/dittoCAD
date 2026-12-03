@@ -22,7 +22,9 @@ import dittocad.model.document.SketchPlane
 import dittocad.model.document.SketchPointId
 import dittocad.model.document.SweepFeature
 import dittocad.model.evaluation.isWithin
+import dittocad.model.evaluation.laidOutView
 import dittocad.model.evaluation.levelFor
+import dittocad.model.evaluation.planeAmong
 import dittocad.model.evaluation.planeOf
 import kotlin.math.abs
 import kotlin.math.sign
@@ -58,8 +60,11 @@ fun Session.openSketch(sketch: FeatureId) {
     view.select(Selection.Feature(sketch))
     view.sketch.open(sketch)
     val frame = evaluation.sketches[sketch]?.frame ?: sketchOf(this, sketch)?.let { definition ->
-        definition.face?.let { planeOf(it, evaluation.bodies.values) }
-            ?: definition.faceLink?.let { link -> planeOf(FaceReference(link.made), listOfNotNull(evaluation.bodies[link.body])) }
+        // Read off each solid where it stands, the plane alone carried into the part.
+        definition.face?.let { planeAmong(it, evaluation.bodies.laidOutView()) }
+            ?: definition.faceLink?.let { link ->
+                planeAmong(FaceReference(link.made), evaluation.bodies.filterKeys { it == link.body }.laidOutView())
+            }
             ?: runCatching { planeOf(definition, evaluation.parameters.inScope) }.getOrNull()
     }
     // Facing it, with its x axis to the right, so what it holds level reads level.

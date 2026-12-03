@@ -68,7 +68,7 @@ class AddTest {
 
     /** Every body meshes, and each mesh encloses the body's volume to within what its chord tolerance allows. */
     private fun assertMeshes(evaluation: Evaluation, what: String) {
-        evaluation.bodies.forEach { (id, body) ->
+        evaluation.solids.forEach { (id, body) ->
             val mesh = Tessellator(CHORD).mesh(body)
             assertTrue(mesh is Outcome.Done, "$what: $id does not mesh: $mesh")
             val exact = MassProperties.of(body).volume
@@ -88,9 +88,9 @@ class AddTest {
         val (document, boss) = sample.adding("stray boss", stray)
         val evaluation = Evaluator().evaluate(document)
         assertEquals(emptyList(), evaluation.problems, "an add needs nothing to add to")
-        val made = evaluation.bodies.getValue(BodyId(boss.value))
+        val made = evaluation.solids.getValue(BodyId(boss.value))
         assertEquals(1000.0, MassProperties.of(made).volume, 1e-9, "its own volume, as a new body's")
-        assertEquals(60.0, made.bounds.min.z, 1e-9)
+        assertEquals(60.0, made.bounds.minZ, 1e-9)
         assertEquals(3, evaluation.bodies.size, "the plate and the block as before, and the add's own")
     }
 
@@ -98,7 +98,7 @@ class AddTest {
     fun aCylinderOnThePlatesCornerAndTallerThanItAddsAndMeshes() {
         val evaluation = added(10.0, 0.0 to 0.0, 0.0, 30.0)
         assertEquals(emptyList(), evaluation.problems)
-        val plate = evaluation.bodies.getValue(BodyId("F1"))
+        val plate = evaluation.solids.getValue(BodyId("F1"))
         // The plate less the half of the hole inside it, and the cylinder less the quarter of it inside the plate.
         val expected = 70.0 * 40.0 * 20.0 - PI * 8.0 * 8.0 / 2 * 20.0 + PI * 10.0 * 10.0 * 30.0 - PI * 10.0 * 10.0 / 4 * 20.0
         val volume = MassProperties.of(plate).volume

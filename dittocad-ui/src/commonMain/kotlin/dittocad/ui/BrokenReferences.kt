@@ -12,6 +12,7 @@ import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.faceLinks
 import dittocad.model.evaluation.faces
+import dittocad.model.evaluation.laidOutView
 import dittocad.model.evaluation.linkTo
 import dittocad.model.evaluation.makerOf
 import dittocad.viewport.FaceKey
@@ -25,7 +26,7 @@ internal fun Session.goneFacesOf(feature: Feature): List<FaceReference> {
     val definition = feature.definition
     val read = (definition.facesRead + definition.facesMoved).distinct()
     if (read.isEmpty()) return emptyList()
-    val faces = KeptNames.of(evaluation.bodies)
+    val faces = KeptNames.of(evaluation.bodies.laidOutView())
     // A face read by link is found again by its link ([goneLinksOf]).
     val linked = feature.faceLinks.map { FaceReference(it.made) }.toSet()
     return read.filter { reference ->
@@ -57,7 +58,8 @@ private object KeptNames {
  * the user picks.
  */
 internal fun Session.goneLinksOf(feature: Feature): List<FaceLink> = feature.faceLinks.distinct().filter { link ->
-    link.faces(evaluation.bodies).isEmpty() && !suppressedMaker(link.made) && part.featureOrNull(link.body.creator)?.suppressed != true &&
+    link.faces(evaluation.bodies.laidOutView()).isEmpty() && !suppressedMaker(link.made) &&
+        part.featureOrNull(link.body.creator)?.suppressed != true &&
         feature.definition.relinking(link, FaceLink(link.body, link.made + MOVED)) != feature.definition
 }
 

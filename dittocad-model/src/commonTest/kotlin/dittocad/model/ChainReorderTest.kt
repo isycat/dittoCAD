@@ -57,7 +57,7 @@ class ChainReorderTest {
 
     private fun only(evaluation: Evaluation): Body {
         assertTrue(evaluation.problems.isEmpty(), "${evaluation.problems}")
-        return evaluation.bodies.values.single()
+        return evaluation.solids.values.single()
     }
 
     /** That [moved] makes what [built] does: the same faces, by name, and the same volume and area. */

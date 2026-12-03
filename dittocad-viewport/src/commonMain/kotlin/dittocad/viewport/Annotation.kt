@@ -97,7 +97,7 @@ sealed interface Annotation {
  */
 fun annotate(key: FaceKey, view: Vec3, tolerance: Tolerance = Tolerance.DEFAULT, notation: Notation = Notation.DEFAULT): List<Annotation> {
     val face = key.face
-    val own = key.inPartAlong(view)
+    val own = key.standingAlong(view)
     val edges = face.edges.mapNotNull { edge -> edgeSize(face, edge, own, tolerance, notation) }
     val surface = when (val shape = face.surface) {
         is Plane -> Annotation.Note(

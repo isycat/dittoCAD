@@ -57,12 +57,13 @@ private fun frozenTies(datum: Datum): List<Tie>? = when (datum) {
 private fun onFaceTies(part: PartId, datum: Datum.OnFace, plane: DatumGeometry.Plane, bodies: Map<BodyId, Body>): List<Tie>? {
     // Across the face it is placed by plain lengths, which a place on the face keeps; its offset out stays as written.
     if (datum.origin.take(2).any { plainLength(it) == null }) return null
-    val face = datum.link.faces(bodies).firstOrNull() ?: return null
-    val surface = face.surface as? Plane ?: return null
+    // The face read where its solid stands; the plane's points carried there to find where on it they lie.
+    val standing = datum.link.firstStanding(bodies) ?: return null
+    val surface = standing.face.surface as? Plane ?: return null
     val frame = plane.frame
     val normal = frame.z.normalized()
-    val foot = frame.origin - normal * (normal dot (frame.origin - surface.frame.origin))
-    fun on(point: Vec3) = surface.parameters(point).let { Anchor.OnFace(part, datum.link, listOf(it.x, it.y)) }
+    val foot = frame.origin - normal * (normal dot (frame.origin - standing.on.point(surface.frame.origin)))
+    fun on(point: Vec3) = surface.parameters(standing.on.back(point)).let { Anchor.OnFace(part, datum.link, listOf(it.x, it.y)) }
     val at = on(foot)
     return listOf(
         Tie(listOf(HandleNames.FACING), at),
@@ -74,10 +75,11 @@ private fun onFaceTies(part: PartId, datum: Datum.OnFace, plane: DatumGeometry.P
 
 private fun onAxisTies(part: PartId, datum: Datum.OnAxis, bodies: Map<BodyId, Body>): List<Tie>? {
     if (datum.runs != Direction.BOTH) return null
-    val cylinder = datum.link.faces(bodies).firstOrNull()?.surface as? Cylinder ?: return null
+    val standing = datum.link.firstStanding(bodies) ?: return null
+    val cylinder = standing.face.surface as? Cylinder ?: return null
     val axis = Anchor.OnFace(part, datum.link, listOf(0.0, 0.0))
     // Through the axis where it crosses the model's plane most square to it, which moves with the axis.
-    val way = cylinder.frame.z.normalized()
+    val way = standing.on.direction(cylinder.frame.z).normalized()
     val plane = PRINCIPAL.minBy { (normal, _) -> 1 - abs(normal dot way) }.second
     val crossing = Anchor.Meeting(part, listOf(axis, Anchor.OnPlane(part, plane, listOf(0.0, 0.0, 0.0))))
     return listOf(Tie(listOf(HandleNames.FACING), axis), Tie(HandleNames.LOCATION.take(2), crossing))

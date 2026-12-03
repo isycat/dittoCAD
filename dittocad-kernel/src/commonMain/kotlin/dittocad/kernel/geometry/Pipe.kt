@@ -446,6 +446,61 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
         super.extremes(axes, from, to)
     }
 
+    /**
+     * The parameters between [from] and [to] where a plane of [normal], [offset] its signed distance, may be crossed:
+     * the ends of each stretch that reaches near the plane and where the contact turns back along [normal] within it.
+     * A stretch strays from its chord by no more than [Stretch.stray], so one whose ends lie further than that to one
+     * side keeps to that side and is not searched.
+     */
+    internal fun stopsAcross(normal: Vec3, offset: (Vec3) -> Double, from: Double, to: Double): List<Double> {
+        if (from >= to) return emptyList()
+        val tangent = tangentsMeasured()
+        val rate = { t: Double -> tangent(t) dot normal }
+        val scale = normal.length
+        return stretches(from to to).flatMap { piece ->
+            val (before, after) = offset(piece.start) to offset(piece.end)
+            val stray = piece.stray * scale
+            if (minOf(before, after) > stray || maxOf(before, after) < -stray) {
+                emptyList()
+            } else {
+                listOf(piece.from) +
+                    rootsOfRate(piece.from to rate(piece.from), piece.to to rate(piece.to), piece.bend, turn = ::chordTurn, rate = rate) +
+                    piece.to
+            }
+        }.filter { it > from && it < to }.distinct().sorted()
+    }
+
+    /**
+     * A stretch of the contact from [from] to [to], whose points there are [start] and [end], its tangent turning by at
+     * most [bend]: within [PIECE_BEND] it strays from its chord by no more than its bend times its arc over eight; past
+     * it, as a stretch no longer than the tolerance may stay, it may stray anywhere.
+     */
+    private class Stretch(val from: Double, val to: Double, val bend: Double, val start: Vec3, val end: Vec3) {
+        val stray: Double =
+            if (bend <= PIECE_BEND) bend * start.distanceTo(end) * ARC_PER_CHORD / 8 else Double.POSITIVE_INFINITY
+    }
+
+    /**
+     * The [pieces] over a span, each halved, bounded anew, until it turns within [PIECE_BEND] or is no longer than the
+     * tolerance: the same for every plane, so worked out once for the last few spans asked.
+     */
+    private fun stretches(over: Pair<Double, Double>): List<Stretch> = split.firstOrNull { it.first == over }?.second
+        ?: pieces(over).flatMap { (from, to, bend) -> halvedTill(Stretch(from, to, bend, point(from), point(to))) }.also { found ->
+            split = (listOf(over to found) + split).take(PIECES_KEPT)
+        }
+
+    private fun halvedTill(stretch: Stretch): List<Stretch> {
+        if (stretch.bend <= PIECE_BEND || stretch.start.distanceTo(stretch.end) <= Tolerance.DEFAULT.linear) return listOf(stretch)
+        val middle = (stretch.from + stretch.to) / 2
+        val at = point(middle)
+        return halvedTill(Stretch(stretch.from, middle, bendOver(stretch.from, middle), stretch.start, at)) +
+            halvedTill(Stretch(middle, stretch.to, bendOver(middle, stretch.to), at, stretch.end))
+    }
+
+    // The stretches of the last few spans asked: an edge's own span is asked again by every scan across its face.
+    @Volatile
+    private var split: List<Pair<Pair<Double, Double>, List<Stretch>>> = emptyList()
+
     private fun extremesOver(
         axis: Vec3,
         pieces: List<Triple<Double, Double, Double>>,
@@ -661,6 +716,7 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
     private companion object {
         const val PIECES = 64
         const val PIECES_KEPT = 4
+
         const val PARAMETER_STEPS = 16
 
         /** Where the spine moves a 64th of a turn over a piece its Hessian there is taken as at most this much above its ends'. */

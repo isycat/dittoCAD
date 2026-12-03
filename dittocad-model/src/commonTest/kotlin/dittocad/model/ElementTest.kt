@@ -77,8 +77,8 @@ class ElementTest {
         val evaluation = Evaluator().evaluate(bracket())
         assertTrue(evaluation.problems.isEmpty(), "${evaluation.problems}")
         assertEquals(listOf(disc), evaluation.targetsOf(FeatureId("F3"))?.decisions?.map { it.body }, "the bore considers the disc alone")
-        assertNear(plateVolume, MassProperties.of(evaluation.bodies.getValue(plate)).volume, "the plate under the bore stays whole")
-        assertNear(discVolume, MassProperties.of(evaluation.bodies.getValue(disc)).volume, "the bore goes through the disc")
+        assertNear(plateVolume, MassProperties.of(evaluation.solids.getValue(plate)).volume, "the plate under the bore stays whole")
+        assertNear(discVolume, MassProperties.of(evaluation.solids.getValue(disc)).volume, "the bore goes through the disc")
         assertEquals(
             listOf(FeatureId("F2"), FeatureId("F3"), FeatureId("F1"), FeatureId("F4")),
             evaluation.order,
@@ -90,8 +90,8 @@ class ElementTest {
     fun aCutAroundAnElementReachesItsBodiesAndTheElementKeepsItsOwnResult() {
         val evaluation = Evaluator().evaluate(notched(bracket()))
         assertEquals(listOf(disc), evaluation.targetsOf(FeatureId("F5"))?.targets)
-        val own = MassProperties.of(evaluation.elementBodies.getValue(boss).getValue(disc)).volume
-        val cut = MassProperties.of(evaluation.bodies.getValue(disc)).volume
+        val own = MassProperties.of(evaluation.elementSolids.getValue(boss).getValue(disc)).volume
+        val cut = MassProperties.of(evaluation.solids.getValue(disc)).volume
         assertNear(discVolume, own, "the element's own result is before the notch")
         assertTrue(cut < own - 1.0, "the part's disc is notched: $cut against $own")
     }
@@ -150,7 +150,7 @@ class ElementTest {
         assertEquals(null, document.features.single().element)
         assertEquals(emptyList(), document.elements)
         assertEquals(document, DocumentFormat.decode(DocumentFormat.encode(Document.of(document))).parts.single())
-        assertNear(19200.0, MassProperties.of(Evaluator().evaluate(document).bodies.getValue(plate)).volume, "it evaluates as before")
+        assertNear(19200.0, MassProperties.of(Evaluator().evaluate(document).solids.getValue(plate)).volume, "it evaluates as before")
     }
 
     private fun assertNear(expected: Double, actual: Double, what: String) {

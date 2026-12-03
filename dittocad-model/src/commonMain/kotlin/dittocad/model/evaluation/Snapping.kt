@@ -40,7 +40,7 @@ object Snapping {
      */
     fun snapped(
         document: Document,
-        bodiesOf: (PartId) -> Collection<Body>,
+        bodiesOf: (PartId) -> Collection<Volume>,
         parameters: Map<String, Quantity>,
         pull: Pull,
         reach: Double,
@@ -57,7 +57,7 @@ object Snapping {
         val step = Step(scope, moving, placedMine, dragging::joined, reach)
         // The nearest first; where as near, in the order weighing every pair took them in: the part's own faces, then
         // the other parts', each in the order of the parts, their volumes and their faces.
-        val fits = near.flatMap { other -> mine.withIndex().flatMap { (index, body) -> step.fitsWith(index, body, other) } }
+        val fits = near.flatMap { other -> mine.withIndex().flatMap { (index, volume) -> step.fitsWith(index, volume, other) } }
             .sortedWith(BY_NEAREST)
             .map { Triple(it.that, it.one, it.fit) }
         return fits.take(TRIED).firstNotNullOfOrNull { (other, one, fit) ->
@@ -90,15 +90,17 @@ object Snapping {
          * faces only those that could come within reach of that volume, by kind; of that volume's only those of the
          * kinds each can fit, near enough for any fit with it.
          */
-        fun fitsWith(index: Int, body: Body, near: SnapScope.Near): List<Fit> {
+        @OptIn(RawPlacing::class)
+        fun fitsWith(index: Int, volume: Volume, near: SnapScope.Near): List<Fit> {
+            val (body, placed) = volume.solid to (volume.own?.let(placedMine::after) ?: placedMine)
             val theirs = scope.facesOf(near.body)
-            val local = Interference.placedBox(Interference.placedBox(near.body.bounds, near.at), placedMine.inverse())
+            val local = Interference.placedBox(Interference.placedBox(near.body.bounds, near.at), placed.inverse())
             return scope.facesOf(body).flatMap { (kind, own) ->
                 val widest = kind.fits.maxOf { theirs[it]?.widest ?: 0.0 }
                 own.tree.overlapping(local, 2.0 * (widest + reach)).flatMap { at ->
-                    val one = look(moving, own.faces[at], placedMine) ?: return@flatMap emptyList()
+                    val one = look(moving, own.faces[at], placed) ?: return@flatMap emptyList()
                     val mine = Place(0, index, own.indices[at])
-                    val inOther = Interference.placedBox(Interference.placedBox(one.face.bounds, placedMine), near.at.inverse())
+                    val inOther = Interference.placedBox(Interference.placedBox(one.face.bounds, placed), near.at.inverse())
                     kind.fits.mapNotNull(theirs::get).flatMap { faces ->
                         faces.tree.overlapping(inOther, 2.0 * (one.face.spread + reach)).mapNotNull { found ->
                             val that = look(near.part, faces.faces[found], near.at) ?: return@mapNotNull null

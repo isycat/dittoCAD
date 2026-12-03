@@ -20,6 +20,7 @@ import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.Joined
 import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.Pull
+import dittocad.model.evaluation.Volume
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -57,7 +58,7 @@ class DraggingTest {
         if (part.value.startsWith("A")) plateBodies else pinBodies
     }
 
-    private fun round(bodies: Collection<Body>) = bodies.flatMap { it.faces }.first { it.surface is Cylinder }.name.value
+    private fun round(volumes: Collection<Volume>) = volumes.flatMap { it.solid.faces }.first { it.surface is Cylinder }.name.value
 
     private fun plateOf(pair: Int) = PartId("A$pair")
 

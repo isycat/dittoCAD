@@ -6,6 +6,7 @@ import dittocad.kernel.check.Finding
 import dittocad.kernel.construct.Heals
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.chainedLoops
+import dittocad.kernel.construct.pairs
 import dittocad.kernel.construct.smoothAlong
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.FailureException
@@ -98,7 +99,10 @@ object Blends {
         overSmallerRounds(body, picked, radius, name, tolerance)?.let { return@outcomeOf it }
         val smooth = smoothOf(body, picked, tolerance)
         if (smooth.isEmpty()) {
-            return@outcomeOf inside(body, picked, Section.Round(radius), tolerance) { blended(body, picked, it, name, tolerance) }
+            val made = outcomeOf { inside(body, picked, Section.Round(radius), tolerance) { blended(body, picked, it, name, tolerance) } }
+            // Where the ball cannot rest inside an inside corner's tighter round it runs along, and the corner is not built
+            // otherwise, the round is made again with it, the fillet easing into it.
+            return@outcomeOf (made as? Outcome.Done)?.value ?: overTighterRounds(body, picked, radius, name, tolerance) ?: made.orFail()
         }
         val resized = rounder(body, smooth, radius, tolerance)
         val rest = (picked - smooth.mapTo(HashSet()) { it.first }).flatMap { edge ->
@@ -141,6 +145,49 @@ object Blends {
         // The fillets beside each strip come off, the smaller one among them, and go back once these are made.
         return Rounds.around(body, smaller.mapTo(HashSet()) { it.strip.name }, tolerance) { bare ->
             fillet(bare, sides.flatMap { (a, b) -> edgesBetween(bare, a, b) }.distinct(), radius, name, tolerance)
+        }.orFail()
+    }
+
+    /**
+     * Fillets of [picked] where one runs along a fillet tighter than its ball, on the side the ball would roll in, as a
+     * foot round run on round an inside corner's tighter upright round: no ball of the fillet rests inside that round.
+     * Those rounds come off and are made again with the fillets, each at its own radius and under its own name, so a
+     * fillet running on smoothly into one eases down to its size ([EasedRun]). Null where none runs along such a round.
+     */
+    private fun overTighterRounds(body: Body, picked: List<Edge>, radius: Double, name: String, tolerance: Tolerance): Body? {
+        val section = Section.Round(radius)
+        val tight = picked.flatMap { edge ->
+            val users = body.usesOf[edge].orEmpty().takeIf { it.size == 2 } ?: return@flatMap emptyList()
+            val rolls = users.none { (face, _) -> face.surface.let { it is Cylinder && it.radius < radius - tolerance.linear } } ||
+                tried { RollingBall(edge, users, section, name, tolerance) } != null
+            if (rolls) {
+                emptyList()
+            } else {
+                users.map { it.first.name }.filter { face ->
+                    Rounds.roundOf(body, face, tolerance)?.let { round -> !round.arc.convex && round.radius < radius } == true
+                }
+            }
+        }.toSet().ifEmpty { return null }
+        val sides = picked.map { edge -> body.facesOn(edge).map(Face::name) }.filter { (a, b) -> a !in tight && b !in tight }
+        val rounds = Rounds.withSwept(body, tolerance).filter { it.face in tight }
+        return Rounds.around(body, tight, tolerance, Rounds.sharpAround(body, tight, tolerance, Rounds.Taken.THESE)) { bare ->
+            outcomeOf {
+                val own = sides.flatMap { (a, b) -> edgesBetween(bare, a, b) }.associateWith { radius }
+                val under = rounds.flatMap { round ->
+                    round.pairs().flatMap { (a, b) -> edgesBetween(bare, a, b).map { it to round } }
+                }
+                val made = filletEach(bare, own + under.associate { (edge, round) -> edge to round.radius }, name, tolerance).orFail()
+                val renamed = under.associate { (edge, round) ->
+                    bare.facesOn(edge).map { it.name.value }.sorted().joinToString("|", "$name[", "]") to round.face
+                }
+                Body(
+                    made.faces.map { face ->
+                        val was = renamed[face.name.value.substringBefore('#')] ?: return@map face
+                        Face(face.surface, face.forward, face.loops, was, face.origins)
+                    },
+                    made.motion,
+                )
+            }
         }.orFail()
     }
 
@@ -299,9 +346,9 @@ object Blends {
 
     /** How far [point] lies outside [box]. */
     private fun outside(box: Aabb, point: Vec3): Double = Vec3(
-        maxOf(box.min.x - point.x, 0.0, point.x - box.max.x),
-        maxOf(box.min.y - point.y, 0.0, point.y - box.max.y),
-        maxOf(box.min.z - point.z, 0.0, point.z - box.max.z),
+        maxOf(box.minX - point.x, 0.0, point.x - box.maxX),
+        maxOf(box.minY - point.y, 0.0, point.y - box.maxY),
+        maxOf(box.minZ - point.z, 0.0, point.z - box.maxZ),
     ).length
 
     /**
@@ -681,12 +728,18 @@ private class BlendBuild(
         // A ball ending where it rolls off a face is handed on there to the blend past the step ([OverStep]).
         val handed = joints.filterValues { joint -> joint.contacts.keys.map { it.first }.distinct().size > 1 }.keys +
             steps.flatMap { it.ends }
+        // A smooth edge from a corner of the blended edges, as a round's rail on the wall it runs on into, is rolled across
+        // there where the run of blended edges turns past a short one.
+        val corners = chosen.flatMapTo(HashSet()) { listOf(it.startVertex, it.endVertex) }
         // A ball handed on at a corner rolls as far as the corner ends it, where it touches the faces there.
         balls.values.forEach { ball ->
             val endsAt = listOf(ball.edge.startVertex, ball.edge.endVertex).filter { it in handed }.associateWith { corner ->
                 joints.getValue(corner).contacts.filterKeys { it.first === ball.edge }.values.map { it.position }
             }.filterValues { it.isNotEmpty() }.mapValues { (_, touching) -> touching.reduce(Vec3::plus) / touching.size.toDouble() }
-            ball.requireRoom(rolledAcross, handed, endsAt)
+            ball.requireRoom(rolledAcross, handed, endsAt) { edge ->
+                (edge.startVertex in corners || edge.endVertex in corners) &&
+                    body.facesOn(edge).let { faces -> faces.size == 2 && smoothAlong(edge, faces[0], faces[1], tolerance) }
+            }
         }
         // A face whose whole boundary closes to an apex is gone, and so is a ring a ball rolls over.
         val faces = body.faces.filter { face -> face !in buried }.filter { face ->
@@ -1017,7 +1070,7 @@ private class BlendBuild(
         if (same.size == 1) {
             same
         } else {
-            same.sortedWith(compareBy({ it.bounds.min.x }, { it.bounds.min.y }, { it.bounds.min.z }))
+            same.sortedWith(compareBy({ it.bounds.minX }, { it.bounds.minY }, { it.bounds.minZ }))
                 .mapIndexed { index, face -> Face(face.surface, face.forward, face.loops, FaceName("$base#$index")) }
         }
     }

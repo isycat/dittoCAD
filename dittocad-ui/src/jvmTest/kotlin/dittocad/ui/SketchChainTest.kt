@@ -32,6 +32,7 @@ import dittocad.model.evaluation.linksOf
 import dittocad.viewport.Camera
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Picking
+import dittocad.viewport.drawnAt
 import kotlin.math.PI
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -307,9 +308,10 @@ class SketchChainTest {
         assertEquals(frame, checkNotNull(session.evaluation.sketches[sketch]).frame)
     }
 
+    /** The middle of [face]'s corners where it is drawn: a pattern's copy is its source's solid plus its place. */
     private fun centreOf(face: FaceKey): Vec3 {
         val corners = face.face.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }
-        return corners.fold(Vec3.ZERO) { sum, corner -> sum + corner } / corners.size.toDouble()
+        return face.drawnAt(corners.fold(Vec3.ZERO) { sum, corner -> sum + corner } / corners.size.toDouble())
     }
 
     private fun lookingDownAt(point: Vec3) =
@@ -334,7 +336,7 @@ class SketchChainTest {
     }.values
 
     private fun volume(feature: FeatureId) =
-        dittocad.kernel.check.MassProperties.of(checkNotNull(session.evaluation.bodies[BodyId(feature.value)])).volume
+        dittocad.kernel.check.MassProperties.of(checkNotNull(session.evaluation.solids[BodyId(feature.value)])).volume
 
     /** A 20 by 10 mm rectangle from the origin, far from the model, its width a dimension where [dimensioned], extruded 10 mm. */
     private fun sketchedBox(dimensioned: Boolean, height: String = "10 mm"): Pair<FeatureId, FeatureId> {

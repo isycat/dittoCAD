@@ -65,9 +65,9 @@ class FrozenInElementTest {
         },
     )
 
-    private fun Part.bodyOf(feature: FeatureId): Body = evaluate(this).bodies.getValue(BodyId(feature.value))
+    private fun Part.bodyOf(feature: FeatureId): Body = evaluate(this).solids.getValue(BodyId(feature.value))
 
-    private fun Part.only(): Body = evaluate(this).bodies.values.single()
+    private fun Part.only(): Body = evaluate(this).solids.values.single()
 
     private fun assertSameBounds(expected: Body, actual: Body, what: String) = assertTrue(
         expected.bounds.min.distanceTo(actual.bounds.min) <= 1e-9 && expected.bounds.max.distanceTo(actual.bounds.max) <= 1e-9,

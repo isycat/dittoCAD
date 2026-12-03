@@ -58,7 +58,7 @@ class BlendChainPickTest {
         val upright = EdgeReference(FaceReference("F1.side0"), FaceReference("F1.side1"))
         session.change(session.part.adding("corner", BlendFeature(listOf(upright), "5 mm"), priority = -1).first)
         assertTrue(session.evaluation.problems.isEmpty(), "${session.evaluation.problems}")
-        val body = session.evaluation.bodies.values.single()
+        val body = session.evaluation.solids.values.single()
         // The loop, picked on the sharp corner, is built on no face of the round: they meet in one set-back corner.
         val rounds = body.faces.filter { it.name.value.startsWith("${loop.value}[") }
         assertEquals(4, rounds.count { it.surface is Cylinder }, rounds.map { it.name.value }.toString())

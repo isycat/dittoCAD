@@ -43,7 +43,7 @@ class SlantedRimRoundTest {
         }
     }
 
-    private fun top(body: Body): Face = body.faces.filter { it.surface is Plane }.maxBy { it.bounds.max.z }
+    private fun top(body: Body): Face = body.faces.filter { it.surface is Plane }.maxBy { it.bounds.maxZ }
 
     /**
      * A block whose top lies at [height], a hole through it slanted [SLANT] from upright along a fixed axis, the rim

@@ -111,7 +111,7 @@ class CarriedEvaluationTest {
             .updatingPart(marker) { it.adding("point", ConstructionFeature(Datum.Point())).first }
             // Written where the link holds it, as the window writes it: the fifth block's corner, from where the marker stands.
             .updatingPart(marker) { it.updating(FeatureId("F1")) { point -> point.copy(location = listOf("-30 mm", "10 mm", "10 mm")) } }
-        val bodies = Session(pointed, "row").resultOf(PartId("P5")).evaluation.bodies
+        val bodies = Session(pointed, "row").resultOf(PartId("P5")).evaluation.solids
         val corner = bodies.values.single().bounds.max
         val point = pointed.part(marker).features.single().id
         val placed = Joining.placing(

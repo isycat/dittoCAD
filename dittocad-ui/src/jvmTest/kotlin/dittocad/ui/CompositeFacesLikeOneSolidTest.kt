@@ -131,10 +131,10 @@ class CompositeFacesLikeOneSolidTest {
         val unmoved = pieces.indices.mapNotNull { index ->
             val fresh = session("round hole", composite = true)
             val face = fresh.scene.faces.filter { it.face.surface is Plane && makerOf(it) != hole }[index]
-            val volume = fresh.evaluation.bodies.values.sumOf { MassProperties.of(it).volume }
+            val volume = fresh.evaluation.solids.values.sumOf { MassProperties.of(it).volume }
             fresh.view.select(face)
             fresh.dragPickedFace(2.0)
-            val now = fresh.evaluation.bodies.values.sumOf { MassProperties.of(it).volume }
+            val now = fresh.evaluation.solids.values.sumOf { MassProperties.of(it).volume }
             "${face.face.name}: ${fresh.evaluation.problems.map { it.said }}".takeIf {
                 fresh.evaluation.problems.isNotEmpty() || abs(now - volume) < 1.0
             }

@@ -44,7 +44,7 @@ class CodeOperationsTest {
         assertEquals(emptyList(), it.problems)
     }
 
-    private fun volume(evaluation: Evaluation, body: BodyId) = MassProperties.of(evaluation.bodies.getValue(body)).volume
+    private fun volume(evaluation: Evaluation, body: BodyId) = MassProperties.of(evaluation.solids.getValue(body)).volume
 
     private fun assertNear(expected: Double, actual: Double, what: String) =
         assertTrue(abs(expected - actual) <= 1e-9 * maxOf(1.0, abs(expected)), "$what: expected $expected, got $actual")
@@ -73,14 +73,14 @@ class CodeOperationsTest {
             "volume(\"arc\", cylinder(2.mm, 10.mm).move(30.mm, 0.mm, 0.mm).pattern(3, around(Z, 90.deg).at(10.mm, 0.mm, 0.mm)))\n" +
             "volume(\"pins\", cylinder(3.mm, 10.mm).move(14.mm, 0.mm, 0.mm).pattern(12, around(Z, 360.deg).at(6.mm, 0.mm, 0.mm)))"
         val evaluation = evaluate(Part().adding("patterned", CodeFeature(source)).first)
-        fun of(name: String) = evaluation.bodies.getValue(BodyId("F1/$name"))
+        fun of(name: String) = evaluation.solids.getValue(BodyId("F1/$name"))
         assertNear(4 * 1000.0, volume(evaluation, BodyId("F1/apart")), "four boxes apart")
         assertNear(25.0 * 10.0 * 10.0, volume(evaluation, BodyId("F1/overlapping")), "four boxes 5 mm apart make one 25 mm long")
         assertNear(6 * PI * 4.0 * 10.0, volume(evaluation, BodyId("F1/ring")), "six pins round a whole turn")
         assertNear(3 * PI * 4.0 * 10.0, volume(evaluation, BodyId("F1/arc")), "three pins over a quarter turn")
         val arc = of("arc").bounds
-        assertNear(10.0 - 2.0, arc.min.x, "the last pin a quarter turn round (10, 0) lands at (10, 20)")
-        assertNear(20.0 + 2.0, arc.max.y, "the last pin's far side")
+        assertNear(10.0 - 2.0, arc.minX, "the last pin a quarter turn round (10, 0) lands at (10, 20)")
+        assertNear(20.0 + 2.0, arc.maxY, "the last pin's far side")
         val pins = volume(evaluation, BodyId("F1/pins"))
         assertTrue(pins > PI * 9.0 * 10.0 && pins < 12 * PI * 9.0 * 10.0, "a ring of overlapping pins joins into one: $pins")
         val names = of("apart").faces.map { it.name.value }
@@ -96,14 +96,14 @@ class CodeOperationsTest {
             "volume(\"both\", (box(10.mm, 10.mm, 10.mm) + box(10.mm, 10.mm, 10.mm).mirror(YZ)).move(0.mm, 50.mm, 0.mm))\n" +
             "volume(\"bowl\", revolve(rectangle(10.mm, 5.mm).at(5.mm, 0.mm), 360.deg).mirror(XZ, 30.mm))"
         val evaluation = evaluate(Part().adding("mirrored", CodeFeature(source)).first)
-        fun bounds(name: String) = evaluation.bodies.getValue(BodyId("F1/$name")).bounds
+        fun bounds(name: String) = evaluation.solids.getValue(BodyId("F1/$name")).bounds
         assertNear(1000.0, volume(evaluation, BodyId("F1/image")), "a reflection keeps its volume, outward")
-        assertNear(-15.0, bounds("image").min.x, "reflected in the YZ plane")
-        assertNear(-5.0, bounds("image").max.x, "reflected in the YZ plane")
-        assertNear(25.0, bounds("far").min.x, "in the plane 20 mm along X")
+        assertNear(-15.0, bounds("image").minX, "reflected in the YZ plane")
+        assertNear(-5.0, bounds("image").maxX, "reflected in the YZ plane")
+        assertNear(25.0, bounds("far").minX, "in the plane 20 mm along X")
         assertNear(2000.0, volume(evaluation, BodyId("F1/both")), "a box and its image, meeting at the plane, join")
         assertNear(PI * (15.0 * 15.0 - 5.0 * 5.0) * 5.0, volume(evaluation, BodyId("F1/bowl")), "a turned ring reflected")
-        assertNear(55.0, bounds("bowl").min.y, "the ring's 0 to 5 mm reflected in y = 30 mm")
+        assertNear(55.0, bounds("bowl").minY, "the ring's 0 to 5 mm reflected in y = 30 mm")
     }
 
     @Test
@@ -117,7 +117,7 @@ class CodeOperationsTest {
         assertNear(600.0, volume(evaluation, BodyId("F1/high")), "-XY keeps above z = 4")
         assertNear(PI * 25.0 * 10.0 / 2, volume(evaluation, BodyId("F1/half")), "a cylinder halved by the YZ plane")
         assertNear(700.0, volume(evaluation, BodyId("F1/side")), "-XZ keeps beyond y = 3")
-        val faces = evaluation.bodies.getValue(BodyId("F1/low")).faces.map { it.name.value }
+        val faces = evaluation.solids.getValue(BodyId("F1/low")).faces.map { it.name.value }
         assertTrue(faces.any { it.startsWith("F1/low.cut1.") }, "the cut face is named after the cut: $faces")
         val gone = Part().adding("gone", CodeFeature("volume(\"b\", box(1.mm, 1.mm, 1.mm).cut(-XY, 2.mm))")).first
         val problem = Evaluator(scripts = scripts).evaluate(gone).problems.single()

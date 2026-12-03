@@ -44,7 +44,7 @@ class RepeatCommandTest {
     private val session = Session(Part().adding("block", block).first, "block")
     private val workspace = Workspace(session)
 
-    private fun volume(body: String) = MassProperties.of(session.evaluation.bodies.getValue(BodyId(body))).volume
+    private fun volume(body: String) = MassProperties.of(session.evaluation.solids.getValue(BodyId(body))).volume
 
     private fun bounds(body: String) = session.evaluation.bodies.getValue(BodyId(body)).bounds
 
@@ -67,7 +67,7 @@ class RepeatCommandTest {
         assertEquals(emptyList(), session.evaluation.problems)
         assertEquals(setOf("F1", "F2/2", "F2/3"), session.evaluation.bodies.keys.map { it.value }.toSet())
         assertNear(1000.0, volume("F2/3"), "each copy the block's volume")
-        assertNear(30.0, bounds("F2/3").min.x, "the third 30 mm along X, apart from the second")
+        assertNear(30.0, bounds("F2/3").minX, "the third 30 mm along X, apart from the second")
         assertEquals("pattern", kindOf(pattern))
         assertEquals("pattern", pattern.name, "named in lowercase, as every feature is")
 
@@ -76,7 +76,7 @@ class RepeatCommandTest {
         waitForIdle()
         assertIs<Placement.Around>((session.part.features.last().definition as PatternFeature).placement)
         assertEquals(emptyList(), session.evaluation.problems)
-        assertNear(-5.0 - 5.0 * sqrt(3.0), bounds("F2/2").min.x, "a third of a turn about Z takes the block's far corner to x = -5 - 5√3")
+        assertNear(-5.0 - 5.0 * sqrt(3.0), bounds("F2/2").minX, "a third of a turn about Z takes the block's far corner to x = -5 - 5√3")
     }
 
     @Test
@@ -132,7 +132,7 @@ class RepeatCommandTest {
         assertEquals(Placement.Path(FeatureId("F2"), listOf(line)), placement, "along the sketch's line")
         assertEquals(emptyList(), sketched.evaluation.problems)
         val last = sketched.evaluation.bodies.getValue(BodyId("F3/3")).bounds
-        assertNear(40.0, last.min.y, "the last copy at the line's far end")
+        assertNear(40.0, last.minY, "the last copy at the line's far end")
     }
 
     @Test
@@ -152,9 +152,9 @@ class RepeatCommandTest {
         drilled.view.select(Selection.Body(BodyId("F1")))
         assertTrue(Workspace(drilled).runCommand(Commands.MIRROR))
         assertEquals(emptyList(), drilled.evaluation.problems)
-        val image = MassProperties.of(drilled.evaluation.bodies.getValue(BodyId("F3"))).volume
+        val image = MassProperties.of(drilled.evaluation.solids.getValue(BodyId("F3"))).volume
         assertNear(30.0 * 20.0 * 5.0 - PI * 9.0 * 5.0, image, "the plate's image has its hole")
-        assertNear(-40.0, drilled.evaluation.bodies.getValue(BodyId("F3")).bounds.min.x, "reflected in the YZ plane")
+        assertNear(-40.0, drilled.evaluation.bodies.getValue(BodyId("F3")).bounds.minX, "reflected in the YZ plane")
     }
 
     @Test
@@ -172,7 +172,7 @@ class RepeatCommandTest {
         val pattern = drilled.part.features.last().definition as PatternFeature
         assertEquals(Operation.Cut(), pattern.operation, "the copies cut, as the hole does")
         assertEquals(emptyList(), drilled.evaluation.problems)
-        val left = MassProperties.of(drilled.evaluation.bodies.getValue(BodyId("F1"))).volume
+        val left = MassProperties.of(drilled.evaluation.solids.getValue(BodyId("F1"))).volume
         assertNear(60.0 * 20.0 * 5.0 - 3 * PI * 4.0 * 5.0, left, "the plate less three holes")
     }
 
@@ -184,7 +184,7 @@ class RepeatCommandTest {
         assertEquals(MirrorFeature(FeatureId("F1"), PlaneReference.Principal()), mirror.definition)
         assertEquals(emptyList(), session.evaluation.problems)
         assertNear(1000.0, volume("F2"), "the image keeps the block's volume")
-        assertNear(-10.0, bounds("F2").min.x, "reflected in the YZ plane")
+        assertNear(-10.0, bounds("F2").minX, "reflected in the YZ plane")
         assertEquals("mirror", kindOf(mirror))
 
         setContent { App(workspace) }
@@ -194,19 +194,19 @@ class RepeatCommandTest {
         onNodeWithTag("$SELECT_OPTION:${OnModel.FACE.pick}").performClick()
         waitForIdle()
         assertEquals(mirror.id, session.view.pickingFace, "it waits for a face")
-        val body = session.evaluation.bodies.getValue(BodyId("F1"))
-        val side = body.faces.single { face -> abs(face.bounds.min.x - 10.0) < 1e-9 && abs(face.bounds.max.x - 10.0) < 1e-9 }
+        val body = session.evaluation.solids.getValue(BodyId("F1"))
+        val side = body.faces.single { face -> abs(face.bounds.minX - 10.0) < 1e-9 && abs(face.bounds.maxX - 10.0) < 1e-9 }
         session.facePicked(mirror.id, FaceKey("F1", side))
         session.view.pickingFace = null
         waitForIdle()
         assertIs<PlaneReference.Face>((session.part.features.last().definition as MirrorFeature).plane)
         assertEquals(emptyList(), session.evaluation.problems)
-        assertNear(10.0, bounds("F2").min.x, "reflected in the block's face at x = 10 mm")
+        assertNear(10.0, bounds("F2").minX, "reflected in the block's face at x = 10 mm")
         assertNull(session.view.pickingFace)
     }
 
     private fun face(normal: (dittocad.kernel.math.Aabb) -> Boolean) =
-        FaceKey("F1", session.evaluation.bodies.getValue(BodyId("F1")).faces.single { normal(it.bounds) })
+        FaceKey("F1", session.evaluation.solids.getValue(BodyId("F1")).faces.single { normal(it.bounds) })
 
     /** The volume, Mirror, the face, and it is made. */
     @Test
@@ -215,9 +215,9 @@ class RepeatCommandTest {
         assertTrue(workspace.runCommand(Commands.MIRROR))
         val mirror = session.part.features.last().id
         assertEquals(mirror, session.view.pickingFace, "it waits for the plane at once")
-        session.facePicked(mirror, face { abs(it.min.x - 10.0) < 1e-9 && abs(it.max.x - 10.0) < 1e-9 })
+        session.facePicked(mirror, face { abs(it.minX - 10.0) < 1e-9 && abs(it.maxX - 10.0) < 1e-9 })
         assertIs<PlaneReference.Face>((session.part.feature(mirror).definition as MirrorFeature).plane)
-        assertNear(10.0, bounds("F2").min.x, "reflected in the block's face at x = 10 mm")
+        assertNear(10.0, bounds("F2").minX, "reflected in the block's face at x = 10 mm")
     }
 
     @Test
@@ -231,7 +231,7 @@ class RepeatCommandTest {
         planed.datumPicked(mirror, FeatureId("F2"))
         assertEquals(PlaneReference.Construction(FeatureId("F2")), (planed.part.feature(mirror).definition as MirrorFeature).plane)
         assertEquals(emptyList(), planed.evaluation.problems)
-        assertNear(30.0, planed.evaluation.bodies.getValue(BodyId(mirror.value)).bounds.min.x, "reflected in the plane at x = 20 mm")
+        assertNear(30.0, planed.evaluation.bodies.getValue(BodyId(mirror.value)).bounds.minX, "reflected in the plane at x = 20 mm")
     }
 
     /** The volume, Pattern, the count, the face. */
@@ -242,20 +242,20 @@ class RepeatCommandTest {
         val pattern = session.part.features.last().id
         assertEquals(SizeField.COUNT, session.view.opening?.field, "its count open to type")
         assertEquals(pattern, session.view.pickingFace, "and its direction waiting for a click")
-        session.facePicked(pattern, face { abs(it.min.z - 10.0) < 1e-9 && abs(it.max.z - 10.0) < 1e-9 })
+        session.facePicked(pattern, face { abs(it.minZ - 10.0) < 1e-9 && abs(it.maxZ - 10.0) < 1e-9 })
         assertEquals(
             Placement.Along(Axis.Z, "15 mm"),
             (session.part.feature(pattern).definition as PatternFeature).placement,
             "up, off the top",
         )
-        session.facePicked(pattern, face { abs(it.min.y) < 1e-9 && abs(it.max.y) < 1e-9 })
+        session.facePicked(pattern, face { abs(it.minY) < 1e-9 && abs(it.maxY) < 1e-9 })
         assertEquals(
             Placement.Along(Axis.Y, "-15 mm"),
             (session.part.feature(pattern).definition as PatternFeature).placement,
             "the way the front faces",
         )
         assertEquals(emptyList(), session.evaluation.problems)
-        assertNear(-30.0, bounds("F2/3").min.y, "the third 30 mm towards the front")
+        assertNear(-30.0, bounds("F2/3").minY, "the third 30 mm towards the front")
     }
 
     /** A plane picked with the volume before Mirror, its row beside the volume's: reflected in it, nothing left to click. */
@@ -271,7 +271,7 @@ class RepeatCommandTest {
         val mirror = planed.part.features.last()
         assertEquals(PlaneReference.Construction(FeatureId("F2")), (mirror.definition as MirrorFeature).plane)
         assertNull(planed.view.pickingFace, "nothing waits for a click")
-        assertNear(30.0, planed.evaluation.bodies.getValue(BodyId(mirror.id.value)).bounds.min.x, "reflected in the plane at x = 20 mm")
+        assertNear(30.0, planed.evaluation.bodies.getValue(BodyId(mirror.id.value)).bounds.minX, "reflected in the plane at x = 20 mm")
     }
 
     /** A slanted line picked with the volume before Pattern: repeated along it, its count open to type (format 106). */
@@ -308,7 +308,7 @@ class RepeatCommandTest {
      */
     @Test
     fun aFaceClickedWithCtrlBesideAPickedVolumeIsWhatMirrorReflectsIn() {
-        val right = face { abs(it.min.x - 10.0) < 1e-9 && abs(it.max.x - 10.0) < 1e-9 }
+        val right = face { abs(it.minX - 10.0) < 1e-9 && abs(it.maxX - 10.0) < 1e-9 }
         session.view.select(Selection.Feature(FeatureId("F1")))
         session.view.select(right, adding = true)
         assertEquals(Selection.Rows(listOf(Selection.Feature(FeatureId("F1")), Selection.Faces(listOf(right)))), session.view.selection)
@@ -321,13 +321,13 @@ class RepeatCommandTest {
         assertNull(session.view.pickingFace, "nothing waits for a click")
         assertEquals(undoable + 1, session.historyLength, "made as one step")
         assertEquals(emptyList(), session.evaluation.problems)
-        assertNear(10.0, bounds(mirror.id.value).min.x, "reflected in the block's face at x = 10 mm")
+        assertNear(10.0, bounds(mirror.id.value).minX, "reflected in the block's face at x = 10 mm")
     }
 
     /** The face clicked with Ctrl again is let go, and the volume stays picked alone. */
     @Test
     fun aFaceClickedWithCtrlAgainBesideAVolumeLeavesTheVolume() {
-        val top = face { abs(it.min.z - 10.0) < 1e-9 && abs(it.max.z - 10.0) < 1e-9 }
+        val top = face { abs(it.minZ - 10.0) < 1e-9 && abs(it.maxZ - 10.0) < 1e-9 }
         session.view.select(Selection.Body(BodyId("F1")))
         session.view.select(top, adding = true)
         session.view.select(top, adding = true)
@@ -337,7 +337,7 @@ class RepeatCommandTest {
     /** A straight edge clicked with Ctrl beside the volume before Pattern: repeated along it, only its count left to type. */
     @Test
     fun anEdgeClickedWithCtrlBesideAPickedVolumeIsWhatPatternRepeatsAlong() {
-        val body = session.evaluation.bodies.getValue(BodyId("F1"))
+        val body = session.evaluation.solids.getValue(BodyId("F1"))
         val upright = body.faces.flatMap { it.edges }.first { edge ->
             (edge.endVertex.position - edge.startVertex.position).let { abs(it.x) + abs(it.y) == 0.0 }
         }
@@ -351,7 +351,7 @@ class RepeatCommandTest {
         assertIs<RotationAxis.Edge>(placement.along, "along the edge")
         assertNull(session.view.pickingFace, "nothing waits for a click")
         assertEquals(SizeField.COUNT, session.view.opening?.field, "its count open to type")
-        assertNear(30.0, abs(bounds("${pattern.value}/3").min.z), "the third 30 mm up or down the upright edge")
+        assertNear(30.0, abs(bounds("${pattern.value}/3").minZ), "the third 30 mm up or down the upright edge")
     }
 
     /** A pattern waiting for its direction takes a straight edge clicked: along it. */
@@ -360,7 +360,7 @@ class RepeatCommandTest {
         session.view.select(Selection.Body(BodyId("F1")))
         assertTrue(workspace.runCommand(Commands.PATTERN))
         val pattern = session.part.features.last().id
-        val body = session.evaluation.bodies.getValue(BodyId("F1"))
+        val body = session.evaluation.solids.getValue(BodyId("F1"))
         val upright = body.faces.flatMap { it.edges }.first { edge ->
             (edge.endVertex.position - edge.startVertex.position).let { abs(it.x) + abs(it.y) == 0.0 }
         }
@@ -370,7 +370,7 @@ class RepeatCommandTest {
         assertIs<RotationAxis.Edge>(placement.along, "along the edge")
         assertEquals("15 mm", placement.spacing)
         assertEquals(emptyList(), session.evaluation.problems)
-        assertNear(30.0, abs(bounds("${pattern.value}/3").min.z), "the third 30 mm up or down the upright edge")
+        assertNear(30.0, abs(bounds("${pattern.value}/3").minZ), "the third 30 mm up or down the upright edge")
     }
 
     /** A second direction's rows start apart, so a count is enough. */

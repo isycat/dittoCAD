@@ -101,7 +101,7 @@ class RemadeFromFileTest {
 
     private fun bodyOf(part: Part): Body = Evaluator().evaluate(part).also { evaluation ->
         assertEquals(emptyList(), evaluation.problems)
-    }.bodies.values.single()
+    }.solids.values.single()
 
     @Test
     fun aTurnedSolidReadFromAFileIsMadeAgainAsASketchAndARevolveOfItExactly() = listOf(shaft, tapered).forEach { loop ->

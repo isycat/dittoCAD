@@ -259,10 +259,10 @@ class BlendPastEdgeTest {
     @Test
     fun aBlendRoundARoundedPlatesTopRunsOnPastItsSides() {
         val square = box(40.0, 30.0, 5.0)
-        val uprights = square.edges.filter { abs(it.bounds.max.z - it.bounds.min.z) > 4.0 }
+        val uprights = square.edges.filter { abs(it.bounds.maxZ - it.bounds.minZ) > 4.0 }
         val plate = Blends.fillet(square, uprights, 6.0, "r").orThrow()
         val whole = checkedProperties(plate).volume
-        val round = listOf(plate.edges.first { it.curve is Line && abs(it.bounds.min.z - 5.0) < 1e-6 })
+        val round = listOf(plate.edges.first { it.curve is Line && abs(it.bounds.minZ - 5.0) < 1e-6 })
         val straight = 2 * (40.0 - 12.0) + 2 * (30.0 - 12.0)
         listOf(4.0, 5.0, 5.5).forEach { size ->
             val filleted = checkedProperties(Blends.fillet(plate, round, size, "f", chain = true).orThrow()).volume

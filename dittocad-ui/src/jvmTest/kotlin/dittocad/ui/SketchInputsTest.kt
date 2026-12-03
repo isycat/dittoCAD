@@ -26,7 +26,7 @@ class SketchInputsTest {
     private val disc: SketchDefinition = SketchDefinition().addingCurve { SketchCurve.Circle(it, SketchPointId.ORIGIN, 4.0) }
         .let { (sketch, circle) -> sketch.constrained(SketchConstraint.Radius(circle, "5 mm")) }
 
-    private fun volume(session: Session) = session.evaluation.bodies.values.sumOf { MassProperties.of(it).volume }
+    private fun volume(session: Session) = session.evaluation.solids.values.sumOf { MassProperties.of(it).volume }
 
     @Test
     fun anExtrusionOfASketchConvertsToCodeTheSketchStaying() {

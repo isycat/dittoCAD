@@ -98,7 +98,7 @@ class PlacedMoveHandleTest {
         setContent { App(Workspace(sample)) }
         waitForIdle()
         dragX(HandleName.LOCATION[0])
-        val x = boundsOf(plate).min.x - before.min.x
+        val x = boundsOf(plate).minX - before.minX
         assertTrue(x > 0.0, "what it holds moved along X: $x")
         assertEquals(before.min + Vec3(x, 0.0, 0.0), boundsOf(plate).min, "only along X")
         val origin = sample.part.element(element).origin

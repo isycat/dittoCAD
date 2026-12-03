@@ -45,7 +45,7 @@ fun main(args: Array<String>) {
     }
     val drags = parts.flatMap { part ->
         val base = evaluator.evaluate(document, part.id)
-        base.bodies.values.asSequence().flatMap { body ->
+        base.bodies.values.asSequence().map { it.laidOut() }.flatMap { body ->
             body.faces.asSequence().filter { it.name !in base.heldBlends && it.name.value.endsWith(only) }.flatMap { face ->
                 sweep.distances.asSequence().map { distance ->
                     { FaceDrag(document, part, base, body, face, distance).made(evaluator, sweep.limit) }
@@ -97,7 +97,7 @@ private class FaceDrag(
     /** Whether [after] holds the drag: no new problem, and a flat face where it was dragged to. */
     private fun judged(after: Evaluation): Pair<String, String> {
         val new = after.problems.filter { problem -> base.problems.none { it.said == problem.said } }
-        val now = after.bodies.values.firstNotNullOfOrNull { it.faceNamed(face.name) }
+        val now = after.bodies.values.firstNotNullOfOrNull { it.laidOut().faceNamed(face.name) }
         return when {
             new.isNotEmpty() -> "NO" to new.joinToString("; ") { it.said.toString() }
             face.surface !is Plane -> "OK" to ""

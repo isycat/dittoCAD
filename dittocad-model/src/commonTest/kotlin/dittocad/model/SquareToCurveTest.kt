@@ -31,7 +31,7 @@ class SquareToCurveTest {
     private fun document(radius: String): Pair<Document, Part> {
         val (withBoss, boss) = Part().adding("boss", ExtrudeFeature(ProfileDefinition.Circle(radius), "20 mm"))
         val (part, plane) = withBoss.adding("square", ConstructionFeature(Datum.Plane()))
-        val bodies = Evaluator().evaluate(withBoss).bodies
+        val bodies = Evaluator().evaluate(withBoss).solids
         val rim = bodies.getValue(BodyId(boss.value)).edges.first { (it.curve as? Circle)?.frame?.origin?.z == 20.0 }
         val (start, end) = rim.start to rim.end
         val quarter = rim.curve.point(start + (end - start) / 4)

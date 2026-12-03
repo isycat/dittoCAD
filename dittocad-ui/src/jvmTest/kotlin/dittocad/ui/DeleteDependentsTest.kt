@@ -27,7 +27,7 @@ class DeleteDependentsTest {
     private val block = FeatureId("F1")
 
     private fun filleted(): FeatureId {
-        val body = session.evaluation.bodies.getValue(BodyId("F1"))
+        val body = session.evaluation.solids.getValue(BodyId("F1"))
         val edge = Blends.edgesBetween(body, FaceName("F1.top"), FaceName("F1.side0")).single()
         session.view.select(Selection.Edges(listOf(EdgeKey("F1", edge, setOf(FaceName("F1.top"), FaceName("F1.side0"))))))
         assertTrue(workspace.runCommand(Commands.FILLET))

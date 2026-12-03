@@ -102,8 +102,11 @@ class SurfaceView(private val surface: Component) {
     /** How many more times the frame shown last is tried by itself; all of them again once a frame is presented. */
     private var tries = TRIES
 
-    /** The scene of the frame presented last. */
-    private var scene: Scene? = null
+    /** Which scene asked for was last told of as shown. */
+    private val firstShown = FirstShown()
+
+    /** The scene the frame drawn last showed: the one asked for, or one standing in for it. */
+    private var drawnScene: Scene? = null
 
     /** What the frame presented last was a view of. */
     private var owner: Any? = null
@@ -133,11 +136,11 @@ class SurfaceView(private val surface: Component) {
     /**
      * Shows [frame] in the rectangle [at] of the surface, in its pixels, or over all of it where [at] is null: presented
      * off the calling thread, unless it draws as the frame shown last does in the same place. [shown] is called from
-     * that thread once the frame is presented, where it is the first of its scene to be.
+     * that thread once a frame drawing [frame]'s scene is presented, the first to, never one standing in for it.
      */
     fun show(frame: ModelFrame, at: Rectangle? = null, shown: () -> Unit = {}) = synchronized(ready) {
         lastAsked = Asked(frame, at, shown)
-        driver.show(Shown(ready.pass(frame), at, shown, System.nanoTime()))
+        driver.show(shownFor(frame, at, shown))
     }
 
     /**
@@ -147,12 +150,16 @@ class SurfaceView(private val surface: Component) {
     private val packs = RunsAhead(kept = 2 * PACKERS)
     private val packers = Executors.newFixedThreadPool(PACKERS) { Thread(it, "dittoCAD packs").apply { isDaemon = true } }
 
+    /** What draws [frame] now: itself, or the frame standing in while its scene's packs are made. Guarded by [ready]. */
+    private fun shownFor(frame: ModelFrame, at: Rectangle?, shown: () -> Unit) =
+        Shown(ready.pass(frame), frame.scene, at, shown, System.nanoTime())
+
     /** What [show] was asked for last. Guarded by [ready]. */
     private var lastAsked: Asked? = null
 
     /** The frames whose scenes' packs are made, and those standing in for the rest meanwhile. */
     private val ready: ReadyFrames = ReadyFrames(packs, packers, PACKERS) {
-        synchronized(ready) { lastAsked?.let { (frame, at, shown) -> driver.show(Shown(ready.pass(frame), at, shown, System.nanoTime())) } }
+        synchronized(ready) { lastAsked?.let { (frame, at, shown) -> driver.show(shownFor(frame, at, shown)) } }
     }
 
     /** The batches too big to join on the frames' thread, joined on [packers] while the scene shown last stands in. */
@@ -342,7 +349,7 @@ class SurfaceView(private val surface: Component) {
                 model.show(shown.frame.emptied())
                 render()
             }
-            model.show(joins.pass(shown.frame, model::toJoin))
+            model.show(joins.pass(shown.frame, model::toJoin).also { drawnScene = it.scene })
             placed = within
             // kool takes a new size with the frame after the one it first sees it in, as [Offscreen.render] allows for:
             // that frame is drawn and not kept. The size in pixels: a window moved to a screen of another scale keeps
@@ -370,10 +377,7 @@ class SurfaceView(private val surface: Component) {
         // when it was begun again, not from when the window first gave it, which counted a still view as a late frame.
         presentTimes.record(System.nanoTime(), if (shown.presented) began else shown.given, began)
         shown.presented = true
-        if (shown.frame.scene !== scene) {
-            scene = shown.frame.scene
-            shown.shown()
-        }
+        drawnScene?.let { drawn -> firstShown.presented(drawn, shown.asked, shown.shown) }
         return true
     }
 
@@ -471,7 +475,8 @@ class SurfaceView(private val surface: Component) {
     /** A frame asked for, where on the surface it is shown, and what is called once it is presented. */
     private data class Asked(val frame: ModelFrame, val at: Rectangle?, val shown: () -> Unit)
 
-    private class Shown(val frame: ModelFrame, val at: Rectangle?, val shown: () -> Unit, val given: Long) {
+    /** The frame to draw for one asked for showing [asked], which it may stand in for. */
+    private class Shown(val frame: ModelFrame, val asked: Scene, val at: Rectangle?, val shown: () -> Unit, val given: Long) {
         /** Whether it has been presented once already. */
         var presented = false
     }

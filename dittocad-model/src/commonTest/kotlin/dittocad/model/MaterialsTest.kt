@@ -31,7 +31,7 @@ class MaterialsTest {
     @Test
     fun aMaterialIsKeptWholeAndAColourAloneWritesItsBaseAlone() {
         val (part, id) = made()
-        val face = Evaluator().evaluate(part).bodies.getValue(BodyId.of(id)).faces.first().name
+        val face = Evaluator().evaluate(part).solids.getValue(BodyId.of(id)).faces.first().name
         val chosen = part.updating(id) { it.copy(material = steel, faceMaterials = mapOf(face.value to lamp)) }
         val saved = jsonOf(Document.of(chosen))
         assertEquals(chosen, DocumentFormat.decode(saved).parts.single())
@@ -74,7 +74,7 @@ class MaterialsTest {
         assertEquals(Colour(255, 160, 40), lamp.exported, "base and glow added, each channel capped")
         assertEquals(Colour(255, 255, 255), Material(Colour(200, 200, 200), emissive = Colour(200, 200, 200)).exported)
         val (part, id) = made()
-        val face = Evaluator().evaluate(part).bodies.getValue(BodyId.of(id)).faces.first().name
+        val face = Evaluator().evaluate(part).solids.getValue(BodyId.of(id)).faces.first().name
         val chosen = part.updating(id) { it.copy(material = lamp, faceMaterials = mapOf(face.value to steel)) }
         val written = StepDocuments.write(Document.of(chosen), "plate", Evaluator(), "2026-11-16T00:00:00", embed = false)
         val read = StepImport.read(written).single()

@@ -46,7 +46,7 @@ class PartLinkedToFaceTest {
 
     @Test
     fun aPartLinkedToAnotherPartsTopFollowsTheTopAsItThickens() {
-        val bodies = session.resultOf(plate).evaluation.bodies
+        val bodies = session.resultOf(plate).evaluation.solids
         val top = bodies.getValue(BodyId("F1")).faces.single { it.name.value == "F1.top" }
         val corner = Vec3(150.0, 0.0, 0.0)
         val link = SnapLink(

@@ -42,12 +42,12 @@ class TurnedFaceHoldersTest {
 
     private fun shown(document: Document) = session.change(assertNotNull(document.partsById[session.active]))
 
-    private fun topFace(): Face = session.evaluation.bodies.getValue(BodyId(post.value)).faces.single { it.name.value == "F1.top" }
+    private fun topFace(): Face = session.evaluation.solids.getValue(BodyId(post.value)).faces.single { it.name.value == "F1.top" }
 
     @Test
     fun aFaceMovedOnATurnedVolumeMovesAsFarAsItIsDragged() {
         shown(session.faceMoved(session.document, top, Vec3(0.0, 0.0, -4.0)))
-        assertEquals(26.0, session.evaluation.bodies.getValue(BodyId(post.value)).bounds.min.z, 1e-9, "its top 4 mm down")
+        assertEquals(26.0, session.evaluation.bodies.getValue(BodyId(post.value)).bounds.minZ, 1e-9, "its top 4 mm down")
         val found = session.faceLocationIn(session.document, top)
         assertTrue((found - Vec3(0.0, 0.0, -4.0)).length <= 1e-9, "where the view finds it moved: $found")
     }

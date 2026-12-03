@@ -37,7 +37,7 @@ class TurnedScopeHandlesTest {
     /** The size handles [feature] shows, each checked to stand on a face of what it makes, pointing out of it there. */
     private fun assertHandlesOnTheVolume(session: Session, feature: FeatureId, names: Set<String>) {
         session.view.select(Selection.Feature(feature))
-        val body = session.evaluation.bodies.getValue(BodyId(feature.value))
+        val body = session.evaluation.solids.getValue(BodyId(feature.value))
         val handles = handlesShown(session)?.second.orEmpty().filter { it.name in names }
         assertTrue(handles.isNotEmpty(), "size handles shown")
         handles.forEach { handle ->
@@ -54,7 +54,7 @@ class TurnedScopeHandlesTest {
     fun aRectanglesSizeHandlesStandOnItsVolumeTurnedWithItsElement() {
         val (session, post) = sessionWith(ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "6 mm"), "20 mm"))
         val bounds = session.evaluation.bodies.getValue(BodyId(post.value)).bounds
-        assertEquals(-20.0, bounds.min.y, 1e-9, "the element turns the post's sweep to -y")
+        assertEquals(-20.0, bounds.minY, 1e-9, "the element turns the post's sweep to -y")
         assertHandlesOnTheVolume(session, post, SIZES)
     }
 

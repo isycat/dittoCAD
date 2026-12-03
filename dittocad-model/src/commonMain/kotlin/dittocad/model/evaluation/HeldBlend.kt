@@ -70,13 +70,16 @@ internal data class SizedRow(val definition: BlendFeature, val size: Double)
  */
 internal fun heldBlendsOf(definition: BlendFeature, body: Body, tolerance: Tolerance, rows: List<SizedRow> = emptyList()): List<HeldBlend> {
     val beside = { face: Face -> body.facesBeside(face) }
+    // Read at the resolution the body's file is read at, as its blends were found when it was opened
+    // ([withBlendsAsFeatures]): what was read of its faces then is what is asked now, and is not read again.
+    val fine = tolerance.over(body)
     return definition.edgesNamed.flatMap { edge ->
         val (a, b) = FaceName(edge.first.value) to FaceName(edge.second.value)
         val (first, second) = body.facesCalled(a) to body.facesCalled(b)
         // The two faces may meet as well elsewhere, past where the file's blend ends: that edge the file left sharp.
         if (first.isEmpty() || second.isEmpty()) return@flatMap emptyList()
         val between = first.flatMapTo(HashSet(), beside).intersect(second.flatMapTo(HashSet(), beside))
-        val blends = between.mapNotNull { face -> heldAt(definition.shape, body, face, tolerance)?.takeIf { it.lies(a, b) } }
+        val blends = between.mapNotNull { face -> heldAt(definition.shape, body, face, fine)?.takeIf { it.lies(a, b) } }
             .distinctBy { it.faces }
         val naming = rows.filter { row -> row.definition.shape == definition.shape && row.definition.edgesNamed.any { it.joins(a, b) } }
         val own = naming.indexOfFirst { it.definition == definition }.takeIf { it >= 0 }
@@ -198,7 +201,7 @@ internal class HeldBlends(
         val faces = rest.flatMapTo(HashSet()) { it.faces }
         return if (definition.shape == BlendShape.FILLET && Rounds.withLater(body, faces, tolerance).isNotEmpty()) {
             body.keptOrCarried(ResizedUnder(faces, size, tolerance)) {
-                Rounds.resize(body, faces, size, tolerance) to
+                Rounds.resize(body, faces, size, tolerance, alone = true) to
                     body.faces.toSet()
             }
         } else {
@@ -273,7 +276,7 @@ private fun Part.withOff(row: BlendFeature, evaluator: Evaluator): Outcome<Part>
             val scope = "${solid.id.value}/"
             val own = row.edgesNamed.filter { it.first.value.startsWith(scope) && it.second.value.startsWith(scope) }
             if (own.isEmpty()) return@fold at
-            val file = runCatching { evaluator.solidsOf(part, read.step) }.getOrNull()?.singleOrNull() ?: return@fold at
+            val file = runCatching { evaluator.files.of(part, read.step) }.getOrNull()?.singleOrNull() ?: return@fold at
             val tolerance = Tolerance.DEFAULT.over(file.body)
             val rows = sizedRows(scope)
             val unscoped = rows.firstOrNull { it.original == row }?.row?.definition ?: row.unscoped(scope)

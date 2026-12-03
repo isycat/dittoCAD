@@ -52,16 +52,16 @@ class CompositeJoinBlendTest {
 
     @Test
     fun aChamferAndAFilletOnEachJoinWorkAndEveryRebuildMakesTheSameSolid() {
-        val joins = joinsOf(Evaluator().evaluate(composite).bodies.values.single())
+        val joins = joinsOf(Evaluator().evaluate(composite).solids.values.single())
         assertTrue(joins.isNotEmpty(), "the blocks meet along edges of the one solid")
-        val whole = MassProperties.of(Evaluator().evaluate(composite).bodies.values.single()).volume
+        val whole = MassProperties.of(Evaluator().evaluate(composite).solids.values.single()).volume
         joins.forEach { edge ->
             BlendShape.entries.forEach { shape ->
                 val part = blendedOn(edge, shape)
                 val made = (1..REBUILDS).map {
                     val evaluation = Evaluator().evaluate(part)
                     assertEquals(emptyList(), evaluation.problems.map { it.message }, "$shape on $edge")
-                    val body = evaluation.bodies.values.single()
+                    val body = evaluation.solids.values.single()
                     assertEquals(emptyList(), BodyCheck.findings(body), "$shape on $edge leaves a sound solid")
                     summary(body)
                 }
@@ -74,7 +74,7 @@ class CompositeJoinBlendTest {
 
     @Test
     fun theBlocksAreAddedTogetherOncePerRebuildWhateverIsBlendedAfter() {
-        val edge = joinsOf(Evaluator().evaluate(composite).bodies.values.single()).first()
+        val edge = joinsOf(Evaluator().evaluate(composite).solids.values.single()).first()
         val part = blendedOn(edge, BlendShape.CHAMFER)
         val before = compositeUnions
         Evaluator().evaluate(part)

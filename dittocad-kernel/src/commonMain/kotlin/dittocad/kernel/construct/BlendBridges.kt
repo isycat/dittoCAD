@@ -386,7 +386,11 @@ internal class BlendBridges(
             val reach = from.distanceTo(to) + circle.radius * 2.0
             val region = Aabb.of(listOf(from, to)).let { Aabb(it.min - Vec3(reach, reach, reach), it.max + Vec3(reach, reach, reach)) }
             val was = circle.frame.origin
-            val met = intersect(onLate.offset(offsetOf(sooner.late, was)), onEarly.offset(offsetOf(later.early, was)), tolerance, region)
+            val walls = listOf(onLate.offset(offsetOf(sooner.late, was)), onEarly.offset(offsetOf(later.early, was)))
+            // The spine runs within the ends' allowance of both centres, so each centre lies as near both walls: where one
+            // does not, there is no spine, and the region is not searched for one, cell by cell along an offset wall.
+            val spineless = walls.any { wall -> centres.toList().any { abs(wall.signedDistance(it)) > tolerance.linear * ENDS } }
+            val met = if (spineless) null else intersect(walls[0], walls[1], tolerance, region)
             val off = { curve: Curve ->
                 curve.point(curve.parameter(from)).distanceTo(from) +
                     curve.point(curve.parameter(to)).distanceTo(to)

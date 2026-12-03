@@ -81,7 +81,7 @@ class ChangedFacesCheckedTest {
     fun whatAnOperationBreaksOnAFaceItChangedIsStillFound() {
         val plate = pocketed()
         // The plate's top turned the other way round is a face the result has that the plate had not.
-        val top = plate.faces.single { it.bounds.min.z > 9.99 }
+        val top = plate.faces.single { it.bounds.minZ > 9.99 }
         val turned = Body(plate.faces.map { if (it === top) Face(it.surface, !it.forward, it.loops, it.name) else it })
         assertTrue(BodyCheck.findingsSince(turned, listOf(plate), Tolerance.DEFAULT).isNotEmpty(), "the turned top is found")
     }

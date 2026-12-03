@@ -8,10 +8,10 @@ import dittocad.kernel.KeptAmong
 import dittocad.kernel.Tasks
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.renamed
-import dittocad.kernel.topology.transformed
 import dittocad.model.document.Document
 import dittocad.model.document.Feature
 import dittocad.model.document.ImportedFeature
@@ -30,6 +30,7 @@ internal class StepFiles(private val tolerance: Tolerance, private val tasks: Ta
     val kept: Map<PackedText, List<ImportedSolid>> get() = solids
     private var heldLastRun = emptySet<PackedText>()
     private val named = HashMap<ImportedSolid, KeptAmong<Body>>()
+    private val placed = HashMap<ImportedSolid, KeptAmong<Volume>>()
 
     /** STEP files read into solids rather than taken from those kept. */
     var read = 0
@@ -43,15 +44,20 @@ internal class StepFiles(private val tolerance: Tolerance, private val tasks: Ta
         solids.getOrPut(step) { StepImport.read(step.text(), tolerance, tasks, leave).also { read++ } }
 
     /**
-     * [solid]'s body with its faces named into [scope] and, where [by] is given, carried by it: the same body each time it
-     * is asked for so. Each step of a drag of one of its faces computes the feature anew, and a
-     * body made anew has none of what was worked out of the last, so every step's move began cold (a Voron toolhead's
-     * flat face: a step 100-200 ms where it is 30-50 ms on the body kept).
+     * [solid] with its faces named into [scope], standing where its file has it, and carried into its part by [by]: one
+     * named solid for every placement of it, never a copy laid out where it is placed, and the same volume each time it is
+     * asked for so. Each step of a drag of one of its faces computes the feature anew, and a body made anew has none of
+     * what was worked out of the last, so every step's move began cold (a Voron toolhead's flat face: a step 100-200 ms
+     * where it is 30-50 ms on the body kept).
      */
-    fun named(solid: ImportedSolid, scope: String, by: Transform?): Body = named.getOrPut(solid) { KeptAmong(PLACINGS) }.of(scope to by) {
-        val named = solid.body.renamed { FaceName(scope + it.value) }
-        if (by == null) named else named.transformed(by)
+    fun named(solid: ImportedSolid, scope: String, by: Transform?): Volume {
+        val moving = by?.takeUnless { it.movesNoPointOf(solid) }
+        return placed.getOrPut(solid) { KeptAmong(PLACINGS) }.of(scope to moving) { Volume.of(standing(solid, scope), moving) }
     }
+
+    /** [solid] with its faces named into [scope], where its file has it: shared by every placement. */
+    private fun standing(solid: ImportedSolid, scope: String): Body =
+        named.getOrPut(solid) { KeptAmong(PLACINGS) }.of(scope) { solid.body.renamed { FaceName(scope + it.value) } }
 
     /**
      * Reads every file the features of [part] that are not suppressed hold and that is not kept yet, all handed to the
@@ -107,6 +113,7 @@ internal class StepFiles(private val tolerance: Tolerance, private val tasks: Ta
         solids.keys.retainAll(held + heldLastRun)
         heldLastRun = held
         named.keys.retainAll(solids.values.flatten().toSet())
+        placed.keys.retainAll(named.keys)
     }
 
     private companion object {
@@ -118,5 +125,20 @@ internal class StepFiles(private val tolerance: Tolerance, private val tasks: Ta
 /** The solids of every file [document]'s parts hold that this has read already ([Evaluator.readAhead]), each once. Reads nothing. */
 fun Evaluator.solidsRead(document: Document): List<Body> = document.parts.flatMap { part ->
     part.features.mapNotNull { (it.definition as? ImportedFeature)?.takeIf { it.fromFile }?.step }.distinct()
-        .flatMap { keptSolidsOf(part, it).orEmpty() }
+        .flatMap { files.kept(part, it).orEmpty() }
 }.map { it.body }.distinct()
+
+/**
+ * Whether this placing moves no point of [solid] further than the file it was read from is accurate to ([ImportedSolid.accuracy]):
+ * the identity as far as the file can say, as a placing worked out from the file's own numbers often is to the last bits
+ * (623 of the RC buggy's 644). Such a solid stands where its file has it. An affine motion moves the points of a box
+ * furthest at its corners, so the solid's box's corners decide it.
+ */
+private fun Transform.movesNoPointOf(solid: ImportedSolid): Boolean {
+    val box = solid.body.bounds
+    return listOf(box.minX, box.maxX).all { x ->
+        listOf(box.minY, box.maxY).all { y ->
+            listOf(box.minZ, box.maxZ).all { z -> Vec3(x, y, z).let { point(it).distanceTo(it) <= solid.accuracy } }
+        }
+    }
+}

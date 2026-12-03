@@ -180,7 +180,7 @@ private fun UiRun.movedAndOpened(files: PartFiles, host: Session, folder: File, 
 
 /** The depth of [part]'s one volume in [session], as last evaluated, read within a step; null where it has none. */
 private fun depthOf(session: Session, part: PartId): Double? =
-    session.resultOf(part).evaluation.bodies.values.singleOrNull()?.bounds?.let { it.max.z - it.min.z }
+    session.resultOf(part).evaluation.bodies.values.singleOrNull()?.bounds?.let { it.maxZ - it.minZ }
 
 /** Whether [part] in [session] is [depth] millimetres deep, read within a step. */
 private fun deep(session: Session, part: PartId, depth: Int) =

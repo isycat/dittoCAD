@@ -46,7 +46,7 @@ class SpaceSketchViewTest {
 
     private fun pixel(at: Vec3): Offset = camera.project(at, size.first, size.second)!!.pixel.let { Offset(it.x.toFloat(), it.y.toFloat()) }
 
-    private val top get() = part.evaluation.bodies.getValue(BodyId("F1")).faces.first { it.name == FaceName("F1.top") }
+    private val top get() = part.evaluation.solids.getValue(BodyId("F1")).faces.first { it.name == FaceName("F1.top") }
 
     private fun drawn(sketch: FeatureId): SketchDefinition = checkNotNull(sketchOf(part, sketch))
 
@@ -236,11 +236,11 @@ class SpaceSketchViewTest {
         val round = Session(Part().adding("disc", ExtrudeFeature(ProfileDefinition.Circle("10 mm"), "5 mm")).first, "disc")
         val sketch = round.sketchIn3D()
         // The top rim: the bottom one's centre is the sketch's own origin, a point of the sketch, which is snapped to first.
-        val rim = round.evaluation.bodies.values.single().edges.filter { it.curve is dittocad.kernel.geometry.Circle }
+        val rim = round.evaluation.solids.values.single().edges.filter { it.curve is dittocad.kernel.geometry.Circle }
             .maxBy { (it.curve as dittocad.kernel.geometry.Circle).frame.origin.z }
         val centre = (rim.curve as dittocad.kernel.geometry.Circle).frame.origin
         val onRim = rim.curve.point(rim.start)
-        var model: ModelHit? = ModelHit.OnEdge(onRim, EdgeKey(round.evaluation.bodies.keys.single().value, rim, emptySet()))
+        var model: ModelHit? = ModelHit.OnEdge(onRim, EdgeKey(round.evaluation.solids.keys.single().value, rim, emptySet()))
         val pointer = { SketchPointer(round, sketch, camera, size, reach = 8f) { model } }
         pointer().hover(pixel(onRim))
         model = null

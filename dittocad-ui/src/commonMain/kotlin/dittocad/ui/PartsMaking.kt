@@ -47,11 +47,13 @@ import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.TargetChange
 import dittocad.model.evaluation.TargetsBefore
+import dittocad.model.evaluation.Volume
 import dittocad.model.evaluation.buildsOn
 import dittocad.model.evaluation.elementMaking
 import dittocad.model.evaluation.followingInstances
 import dittocad.model.evaluation.isMirrorImage
 import dittocad.model.evaluation.leadSharedWith
+import dittocad.model.evaluation.linksAcrossParts
 import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.sketchBuildsOn
 import dittocad.model.evaluation.solidsRead
@@ -81,6 +83,9 @@ internal class PartsMaking(private val session: Session) {
 
     // Drawings are made where parts are evaluated, after them, each view projected again only when its part changed.
     private val drawings = DrawingEvaluator()
+
+    // How long the parts evaluated side by side as the document opened took, all of them ([madeAsFeaturesMake]).
+    private var evaluatedAhead = Duration.ZERO
 
     // The meshes of the files' solids made as the document opened ([meshAhead]), let go once its parts are made.
     private var meshedAhead: Map<Body, BodyMesh> = emptyMap()
@@ -138,7 +143,8 @@ internal class PartsMaking(private val session: Session) {
             drawing.id to MadeDrawing(drawn, SheetLayout.picture(drawn, partName))
         }
         meshedAhead = emptyMap()
-        val making = made.values.fold(read) { sum, part -> sum + part.making }
+        val making = made.values.fold(read + evaluatedAhead) { sum, part -> sum + part.making }
+        evaluatedAhead = Duration.ZERO
         return Evaluated(
             parts,
             start.elapsedNow(),
@@ -165,16 +171,23 @@ internal class PartsMaking(private val session: Session) {
         writes: Notation,
         placed: ((PartId) -> Transform)? = null,
         first: Map<PartId, PartResult> = emptyMap(),
-    ): Map<PartId, PartResult> = next.madeInLinkOrder(next.madeAsFeatures(), placed) {
-            indexed,
-            across,
-            made,
-        ->
-        // Looked up by the id's text: each of a large file's parts was boxed to look up at each step of a drag.
-        val part = indexed.value
-        val before = made[part.id] ?: first[part.id] ?: previous?.resultOf(part.id)
-        before?.keptFor(next, indexed, dragging, across)
-            ?: evaluatePart(next, part, colourOf(part.id), dragging, writes, before, across = across).also { session.partsEvaluated++ }
+    ): Map<PartId, PartResult> {
+        val parts = next.madeAsFeatures()
+        // Opening, where no part reads another, every part is evaluated at once, side by side; each is then made of its
+        // evaluation, meshed and painted, one after another as before.
+        val opening = previous == null && !dragging && placed == null && first.isEmpty() && !next.linksAcrossParts
+        val evaluating = TimeSource.Monotonic.markNow()
+        val ahead = if (opening) session.evaluator.evaluateAllAsMade(next, parts.map { it.value.id }, writes) else emptyMap()
+        // Counted as making, as each part's own evaluation is.
+        if (opening) evaluatedAhead += evaluating.elapsedNow()
+        return next.madeInLinkOrder(parts, placed) { indexed, across, made ->
+            // Looked up by the id's text: each of a large file's parts was boxed to look up at each step of a drag.
+            val part = indexed.value
+            val before = made[part.id] ?: first[part.id] ?: previous?.resultOf(part.id)
+            before?.keptFor(next, indexed, dragging, across)
+                ?: evaluatePart(next, part, colourOf(part.id), dragging, writes, before, across = across, ahead = ahead[part.id])
+                    .also { session.partsEvaluated++ }
+        }
     }
 
     /**
@@ -208,9 +221,12 @@ internal class PartsMaking(private val session: Session) {
         previous: PartResult? = null,
         reflected: Boolean = false,
         across: Map<SnapLink, SnapLink> = emptyMap(),
+        ahead: Evaluation? = null,
     ): PartResult {
         val making = TimeSource.Monotonic.markNow()
-        val evaluated = checkNotNull(session.evaluator.evaluateAsMade(document, part.id, dragging, writes = writes, across = across))
+        val evaluated = checkNotNull(
+            ahead ?: session.evaluator.evaluateAsMade(document, part.id, dragging, writes = writes, across = across),
+        )
             .reflectedWhere(reflected)
         val made = making.elapsedNow()
         // Each part's colours start further along the palette, so parts side by side tell apart.
@@ -249,7 +265,7 @@ internal class PartsMaking(private val session: Session) {
         dragging: Boolean,
     ): TakenIn {
         // Made for each result: the first evaluation runs as the session is made, before what is declared after it.
-        val carried = found?.let { Meshing().of(it.bodies, previous, dragging, it.sources) }
+        val carried = found?.let { Meshing().of(it.bodies.standing(), previous, dragging, it.sources) }
         val drawn = carried?.let { meshed ->
             painting.sceneOf(checkNotNull(found).bodies) { meshed.byBody.getValue(it).first }.keepingBodiesOf(previous?.scene)
         }
@@ -258,10 +274,10 @@ internal class PartsMaking(private val session: Session) {
         if (found != null && lead != null) {
             val meshed = checkNotNull(carried)
             val meshes = Meshes(JoinedMap(lead.meshes, meshed.byBody), meshed.sources, lead.passing || meshed.passing)
-            val refused = lead.refused + found.after.values.flatMap { meshed.byBody.getValue(it).second }
+            val refused = lead.refused + found.after.values.flatMap { meshed.byBody.getValue(it.solid).second }
             return TakenIn(lead, checkNotNull(drawn).let { it.subList(found.replaced.size, it.size) }, meshes, refused)
         }
-        val meshed = Meshing().of(evaluated.bodies, previous, dragging, null, carried)
+        val meshed = Meshing().of(evaluated.bodies.standing(), previous, dragging, null, carried)
         val all = painting.sceneOf(evaluated.bodies) { meshed.byBody.getValue(it).first }.keepingBodiesOf(previous?.scene)
         return TakenIn(null, all, meshed, meshed.byBody.values.flatMap { it.second })
     }
@@ -307,7 +323,7 @@ internal class PartsMaking(private val session: Session) {
             // A body an edit made anew keeps the meshes of the faces the edit left as they were.
             val was = previous?.evaluation?.bodies.orEmpty()
             val meshedPlain = inParallel(plain) { (id, body) ->
-                (body to meshOf(body, was[id]?.let(meshed::get)?.first, dragging)).also { counted() }
+                (body to meshOf(body, was[id]?.solid?.let(meshed::get)?.first, dragging)).also { counted() }
             }.toMap()
             session.bodiesMeshed += sourcesWanted.size + plain.size
             val found = sources ?: HashMap()
@@ -421,14 +437,17 @@ private fun carriedOn(
  */
 private class VolumesCarried(
     val lead: Session.Lead,
-    val after: Map<BodyId, Body>,
+    val after: Map<BodyId, Volume>,
     val sources: HashMap<Body, BodyMesh>,
-    val replaced: Map<BodyId, Body>,
-    val was: List<Body>,
+    val replaced: Map<BodyId, Volume>,
+    val was: List<Volume>,
 ) {
     /** The volumes made anew here: those replaced, then those after the lead. */
-    val bodies: Map<BodyId, Body> = if (replaced.isEmpty()) after else LinkedHashMap(replaced).apply { putAll(after) }
+    val bodies: Map<BodyId, Volume> = if (replaced.isEmpty()) after else LinkedHashMap(replaced).apply { putAll(after) }
 }
+
+/** Each volume's solid where it stands: what is meshed for it, once however it is carried into its part. */
+private fun Map<BodyId, Volume>.standing(): Map<BodyId, Body> = mapValues { it.value.solid }
 
 // This mirror image, kept where [source] is made as it was, the values above it the same, and it is coloured from [index].
 private fun Session.PartResult.imageKeptFor(next: Document, source: Part, index: Int, dragging: Boolean): Session.PartResult? =

@@ -4,6 +4,8 @@ import androidx.compose.ui.geometry.Offset
 import dittocad.kernel.math.Vec3
 import dittocad.viewport.Halving
 import dittocad.viewport.Projector
+import dittocad.viewport.floatAbove
+import dittocad.viewport.floatBelow
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -29,8 +31,13 @@ internal class SightTree(lows: DoubleArray, highs: DoubleArray) {
     private val order = IntArray(count) { it }
     private val most = 2 * count + 1
     private var nodes = 0
-    private var nodeLows = DoubleArray(most * AXES)
-    private var nodeHighs = DoubleArray(most * AXES)
+    private var buildLows: DoubleArray? = DoubleArray(most * AXES)
+    private var buildHighs: DoubleArray? = DoubleArray(most * AXES)
+
+    // Each node's box kept in floats, rounded outward so it still holds what it holds: half the numbers' room of the
+    // RC buggy's snap trees (2026-12-03), and a node's box only says whether to look inside it.
+    private val nodeLows: FloatArray
+    private val nodeHighs: FloatArray
     private var firsts = IntArray(most)
     private var sizes = IntArray(most)
     private var seconds = IntArray(most)
@@ -44,8 +51,11 @@ internal class SightTree(lows: DoubleArray, highs: DoubleArray) {
     init {
         if (count > 0) Building(lows, highs).build(0, count, 0)
         // Cut to the nodes made, so a tree kept holds no more than it uses.
-        nodeLows = nodeLows.copyOf(nodes * AXES)
-        nodeHighs = nodeHighs.copyOf(nodes * AXES)
+        val (lows, highs) = checkNotNull(buildLows) to checkNotNull(buildHighs)
+        nodeLows = FloatArray(nodes * AXES) { floatBelow(lows[it]) }
+        nodeHighs = FloatArray(nodes * AXES) { floatAbove(highs[it]) }
+        buildLows = null
+        buildHighs = null
         firsts = firsts.copyOf(nodes)
         sizes = sizes.copyOf(nodes)
         seconds = seconds.copyOf(nodes)
@@ -120,7 +130,7 @@ internal class SightTree(lows: DoubleArray, highs: DoubleArray) {
             val x = if (which and 1 == 0) nodeLows[base] else nodeHighs[base]
             val y = if (which and 2 == 0) nodeLows[base + 1] else nodeHighs[base + 1]
             val z = if (which and 4 == 0) nodeLows[base + 2] else nodeHighs[base + 2]
-            if (!screen.projectInto(x, y, z, corner, 0)) return 0.0
+            if (!screen.projectInto(x.toDouble(), y.toDouble(), z.toDouble(), corner, 0)) return 0.0
             left = min(left, corner[0])
             right = max(right, corner[0])
             top = min(top, corner[1])
@@ -183,6 +193,8 @@ internal class SightTree(lows: DoubleArray, highs: DoubleArray) {
     /** What a tree is made from, the corners of its boxes, read only while it is made. */
     private inner class Building(private val lows: DoubleArray, private val highs: DoubleArray) {
         private val halving = Halving(lows, highs)
+        private val boxLows = checkNotNull(buildLows)
+        private val boxHighs = checkNotNull(buildHighs)
 
         /** The node for items [from] until [until] of [order], made with its children; its index. */
         fun build(from: Int, until: Int, level: Int): Int {
@@ -190,14 +202,14 @@ internal class SightTree(lows: DoubleArray, highs: DoubleArray) {
             val node = nodes++
             val base = node * AXES
             for (axis in 0 until AXES) {
-                nodeLows[base + axis] = Double.POSITIVE_INFINITY
-                nodeHighs[base + axis] = Double.NEGATIVE_INFINITY
+                boxLows[base + axis] = Double.POSITIVE_INFINITY
+                boxHighs[base + axis] = Double.NEGATIVE_INFINITY
             }
             for (at in from until until) {
                 val item = order[at] * AXES
                 for (axis in 0 until AXES) {
-                    nodeLows[base + axis] = min(nodeLows[base + axis], lows[item + axis])
-                    nodeHighs[base + axis] = max(nodeHighs[base + axis], highs[item + axis])
+                    boxLows[base + axis] = min(boxLows[base + axis], lows[item + axis])
+                    boxHighs[base + axis] = max(boxHighs[base + axis], highs[item + axis])
                 }
             }
             firsts[node] = from
@@ -207,7 +219,7 @@ internal class SightTree(lows: DoubleArray, highs: DoubleArray) {
                 // Halved along its longest side, by the items' middles.
                 var axis = 0
                 for (next in 1 until AXES) {
-                    if (nodeHighs[base + next] - nodeLows[base + next] > nodeHighs[base + axis] - nodeLows[base + axis]) axis = next
+                    if (boxHighs[base + next] - boxLows[base + next] > boxHighs[base + axis] - boxLows[base + axis]) axis = next
                 }
                 halving.halve(order, from, until, axis)
                 val half = (from + until) / 2

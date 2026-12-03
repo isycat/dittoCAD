@@ -99,7 +99,8 @@ internal class Similarity(val factor: Double, val about: Vec3) {
         is EasedSpine -> curve(curve.base)?.let { base ->
             val span = curve.span.start * base.rate..curve.span.endInclusive * base.rate
             // Its lift and spread are directions, the offset they make the eased size times them.
-            GrownCurve(EasedSpine(base.curve, curve.lift, curve.spread, easing(curve.size, base.rate), span), base.rate)
+            val bow = curve.bow?.let { it.copy(reach = length(it.reach), pull = length(it.pull)) }
+            GrownCurve(EasedSpine(base.curve, curve.lift, curve.spread, easing(curve.size, base.rate), span, bow), base.rate)
         }
         else -> null
     }

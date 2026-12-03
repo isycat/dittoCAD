@@ -71,14 +71,16 @@ class PlacedPicksAnswerWhereDrawnTest {
     @Test
     fun aVertexPickedOfAPlacedPartIsWhereItIsDrawnAndItsOwnPlaceExactly() {
         val vertex = block.body.vertices.first()
-        val drawn = placement.point(vertex.position)
+        // The solid stands where the file has it; its own motion carries it into its part.
+        val own = block.own?.point(vertex.position) ?: vertex.position
+        val drawn = placement.point(own)
         val moved = MovedCopies.moved
         val nets = MovedCopies.nets
         val key = pickables.verticesNear(at(drawn), aim, {
             true
         }, REACH, hidden = true).first { it.body == block.id && it.vertex == vertex }
         assertTrue(key.position.distanceTo(drawn) <= NEAR, "picked at ${key.position}, drawn at $drawn")
-        assertEquals(vertex.position, key.inPart(), "its own place, exactly")
+        assertEquals(own, key.inPart(), "its own place, exactly")
         assertEquals(moved to nets, MovedCopies.moved to MovedCopies.nets, "nothing moved to pick it")
     }
 

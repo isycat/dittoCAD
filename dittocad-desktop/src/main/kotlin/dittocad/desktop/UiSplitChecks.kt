@@ -46,7 +46,7 @@ internal fun UiRun.planeSplit(): String {
     settled(session, "the box cut").takeIf { it.isNotEmpty() }?.let { fail("$name: the cut: ${it.joinToString("; ")}") }
     if (step("the features") { session.part.features.size } != count) fail("$name: cutting with a plane added an element")
     val pieces = step("the pieces") {
-        session.evaluation.bodies.filterKeys { it != box }.values.map { MassProperties.of(it).volume }
+        session.evaluation.solids.filterKeys { it != box }.values.map { MassProperties.of(it).volume }
     }
     if (box in session.evaluation.bodies || pieces.size != 2 || pieces.any { abs(it - PIECE_VOLUME) > CLOSE }) {
         fail("$name: the box cut at half its height left pieces of $pieces mm³, not two of $PIECE_VOLUME")

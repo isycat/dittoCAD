@@ -52,10 +52,10 @@ class ApartTest {
 
     private fun evaluate(part: Part): Evaluation = Evaluator().evaluate(part).also { evaluation ->
         assertEquals(emptyList(), evaluation.problems.map { it.message })
-        evaluation.bodies.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
+        evaluation.solids.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
     }
 
-    private fun volume(evaluation: Evaluation, body: BodyId) = MassProperties.of(evaluation.bodies.getValue(body)).volume
+    private fun volume(evaluation: Evaluation, body: BodyId) = MassProperties.of(evaluation.solids.getValue(body)).volume
 
     private fun assertNear(expected: Double, actual: Double, what: String) =
         assertTrue(abs(expected - actual) <= 1e-9 * maxOf(1.0, abs(expected)), "$what: expected $expected, got $actual")
@@ -74,21 +74,21 @@ class ApartTest {
         )
         val (part, id) = cutInTwo(apart = false).adding("notch", notch)
         val notched = evaluate(part.updating(id) { it.copy(apart = true) })
-        assertEquals(setOf(BodyId("F1")), notched.bodies.keys, "still the one volume, in its two pieces")
-        assertEquals(2, notched.bodies.getValue(BodyId("F1")).shells.size)
+        assertEquals(setOf(BodyId("F1")), notched.solids.keys, "still the one volume, in its two pieces")
+        assertEquals(2, notched.solids.getValue(BodyId("F1")).shells.size)
         assertNear(2000.0 - 32.0, volume(notched, BodyId("F1")), "the notch taken out of it")
     }
 
     @Test
     fun togetherTheBarCutInTwoStaysOneVolumeAndApartItIsTwo() {
         val together = evaluate(cutInTwo(apart = false))
-        assertEquals(setOf(BodyId("F1")), together.bodies.keys)
-        assertEquals(2, together.bodies.getValue(BodyId("F1")).shells.size)
+        assertEquals(setOf(BodyId("F1")), together.solids.keys)
+        assertEquals(2, together.solids.getValue(BodyId("F1")).shells.size)
         val apart = evaluate(cutInTwo(apart = true))
         assertEquals(setOf(left, right), apart.bodies.keys, "one volume per piece, in order along x")
         assertNear(1000.0, volume(apart, left), "the piece left of the slot")
         assertNear(1000.0, volume(apart, right), "and right of it")
-        assertTrue(apart.bodies.getValue(left).bounds.max.x < apart.bodies.getValue(right).bounds.min.x)
+        assertTrue(apart.bodies.getValue(left).bounds.maxX < apart.bodies.getValue(right).bounds.minX)
         assertEquals(Derivation(BodyId("F1"), slot, null, 1, 2), apart.derived[left])
         val done = assertIs<FeatureOutcome.Done>(apart.outcomes[slot])
         assertEquals(listOf(left, right), done.created)

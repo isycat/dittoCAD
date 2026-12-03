@@ -32,7 +32,7 @@ class CodeFaceInputTest {
     private val code = block.first.adding("pad", CodeFeature(pad)).second
     private val session = Session(block.first.adding("pad", CodeFeature(pad)).first, "pad")
 
-    private fun padTop() = MassProperties.of(session.evaluation.bodies.getValue(BodyId("$code/pad"))).centroid.z
+    private fun padTop() = MassProperties.of(session.evaluation.solids.getValue(BodyId("$code/pad"))).centroid.z
 
     @Test
     fun aFacePickedForAnInputPlacesThePadWhichFollowsTheFace() = uiTest {
@@ -46,7 +46,7 @@ class CodeFaceInputTest {
         assertEquals("wall", session.view.pickingInput)
 
         // What the viewport does with the click on the block's top.
-        val top = session.evaluation.bodies.getValue(BodyId(blockId.value)).faces.single { it.name == FaceName("F1.top") }
+        val top = session.evaluation.solids.getValue(BodyId(blockId.value)).faces.single { it.name == FaceName("F1.top") }
         session.facePicked(code, FaceKey(blockId.value, top))
         session.view.pickingFace = null
         waitForIdle()

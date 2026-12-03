@@ -116,7 +116,7 @@ class FreeSketchPointsTest {
         val (part, sketch, ends) = post()
         val foot = ends.first()
         val made = evaluated(Document.of(part))
-        val body = made.bodies.getValue(BodyId("F1"))
+        val body = made.solids.getValue(BodyId("F1"))
         val top = body.faces.first { it.name.value == "F1.top" }
         val corner = top.edges.first().startVertex.position
         val faces = body.faces.filter { face -> face.edges.any { it.startVertex.position == corner || it.endVertex.position == corner } }
@@ -200,7 +200,7 @@ class FreeSketchPointsTest {
         val part = second.adding("swept", SweepFeature(ProfileDefinition.Sketched(profile), PathReference.Curves(along, lines))).first
         val evaluation = evaluated(Document.of(part))
         assertEquals(emptyList(), evaluation.problems)
-        val body = evaluation.bodies.values.single()
+        val body = evaluation.solids.values.single()
         assertEquals(emptyList(), BodyCheck.findings(body))
         val volume = MassProperties.of(body).volume
         val expected = PI * 4.0 * 45.0

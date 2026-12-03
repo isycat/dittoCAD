@@ -13,6 +13,7 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.TracingWork
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Frame
@@ -40,6 +41,11 @@ private const val HIGH = 20.0
 private const val BACK = 40.0
 private const val LEAN = 20.0 * PI / 180.0
 private const val BY = 0.5
+private const val FAR_MOVE = 9.0
+
+/** As a wall moved [FAR_MOVE] came out before its bridges were tried, and the meetings it asks: 216 when each was searched for. */
+private const val FAR_MOVED_VOLUME = 32839.469178774205
+private const val MOST_MEETINGS = 208L
 
 /**
  * A small round that runs up an upright corner and on along the edge between the large rounds its two walls run up
@@ -85,6 +91,20 @@ class SmallRoundBridgeTest {
             assertTrue(body.faces.none { '[' in it.name.value }, "no stretch: ${body.faces.map { it.name }}")
         }
         assertNear(checkedProperties(one).volume, checkedProperties(other).volume, relative = 1e-9, what = "both tops moved:")
+    }
+
+    /**
+     * A wall moved so far that its large round is rolled away from where the small round's ends now lie: a bridge between
+     * the rounds whose ball centres lie off a wall has no spine, and no meeting of the walls is asked for to find one. Each
+     * was searched for over the region, and on a cup's walls offset from its B-spline rounds every one was covered cell
+     * by cell for nothing (575 thousand bend searches in one top's move).
+     */
+    @Test
+    fun aBridgeWhoseCentresLieOffAWallAsksNoMeeting() {
+        val asked = TracingWork.meetings
+        val moved = moved(corner(), "A", FAR_MOVE)
+        assertTrue(TracingWork.meetings - asked <= MOST_MEETINGS, "${TracingWork.meetings - asked} meetings asked")
+        assertNear(FAR_MOVED_VOLUME, checkedProperties(moved).volume, relative = 1e-9, what = "wall moved $FAR_MOVE:")
     }
 
     /** [body] with the face named [top] moved [by]. */

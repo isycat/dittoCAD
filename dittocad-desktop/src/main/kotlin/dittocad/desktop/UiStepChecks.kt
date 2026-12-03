@@ -98,7 +98,7 @@ private fun UiRun.opened(files: PartFiles, file: File, asked: Boolean, it: (Sess
 
 /** Each solid's volume in [session], to a tenth of a cubic millimetre, smallest first. */
 private fun UiRun.volumes(session: Session): List<Double> = step("measuring the solids") {
-    session.document.parts.flatMap { part -> session.resultOf(part.id).evaluation.bodies.values }
+    session.document.parts.flatMap { part -> session.resultOf(part.id).evaluation.solids.values }
         .map { Math.round(MassProperties.of(it).volume * TENTHS) / TENTHS }.sorted()
 }
 

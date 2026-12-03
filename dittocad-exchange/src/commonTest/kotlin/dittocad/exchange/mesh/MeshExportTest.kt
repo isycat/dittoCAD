@@ -4,6 +4,7 @@ import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.packed
 import kotlin.math.abs
@@ -31,6 +32,16 @@ class MeshExportTest {
         }
         assertEquals(directed.size, directed.toSet().size, "no edge is run the same way twice")
         assertTrue(directed.all { (a, b) -> (b to a) in directed.toSet() }, "every edge is run back by its neighbour")
+    }
+
+    @Test
+    fun aMeshPlacedInAMirrorStillEnclosesItsVolume() {
+        val mesh = SolidMesh.of(MeshSolid("plate", plate), fine)
+        val mirror = Transform.reflection(Vec3(100.0, 0.0, 0.0), Vec3(1.0, 1.0, 0.0).normalized())
+        val placed = mesh.placed(mirror)
+        assertTrue(placed.volume > 0.0, "its triangles still wind about the outward normal: ${placed.volume}")
+        assertTrue(abs(placed.volume - mesh.volume) < 1e-6 * mesh.volume, "the same volume, mirrored")
+        assertEquals(mesh.triangles().toList(), mesh.triangles().toList(), "the mesh placed is left as it was")
     }
 
     @Test

@@ -126,10 +126,11 @@ private inline fun firstOutside(name: String, wanted: (Char) -> Boolean): Int {
  * its normal pointing out of the body. Null where no such face is there, or the face is not flat.
  */
 fun planeOf(reference: FaceReference, bodies: Collection<Body>): Frame? {
-    // The piece of a split face it names, else the face, whole or any piece of it.
+    // The piece of a split face it names, else the face, whole or any piece of it, else the face it became one with.
     val whole = baseOf(FaceName(reference.value))
     val face = bodies.firstNotNullOfOrNull { it.faceOfName(FaceName(reference.value)) }
         ?: bodies.flatMap { it.faces }.firstOrNull { baseOf(it.name) == whole }
+        ?: bodies.firstNotNullOfOrNull { it.faceNamed(FaceName(reference.value)) }
         ?: return null
     val frame = (face.surface as? Plane)?.frame ?: return null
     return if (face.forward) frame else Frame(frame.origin, frame.x, -frame.y)
@@ -139,9 +140,18 @@ fun planeOf(reference: FaceReference, bodies: Collection<Body>): Frame? {
  * [planeOf] the face [reference] names among [bodies], reading only the bodies that hold it, or a piece of it: of the
  * rest it is noted that they hold none of it, so one of them changed leaves what stands on the face as it is.
  */
-internal fun planeAmong(reference: FaceReference, bodies: Map<BodyId, Body>): Frame? {
-    val whole = baseOf(FaceName(reference.value))
-    return planeOf(reference, bodies.having("face ${reference.value}") { _, body -> body.faces.any { baseOf(it.name) == whole } }.values)
+fun planeAmong(reference: FaceReference, bodies: Map<BodyId, Body>): Frame? {
+    val (name, whole) = FaceName(reference.value).let { it to baseOf(it) }
+    // Found by its name on each solid where it stands; its plane alone carried into the part.
+    // A face that became one with another, as two flat faces a move brings into one plane, answers to its name there.
+    val holding = bodies.havingStanding("face ${reference.value}") { _, body ->
+        body.faces.any { baseOf(it.name) == whole } || body.faceNamed(name) != null
+    }.values
+    val (volume, face) = holding.firstNotNullOfOrNull { volume -> volume.solid.faceOfName(name)?.let { volume to it } }
+        ?: holding.firstNotNullOfOrNull { volume -> volume.solid.faces.firstOrNull { baseOf(it.name) == whole }?.let { volume to it } }
+        ?: holding.firstNotNullOfOrNull { volume -> volume.solid.faceNamed(name)?.let { volume to it } }
+        ?: return null
+    return planeOf(face)?.let(volume::plane)
 }
 
 /** What the maths [expression] evaluates to with [parameters], or why it cannot be evaluated, as a feature's expressions are. */

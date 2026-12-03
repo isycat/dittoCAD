@@ -246,7 +246,7 @@ private fun Session.edgeInput(feature: FeatureId, blend: BlendFeature, key: Edge
 /** The input a face [name] blend [feature] made on [body] stands for: the edge it rounds, or the face it was blended round. */
 private fun Session.roundInput(feature: FeatureId, blend: BlendFeature, body: BodyId, name: FaceName): Input? {
     val between = name.value.removePrefix("${feature.value}[").removeSuffix("]").split('|').takeIf { it.size == 2 } ?: return null
-    val faces = evaluation.bodies[body]
+    val faces = evaluation.bodies[body]?.solid
     val (a, b) = between.map { side -> faces?.faceOfName(FaceName(side))?.origins ?: setOf(FaceName(side)) }
     fun on(reference: FaceReference, origins: Set<FaceName>) = FaceName(reference.value) in origins
     return blend.edgesNamed.firstOrNull { (on(it.first, a) && on(it.second, b)) || (on(it.first, b) && on(it.second, a)) }?.let(Input::Edge)

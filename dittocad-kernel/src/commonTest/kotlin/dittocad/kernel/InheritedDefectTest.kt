@@ -45,7 +45,7 @@ class InheritedDefectTest {
 
     /** The edge of [whole] along [direction] through the middle of its box's [corner], each coordinate -1, 0 or 1. */
     private fun edge(direction: Vec3, corner: Vec3): Edge = whole.bounds.let { b ->
-        val at = b.center + Vec3((b.max.x - b.min.x) * corner.x, (b.max.y - b.min.y) * corner.y, (b.max.z - b.min.z) * corner.z) * 0.5
+        val at = b.center + Vec3((b.maxX - b.minX) * corner.x, (b.maxY - b.minY) * corner.y, (b.maxZ - b.minZ) * corner.z) * 0.5
         whole.edges.single { abs((it.curve as Line).direction dot direction) > 0.5 && it.midpoint.distanceTo(at) < 1e-9 }
     }
 

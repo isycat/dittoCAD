@@ -56,10 +56,10 @@ class RevolveTest {
 
     private fun evaluate(part: Part): Evaluation = Evaluator().evaluate(part).also { evaluation ->
         assertEquals(emptyList(), evaluation.problems)
-        evaluation.bodies.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
+        evaluation.solids.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
     }
 
-    private fun volumeOf(evaluation: Evaluation, id: FeatureId) = MassProperties.of(evaluation.bodies.getValue(BodyId(id.value))).volume
+    private fun volumeOf(evaluation: Evaluation, id: FeatureId) = MassProperties.of(evaluation.solids.getValue(BodyId(id.value))).volume
 
     private fun assertNear(expected: Double, actual: Double, what: String) =
         assertTrue(abs(expected - actual) <= 1e-6 * maxOf(1.0, abs(expected)), "$what: expected $expected, got $actual")
@@ -73,7 +73,7 @@ class RevolveTest {
         val (quarter, _, part) = revolved(ring, angle = "90 deg")
         val evaluation = evaluate(quarter)
         assertNear(PI * (20.0 * 20.0 - 10.0 * 10.0) * 30.0 / 4, volumeOf(evaluation, part), "a quarter turn")
-        val faces = evaluation.bodies.getValue(BodyId(part.value)).faces.map { it.name }
+        val faces = evaluation.solids.getValue(BodyId(part.value)).faces.map { it.name }
         assertTrue(
             FaceName("${part.value}.start") in faces && FaceName("${part.value}.end") in faces,
             "a part turn ends in the profile: $faces",
@@ -100,7 +100,7 @@ class RevolveTest {
             feature.copy(definition = (feature.definition as RevolveFeature).copy(operation = Operation.Cut()))
         }
         val evaluation = evaluate(cutting)
-        val left = MassProperties.of(evaluation.bodies.getValue(BodyId("F1"))).volume
+        val left = MassProperties.of(evaluation.solids.getValue(BodyId("F1"))).volume
         // The ring the groove turns, 15 to 25 mm from the y axis: the quarter of it where x and z are not negative is in the block.
         assertNear(40.0 * 40.0 * 40.0 - PI * (25.0 * 25.0 - 15.0 * 15.0) * 10.0 / 4, left, "a quarter of the groove's ring cut")
     }

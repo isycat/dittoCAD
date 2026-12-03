@@ -196,7 +196,7 @@ class PartPatternTest {
         assertTrue(mirrored.isMirrorImage(image))
         assertEquals(PartLink(p2, mirrored = true), mirrored.part(image).link)
         val evaluator = Evaluator()
-        fun cornersOf(part: PartId) = evaluator.evaluate(mirrored, part).bodies.values.single().let { body ->
+        fun cornersOf(part: PartId) = evaluator.evaluate(mirrored, part).solids.values.single().let { body ->
             assertTrue(body.properties.volume > 0.0, "a solid, its faces facing out")
             body.vertices.map { Joining.placementOf(mirrored, part).point(it.position) }
         }
@@ -223,7 +223,7 @@ class PartPatternTest {
         val copy = mirrored.patterns.single().assemblyCopies.single().assembly
         assertTrue(assertNotNull(mirrored.assembly(copy).link).mirrored)
         val evaluator = Evaluator()
-        fun cornersOf(part: PartId) = evaluator.evaluate(mirrored, part).bodies.values.single().let { body ->
+        fun cornersOf(part: PartId) = evaluator.evaluate(mirrored, part).solids.values.single().let { body ->
             assertTrue(body.properties.volume > 0.0, "a solid, its faces facing out")
             body.vertices.map { Joining.placementOf(mirrored, part).point(it.position) }
         }
@@ -259,7 +259,7 @@ class PartPatternTest {
         assertEquals(unlinked.part(p2).features, own.features, "holding what its source is made of")
         assertTrue(unlinked.isMirrorImage(image))
         val evaluator = Evaluator()
-        fun cornersOf(document: Document) = evaluator.evaluate(document, image).bodies.values.single().vertices
+        fun cornersOf(document: Document) = evaluator.evaluate(document, image).solids.values.single().vertices
             .map { Joining.placementOf(document, image).point(it.position) }
         val before = cornersOf(freed)
         val after = cornersOf(unlinked)
@@ -284,7 +284,7 @@ class PartPatternTest {
         val reflected = made.copy(parts = made.parts.map { if (it.id == p1) it.copy(reflected = true) else it })
         val plain = Evaluator().evaluate(made, p1)
         val shown = Evaluator().evaluate(reflected, p1)
-        assertTrue(shown.bodies.values.single().vertices.all { it.position.x <= -20.0 + 1e-9 }, "the volume reflected in YZ")
+        assertTrue(shown.solids.values.single().vertices.all { it.position.x <= -20.0 + 1e-9 }, "the volume reflected in YZ")
         val (before, after) = listOf(plain, shown).map { assertNotNull(it.sketches[sketch]).frame }
         assertTrue(near(after.origin, Vec3(-before.origin.x, before.origin.y, before.origin.z)), "the sketch where its volume went: $after")
         val point = before.toWorld(Vec3(3.0, 4.0, 0.0))

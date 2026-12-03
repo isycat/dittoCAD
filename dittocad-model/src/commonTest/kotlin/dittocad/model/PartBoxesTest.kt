@@ -9,6 +9,7 @@ import dittocad.model.document.Document
 import dittocad.model.document.Part
 import dittocad.model.document.PartId
 import dittocad.model.evaluation.PartBoxes
+import dittocad.model.evaluation.Volume
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -31,7 +32,7 @@ class PartBoxesTest {
         // Each part made as an object of its own: a part made anew is a new one.
         val made = document.parts.associate { it.id to Any() }.toMutableMap()
         val placements = document.parts.associate { it.id to at(random) }.toMutableMap()
-        val bodies = { _: PartId -> listOf(cube) }
+        val bodies = { _: PartId -> listOf(Volume.of(cube)) }
         var before = PartBoxes.of(document, made::getValue, bodies, placements)
         assertEquals(PARTS, before.partsHeld, "every part held against the others at first")
         repeat(EDITS) { edit ->
@@ -60,7 +61,7 @@ class PartBoxesTest {
         val placements = document.parts.withIndex().associate { (k, part) ->
             part.id to Transform.translation(Vec3(SPACING * (k % side), SPACING * (k / side), 0.0))
         }.toMutableMap()
-        val bodies = { _: PartId -> listOf(cube) }
+        val bodies = { _: PartId -> listOf(Volume.of(cube)) }
         var boxes = PartBoxes.of(document, made::getValue, bodies, placements)
         val moved = document.parts.first().id
         return (1..EDITS).map { step ->

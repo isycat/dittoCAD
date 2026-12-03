@@ -132,6 +132,9 @@ private fun UiRun.framedWhole() {
  *   lists the method and Create line from ..., lit; C held and let go unused shows the circle's menu ([holdMenus]).
  * - `stands-as-filed`: an assembly file opened looked at whole: each solid drawn where the file places it, within a
  *   millionth of a millimetre, and the view upright ([standsAsFiled]).
+ * - `placed-part`: on an assembly file, a part whose file solid is placed turned, edited where it is drawn: a face pulled
+ *   and turned, a sketch on it extruded and cut, shelled, drafted, a plane on it, a round sized and deleted, rounds of two
+ *   parts joined, the part sent to a slicer; each landing on the face as drawn ([placedPart]).
  * - `live-imports`: a .dittocad and a STEP file imported kept linked, each refreshed as its file is written; the source
  *   moved, its failure card and the file found again; the import made independent ([liveImports]).
  * - `shots`: pictures of the model framed whole and close up, at twice the density ([shots]).
@@ -162,9 +165,10 @@ internal fun UiRun.edited(picture: File, edits: List<String>) {
             edit == FLOWS_WALK -> flowsWalk(session)
             edit == DELETE_LINKED -> deleteLinked(session)
             edit == STANDS_AS_FILED -> standsAsFiled(session)
+            edit == PLACED_PART -> placedPart(session)
             else -> fail(
                 "unknown --ui-edit $edit: $FACE_DRAG:<volume>/<face>:<mm>, $BALL_CUT, $SKETCH_BAR, $PATTERN_PARTS_EDIT, " +
-                    "$ASSEMBLY_REPORTS, $PART_DRAG, $FLOWS_WALK, $DELETE_LINKED, $STANDS_AS_FILED, " +
+                    "$ASSEMBLY_REPORTS, $PART_DRAG, $FLOWS_WALK, $DELETE_LINKED, $STANDS_AS_FILED, $PLACED_PART, " +
                     OWN_MODEL_CHECKS.keys.joinToString(),
             )
         }.also { println("UI edit: $name $it") }
@@ -219,7 +223,7 @@ private fun UiRun.faceDrag(session: Session, spec: String): String {
 private fun UiRun.ballCut(session: Session): String {
     val (part, body) = step("finding a volume with a ball") {
         session.document.parts.firstNotNullOfOrNull { part ->
-            session.resultOf(part.id).evaluation.bodies.entries
+            session.resultOf(part.id).evaluation.solids.entries
                 .firstOrNull { (_, solid) -> solid.faces.any { it.surface is Sphere } }
                 ?.let { part.id to it.key }
         }
@@ -313,7 +317,7 @@ private fun UiRun.entered(session: Session, part: PartId, body: BodyId): Before 
 }
 
 internal fun UiRun.bodyOf(session: Session, body: BodyId): Body =
-    session.evaluation.bodies[body] ?: fail("$name: volume ${body.value} is gone")
+    session.evaluation.solids[body] ?: fail("$name: volume ${body.value} is gone")
 
 /** Frames until the latest edit is evaluated; what the part's problems say then. */
 internal fun UiRun.settled(session: Session, what: String): Set<String> {
@@ -386,6 +390,7 @@ private val OWN_MODEL_CHECKS: Map<String, UiRun.() -> String> = mapOf(
     TYPED_LIVE_CHECK to UiRun::typedLive,
     LINK_QUESTION_CHECK to UiRun::linkQuestion,
     SKETCH_TEXT_CHECK to UiRun::sketchText,
+    FAILURE_LETTERS_CHECK to UiRun::failureLetters,
     COMPOSITE_ONE_SOLID_CHECK to UiRun::compositeOneSolid,
     FILLET_FACE_INSPECTOR_CHECK to UiRun::filletFaceInspector,
     ADD_PART_PLUS_CHECK to UiRun::addPartPlus,

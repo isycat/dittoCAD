@@ -148,10 +148,10 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
      * shown last, else those no batch holds, or all where the batches would be made again, less those joined ahead.
      */
     fun toJoin(scene: Scene): List<BodyMesh> =
-        if (synced?.first === scene) emptyList() else packs.outsideRuns(batches.toJoin(meshesDrawnFor(scene)))
+        if (synced?.first === scene) emptyList() else packs.outsideRuns(batches.toJoin(scene.bodies.map { it.placed().handed }))
 
     private val batches = Batches(model, packs, culling, joins) { batch ->
-        batch.shade(shaders.batch)
+        batch.shade(shaders.batchFor(batch.reflects))
         batch.faces.drawGroupId = OPAQUE_FACES
         batch.edges.forEach { it.drawGroupId = OPAQUE_EDGES }
         batch.fadedDepth.drawGroupId = FADED_DEPTH
@@ -162,8 +162,8 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
         shaders.bindSlots(slots.texture)
     }
 
-    /** The bodies drawn alone, as they are seen through, by mesh. */
-    private var alone: Map<BodyMesh, List<BodyNode>> = emptyMap()
+    /** The bodies drawn alone, as they are seen through, by mesh and whether they are drawn under a placement that reflects. */
+    private var alone: Map<Pair<BodyMesh, Boolean>, List<BodyNode>> = emptyMap()
 
     /** The bodies drawn alone for the last scene and look, by their index in the scene. */
     private var aloneFor: Triple<Scene, BooleanArray, List<Pair<Int, BodyNode>>>? = null
@@ -190,7 +190,7 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
     // where the frame asks for bloom and a face glows, else neither is drawn at all.
     private val glow = SeenFaces(
         model,
-        { mesh -> if (mesh in batches.faces) shaders.batchGlow else null },
+        { mesh -> batches.reflects(mesh)?.let(shaders::glowFor) },
         AttachmentConfig {
             addColor(TexFormat.RGBA_F16, filterMethod = FilterMethod.LINEAR)
             defaultDepth()
@@ -206,7 +206,7 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
     /** How many of the passes that make bloom a frame runs: none where it is off or nothing glows. */
     val bloomPasses: Int get() = (if (glow.isEnabled) 1 else 0) + bloom.passes
 
-    private val seen = SeenFaces(model, { mesh -> if (mesh in batches.faces) shaders.batchSeen else null }).also {
+    private val seen = SeenFaces(model, { mesh -> batches.reflects(mesh)?.let(shaders::seenFor) }).also {
         it.isEnabled = false
         kool.addOffscreenPass(afterJoins(it))
     }
@@ -380,7 +380,7 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
         synced?.let { (last, placing) -> if (last === scene) return placing }
         // The bodies after the scene's own drawn where it carries them from where they stand ([Scene.afterSeen]).
         val placed = scene.bodies.mapIndexed { at, body -> body.placed().let { if (scene.isAfter(at)) it.seenBy(scene) else it } }
-        val (held, unused) = batches.hold(placed.map { it.source })
+        val (held, unused) = batches.hold(placed.map { it.handed })
         if (slots.room(batches.slotsUsed)) {
             shaders.bindSlots(slots.texture)
             batches.forEach { batch ->
@@ -503,10 +503,12 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
             val (source, motion) = placing.placed[index].let { it.source to it.motion }
             slots.put(placing.slots[index], motion, first, shown = !through)
             if (through) {
-                val node = spare[source]?.removeFirstOrNull() ?: BodyNode(source, shaders, packs.packOf(source)).also {
-                    aloneUploads++
-                    model.addNode(it)
-                }
+                val reflects = motion?.reflects == true
+                val node =
+                    spare[source to reflects]?.removeFirstOrNull() ?: BodyNode(source, reflects, shaders, packs.packOf(source)).also {
+                        aloneUploads++
+                        model.addNode(it)
+                    }
                 node.place(scene.drawnBox(index), motion)
                 node.show(first)
                 nodes += index to node
@@ -519,7 +521,7 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
             glow.forget(it.meshes)
             it.release()
         }
-        alone = nodes.map { it.second }.groupBy { it.mesh }
+        alone = nodes.map { it.second }.groupBy { it.mesh to it.reflects }
         aloneFor = Triple(scene, throughs, nodes)
         return nodes
     }
@@ -600,7 +602,10 @@ private class EdgeStyle(val rgb: Vec3f, val width: Float, val picture: Vec2f, va
 private class Shading(val light: Light, val sight: Sight, val edges: EdgeStyle, val blackLevel: Float, val fadedOpacity: Float)
 
 /** A body's mesh as the GPU holds it: the [source] mesh uploaded, and the rigid [motion] it is drawn under, if any. */
-internal class Placed(val source: BodyMesh, val motion: Transform?)
+internal class Placed(val source: BodyMesh, val motion: Transform?) {
+    /** The source mesh as batches hold it: in one of its hand, as the motion reflects or not. */
+    val handed: HandedMesh get() = HandedMesh(source, motion?.reflects == true)
+}
 
 /** A scene's bodies' slots in their batches and their placements, a body's each in the scene's order. */
 private class Placing(val slots: IntArray, val placed: List<Placed>)
@@ -615,14 +620,14 @@ internal fun SceneBody.placed(): Placed = mesh.placed().let { mesh ->
 }
 
 /**
- * The mesh this one is a rigid move of, and the whole motion from it; itself where it is no move. A motion that
- * reflects ends the walk: it turns triangles round, so its mesh is uploaded as it is.
+ * The mesh this one is a rigid move of, and the whole motion from it, which may reflect; itself where it is no move. A
+ * mesh is uploaded once whichever way it is drawn: drawn reflected, it is drawn by shaders of their own ([Batch.reflects]).
  */
 internal fun BodyMesh.placed(): Placed {
     var source = this
     var whole: Transform? = null
     while (true) {
-        val motion = source.motion?.takeIf { !it.transform.reflects } ?: break
+        val motion = source.motion ?: break
         whole = whole?.after(motion.transform) ?: motion.transform
         source = motion.source
     }
@@ -673,25 +678,48 @@ private class BodyShaders(private val states: FaceStates) {
         return shader
     }
 
-    private fun batchFaces(layer: LayerPass) =
-        make(faceShader(seeThrough = false, batched = true, layer = layer), Drawing.FACES, batched = true, layer)
+    private fun batchFaces(layer: LayerPass, reflects: Boolean) =
+        make(faceShader(seeThrough = false, batched = true, layer = layer, reflects = reflects), Drawing.FACES, batched = true, layer)
 
     private fun batchLines(layer: LayerPass, pulled: Boolean) =
         make(lineShader(batched = true, pulled = pulled, faces = layer), Drawing.LINES, batched = true, layer)
 
-    /** What every batch draws with: made with the first batch, the faded layer's too, so a frame that fades makes none. */
-    val batch by lazy {
-        BatchShaders(
-            batchFaces(LayerPass.MODEL),
-            batchFaces(LayerPass.FADED_DEPTH),
-            batchFaces(LayerPass.FADED),
-            LineShaders(batchLines(LayerPass.MODEL, pulled = false), batchLines(LayerPass.MODEL, pulled = true)),
-            LineShaders(batchLines(LayerPass.FADED, pulled = false), batchLines(LayerPass.FADED, pulled = true)),
-        )
+    // The lines of every batch, of either hand: a line has no front to leave out.
+    private val batchLines by lazy {
+        LineShaders(batchLines(LayerPass.MODEL, pulled = false), batchLines(LayerPass.MODEL, pulled = true)) to
+            LineShaders(batchLines(LayerPass.FADED, pulled = false), batchLines(LayerPass.FADED, pulled = true))
     }
-    val batchSeen by lazy { make(seenShader(batched = true), Drawing.SEEN, batched = true) }
-    val batchGlow by lazy { make(glowShader(batched = true), Drawing.GLOW, batched = true) }
-    val through by lazy { make(faceShader(seeThrough = true), Drawing.FACES, batched = false) }
+
+    private fun batchShaders(reflects: Boolean) = BatchShaders(
+        batchFaces(LayerPass.MODEL, reflects),
+        batchFaces(LayerPass.FADED_DEPTH, reflects),
+        batchFaces(LayerPass.FADED, reflects),
+        batchLines.first,
+        batchLines.second,
+    )
+
+    /** What every batch draws with: made with the first batch, the faded layer's too, so a frame that fades makes none. */
+    private val batch by lazy { batchShaders(reflects = false) }
+
+    /** What every batch of bodies drawn under a placement that reflects draws with: made with the first of them. */
+    private val mirrored by lazy { batchShaders(reflects = true) }
+    private val batchSeen by lazy { make(seenShader(batched = true), Drawing.SEEN, batched = true) }
+    private val mirroredSeen by lazy { make(seenShader(batched = true, reflects = true), Drawing.SEEN, batched = true) }
+    private val batchGlow by lazy { make(glowShader(batched = true), Drawing.GLOW, batched = true) }
+    private val mirroredGlow by lazy { make(glowShader(batched = true, reflects = true), Drawing.GLOW, batched = true) }
+    private val through by lazy { make(faceShader(seeThrough = true), Drawing.FACES, batched = false) }
+    private val mirroredThrough by lazy { make(faceShader(seeThrough = true, reflects = true), Drawing.FACES, batched = false) }
+
+    /** What a batch draws with, of bodies drawn under a placement that [reflects] or not. */
+    fun batchFor(reflects: Boolean): BatchShaders = if (reflects) mirrored else batch
+
+    /** What a batch's faces are drawn with in the seen-faces pass, and in the glow's. */
+    fun seenFor(reflects: Boolean): KslShader = if (reflects) mirroredSeen else batchSeen
+
+    fun glowFor(reflects: Boolean): KslShader = if (reflects) mirroredGlow else batchGlow
+
+    /** What a body seen through draws its faces with, under a placement that [reflects] or not. */
+    fun throughFor(reflects: Boolean): KslShader = if (reflects) mirroredThrough else through
     val lines by lazy { make(lineShader(), Drawing.LINES, batched = false) }
 
     /** How many shaders have been made. */
@@ -778,7 +806,7 @@ private class LineValues {
  * curved faces' outlines as lines, of the [mesh] it was made with, drawn under the model matrix of the body's motion
  * from it. Its edges behind its faces are drawn under them from a second mesh, the rest over them.
  */
-private class BodyNode(val mesh: BodyMesh, private val shaders: BodyShaders, pack: BodyPack) : Node("body") {
+private class BodyNode(val mesh: BodyMesh, val reflects: Boolean, private val shaders: BodyShaders, pack: BodyPack) : Node("body") {
     private val placement = MatrixTransformF().also { transform = it }
     private var motion: Transform? = null
     private var centre = Vec3(0.0, 0.0, 0.0)
@@ -786,7 +814,7 @@ private class BodyNode(val mesh: BodyMesh, private val shaders: BodyShaders, pac
 
     // The pack's own lists, let go once the GPU holds them: the body is not held twice.
     private val faces = Mesh(pack.faces.apply { letsGoOnUpload = true }, faceValues.list, name = "faces").also {
-        it.shader = shaders.through
+        it.shader = shaders.throughFor(reflects)
     }
 
     // The body's lines, each held once; a mesh draws them all as instances of its own strip of four corners.

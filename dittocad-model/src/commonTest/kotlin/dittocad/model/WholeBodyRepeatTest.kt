@@ -47,10 +47,10 @@ class WholeBodyRepeatTest {
 
     private fun evaluate(part: Part): Evaluation = Evaluator().evaluate(part).also { evaluation ->
         assertEquals(emptyList(), evaluation.problems)
-        evaluation.bodies.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
+        evaluation.solids.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
     }
 
-    private fun volume(evaluation: Evaluation, body: String) = MassProperties.of(evaluation.bodies.getValue(BodyId(body))).volume
+    private fun volume(evaluation: Evaluation, body: String) = MassProperties.of(evaluation.solids.getValue(BodyId(body))).volume
 
     private fun assertNear(expected: Double, actual: Double, what: String) =
         assertTrue(abs(expected - actual) <= 1e-9 * maxOf(1.0, abs(expected)), "$what: expected $expected, got $actual")
@@ -63,7 +63,7 @@ class WholeBodyRepeatTest {
         val evaluation = evaluate(part)
         assertNear(drilled, volume(evaluation, "F1"), "the plate drilled")
         assertNear(drilled, volume(evaluation, "F2"), "its image drilled too, though the mirror is listed first")
-        assertNear(-40.0, evaluation.bodies.getValue(BodyId("F2")).bounds.min.x, "reflected in the YZ plane")
+        assertNear(-40.0, evaluation.bodies.getValue(BodyId("F2")).bounds.minX, "reflected in the YZ plane")
         val order = evaluation.order
         assertTrue(order.indexOf(FeatureId("F2")) > order.indexOf(FeatureId("F3")), "the copy comes after the cut: $order")
     }

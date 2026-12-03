@@ -35,7 +35,7 @@ class HoldToolsTest {
     private val workspace = Workspace(sample)
     private val sketching = Session(Part(), "bracket")
     private val drawing = Workspace(sketching)
-    private val plate get() = sample.evaluation.bodies.getValue(BodyId("F1"))
+    private val plate get() = sample.evaluation.solids.getValue(BodyId("F1"))
     private val corners get() = plate.edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinctBy { it.position }
 
     private fun pick(count: Int) = sample.view.select(Selection.Vertices(corners.take(count).map { VertexKey("F1", it, emptySet()) }))

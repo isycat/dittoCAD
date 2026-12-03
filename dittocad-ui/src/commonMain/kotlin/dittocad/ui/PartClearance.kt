@@ -103,9 +103,9 @@ internal object PartClearance {
     /** How far apart boxes [one] and [other] are at the least: nothing where they meet. */
     private fun apart(one: Aabb, other: Aabb): Double {
         fun gap(low: Double, high: Double, otherLow: Double, otherHigh: Double) = maxOf(0.0, otherLow - high, low - otherHigh)
-        val x = gap(one.min.x, one.max.x, other.min.x, other.max.x)
-        val y = gap(one.min.y, one.max.y, other.min.y, other.max.y)
-        val z = gap(one.min.z, one.max.z, other.min.z, other.max.z)
+        val x = gap(one.minX, one.maxX, other.minX, other.maxX)
+        val y = gap(one.minY, one.maxY, other.minY, other.maxY)
+        val z = gap(one.minZ, one.maxZ, other.minZ, other.maxZ)
         return sqrt(x * x + y * y + z * z)
     }
 }

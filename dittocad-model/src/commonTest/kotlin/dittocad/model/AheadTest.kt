@@ -83,7 +83,7 @@ class AheadTest {
     )
 
     /** Every volume of [evaluation] in its order, with its faces' names in theirs and its volume to the last bit. */
-    private fun made(evaluation: Evaluation): List<Triple<String, List<String>, Double>> = evaluation.bodies.map { (id, body) ->
+    private fun made(evaluation: Evaluation): List<Triple<String, List<String>, Double>> = evaluation.solids.map { (id, body) ->
         Triple(id.value, body.faces.map { it.name.value }, body.properties.volume)
     }
 

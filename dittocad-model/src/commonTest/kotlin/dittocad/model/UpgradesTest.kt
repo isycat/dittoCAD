@@ -39,7 +39,7 @@ class UpgradesTest {
 
     private fun only(evaluation: Evaluation): Body {
         assertTrue(evaluation.problems.isEmpty(), "${evaluation.problems}")
-        return evaluation.bodies.values.single()
+        return evaluation.solids.values.single()
     }
 
     private fun namesOf(body: Body, edge: Edge) = body.faces.filter { edge in it.edges }.map { it.name.value }.sorted()

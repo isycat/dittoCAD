@@ -51,7 +51,7 @@ class FaceMeasuresTest {
             null,
             held,
         )
-        val top = session.evaluation.bodies.getValue(BodyId("F1")).faces.single { it.name == FaceName("F1.top") }
+        val top = session.evaluation.solids.getValue(BodyId("F1")).faces.single { it.name == FaceName("F1.top") }
         session.view.select(Selection.Faces(listOf(FaceKey("F1", top))))
         setContent { DittoTheme { InspectorContent(session) } }
         waitForIdle()
@@ -73,7 +73,7 @@ class FaceMeasuresTest {
             null,
             held,
         )
-        val side = session.evaluation.bodies.getValue(BodyId("F1")).faces.first { it.name.value.contains("side") }
+        val side = session.evaluation.solids.getValue(BodyId("F1")).faces.first { it.name.value.contains("side") }
         val key = FaceKey("F1", side)
         session.view.select(Selection.Faces(listOf(key)))
         setContent { DittoTheme { InspectorContent(session) } }

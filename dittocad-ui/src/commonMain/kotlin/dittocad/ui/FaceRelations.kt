@@ -24,8 +24,8 @@ import dittocad.viewport.InPart
 import dittocad.viewport.Nearest
 import dittocad.viewport.Scene
 import dittocad.viewport.drawnAt
-import dittocad.viewport.inPart
 import dittocad.viewport.nearestOf
+import dittocad.viewport.standingAt
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.asin
@@ -75,7 +75,7 @@ internal fun spanMove(face: FaceKey, from: Vec3, at: Vec3): SpanMove? = spanMove
  * [spanMove] with [from] and [at] where [face]'s key is drawn, its normal read there: the move's end kept where the face's
  * solid stands, where the face is moved.
  */
-private fun drawnSpanMove(face: FaceKey, from: Vec3, at: Vec3): SpanMove? = spanMove(face, from, at, face::normalAt, face::inPart)
+private fun drawnSpanMove(face: FaceKey, from: Vec3, at: Vec3): SpanMove? = spanMove(face, from, at, face::normalAt, face::standingAt)
 
 private fun spanMove(face: FaceKey, from: Vec3, at: Vec3, normalAt: (Vec3) -> Vec3, inPart: (Vec3) -> Vec3): SpanMove? {
     if (!movesBySpan(face)) return null

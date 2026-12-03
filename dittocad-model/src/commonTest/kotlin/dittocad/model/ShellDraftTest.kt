@@ -32,11 +32,11 @@ import kotlin.test.assertTrue
 class ShellDraftTest {
     private fun evaluate(part: Part): Evaluation = Evaluator().evaluate(part).also { evaluation ->
         assertEquals(emptyList(), evaluation.problems)
-        evaluation.bodies.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
+        evaluation.solids.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
     }
 
     private fun volumeOf(evaluation: Evaluation, feature: FeatureId) =
-        MassProperties.of(evaluation.bodies.getValue(BodyId(feature.value))).volume
+        MassProperties.of(evaluation.solids.getValue(BodyId(feature.value))).volume
 
     private fun assertNear(expected: Double, actual: Double, what: String) =
         assertTrue(abs(expected - actual) <= 1e-6 * maxOf(1.0, abs(expected)), "$what: expected $expected, got $actual")

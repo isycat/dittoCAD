@@ -21,8 +21,11 @@ import dittocad.model.evaluation.Tie
 import dittocad.model.evaluation.cornerAt
 import dittocad.model.evaluation.facePointAt
 import dittocad.model.evaluation.facingWay
+import dittocad.model.evaluation.laidOutView
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.InPart
+import dittocad.viewport.partAlong
+import dittocad.viewport.partOf
 import kotlin.math.abs
 
 /**
@@ -89,7 +92,7 @@ internal object PlaneAtAngle {
         val link = session.document.leadingLink(session.active, feature) ?: return null
         val about = (link.to as? Anchor.Turned)?.about ?: return null
         val evaluation = session.evaluation
-        val axis = about.facingWay(evaluation.bodies, evaluation.datums, SketchPoints.of(evaluation.sketches)) ?: return null
+        val axis = about.facingWay(evaluation.bodies.laidOutView(), evaluation.datums, SketchPoints.of(evaluation.sketches)) ?: return null
         val at = when (val made = evaluation.datums[feature]) {
             is DatumGeometry.Plane -> made.frame.origin
             is DatumGeometry.Line -> made.origin
@@ -156,16 +159,19 @@ internal object PlaneAtAngle {
         val direction = if (((along cross from) dot out) < 0) -along else along
         val line = edgeLine(edge, direction)
         val bodies = evaluation.bodies
-        val reference = bodies[BodyId(edge.body)]?.faceOfName(face.name)
-            ?.let { facePointAt(active, BodyId(edge.body), it, middle, bodies) }
-        return About(datum(middle, direction, from, "the face ${Names.ofFace(part, face.name.value)}"), line, reference, line?.ends?.last())
+        // Worked out where the edge's solid stands; written in the part's own frame.
+        val reference = bodies[BodyId(edge.body)]?.solid?.faceOfName(face.name)
+            ?.let { facePointAt(active, BodyId(edge.body), it, edge.partOf(middle), bodies.laidOutView()) }
+        val written =
+            datum(edge.partOf(middle), edge.partAlong(direction), edge.partAlong(from), "the face ${Names.ofFace(part, face.name.value)}")
+        return About(written, line, reference, line?.ends?.last())
     }
 
     /** Straight [edge] as a line between its corners, running along [way]; null where a corner is not one a link names. */
     private fun Session.edgeLine(edge: EdgeKey, way: Vec3): Anchor.Between? {
         val bodies = evaluation.bodies
         val (start, end) = listOf(edge.edge.startVertex.position, edge.edge.endVertex.position).map {
-            cornerAt(active, BodyId(edge.body), it, bodies) ?: return null
+            cornerAt(active, BodyId(edge.body), edge.partOf(it), bodies.laidOutView()) ?: return null
         }
         val forward = ((edge.edge.endVertex.position - edge.edge.startVertex.position) dot way) > 0.0
         return Anchor.Between(active, if (forward) listOf(start, end) else listOf(end, start))

@@ -7,8 +7,10 @@ import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.ui.Session
 import dittocad.viewport.Camera
+import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
 import dittocad.viewport.InPart
+import dittocad.viewport.edgesWith
 import kotlin.math.PI
 import kotlin.math.abs
 
@@ -28,6 +30,17 @@ internal fun holeView(session: Session): Pair<FaceKey, Camera>? {
                 top to Camera(rim, cylinder.radius * HOLE_DISTANCE, -PI / 2, HOLE_PITCH_DEGREES * PI / DEGREES_HALF_TURN)
             }
         }
+    }
+}
+
+/**
+ * An edge of the first volume shown, as a click on it picks it: two of its faces' shared edge. Only that volume's faces
+ * are looked through; null where none of them meet.
+ */
+internal fun anEdge(session: Session): EdgeKey? {
+    val faces = session.view.shown.faces.let { all -> all.filter { it.body == all.firstOrNull()?.body } }
+    return faces.firstNotNullOfOrNull { one ->
+        faces.firstNotNullOfOrNull { other -> if (other == one) null else one.edgesWith(other).firstOrNull() }
     }
 }
 

@@ -17,12 +17,13 @@ import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.centreAt
 import dittocad.model.evaluation.faceMoving
+import dittocad.model.evaluation.laidOutView
 import dittocad.model.evaluation.pressingOrPulling
 import dittocad.viewport.FaceKey
 import dittocad.viewport.InPart
 import dittocad.viewport.circleCentres
 import dittocad.viewport.inPart
-import dittocad.viewport.inPartAlong
+import dittocad.viewport.standingAlong
 import kotlin.math.abs
 
 /**
@@ -102,7 +103,7 @@ private fun Session.linkArrow(to: FaceKey, moved: FaceKey, drawn: Vec3, off: Boo
 /** Flat [moved]'s rotation linked to [to]'s, so it stays parallel to it, rotated so now. */
 private fun Session.linkParallel(to: FaceKey, moved: FaceKey) {
     val mover = Mover.Face(referenceOf(moved), bodyOf(moved))
-    val anchor = to.anchorAt(active, drawnMiddle(to), evaluation.bodies) ?: return refuseLoop(to)
+    val anchor = to.anchorAt(active, drawnMiddle(to), evaluation.bodies.laidOutView()) ?: return refuseLoop(to)
     val link = parallelLink(mover, anchor)
     val linked = document.linkingSnap(link)
     changeDocument(parallelFollowed(linked, link) ?: linked)
@@ -127,7 +128,7 @@ private fun Session.linkConcentric(to: FaceKey, moved: FaceKey) {
             ),
         )
     }
-    val anchor = centreAt(active, BodyId(to.body), to.inPart(centre), evaluation.bodies) ?: return refuseLoop(to)
+    val anchor = centreAt(active, BodyId(to.body), to.inPart(centre), evaluation.bodies.laidOutView()) ?: return refuseLoop(to)
     // The point of its axis across from the centre lands on it: the face moves across its axis, not along it.
     val onAxis = axis.origin + axis.z * ((centre - axis.origin) dot axis.z)
     linkPoint(moved, onAxis, anchor, to)
@@ -138,7 +139,7 @@ private fun Session.linkConcentric(to: FaceKey, moved: FaceKey) {
  * along it than the wider: read where their solid stands, which they share.
  */
 @OptIn(InPart::class)
-private fun insideWider(one: FaceKey, other: FaceKey, drawn: Vec3): Boolean = insideWider(one.face, other.face, one.inPartAlong(drawn))
+private fun insideWider(one: FaceKey, other: FaceKey, drawn: Vec3): Boolean = insideWider(one.face, other.face, one.standingAlong(drawn))
 
 // Of holes [one] and [other] of one solid, as [insideWider] says, along [axis] where the solid stands.
 private fun insideWider(one: Face, other: Face, axis: Vec3): Boolean {
@@ -187,7 +188,7 @@ private fun Session.linkRoundTangent(to: FaceKey, moved: FaceKey) {
         }
         else -> return
     }
-    val anchor = to.anchorAt(active, target, evaluation.bodies) ?: return refuseLoop(to)
+    val anchor = to.anchorAt(active, target, evaluation.bodies.laidOutView()) ?: return refuseLoop(to)
     linkPoint(moved, touch, anchor, to)
 }
 

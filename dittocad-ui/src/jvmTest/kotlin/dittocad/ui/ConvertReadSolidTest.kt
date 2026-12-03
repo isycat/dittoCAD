@@ -59,7 +59,7 @@ class ConvertReadSolidTest {
     fun aTurnedSolidReadFromAFileConvertsToASketchAndARevolveAsOneStep() {
         val session = Session(part, "shaft")
         val workspace = Workspace(session)
-        val volume = { session.evaluation.bodies.values.sumOf { MassProperties.of(it).volume } }
+        val volume = { session.evaluation.solids.values.sumOf { MassProperties.of(it).volume } }
         val before = volume()
         val shaft = part.features.single().id
         session.view.select(Selection.Feature(shaft))
@@ -98,14 +98,14 @@ class ConvertReadSolidTest {
         ).document.parts.single()
         val session = Session(drilled, "shaft")
         val workspace = Workspace(session)
-        val before = session.evaluation.bodies.values.sumOf { MassProperties.of(it).volume }
+        val before = session.evaluation.solids.values.sumOf { MassProperties.of(it).volume }
         session.view.select(Selection.Feature(drilled.features.single().id))
         assertEquals(CONVERT_TO_REVOLVE_AND_EXTRUSIONS, workspace.commands.first { it.id == CONVERT }.lookIn(workspace).title)
         assertEquals(CONVERT_TO_REVOLVE_AND_EXTRUSIONS, session.convertTip(), "the inspector's Convert says so too")
         assertTrue(workspace.runCommand(CONVERT))
         assertEquals(1, session.part.features.count { it.definition is ExtrudeFeature })
         assertEquals(emptyList(), session.evaluation.problems)
-        assertEquals(before, session.evaluation.bodies.values.sumOf { MassProperties.of(it).volume }, 1e-9 * before)
+        assertEquals(before, session.evaluation.solids.values.sumOf { MassProperties.of(it).volume }, 1e-9 * before)
     }
 
     @Test
@@ -127,13 +127,13 @@ class ConvertReadSolidTest {
         ).document.parts.single()
         val session = Session(read, "block")
         val workspace = Workspace(session)
-        val before = session.evaluation.bodies.values.sumOf { MassProperties.of(it).volume }
+        val before = session.evaluation.solids.values.sumOf { MassProperties.of(it).volume }
         session.view.select(Selection.Feature(read.features.single().id))
         assertEquals(CONVERT_TO_EXTRUSIONS_AND_REVOLVES, session.convertTip())
         assertTrue(workspace.runCommand(CONVERT))
         assertEquals(1, session.part.features.count { it.definition is RevolveFeature })
         assertEquals(emptyList(), session.evaluation.problems)
-        assertEquals(before, session.evaluation.bodies.values.sumOf { MassProperties.of(it).volume }, 1e-9 * before)
+        assertEquals(before, session.evaluation.solids.values.sumOf { MassProperties.of(it).volume }, 1e-9 * before)
     }
 
     @Test

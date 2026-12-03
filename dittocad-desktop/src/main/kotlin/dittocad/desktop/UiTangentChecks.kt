@@ -48,7 +48,7 @@ internal fun UiRun.tangentPick(): String {
     if (step("the part again") { session.part } != before) fail("$name: switching it on changed the part")
     val block = step("the block") { session.part.features.first().id.value }
     val at = step("the top's edge along side 0") {
-        val body = session.evaluation.bodies.values.first()
+        val body = session.evaluation.solids.values.first()
         Blends.edgesBetween(body, FaceName("$block.top"), FaceName("$block.side0")).first().midpoint
     }
     var lit = 0

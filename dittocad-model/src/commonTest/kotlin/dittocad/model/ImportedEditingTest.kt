@@ -43,7 +43,7 @@ class ImportedEditingTest {
     private fun volume(changed: Part): Double {
         val evaluation = Evaluator().evaluate(changed)
         assertEquals(emptyList(), evaluation.problems.map { it.said.toString() })
-        val solid = evaluation.bodies.getValue(body)
+        val solid = evaluation.solids.getValue(body)
         assertEquals(emptyList(), BodyCheck.findings(solid).map { it.message })
         return MassProperties.of(solid).volume
     }

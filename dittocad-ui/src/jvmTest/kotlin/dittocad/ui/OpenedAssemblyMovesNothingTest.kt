@@ -54,9 +54,7 @@ class OpenedAssemblyMovesNothingTest {
         val session = Session(document, "placed").also { it.view.enterPart(null) }
         assertEquals(PARTS, session.view.drawing.scene.bodies.count { !colliding(it.id) }, "every part drawn")
         assertTrue(
-            session.view.drawing.scene.bodies.all {
-                it.body.motion?.transform != Transform.IDENTITY
-            },
+            session.view.drawing.scene.bodies.all { it.own != null },
             "each solid placed in its part",
         )
         assertTrue(session.collisionSearch?.begun == true || session.colliding != null, "the collision search's pairs ordered")

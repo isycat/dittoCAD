@@ -5,6 +5,7 @@ package dittocad.desktop
 
 import androidx.compose.ui.graphics.toAwtImage
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.math.Vec3
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.Part
 import dittocad.model.evaluation.FeatureOutcome
@@ -19,8 +20,14 @@ import dittocad.ui.featureShownFor
 import dittocad.ui.holdPickedFace
 import dittocad.viewport.FaceKey
 import dittocad.viewport.InPart
+import org.jetbrains.skia.Canvas
+import org.jetbrains.skiko.SkiaLayer
+import org.jetbrains.skiko.SkikoRenderDelegate
 import java.awt.Window
 import java.io.File
+import java.util.Collections
+import java.util.IdentityHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import javax.imageio.ImageIO
 
 internal const val OWNER_LOOK = "owner-look"
@@ -45,7 +52,11 @@ internal fun ownerLook(
     val file = System.getProperty(OWNER_LOOK_FILE)?.let(::File)?.takeIf { it.isFile } ?: stop("-D$OWNER_LOOK_FILE names no file")
     val surface = workspace.modelDrawing as? ModelSurface
     val folder = File(System.getProperty(PICTURES_PROPERTY) ?: System.getProperty("java.io.tmpdir")).also { it.mkdirs() }
+    val interfaceFrames = onWindowFrames(window, onWindow)
     fun picture(step: String) {
+        // The interface as Compose draws it after the step, never the frame it drew last before: the picture of the
+        // opened file showed the loading card over the model the GPU had drawn already.
+        interfaceFrames?.drawn(step, waitUntil)
         val taken = pictureOf(window) { surface?.picture() }.getOrElse { stop("$step: the window's picture: ${it.message}") }
         val saved = folder.resolve("$OWNER_LOOK-$step.png")
         check(ImageIO.write(taken.toAwtImage(), "png", saved)) { "No PNG writer" }
@@ -60,6 +71,8 @@ internal fun ownerLook(
     opening(workspace, file, ::picture, onWindow, stop)
     val session = checkNotNull(workspace.front)
     waitUntil("${file.name} made") { !session.evaluating && session.loading == null }
+    // On the screen as the opening bar says: it goes once a frame of the model is presented, not one standing in.
+    waitUntil("${file.name} on the screen") { session.view.presented }
     picture("opened")
 
     // A part with a fillet read from the file, the Plateau rond where there is one.
@@ -84,6 +97,7 @@ internal fun ownerLook(
     picture("round-picked")
 
     dragBack(session, ::picture, onWindow, waitUntil, stop)
+    laggingDrag(session, onWindow, waitUntil, stop)
     failureCard(session, blend, ::picture, onWindow, waitUntil)
 
     onWindow { session.view.enterPart(null) }
@@ -190,6 +204,59 @@ private fun dragBack(
     waitUntil("the drag undone") { !session.evaluating }
 }
 
+/**
+ * The part's top dragged up [BACK_UP] in [LAGGING_STEPS] steps given one after another, none waiting for the one before
+ * to be evaluated, as a pointer runs ahead of a slow part (UX-22): it ends where the last step put it. The first step's
+ * mesh is said, how many of the body's faces it meshed again (PERF-70). Undone after.
+ */
+private fun laggingDrag(
+    session: Session,
+    onWindow: (() -> Unit) -> Unit,
+    waitUntil: (String, () -> Boolean) -> Unit,
+    stop: (String) -> Nothing,
+) {
+    fun top(): Pair<FaceKey, Vec3>? = session.scene.faces.filter { key ->
+        key.face.surface is Plane && key.face.normalAt(key.face.edges.first().startVertex.position).z > UPWARD
+    }.maxByOrNull { key -> key.face.edges.first().startVertex.position.z }
+        ?.let { key -> key to key.face.edges.first().startVertex.position }
+    fun meshOf(body: String) = checkNotNull(session.scene.body(body)).mesh.faces
+    var before: Pair<FaceKey, Vec3>? = null
+    onWindow { before = top() }
+    val (face, from) = before ?: stop("no face of the part faces up to drag")
+    val normal = face.face.normalAt(from)
+    onWindow { session.view.select(face) }
+    waitUntil("its top picked") { !session.evaluating }
+    var meshed: List<IntArray> = emptyList()
+    onWindow { meshed = meshOf(face.body).map { it.triangles } }
+    var held: dittocad.ui.HeldFace? = null
+    onWindow { held = session.holdPickedFace() }
+    val drag = held ?: stop("the top picked shows no handle to drag")
+    onWindow { drag.to(BACK_UP / LAGGING_STEPS) }
+    waitUntil("the first step made") { !session.evaluating }
+    Thread.sleep(SHOW_MILLIS)
+    onWindow {
+        val kept = meshed.toCollection(Collections.newSetFromMap(IdentityHashMap()))
+        val faces = meshOf(face.body)
+        val again = faces.count { it.triangles !in kept }
+        println("Window check: $OWNER_LOOK: a drag's first step meshed $again of ${faces.size} faces again")
+    }
+    for (step in 2..LAGGING_STEPS) onWindow { drag.to(BACK_UP * step / LAGGING_STEPS) }
+    onWindow { drag.end() }
+    waitUntil("the lagging drag let go") { !session.evaluating }
+    Thread.sleep(SHOW_MILLIS)
+    var after: Vec3? = null
+    var problems = 0
+    onWindow {
+        after = top()?.second
+        problems = session.evaluation.problems.size
+    }
+    val moved = after?.let { (it - from) dot normal } ?: stop("the top is gone after the lagging drag")
+    val asked = "$LAGGING_STEPS steps run ahead of their evaluation to $BACK_UP mm"
+    println("Window check: $OWNER_LOOK: $asked ended $moved mm up, $problems problems")
+    onWindow { session.undo() }
+    waitUntil("the lagging drag undone") { !session.evaluating }
+}
+
 /** The fillet made far too large, its failure's card shown beside the inspector's buttons, then undone. */
 private fun failureCard(
     session: Session,
@@ -213,7 +280,40 @@ private const val PLATEAU = "plateau"
 private const val TOO_LARGE = "500 mm"
 private const val UPWARD = 0.99
 private const val BACK_UP = 5.0
+private const val LAGGING_STEPS = 12
 private const val BAR_STEP = 0.2f
 private const val POLL_MILLIS = 20L
 private const val SHOW_MILLIS = 700L
 private const val OPEN_NANOS = 180_000_000_000L
+
+/**
+ * Counts the frames Compose draws [window]'s interface in, so a picture waits for one drawn after what it shows: the
+ * interface's own picture is the frame it drew last, which may be from before the step. Null where the window has no
+ * layer of Compose's.
+ */
+private fun onWindowFrames(window: Window, onWindow: (() -> Unit) -> Unit): InterfaceFrames? {
+    var made: InterfaceFrames? = null
+    onWindow { made = findLayer(window)?.let(::InterfaceFrames) }
+    return made
+}
+
+private class InterfaceFrames(private val layer: SkiaLayer) {
+    private val count = AtomicInteger()
+
+    init {
+        val drawing = layer.renderDelegate
+        layer.renderDelegate = object : SkikoRenderDelegate {
+            override fun onRender(canvas: Canvas, width: Int, height: Int, nanoTime: Long) {
+                drawing?.onRender(canvas, width, height, nanoTime)
+                count.incrementAndGet()
+            }
+        }
+    }
+
+    /** Has the interface drawn again, asked on the window's thread as [waitUntil] looks, till a frame begun after this call. */
+    fun drawn(what: String, waitUntil: (String, () -> Boolean) -> Unit) {
+        // A frame being drawn as this is called may have begun before the step: the one after it is waited for.
+        val before = count.get()
+        waitUntil("$what, the interface drawn") { (count.get() >= before + 2).also { done -> if (!done) layer.needRedraw() } }
+    }
+}

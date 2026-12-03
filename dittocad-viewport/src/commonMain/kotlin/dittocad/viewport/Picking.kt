@@ -3,6 +3,8 @@ package dittocad.viewport
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.math.least
+import dittocad.kernel.math.most
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.FaceMesh
 import dittocad.kernel.mesh.xAt
@@ -309,7 +311,8 @@ class Picking(scene: Scene, previous: Picking? = null) {
         }
 
         /** The key of its face [index] of [faces]: the body's own face there. */
-        fun keyOf(index: Int, made: FacesMade, drawn: Transform?) = FaceKey(body.id, body.mesh.faces[made.placeOf(index)].face, drawn)
+        fun keyOf(index: Int, made: FacesMade, drawn: Transform?) =
+            FaceKey(body.id, body.mesh.faces[made.placeOf(index)].face, drawn, body.own)
     }
 
     /**
@@ -717,8 +720,8 @@ class Picking(scene: Scene, previous: Picking? = null) {
                 val origin = ray.origin.axis(axis)
                 val direction = ray.direction.axis(axis)
                 // Read one by one: a pair of them would box both, for each body a ray passes.
-                val low = box.min.axis(axis)
-                val high = box.max.axis(axis)
+                val low = box.least(axis)
+                val high = box.most(axis)
                 if (abs(direction) < PARALLEL) {
                     if (origin < low || origin > high) return Double.POSITIVE_INFINITY
                 } else {

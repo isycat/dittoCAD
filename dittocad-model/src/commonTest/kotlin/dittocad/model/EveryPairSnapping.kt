@@ -20,6 +20,7 @@ import dittocad.model.evaluation.Interference
 import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.Pull
 import dittocad.model.evaluation.Snap
+import dittocad.model.evaluation.Volume
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -37,7 +38,7 @@ internal object EveryPairSnapping {
      */
     fun snapped(
         document: Document,
-        bodiesOf: (PartId) -> Collection<Body>,
+        bodiesOf: (PartId) -> Collection<Volume>,
         parameters: Map<String, Quantity>,
         pull: Pull,
         reach: Double,
@@ -48,9 +49,11 @@ internal object EveryPairSnapping {
         val mine = bodiesOf(moving).toList().ifEmpty { return null }
         val box = mine.map { Interference.placedBox(it.bounds, at(moving)) }.reduce { all, next -> all.union(next) }
         val joined = document.joints.flatMap { listOf(it.a, it.b) }.toSet()
-        val ownFaces = mine.flatMap { body -> seen(moving, body, at(moving)) }
+        val ownFaces = mine.flatMap { volume -> seen(moving, volume.laidOut(), at(moving)) }
         val theirFaces = document.parts.map { it.id }.filter { it != moving }.flatMap { part ->
-            bodiesOf(part).filter { Interference.placedBox(it.bounds, at(part)).overlaps(box, reach) }.flatMap { seen(part, it, at(part)) }
+            bodiesOf(part).filter {
+                Interference.placedBox(it.bounds, at(part)).overlaps(box, reach)
+            }.flatMap { seen(part, it.laidOut(), at(part)) }
         }
         val fits = ownFaces.flatMap { one -> theirFaces.mapNotNull { other -> fitOf(one, other, reach)?.let { Triple(other, one, it) } } }
             .filter { (other, one) -> other.end !in joined || one.end !in joined }

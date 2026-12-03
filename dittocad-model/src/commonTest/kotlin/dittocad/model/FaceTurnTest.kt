@@ -46,10 +46,10 @@ class FaceTurnTest {
 
     private fun evaluate(part: Part): Evaluation = Evaluator().evaluate(part).also { evaluation ->
         assertEquals(emptyList(), evaluation.problems)
-        evaluation.bodies.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
+        evaluation.solids.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
     }
 
-    private fun volume(evaluation: Evaluation) = MassProperties.of(evaluation.bodies.getValue(plate)).volume
+    private fun volume(evaluation: Evaluation) = MassProperties.of(evaluation.solids.getValue(plate)).volume
 
     @Test
     fun theTopTurnedAboutItsFrontEdgeLeansByTheAngle() {
@@ -57,7 +57,7 @@ class FaceTurnTest {
         val wedge = 40.0 * 30.0 * 30.0 * tan(10 * PI / 180) / 2
         val turnedVolume = volume(evaluation)
         assertTrue(abs(abs(turnedVolume - 40.0 * 30.0 * 20.0) - wedge) <= 1e-6, "a wedge of $wedge on or off the block: $turnedVolume")
-        val top = evaluation.bodies.getValue(plate).faces.single { it.name.value == "F1.top" }
+        val top = evaluation.solids.getValue(plate).faces.single { it.name.value == "F1.top" }
         assertEquals(kotlin.math.cos(10 * PI / 180), abs((top.surface as Plane).frame.z.z), 1e-12)
         val other = volume(evaluate(turned("-10 deg")))
         assertEquals(2 * 40.0 * 30.0 * 20.0, turnedVolume + other, 1e-6, "the other way, the same wedge the other side")

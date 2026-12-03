@@ -11,6 +11,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
 import dittocad.viewport.Annotation
+import dittocad.viewport.MeshPlacing
 import dittocad.viewport.Scene
 import kotlin.math.abs
 import kotlin.math.cos
@@ -54,8 +55,10 @@ internal fun repeatSizes(feature: Feature, parameters: Map<String, Quantity>, sc
 
 /** What a pattern, [feature], made in [scene]: the points of its first copy and of its last, the [count]th. */
 private class Copies(private val feature: Feature, private val scene: Scene, val count: Int) {
+    // Where each copy is drawn: a copy is its source's solid plus its place, its mesh standing where the solid does.
+    @OptIn(MeshPlacing::class)
     private fun copy(place: Int) = scene.bodies.flatMap { body ->
-        body.mesh.faces.filter { it.face.name.value.startsWith("${feature.id.value}.$place.") }.flatMap { it.positions }
+        body.mesh.faces.filter { it.face.name.value.startsWith("${feature.id.value}.$place.") }.flatMap { it.positions.map(body::placed) }
     }
 
     val first = copy(FIRST_COPY)
@@ -147,14 +150,16 @@ private const val FULL_TURN = 2 * kotlin.math.PI
  * own faces to the middle of the same faces of the copy, those that both show; null where none do, or they are not apart.
  * It needs no third copy, so a pattern of two along a line on the model has its spacing too.
  */
+@OptIn(MeshPlacing::class)
 internal fun firstStepOf(scene: Scene, pattern: FeatureId, source: FeatureId): Vec3? {
-    val faces = scene.bodies.flatMap { it.mesh.faces }
+    // Each face's points where its body is drawn: a copy's mesh stands where its source's solid does.
+    val faces = scene.bodies.flatMap { body -> body.mesh.faces.map { it.face.name.value to lazy { it.positions.map(body::placed) } } }
     val prefix = "${pattern.value}.$FIRST_COPY."
-    val byName = faces.associateBy { it.face.name.value }
-    val pairs = faces.filter { it.face.name.value.startsWith("$prefix${source.value}.") }
-        .mapNotNull { copy -> byName[copy.face.name.value.removePrefix(prefix)]?.let { it to copy } }
+    val byName = faces.toMap()
+    val pairs = faces.filter { it.first.startsWith("$prefix${source.value}.") }
+        .mapNotNull { (name, copy) -> byName[name.removePrefix(prefix)]?.let { it to copy } }
     if (pairs.isEmpty()) return null
     fun middle(points: List<Vec3>) = points.fold(Vec3.ZERO, Vec3::plus) / points.size.toDouble()
-    val step = middle(pairs.flatMap { it.second.positions }) - middle(pairs.flatMap { it.first.positions })
+    val step = middle(pairs.flatMap { it.second.value }) - middle(pairs.flatMap { it.first.value })
     return step.takeIf { it.length > Tolerance.DEFAULT.linear }?.normalized()
 }

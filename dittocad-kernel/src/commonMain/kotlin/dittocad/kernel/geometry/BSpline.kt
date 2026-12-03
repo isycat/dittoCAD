@@ -1777,8 +1777,19 @@ data class BSplineSurface(
      * ends, and a hill between two of their points may hide a nearer point. None where the first cannot be so hidden
      * ([alone]).
      */
-    private fun others(p: Vec3, seed: Seed, at: Vec2): List<Vec2> =
-        if (highDegree && !alone(p, at)) otherStarts(p, seed).map { searchedFrom(p, it) } else emptyList()
+    private fun others(p: Vec3, seed: Seed, at: Vec2): List<Vec2> = if (highDegree && !alone(p, at)) {
+        otherStarts(p, seed).map {
+            othersSearched.add()
+            searchedFrom(p, it)
+        }
+    } else {
+        emptyList()
+    }
+
+    /** How many searches have started from other points of the spread than its nearest, where a nearest was not alone. */
+    internal val otherSearches: Long get() = othersSearched.count
+
+    private val othersSearched = WorkCounted()
 
     /**
      * The searches to start from the spread, in the pieces whose box comes within [gap] of [p]: one from each of its
@@ -2824,7 +2835,8 @@ private fun aimed(at: Double, step: Double, reach: Double): Double = at + step.c
  * the surface outward across it, never inward. The surface beside then lies inward of the side's tangent, all of it on
  * the far side from the point to first order; to second order it comes towards the point by the surface's bend times
  * the gap off the surface ([a]) and, across the side, by the surface's bend and the side's own times the gap along the
- * surface ([b]). Half a ball's bend between them, as square off, keeps all of it out of the ball.
+ * surface ([b]), the side's own taken within the surface: its bend off the surface is the surface's. Half a ball's bend
+ * between them, as square off, keeps all of it out of the ball.
  */
 private fun BSplineSurface.alone(p: Vec3, uv: Vec2): Boolean {
     val at = point(uv)

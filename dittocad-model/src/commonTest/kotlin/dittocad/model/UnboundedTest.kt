@@ -32,7 +32,7 @@ class UnboundedTest {
 
     private fun block(extent: Extent) = ExtrudeFeature(ProfileDefinition.Rectangle("20 mm", "10 mm"), "5 mm", extent = extent)
 
-    private fun volumeOf(evaluation: Evaluation, feature: String) = MassProperties.of(evaluation.bodies.getValue(BodyId(feature))).volume
+    private fun volumeOf(evaluation: Evaluation, feature: String) = MassProperties.of(evaluation.solids.getValue(BodyId(feature))).volume
 
     private fun assertNear(expected: Double, actual: Double, what: String) =
         assertTrue(abs(expected - actual) <= 1e-9 * maxOf(1.0, abs(expected)), "$what: expected $expected, got $actual")
@@ -76,7 +76,7 @@ class UnboundedTest {
         val evaluation = evaluate(part)
         assertEquals(emptyList(), evaluation.problems)
         assertNear(10.0 * (10.0 * 20.0 + 20.0 * 20.0 / 8.0), volumeOf(evaluation, block.value), "the block under the slant")
-        assertNear(15.0, evaluation.bodies.getValue(BodyId(block.value)).bounds.max.z, "its highest corner")
+        assertNear(15.0, evaluation.bodies.getValue(BodyId(block.value)).bounds.maxZ, "its highest corner")
         val low = Datum.ThroughPoints(
             listOf(listOf("0 mm", "0 mm", "-5 mm"), listOf("20 mm", "0 mm", "5 mm"), listOf("0 mm", "10 mm", "-5 mm")),
         )

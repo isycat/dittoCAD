@@ -87,7 +87,7 @@ class SnapLinkTest {
     )
 
     /** The plate's depth, as the top of its volume stands. */
-    private fun plateDepth(): Double = sample.evaluation.bodies.getValue(BodyId(plate.value)).vertices.maxOf { it.position.z }
+    private fun plateDepth(): Double = sample.evaluation.solids.getValue(BodyId(plate.value)).vertices.maxOf { it.position.z }
 
     /** The flat face of [maker]'s whose outward normal is +Z. */
     private fun topOf(maker: FeatureId): FaceKey = sample.scene.faces.first { face ->

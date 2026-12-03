@@ -33,7 +33,7 @@ class DeselectTakesTypedValueTest {
         "block",
     )
 
-    private fun height() = session.evaluation.bodies.getValue(BodyId("F1")).vertices.maxOf { it.position.z }
+    private fun height() = session.evaluation.solids.getValue(BodyId("F1")).vertices.maxOf { it.position.z }
 
     private fun ComposeUiTest.openTopAndType(value: String) {
         val top = session.view.shown.faces.single { it.face.surface is Plane && it.face.name.value == "F1.top" }

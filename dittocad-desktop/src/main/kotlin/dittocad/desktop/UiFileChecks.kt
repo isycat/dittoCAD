@@ -70,7 +70,7 @@ private fun UiRun.openedFrom(files: PartFiles, file: File): Session {
 
 /** How deep [session]'s one volume is drawn, to the millimetre; null where it has none yet. */
 private fun UiRun.depthOf(session: Session): Int? = step("measuring the block") {
-    session.resultOf(session.part.id).evaluation.bodies.values.singleOrNull()?.bounds?.let { Math.round(it.max.z - it.min.z).toInt() }
+    session.resultOf(session.part.id).evaluation.bodies.values.singleOrNull()?.bounds?.let { Math.round(it.maxZ - it.minZ).toInt() }
 }
 
 /** The depth [document]'s block is given. */
