@@ -7,6 +7,7 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.FaceMesh
+import dittocad.kernel.mesh.MeshCorners
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
@@ -54,7 +55,7 @@ private fun nearestPair(from: List<FaceMesh>, to: List<FaceMesh>): Triple<Double
     nearestPairOf(from.map { it.positions to it.triangles }, to.map { it.positions to it.triangles })
 
 // Of meshes given as their points and their triangles' corners, three to a triangle.
-private fun nearestPairOf(from: List<Pair<List<Vec3>, IntArray>>, to: List<Pair<List<Vec3>, IntArray>>): Triple<Double, Vec3, Vec3> {
+private fun nearestPairOf(from: List<Pair<List<Vec3>, MeshCorners>>, to: List<Pair<List<Vec3>, MeshCorners>>): Triple<Double, Vec3, Vec3> {
     val triangles = to.flatMap { (positions, corners) ->
         (corners.indices step 3).map { t -> Triple(positions[corners[t]], positions[corners[t + 1]], positions[corners[t + 2]]) }
     }

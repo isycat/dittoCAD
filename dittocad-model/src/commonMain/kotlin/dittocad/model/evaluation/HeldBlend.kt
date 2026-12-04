@@ -78,9 +78,15 @@ internal fun heldBlendsOf(definition: BlendFeature, body: Body, tolerance: Toler
         val (first, second) = body.facesCalled(a) to body.facesCalled(b)
         // The two faces may meet as well elsewhere, past where the file's blend ends: that edge the file left sharp.
         if (first.isEmpty() || second.isEmpty()) return@flatMap emptyList()
-        val between = first.flatMapTo(HashSet(), beside).intersect(second.flatMapTo(HashSet(), beside))
-        val blends = between.mapNotNull { face -> heldAt(definition.shape, body, face, fine)?.takeIf { it.lies(a, b) } }
-            .distinctBy { it.faces }
+        // A blend lies between them where it is beside both, though in pieces each beside only one, as a file's round
+        // split along its length.
+        val (nearFirst, nearSecond) = first.flatMapTo(HashSet(), beside) to second.flatMapTo(HashSet(), beside)
+        val (byFirst, bySecond) = nearFirst.mapTo(HashSet()) { it.name } to nearSecond.mapTo(HashSet()) { it.name }
+        val blends = (nearFirst + nearSecond).mapNotNull { face ->
+            heldAt(definition.shape, body, face, fine)?.takeIf { held ->
+                held.lies(a, b) && held.faces.any(byFirst::contains) && held.faces.any(bySecond::contains)
+            }
+        }.distinctBy { it.faces }
         val naming = rows.filter { row -> row.definition.shape == definition.shape && row.definition.edgesNamed.any { it.joins(a, b) } }
         val own = naming.indexOfFirst { it.definition == definition }.takeIf { it >= 0 }
             ?: naming.indexOfFirst { it.definition.edges == definition.edges }

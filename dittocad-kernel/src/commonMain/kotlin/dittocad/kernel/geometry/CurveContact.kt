@@ -38,7 +38,12 @@ private const val GOLDEN = 0.6180339887498949
 fun curveSurfaceContact(curve: Curve, start: Double, end: Double, surface: Surface, tolerance: Tolerance): CurveContact {
     // A floor's edge and a wall swept straight up from the floor meet where the edge meets the wall's profile.
     sweptContact(curve, start, end, surface, tolerance)?.let { return CurveContact(it, false) }
-    val crossed = if (curve is Line && surface is BSplineSurface) lineSplineRoots(curve, start, end, surface, tolerance) else null
+    val crossed = when {
+        curve !is Line -> null
+        surface is BSplineSurface -> lineSplineRoots(curve, start, end, surface, tolerance)
+        surface is OffsetSurface -> lineOffsetRoots(curve, start, end, surface, tolerance)
+        else -> null
+    }
     return crossed?.let { CurveContact(withinSpan(it, curve, start, end, tolerance).sorted(), false) }
         ?: searchedContact(curve, start, end, surface, tolerance)
 }

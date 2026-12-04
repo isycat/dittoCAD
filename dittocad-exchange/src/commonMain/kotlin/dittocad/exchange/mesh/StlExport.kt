@@ -17,8 +17,9 @@ object StlExport {
         out.int(count)
         val scale = 1.0 / unit.millimetres
         for (mesh in meshes) {
-            val triangles = mesh.triangles()
-            val corner = { at: Int -> mesh.points[triangles[at]] * scale }
+            // Its points read once: a mesh kept on a shelf reads them back at each ask ([MeshShelf]).
+            val (points, triangles) = mesh.points to mesh.triangles()
+            val corner = { at: Int -> points[triangles[at]] * scale }
             for (t in triangles.indices step CORNERS) facet(out, corner(t), corner(t + 1), corner(t + 2))
         }
         return out.bytes

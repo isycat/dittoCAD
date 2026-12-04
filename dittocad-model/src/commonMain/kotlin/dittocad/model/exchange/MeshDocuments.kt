@@ -3,6 +3,7 @@ package dittocad.model.exchange
 import dittocad.code.Checked
 import dittocad.code.units.Dimension
 import dittocad.exchange.mesh.MeshFineness
+import dittocad.exchange.mesh.MeshShelf
 import dittocad.exchange.mesh.MeshSolid
 import dittocad.exchange.mesh.MeshUnit
 import dittocad.exchange.mesh.ObjExport
@@ -109,7 +110,13 @@ class PrintMeshes(
     val byBody: Map<Body, SolidMesh> = emptyMap(),
     /** How many volumes were meshed in making these, the rest taken from those kept before: work, counted. */
     val madeNow: Int = 0,
-)
+) {
+    /** Whether any of its meshes holds its numbers itself, none kept on a shelf ([MeshShelf]). */
+    val held: Boolean get() = byBody.values.any { !it.onShelf }
+
+    /** The same meshes, each kept on [shelf] where it can be ([SolidMesh.shelvedOn]). */
+    fun shelvedOn(shelf: MeshShelf): PrintMeshes = PrintMeshes(fineness, byBody.mapValues { (_, mesh) -> mesh.shelvedOn(shelf) }, madeNow)
+}
 
 /**
  * Documents as meshes for printing: every volume of the parts asked for, evaluated, meshed as finely as the settings

@@ -101,11 +101,12 @@ class FeatureListEditCostTest {
         setContent { App(Workspace(session)) }
         repeat(3) { mainClock.advanceTimeByFrame() }
         waitForIdle()
-        // Each edit, and how many volume rows it composes again: those whose words it changed, never every row in view.
+        // Each edit, and how many volume rows it composes again: those whose words it changed, never every row in view. A
+        // depth dragged is shown in no row, nor a priority, which only moves the row.
         val edits = listOf<Triple<String, Int, Session.() -> Unit>>(
-            Triple("drag", 1) { dragTo(id("plate 6"), listOf(Change(Target.Size(SizeField.DISTANCE), "12 mm"))) },
+            Triple("drag", 0) { dragTo(id("plate 6"), listOf(Change(Target.Size(SizeField.DISTANCE), "12 mm"))) },
             Triple("parameter", 0) { setParameter("thickness", "12 mm") },
-            Triple("priority", 2) { update(id("plate 7")) { it.copy(priority = 5) } },
+            Triple("priority", 1) { update(id("plate 7")) { it.copy(priority = 5) } },
             Triple("suppress", 2) { update(id("hole 2")) { it.copy(suppressed = true) } },
         )
         for ((name, rows, edit) in edits) {

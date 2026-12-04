@@ -401,7 +401,7 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
         entity.has("ELLIPSE") -> entity.attributes("ELLIPSE").let { (_, placement, major, minor) ->
             Ellipse(frame(file[placement]), length(major), length(minor))
         }
-        entity.has("SURFACE_CURVE") || entity.has("SEAM_CURVE") -> curve(file[entity.attributes(entity.records.keys.first())[1]], edge)
+        entity.has("SURFACE_CURVE") || entity.has("SEAM_CURVE") -> curve(file[entity.attributes(entity.types.first())[1]], edge)
         StepSplines.isCurve(entity) -> StepSplines.curve(entity, file, scale)
         entity.has("HYPERBOLA") -> entity.attributes("HYPERBOLA").let { (_, placement, a, b) ->
             arcEnds(entity, edge).let { (from, to) -> StepConics.hyperbolaArc(frame(file[placement]), length(a), length(b), from, to) }
@@ -466,7 +466,7 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
     private fun elementary(entity: StepEntity): Surface {
         // Its edges lie off it by up to the accuracy the file states, and a point beside the last along one is trusted that near.
         if (StepSplines.isSurface(entity)) return StepSplines.surface(entity, file, scale).readTo(accuracy)
-        if (entity.records.size > 1) throw StepException("#${entity.id}: a face on a ${described(entity)} is not read yet")
+        if (entity.types.size > 1) throw StepException("#${entity.id}: a face on a ${described(entity)} is not read yet")
         val attributes = entity.attributes()
         val frame = { frame(file[attributes[1]]) }
         return when (entity.type) {
@@ -526,7 +526,7 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
         }
         unit.has("CONVERSION_BASED_UNIT") -> {
             val measure = file[unit.attributes("CONVERSION_BASED_UNIT")[1]]
-            val (amount, base) = measure.attributes(measure.records.keys.first { it.endsWith("MEASURE_WITH_UNIT") })
+            val (amount, base) = measure.attributes(measure.types.first { it.endsWith("MEASURE_WITH_UNIT") })
             amount.number() * unitScale(file[base])
         }
         else -> throw StepException("#${unit.id}: a unit of length dittoCAD does not know")
@@ -537,7 +537,7 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
         unit.has("SI_UNIT") -> 1.0
         unit.has("CONVERSION_BASED_UNIT") -> {
             val measure = file[unit.attributes("CONVERSION_BASED_UNIT")[1]]
-            val (amount, base) = measure.attributes(measure.records.keys.first { it.endsWith("MEASURE_WITH_UNIT") })
+            val (amount, base) = measure.attributes(measure.types.first { it.endsWith("MEASURE_WITH_UNIT") })
             amount.number() * angleScale(file[base])
         }
         else -> throw StepException("#${unit.id}: a unit of angle dittoCAD does not know")
@@ -549,7 +549,7 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
 
 /** What an instance is, its generic supertypes left out: `rational_b_spline_surface b_spline_surface_with_knots`, not seven names. */
 private fun described(entity: StepEntity): String =
-    entity.records.keys.filterNot { it in GENERIC_TYPES }.sortedDescending().joinToString(" ").lowercase()
+    entity.types.filterNot { it in GENERIC_TYPES }.sortedDescending().joinToString(" ").lowercase()
 
 private val GENERIC_TYPES =
     setOf(

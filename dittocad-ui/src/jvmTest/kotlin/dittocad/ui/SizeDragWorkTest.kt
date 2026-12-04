@@ -38,8 +38,10 @@ class SizeDragWorkTest {
         session.endGesture()
         listOf("DockedActionBar", "PartActions", "DittoTitleBar", "ElementsContent", "ElementRow", "InspectorContent", "Inspected")
             .forEach { assertEquals(null, PanelWork.by[it], "$it composed: ${PanelWork.by}") }
-        assertEquals(STEPS, PanelWork.by["FeatureInspector"], "the chamfer's inspector: ${PanelWork.by}")
-        assertEquals(STEPS, PanelWork.by["VolumeRow"], "the chamfered volume's row: ${PanelWork.by}")
+        // The chamfer's fields show its size; its heading, buttons and row show nothing of it.
+        assertEquals(STEPS, PanelWork.by["DefinitionEditor"], "the chamfer's fields: ${PanelWork.by}")
+        assertEquals(null, PanelWork.by["FeatureInspector"], "the chamfer's inspector round its fields: ${PanelWork.by}")
+        assertEquals(null, PanelWork.by["VolumeRow"], "the chamfer's row: ${PanelWork.by}")
     }
 
     private fun ComposeUiTest.frame() {

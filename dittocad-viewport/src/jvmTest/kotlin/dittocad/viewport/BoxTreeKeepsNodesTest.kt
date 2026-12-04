@@ -4,6 +4,7 @@ import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import java.lang.reflect.Modifier
 import java.util.IdentityHashMap
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -64,8 +65,38 @@ class BoxTreeKeepsNodesTest {
         assertTrue(!found(Vec3(1.2, 1.2, -5.0)), "a ray beside it misses")
     }
 
+    /**
+     * A face's triangle tree keeps each triangle's index in two bytes and no node's size: under 7 bytes a triangle,
+     * where four-byte indices and every node's size took 8.6 (2026-12-03).
+     */
+    @Test
+    fun aTriangleTreeKeepsUnderSevenBytesATriangle() {
+        val lows = DoubleArray(ITEMS * BoxTree.AXES) { it.toDouble() }
+        val highs = DoubleArray(ITEMS * BoxTree.AXES) { it + 1.0 }
+        val bytes = arraysHeld(BoxTree(lows, highs, BoxTree.TRIANGLE_LEAF)).values.sum()
+        assertTrue(bytes < SEVEN * ITEMS, "$bytes bytes kept for $ITEMS triangles")
+    }
+
+    /** A tree of more items than two bytes number still finds each: the first, and the last two, past two bytes' reach. */
+    @Test
+    fun aTreeOfManyItemsFindsEach() {
+        val many = Char.MAX_VALUE.code + 2
+        val lows = DoubleArray(many * BoxTree.AXES) { (it / BoxTree.AXES).toDouble() }
+        val highs = DoubleArray(many * BoxTree.AXES) { (it / BoxTree.AXES) + HALF }
+        val tree = BoxTree(lows, highs, BoxTree.TRIANGLE_LEAF)
+        for (item in listOf(0, many - 2, many - 1)) {
+            val hits = HashSet<Int>()
+            val at = item + HALF / 2
+            tree.entered(Ray(Vec3(at, at, -1.0), Vec3.Z), { Double.POSITIVE_INFINITY }, { hits += it })
+            // A leaf's items are handed on whole, for the caller to measure: the box's own is among them, and no far one.
+            assertTrue(item in hits && hits.all { abs(it - item) <= BoxTree.TRIANGLE_LEAF }, "a ray through box $item finds $hits")
+        }
+    }
+
     private companion object {
         const val ITEMS = 1000
+        const val SEVEN = 7
+        const val HALF = 0.5
     }
 }
 
@@ -81,6 +112,7 @@ internal fun arraysHeld(root: Any): Map<Any, Long> {
             is DoubleArray -> arrays[at] = at.size.toLong() * Double.SIZE_BYTES
             is IntArray -> arrays[at] = at.size.toLong() * Int.SIZE_BYTES
             is FloatArray -> arrays[at] = at.size.toLong() * Float.SIZE_BYTES
+            is CharArray -> arrays[at] = at.size.toLong() * Char.SIZE_BYTES
             else -> if (at.javaClass.name.startsWith("dittocad.")) held(at).forEach(pending::addLast)
         }
     }

@@ -495,7 +495,7 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
         // The inspector stands down with nothing selected, unless the settings keep it (owner report 324) or a tool is
         // open, which opens it where it was folded: an open tool always shows its panel.
         val shows = { panel: Panel -> panel != Panel.INSPECTOR || inspectorShows(workspace, session) }
-        val toolOpen = session.openTool() != null
+        val toolOpen = watched(session) { session.openTool() != null }
         LaunchedEffect(toolOpen) { if (toolOpen) workspace.panels.unfold(Panel.INSPECTOR) }
         // What is to take the keys in the inspector is shown, as an open tool's panel is.
         val focusing = session.view.focusing != null
@@ -567,12 +567,14 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
  */
 @Composable
 private fun EditingPath(session: Session, keys: String?, modifier: Modifier) {
-    val editing = session.view.editing
-    val operation = session.view.operation?.let { id -> session.part.featureOrNull(id) }
-    // A sketch open is the innermost edit context, the last step of the path, as an element or an operation is.
-    val sketch = session.view.sketch.feature?.let { id -> session.part.featureOrNull(id) }
-    val inside = editing != null || operation != null || sketch != null
-    val pathShown = session.view.assembly != null || (session.view.inPart && (inside || session.document.parts.size > 1))
+    // Whether it shows, by value: an edit that leaves where editing is as it was composes none of it again.
+    val pathShown = watched(session) {
+        val part = session.part
+        // A sketch open is the innermost edit context, the last step of the path, as an element or an operation is.
+        val inside = session.view.editing != null || session.view.operation?.let(part::featureOrNull) != null ||
+            session.view.sketch.feature?.let(part::featureOrNull) != null
+        session.view.assembly != null || (session.view.inPart && (inside || session.document.parts.size > 1))
+    }
     if (!pathShown && !session.view.isolated) return
     FloatingSurface(modifier.testTag(EDITING_PATH)) {
         Row(Modifier.padding(start = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -622,34 +624,57 @@ private fun Path(session: Session, keys: String?) {
 
 @Composable
 private fun PartPath(session: Session, keys: String?) {
-    val editing = session.view.editing
-    val operation = session.view.operation?.let { id -> session.part.featureOrNull(id) }
-    val sketch = session.view.sketch.feature?.let { id -> session.part.featureOrNull(id) }
-    val part = session.part
-    val path = editing?.let { (listOf(it) + part.ancestors(it)).reversed() }.orEmpty()
+    // Read by value: an edit that leaves every name on the path as it was composes none of it again.
+    val crumbs = watched(session) { partCrumbs(session) }
+    val (part, path, operation, sketch) = crumbs
+    val editing = path.lastOrNull()?.first
     // No document crumb: its name is on its tab already (docs/ux-standards.md §13, no repeating context already shown);
     // the way back out to it is the close button's, and Escape's.
-    Crumb(Icons.Outlined.ViewInAr, "Part", part.name, current = editing == null && operation == null && sketch == null) {
+    Crumb(Icons.Outlined.ViewInAr, "Part", part, current = editing == null && operation == null && sketch == null) {
         session.view.enter(null)
     }
-    path.forEach { id ->
+    path.forEach { (id, name) ->
         PathArrow()
-        Crumb(
-            Icons.Outlined.Category,
-            "Element",
-            part.element(id).name,
-            current =
-            id == editing && operation == null && sketch == null,
-        ) { session.view.enter(id) }
+        Crumb(Icons.Outlined.Category, "Element", name, current = id == editing && operation == null && sketch == null) {
+            session.view.enter(id)
+        }
     }
     operation?.let {
         PathArrow()
-        Crumb(iconOf(it), kindOf(it), it.name, current = sketch == null) { session.view.sketch.open(null) }
+        Crumb(it.icon, it.kind, it.name, current = sketch == null) { session.view.sketch.open(null) }
     }
     sketch?.let {
         PathArrow()
-        Crumb(iconOf(it), kindOf(it), it.name, current = true) {}
+        Crumb(it.icon, it.kind, it.name, current = true) {}
     }
+    PanelButton(Icons.Outlined.Close, "Back to ${crumbs.up}" + keys?.let { " ($it)" }.orEmpty()) {
+        when {
+            sketch != null -> session.view.sketch.open(null)
+            operation != null -> session.cancelOperation()
+            editing == null -> session.view.enterPart(null)
+            else -> session.view.enter(crumbs.parent)
+        }
+    }
+}
+
+/** What the path to where editing is in a part says: each step's name, and what its close button goes back to. */
+private data class PartCrumbs(
+    val part: String,
+    val path: List<Pair<ElementId, String>>,
+    val operation: FeatureCrumb?,
+    val sketch: FeatureCrumb?,
+    val up: String,
+    val parent: ElementId?,
+)
+
+/** A feature on the path, as it is shown there. */
+private data class FeatureCrumb(val icon: ImageVector, val kind: String, val name: String)
+
+private fun partCrumbs(session: Session): PartCrumbs {
+    val part = session.part
+    val editing = session.view.editing
+    val operation = session.view.operation?.let(part::featureOrNull)
+    val sketch = session.view.sketch.feature?.let(part::featureOrNull)
     val parent = editing?.let { part.element(it).parent }
     val up = when {
         sketch != null -> operation?.name ?: editing?.let { part.element(it).name } ?: part.name
@@ -658,14 +683,14 @@ private fun PartPath(session: Session, keys: String?) {
         parent == null -> part.name
         else -> part.element(parent).name
     }
-    PanelButton(Icons.Outlined.Close, "Back to $up" + keys?.let { " ($it)" }.orEmpty()) {
-        when {
-            sketch != null -> session.view.sketch.open(null)
-            operation != null -> session.cancelOperation()
-            editing == null -> session.view.enterPart(null)
-            else -> session.view.enter(parent)
-        }
-    }
+    return PartCrumbs(
+        part.name,
+        editing?.let { (listOf(it) + part.ancestors(it)).reversed() }.orEmpty().map { it to part.element(it).name },
+        operation?.let { FeatureCrumb(iconOf(it), kindOf(it), it.name) },
+        sketch?.let { FeatureCrumb(iconOf(it), kindOf(it), it.name) },
+        up,
+        parent,
+    )
 }
 
 @Composable
@@ -766,14 +791,14 @@ private fun ColumnScope.PanelFor(panel: Panel, workspace: Workspace, session: Se
                 AddMenu(session)
             },
         ) { ElementsContent(session) { workspace.openDrawing(session, it) } }
-        Panel.INSPECTOR -> FloatingPanel(
-            panel,
-            workspace.panels,
-            share,
-            title = sketchPicksTitle(session) ?: inspectorTitle(session, session.view.selection),
-            heading = pickHeading(session),
-        ) {
-            InspectorContent(session)
+        Panel.INSPECTOR -> {
+            // Its title by value: an edit that leaves the title as it was composes none of the panel again from here.
+            val title by remember(session) {
+                derivedStateOf { sketchPicksTitle(session) ?: inspectorTitle(session, session.view.selection) }
+            }
+            FloatingPanel(panel, workspace.panels, share, title = title, heading = pickHeading(session)) {
+                InspectorContent(session)
+            }
         }
     }
 }
@@ -799,7 +824,8 @@ private fun Status(session: Session, modifier: Modifier) {
     val problems = session.failedProblems()
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         // The warnings wait here, never written on the model (owner report 573).
-        WarningsSign(session)
+        // Composed only where there are warnings: with none, an edit composes none of it again.
+        if (session.warnings().isNotEmpty()) WarningsSign(session)
         if (session.evaluating) {
             CircularProgressIndicator(Modifier.size(STATUS_SPINNER), strokeWidth = 1.5.dp, color = colors.primary)
         } else {

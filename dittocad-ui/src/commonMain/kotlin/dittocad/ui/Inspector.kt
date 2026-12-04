@@ -132,6 +132,7 @@ import dittocad.model.document.holding
 import dittocad.model.document.locating
 import dittocad.model.document.locationsHeld
 import dittocad.model.document.rotationsHeld
+import dittocad.model.document.snapLinksOf
 import dittocad.model.document.sphere
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.FeatureOutcome
@@ -143,8 +144,10 @@ import dittocad.model.evaluation.baseOf
 import dittocad.model.evaluation.cuts
 import dittocad.model.evaluation.dissolvingPattern
 import dittocad.model.evaluation.evaluateExpression
+import dittocad.model.evaluation.frozenOf
 import dittocad.model.evaluation.isOverlapThreshold
 import dittocad.model.evaluation.length
+import dittocad.model.evaluation.linksOf
 import dittocad.model.evaluation.made
 import dittocad.model.evaluation.moving
 import dittocad.model.evaluation.partsWithin
@@ -253,7 +256,8 @@ private fun Inspected(session: Session, selection: Selection) {
     SideEffect { PanelWork.seen("Inspected") }
     HintedColumn(Modifier.padding(horizontal = 14.dp), after = PANEL_FOOT) {
         // The move or cut tool open is what the inspector shows until it is applied or cancelled; a pick waited for heads it.
-        when (val open = session.openTool()) {
+        // Read by value: an edit that leaves the tool open as it was composes none of the inspector again from here.
+        when (val open = watched(session) { session.openTool() }) {
             is OpenTool.Move -> {
                 MoveToolInspector(session, open.tool)
                 return@HintedColumn
@@ -270,7 +274,7 @@ private fun Inspected(session: Session, selection: Selection) {
             else -> ToolHead(session, open)
         }
         // What a tool picks is its own: the panel stays the tool's, never what was clicked as if out of it.
-        if (!session.inspectsPicks) return@HintedColumn
+        if (!watched(session) { session.inspectsPicks }) return@HintedColumn
         // In an open sketch, how defined it is stays at the top, its list open as its items are picked from it; under it
         // what is picked, in place of the sketch itself.
         session.view.sketch.feature?.let { open ->
@@ -284,8 +288,8 @@ private fun Inspected(session: Session, selection: Selection) {
                 return@HintedColumn
             }
             // Nothing of it picked, the sketch itself, whatever stayed picked on the model as it opened.
-            session.part.featureOrNull(open)?.let {
-                FeatureInspector(session, it)
+            if (watched(session, open) { session.part.featureOrNull(open) != null }) {
+                FeatureInspector(session, open)
                 return@HintedColumn
             }
         }
@@ -310,8 +314,8 @@ private fun Selected(session: Session, selection: Selection) {
         is Selection.Part -> PartInspector(session, selection.id)
         is Selection.Assembly -> AssemblyInspector(session, selection.id)
         // Read by value: an edit of another feature passes over the inspector of this one.
-        is Selection.Feature -> watched(session, selection.id) { session.part.featureOrNull(selection.id) }?.let {
-            FeatureInspector(session, it)
+        is Selection.Feature -> if (watched(session, selection.id) { session.part.featureOrNull(selection.id) != null }) {
+            FeatureInspector(session, selection.id)
         }
         is Selection.Body -> BodyInspector(session, selection.id)
         is Selection.Bodies -> selection.ids.forEach { body ->
@@ -674,29 +678,88 @@ private fun ContentRow(name: String, kind: String, onClick: () -> Unit) {
  * [face], one it made, only what bears on that face (owner, 2026-11-16).
  */
 @Composable
-private fun FeatureInspector(session: Session, feature: Feature, face: FaceKey? = null, controls: @Composable () -> Unit = {}) {
+private fun FeatureInspector(session: Session, id: FeatureId, face: FaceKey? = null, controls: @Composable () -> Unit = {}) {
     SideEffect { PanelWork.seen("FeatureInspector") }
-    // What stands under here is given the feature's id and the one thing of it each shows, never the feature whole:
-    // a number of it edited every frame, as a drag does, composes again only what shows that number.
-    val id = feature.id
-    // A linked copy, as Clone for each interaction makes, is marked as any instance is.
-    val copied = feature.link?.let { session.part.featureOrNull(it.source) }
+    // Taken by its id, and what stands here reads by value the one thing of it each shows: a number of it edited every
+    // frame, as a drag does, composes again only what shows that number.
+    val head = watched(session, id) { session.part.featureOrNull(id)?.let { FeatureHead.of(session, it) } } ?: return
     if (face == null) {
-        NameField(feature.name, copied?.let { instanceMark(session, Selection.Feature(it.id), it.name) }) { name ->
+        NameField(head.name, head.copied?.let { (source, name) -> instanceMark(session, Selection.Feature(source), name) }) { name ->
             session.update(id) { current -> current.copy(name = name) }
         }
     }
     // A failure's card has its edit, suppress and delete, as icons: they are not shown above it again.
-    val failing = watched(session, id) { session.failsOrWarns(feature) }
-    FeatureButtons(session, id, feature.suppressed, failing)
-    if (feature.suppressed) Caption("Suppressed", Modifier.padding(vertical = 4.dp))
+    FeatureButtons(session, id, head.suppressed, head.failing)
+    if (head.suppressed) Caption("Suppressed", Modifier.padding(vertical = 4.dp))
+    DefinitionEditor(session, id, face)
+    // Why it failed under the values that make it, so the one typed first stays at the top, with its edit, suppress
+    // and delete as icons, once.
+    head.failed?.let { FailureCard(session.failureOf(it), inline = true) }
+    // A face's rotation is an attribute of what it belongs to: edited where that is, never apart.
+    if (head.adjusts) FeatureFaceAdjustments(session, id, face)
+    if (face == null && head.stands) StandingFields(session, Selection.Feature(id))
+    // A face picked has its own Material row, which says where the volume's comes from: one is shown, not two.
+    if (face == null && head.makes) VolumeMaterialRow(session, id, head.material)
+    if (head.links) LinksSection(session, id)
+    controls()
+    // Controls before calculations (docs/ux-standards.md §13): what it reads, under all that edits it.
+    FeatureReadingsOf(session, id)
+    // Made, but with a problem a check of what it made found: said at its foot, as every failure is somewhere it can be read.
+    if (!head.failing && head.problems) ProblemsFoot(session) { it.feature == id }
+}
+
+/**
+ * What a feature's inspector shows of it apart from its definition, compared by value: an edit of its numbers leaves
+ * this as it was. Whether it has links, problems or anything it stands at says whether those sections are composed at
+ * all, so none of them is composed again for an edit while it shows nothing.
+ */
+private data class FeatureHead(
+    val name: String,
+    val copied: Pair<FeatureId, String>?,
+    val suppressed: Boolean,
+    val failing: Boolean,
+    val failed: Problem?,
+    val adjusts: Boolean,
+    val stands: Boolean,
+    val makes: Boolean,
+    val material: Material?,
+    val links: Boolean,
+    val problems: Boolean,
+) {
+    companion object {
+        fun of(session: Session, feature: Feature): FeatureHead {
+            val part = session.part
+            val id = feature.id
+            return FeatureHead(
+                feature.name,
+                feature.link?.let { part.featureOrNull(it.source) }?.let { it.id to it.name },
+                feature.suppressed,
+                session.failsOrWarns(feature),
+                (session.evaluation.outcomes[id] as? FeatureOutcome.Failed)?.problem,
+                feature.rotationsHeld.isNotEmpty() || feature.locationsHeld.isNotEmpty(),
+                session.moversOf(Selection.Feature(id)).size == 1,
+                session.evaluation.bodies.keys.any { it.creator == id },
+                feature.material,
+                part.linksOf(id).isNotEmpty() || part.frozenOf(id).isNotEmpty() ||
+                    session.document.snapLinksOf(part.id, HandleOwner.Feature(id)).isNotEmpty(),
+                session.failedProblems().any { it.feature == id },
+            )
+        }
+    }
+}
+
+/** What edits [id]'s definition: its declared values, a sketch's editor, a face delete's faces; composed again as it changes. */
+@Composable
+private fun DefinitionEditor(session: Session, id: FeatureId, face: FaceKey?) {
+    val definition = watched(session, id) { session.part.featureOrNull(id)?.definition } ?: return
+    SideEffect { PanelWork.seen("DefinitionEditor") }
     // Read from the part in a scope of their own: an edit elsewhere composes this again only where what they read changed.
-    val declares = feature.definition.values() != null
-    if (declares) DeclaredValues(session, id, feature.definition, face)
+    val declares = definition.values() != null
+    if (declares) DeclaredValues(session, id, definition, face)
     // A sketch's state, the way into it and its constraints, under its values.
-    (feature.definition as? SketchFeature)?.let { SketchEditor(session, id, it.sketch) }
+    (definition as? SketchFeature)?.let { SketchEditor(session, id, it.sketch) }
     if (!declares) {
-        when (val definition = feature.definition) {
+        when (definition) {
             is FaceDeleteFeature -> FaceDeleteEditor(session, definition)
             // Only read from an older file, and made a link as it opens: nothing to edit.
             is FaceConstraintFeature -> Unit
@@ -707,22 +770,13 @@ private fun FeatureInspector(session: Session, feature: Feature, face: FaceKey? 
             -> Unit
         }
     }
-    // Why it failed under the values that make it, so the one typed first stays at the top, with its edit, suppress
-    // and delete as icons, once.
-    watched(session, id) {
-        session.evaluation.outcomes[id] as? FeatureOutcome.Failed
-    }?.let { FailureCard(session.failureOf(it.problem), inline = true) }
-    // A face's rotation is an attribute of what it belongs to: edited where that is, never apart.
+}
+
+/** The adjustments of faces [id] holds, those of [face] alone where it is reached through one. */
+@Composable
+private fun FeatureFaceAdjustments(session: Session, id: FeatureId, face: FaceKey?) {
+    val feature = watched(session, id) { session.part.featureOrNull(id) } ?: return
     FaceAdjustments(session, listOf(feature)) { adjusted, _ -> face == null || FaceName(adjusted.value) in face.origins }
-    if (face == null) StandingFields(session, Selection.Feature(feature.id))
-    // A face picked has its own Material row, which says where the volume's comes from: one is shown, not two.
-    if (face == null) VolumeMaterialRow(session, id, feature.material)
-    LinksSection(session, id)
-    controls()
-    // Controls before calculations (docs/ux-standards.md §13): what it reads, under all that edits it.
-    FeatureReadings(session, feature)
-    // Made, but with a problem a check of what it made found: said at its foot, as every failure is somewhere it can be read.
-    if (!failing) ProblemsFoot(session) { it.feature == id }
 }
 
 /**
@@ -752,26 +806,31 @@ private fun FileReadings(session: Session, feature: FeatureId, definition: Impor
 
 /** What [feature] has that is read, not edited: what it acts on and how many of each, under every control of it. */
 @Composable
-private fun FeatureReadings(session: Session, feature: Feature) {
-    when (val definition = feature.definition) {
-        is ShellFeature -> ReadOnlyRow("Open faces", "${definition.open.size}")
-        is ImportedFeature -> if (definition.fromFile) {
-            FileReadings(session, feature.id, definition)
-            ImportProblems(session, feature.id)
-        }
-        is FaceDeleteFeature -> ReadOnlyRow("Faces", "${definition.faces.size}")
-        is FaceConstraintFeature -> ReadOnlyRow("Linked to", Names.ofFace(session.part, definition.held.value, session.evaluation))
-        is PatternFeature -> ReadOnlyRow("Repeats", session.repeatedName(definition.source, definition.body))
-        is MirrorFeature -> ReadOnlyRow("Reflects", session.repeatedName(definition.source, definition.body))
-        is BlendFeature -> {
-            // What it rounds, and the faces it made and the volumes they are on, as the model shows them.
-            val made = watched(session, feature.id) { facesMadeBy(session, feature.id) }
-            ReadOnlyRow("Edges", "${definition.edgesNamed.size}")
-            ReadOnlyRow("Faces", "${made.size}")
-            ReadOnlyRow("Volumes", "${made.distinctBy { it.body }.size}")
-        }
-        else -> Unit
+private fun FeatureReadingsOf(session: Session, id: FeatureId) {
+    // Read by value, what each row says: an edit of a number of it that leaves them as they were composes none of them again.
+    val imported = watched(session, id) { (session.part.featureOrNull(id)?.definition as? ImportedFeature)?.takeIf { it.fromFile } }
+    if (imported != null) {
+        FileReadings(session, id, imported)
+        ImportProblems(session, id)
+        return
     }
+    val rows = watched(session, id) { session.part.featureOrNull(id)?.let { readingsOf(session, it) }.orEmpty() }
+    rows.forEach { (label, value) -> ReadOnlyRow(label, value) }
+}
+
+/** What [feature] has that is read, not edited, each a label and what it says: what it acts on and how many of each. */
+private fun readingsOf(session: Session, feature: Feature): List<Pair<String, String>> = when (val definition = feature.definition) {
+    is ShellFeature -> listOf("Open faces" to "${definition.open.size}")
+    is FaceDeleteFeature -> listOf("Faces" to "${definition.faces.size}")
+    is FaceConstraintFeature -> listOf("Linked to" to Names.ofFace(session.part, definition.held.value, session.evaluation))
+    is PatternFeature -> listOf("Repeats" to session.repeatedName(definition.source, definition.body))
+    is MirrorFeature -> listOf("Reflects" to session.repeatedName(definition.source, definition.body))
+    is BlendFeature -> {
+        // What it rounds, and the faces it made and the volumes they are on, as the model shows them.
+        val made = facesMadeBy(session, feature.id)
+        listOf("Edges" to "${definition.edgesNamed.size}", "Faces" to "${made.size}", "Volumes" to "${made.distinctBy { it.body }.size}")
+    }
+    else -> emptyList()
 }
 
 /** What an element's inspector says it is: an element, in the element or the part that holds it. */
@@ -851,13 +910,21 @@ private fun FeatureButtons(session: Session, feature: FeatureId, suppressed: Boo
     InspectorButtons {
         // Into the feature's own edit context, as a double click on it goes (report 359).
         if (!failing) {
-            opening(session, Selection.Feature(feature))?.let { open -> EditAction(FEATURE_EDIT_TIP, open) }
+            // Whether it opens, by value: what opens it is found again as it is clicked.
+            if (watched(session, feature) { opening(session, Selection.Feature(feature)) != null }) {
+                EditAction(FEATURE_EDIT_TIP) { opening(session, Selection.Feature(feature))?.invoke() }
+            }
             if (!making) SuppressAction(suppressed) { session.update(feature) { it.copy(suppressed = !suppressed) } }
         }
-        if (session.part.featureOrNull(feature)?.link != null) MakeIndependentButton(session)
-        if (session.selectedIsRead()) ConvertReadButton(session)
-        if (session.isLinked(feature) || session.unlinkableCopies(feature).isNotEmpty()) {
-            val tip = if (session.isLinked(feature)) FEATURE_UNLINK_TIP else COPY_UNLINK_TIP
+        // Read by value: an edit that leaves which of these it has as they were composes none of the row again.
+        val independent = watched(session, feature) { session.part.featureOrNull(feature)?.link != null }
+        val read = watched(session) { session.selectedIsRead() }
+        val linked = watched(session, feature) { session.isLinked(feature) }
+        val copies = watched(session, feature) { session.unlinkableCopies(feature).isNotEmpty() }
+        if (independent) MakeIndependentButton(session)
+        if (read) ConvertReadButton(session)
+        if (linked || copies) {
+            val tip = if (linked) FEATURE_UNLINK_TIP else COPY_UNLINK_TIP
             UnlinkButton(session, session.linkChoices(feature), tip) { session.unlink(feature) }
         }
         if (!failing && !making) DeleteButton("Delete this element") { session.delete(feature) }
@@ -896,13 +963,13 @@ private fun Session.failsOrWarns(feature: Feature): Boolean = evaluation.outcome
 @Composable
 private fun VolumeMaterialRow(session: Session, feature: FeatureId, material: Material?) {
     val body = watched(session, feature) { session.evaluation.bodies.keys.firstOrNull { it.creator == feature } } ?: return
-    val group = session.painting.groupOf(body)
+    val group = watched(session, body) { session.painting.groupOf(body) }
     val given = if (group == null) watched(session, body) { session.evaluation.givenColours[body]?.body } else null
     // Where the user chose one, what shows without it matters only to say where it would come from.
     MaterialRow(
         MATERIAL,
         material,
-        given?.let(::Material) ?: inheritedMaterial(session.painting.partColour),
+        given?.let(::Material) ?: inheritedMaterial(watched(session) { session.painting.partColour }),
         if (given != null) "from the file" else "the part's",
         session::beginGesture,
         session::endGesture,
@@ -1187,7 +1254,7 @@ private fun FaceSizeRows(session: Session, maker: Feature, face: FaceKey, adjust
     if (farEnd || numbers.isNotEmpty()) Heading(maker.name)
     numbers.forEach { row ->
         val size = checkNotNull(row.size)
-        NumberField(row.label, row.text, expressionCheck(session.evaluation.parameters.inScope, size.dimension), {
+        NumberField(row.label, row.text, expressionCheck(parametersInScope(session), size.dimension), {
             session.setDrivenSize(maker.id, size, it)
         })
     }

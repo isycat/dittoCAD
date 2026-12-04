@@ -65,7 +65,7 @@ private fun sameSizes(was: List<List<Vec3>>, loops: List<List<Vec3>>) =
 
 // Whether each triangle of [triangles] through [positions] lies within [tolerance] of [surface] at its middle and the
 // middles of its sides, as refining a mesh made from nothing holds it.
-private fun within(positions: List<Vec3>, triangles: IntArray, surface: Surface, tolerance: Double): Boolean {
+private fun within(positions: List<Vec3>, triangles: MeshCorners, surface: Surface, tolerance: Double): Boolean {
     val strays = { p: Vec3 -> abs(surface.signedDistance(p)) > tolerance }
     for (t in triangles.indices step TRIANGLE_CORNERS) {
         val (a, b, c) = Triple(positions[triangles[t]], positions[triangles[t + 1]], positions[triangles[t + 2]])

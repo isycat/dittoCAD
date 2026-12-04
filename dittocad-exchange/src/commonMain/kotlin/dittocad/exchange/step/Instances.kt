@@ -41,7 +41,7 @@ internal class Instances(private val file: StepFile, private val frame: (StepEnt
     private val shapeOf: Map<Int, Int> = file.ofType("SHAPE_DEFINITION_REPRESENTATION").mapNotNull { link ->
         val (definition, representation) = link.attributes("SHAPE_DEFINITION_REPRESENTATION").let { it[0] to it[1] }
         val shape = file[definition]
-        val defined = shape.attributes(shape.records.keys.first())[DEFINITION]
+        val defined = shape.attributes(shape.types.first())[DEFINITION]
         if (file[defined].has("PRODUCT_DEFINITION")) representation.reference() to defined.reference() else null
     }.toMap()
 
@@ -53,7 +53,7 @@ internal class Instances(private val file: StepFile, private val frame: (StepEnt
     /** The shape of each use, by the use's id: the relationship of the used shape to the assembly's. */
     private val placingOf: Map<Int, StepEntity> = file.ofType("CONTEXT_DEPENDENT_SHAPE_REPRESENTATION").mapNotNull { dependent ->
         val (relation, usage) = dependent.attributes("CONTEXT_DEPENDENT_SHAPE_REPRESENTATION").let { file[it[0]] to file[it[1]] }
-        val used = usage.attributes(usage.records.keys.first())[DEFINITION]
+        val used = usage.attributes(usage.types.first())[DEFINITION]
         used.reference() to relation
     }.toMap()
 

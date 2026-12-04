@@ -6,9 +6,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SnapshotMutationPolicy
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.TextFieldValue
@@ -51,7 +54,7 @@ internal fun Session.setDefinition(feature: FeatureId, definition: FeatureDefini
  */
 @Composable
 internal fun ApartSwitch(session: Session, feature: FeatureId, operation: dittocad.model.document.Operation?) {
-    val apart = session.part.featureOrNull(feature)?.apart ?: return
+    val apart = watched(session, feature) { session.part.featureOrNull(feature)?.apart } ?: return
     if (operation?.splits != true && !apart) return
     TippedSwitch(SEPARATE_VOLUMES, SEPARATE_TIP, apart) { on ->
         if (on && session.regionGroupsOf(feature) != null) session.splitByRegions(feature) else session.setApart(feature, on)
@@ -73,42 +76,95 @@ internal fun Session.pickingOnModel(feature: FeatureId, picks: OnModel): Boolean
 /** The fields of [feature]'s values as [definition] declares them, read in [session], for one of its faces where [face] names one. */
 @Composable
 internal fun DeclaredValues(session: Session, feature: FeatureId, definition: FeatureDefinition, face: FaceKey?) {
-    // A block, so this is a scope of its own that what the values read composes again alone.
-    definition.values(session, feature, face)?.let { DeclaredFields(session, feature, it) }
+    // A scope of its own that what the values read composes again alone, and only where a field would show something
+    // else: an edit elsewhere that leaves every value as it was composes none of them (PERF-72).
+    val values = remember(session, feature, definition, face) {
+        derivedStateOf(ShownInputs) { definition.values(session, feature, face) }
+    }.value ?: return
+    // What each field acts on, read again from the feature as it acts: the fields kept from before act on it as it is.
+    val fresh = remember(session, feature, face) {
+        { at: Int -> session.part.featureOrNull(feature)?.definition?.values(session, feature, face)?.getOrNull(at) }
+    }
+    DeclaredFields(session, feature, values, fresh)
+}
+
+/** Inputs alike where every field shows the same, whatever their actions are made of ([ToolInput.shown]). */
+private object ShownInputs : SnapshotMutationPolicy<List<ToolInput>?> {
+    override fun equivalent(a: List<ToolInput>?, b: List<ToolInput>?) = a?.map(ToolInput::shown) == b?.map(ToolInput::shown)
 }
 
 /** The fields of [feature]'s declared [values] ([FeatureDefinition.values]), each set as a tool given it sets it. */
 @Composable
-internal fun DeclaredFields(session: Session, feature: FeatureId, values: List<ToolInput>) {
-    val scope = session.evaluation.parameters.inScope
-    values.forEach { input ->
+internal fun DeclaredFields(session: Session, feature: FeatureId, values: List<ToolInput>, fresh: (Int) -> ToolInput? = { null }) {
+    val scope = parametersInScope(session)
+    values.forEachIndexed { at, input ->
+        // Each field is given only what it shows, and acts on the input as it is when it acts: an edit of one value
+        // composes again only the field that shows it (PERF-72).
+        val now = rememberUpdatedState(input)
+        val current = { fresh(at) ?: now.value }
         when (input) {
-            is ToolInput.Size -> NumberField(input.about, input.start, expressionCheck(scope, input.dimension), { written ->
-                session.setSize(feature, input, written)
-            })
-            is ToolInput.Number -> NumberField(input.about, input.written, input.check(scope), { written ->
-                session.setNumber(feature, input, written)
-            })
-            is ToolInput.Choice -> Choice(input.about, input.options, input.chosen, { it }) { option ->
-                val made = input.choose(option)
-                when {
-                    made != null -> session.setDefinition(feature, made)
-                    input.picks != null -> session.pickOnModel(feature, input.picks)
+            is ToolInput.Size -> NumberField(
+                input.about,
+                input.start,
+                remember(scope, input.dimension) { expressionCheck(scope, input.dimension) },
+                remember(session, feature) {
+                    { written: String -> session.setSize(feature, current() as? ToolInput.Size ?: input, written) }
+                },
+            )
+            is ToolInput.Number -> NumberField(
+                input.about,
+                input.written,
+                remember(scope, input.dimension, input.positive) { input.check(scope) },
+                remember(session, feature) {
+                    { written: String -> session.setNumber(feature, current() as? ToolInput.Number ?: input, written) }
+                },
+            )
+            is ToolInput.Choice -> Choice(
+                input.about,
+                remember(input.options) { input.options },
+                input.chosen,
+                { it },
+                onChoose = remember(session, feature) {
+                    { option: String ->
+                        val choice = current() as? ToolInput.Choice ?: input
+                        val made = choice.choose(option)
+                        when {
+                            made != null -> session.setDefinition(feature, made)
+                            choice.picks != null -> session.pickOnModel(feature, choice.picks)
+                        }
+                    }
+                },
+            )
+            is ToolInput.OnOff -> if (input.constraint) {
+                HeldConstraint(input) { session.setDefinition(feature, (current() as? ToolInput.OnOff ?: input).set(it)) }
+            } else {
+                TippedSwitch(input.about, input.tip, input.on) {
+                    session.setDefinition(feature, (current() as? ToolInput.OnOff ?: input).set(it))
                 }
             }
-            is ToolInput.OnOff -> if (input.constraint) {
-                HeldConstraint(input) { session.setDefinition(feature, input.set(it)) }
-            } else {
-                TippedSwitch(input.about, input.tip, input.on) { session.setDefinition(feature, input.set(it)) }
-            }
             is ToolInput.Point -> XyzField(input.about, input.coordinates, expressionCheck(scope, Dimension.LENGTH)) { index, written ->
-                session.setDefinition(feature, input.place(input.coordinates.mapIndexed { at, old -> if (at == index) written else old }))
+                val point = current() as? ToolInput.Point ?: input
+                session.setDefinition(
+                    feature,
+                    point.place(
+                        point.coordinates.mapIndexed { place, old ->
+                            if (place ==
+                                index
+                            ) {
+                                written
+                            } else {
+                                old
+                            }
+                        },
+                    ),
+                )
             }
             is ToolInput.Operation -> {
                 Choice(input.about, Makes.entries, input.chosen, Makes::label, Makes::icon) { chosen ->
+                    val operation = current() as? ToolInput.Operation ?: input
                     session.setDefinition(
                         feature,
-                        input.choose(chosen.operation(input.operation.targets ?: dittocad.model.document.TargetScope())),
+                        operation.choose(chosen.operation(operation.operation.targets ?: dittocad.model.document.TargetScope())),
                     )
                 }
                 // Beside what it does, where that can leave its volumes in pieces.
@@ -116,11 +172,13 @@ internal fun DeclaredFields(session: Session, feature: FeatureId, values: List<T
             }
             is ToolInput.Code -> {
                 // What its code reads and declares stands over the code itself.
-                (session.part.featureOrNull(feature)?.definition as? CodeFeature)?.let { CodeBindings(session, feature, it) }
-                CodeField(session, feature, input)
+                watched(session, feature) { session.part.featureOrNull(feature)?.definition as? CodeFeature }?.let {
+                    CodeBindings(session, feature, it)
+                }
+                CodeField(session, feature, input) { (current() as? ToolInput.Code ?: input).set(it) }
             }
             is ToolInput.Targets -> Targets(session, feature, input.scope)
-            is ToolInput.Reference -> ReferenceField(session, feature, input)
+            is ToolInput.Reference -> ReferenceField(session, feature, input) { (current() as? ToolInput.Reference ?: input).choose(it) }
             is ToolInput.Reading -> when {
                 input.opens != null -> SketchRow(input.text, session, input.opens)
                 input.heading -> Heading(input.text)
@@ -136,7 +194,7 @@ internal fun DeclaredFields(session: Session, feature: FeatureId, values: List<T
  * that waits for it picked on the model (report 672).
  */
 @Composable
-private fun ReferenceField(session: Session, feature: FeatureId, reference: ToolInput.Reference) {
+private fun ReferenceField(session: Session, feature: FeatureId, reference: ToolInput.Reference, choose: (String) -> FeatureDefinition) {
     val picks = reference.picks
     val kept = listOfNotNull(reference.chosen.takeIf { it !in reference.options })
     val named = { option: String -> if (option == ToolInput.ON_MODEL) picks?.word ?: option else reference.named(option) }
@@ -145,7 +203,7 @@ private fun ReferenceField(session: Session, feature: FeatureId, reference: Tool
         if (option in reference.options) {
             // A thing chosen ends a pick on the model it waited for.
             picks?.takeIf { session.pickingOnModel(feature, it) }?.let { session.pickOnModel(feature, it) }
-            session.setDefinition(feature, reference.choose(option))
+            session.setDefinition(feature, choose(option))
         }
     }
 }
@@ -155,7 +213,7 @@ private fun ReferenceField(session: Session, feature: FeatureId, reference: Tool
  * [code] gives for it; what failed in it is marked where it is.
  */
 @Composable
-private fun CodeField(session: Session, feature: FeatureId, code: ToolInput.Code) {
+private fun CodeField(session: Session, feature: FeatureId, code: ToolInput.Code, set: (String) -> FeatureDefinition) {
     val source = code.source
     val drafted = session.drafts[feature]?.takeIf { it.source == source }?.value
     var text by remember(feature, source) { mutableStateOf(drafted ?: TextFieldValue(source)) }
@@ -165,7 +223,7 @@ private fun CodeField(session: Session, feature: FeatureId, code: ToolInput.Code
     }
     val run = {
         session.drafts.remove(feature)
-        if (text.text != source) session.setDefinition(feature, code.set(text.text))
+        if (text.text != source) session.setDefinition(feature, set(text.text))
     }
     Heading(code.about)
     ScriptEditor(

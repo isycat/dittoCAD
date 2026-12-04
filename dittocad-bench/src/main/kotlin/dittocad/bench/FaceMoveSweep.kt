@@ -8,6 +8,7 @@ import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.ChamferMoves
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.Shells
+import dittocad.kernel.construct.shiftFaceAloneWhile
 import dittocad.kernel.construct.shiftFaceWhile
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.Outcome
@@ -29,14 +30,15 @@ import kotlin.math.acos
  * Args: the table to write, the STEP file, the share `i/n` (the moves whose place in order is i modulo n), the
  * distances in millimetres separated by commas, the milliseconds a move may take before it is stopped and written as
  * over, `file` to work each solid at the accuracy its file states or `model` to work it as the kernel does now, and
- * `shift` to carry each face whole along its normal as a drag of its location does ([Shells.shiftFace]) or `offset` to
- * move it along its normal everywhere ([Shells.moveFace]), and optionally a part of a solid's name to sweep only those
+ * `shift` to carry each face whole along its normal as a drag of its location does ([Shells.shiftFace]), `alone` to
+ * carry it so by the direct move alone, no other way tried ([Shells.shiftFaceAloneWhile]), or `offset` to move it along
+ * its normal everywhere ([Shells.moveFace]), and optionally a part of a solid's name to sweep only those
  * solids, and the end of a face's name to sweep only that face.
  */
 fun main(args: Array<String>) {
     val sweep = SweepArgs(args)
     val atFileAccuracy = args.getOrNull(SWEEP_ACCURACY_ARG) == "file"
-    val shifting = args.getOrNull(SWEEP_HOW_ARG) != "offset"
+    val how = args.getOrNull(SWEEP_HOW_ARG)
     val named = args.getOrNull(SWEEP_SOLID_ARG).orEmpty()
     val only = args.getOrNull(SWEEP_FACE_ARG).orEmpty()
     val file = File(sweep.path)
@@ -47,7 +49,7 @@ fun main(args: Array<String>) {
     val moves = solids.asSequence().flatMap { (part, solid) ->
         val worked = (if (atFileAccuracy) Tolerance(linear = solid.accuracy) else Tolerance.DEFAULT).over(solid.body)
         val blends = blendFaces(solid.body)
-        val sweeping = Sweeping(worked, blends, sweep.limit, shifting)
+        val sweeping = Sweeping(worked, blends, sweep.limit, how)
         solid.body.faces.filter { it.name !in blends && it.name.value.endsWith(only) }.asSequence()
             .flatMap { face -> sweep.distances.map { distance -> { swept(part, solid, face, distance, sweeping).line } } }
     }
@@ -60,8 +62,8 @@ private fun blendFaces(body: Body) = (
         body.faces.filter { ChamferMoves.chamferOf(body, it.name) != null }.map { it.name }
     ).toSet()
 
-/** How a sweep moves its faces: at what resolution, how long a move may take, and whether carried whole or offset. */
-private class Sweeping(val worked: Tolerance, val blends: Set<*>, val limit: Long, val shifting: Boolean)
+/** How a sweep moves its faces: at what resolution, how long a move may take, and [how]: carried whole, alone, or offset. */
+private class Sweeping(val worked: Tolerance, val blends: Set<*>, val limit: Long, val how: String?)
 
 private fun swept(part: String, solid: ImportedSolid, face: Face, distance: Double, sweeping: Sweeping): SweepLine = with(sweeping) {
     val body = solid.body
@@ -70,10 +72,10 @@ private fun swept(part: String, solid: ImportedSolid, face: Face, distance: Doub
     val going = { System.nanoTime() < deadline }
     // A kernel that throws instead of failing is written as a fault, with what it threw, and the sweep goes on.
     val moved = runCatching {
-        if (shifting) {
-            Shells.shiftFaceWhile(body, face.name, normalOf(face) * distance, worked, going)
-        } else {
-            Shells.moveFaceWhile(body, face.name, distance, worked, going)
+        when (how) {
+            "offset" -> Shells.moveFaceWhile(body, face.name, distance, worked, going)
+            "alone" -> Shells.shiftFaceAloneWhile(body, face.name, normalOf(face) * distance, worked, going)
+            else -> Shells.shiftFaceWhile(body, face.name, normalOf(face) * distance, worked, going)
         }
     }
     val ms = (System.nanoTime() - start) / NANOS_A_MILLI

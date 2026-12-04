@@ -1,10 +1,13 @@
 package dittocad.bench
 
 import dittocad.exchange.fileText
+import dittocad.kernel.check.MassProperties
+import dittocad.kernel.construct.ChamferMoves
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.LOOSEST_FIT
+import dittocad.kernel.topology.interiorPoints
 import dittocad.model.document.Document
 import dittocad.model.document.FaceLocation
 import dittocad.model.document.FaceMoveFeature
@@ -15,6 +18,7 @@ import dittocad.model.document.locatingFace
 import dittocad.model.document.locationHolderOf
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
+import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.levelFor
 import dittocad.model.exchange.StepDocuments
 import dittocad.numbers.Notation
@@ -56,8 +60,11 @@ fun main(args: Array<String>) {
     sweep.write(DRAG_HEADER, drags)
 }
 
+/** What one drag came to: made (OK), refused (NO), made in the wrong place (WRONG), stopped (OVER) or thrown (FAULT). */
+internal data class DragOutcome(val result: String, val ms: Long, val why: String, val volumes: Pair<Double, Double>?)
+
 /** One drag of [face] of [body], a body of [part] evaluated as [base], by [distance] along its normal. */
-private class FaceDrag(
+internal class FaceDrag(
     val document: Document,
     val part: Part,
     val base: Evaluation,
@@ -67,9 +74,14 @@ private class FaceDrag(
 ) {
     private val at = face.edges.firstOrNull()?.midpoint ?: face.bounds.center
     private val normal = normalOf(face)
+    private val inside = face.interiorPoints().firstOrNull()
 
-    /** The drag's line: made, refused or over, and why. */
-    fun made(evaluator: Evaluator, limit: Long): String {
+    /** Whether a face beside the one dragged is a chamfer the part holds: it rides along keeping its size. */
+    val chamferBeside: Boolean
+        get() = body.facesBeside(face).any { it.name in base.heldBlends && ChamferMoves.chamferOf(body, it.name) != null }
+
+    /** The drag made and judged, with the volume of [body] before and of the dragged body after where it was made. */
+    fun outcome(evaluator: Evaluator, limit: Long): DragOutcome {
         val reference = FaceReference(face.name.value)
         val by = normal * distance
         val location = FaceLocation(reference, listOf(by.x, by.y, by.z).map { "$it mm" })
@@ -81,24 +93,43 @@ private class FaceDrag(
             evaluator.evaluate(moved, part.id, false, Notation.DEFAULT) { System.nanoTime() > deadline }
         }
         val ms = (System.nanoTime() - start) / NANOS_A_MILLI
-        val (result, why) = evaluated.fold({ it?.let(::judged) ?: ("OVER" to "") }, { "FAULT" to it.toString() })
-        return listOf(
-            part.name,
-            face.name.value,
-            face.surface::class.simpleName,
-            distance,
-            result,
-            ms,
-            why.replace('\t', ' ').replace('\n', ' '),
+        return evaluated.fold(
+            { after -> after?.let { judged(it, ms) } ?: DragOutcome("OVER", ms, "", null) },
+            { DragOutcome("FAULT", ms, it.toString(), null) },
         )
-            .joinToString("\t")
+    }
+
+    /** The drag's line: made, refused or over, and why, one line per placed instance of the part. */
+    fun made(evaluator: Evaluator, limit: Long): String {
+        val (result, ms, why) = outcome(evaluator, limit)
+        // One line per placed instance of the part: itself and each linked copy, the point placed in world millimetres.
+        val instances = listOf(part) + document.linkedTo[part.id].orEmpty().mapNotNull { id -> document.parts.firstOrNull { it.id == id } }
+        return instances.joinToString("\n") { instance ->
+            val world = inside?.let { Joining.placementOf(document, instance.id).point(it) }
+            listOf(
+                instance.name,
+                face.name.value,
+                face.surface::class.simpleName,
+                distance,
+                result,
+                ms,
+                why.replace('\t', ' ').replace('\n', ' '),
+                world?.x ?: "",
+                world?.y ?: "",
+                world?.z ?: "",
+            )
+                .joinToString("\t")
+        }
     }
 
     /** Whether [after] holds the drag: no new problem, and a flat face where it was dragged to. */
-    private fun judged(after: Evaluation): Pair<String, String> {
+    private fun judged(after: Evaluation, ms: Long): DragOutcome {
         val new = after.problems.filter { problem -> base.problems.none { it.said == problem.said } }
-        val now = after.bodies.values.firstNotNullOfOrNull { it.laidOut().faceNamed(face.name) }
-        return when {
+        val bodyAfter = after.bodies.values.map { it.laidOut() }.firstOrNull { it.faceNamed(face.name) != null }
+            ?: after.bodies.values.singleOrNull()?.laidOut()
+        val now = bodyAfter?.faceNamed(face.name)
+        val volumes = bodyAfter?.let { MassProperties.of(body).volume to MassProperties.of(it).volume }
+        val (result, why) = when {
             new.isNotEmpty() -> "NO" to new.joinToString("; ") { it.said.toString() }
             face.surface !is Plane -> "OK" to ""
             // Dragged past the material beside it, as a notch's wall dragged across the notch fills it, the face is
@@ -107,10 +138,11 @@ private class FaceDrag(
             (now.surface as? Plane)?.let { abs(it.signedDistance(at + normal * distance)) <= LOOSEST_FIT } == true -> "OK" to ""
             else -> "WRONG" to "the face does not lie where it was dragged"
         }
+        return DragOutcome(result, ms, why, volumes)
     }
 }
 
-private const val DRAG_HEADER = "part\tface\tsurface\tdistance\tresult\tms\twhy"
+private const val DRAG_HEADER = "part\tface\tsurface\tdistance\tresult\tms\twhy\tpx\tpy\tpz"
 
 private const val DRAG_PART_ARG = 5
 

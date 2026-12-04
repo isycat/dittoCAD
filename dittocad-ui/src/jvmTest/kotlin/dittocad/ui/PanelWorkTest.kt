@@ -45,7 +45,7 @@ class PanelWorkTest {
     }
 
     @Test
-    fun eachStepOfADragComposesTheRowOfTheFeatureItChangesAlone() = uiTest {
+    fun eachStepOfADragComposesNoRowAsNoRowShowsTheDepthItChanges() = uiTest {
         var part = Part()
         val blocks = (0 until 6).map { i ->
             val block =
@@ -65,9 +65,8 @@ class PanelWorkTest {
             mainClock.advanceTimeByFrame()
             waitForIdle()
         }
-        // Of six volumes' rows, the one whose face moves; its tree row, and the part's.
-        assertEquals(STEPS, PanelWork.by["VolumeRow"], "rows composed: ${PanelWork.by}")
-        assertTrue((PanelWork.by["TreeRow"] ?: 0) <= 2 * STEPS, "tree rows composed: ${PanelWork.by}")
+        // Of six volumes' rows, none: the one whose face moves says what it said, its depth shown in none of them.
+        listOf("VolumeRow", "TreeRow").forEach { assertEquals(null, PanelWork.by[it], "$it composed: ${PanelWork.by}") }
     }
 
     @Test
@@ -100,12 +99,11 @@ class PanelWorkTest {
         }
         session.endGesture()
         // The title bar's undo words, the action bar's actions, the part's and elements' rows and the list say the same at
-        // every step; the moved volume's row, its tree row and the inspector of its face are all that change.
-        listOf("DittoTitleBar", "PartActions", "PartRow", "ElementsContent", "ElementRow").forEach {
+        // every step, and so does the moved volume's row, its depth shown in none: the inspector of its face is all that
+        // changes.
+        listOf("DittoTitleBar", "PartActions", "PartRow", "ElementsContent", "ElementRow", "VolumeRow", "TreeRow").forEach {
             assertEquals(null, PanelWork.by[it], "$it composed: ${PanelWork.by}")
         }
-        assertEquals(STEPS, PanelWork.by["VolumeRow"], "rows composed: ${PanelWork.by}")
-        assertEquals(STEPS, PanelWork.by["TreeRow"], "tree rows composed: ${PanelWork.by}")
         // The inspector's frame composes nothing again: what it shows of the face found anew is all that does.
         assertEquals(null, PanelWork.by["InspectorContent"], "inspectors composed: ${PanelWork.by}")
         assertEquals(STEPS, PanelWork.by["Inspected"], "inspectors composed: ${PanelWork.by}")

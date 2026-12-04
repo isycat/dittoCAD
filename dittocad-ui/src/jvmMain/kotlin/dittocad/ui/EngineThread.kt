@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import dittocad.kernel.geometry.forgetLately
 import java.awt.EventQueue
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
@@ -78,9 +79,19 @@ class EngineThread(
         }
     }
 
-    override fun <T : Any> runBehind(work: () -> T, done: (T) -> Unit) = handed(work, done, behind)
+    // The threads behind everything else live as long as the app, idle between pieces: each lets go of what a piece
+    // kept for the asks after it, where a collision search's last pieces were held through the buggy's rest, 20 MB.
+    override fun <T : Any> runBehind(work: () -> T, done: (T) -> Unit) = handed(forgetting(work), done, behind)
 
-    override fun <T : Any> runOpeningBehind(work: () -> T, done: (T) -> Unit) = handed(work, done, opening)
+    override fun <T : Any> runOpeningBehind(work: () -> T, done: (T) -> Unit) = handed(forgetting(work), done, opening)
+
+    private fun <T : Any> forgetting(work: () -> T): () -> T = {
+        try {
+            work()
+        } finally {
+            forgetLately()
+        }
+    }
 
     private fun <T : Any> handed(work: () -> T, done: (T) -> Unit, on: Executor) {
         CompletableFuture.supplyAsync(work, on).whenComplete { value, failure ->

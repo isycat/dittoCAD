@@ -82,9 +82,11 @@ internal class Targeting(
             acting == Acting.CUTTING -> {
                 val target = checkNotNull(bodies.volume(id))
                 val body = target.solid
-                val left = kernel(Booleans.subtract(body, at.at(target), tolerance))
+                val tool = at.at(target)
+                val left = kernel(Booleans.subtract(body, tool, tolerance))
                 val took = left.isEmpty || left.faces.any { face -> face.origins.any(toolFaces::contains) }
-                val volume = if (took) body.properties.volume - (if (left.isEmpty) 0.0 else left.properties.volume) else 0.0
+                // Measured on the faces the cut changed alone ([MassProperties.taken]), not on every face of the body.
+                val volume = if (took) MassProperties.taken(body, left, tool.bounds) else 0.0
                 val reason = if (volume > MIN_OVERLAP) TargetReason.OVERLAPS else TargetReason.TOUCHES_ONLY
                 TargetDecision(id, reason, volume) to target.withSolid(left)
             }

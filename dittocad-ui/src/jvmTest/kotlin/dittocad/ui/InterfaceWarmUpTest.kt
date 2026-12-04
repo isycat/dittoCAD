@@ -2,6 +2,7 @@ package dittocad.ui
 
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.unit.Density
+import dittocad.model.document.BlendFeature
 import java.lang.management.ManagementFactory
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -69,7 +70,13 @@ class InterfaceWarmUpTest {
             assertTrue(queued.size == 1, "its model is evaluated once, where its evaluations run it")
             queued.removeFirst()()
             var frames = 0
-            kotlinx.coroutines.runBlocking { warm.run { frames++ } }
+            // The engine evaluates what the warm-up's own edits change between its frames, as the app's does.
+            kotlinx.coroutines.runBlocking {
+                warm.run {
+                    frames++
+                    queued.removeFirstOrNull()?.invoke()
+                }
+            }
             assertTrue(frames > 0, "once its model came, it drew frames")
         }
     }
@@ -105,6 +112,44 @@ class InterfaceWarmUpTest {
             frames()
             val loaded = classes.totalLoadedClassCount - before
             assertTrue(loaded <= MOST, "the first face pick loaded $loaded classes")
+        } finally {
+            scene.close()
+        }
+    }
+
+    /**
+     * A first chamfer made and its size edited, after the warm-up, loads next to no classes on the window's thread: the
+     * first frames of a chamfer's inspector and handles held the window's thread 78 ms each on the RC buggy (2026-12-03).
+     */
+    @Test
+    fun aFirstChamferMadeAndEditedAfterTheWarmUpLoadsNextToNoClasses() {
+        warmInterfaceNow()
+        val session = Session(BracketModel.document(), BracketModel.TITLE)
+        val scene = ImageComposeScene(WIDTH, HEIGHT, Density(1f)) { App(Workspace(session)) }
+        try {
+            var time = 0L
+            fun frames() = repeat(FRAMES) {
+                time += FRAME_NANOS
+                scene.render(time)
+            }
+            frames()
+            val classes = ManagementFactory.getClassLoadingMXBean()
+            val before = classes.totalLoadedClassCount
+            session.view.select(Selection.Faces(listOf(session.scene.faces.first())))
+            frames()
+            val chamfer = checkNotNull(session.chamferPickedEdge("1 mm"))
+            frames()
+            session.beginGesture()
+            listOf("1.5 mm", "2 mm").forEach { size ->
+                session.update(chamfer) { feature ->
+                    (feature.definition as? BlendFeature)?.let { feature.copy(definition = it.copy(size = size)) } ?: feature
+                }
+                frames()
+            }
+            session.endGesture()
+            frames()
+            val loaded = classes.totalLoadedClassCount - before
+            assertTrue(loaded <= MOST, "the first chamfer made and edited loaded $loaded classes")
         } finally {
             scene.close()
         }

@@ -8,6 +8,7 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
+import dittocad.kernel.mesh.MeshCorners
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
@@ -222,7 +223,7 @@ internal class Projection(
      * The outline of a curved face: where the sides between two of its mesh's triangles of which one faces the reader and
      * one does not say it runs, each point, and each point between, carried onto the exact surface.
      */
-    private fun outlineCandidates(body: SeenSolid, positions: List<Vec3>, triangles: IntArray, face: Face): List<Candidate> {
+    private fun outlineCandidates(body: SeenSolid, positions: List<Vec3>, triangles: MeshCorners, face: Face): List<Candidate> {
         // Seen where the solid stands: under a mirror every triangle turns round, which changes no side between two.
         val toward = body.backAlong(frame.toward)
         val facing = BooleanArray(triangles.size / CORNERS) { triangle ->

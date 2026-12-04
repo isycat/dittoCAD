@@ -177,12 +177,18 @@ internal object FaceMoves {
         reimprinted(body, moving, outward * distance, tolerance)
     }
 
-    /** [move] made with the fillets beside its face off and put back round it moved, taken off once for every distance; null where none lie beside it. */
+    /**
+     * [move] made with the fillets beside its face off and put back round it moved, taken off once for every distance,
+     * held to what the move can make ([heldToBody]); null where none lie beside it, or it is not held so.
+     */
     private fun unrounded(move: Move, ready: Ready): Outcome<Body>? = with(move) {
         if (!ready.beside { besideRounds(body, face, tolerance) }) return null
-        Rounds.around(body, setOf(face), tolerance, ready.sharp { Rounds.sharpAround(body, setOf(face), tolerance) }) { sharp ->
+        val made = Rounds.around(body, setOf(face), tolerance, ready.sharp { Rounds.sharpAround(body, setOf(face), tolerance) }) { sharp ->
             outcomeOf { moved(sharp, sharp.faceNamed(face)?.name ?: face, distance, tolerance, ready.under, going) }
         }
+        val moving = body.faceCalled(face) ?: return made
+        val by = moving.normalAt(moving.edges.first().midpoint) * distance
+        return Outcome.Done(heldToBody(made.orNull() ?: return made, body, face, by, tolerance) ?: return null)
     }
 
     /**

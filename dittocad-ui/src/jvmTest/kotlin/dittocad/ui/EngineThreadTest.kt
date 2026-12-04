@@ -1,5 +1,11 @@
 package dittocad.ui
 
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.intersect
+import dittocad.kernel.geometry.knotsKeptLately
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec3
 import dittocad.model.document.Part
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
@@ -216,5 +222,27 @@ class EngineThreadTest {
         // Shown at once, or handed over when it comes, however busy the machine is; the bound only stops a hang.
         if (ranOn == null) checkNotNull(handedOver.poll(1, TimeUnit.MINUTES)) { "nothing was handed over" }()
         assertEquals(EngineThread.ENGINE, ranOn)
+    }
+
+    @Test
+    fun theThreadsBehindKeepNoKnotOfWorkDone() {
+        val handedOver = LinkedBlockingQueue<() -> Unit>()
+        val ownThreads = EngineThread(deliver = handedOver::put).also(made::add)
+        val kept = mutableListOf<Long>()
+        // Two cylinders crossing: their meeting is traced, and the trace is kept for the asks after while the work goes on.
+        val traced = {
+            val upright = Cylinder(Frame.fromZ(Vec3.ZERO, Vec3.Z), 5.0)
+            intersect(upright, Cylinder(Frame.fromZ(Vec3(0.0, 1.0, 0.0), Vec3.X), 3.0), Tolerance.DEFAULT)
+            knotsKeptLately()
+        }
+        val asked = listOf<((() -> Long), (Long) -> Unit) -> Unit>(ownThreads::runBehind, ownThreads::runOpeningBehind)
+        for (run in asked) {
+            run(traced) { kept += it }
+            run({ knotsKeptLately() }) { kept += it }
+            // Each handed over as it comes, however busy the machine is; the bound only stops a hang.
+            repeat(2) { checkNotNull(handedOver.poll(1, TimeUnit.MINUTES)) { "nothing was handed over" }() }
+        }
+        assertTrue(kept[0] > 0L && kept[2] > 0L, "the traced curves are kept while the work goes on: $kept")
+        assertEquals(listOf(0L, 0L), listOf(kept[1], kept[3]), "nothing of a piece is kept once it is done")
     }
 }

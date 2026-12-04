@@ -215,7 +215,7 @@ class FilePicker(
         }
     }
 
-    /** The main button: Open, Save or Choose folder, as asked. */
+    /** The main button: Open, Save or Choose directory, as asked. */
     fun confirm() {
         val now = asking ?: return
         now.launch { now.choose(now.browser.choice.confirm()) }

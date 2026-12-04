@@ -37,13 +37,16 @@ import dittocad.ui.App
 import dittocad.ui.DesktopFiles
 import dittocad.ui.DittoColorScheme
 import dittocad.ui.DrawingCommands
+import dittocad.ui.EditWarmUp
 import dittocad.ui.EngineThread
 import dittocad.ui.FilePreferences
 import dittocad.ui.FileRequest
+import dittocad.ui.FileShelf
 import dittocad.ui.InterfaceWarmUp
 import dittocad.ui.ModelDrawing
 import dittocad.ui.ModelSurface
 import dittocad.ui.OrbitStarts
+import dittocad.ui.PrintShelf
 import dittocad.ui.ReportFolders
 import dittocad.ui.Session
 import dittocad.ui.Workspace
@@ -111,8 +114,7 @@ private fun runCheck(launch: Launch) {
  */
 fun main(args: Array<String>) {
     val launch = Launch.of(args).also { neverCollectOnASchedule() }
-    // A check writes only in a folder of its own run, its temporary files too, from before anything asks for one.
-    if (launch.checking) startCheckHome()
+    startHome(launch)
     // The driver is set up for Direct3D while the app starts, not by the window's first frame on the window's thread.
     Direct3DStart.start()
     // So is wgpu: its library, its instance and the adapters it finds, ready for the GPU's context on the window.
@@ -137,7 +139,7 @@ fun main(args: Array<String>) {
     val drawing = if (launch.gpuReadback) gpuDrawing() else surfaceDrawing({ frame }, java.awt.Color(DittoColorScheme.background.toArgb()))
     logOrbitStarts(launch, kept, drawing)
     val workspace = desktopWorkspace(preferences, DesktopFiles(), engine, drawing, reportsIn(kept, drawing) { frame })
-    workspace.opened = OpenTimes(kept.resolve("open-times"))::record
+    warmEditsOnceOpen(launch, workspace, OpenTimes(kept.resolve("open-times")))
     launch.recover?.let { Recovery.restore(workspace, Path.of(it), engine) }
     val recovery = Recovery(kept.resolve("recovery"))
     val (warm, warmed) = warmUpAndOpen(launch, workspace, engine)
@@ -217,6 +219,18 @@ private fun ApplicationScope.CaughtWindow(
     CompositionLocalProvider(LocalWindowExceptionHandlerFactory provides faults) {
         Window(onCloseRequest = onCloseRequest, title = APP_NAME, icon = icon, state = state, onKeyEvent = onKeyEvent, content = content)
     }
+}
+
+/**
+ * Records how long each file took to open, and makes the edits a user makes first ahead on a model of their own once
+ * the first file has opened, or at once where the app opens on its start page ([EditWarmUp]).
+ */
+private fun warmEditsOnceOpen(launch: Launch, workspace: Workspace, openTimes: OpenTimes) {
+    workspace.opened = { time ->
+        openTimes.record(time)
+        EditWarmUp.start()
+    }
+    if (launch.files.isEmpty() && launch.recover == null) EditWarmUp.start()
 }
 
 /**
@@ -369,6 +383,19 @@ internal fun reportsIn(kept: Path, drawing: ModelDrawing, window: () -> java.awt
 
 /** The folder, beside the error log, bug reports go in unless the user chose another. */
 internal const val REPORTS = "reports"
+
+/** The folder, in the app's own, the meshes made ahead for Print wait in ([FileShelf]). */
+private const val PRINT_SHELF = "cache/print-meshes"
+
+/**
+ * Sets up the app's own folder before anything asks for it. A check writes only in a folder of its own run, its temporary
+ * files too. The meshes made ahead for Print wait for Print in files there, out of the app's memory, in a check's run
+ * too, which measures them.
+ */
+private fun startHome(launch: Launch) {
+    if (launch.checking) startCheckHome()
+    PrintShelf.installed = FileShelf(appHome(launch.checking).resolve(PRINT_SHELF))
+}
 
 /** The manifest's entry for the commit the jar was built from. */
 private const val GIT_COMMIT = "Git-Commit"

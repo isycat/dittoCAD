@@ -81,6 +81,21 @@ data class MassProperties(val volume: Double, val area: Double, val centroid: Ve
             val centroid = if (total.volume == 0.0) Vec3.ZERO else total.moment / total.volume
             return MassProperties(-volume, -total.area, centroid)
         }
+
+        /**
+         * How much more [from] holds than [left], what a cut took from it: only the faces one has and the other has
+         * not are measured, about the middle of [near], the box the change lies in. A closed shell's faces sum to what
+         * it holds about any point, so the faces both keep cancel and are never measured: a first cut on a part just
+         * opened measures the faces it changed, not every face of the part. Nor is the small difference of two large
+         * volumes taken, each good only to a part of its own size.
+         */
+        fun taken(from: Body, left: Body, near: Aabb): Double {
+            val middle = (near.min + near.max) / 2.0
+            val had = from.faces.toHashSet()
+            val kept = left.faces.toHashSet()
+            fun about(face: Face) = face.measure.let { it.volume - (middle dot it.facing) / SPACE_DIMENSIONS }
+            return left.faces.filterNot(had::contains).sumOf(::about) - from.faces.filterNot(kept::contains).sumOf(::about)
+        }
     }
 }
 

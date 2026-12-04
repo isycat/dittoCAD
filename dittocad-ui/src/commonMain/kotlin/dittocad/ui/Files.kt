@@ -178,7 +178,7 @@ interface PlacedFiles : DocumentFiles {
      * ([ProjectFiles.stale]).
      */
     suspend fun writeProject(place: String, files: Map<String, String>, gone: Set<String>? = null): Unit =
-        throw FileFailure("dittoCAD here cannot write projects: save the document as one file")
+        throw FileFailure("dittoCAD here cannot write projects: save it as a dittoCAD file")
 
     /**
      * The piece of the project whose own file is at [place] that the file at [piece] heads, opened by itself
@@ -279,7 +279,7 @@ const val PICK_AGAIN = "is read here only when it is picked: find the file to re
 private val IMPORTED = setOf(FileForm.PART, FileForm.STEP, FileForm.STEPX)
 
 /** Why a project cannot be opened where the platform cannot find files by their place, as a browser cannot. */
-private const val CANNOT_READ_PROJECTS = "dittoCAD here cannot read projects: open the document saved as one file"
+private const val CANNOT_READ_PROJECTS = "dittoCAD here cannot read projects: open it saved as a dittoCAD file"
 
 /** The last step of [place], a file's name. */
 private fun fileNameIn(place: String): String = place.split('/', '\\').last { it.isNotEmpty() }
@@ -462,7 +462,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
      * chooses; false where they cancel.
      */
     private suspend fun saveProject(session: Session, place: String?): Boolean {
-        val placed = files as? PlacedFiles ?: throw FileFailure("dittoCAD here cannot write projects: save the document as one file")
+        val placed = files as? PlacedFiles ?: throw FileFailure("dittoCAD here cannot write projects: save it as a dittoCAD file")
         val root = place ?: placed.chooseProject("Save ${session.title} as a project") ?: return false
         placed.writeProject(root, ProjectFiles.write(session.saving(), fileNameIn(root)))
         projects += root

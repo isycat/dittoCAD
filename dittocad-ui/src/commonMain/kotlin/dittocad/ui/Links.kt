@@ -115,7 +115,7 @@ fun SnapLinkRows(session: Session, links: List<SnapLink>) = links.forEach { link
     // A link at a distance, as a face held off another, keeps that distance, typed here; a facing turned about a line, its angle.
     if (link.offset.isNotBlank()) {
         val turned = link.to is Anchor.Turned
-        val check = expressionCheck(session.evaluation.parameters.inScope, if (turned) Dimension.ANGLE else Dimension.LENGTH)
+        val check = expressionCheck(parametersInScope(session), if (turned) Dimension.ANGLE else Dimension.LENGTH)
         NumberField(if (turned) "Angle" else "Distance", link.offset.trim().removePrefix("-").trim().removeSurrounding("(", ")"), check, {
             session.settingOffset(link, it)
         })

@@ -1365,11 +1365,11 @@ thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/mesh/Triangulat
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/mesh/Triangulation.kt	SUPER_SCALE	64.0
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/mesh/Triangulation.kt	TESTED	4
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/mesh/Triangulation.kt	UNKNOWN	-1
-thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/BodyQueries.kt	FIT_MARGIN	2.0
+thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/ToleranceOver.kt	FIT_MARGIN	2.0
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/BodyQueries.kt	FORMULA_FACES	16
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/BodyQueries.kt	GRAZING	1e-9
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/BodyQueries.kt	LEAVING	0.34
-thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/BodyQueries.kt	LOOSEST_FIT	1e-3
+thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/ToleranceOver.kt	LOOSEST_FIT	1e-3
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/BodyQueries.kt	SAMPLED_FACES	4
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/BodyQueries.kt	SAMPLED_POINTS	4
 thresholds	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/topology/Closings.kt	CLOSING_SIDES	4

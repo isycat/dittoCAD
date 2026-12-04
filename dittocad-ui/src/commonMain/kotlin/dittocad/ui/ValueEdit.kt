@@ -258,7 +258,9 @@ internal fun ValueBox(edit: ValueEdit, modifier: Modifier, look: FieldLook) {
 private fun Modifier.valueWidth(focused: Boolean, value: Any): Modifier {
     val density = LocalDensity.current
     var settled by remember(value) { mutableStateOf<Dp?>(null) }
-    val held = settled?.takeIf { focused }
+    // Read only while it holds the width: a box not typed in, measured anew as each step of a drag sets its value, is
+    // not composed again for it.
+    val held = if (focused) settled else null
     return widthIn(min = VALUE_LEAST, max = VALUE_MOST)
         .then(if (held != null) Modifier.width(held) else Modifier.width(IntrinsicSize.Max))
         .onSizeChanged { if (!focused || settled == null) settled = with(density) { it.width.toDp() } }

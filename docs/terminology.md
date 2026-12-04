@@ -59,7 +59,11 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
 
 ## Things in a document
 
-- **document**: one file, holding one or more parts. Never "workspace".
+- **file** and **project** (owner, 2026-12-03): a single self-contained dittoCAD file is a **file**, "a dittoCAD
+  file"; a dittoCAD directory is a **project**, "a dittoCAD project", never a "folder". So "project" always means the
+  directory kind and "file" always means one self-contained file, in every label, message, doc and backlog item. Any
+  other directory is a **directory**, never a "folder", but where the system's own setting is named so.
+- **document**: what is open in a tab, read from a file or a project, holding one or more parts. Never "workspace".
 - **project**: a document saved by **Save as project…** for version control (decision 16): its own file at the top,
   `project.dittocad` or `<project name>.dittocad`, whose header says it is a project's, and a `.dittocad` file for
   each assembly, part and top-level element in directories beside it. Every file is YAML and named `.dittocad`.
@@ -300,12 +304,13 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   it, or leaves it **Automatic**, the method what is picked places. Never "way", "variant", "mode", "type" in a label.
 - **heads-up question**: a question asked in the heads-up place, each answer with its underlined letter. Never
   "dialog", "popup", "prompt".
-- **file picker**: where dittoCAD asks for a file or a folder, drawn in its own window; one for opening, saving,
-  exporting, importing and choosing a folder. Never "dialog", "file browser", "explorer", "chooser" in a label.
-- **location**: where a file or folder is on the computer (`D:\parts\lid.step`), as the file picker's location
+- **file picker**: where dittoCAD asks for a file or a directory, drawn in its own window; one for opening, saving,
+  exporting, importing and choosing a directory. Never "dialog", "file browser", "explorer", "chooser" in a label.
+- **location**: where a file or directory is on the computer (`D:\parts\lid.step`), as the file picker's location
   shows it and takes it typed or pasted. Never "path", which is what a sweep follows, nor "address".
-- **places**: the side of the file picker: home and its usual folders, the drives, network drives and volumes.
-- **Choose folder**: the file picker's main button when it asks for a folder. Never "Select folder", "Pick folder".
+- **places**: the side of the file picker: home and its usual directories, the drives, network drives and volumes.
+- **Choose directory**: the file picker's main button when it asks for a directory. Never "Choose folder", "Select
+  folder", "Pick folder".
 - **shortcut**: the keys that run a command, changed on the **Shortcuts** page of the settings. Never "keybinding",
   "hotkey", "key binding" in a label (those words still find the page by search).
 - **quicklist**: one word; a list of commands the user puts together, opened by its own shortcut as the palette with

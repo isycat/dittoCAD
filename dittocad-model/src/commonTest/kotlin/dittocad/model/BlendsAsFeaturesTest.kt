@@ -10,6 +10,7 @@ import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Tolerance
@@ -17,10 +18,13 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.EdgeChains
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.over
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
@@ -38,6 +42,7 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.locatingFace
 import dittocad.model.document.locationHolderOf
 import dittocad.model.evaluation.Evaluator
+import dittocad.model.evaluation.heldBlendsOf
 import dittocad.model.evaluation.levelFor
 import dittocad.model.evaluation.removing
 import dittocad.model.evaluation.withBlendsAsFeatures
@@ -281,6 +286,68 @@ class BlendsAsFeaturesTest {
         val read = opened(written)
         assertEquals(listOf("3 mm"), read.sizes())
         assertSameVolume(sharpVolume, bodyOf(read.deleting(read.rows().toSet())).properties.volume)
+    }
+
+    /**
+     * [body] with its one round in two pieces along its length, as a file may write a round whose surface's seam runs
+     * along it: each piece beside only one of the faces the round blends.
+     */
+    private fun splitLengthwise(body: Body): Body {
+        val round = body.faces.single { it.surface is Cylinder }
+        val ends = round.edges.filter { it.curve !is Line }
+        val middles = ends.associateWith { (it.start + it.end) / 2 }
+        val vertices = ends.associateWith { Vertex(it.curve.point(middles.getValue(it))) }
+        val halves = ends.associateWith { edge ->
+            val middle = middles.getValue(edge)
+            val vertex = vertices.getValue(edge)
+            Edge(edge.curve, edge.start, middle, edge.startVertex, vertex) to Edge(edge.curve, middle, edge.end, vertex, edge.endVertex)
+        }
+        val replaced = { loop: Loop ->
+            Loop(
+                loop.coedges.flatMap { use ->
+                    halves[use.edge]?.let { (first, second) ->
+                        if (use.forward) {
+                            listOf(
+                                Coedge(first, true),
+                                Coedge(second, true),
+                            )
+                        } else {
+                            listOf(Coedge(second, false), Coedge(first, false))
+                        }
+                    } ?: listOf(use)
+                },
+            )
+        }
+        val (from, to) = ends.map(vertices::getValue)
+        val seam =
+            Edge(Line(from.position, (to.position - from.position).normalized()), 0.0, from.position.distanceTo(to.position), from, to)
+        val uses = replaced(round.loops.single()).coedges
+        val start = uses.indexOfFirst { it.endVertex === from }
+        val turned = uses.drop(start + 1) + uses.take(start + 1)
+        val split = turned.indexOfFirst { it.endVertex === to }
+        val pieces = listOf(
+            Loop(turned.take(split + 1) + Coedge(seam, false)),
+            Loop(turned.drop(split + 1) + Coedge(seam, true)),
+        ).mapIndexed { index, loop -> Face(round.surface, round.forward, listOf(loop), FaceName("${round.name.value}.$index")) }
+        return Body(
+            body.faces.flatMap { face ->
+                if (face === round) pieces else listOf(Face(face.surface, face.forward, face.loops.map(replaced), face.name, face.origins))
+            },
+        )
+    }
+
+    @Test
+    fun aFileFilletInTwoPiecesAlongItsLengthIsHeldWhole() {
+        val rounded = Part().adding("block", block).first.adding("round", BlendFeature(topEdges.take(1), "3 mm")).first
+        val split = splitLengthwise(bodyOf(rounded))
+        val pieces = split.faces.filter { it.surface is Cylinder }.mapTo(HashSet()) { it.name }
+        assertEquals(2, pieces.size)
+        // Each piece beside only one of the two faces the round blends, the wall and the top.
+        val (wall, top) = listOf("F1.side0", "F1.top").map { name -> split.faces.single { it.name.value == name } }
+        assertTrue(pieces.all { piece -> listOf(wall, top).count { side -> split.facesBeside(side).any { it.name == piece } } == 1 })
+        val edge = EdgeReference(FaceReference(wall.name.value), FaceReference(top.name.value))
+        val held = heldBlendsOf(BlendFeature(listOf(edge), "3 mm"), split, Tolerance.DEFAULT)
+        assertEquals(listOf(pieces), held.map { it.faces })
     }
 
     @Test

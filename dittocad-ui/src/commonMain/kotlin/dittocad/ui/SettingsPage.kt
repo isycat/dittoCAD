@@ -195,7 +195,7 @@ private fun GeneralGroups(workspace: Workspace) {
             val keys = workspace.keymap.keysFor(ReportCommands.REPORT_BUG)?.let { " ($it)" }.orEmpty()
             SettingNote(
                 "$REPORT_TITLE$keys saves a screenshot of the window, what you write, the document and what the app logged " +
-                    "here, a numbered folder for each",
+                    "here, a numbered directory for each",
             )
         }
     }
@@ -673,7 +673,7 @@ private fun ReportsFolderRow(reporting: BugReporting) {
     }
 }
 
-private const val FOLDER = "Folder"
+private const val FOLDER = "Directory"
 
 /** Marks the field bug reports' folder is typed in. */
 const val REPORTS_FOLDER = "reports-folder"

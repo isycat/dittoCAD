@@ -101,7 +101,7 @@ internal const val LOCATION_OF = "Location of"
 
 @Composable
 private fun FaceRotationEditor(session: Session, holder: FeatureId, rotation: FaceRotation, set: (FaceRotation) -> Unit) {
-    val scope = session.evaluation.parameters.inScope
+    val scope = parametersInScope(session)
     val principal = Axis.entries.map { axis ->
         (rotation.about as? RotationAxis.Principal)?.takeIf { it.axis == axis } ?: RotationAxis.Principal(axis)
     }

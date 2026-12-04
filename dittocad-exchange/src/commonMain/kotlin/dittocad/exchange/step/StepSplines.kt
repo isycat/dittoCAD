@@ -13,7 +13,7 @@ import dittocad.kernel.math.Vec3
  */
 internal object StepSplines {
     fun curve(entity: StepEntity, file: StepFile, scale: Double): BSplineCurve {
-        val simple = entity.records.size == 1
+        val simple = entity.types.size == 1
         val curve = if (simple) {
             entity.record("B_SPLINE_CURVE_WITH_KNOTS", CURVE_ATTRIBUTES).drop(1)
         } else {
@@ -34,7 +34,7 @@ internal object StepSplines {
     }
 
     fun surface(entity: StepEntity, file: StepFile, scale: Double): BSplineSurface {
-        val simple = entity.records.size == 1
+        val simple = entity.types.size == 1
         val surface = if (simple) {
             entity.record("B_SPLINE_SURFACE_WITH_KNOTS", SURFACE_ATTRIBUTES).drop(1)
         } else {

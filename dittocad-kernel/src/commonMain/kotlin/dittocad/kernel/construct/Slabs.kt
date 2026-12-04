@@ -22,6 +22,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.over
+import dittocad.kernel.topology.rayCrossings
 import dittocad.numbers.Message
 import kotlin.math.abs
 
@@ -301,20 +302,65 @@ internal object Slabs {
     }
 
     /**
-     * The walls [beside] the face that the [sweep] takes it into, each reaching as far as the [slab]'s far end runs along
-     * the side over that wall, found as it rose from one of the [prisms]; null where one does not. A wall the face moves
-     * away from is made longer by the slab, and is not asked how far it goes.
+     * The walls [beside] the face that the [sweep] takes it into and that still bound it after, each reaching as far as
+     * the [slab]'s far end runs along the side over that wall, found as it rose from one of the [prisms]; null where one
+     * does not, unless the side runs on past the wall's end only where the slab changes nothing ([passedClear]): that
+     * wall the face has passed, as a tick mark's flank pushed in past the land into the next mark, and it is no longer
+     * asked to bound it, so long as the face at its far end still lies partly in the body. A wall the face moves away
+     * from is made longer by the slab, and is not asked how far it goes.
      */
     private fun wallsOf(sweep: Sweep, prisms: List<Body>, slab: Body, beside: List<Pair<Edge, Face>>): Set<FaceName>? {
-        val end = slab.facesAnswering(endOf(sweep.out)).ifEmpty { return null }.flatMapTo(HashSet()) { it.edges }
+        val ends = slab.facesAnswering(endOf(sweep.out)).ifEmpty { return null }
+        val end = ends.flatMapTo(HashSet()) { it.edges }
+        // A face carried clear of the body, through it or off it, leaves no wall it has passed: it is past them all.
+        val within by lazy { ends.any { face -> face.interior.any { sweep.body.locate(it, sweep.tolerance) == Containment.INSIDE } } }
         val taken = beside.filter { (edge, wall) -> into(wall, edge, sweep.shift) }
-        return taken.takeIf {
-            it.all { (edge, wall) ->
-                val rising = prisms.firstNotNullOfOrNull { prism -> sweep.sideOf(prism, edge) }
-                val side = rising?.let { named -> slab.facesCalled(named.name).singleOrNull() } ?: return null
-                reaches(wall, side.edges.filter { it in end }, sweep.tolerance)
+        // Each wall still bounding the face, or passed (false), or neither (null): then the slab is not made.
+        val bounding = taken.map { (edge, wall) ->
+            val rising = prisms.firstNotNullOfOrNull { prism -> sweep.sideOf(prism, edge) }
+            val side = rising?.let { named -> slab.facesCalled(named.name).singleOrNull() }
+            val far = side?.edges?.filter { it in end }
+            wall to when {
+                side == null || far == null -> null
+                reaches(wall, far, sweep.tolerance) -> true
+                within && passedClear(sweep, slab, wall, side, far) -> false
+                else -> null
             }
-        }?.mapTo(HashSet()) { it.second.name }
+        }
+        if (bounding.any { it.second == null }) return null
+        return bounding.filter { it.second == true }.mapTo(HashSet()) { it.first.name }
+    }
+
+    /**
+     * Whether [side], the slab's side laid on [wall]'s surface, lies past the wall's end only where the body is as the
+     * slab, cutting the face in, makes it already: outside it, in a hollow the body closes over ahead of the move, as the
+     * next mark's groove, or clear of the body's box. There the wall's surface run on bounds nothing the move changes,
+     * so the slab may stop on it. The wall keeps some of itself past the slab: one the slab takes whole, as a chamfer
+     * round the face, closes, and is not passed; nor is one past whose end the body falls away open ahead, as a strip
+     * the face eats to the rim it runs round, where the face would run off the body.
+     */
+    private fun passedClear(sweep: Sweep, slab: Body, wall: Face, side: Face, far: List<Edge>): Boolean {
+        if (sweep.out) return false
+        val samples = side.interior + far.flatMap { edge ->
+            (1 until SAMPLES).map { step -> edge.curve.point(edge.start + (edge.end - edge.start) * step / SAMPLES) }
+        }
+        val past = samples.filter { wall.locate(it, sweep.tolerance) == Containment.OUTSIDE }
+        if (past.isEmpty() || past.any { point -> sweep.body.locate(point, sweep.tolerance) == Containment.INSIDE }) return false
+        // Ahead of each point, the body closes over the hollow, or the point lies clear of its box; a ray that grazes a
+        // face proves nothing either way, so long as some ray proves it.
+        val ahead = past.map { point ->
+            if (!sweep.body.box.contains(point, sweep.tolerance.linear)) {
+                true
+            } else {
+                sweep.body.rayCrossings(
+                    point,
+                    sweep.shift * (1.0 / sweep.shift.length),
+                    sweep.tolerance,
+                )?.let { it > 0 }
+            }
+        }
+        return ahead.none { it == false } && ahead.any { it == true } &&
+            wall.interior.any { point -> slab.locate(point, sweep.tolerance) == Containment.OUTSIDE }
     }
 
     /** Whether [shift] carries [edge] into [wall], which lies to the left of its own use of the edge seen from outside. */

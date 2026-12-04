@@ -140,7 +140,7 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
   an edge or a corner changes the elements it acts on (a face deleted, a cut or an extension), and adds no Dissolve
   element.
 - **One sketch, one list (3D sketch, decision 3).** Taken as the Fable thread recommended, on the owner's word to take
-  its recommendation (write-up in the project's decisions folder, sketch-line-storage). A sketch keeps one list each
+  its recommendation (write-up in the project's decisions directory, sketch-line-storage). A sketch keeps one list each
   of points, curves and constraints. A point is flat, on the sketch's plane (two numbers), or free, off it (three, in
   the sketch's axes); curves carry no mark. A sketch is 2D exactly when it has no free points. A point changes between
   flat and free only by something the person does on purpose. One solver solves both. The old 3D constraint kinds fold

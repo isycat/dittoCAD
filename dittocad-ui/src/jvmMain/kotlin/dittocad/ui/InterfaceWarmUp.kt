@@ -16,6 +16,9 @@ private const val FRAME_NANOS = 16_000_000L
 /** How many times the warm-up shows the model's tab again, after the start page each time. */
 private const val TAB_TURNS = 12
 
+/** The sizes the warm-up's chamfer is made at, then edited to. */
+private val CHAMFER_SIZES = listOf("1 mm", "1.5 mm", "2 mm")
+
 /**
  * Composes the window's content for the sample model, never shown, with a face of each of its features picked in turn,
  * the feature that made the first, nothing, and from the document as a whole the part and nothing: the first face a user clicks then builds no inspector, sizes or action bar cold. The stall watch on the
@@ -80,6 +83,8 @@ private class WarmUp(private val session: Session) : AutoCloseable {
     // clicked on an assembly's model held the window's thread 58 ms on the local machine after the warm-up, composing the part's
     // inspector and its action bar cold (2026-11-26). Then back into the part, for the tabs shown after.
     private val picks: List<() -> Unit> = faces.map { face -> { session.view.select(Selection.Faces(listOf(face))) } } +
+        chamfered(faces.first()) +
+        session.scene.faces.filter(::isRound).take(1).flatMap(::chamfered) +
         listOf(Selection.Feature(makerOf(faces.first().name)), Selection.Empty).map { { session.view.select(it) } } +
         listOf(
             { session.view.enterPart(null) },
@@ -90,10 +95,43 @@ private class WarmUp(private val session: Session) : AutoCloseable {
     private var frame = 0
     private var time = 0L
 
+    // A chamfer made on an edge of a flat face and on one of a round face, each size edited as a drag of its handle
+    // edits it, then undone: a first chamfer on the RC buggy held the window's thread 78 ms a frame for three frames,
+    // composing its inspector and handles cold (2026-12-03).
+    private var chamfer: dittocad.model.document.FeatureId? = null
+
+    private fun chamfered(face: dittocad.viewport.FaceKey): List<() -> Unit> = listOf(
+        { session.view.select(Selection.Faces(listOf(face))) },
+        { chamfer = session.chamferPickedEdge(CHAMFER_SIZES.first()) },
+        { session.beginGesture() },
+    ) + CHAMFER_SIZES.drop(1).map { size -> { sized(size) } } +
+        listOf(
+            { session.endGesture() },
+            { if (chamfer != null) session.undo() },
+        )
+
+    // Only the kind of surface is read, the same wherever the solid stands.
+    @OptIn(dittocad.viewport.InPart::class)
+    private fun isRound(face: dittocad.viewport.FaceKey) = face.face.surface is dittocad.kernel.geometry.Cylinder
+
+    private fun sized(size: String) {
+        val id = chamfer ?: return
+        session.update(id) { feature ->
+            (feature.definition as? dittocad.model.document.BlendFeature)?.let { feature.copy(definition = it.copy(size = size)) }
+                ?: feature
+        }
+    }
+
     /** Draws the next frame, picking the next pick at the first of its frames; false once all are drawn. */
     fun next(): Boolean {
         val step = frame / FRAMES_EACH
         if (step >= picks.size + 2 * TAB_TURNS) return false
+        // Each pick waits for the model the one before it changed: a pick of a face is of the face as evaluated.
+        if (frame % FRAMES_EACH == 0 && session.evaluating) {
+            time += FRAME_NANOS
+            scene.render(time)
+            return true
+        }
         if (frame % FRAMES_EACH == 0) {
             val pick = picks.getOrNull(step)
             // Then the start page and the part's tab in turn, the window's content composed anew for the tab each time:

@@ -90,8 +90,10 @@ sealed interface OpenTool {
      * A feature open in its own context, as a fillet is as it is made: each edge, face or volume clicked is added to it
      * or taken from it until it is applied, kept as it is now, or cancelled, all done in it taken back.
      */
-    data class Operation(val feature: Feature) : OpenTool {
-        override val title: String get() = kindOf(feature)
+    data class Operation(val feature: FeatureId, override val title: String) : OpenTool {
+        // Named by its kind as it opens: what it is made around, which an edit of it changes, is not the tool's.
+        constructor(feature: Feature) : this(feature.id, kindOf(feature))
+
         override val says: String get() = OPERATION_SAYS
         override val applies: Boolean get() = true
     }
@@ -114,7 +116,7 @@ internal fun Session.openTool(): OpenTool? = view.tool?.let(OpenTool::Move) ?: v
     view.reaching != null -> OpenTool.Reach
     view.pickingFace != null && view.pickingFace != view.inContext?.feature -> OpenTool.PickFace
     view.pickingCurves != null && view.pickingCurves?.feature != view.inContext?.feature -> OpenTool.PickCurves
-    view.sketch.feature == null -> view.inContext?.let { part.featureOrNull(it.feature) }?.let(OpenTool::Operation)
+    view.sketch.feature == null -> view.inContext?.let { part.featureOrNull(it.feature) }?.let { OpenTool.Operation(it) }
     else -> null
 }
 
@@ -283,7 +285,7 @@ internal fun ToolHead(session: Session, tool: OpenTool, head: (@Composable () ->
     ToolPicksRow(session)
     ToolButtons(session, tool)
     // How a click on an edge picks, in a tool that picks edges: never a value of what the tool makes.
-    if (session.picksEdges) TangentPickSwitch(session)
+    if (watched(session) { session.picksEdges }) TangentPickSwitch(session)
 }
 
 /**

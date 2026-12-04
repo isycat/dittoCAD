@@ -101,12 +101,14 @@ internal class Reimprint(
      * curves first; where neither way chooses the cells, those ways held along the old edges alone.
      */
     private fun arranged(cluster: Set<Face>): Pair<Body?, Set<Face>> {
+        // Each way of meeting the sheets is cut into cells once: holding the ways loosely only chooses among them again.
+        val kept = Arranged(cluster, afresh = false)
+        val afresh by lazy { Arranged(cluster, afresh = true) }
         for (loose in listOf(false, true)) {
-            val arranged = Arranged(cluster, afresh = false, loose = loose)
-            val made = arranged.result()
-            val again = if (made == null && arranged.reached.isEmpty()) Arranged(cluster, afresh = true, loose = loose) else null
-            val remade = again?.result()
-            val reached = again?.reached ?: arranged.reached
+            if (loose && !kept.holdsLoosely() && !afresh.holdsLoosely()) break
+            val made = kept.result(loose)
+            val remade = if (made == null && kept.reached.isEmpty()) afresh.result(loose) else null
+            val reached = if (made == null && kept.reached.isEmpty()) afresh.reached else kept.reached
             if (reached.isNotEmpty() || made != null || remade != null) return (made ?: remade) to reached
         }
         return null to emptySet()
@@ -229,7 +231,7 @@ internal class Reimprint(
         .maxOfOrNull { abs(newSurface(face).signedDistance(it)) } ?: 0.0
 
     /** One cluster's surfaces met and cut into cells, the cells chosen, the faces made of them. */
-    private inner class Arranged(private val cluster: Set<Face>, private val afresh: Boolean, private val loose: Boolean) {
+    private inner class Arranged(private val cluster: Set<Face>, private val afresh: Boolean) {
         private val box = cluster.map { it.bounds }.reduce(Aabb::union).grown(reach())
         private val points = ArrayList<Vertex>()
         private val sheets = ArrayList<Sheet>()
@@ -241,8 +243,21 @@ internal class Reimprint(
         /** Each piece's edge, made once: the cells are walked on it and the faces made of it. */
         private val edgeOf = HashMap<Piece, Edge>()
 
-        fun result(): Body? {
-            if (!cutIntoCells() || !choose()) return null
+        /** Whether old edges' ways are held along their curves first ([admissible]); set by each [result]. */
+        private var loose = false
+
+        /** The cells, cut once however often they are chosen among. */
+        private val cut: Boolean by lazy { cutIntoCells() }
+
+        /** Whether holding the old edges' ways loosely can choose otherwise: some piece past an old edge's end holds ways. */
+        fun holdsLoosely(): Boolean = cut && pieces.any { piece -> !piece.onOld && piece.ways.values.any { it.isNotEmpty() } }
+
+        fun result(loose: Boolean): Body? {
+            this.loose = loose
+            chosen.clear()
+            entries.clear()
+            reached.clear()
+            if (!cut || !choose()) return null
             // A rim edge the chosen cells bound only part of is no longer the face's beyond it as it was: that face joins.
             sheets.forEach { sheet ->
                 sheet.rimPieces.groupBy { it.edge }.forEach { (edge, stretches) ->

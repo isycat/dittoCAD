@@ -124,7 +124,8 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         val cameraNow = remember(session) { { session.view.camera } }
         // Construction planes are painted in depth with the model, as sheets to see through.
         val datumReach = DatumReach.of(session)
-        val planes = shownDatums(session).filterValues { it is DatumGeometry.Plane }
+        val datumsShown = shownDatums(session)
+        val planes = datumsShown.filterValues { it is DatumGeometry.Plane }
         val sheets = remember(planes, datumReach) { planes.values.map { datumReach.sheetOf(it as DatumGeometry.Plane) } }
         // The GPU draws the scene as it is shown: where the platform has none, nothing of the model is drawn.
         val gpu = LocalModelDrawing.current
@@ -196,7 +197,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
             if (inPart) VERTEX_REACH.toPx() to EDGE_REACH.toPx() else OUTSIDE_VERTEX_REACH.toPx() to OUTSIDE_EDGE_REACH.toPx()
         }
         // Construction geometry is picked as the model is, but not while a sketch is open.
-        val datums = if (sketching == null) shownDatums(session) else emptyMap()
+        val datums = if (sketching == null) datumsShown else emptyMap()
         val current by rememberUpdatedState(Picture(aimNow, reach, pickables, reaches, datums to datumReach))
         val reachPx = with(density) { SKETCH_REACH.toPx() }
         val sketchPointer by rememberUpdatedState(
@@ -284,18 +285,20 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
                 }
             }
         }
-        if (sketching == null) PickedEdges(session, pickables, aimNow, hovered)
+        // Each overlay composed only while it shows something: one left out is not composed again as the model changes
+        // under it, as each step of a drag changes it (PERF-72).
+        if (sketching == null && edgesPicked(session, pickables, hovered)) PickedEdges(session, pickables, aimNow, hovered)
         SketchOverlay(session, cameraNow, width, height)
         SpaceSketchOverlay(session, cameraNow, width, height)
-        SelectedSketchesOverlay(session, cameraNow, width, height)
-        DatumsOverlay(session, cameraNow, width, height, (hovered as? Pick.OnDatum)?.feature, seenNow)
-        CurvesOverlay(session, cameraNow, width, height)
-        RegionsOverlay(session, cameraNow, width, height)
+        if (selectedSketches(session).isNotEmpty()) SelectedSketchesOverlay(session, cameraNow, width, height)
+        if (datumsShown.isNotEmpty()) DatumsOverlay(session, cameraNow, width, height, (hovered as? Pick.OnDatum)?.feature, seenNow)
+        if (curvesShown(session)) CurvesOverlay(session, cameraNow, width, height)
+        if (regionsShown(session)) RegionsOverlay(session, cameraNow, width, height)
         ConstraintMarks(session, cameraNow, width, height)
         if (session.view.sketch.placing) PlacingOverlay(session.view.sketch.aimed, cameraNow, width, height)
         SizesAndHandles(session, aimNow, cameraNow, width to height, menu, grips, gestures::clickOnHandle)
         session.view.through?.let { ThroughList(session, it) }
-        FailureOverlay(session, cameraNow, width, height)
+        if (session.failing.isNotEmpty()) FailureOverlay(session, cameraNow, width, height)
         if (shown.bodies.isEmpty() && sketching == null) {
             Caption(if (session.scene.bodies.isEmpty()) "Empty part" else "Every volume is hidden", Modifier.align(Alignment.Center))
         }

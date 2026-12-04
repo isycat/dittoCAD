@@ -6,6 +6,7 @@ package dittocad.desktop
 import androidx.compose.ui.graphics.toAwtImage
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.mesh.MeshCorners
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.Part
 import dittocad.model.evaluation.FeatureOutcome
@@ -226,7 +227,7 @@ private fun laggingDrag(
     val normal = face.face.normalAt(from)
     onWindow { session.view.select(face) }
     waitUntil("its top picked") { !session.evaluating }
-    var meshed: List<IntArray> = emptyList()
+    var meshed: List<MeshCorners> = emptyList()
     onWindow { meshed = meshOf(face.body).map { it.triangles } }
     var held: dittocad.ui.HeldFace? = null
     onWindow { held = session.holdPickedFace() }

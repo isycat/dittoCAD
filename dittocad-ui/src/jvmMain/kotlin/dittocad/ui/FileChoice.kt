@@ -42,7 +42,7 @@ class FileChoice(private val browser: FileBrowser) {
     suspend fun confirm(): Path? = when (mode) {
         PickerMode.OPEN -> browser.selected?.let { activate(browser.cursor) } ?: null.also { browser.problem = "Select a file to open" }
         PickerMode.SAVE -> saveTarget()
-        PickerMode.FOLDER -> browser.selected?.path ?: browser.folder ?: null.also { browser.problem = "Open a folder to choose it" }
+        PickerMode.FOLDER -> browser.selected?.path ?: browser.folder ?: null.also { browser.problem = "Open a directory to choose it" }
     }
 
     /** Replaces the file asked about: it is what is chosen. */
@@ -62,7 +62,7 @@ class FileChoice(private val browser: FileBrowser) {
         val kind = target?.let { kindOf(it, browser.io) }
         browser.problem = when {
             typed.isEmpty() -> "Type a name to save as"
-            at == null -> "Open a folder to save in"
+            at == null -> "Open a directory to save in"
             path == null -> "$typed is not a name to save as"
             else -> null
         }
@@ -71,9 +71,9 @@ class FileChoice(private val browser: FileBrowser) {
             kindOf(path, browser.io) == PathKind.FOLDER -> null.also { openFolder(path) }
             target.parent?.let { kindOf(it, browser.io) } != PathKind.FOLDER -> null.also {
                 browser.problem =
-                    "There is no folder ${target.parent} to save in"
+                    "There is no directory ${target.parent} to save in"
             }
-            kind == PathKind.FOLDER -> null.also { browser.problem = "${target.name} is a folder" }
+            kind == PathKind.FOLDER -> null.also { browser.problem = "${target.name} is a directory" }
             kind == PathKind.FILE -> null.also { replacing = target }
             else -> target
         }
@@ -133,7 +133,7 @@ class FileChoice(private val browser: FileBrowser) {
             browser.history.go(parent)
             browser.name = path.name
         } else {
-            browser.problem = "There is no folder or file at $path"
+            browser.problem = "There is no directory or file at $path"
         }
     }
 }
@@ -201,9 +201,9 @@ class RowEdits(private val browser: FileBrowser) {
         )
     }
 
-    /** Makes a new folder in the open one, named New folder (or New folder 2 where that is taken), selected and being renamed. */
+    /** Makes a new directory in the open one, named New directory (or New directory 2 where that is taken), selected and being renamed. */
     suspend fun newFolder() {
-        val at = browser.folder ?: return run { browser.problem = "Open a folder to make one in" }
+        val at = browser.folder ?: return run { browser.problem = "Open a directory to make one in" }
         val made = withContext(browser.io) {
             runCatching {
                 val free = generateSequence(1) { it + 1 }.map { if (it == 1) FileBrowser.NEW_FOLDER else "${FileBrowser.NEW_FOLDER} $it" }
@@ -215,6 +215,6 @@ class RowEdits(private val browser: FileBrowser) {
             browser.select(created)
             browser.refresh()
             startRename()
-        }.onFailure { browser.problem = "A folder can't be made in $at: ${FileBrowser.why(it, browser.os)}" }
+        }.onFailure { browser.problem = "A directory can't be made in $at: ${FileBrowser.why(it, browser.os)}" }
     }
 }

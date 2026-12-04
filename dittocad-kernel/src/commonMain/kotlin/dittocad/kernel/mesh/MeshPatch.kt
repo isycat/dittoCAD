@@ -272,7 +272,7 @@ internal object MeshPatch {
     }
 
     /** Twice the area triangle [t] of [triangles] bounds among [flat], positive where it winds counterclockwise. */
-    private fun area(flat: List<Vec2>, triangles: IntArray, t: Int): Double {
+    private fun area(flat: List<Vec2>, triangles: MeshCorners, t: Int): Double {
         val a = flat[triangles[t * CORNERS]]
         return (flat[triangles[t * CORNERS + 1]] - a) cross (flat[triangles[t * CORNERS + 2]] - a)
     }

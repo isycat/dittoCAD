@@ -50,7 +50,7 @@ internal object StepStyles {
 
     /** Every styling instance of [file], plain ones first. */
     fun stylings(file: StepFile): List<StepEntity> = file.ofTypes(STYLING)
-        .sortedWith(compareBy({ !it.records.keys.single().startsWith("STYLED") }, { it.id }))
+        .sortedWith(compareBy({ !it.types.single().startsWith("STYLED") }, { it.id }))
 
     /** A styling's attributes, whichever of [STYLING] it is: its name, its styles and its item come first in each. */
     fun attributesOf(styling: StepEntity): List<StepValue> = styling.attributes(STYLING.last(styling::has))
@@ -82,7 +82,7 @@ internal object StepStyles {
             Colour.ofFractions(r.number(), g.number(), b.number())
         }
         entity.has("DRAUGHTING_PRE_DEFINED_COLOUR") -> PREDEFINED[entity.attributes()[0].text().lowercase()]
-        entity.records.keys.any { it in UNFOLLOWED } -> null
+        entity.types.any { it in UNFOLLOWED } -> null
         else -> entity.records.values.flatten().firstNotNullOfOrNull { colourIn(file, it, seen) }
     }
 

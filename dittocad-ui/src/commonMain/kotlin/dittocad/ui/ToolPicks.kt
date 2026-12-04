@@ -24,7 +24,7 @@ const val CLEAR_PICKS_TITLE = "Clear picks"
  */
 internal fun Session.toolPicks(): Int? = when (val tool = openTool()) {
     is OpenTool.Construct, is OpenTool.Awaiting -> view.selection.takeIf { it != Selection.Empty }?.items?.size ?: 0
-    is OpenTool.Operation -> (tool.feature.id.let(::definitionOf) as? BlendFeature)?.let {
+    is OpenTool.Operation -> (tool.feature.let(::definitionOf) as? BlendFeature)?.let {
         it.edgesNamed.size + it.faces.size +
             it.bodies.size
     }
@@ -42,7 +42,7 @@ fun Session.clearToolPicks() {
             constructPicked()
         }
         is OpenTool.Awaiting -> view.select(Selection.Empty)
-        is OpenTool.Operation -> update(tool.feature.id) { feature ->
+        is OpenTool.Operation -> update(tool.feature) { feature ->
             (feature.definition as? BlendFeature)?.let {
                 feature.copy(definition = it.copy(edges = emptyList(), chains = emptyList(), faces = emptyList(), bodies = emptyList()))
             } ?: feature
@@ -54,7 +54,7 @@ fun Session.clearToolPicks() {
 /** How many are picked for the open tool and, beside, a small × that lets go of them all without closing it. */
 @Composable
 internal fun ToolPicksRow(session: Session) {
-    val picks = session.toolPicks() ?: return
+    val picks = watched(session) { session.toolPicks() } ?: return
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         Caption(if (picks == 1) "1 picked" else "$picks picked")
         InspectorAction(

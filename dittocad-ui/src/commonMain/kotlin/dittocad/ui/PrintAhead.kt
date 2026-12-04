@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import dittocad.exchange.mesh.MeshShelf
 import dittocad.exchange.mesh.MeshSolid
 import dittocad.model.document.Document
 import dittocad.model.document.PartId
@@ -29,7 +30,9 @@ internal fun Session.meshForPrintAhead(shown: Document) {
     val kept = printMeshes
     val wanted = solids.mapTo(HashSet()) { it.body }
     if (kept.fineness == fineness && kept.byBody.keys == wanted) return
-    evaluations.runBehind({ MeshDocuments.meshed(solids, fineness, kept) }) { made ->
+    val shelf = PrintShelf.installed
+    // Kept on the shelf as they are made, behind the window: they wait there for a print, out of the app's memory.
+    evaluations.runBehind({ MeshDocuments.meshed(solids, fineness, kept).let { shelf?.let(it::shelvedOn) ?: it } }) { made ->
         if (document === shown) printMeshes = made
         // Meshing read every part's shapes behind the rest before it: the document comes to rest again once it is done,
         // what it read let go but the open part's, unless other work behind has begun since.
@@ -38,8 +41,22 @@ internal fun Session.meshForPrintAhead(shown: Document) {
     }
 }
 
-/** Keeps [made], meshed for a print or an export, with what was kept before at the same fineness. */
+/**
+ * Keeps [made], meshed for a print or an export, with what was kept before at the same fineness: those a print meshed
+ * itself put on the shelf behind the window.
+ */
 internal fun Session.keepPrintMeshes(made: PrintMeshes) {
     val before = printMeshes.takeIf { it.fineness == made.fineness }?.byBody.orEmpty()
-    printMeshes = PrintMeshes(made.fineness, before + made.byBody, made.madeNow)
+    val kept = PrintMeshes(made.fineness, before + made.byBody, made.madeNow)
+    printMeshes = kept
+    val shelf = PrintShelf.installed ?: return
+    if (kept.held) evaluations.runBehind({ kept.shelvedOn(shelf) }) { shelved -> if (printMeshes === kept) printMeshes = shelved }
+}
+
+/**
+ * Where the meshes made ahead for Print wait for it, out of the app's memory: on the desktop, files in the app's own
+ * folder, set as the app starts; none on the web, where they are held.
+ */
+object PrintShelf {
+    var installed: MeshShelf? = null
 }

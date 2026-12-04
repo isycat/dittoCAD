@@ -18,6 +18,11 @@ import dittocad.viewport.drawnAt
 import dittocad.viewport.drawnPoints
 import kotlin.math.ceil
 
+/** Whether [PickedEdges] has anything to draw: edges or vertices picked, or under the open tool, or under the pointer. */
+fun edgesPicked(session: Session, pickables: Pickables, hovered: Pick?): Boolean =
+    session.view.selection.picks.let { it.edges.isNotEmpty() || it.vertices.isNotEmpty() } || hovered is Pick.OnEdge ||
+        hovered is Pick.OnVertex || session.underToolEdges(pickables).isNotEmpty()
+
 /**
  * The picked edges and vertices drawn over the model in the accent, and the edge or vertex under the pointer, [hovered],
  * fainter: an edge where it is seen, a vertex as a dot; where faces lie in front of what is picked, faintly, as the view
@@ -28,14 +33,14 @@ fun PickedEdges(session: Session, pickables: Pickables, aimOf: () -> Aim, hovere
     SideEffect { PanelWork.seen("PickedEdges") }
     val picked = session.view.selection
     // Looking under a tool, the edges it acts on are lit as picked, where it took them away (report 648).
-    val edges = picked.picks.edges + session.underToolEdges(pickables).filter { it !in picked.picks.edges }
+    // Read by value: an edit that leaves the tool's edges as they were composes none of this again.
+    val underTool = watched(session, pickables) { session.underToolEdges(pickables) }
+    val edges = picked.picks.edges + underTool.filter { it !in picked.picks.edges }
     val vertices = picked.picks.vertices
     // Each with whether it is picked, rather than only under the pointer.
     // Under the pointer, what a click there picks: with "Select tangent edges" on, the edge's whole run.
     val under = (hovered as? Pick.OnEdge)?.key
-    val run = remember(under, session.view.selectTangentEdges, session.picksEdges, session.view.inContext, session.view.shown) {
-        under?.let(session::edgesUnder).orEmpty()
-    }
+    val run = watched(session, under) { under?.let(session::edgesUnder).orEmpty() }
     val shownEdges = edges.map { it to true } + run.filter { it !in edges }.map { it to false }
     val shownVertices = vertices.map { it to true } +
         listOfNotNull((hovered as? Pick.OnVertex)?.key?.takeIf { it !in vertices }?.let { it to false })

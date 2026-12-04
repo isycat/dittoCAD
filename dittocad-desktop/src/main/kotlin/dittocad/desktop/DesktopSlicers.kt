@@ -54,7 +54,7 @@ class DesktopSlicers(
 
     override suspend fun send(file: MeshFile, form: MeshForm, slicer: Slicer) = withContext(Dispatchers.IO) {
         sent.listFiles()?.forEach { it.deleteRecursively() }
-        check(sent.mkdirs() || sent.isDirectory) { "the folder $sent could not be made" }
+        check(sent.mkdirs() || sent.isDirectory) { "the directory $sent could not be made" }
         // A file of the same name a slicer still holds open is not written over: the new one takes a number.
         val written = generateSequence(1) { it + 1 }.map { n -> File(sent, "${file.name}${if (n == 1) "" else "-$n"}.${form.extension}") }
             .first { !it.exists() }

@@ -13,10 +13,25 @@ import kotlin.math.abs
  * point. Null where the line runs along a patch too nearly to tell a crossing from a touch, or a step does not settle:
  * there the distance along the line is searched as along any curve.
  */
-internal fun lineSplineRoots(line: Line, start: Double, end: Double, surface: BSplineSurface, tolerance: Tolerance): List<Double>? {
+internal fun lineSplineRoots(line: Line, start: Double, end: Double, surface: BSplineSurface, tolerance: Tolerance): List<Double>? =
+    lineRoots(line, start, end, surface, tolerance)
+
+/**
+ * Where [line] crosses an [offset] wall between [start] and [end], found over its base's parameters as on a B-spline
+ * ([lineSplineRoots]): each patch of the wall lies within its base patch's reach of the middle, and the base's normals'
+ * turn over it times the wall's distance. A plane face's edges and the rays cast to tell inside from outside asked a
+ * cup's walls their distance place after place along each line, each a search of the whole base for its nearest.
+ */
+internal fun lineOffsetRoots(line: Line, start: Double, end: Double, offset: OffsetSurface, tolerance: Tolerance): List<Double>? =
+    lineRoots(line, start, end, offset, tolerance)
+
+/** Where [line] crosses [surface], a B-spline or a wall set off from one, between [start] and [end], over the B-spline's parameters. */
+private fun lineRoots(line: Line, start: Double, end: Double, surface: Surface, tolerance: Tolerance): List<Double>? {
+    val base = (surface as? OffsetSurface)?.base ?: surface as BSplineSurface
     val speed = line.direction.length
-    val search = LineOnSpline(line.point(start), line.direction / speed, (end - start) * speed, surface, tolerance.linear * FINE)
-    val pieces = surface.piecesMet(search.origin, search.along, search.length, tolerance.linear)
+    val search = LineOnSpline(line.point(start), line.direction / speed, (end - start) * speed, surface, base, tolerance.linear * FINE)
+    val apartFromBase = (surface as? OffsetSurface)?.distance?.let(::abs) ?: 0.0
+    val pieces = base.piecesMet(search.origin, search.along, search.length, tolerance.linear + apartFromBase)
     val found = pieces.flatMap { (low, high) -> search.piece(low, high) ?: return null }.sorted()
     val apart = found.filterIndexed { index, at -> index == 0 || at - found[index - 1] > tolerance.linear }
     return apart.map { start + it / speed }
@@ -26,34 +41,38 @@ internal fun lineSplineRoots(line: Line, start: Double, end: Double, surface: BS
 private const val FINE = 1e-3
 
 /**
- * The search of one segment, from [origin] [along] a unit way for [length], against [surface], in patches no smaller
- * than [least]: crossings are distances along it.
+ * The search of one segment, from [origin] [along] a unit way for [length], against [surface], [base] or a wall set off
+ * from it, in patches of the base's parameters no smaller than [least]: crossings are distances along it.
  */
 private class LineOnSpline(
     val origin: Vec3,
     val along: Vec3,
     val length: Double,
-    private val surface: BSplineSurface,
+    private val surface: Surface,
+    private val base: BSplineSurface,
     private val least: Double,
 ) {
+    /** How far the wall lies off its base: nothing for the base itself. */
+    private val apart = (surface as? OffsetSurface)?.distance?.let(::abs) ?: 0.0
+
     private val across = along.anyPerpendicular().normalized()
     private val aside = along cross across
     private var asked = 0
 
-    /** A patch of parameters from [low] to [high], with the surface's points at its corners: at both least, most u, most v, both most. */
+    /** A patch of parameters from [low] to [high], with the base's points at its corners: at both least, most u, most v, both most. */
     private class Patch(val low: Vec2, val high: Vec2, val corners: List<Vec3>)
 
     /** The crossings in the piece of parameters from [low] to [high]; null where they cannot be told. */
     fun piece(low: Vec2, high: Vec2): List<Double>? =
-        patch(Patch(low, high, listOf(low, Vec2(high.x, low.y), Vec2(low.x, high.y), high).map(surface::point)))
+        patch(Patch(low, high, listOf(low, Vec2(high.x, low.y), Vec2(low.x, high.y), high).map(base::point)))
 
     private fun patch(patch: Patch): List<Double>? {
         val middle = (patch.low + patch.high) * HALF
-        val centre = surface.point(middle)
-        val reach = patch.corners.maxOf { it.distanceTo(centre) }
+        val baseCentre = base.point(middle)
+        val reach = patch.corners.maxOf { it.distanceTo(baseCentre) }
+        val centre = if (apart == 0.0) baseCentre else baseCentre + base.normal(middle) * (surface as OffsetSurface).distance
         val clear = centre.distanceTo(origin + along * ((centre - origin) dot along).coerceIn(0.0, length))
-        val bend = if (clear > reach * FAR) Double.POSITIVE_INFINITY else surface.curvatureBound(centre, reach)
-        val radius = if (bend * reach <= TRUSTED) reach * (1.0 + bend * reach) else reach * FAR
+        val (bend, radius) = bounded(baseCentre, reach, clear)
         asked += 1
         return when {
             clear > radius -> emptyList()
@@ -63,6 +82,21 @@ private class LineOnSpline(
             else -> halves(patch).takeIf { parted -> parted.none { it.low == patch.low && it.high == patch.high } }
                 ?.flatMap { patch(it) ?: return null }
         }
+    }
+
+    /**
+     * The bend of [surface] about the patch and how far from its middle the patch, whose base's corners lie [reach] from the
+     * base's middle, [baseCentre], may reach: the base's reach carried out by its bend where that is small, else twice it; on a wall
+     * set off from the base, more by the wall's distance times how far the base's normal may turn over that, and the
+     * wall's bend the base's over one less the distance times it, nothing bounding it where that comes to nothing. Not
+     * asked where the line passes [clear] of it further than that.
+     */
+    private fun bounded(baseCentre: Vec3, reach: Double, clear: Double): Pair<Double, Double> {
+        val bend = if (clear > reach * FAR + apart * 2) Double.POSITIVE_INFINITY else base.curvatureBound(baseCentre, reach)
+        val baseRadius = if (bend * reach <= TRUSTED) reach * (1.0 + bend * reach) else reach * FAR
+        if (apart == 0.0) return bend to baseRadius
+        val wall = (1.0 - apart * bend).let { if (it > 0.0) bend / it else Double.POSITIVE_INFINITY }
+        return wall to baseRadius + apart * minOf(2.0, bend * baseRadius)
     }
 
     /**
@@ -76,8 +110,8 @@ private class LineOnSpline(
         val (low, high) = patch.low to patch.high
         val middle = (low + high) * HALF
         val (c00, c10, c01, c11) = patch.corners
-        val round by lazy { surface.point(Vec2(middle.x, low.y)) to surface.point(Vec2(middle.x, high.y)) }
-        val along by lazy { surface.point(Vec2(low.x, middle.y)) to surface.point(Vec2(high.x, middle.y)) }
+        val round by lazy { base.point(Vec2(middle.x, low.y)) to base.point(Vec2(middle.x, high.y)) }
+        val along by lazy { base.point(Vec2(low.x, middle.y)) to base.point(Vec2(high.x, middle.y)) }
         val wide = maxOf(c00.distanceTo(c10), c01.distanceTo(c11)).takeIf { it > least }
             ?: maxOf(c00.distanceTo(round.first), c01.distanceTo(round.second))
         val tall = maxOf(c00.distanceTo(c01), c10.distanceTo(c11)).takeIf { it > least }
@@ -112,19 +146,23 @@ private class LineOnSpline(
             val determinant = a * d - b * c
             val step = Vec2((d * f - b * g) / determinant, (a * g - c * f) / determinant)
             val next = (uv - step).takeIf { it.isFinite }?.let { held(it, low - slack * WANDER, high + slack * WANDER) }
-            next?.let { it to (du * step.x + dv * step.y).length }
+            // How far the step moved the point, held at the surface's sides: a step held there moves it no further.
+            next?.let { (it - uv).let { moved -> it to (du * moved.x + dv * moved.y).length } }
         }
         val settled = steps.drop(1).take(STEPS).firstOrNull { (uv, moved) -> moved <= SETTLED * (1.0 + surface.point(uv).largestComponent) }
         return settled?.let { (uv, _) ->
             val inside = uv.x >= low.x - slack.x && uv.x <= high.x + slack.x && uv.y >= low.y - slack.y && uv.y <= high.y + slack.y
-            listOfNotNull(((surface.point(uv) - origin) dot along).takeIf { inside })
+            val off = surface.point(uv) - origin
+            // Held at a side the line passes beyond, the steps settle off the line, further than the tolerance: no crossing there.
+            val onLine = abs(across dot off) <= least / FINE && abs(aside dot off) <= least / FINE
+            listOfNotNull((off dot along).takeIf { inside && onLine })
         }
     }
 
     /** [uv] kept within the surface's parameters and between [low] and [high]. */
     private fun held(uv: Vec2, low: Vec2, high: Vec2): Vec2 = Vec2(
-        uv.x.coerceIn(maxOf(low.x, surface.spanU.start), minOf(high.x, surface.spanU.endInclusive)),
-        uv.y.coerceIn(maxOf(low.y, surface.spanV.start), minOf(high.y, surface.spanV.endInclusive)),
+        uv.x.coerceIn(maxOf(low.x, base.spanU.start), minOf(high.x, base.spanU.endInclusive)),
+        uv.y.coerceIn(maxOf(low.y, base.spanV.start), minOf(high.y, base.spanV.endInclusive)),
     )
 
     private companion object {

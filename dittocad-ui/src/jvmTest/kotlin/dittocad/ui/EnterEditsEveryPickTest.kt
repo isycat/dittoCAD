@@ -65,7 +65,7 @@ class EnterEditsEveryPickTest {
             Selection.Body(BodyId("F1")),
         ).forEach { selection ->
             val tool = enterOn(selection).openTool()
-            assertEquals(FeatureId("F1"), (tool as? OpenTool.Operation)?.feature?.id, "$selection opens the block's extrusion: $tool")
+            assertEquals(FeatureId("F1"), (tool as? OpenTool.Operation)?.feature, "$selection opens the block's extrusion: $tool")
         }
     }
 

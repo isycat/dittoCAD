@@ -149,6 +149,10 @@ private fun drawnCurves(session: Session, camera: Camera, size: Pair<Int, Int>):
         }
     }
 
+/** Whether [CurvesOverlay] draws: a field waits for curves, or a feature with a path is open in its context. */
+fun curvesShown(session: Session): Boolean =
+    session.view.pickingCurves != null || session.view.inContext?.let { session.pathOf(it.feature) != null } == true
+
 /**
  * While a field waits for curves, or the edit context of a feature with a path is open, every sketch's curves drawn over
  * the model: faint, the one under the pointer bold, those the path holds in the picked colour, as a sketch's picked

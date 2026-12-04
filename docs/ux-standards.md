@@ -828,7 +828,7 @@ Already built, each held by its test:
   where clicked, Enter ends it. Every change is one undo step of the report's own, named in Undo's tooltip. Escape
   ends the text being typed, then takes back a drag, then lets go of the mark picked, then closes. The marks are drawn
   into the filed screenshot by the code that drew them in the dialog; report.md lists them, and a report marked with
-  neither pixelate nor redact keeps the unmarked picture too: ReportMarkupTest. The report goes in a numbered folder where Settings, Bug reports, says, and a notice names it:
+  neither pixelate nor redact keeps the unmarked picture too: ReportMarkupTest. The report goes in a numbered directory where Settings, Bug reports, says, and a notice names it:
   BugReportTest (owner, 2026-11-16).
 
 - **Warnings wait behind one sign** (report 573). Something worth
@@ -1148,7 +1148,7 @@ has a test:
 - **A panel's header adds only to what the panel lists**. Beside its title, a panel's header has only the one plus that adds to what it
   lists: the elements panel's plus offers Add part and Add assembly (an element holding what is put in it, at the top of the part). New drawing is on its key and in the palette.
 - **The hamburger holds files and the app** (owner, 2026-12-02, replacing her 2026-11-16 placement of New drawing and
-  Add part there): New document, Open, Save, Save as, Save as Project Folder, Export, Print, Close tab; the imports;
+  Add part there): New document, Open, Save, Save as, Save as project…, Export, Print, Close tab; the imports;
   the palette, Settings and Report a bug. Nothing that is on the title bar already (Undo, Redo, the new tab's +), and
   nothing that models (a solid, construction geometry, a sketch, an element, a part, a drawing, Delete, a view
   command): those are on the toolbar, in hold menus, beside the selection, on their keys and in the palette (owner
@@ -1370,34 +1370,34 @@ a block a cut outside its element has changed), app `ScopedFeaturesTest` (fillet
 
 ## 16. File pickers
 
-Every file or folder dittoCAD asks for (Open, Save, Save as, Save as project, Export, Import, a theme, a folder to export
+Every file or directory dittoCAD asks for (Open, Save, Save as, Save as project, Export, Import, a theme, a directory to export
 into) is asked by one picker, `FilePicker`, drawn in dittoCAD's own window over everything else, never
 the system's dialog: the same layout, keys and behaviour each time. `NoSystemFileDialogsTest` fails any module that
 uses a system file dialog (AWT's, Swing's, Windows' or a native library's). The browser's app is apart: a page cannot
 read the disk, and its file input is the only way a browser hands it a file.
 
 - **Layout.** The window dimmed behind an opaque card: the title and a close button; then Back, Forward and Up, the
-  **location** (each folder a step to click; a click past the steps turns it into a field to type or paste a location
-  into), the folder's search, New folder, hidden files and Refresh; down the side the system's **places**; the folder's
-  rows, folders first, sortable by name, date and size; and at the foot a line kept for what is refused, then, saving,
-  the name and the type, then Cancel and the main button (Open, Save or Choose folder). The foot never moves.
+  **location** (each directory a step to click; a click past the steps turns it into a field to type or paste a location
+  into), the directory's search, New directory, hidden files and Refresh; down the side the system's **places**; the directory's
+  rows, directories first, sortable by name, date and size; and at the foot a line kept for what is refused, then, saving,
+  the name and the type, then Cancel and the main button (Open, Save or Choose directory). The foot never moves.
 - **Places**, read from the system as the picker opens: home, desktop, documents and downloads where they are there
-  (Windows' own known folders, OneDrive's included), then the drives: on Windows each drive letter, its name beside it,
+  (Windows' own known directories, OneDrive's included), then the drives: on Windows each drive letter, its name beside it,
   mapped network drives under Network; on macOS the computer and each volume in /Volumes, shares under Network; on
   Linux the file system and the drives mounted under /media, /run/media and /mnt, network mounts and gvfs shares under
   Network (FilePlacesTest).
-- **Locations typed, pasted or dropped do one thing.** A folder opens. A file is chosen to open where its type is asked
-  for, or opens its folder with a warning where it is not; saving, its folder opens with its name to save as; choosing a
-  folder, its folder opens. A location that is nothing says so in the foot's line. Quotes a copied location carries and a
-  `file:` address are taken; `~` is home. A file or folder dropped on the picker from the system's file manager is taken
+- **Locations typed, pasted or dropped do one thing.** A directory opens. A file is chosen to open where its type is asked
+  for, or opens its directory with a warning where it is not; saving, its directory opens with its name to save as; choosing a
+  directory, its directory opens. A location that is nothing says so in the foot's line. Quotes a copied location carries and a
+  `file:` address are taken; `~` is home. A file or directory dropped on the picker from the system's file manager is taken
   as its typed location; while the picker is open nothing else in the window takes a drop (FileBrowserTest).
-- **Modes.** Opening shows folders and files of the asked type, or every file by the type list's All files. Saving adds
-  the type's extension to a name with none of the asked types', changes it with the type chosen, opens a folder whose
-  name is typed, and asks before it replaces a file (Replace, R or Enter; Cancel, Escape). Choosing a folder lists folders
+- **Modes.** Opening shows directories and files of the asked type, or every file by the type list's All files. Saving adds
+  the type's extension to a name with none of the asked types', changes it with the type chosen, opens a directory whose
+  name is typed, and asks before it replaces a file (Replace, R or Enter; Cancel, Escape). Choosing a directory lists directories
   alone and chooses the one selected, or the one open where none is. Export filters by its format.
 - **Keys** are commands (`PickerAction`), rebound on the Shortcuts page, acting only in the picker (scope "In the file
-  picker"), and starting as each system's own dialogs have them: on Windows Backspace or Alt+Up up a folder, Alt+Left
-  and Alt+Right back and forward, Ctrl+L or Alt+D the location, F5 Refresh, Ctrl+Shift+N New folder; Linux the same
+  picker"), and starting as each system's own dialogs have them: on Windows Backspace or Alt+Up up a directory, Alt+Left
+  and Alt+Right back and forward, Ctrl+L or Alt+D the location, F5 Refresh, Ctrl+Shift+N New directory; Linux the same
   but Alt+D; on macOS Cmd+Up, Cmd+[ and Cmd+], Cmd+Shift+G, Cmd+R and Cmd+Shift+N. Everywhere F2 renames the row
   selected, Up, Down, Page Up, Page Down, Home and End select rows (or places, in the side), and Tab or F6 (Shift
   for back) move between the side, the location, the search, the list, the name and the buttons. A command's keys may
@@ -1405,9 +1405,9 @@ read the disk, and its file input is the only way a browser hands it a file.
   dialog's are: Enter opens the row or place the keyboard is on, takes a typed location, saves the name, or presses
   the button it is on; Escape stops a rename, then the typed location, then empties the search, then cancels. The main
   button's and the name's underlined letters, with Alt (Cmd on macOS), press and reach them: Alt+O Open, Alt+S Save,
-  Alt+C Choose folder, Alt+N the name. A text field keeps the keys it types and edits with (Backspace, Ctrl+Backspace,
+  Alt+C Choose directory, Alt+N the name. A text field keeps the keys it types and edits with (Backspace, Ctrl+Backspace,
   Delete, Home, End, the arrows across), Backspace going up only from the list, the side or an empty search. A letter
-  typed in the list searches the folder, the first found selected so Enter takes it (FilePickerKeysTest).
+  typed in the list searches the directory, the first found selected so Enter takes it (FilePickerKeysTest).
 - **Search first.** Opening, the search has the keyboard as the picker opens; saving, the name does. Reaching the
   name (as it opens, or Alt+N) selects it without its extension, as Windows' save dialog does, so what is typed replaces
   the name and keeps the type; Ctrl+L selects the whole location, so what is typed or pasted replaces it.
@@ -1416,25 +1416,25 @@ read the disk, and its file input is the only way a browser hands it a file.
 - **Closing gives the keyboard back.** However the picker closes, the window's shortcuts act at once: Ctrl+O right after
   Escape opens the picker again.
 - **Checked in the real window.** `--window-check --ui-edit file-pickers` saves, saves over (the replace question),
-  exports with a folder dropped, chooses a folder and opens, all by keys, in the off-screen window, and saves each
+  exports with a directory dropped, chooses a directory and opens, all by keys, in the off-screen window, and saves each
   picker's picture.
 - **It is modal, as every dialog is.** While it shows, every key, every drop and the mouse's back and forward buttons
   are its own; nothing behind it runs. The class is closed in one place (`ModalSurface`, `OpenPopups.modal`): every
   dialog registers as modal, and while one is open the keymap, a tool's keys and holds, a question's letters and the
   window's back and forward run nothing, by whatever path a key arrives (ModalKeysTest).
-- **The mouse's back and forward buttons go back and forward through its folders**, as Alt+Left and Alt+Right do,
+- **The mouse's back and forward buttons go back and forward through its directories**, as Alt+Left and Alt+Right do,
   never through the window's selection behind it (ModalKeysTest).
-- **A rename is one field in place.** F2, New folder or the right-click menu's Rename turns the row's name into a field
+- **A rename is one field in place.** F2, New directory or the right-click menu's Rename turns the row's name into a field
   whose own outline is the only one round it (no row outline outside it). Presses in it are the field's: a double click
-  selects a word, never opens the row. Enter, a click anywhere else, another row, or another folder takes what is typed,
+  selects a word, never opens the row. Enter, a click anywhere else, another row, or another directory takes what is typed,
   as leaving any field does ([§8](#8-confirm-cancel-back-out)); Escape puts the name back. A name refused says why in the
   foot's line, and the row is renamed again (FilePickerRenameTest).
-- **The right button's menu**, on a row: Open (or the main button's word, for a file), Rename, New folder; on empty
-  space: New folder, Refresh, Show or Hide hidden files. Each row's underlined letter runs it, and its keys stand at its
+- **The right button's menu**, on a row: Open (or the main button's word, for a file), Rename, New directory; on empty
+  space: New directory, Refresh, Show or Hide hidden files. Each row's underlined letter runs it, and its keys stand at its
   end, as every right-click menu's do ([§4](#4-heads-up-questions-answer-by-key)).
 - **The toolbar lines up.** The search is as tall as the location beside it and stands as far from it as from the
   buttons after it.
-- **What cannot be read says why.** A folder that cannot be read says so in the foot's line, and why; on macOS a
+- **What cannot be read says why.** A directory that cannot be read says so in the foot's line, and why; on macOS a
   refusal to read the desktop, documents or downloads says where to allow it (System Settings, Privacy & Security,
   Files and Folders). There is no Delete: the picker chooses files, it does not manage them.
 

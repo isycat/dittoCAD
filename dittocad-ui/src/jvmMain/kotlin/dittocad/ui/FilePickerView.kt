@@ -102,7 +102,7 @@ import kotlin.math.roundToInt
 /**
  * The file picker over the whole window while it asks (docs/ux-standards.md, File pickers): the window dimmed behind a
  * card holding, across its top, Back, Forward and Up, the location (each folder a step to click; a click past them, or
- * Ctrl+L, types or pastes a location), a search of the folder, New folder, hidden files and Refresh; down its side, the
+ * Ctrl+L, types or pastes a location), a search of the directory, New directory, hidden files and Refresh; down its side, the
  * system's places; the folder's rows, folders first, sorted by name, date or size; and at its foot, saving, the name and
  * its type, then Cancel and the main button. It is modal: every key is its own, read from the keymap, and files dropped
  * on it from the system's file manager are taken as a typed location is.
@@ -216,7 +216,7 @@ private fun Toolbar(picker: FilePicker, now: FilePicker.Asking, focus: Map<Picke
                 { now.location = it },
                 Modifier.fillMaxWidth().alpha(if (now.editingLocation) 1f else 0f).focusRequester(focus.getValue(PickerArea.LOCATION))
                     .then(if (now.editingLocation) Modifier.testTag(FILE_PICKER_LOCATION) else Modifier),
-                FieldLook(placeholder = "Folder or file"),
+                FieldLook(placeholder = "Directory or file"),
             )
             if (!now.editingLocation) Steps(browser) { now.moveTo(PickerArea.LOCATION) }
         }
@@ -225,7 +225,7 @@ private fun Toolbar(picker: FilePicker, now: FilePicker.Asking, focus: Map<Picke
         SearchBox(
             browser.query,
             browser::search,
-            "Search this folder",
+            "Search this directory",
             focus.getValue(PickerArea.SEARCH),
             Modifier.width(SEARCH_WIDTH).onFocusChanged { if (it.hasFocus) now.moveTo(PickerArea.SEARCH) }.testTag(FILE_PICKER_SEARCH),
             height = FIELD_HEIGHT.value.toInt(),
@@ -381,8 +381,8 @@ private fun Rows(now: FilePicker.Asking, focus: FocusRequester, modifier: Modifi
             val empty = when {
                 browser.loading || rows.isNotEmpty() -> null
                 browser.query.isNotBlank() -> "Nothing here is named like \u201c${browser.query.trim()}\u201d"
-                browser.entries.isEmpty() && browser.problem == null -> "This folder is empty"
-                browser.mode == PickerMode.FOLDER -> "No folders here"
+                browser.entries.isEmpty() && browser.problem == null -> "This directory is empty"
+                browser.mode == PickerMode.FOLDER -> "No directories here"
                 browser.type != null -> "No ${browser.type?.name} here"
                 else -> "Only hidden files are here"
             }
@@ -394,7 +394,7 @@ private fun Rows(now: FilePicker.Asking, focus: FocusRequester, modifier: Modifi
 
 /**
  * The right button's menu on [row], or on the folder's empty space where it is null, at [at] within what was clicked:
- * Open, Rename, New folder, Refresh, and hidden files shown or not; each row's letter runs it, as every right-click
+ * Open, Rename, New directory, Refresh, and hidden files shown or not; each row's letter runs it, as every right-click
  * menu's does (docs/ux-standards.md §4), and its keys stand at its end.
  */
 @Composable

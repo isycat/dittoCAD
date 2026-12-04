@@ -46,7 +46,8 @@ object StepSplit {
      */
     fun of(file: StepFile, title: String, tasks: Tasks = Tasks.ONE_BY_ONE): List<SolidUse> {
         val names = HashSet<String>()
-        val styles = StepStyles.stylings(file)
+        // Each styling with the instance it styles, read once for all the solids.
+        val styles = StepStyles.stylings(file).map { it to styledItem(it) }
         val uses = usesOf(file)
         val solids = uses.distinctBy { (solid, _, _) -> solid.id }
         val alone = solids.map { (solid, _, _) -> solid.id }
@@ -81,14 +82,17 @@ object StepSplit {
      * instances are those of [file], so the file is kept read as well as written ([SplitFiles]), for each of the [uses]
      * of it to read without parsing what was just parsed.
      */
-    private fun alone(file: StepFile, solid: StepEntity, context: StepEntity, styles: List<StepEntity>, uses: Int): String {
+    private fun alone(file: StepFile, solid: StepEntity, context: StepEntity, styles: List<Pair<StepEntity, Int?>>, uses: Int): String {
         val kept = Ids()
         reach(file, intArrayOf(solid.id, context.id), kept)
-        val styling = styles.filter { style -> styledItem(style)?.let(kept::contains) ?: false }
+        val styling = styles.filter { (_, item) -> item?.let(kept::contains) ?: false }.map { it.first }
         reach(file, IntArray(styling.size) { styling[it].id }, kept)
         val all = kept.sorted()
         val next = file.lastId + 1
-        val entities = LinkedHashMap<Int, StepEntity>()
+        // Where each instance's text begins in the file written: each is read from there, as the file's were.
+        val starts = IntArray(all.size)
+        val representation = "#$next=ADVANCED_BREP_SHAPE_REPRESENTATION('',(#${solid.id}),#${context.id});"
+        var representedAt = 0
         val text = buildString {
             appendLine("ISO-10303-21;")
             appendLine("HEADER;")
@@ -97,29 +101,20 @@ object StepSplit {
             appendLine("FILE_SCHEMA((${file.schemas.joinToString(",") { StepWriter.text(it) }}));")
             appendLine("ENDSEC;")
             appendLine("DATA;")
-            all.forEach { id ->
+            all.forEachIndexed { index, id ->
                 val entity = file.entities.getValue(id)
-                val size = entity.sourceLast + 1 - entity.sourceFirst
-                entities[id] = StepEntity(id, entity.records, length, length + size - 1)
+                starts[index] = length
                 append(file.text, entity.sourceFirst, entity.sourceLast + 1).append('\n')
             }
-            val representation = "#$next=ADVANCED_BREP_SHAPE_REPRESENTATION('',(#${solid.id}),#${context.id});"
-            entities[next] = StepEntity(
-                next,
-                mapOf(
-                    "ADVANCED_BREP_SHAPE_REPRESENTATION" to listOf(
-                        StepValue.Text(""),
-                        StepValue.Items(listOf(StepValue.Reference(solid.id))),
-                        StepValue.Reference(context.id),
-                    ),
-                ),
-                length until length + representation.length,
-            )
+            representedAt = length
             appendLine(representation)
             appendLine("ENDSEC;")
             appendLine("END-ISO-10303-21;")
         }
-        SplitFiles.keep(StepFile(file.schemas, entities, text), uses)
+        val read = LinkedHashMap<Int, StepEntity>(all.size + 1)
+        all.forEachIndexed { index, id -> read[id] = file.entities.getValue(id).movedTo(text, starts[index]) }
+        read[next] = StepEntity.read(next, text, REPRESENTATION, representedAt, representedAt + representation.length - 1)
+        SplitFiles.keep(StepFile(file.schemas, read, text), uses)
         return text
     }
 
@@ -132,20 +127,12 @@ object StepSplit {
     /** [from] and every instance they refer to, through any depth, added to [seen]: those already in it are not followed again. */
     private fun reach(file: StepFile, from: IntArray, seen: Ids) {
         val waiting = Waiting(from)
+        val put = StepEntity.Referred(waiting::put)
         while (waiting.isNotEmpty()) {
             val id = waiting.take()
             if (!seen.add(id)) continue
             val entity = file.entities[id] ?: throw StepException("#$id is referred to but not in the file")
-            entity.records.values.forEach { attributes -> attributes.forEach { references(it, waiting) } }
-        }
-    }
-
-    private fun references(value: StepValue, into: Waiting) {
-        when (value) {
-            is StepValue.Reference -> into.put(value.id)
-            is StepValue.Items -> value.values.forEach { references(it, into) }
-            is StepValue.Typed -> references(value.value, into)
-            else -> Unit
+            entity.eachReference(put)
         }
     }
 
@@ -160,6 +147,8 @@ object StepSplit {
 
     private fun unique(name: String, taken: MutableSet<String>): String =
         generateSequence(1) { it + 1 }.map { if (it == 1) name else "$name $it" }.first { taken.add(it) }
+
+    private const val REPRESENTATION = "ADVANCED_BREP_SHAPE_REPRESENTATION"
 
     /** A styled item's item, after its name and its styles. */
     private const val ITEM = 2

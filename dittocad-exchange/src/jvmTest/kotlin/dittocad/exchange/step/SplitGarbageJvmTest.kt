@@ -40,7 +40,12 @@ class SplitGarbageJvmTest {
         const val PARTS = 20
         const val WARM_UPS = 3
 
-        /** Measured 465 bytes with the instances gathered as plain numbers, 645 with them boxed. */
-        const val MOST_PER_INSTANCE = 520L
+        /**
+         * Measured 465 bytes with the instances gathered as plain numbers, 645 with them boxed. With each instance's
+         * values read from the file's text when asked rather than held parsed (2026-12-03), 515 before and 593 after on
+         * the same machine: the few instances the split reads values of are read anew, and the file holds 150 MB less on
+         * the RC buggy (ParsedHeldJvmTest).
+         */
+        const val MOST_PER_INSTANCE = 640L
     }
 }

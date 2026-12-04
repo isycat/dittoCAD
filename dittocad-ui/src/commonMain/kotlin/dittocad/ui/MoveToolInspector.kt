@@ -98,7 +98,7 @@ internal fun StandingFields(session: Session, mover: Mover, location: Boolean = 
     // Read through derived state, so an edit elsewhere composes this again only where it changes what stands here.
     val standing by remember(session, mover) { derivedStateOf(structuralEqualityPolicy()) { session.standingOf(mover) } }
     val (at, turned) = standing ?: return
-    val values = session.evaluation.parameters.inScope
+    val values = parametersInScope(session)
     if (location) {
         XyzField(LOCATION_ROW, at, expressionCheck(values, Dimension.LENGTH)) { axis, written ->
             session.dragTo(null, listOf(Change(Target.Location(mover, axis), written)))
@@ -115,7 +115,7 @@ internal fun StandingFields(session: Session, mover: Mover, location: Boolean = 
 @Composable
 private fun ScaleField(session: Session, mover: Mover.Volume) {
     val written = session.part.featureOrNull(mover.feature)?.scale ?: return
-    val values = session.evaluation.parameters.inScope
+    val values = parametersInScope(session)
     NumberField(SCALE, written, expressionCheck(values, Dimension.NONE), { session.dragTo(mover.feature, listOf(Change(Target.Grow, it))) })
 }
 

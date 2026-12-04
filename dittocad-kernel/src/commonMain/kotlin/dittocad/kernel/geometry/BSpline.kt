@@ -96,7 +96,8 @@ private fun List<Double>.unboxed(): List<Double> = toDoubleArray().asList()
  * `degree + 1` of them are not zero, those ending at the parameter's [span].
  */
 internal class Basis(val degree: Int, knots: List<Double>) {
-    private val knots = knots.toDoubleArray()
+    /** Its knots, kept as numbers: what a curve reads them from. */
+    val knots = knots.toDoubleArray()
 
     // What is worked out of the knots, worked out when first asked, each kept in a field of its own: a moved copy of a
     // surface asks for none of it. A lazy value each, and the function it held, took more than the values kept: the RC
@@ -688,17 +689,17 @@ private fun checkWeights(weights: List<Double>?, count: Int) {
  * towards its control [points]; with [weights], one for each point, it is rational (a NURBS curve) and holds conics
  * exactly. It is evaluated from its definition, never refitted. Outside its knots' span it runs on as its end pieces do.
  */
-data class BSplineCurve(val degree: Int, val knots: List<Double>, val points: List<Vec3>, val weights: List<Double>? = null) : Curve {
-    private val basis = Basis(degree, knots)
+class BSplineCurve(val degree: Int, givenKnots: List<Double>, givenPoints: List<Vec3>, givenWeights: List<Double>? = null) : Curve {
+    private val basis = Basis(degree, givenKnots)
 
     init {
-        if (basis.count != points.size) {
+        if (basis.count != givenPoints.size) {
             fail(
                 FailureKind.INVALID_INPUT,
-                "a B-spline curve of degree $degree with ${points.size} control points has ${points.size + degree + 1} knots",
+                "a B-spline curve of degree $degree with ${givenPoints.size} control points has ${givenPoints.size + degree + 1} knots",
             )
         }
-        checkWeights(weights, points.size)
+        checkWeights(givenWeights, givenPoints.size)
     }
 
     /** The first parameter its knots span. */
@@ -709,10 +710,44 @@ data class BSplineCurve(val degree: Int, val knots: List<Double>, val points: Li
 
     override val period: Double? get() = null
 
-    private val xs = DoubleArray(points.size) { points[it].x }
-    private val ys = DoubleArray(points.size) { points[it].y }
-    private val zs = DoubleArray(points.size) { points[it].z }
-    private val ws = weights?.toDoubleArray()
+    private val xs = DoubleArray(givenPoints.size) { givenPoints[it].x }
+    private val ys = DoubleArray(givenPoints.size) { givenPoints[it].y }
+    private val zs = DoubleArray(givenPoints.size) { givenPoints[it].z }
+    private val ws = givenWeights?.toDoubleArray()
+
+    // Its knots, control points and weights are kept once, as the numbers it is evaluated from, and read as lists from
+    // them: kept as the lists it was given as well, the RC buggy's curves held each knot boxed and each point twice
+    // (2026-12-03).
+
+    /** Its knots, each written as often as it counts. */
+    val knots: List<Double> get() = basis.knots.asList()
+
+    /** Its control points. */
+    val points: List<Vec3> = object : AbstractList<Vec3>(), RandomAccess {
+        override val size: Int get() = xs.size
+
+        override fun get(index: Int): Vec3 = Vec3(xs[index], ys[index], zs[index])
+    }
+
+    /** Its weights, one for each control point, where it is rational. */
+    val weights: List<Double>? get() = ws?.asList()
+
+    /** This curve with what is given in place of its own. */
+    fun copy(
+        degree: Int = this.degree,
+        knots: List<Double> = this.knots,
+        points: List<Vec3> = this.points,
+        weights: List<Double>? = this.weights,
+    ) = BSplineCurve(degree, knots, points, weights)
+
+    override fun equals(other: Any?): Boolean = this === other || (other is BSplineCurve && sameAs(other))
+
+    private fun sameAs(other: BSplineCurve): Boolean = degree == other.degree && basis.knots.contentEquals(other.basis.knots) &&
+        xs.contentEquals(other.xs) && ys.contentEquals(other.ys) && zs.contentEquals(other.zs) && ws.contentEquals(other.ws)
+
+    override fun hashCode(): Int = listOf(degree, knots, points, weights).hashCode()
+
+    override fun toString(): String = "BSplineCurve(degree=$degree, knots=$knots, points=$points, weights=$weights)"
 
     private class Jet(val point: Vec3, val first: Vec3, val second: Vec3)
 

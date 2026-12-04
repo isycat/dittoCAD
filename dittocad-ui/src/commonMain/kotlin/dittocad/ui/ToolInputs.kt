@@ -162,6 +162,19 @@ sealed interface ToolInput {
     /** Text a tool reads whole, named [name]: a document as read_document gives it. */
     data class Text(override val name: String, override val about: String) : ToolInput
 
+    /** What a field of it shows, its actions left out: two alike show the same, so one is not composed again for the other. */
+    val shown: Any
+        get() = when (this) {
+            is Choice -> listOf(name, about, options, chosen, picks)
+            is OnOff -> listOf(name, about, on, tip, constraint)
+            is Operation -> operation
+            is Reference -> listOf(name, about, options, chosen, options.map(named), picks)
+            is Number -> listOf(name, about, dimension, written, positive)
+            is Point -> listOf(name, about, coordinates)
+            is Code -> source
+            is Picks, is Size, is Targets, is Reading, is Text -> this
+        }
+
     companion object {
         const val PICKS = "picks"
         const val OPERATION = "operation"

@@ -32,27 +32,107 @@ sealed interface StepValue {
 /**
  * An entity instance: one record, as `#12 = PLANE('', #13);`, or a complex instance of several partial records, as the
  * units are, `#20 = (LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI., .METRE.));`, each by its type name. Where it was read
- * from a file, [source] is where its text lies in it, from its `#` to its `;`.
+ * from a file, [source] is where its text lies in it, from its `#` to its `;`, and its records are read from there each
+ * time they are asked for: a file's instances kept parsed held 188 MB of the RC buggy's 554 MB peak as it opened, beside
+ * the solids read from them (2026-12-03). An instance keeps its types alone.
  */
-class StepEntity internal constructor(
+class StepEntity private constructor(
     val id: Int,
-    val records: Map<String, List<StepValue>>,
+    private val given: Map<String, List<StepValue>>?,
+    private val text: String?,
+    // The type of a simple instance as a text, of a complex one its partial types as an array of them, in order.
+    private val typed: Any,
     internal val sourceFirst: Int,
     internal val sourceLast: Int,
 ) {
+    internal constructor(id: Int, records: Map<String, List<StepValue>>, sourceFirst: Int, sourceLast: Int) :
+        this(id, records, null, records.keys.singleOrNull() ?: records.keys.toTypedArray(), sourceFirst, sourceLast)
+
     constructor(id: Int, records: Map<String, List<StepValue>>, source: IntRange = IntRange.EMPTY) :
         this(id, records, source.first, source.last)
+
+    /** Its records, read from where its text lies in the file, or as it was made. */
+    val records: Map<String, List<StepValue>> get() = given ?: Parser(checkNotNull(text), sourceFirst, keeping = false).records()
 
     // Kept as its two ends: a range held for each instance was a twentieth of what reading a file made.
     val source: IntRange get() = sourceFirst..sourceLast
 
+    /** Its types: one for a simple instance, each of a complex one's partial records in order. */
+    val types: List<String> get() = (typed as? String)?.let(::listOf) ?: (typed as Array<*>).map { it as String }
+
     /** The type of a simple instance; of a complex one, its partial types joined. */
-    val type: String get() = records.keys.singleOrNull() ?: records.keys.joinToString(" ")
+    val type: String get() = typed as? String ?: types.joinToString(" ")
 
     /** The attributes of the record of [type], or of the only one. */
-    fun attributes(type: String = this.type): List<StepValue> = records[type] ?: throw StepException("#$id is ${this.type}, not $type")
+    fun attributes(type: String = this.type): List<StepValue> = when {
+        // A simple instance read from a file reads its values alone, with no map made round them.
+        given == null && typed == type -> Parser(checkNotNull(text), sourceFirst, keeping = false).attributes()
+        else -> records[type]
+    } ?: throw StepException("#$id is ${this.type}, not $type")
 
-    fun has(type: String): Boolean = type in records
+    fun has(type: String): Boolean = (typed as? String)?.let { it == type } ?: (typed as Array<*>).contains(type)
+
+    /**
+     * Each instance this one refers to, in the order it writes them: read off its text where it was read from a file,
+     * its strings and comments passed over, with no values made of it.
+     */
+    internal fun eachReference(each: Referred) {
+        given?.values?.flatten()?.forEach { referencesIn(it, each) }
+        val text = text ?: return
+        var at = text.indexOf('=', sourceFirst) + 1
+        while (at in 1..sourceLast) {
+            at = when (text[at]) {
+                '\'' -> afterString(text, at)
+                '"' -> text.indexOf('"', at + 1).takeIf { it >= 0 } ?: sourceLast
+                '/' -> afterComment(text, at)
+                '#' -> afterReference(text, at, each)
+                else -> at
+            } + 1
+        }
+    }
+
+    /** Where the comment opened at [at] closes, at its slash; [at] itself where none opens there. */
+    private fun afterComment(text: String, at: Int): Int =
+        if (text.getOrNull(at + 1) != '*') at else text.indexOf("*/", at + 2).let { if (it < 0) sourceLast else it + 1 }
+
+    /** Where the string opened at [at] closes: at the apostrophe not doubled after it. */
+    private fun afterString(text: String, at: Int): Int {
+        var i = at + 1
+        while (i <= sourceLast && !(text[i] == '\'' && text.getOrNull(i + 1) != '\'')) i += if (text[i] == '\'') 2 else 1
+        return i
+    }
+
+    /** The reference written at [at], given to [each]; where its digits end. */
+    private fun afterReference(text: String, at: Int, each: Referred): Int {
+        var i = at
+        var id = 0
+        while (i + 1 <= sourceLast && text[i + 1] in '0'..'9') id = (id * Parser.TEN).toInt() + (text[++i] - '0')
+        each.put(id)
+        return i
+    }
+
+    private fun referencesIn(value: StepValue, each: Referred) {
+        when (value) {
+            is StepValue.Reference -> each.put(value.id)
+            is StepValue.Items -> value.values.forEach { referencesIn(it, each) }
+            is StepValue.Typed -> referencesIn(value.value, each)
+            else -> Unit
+        }
+    }
+
+    /** This instance, its text written again in [into] from [first] on, read from there. */
+    internal fun movedTo(into: String, first: Int): StepEntity =
+        StepEntity(id, given?.takeIf { text == null }, into.takeIf { text != null }, typed, first, first + sourceLast - sourceFirst)
+
+    /** What takes the ids of instances referred to, one by one, unboxed. */
+    internal fun interface Referred {
+        fun put(id: Int)
+    }
+
+    internal companion object {
+        /** The instance [id] whose text lies in [text] from [first] to [last], of [types] (a text, or an array of them). */
+        fun read(id: Int, text: String, types: Any, first: Int, last: Int) = StepEntity(id, null, text, types, first, last)
+    }
 }
 
 /** A failure to read or write a file: what in it could not be read or written, and where, its sizes kept as sizes. */
@@ -197,13 +277,14 @@ private class ById(private val slots: Array<StepEntity?>, override val size: Int
 }
 
 /** A reader of the exchange structure's text from [at] on: comments skipped, instances parsed into their records. */
-private class Parser(private val text: String, private var at: Int = 0) {
+private class Parser(private val text: String, private var at: Int = 0, keeping: Boolean = true) {
     // Names, enumerations and texts read once a stretch, each kept once: a file writes the same few thousands of times
     // over, and the RC buggy's front suspension held a name, an empty text and a .T. for every instance as it was read.
-    private val names = Kept()
-    private val enumerations = HashMap<String, StepValue.Enumeration>()
-    private val texts = HashMap<String, StepValue.Text>()
-    private val strings = Kept()
+    // An instance read alone, as its values are asked for, keeps nothing: what it reads goes with it.
+    private val names = if (keeping) Kept() else null
+    private val enumerations = if (keeping) HashMap<String, StepValue.Enumeration>() else null
+    private val texts = if (keeping) HashMap<String, StepValue.Text>() else null
+    private val strings = if (keeping) Kept() else null
 
     fun file(tasks: Tasks): StepFile {
         expectWord("ISO-10303-21")
@@ -268,18 +349,39 @@ private class Parser(private val text: String, private var at: Int = 0) {
         expect('=')
         skipSpace()
         if (peek() == '(') {
-            val records = complex()
+            // Read whole, so a file that cannot be read is refused as it is read, then let go: kept as where it lies.
+            val types = complex().keys.toTypedArray()
             expect(';')
-            val entity = StepEntity(id, records, start, at - 1)
-            for ((type, _) in records) byType.getOrPut(type) { ArrayList() } += entity
+            val entity = StepEntity.read(id, text, types, start, at - 1)
+            for (type in types) byType.getOrPut(type) { ArrayList() } += entity
             return entity
         }
         val type = keyword()
-        val attributes = parameters()
+        parameters()
         expect(';')
-        val entity = StepEntity(id, mapOf(type to attributes), start, at - 1)
+        val entity = StepEntity.read(id, text, type, start, at - 1)
         byType.getOrPut(type) { ArrayList() } += entity
         return entity
+    }
+
+    /** The values of the simple instance whose text begins at the cursor, at its `#`. */
+    fun attributes(): List<StepValue> {
+        expect('#')
+        natural()
+        expect('=')
+        keyword()
+        return parameters()
+    }
+
+    /** The records of the instance whose text begins at the cursor, at its `#`. */
+    fun records(): Map<String, List<StepValue>> {
+        expect('#')
+        natural()
+        expect('=')
+        skipSpace()
+        if (peek() == '(') return complex()
+        val type = keyword()
+        return mapOf(type to parameters())
     }
 
     /** Where an instance seems to begin at the head of a line, at or after [from]: null where none does. */
@@ -353,7 +455,7 @@ private class Parser(private val text: String, private var at: Int = 0) {
         skipSpace()
         val c = peek() ?: fail("the file ends inside an entity")
         return when {
-            c == '\'' -> string().let { read -> texts.getOrPut(read) { StepValue.Text(read) } }
+            c == '\'' -> string().let { read -> texts?.getOrPut(read) { StepValue.Text(read) } ?: StepValue.Text(read) }
             c == '#' -> {
                 at++
                 StepValue.Reference(natural())
@@ -362,7 +464,7 @@ private class Parser(private val text: String, private var at: Int = 0) {
                 at++
                 val name = keyword()
                 expect('.')
-                enumerations.getOrPut(name) { StepValue.Enumeration(name) }
+                enumerations?.getOrPut(name) { StepValue.Enumeration(name) } ?: StepValue.Enumeration(name)
             }
             c == '$' -> StepValue.Unset.also { at++ }
             c == '*' -> StepValue.Derived.also { at++ }
@@ -522,7 +624,7 @@ private class Parser(private val text: String, private var at: Int = 0) {
         if (end >= 0 && text.getOrNull(end + 1) != '\'') {
             var plain = true
             for (i in at until end) if (text[i] == '\\' || text[i] == '\n' || text[i] == '\r') plain = false
-            val read = if (plain) strings.of(text, at, end) else decoded(unbroken(text.substring(at, end)))
+            val read = if (plain) strings?.of(text, at, end) ?: text.substring(at, end) else decoded(unbroken(text.substring(at, end)))
             at = end + 1
             return read
         }
@@ -586,9 +688,9 @@ private class Parser(private val text: String, private var at: Int = 0) {
             at++
         }
         if (start == at) fail("expected a name")
-        if (upper) return names.of(text, start, at)
+        if (upper) return names?.of(text, start, at) ?: text.substring(start, at)
         val name = text.substring(start, at).uppercase()
-        return names.of(name, 0, name.length)
+        return names?.of(name, 0, name.length) ?: name
     }
 
     /** An instance's number: the digits at the cursor. */
@@ -635,7 +737,7 @@ private class Parser(private val text: String, private var at: Int = 0) {
         throw StepException("line $line: $message")
     }
 
-    private companion object {
+    companion object {
         const val HEX = 16
         const val TEN = 10L
 

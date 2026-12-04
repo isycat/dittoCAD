@@ -171,6 +171,38 @@ class SlicersTest {
         assertEquals(ahead.byBody.keys, session.printMeshes.byBody.keys)
     }
 
+    /**
+     * Meshed ahead with a shelf, the volumes wait on it, none held in the app's memory, and Print still meshes none: it
+     * reads them back from the shelf (owner, 2026-12-03: Print instant, its meshes out of memory at rest).
+     */
+    @Test
+    fun printFindsTheVolumesMeshedAheadOnTheShelf() = uiTest {
+        val root = java.nio.file.Files.createTempDirectory("shelf")
+        val shelf = FileShelf(root)
+        PrintShelf.installed = shelf
+        try {
+            val held = Held()
+            val launcher = Launcher()
+            val session = Session(SampleModel.document(), SampleModel.TITLE, evaluations = held)
+            val workspace = Workspace(session, documentFiles = NoFiles, slicerLauncher = launcher)
+            setContent { App(workspace) }
+            session.addPart()
+            held.runBehind()
+            val ahead = session.printMeshes
+            assertTrue(ahead.byBody.isNotEmpty() && !ahead.held, "meshed ahead, each on the shelf")
+            assertEquals(ahead.byBody.size, shelf.files.size, "a file for each")
+            assertTrue(workspace.runCommand(Commands.SEND_TO_SLICER))
+            waitUntil(timeoutMillis = HANDED_OFF) { launcher.sent.size == 1 }
+            waitForIdle()
+            assertEquals(0, session.printMeshes.madeNow, "Print meshed none")
+            assertTrue(launcher.sent.single().first.bytes.isNotEmpty(), "and wrote the file")
+        } finally {
+            PrintShelf.installed = null
+            shelf.close()
+            root.toFile().deleteRecursively()
+        }
+    }
+
     @Test
     fun exportMeshOfPartsPickedOffersTheMeshFormsAlone() = uiTest {
         val session = Session(SampleModel.document(), SampleModel.TITLE)

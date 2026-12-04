@@ -55,9 +55,15 @@ class LongListTest {
         listOf("VolumeRow", "TreeRow", "PartRow", "ElementsContent").forEach {
             assertEquals(null, PanelWork.by[it], "$it composed for an edit of a row out of view: ${PanelWork.by}")
         }
-        // An edit of a row in view composes that row.
+        // An edit of a row in view composes that row where it changes what the row says, as a name does; a height, which
+        // no row shows, composes none.
         repeat(STEPS) { step ->
             session.taller(ids.first(), 11 + step)
+            waitForIdle()
+        }
+        assertEquals(null, PanelWork.by["VolumeRow"], "rows composed for a height: ${PanelWork.by}")
+        repeat(STEPS) { step ->
+            session.update(ids.first()) { it.copy(name = "renamed $step") }
             waitForIdle()
         }
         assertEquals(STEPS, PanelWork.by["VolumeRow"], "rows composed: ${PanelWork.by}")

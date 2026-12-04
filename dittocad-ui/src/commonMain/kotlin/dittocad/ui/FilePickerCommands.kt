@@ -22,16 +22,16 @@ import androidx.compose.ui.graphics.vector.ImageVector
  * What the file picker does by a key, each a command with keys rebound in Settings (Shortcuts) as every command's are,
  * acting only while the picker is open ([KeyScope.FILE_PICKER]). Their keys start as each system's file dialogs have
  * them ([keysOn]): Windows Explorer's on Windows and Linux, Finder's on macOS. A command's keys may be several, written
- * apart by [KEYS_OR], as Up a folder is Backspace or Alt+Up.
+ * apart by [KEYS_OR], as Up a directory is Backspace or Alt+Up.
  */
 enum class PickerAction(val id: String, val title: String, val icon: ImageVector) {
-    UP("file-picker.up", "Up a folder", Icons.Outlined.ArrowUpward),
+    UP("file-picker.up", "Up a directory", Icons.Outlined.ArrowUpward),
     BACK("file-picker.back", "Back", Icons.AutoMirrored.Outlined.ArrowBack),
     FORWARD("file-picker.forward", "Forward", Icons.AutoMirrored.Outlined.ArrowForward),
     LOCATION("file-picker.location", "Type a location", Icons.Outlined.EditLocationAlt),
     REFRESH("file-picker.refresh", "Refresh", Icons.Outlined.Refresh),
     RENAME("file-picker.rename", "Rename", Icons.Outlined.DriveFileRenameOutline),
-    NEW_FOLDER("file-picker.new-folder", "New folder", Icons.Outlined.CreateNewFolder),
+    NEW_FOLDER("file-picker.new-folder", "New directory", Icons.Outlined.CreateNewFolder),
     NEXT_AREA("file-picker.next-area", "Next area", Icons.AutoMirrored.Outlined.KeyboardTab),
     PREVIOUS_AREA("file-picker.previous-area", "Previous area", Icons.AutoMirrored.Outlined.KeyboardTab),
     ROW_ABOVE("file-picker.row-above", "Select the row above", Icons.Outlined.KeyboardArrowUp),

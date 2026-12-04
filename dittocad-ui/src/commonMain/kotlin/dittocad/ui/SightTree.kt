@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import dittocad.kernel.math.Vec3
 import dittocad.viewport.Halving
 import dittocad.viewport.Projector
+import dittocad.viewport.TreeOrder
 import dittocad.viewport.floatAbove
 import dittocad.viewport.floatBelow
 import kotlin.math.max
@@ -25,10 +26,12 @@ internal class SightTree(lows: DoubleArray, highs: DoubleArray) {
 
     private val count = lows.size / AXES
 
-    // The items in tree order, and each node's box, its first item and how many it holds; a node's children follow it.
+    // The items in tree order ([TreeOrder]), and each node's box and its first item; a node's children follow it.
     // Written into plain arrays as large as the nodes can be, at most two for each item: lists of boxed numbers made a
-    // box for every number of every node, most of what an edited body's trees cost (2026-11-24).
-    private val order = IntArray(count) { it }
+    // box for every number of every node, most of what an edited body's trees cost (2026-11-24). A leaf holds its items
+    // up to where the node made after it starts, as the nodes are made in order: none keeps its size.
+    private var building: IntArray? = IntArray(count) { it }
+    private val order: TreeOrder
     private val most = 2 * count + 1
     private var nodes = 0
     private var buildLows: DoubleArray? = DoubleArray(most * AXES)
@@ -39,7 +42,6 @@ internal class SightTree(lows: DoubleArray, highs: DoubleArray) {
     private val nodeLows: FloatArray
     private val nodeHighs: FloatArray
     private var firsts = IntArray(most)
-    private var sizes = IntArray(most)
     private var seconds = IntArray(most)
 
     // How many levels below the root the tree goes.
@@ -49,7 +51,10 @@ internal class SightTree(lows: DoubleArray, highs: DoubleArray) {
     val stackDepth: Int get() = deepest + 2
 
     init {
-        if (count > 0) Building(lows, highs).build(0, count, 0)
+        val made = checkNotNull(building)
+        if (count > 0) Building(lows, highs, made).build(0, count, 0)
+        order = TreeOrder.of(made)
+        building = null
         // Cut to the nodes made, so a tree kept holds no more than it uses.
         val (lows, highs) = checkNotNull(buildLows) to checkNotNull(buildHighs)
         nodeLows = FloatArray(nodes * AXES) { floatBelow(lows[it]) }
@@ -57,9 +62,11 @@ internal class SightTree(lows: DoubleArray, highs: DoubleArray) {
         buildLows = null
         buildHighs = null
         firsts = firsts.copyOf(nodes)
-        sizes = sizes.copyOf(nodes)
         seconds = seconds.copyOf(nodes)
     }
+
+    /** Where the items of leaf [node] end in [order]: where the node made after it starts. */
+    private fun until(node: Int): Int = if (node + 1 < nodes) firsts[node + 1] else count
 
     /**
      * Each item whose box [screen] draws within [reach] pixels of [pixel]: judged by the rectangle every corner of a box
@@ -81,7 +88,7 @@ internal class SightTree(lows: DoubleArray, highs: DoubleArray) {
             if (offBy(screen, pixel, node, corner) > reach) continue
             val second = seconds[node]
             if (second < 0) {
-                for (at in firsts[node] until firsts[node] + sizes[node]) each.item(order[at])
+                for (at in firsts[node] until until(node)) each.item(order[at])
             } else {
                 pending[size++] = node + 1
                 pending[size++] = second
@@ -109,7 +116,7 @@ internal class SightTree(lows: DoubleArray, highs: DoubleArray) {
             if (off > within()) break
             val second = seconds[node]
             if (second < 0) {
-                for (at in firsts[node] until firsts[node] + sizes[node]) each.item(order[at])
+                for (at in firsts[node] until until(node)) each.item(order[at])
             } else {
                 open.add(node + 1, offBy(screen, pixel, node + 1, corner))
                 open.add(second, offBy(screen, pixel, second, corner))
@@ -191,7 +198,7 @@ internal class SightTree(lows: DoubleArray, highs: DoubleArray) {
     }
 
     /** What a tree is made from, the corners of its boxes, read only while it is made. */
-    private inner class Building(private val lows: DoubleArray, private val highs: DoubleArray) {
+    private inner class Building(private val lows: DoubleArray, private val highs: DoubleArray, private val order: IntArray) {
         private val halving = Halving(lows, highs)
         private val boxLows = checkNotNull(buildLows)
         private val boxHighs = checkNotNull(buildHighs)
@@ -213,7 +220,6 @@ internal class SightTree(lows: DoubleArray, highs: DoubleArray) {
                 }
             }
             firsts[node] = from
-            sizes[node] = until - from
             seconds[node] = -1
             if (until - from > LEAF) {
                 // Halved along its longest side, by the items' middles.

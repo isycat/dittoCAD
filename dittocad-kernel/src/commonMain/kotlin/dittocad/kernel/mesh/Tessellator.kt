@@ -86,13 +86,21 @@ class FaceMesh internal constructor(
     val face: Face,
     positions: List<Vec3>,
     normals: List<Vec3>,
-    val triangles: IntArray,
+    /** Its triangles' corners, three to a triangle, each the index of its point ([MeshCorners]). */
+    val triangles: MeshCorners,
     /** Whether this mesh was made from another's while a drag went on ([Tessellator.mesh]): it is no mesh at rest. */
     val passing: Boolean,
     laid: Laid?,
 ) {
     constructor(face: Face, positions: List<Vec3>, normals: List<Vec3>, triangles: IntArray, passing: Boolean = false) :
+        this(face, positions, normals, MeshCorners.of(triangles), passing, null)
+
+    /** A mesh of [face] whose triangles are another mesh's, [triangles], kept once for both. */
+    constructor(face: Face, positions: List<Vec3>, normals: List<Vec3>, triangles: MeshCorners, passing: Boolean = false) :
         this(face, positions, normals, triangles, passing, null)
+
+    internal constructor(face: Face, positions: List<Vec3>, normals: List<Vec3>, triangles: IntArray, passing: Boolean, laid: Laid?) :
+        this(face, positions, normals, MeshCorners.of(triangles), passing, laid)
 
     // Let go at rest unless the face's body is in use ([AtRest]): a mesh no drag patches is made anew if it ever is.
     private val laidKept: KeptLaid? = laid?.let { KeptLaid(it).also(face::keepsLaid) }
@@ -626,7 +634,7 @@ class Tessellator(
     private fun wholeMesh(face: Face): FaceMesh {
         val tiles = mesh(Body(face.tiles)).orFail().faces
         val starts = tiles.runningFold(0) { start, tile -> start + tile.positions.size }
-        val triangles = tiles.flatMapIndexed { k, tile -> tile.triangles.map { it + starts[k] } }.toIntArray()
+        val triangles = tiles.flatMapIndexed { k, tile -> tile.triangles.toList().map { it + starts[k] } }.toIntArray()
         return FaceMesh(face, tiles.flatMap { it.positions }, tiles.flatMap { it.normals }, triangles, passing = false, laid = null)
     }
 

@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -22,23 +25,27 @@ import dittocad.viewport.FaceKey
  * several picks' one feature or volume. It wraps rather than cut a name short. Null for any other selection, and for
  * picks on more than one volume, whose title is plain.
  */
+@Composable
 fun pickHeading(session: Session): (@Composable RowScope.() -> Unit)? {
-    val (words, parent) = picksOf(session, session.view.selection) ?: return null
-    return {
-        val style = MaterialTheme.typography.titleSmall
-        val colour = MaterialTheme.colorScheme.primary
-        FlowRow(Modifier.weight(1f)) {
-            Text("$words of ", style = style, color = colour)
-            Text(
-                parent.name,
-                style = style.copy(textDecoration = TextDecoration.Underline),
-                color = colour,
-                modifier = Modifier.pointerHoverIcon(PointerIcon.Hand).pointerTarget().clickable {
-                    session.view.select(parent.selection)
-                }
-                    .testTag(MADE_BY),
-            )
-        }
+    // Found by value: an edit of the document that leaves the words and their owner as they were composes nothing here.
+    val picks by remember(session) { derivedStateOf { picksOf(session, session.view.selection) } }
+    return remember(picks) { picks?.let { (words, parent) -> headingOf(session, words, parent) } }
+}
+
+private fun headingOf(session: Session, words: String, parent: Parent): @Composable RowScope.() -> Unit = {
+    val style = MaterialTheme.typography.titleSmall
+    val colour = MaterialTheme.colorScheme.primary
+    FlowRow(Modifier.weight(1f)) {
+        Text("$words of ", style = style, color = colour)
+        Text(
+            parent.name,
+            style = style.copy(textDecoration = TextDecoration.Underline),
+            color = colour,
+            modifier = Modifier.pointerHoverIcon(PointerIcon.Hand).pointerTarget().clickable {
+                session.view.select(parent.selection)
+            }
+                .testTag(MADE_BY),
+        )
     }
 }
 

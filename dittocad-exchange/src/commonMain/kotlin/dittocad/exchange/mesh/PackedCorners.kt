@@ -6,7 +6,7 @@ package dittocad.exchange.mesh
  * bytes of an index's four. The meshes kept for printing held 30 MB of the RC buggy's corners as indices at rest
  * (2026-12-02).
  */
-internal class PackedCorners private constructor(private val bytes: ByteArray, val count: Int) {
+internal class PackedCorners(val bytes: ByteArray, val count: Int) {
     /** Every corner, in order. */
     fun all(): IntArray {
         val out = IntArray(count)

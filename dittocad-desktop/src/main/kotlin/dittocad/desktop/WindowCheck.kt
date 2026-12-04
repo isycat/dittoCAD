@@ -20,6 +20,7 @@ import dittocad.ui.APP_NAME
 import dittocad.ui.App
 import dittocad.ui.DesktopFiles
 import dittocad.ui.DittoColorScheme
+import dittocad.ui.EditWarmUp
 import dittocad.ui.EngineThread
 import dittocad.ui.EvaluateNow
 import dittocad.ui.FilePreferences
@@ -155,6 +156,9 @@ fun windowCheck(files: List<String>, edits: List<String> = emptyList()): Nothing
                 WindowRun(workspace, shown, File(file), surface, { awtWindow }, pace).check()
                 faults.peek()?.let { stop("${File(file).name}: something failed as it opened and was used: $it") }
             }
+            // The edit warm-up the app makes once a file opens, made here to the end: the AOT cache the exe's training
+            // run trains on this check then holds what a user's first cut, pull and fillet resize run.
+            if (edits.isEmpty() && !EditWarmUp.madeHolding()) stop("an edit of the edit warm-up did not hold")
             if (edits.isEmpty()) recovered(workspace, kept, failing, relaunched)
         }
         outcome.exceptionOrNull()?.let { failed ->

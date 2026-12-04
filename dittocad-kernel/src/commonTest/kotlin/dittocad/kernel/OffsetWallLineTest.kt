@@ -16,7 +16,7 @@ import kotlin.test.assertTrue
 /**
  * A line along one side of a wall, the wall's other side an offset of the first, is shown clear of the offset by the
  * offset's own pieces, each moved along its normal: it is asked its distance from it nowhere along the way, and a line
- * through the wall still meets it where it crosses.
+ * through the wall meets it where it crosses, found on the offset's pieces with no distance asked either.
  */
 class OffsetWallLineTest {
     private val wall = OffsetSurface(sheet(), -THICKNESS)
@@ -42,12 +42,24 @@ class OffsetWallLineTest {
     @Test
     fun aLineThroughTheWallMeetsItWhereItCrosses() {
         val through = Line(Vec3(3.3, 2.7, ABOVE), Vec3(0.0, 0.0, -1.0))
+        val before = CurveContactWork.distances
         val met = curveSurfaceContact(through, 0.0, 2 * THICKNESS + ABOVE, wall, Tolerance.DEFAULT).parameters
+        assertEquals(0L, CurveContactWork.distances - before, "distances asked crossing the wall")
         val crossing = through.point(met.single())
         val foot = wall.point(wall.parameters(crossing))
         assertTrue(crossing.distanceTo(foot) <= Tolerance.DEFAULT.linear, "$crossing lies on the wall")
         assertTrue(crossing.z < -THICKNESS / 2, "$crossing on the offset, not the base")
         assertTrue(Vec2(crossing.x, crossing.y).distanceTo(Vec2(3.3, 2.7)) <= 1e-12)
+    }
+
+    @Test
+    fun aSlantedLineMeetsTheWallOnceWithNoDistancesAsked() {
+        val slanted = Line(Vec3(1.5, 1.2, ABOVE), Vec3(0.8, 0.5, -1.0))
+        val before = CurveContactWork.distances
+        val met = curveSurfaceContact(slanted, 0.0, 2 * THICKNESS + ABOVE, wall, Tolerance.DEFAULT).parameters
+        assertEquals(0L, CurveContactWork.distances - before, "distances asked crossing the wall")
+        val crossing = slanted.point(met.single())
+        assertTrue(crossing.distanceTo(wall.point(wall.parameters(crossing))) <= Tolerance.DEFAULT.linear)
     }
 
     private companion object {

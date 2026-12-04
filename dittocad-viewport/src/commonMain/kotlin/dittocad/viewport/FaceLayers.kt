@@ -3,6 +3,7 @@ package dittocad.viewport
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.FaceMesh
+import dittocad.kernel.mesh.MeshCorners
 import dittocad.kernel.mesh.xAt
 import dittocad.kernel.mesh.yAt
 import dittocad.kernel.mesh.zAt
@@ -27,10 +28,10 @@ internal class FaceLayer(
     // make the same, and either is kept.
     val triangleTrees: Array<BoxTree?> = trees ?: arrayOfNulls(meshes.size)
 
-    // Each face by its triangles, the array a face's mesh shares with the mesh it is kept from, found the first time a
+    // Each face by its triangles, the corners a face's mesh shares with the mesh it is kept from, found the first time a
     // mesh after this one looks for its faces here, then for every mesh after it.
-    private val byTriangles: Lazy<Map<IntArray, Int>> = lazy {
-        HashMap<IntArray, Int>(meshes.size * 2).also { all -> meshes.forEachIndexed { index, face -> all[face.triangles] = index } }
+    private val byTriangles: Lazy<Map<MeshCorners, Int>> = lazy {
+        HashMap<MeshCorners, Int>(meshes.size * 2).also { all -> meshes.forEachIndexed { index, face -> all[face.triangles] = index } }
     }
 
     /** The face here that is [face], drawn by the same points and triangles; -1 where none is: its faces listed first, counted in [listed]. */

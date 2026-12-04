@@ -1179,6 +1179,31 @@ private fun Session.elementRowState(id: ElementId): ElementRowState {
 }
 
 /**
+ * [feature] as its row shows it, [way] the way a face move took its face: equal to another where every word, mark and
+ * icon of the row and what its buttons act on are the same, whatever its numbers, so an edit of a size composes the
+ * row again only where the row shows something else for it (PERF-72).
+ */
+private class RowLook(val feature: Feature, way: FaceWay?) {
+    private val shows = listOf(
+        feature.id,
+        feature.element,
+        shownName(feature, way),
+        feature.locked,
+        iconOf(feature, way),
+        kindOf(feature, way),
+        wordOf(feature, way),
+        tintKindOf(feature, way),
+        feature.definition is SketchFeature,
+        (feature.definition as? FaceConstraintFeature)?.let { it.held to it.moved },
+        feature.definition.facesMoved,
+    )
+
+    override fun equals(other: Any?) = other is RowLook && other.shows == shows
+
+    override fun hashCode() = shows.hashCode()
+}
+
+/**
  * The row of the feature [id], read by its id and compared by value: an edit that makes the part anew, as each step of
  * a drag does, composes again only the rows whose feature changed. What it says is read in [VolumeRow] alone, so an edit
  * that lists the rows anew, as a priority or a suppression does, passes over every row whose feature and words are as
@@ -1188,7 +1213,9 @@ private fun Session.elementRowState(id: ElementId): ElementRowState {
 private fun VolumeRowOf(session: Session, row: ListRow.OfVolume) {
     val id = row.id
     val said = remember(session, id) {
-        derivedStateOf(structuralEqualityPolicy()) { session.part.featureOrNull(id)?.let { it to session.rowState(it) } }
+        derivedStateOf(structuralEqualityPolicy()) {
+            session.part.featureOrNull(id)?.let { feature -> session.rowState(feature).let { RowLook(feature, it.way) to it } }
+        }
     }
     VolumeRow(session, row, said, relationOf(session, Selection.Feature(id)))
 }
@@ -1212,8 +1239,9 @@ private fun relationOf(session: Session, row: Selection): State<RowRelation?> = 
 
 /** The row of a volume, as [said]: its feature and all the row says of it, compared by value. */
 @Composable
-private fun VolumeRow(session: Session, row: ListRow.OfVolume, said: State<Pair<Feature, RowState>?>, related: State<RowRelation?>) {
-    val (feature, state) = said.value ?: return
+private fun VolumeRow(session: Session, row: ListRow.OfVolume, said: State<Pair<RowLook, RowState>?>, related: State<RowRelation?>) {
+    val (look, state) = said.value ?: return
+    val feature = look.feature
     val relation = related.value
     SideEffect { PanelWork.seen("VolumeRow") }
     val (problem, why, shown, hidden) = state

@@ -169,7 +169,7 @@ class FileBrowserTest {
     fun aPastedLocationThatIsNothingSaysSo() = runBlocking {
         val browser = browser(PickerMode.OPEN)
         assertNull(browser.choice.typed(root.resolve("nowhere").toString()))
-        assertEquals("There is no folder or file at ${root.resolve("nowhere")}", browser.problem)
+        assertEquals("There is no directory or file at ${root.resolve("nowhere")}", browser.problem)
         assertEquals(root.resolve("parts"), browser.folder, "nothing moved")
     }
 
@@ -210,8 +210,8 @@ class FileBrowserTest {
     fun renameAndNewFolder() = runBlocking {
         val browser = browser(PickerMode.OPEN)
         browser.edits.newFolder()
-        assertTrue(root.resolve("parts/New folder").isDirectory())
-        assertEquals(root.resolve("parts/New folder"), browser.edits.renaming)
+        assertTrue(root.resolve("parts/New directory").isDirectory())
+        assertEquals(root.resolve("parts/New directory"), browser.edits.renaming)
         browser.edits.renameText = "bad/name"
         browser.edits.commitRename()
         assertEquals("A name cannot hold \\ / : * ? \" < > |", browser.problem)
@@ -219,13 +219,13 @@ class FileBrowserTest {
         browser.edits.commitRename()
         assertNull(browser.edits.renaming)
         assertTrue(root.resolve("parts/brackets").isDirectory())
-        assertFalse(root.resolve("parts/New folder").exists())
+        assertFalse(root.resolve("parts/New directory").exists())
         assertEquals("brackets", browser.selected?.name)
         browser.edits.newFolder()
         browser.edits.stopRename()
         browser.edits.newFolder()
         assertNotNull(browser.edits.renaming)
-        assertTrue(root.resolve("parts/New folder 2").isDirectory())
+        assertTrue(root.resolve("parts/New directory 2").isDirectory())
     }
 
     @Test

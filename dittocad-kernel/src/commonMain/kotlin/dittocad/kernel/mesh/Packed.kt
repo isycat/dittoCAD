@@ -11,7 +11,7 @@ private const val AXES = 3
  * kept as vectors took 44 bytes a point for its 24 of numbers, 1.6 million points and as many normals of the RC buggy's
  * meshes at rest (2026-12-01).
  */
-internal class PackedPoints private constructor(private val numbers: DoubleArray) :
+internal class PackedPoints private constructor(internal val numbers: DoubleArray) :
     AbstractList<Vec3>(),
     RandomAccess {
     override val size: Int get() = numbers.size / AXES
@@ -28,6 +28,9 @@ internal class PackedPoints private constructor(private val numbers: DoubleArray
     fun z(index: Int): Double = numbers[index * AXES + 2]
 
     companion object {
+        /** Points read from [numbers], x, y and z of each in turn, kept as they are. */
+        fun read(numbers: DoubleArray): List<Vec3> = PackedPoints(numbers)
+
         /**
          * [points] kept as numbers; those kept so already, or moved as their reader reads them ([MovedPoints]), as they are;
          * and the same point throughout, as a plane face's normals are, kept once ([SamePoints]).
@@ -96,6 +99,22 @@ internal class PackedDirections private constructor(private val numbers: FloatAr
  * vectors at rest (2026-12-02).
  */
 fun List<Vec3>.packed(): List<Vec3> = PackedPoints.of(this)
+
+/**
+ * These points' numbers, x, y and z of each in turn: those it keeps where they are kept as numbers ([packed]), to be
+ * read and never changed, or made.
+ */
+fun List<Vec3>.numbers(): DoubleArray = ((this as? PackedPoints) ?: PackedPoints.of(this) as? PackedPoints)?.numbers
+    ?: DoubleArray(size * AXES).also { numbers ->
+        forEachIndexed { index, point ->
+            numbers[index * AXES] = point.x
+            numbers[index * AXES + 1] = point.y
+            numbers[index * AXES + 2] = point.z
+        }
+    }
+
+/** Points read from [numbers], x, y and z of each in turn, kept as they are, never copied. */
+fun pointsOf(numbers: DoubleArray): List<Vec3> = PackedPoints.read(numbers)
 
 /** The x of the point at [index] of these, read with no vector made for it where they are kept as numbers. */
 fun List<Vec3>.xAt(index: Int): Double = when (this) {

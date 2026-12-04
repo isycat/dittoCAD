@@ -23,7 +23,7 @@ const val SELECT_TANGENT_TIP = "A click on an edge also picks the edges it runs 
 
 /** Whether the tool open picks edges: a fillet or a chamfer waiting for its picks, or a blend open in its edit context. */
 internal val Session.picksEdges: Boolean get() = when (val tool = openTool()) {
-    is OpenTool.Operation -> tool.feature.definition is BlendFeature
+    is OpenTool.Operation -> definitionOf(tool.feature) is BlendFeature
     is OpenTool.Awaiting -> tool.tool.command.id.let { it == Commands.FILLET || it == Commands.CHAMFER }
     else -> false
 }

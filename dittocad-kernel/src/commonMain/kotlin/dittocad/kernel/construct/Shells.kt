@@ -1,6 +1,7 @@
 package dittocad.kernel.construct
 
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
@@ -244,6 +245,26 @@ fun Shells.shiftFaceWhile(
 }
 
 /**
+ * [shiftFaceWhile] by the direct move alone, as a live drag makes each step: the face carried and the faces round it
+ * meeting it anew, no other way tried where that is refused. What a sweep measures a new route against.
+ */
+fun Shells.shiftFaceAloneWhile(
+    body: Body,
+    face: FaceName,
+    by: Vec3,
+    tolerance: Tolerance = Tolerance.DEFAULT,
+    going: () -> Boolean,
+): Outcome<Body>? = unlessDropped {
+    wanting(going) {
+        outcomeOf {
+            val shifted = body.faceCalled(face)
+                ?: fail(FailureKind.INVALID_INPUT, "the face $face to move is not a face of the body")
+            if (by.length <= tolerance.linear) body else shiftedAlone(body, shifted, by, tolerance, going)
+        }
+    }
+}
+
+/**
  * [face] of [body], a flat face carried [by] along its own normal, moved by the slab it sweeps, as a move of it along its
  * normal is where its faces cannot meet anew ([Slabs]): added past where a wall beside it ends, or pushed in past where
  * its walls end. Null where it is not flat, goes another way, or no slab holds.
@@ -289,7 +310,23 @@ private fun unroundedShift(body: Body, face: FaceName, by: Vec3, tolerance: Tole
                 reimprinted(sharp, shifted, by, tolerance) ?: throw refused
             }
         }
-    }.orNull()
+    }.orNull() ?: unroundedSlab(body, face, by, tolerance)
+}
+
+/**
+ * [face] of [body], flat, carried [by] along its normal with the fillets beside it taken off, it moved sharp by the slab
+ * it sweeps ([slabShifted]), and they put back round it, held to what the move can make ([heldToBody]). Null where
+ * that is not made.
+ */
+private fun unroundedSlab(body: Body, face: FaceName, by: Vec3, tolerance: Tolerance): Body? {
+    body.faceCalled(face)?.takeIf { it.surface is Plane } ?: return null
+    val made = Rounds.around(body, setOf(face), tolerance) { sharp ->
+        outcomeOf {
+            val shifted = sharp.faceCalled(face) ?: fail(FailureKind.INVALID_INPUT, "the face $face is not there with its fillets off")
+            slabShifted(sharp, shifted, by, tolerance) ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "the face $face is not moved by its slab")
+        }
+    }.orNull() ?: return null
+    return heldToBody(made, body, face, by, tolerance)?.takeIf { BodyCheck.soundSince(it, listOf(body), tolerance) }
 }
 
 // A face carried across its body goes a tenth of its own size at a time.

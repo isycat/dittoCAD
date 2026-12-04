@@ -101,22 +101,34 @@ fun wordOf(feature: Feature, way: FaceWay? = null): String? = when (feature.defi
 @Composable
 fun tintOf(feature: Feature, way: FaceWay? = null): Color {
     val colors = MaterialTheme.colorScheme
-    return when (val definition = feature.definition) {
-        is SketchFeature -> colors.primary
-        is ConstructionFeature -> if (definition.cutting != null) colors.error else Constructing
-        is ImportedFeature -> if (definition.operation is Operation.Cut ||
-            definition.operation is Operation.Intersect
-        ) {
-            colors.error
-        } else {
-            Included
-        }
-        is FaceMoveFeature -> if (takes(definition, way)) colors.error else Included
-        else -> when (definition.operation) {
-            null -> colors.onSurfaceVariant
-            is Operation.Cut, is Operation.Intersect -> colors.error
-            else -> Included
-        }
+    return when (tintKindOf(feature, way)) {
+        RowTint.SKETCH -> colors.primary
+        RowTint.TAKES -> colors.error
+        RowTint.CONSTRUCTING -> Constructing
+        RowTint.ADDS -> Included
+        RowTint.RESHAPES -> colors.onSurfaceVariant
+    }
+}
+
+/** Which of the colours [tintOf] gives [feature] stands for, apart from the theme: what its row is compared by. */
+enum class RowTint { SKETCH, TAKES, CONSTRUCTING, ADDS, RESHAPES }
+
+/** The colour [tintOf] gives [feature], by what it stands for. */
+fun tintKindOf(feature: Feature, way: FaceWay? = null): RowTint = when (val definition = feature.definition) {
+    is SketchFeature -> RowTint.SKETCH
+    is ConstructionFeature -> if (definition.cutting != null) RowTint.TAKES else RowTint.CONSTRUCTING
+    is ImportedFeature -> if (definition.operation is Operation.Cut ||
+        definition.operation is Operation.Intersect
+    ) {
+        RowTint.TAKES
+    } else {
+        RowTint.ADDS
+    }
+    is FaceMoveFeature -> if (takes(definition, way)) RowTint.TAKES else RowTint.ADDS
+    else -> when (definition.operation) {
+        null -> RowTint.RESHAPES
+        is Operation.Cut, is Operation.Intersect -> RowTint.TAKES
+        else -> RowTint.ADDS
     }
 }
 

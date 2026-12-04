@@ -15,6 +15,7 @@ dependencies {
     implementation(project(":dittocad-code-kotlin"))
     implementation(project(":dittocad-viewport"))
     implementation(project(":dittocad-constraints"))
+    implementation(libs.kotlinx.serialization.json)
 }
 
 application {

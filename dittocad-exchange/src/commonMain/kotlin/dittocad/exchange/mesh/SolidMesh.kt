@@ -6,7 +6,9 @@ import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.Tessellator
+import dittocad.kernel.mesh.numbers
 import dittocad.kernel.mesh.packed
+import dittocad.kernel.mesh.pointsOf
 import dittocad.kernel.topology.Body
 import dittocad.numbers.Message
 
@@ -23,16 +25,28 @@ class MeshSolid(val name: String, val body: Body, val group: String? = null, val
  */
 class SolidMesh private constructor(
     val name: String,
-    val points: List<Vec3>,
-    private val corners: PackedCorners,
+    // Its points and corners where it holds them; null where they are kept on a shelf, [shelved], and read back as asked.
+    private val heldPoints: List<Vec3>?,
+    private val heldCorners: PackedCorners?,
+    private val shelved: MeshShelf.Shelved?,
+    // How many corners it has, however they are kept.
+    private val cornerCount: Int,
     val group: String? = null,
     val colour: Colour? = null,
 ) {
+    private constructor(name: String, points: List<Vec3>, corners: PackedCorners, group: String?, colour: Colour?) :
+        this(name, points, corners, null, corners.count, group, colour)
+
     constructor(name: String, points: List<Vec3>, triangles: IntArray, group: String? = null, colour: Colour? = null) :
         this(name, points, PackedCorners.of(triangles), group, colour)
 
+    /** Its points, each the corner of some triangles: read back anew at each ask where it is kept on a shelf. */
+    val points: List<Vec3> get() = heldPoints ?: pointsOf(checkNotNull(shelved).points())
+
+    private val corners: PackedCorners get() = heldCorners ?: PackedCorners(checkNotNull(shelved).corners(), cornerCount)
+
     /** How many triangles it has. */
-    val triangleCount: Int get() = corners.count / CORNERS
+    val triangleCount: Int get() = cornerCount / CORNERS
 
     /**
      * Its triangles' corners, three to a triangle, each the index of its point: made anew from how they are kept
@@ -40,8 +54,23 @@ class SolidMesh private constructor(
      */
     fun triangles(): IntArray = corners.all()
 
+    /** Whether its points and corners are kept on a shelf, not in it. */
+    val onShelf: Boolean get() = shelved != null
+
+    /**
+     * The same mesh with its points and corners kept on [shelf] and read back whole as a writer asks: itself where they
+     * are on one already, or where [shelf] cannot keep them. The meshes made ahead for Print held 38 MB of the RC
+     * buggy's at rest (2026-12-03).
+     */
+    fun shelvedOn(shelf: MeshShelf): SolidMesh {
+        val (points, corners) = (heldPoints ?: return this) to checkNotNull(heldCorners)
+        val kept = shelf.keep(points.numbers(), corners.bytes) ?: return this
+        return SolidMesh(name, null, null, kept, cornerCount, group, colour)
+    }
+
     /** The volume the triangles enclose, by the divergence theorem: what a printer will fill. */
     val volume: Double get() = triangles().let { triangles ->
+        val points = points
         (triangles.indices step CORNERS).sumOf { t ->
             val (a, b, c) = (0..2).map { points[triangles[t + it]] }
             (a dot (b cross c)) / SIX
@@ -60,7 +89,8 @@ class SolidMesh private constructor(
     }
 
     /** The same mesh, its points and triangles shared, under [name] in [group] and [colour]: another use of the same volume. */
-    fun named(name: String, group: String?, colour: Colour?): SolidMesh = SolidMesh(name, points, corners, group, colour)
+    fun named(name: String, group: String?, colour: Colour?): SolidMesh =
+        SolidMesh(name, heldPoints, heldCorners, shelved, cornerCount, group, colour)
 
     companion object {
         /** How many volumes have been meshed: work, counted and never timed. */

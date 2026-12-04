@@ -24,7 +24,8 @@ import com.isycat.compose.components.outerShadow
  */
 @Composable
 fun StartList(workspace: Workspace, session: Session, modifier: Modifier = Modifier) {
-    val empty = session.part.features.isEmpty() && session.part.elements.isEmpty()
+    // Read by value: an edit of a part that already has something in it composes none of this again.
+    val empty = watched(session) { session.part.features.isEmpty() && session.part.elements.isEmpty() }
     val offered = empty && session.view.inPart
     val view = session.view
     val busy = view.sketch.feature != null || view.waitsForAPick()

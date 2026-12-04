@@ -15,12 +15,14 @@ object ObjExport {
             var first = 1
             meshes.forEach { mesh ->
                 appendLine("o ${mesh.name.replace('\n', ' ')}")
-                mesh.points.forEach { appendLine("v ${it.x * scale} ${it.y * scale} ${it.z * scale}") }
+                // Its points read once: a mesh kept on a shelf reads them back at each ask ([MeshShelf]).
+                val points = mesh.points
+                points.forEach { appendLine("v ${it.x * scale} ${it.y * scale} ${it.z * scale}") }
                 val triangles = mesh.triangles()
                 for (t in triangles.indices step CORNERS) {
                     appendLine("f ${first + triangles[t]} ${first + triangles[t + 1]} ${first + triangles[t + 2]}")
                 }
-                first += mesh.points.size
+                first += points.size
             }
         }.encodeToByteArray()
 }

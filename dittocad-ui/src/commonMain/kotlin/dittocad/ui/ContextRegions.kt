@@ -57,6 +57,10 @@ fun regionUnder(session: Session, feature: FeatureId, camera: Camera, size: Pair
     return regionAt(solved, at)?.let { Input.Region(sketch, it) }
 }
 
+/** Whether [RegionsOverlay] draws: a feature that sweeps a sketch's regions is open in its context. */
+fun regionsShown(session: Session): Boolean =
+    session.view.inContext?.let { context -> session.definitionOf(context.feature)?.let(::profileOf) } != null
+
 /**
  * In the edit context of a feature that sweeps a sketch's regions, each region of that sketch drawn over the model:
  * those it sweeps filled in the picked colour, the others faint, the one under the pointer bold.

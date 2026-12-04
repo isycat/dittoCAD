@@ -29,10 +29,11 @@ internal class BoxTree(lows: DoubleArray, highs: DoubleArray, private val leaf: 
 
     private val count = lows.size / AXES
 
-    // The items in tree order, and each node's box, its first item and how many it holds; a node's first child follows
-    // it, and its second is at [seconds], or -1 where it is a leaf. Made in arrays of just the size the tree takes: made
-    // as lists of boxed numbers, a tree took 0.9 KB a box (2026-11-24).
-    private val order = IntArray(count) { it }
+    // The items in tree order ([TreeOrder]), and each node's box and its first item; a node's first child follows it,
+    // and its second is at [seconds], or -1 where it is a leaf. Made in arrays of just the size the tree takes: made as
+    // lists of boxed numbers, a tree took 0.9 KB a box (2026-11-24). A leaf holds its items up to where the node made
+    // after it starts, as the nodes are made in order, each node's items following those before: none keeps its size.
+    private var building: IntArray? = IntArray(count) { it }
     private val nodeCount = if (count == 0) 0 else nodesFor(count, leaf)
 
     // Each node's box in single precision, its low corner rounded down and its high one up, so it holds all it held in
@@ -40,7 +41,6 @@ internal class BoxTree(lows: DoubleArray, highs: DoubleArray, private val leaf: 
     private val nodeLows = FloatArray(nodeCount * AXES)
     private val nodeHighs = FloatArray(nodeCount * AXES)
     private val firsts = IntArray(nodeCount)
-    private val sizes = IntArray(nodeCount)
     private val seconds = IntArray(nodeCount)
 
     /** How many nodes are made so far, as the tree is made. */
@@ -49,9 +49,17 @@ internal class BoxTree(lows: DoubleArray, highs: DoubleArray, private val leaf: 
     /** How many levels below the root the tree goes. */
     private var deepest = 0
 
+    private val order: TreeOrder
+
     init {
-        if (count > 0) Building(lows, highs).build(0, count, 0)
+        val made = checkNotNull(building)
+        if (count > 0) Building(lows, highs, made).build(0, count, 0)
+        order = TreeOrder.of(made)
+        building = null
     }
+
+    /** Where the items of leaf [node] end in [order]: where the node made after it starts. */
+    private fun until(node: Int): Int = if (node + 1 < firsts.size) firsts[node + 1] else count
 
     /** How deep a search's stack of nodes waiting grows at most: each node taken off it puts two on, a level down. */
     val stackDepth: Int get() = deepest + 2
@@ -77,7 +85,7 @@ internal class BoxTree(lows: DoubleArray, highs: DoubleArray, private val leaf: 
             if (entry(ray, node) >= within.now()) continue
             val second = seconds[node]
             if (second < 0) {
-                for (at in firsts[node] until firsts[node] + sizes[node]) each.item(order[at])
+                for (at in firsts[node] until until(node)) each.item(order[at])
             } else {
                 // The nearer child last, so it is looked at first; chosen without a pair, which would box both.
                 val firstNearer = entry(ray, node + 1) <= entry(ray, second)
@@ -111,7 +119,7 @@ internal class BoxTree(lows: DoubleArray, highs: DoubleArray, private val leaf: 
     }
 
     /** What a tree is made from, the corners of its boxes, read only while it is made. */
-    private inner class Building(private val lows: DoubleArray, private val highs: DoubleArray) {
+    private inner class Building(private val lows: DoubleArray, private val highs: DoubleArray, private val order: IntArray) {
         private val halving = Halving(lows, highs)
 
         /** The node for items [from] until [until] of [order], made with its children; its index. */
@@ -131,7 +139,6 @@ internal class BoxTree(lows: DoubleArray, highs: DoubleArray, private val leaf: 
                 nodeHighs[at + axis] = floatAbove(high)
             }
             firsts[node] = from
-            sizes[node] = until - from
             seconds[node] = -1
             if (until - from > leaf) {
                 // Halved along its longest side, by the items' middles.

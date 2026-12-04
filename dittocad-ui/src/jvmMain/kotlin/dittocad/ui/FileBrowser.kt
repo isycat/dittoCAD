@@ -30,7 +30,7 @@ enum class FileSort { NAME, MODIFIED, SIZE }
 enum class PickerMode(val confirm: String) {
     OPEN("Open"),
     SAVE("Save"),
-    FOLDER("Choose folder"),
+    FOLDER("Choose directory"),
 }
 
 /** A kind of file the picker offers, by its [name] and the [extensions] (no dot) its files end in. */
@@ -285,7 +285,7 @@ class FileBrowser(val request: PickerRequest, start: Path?, internal val io: Cor
     }
 
     companion object {
-        const val NEW_FOLDER = "New folder"
+        const val NEW_FOLDER = "New directory"
 
         /** What no file's name may hold on one system or another, and why not; null where [name] can name a file. */
         fun nameProblem(name: String): String? = when {
