@@ -37,8 +37,10 @@ internal class FaceMoveCorpus(val file: File) {
     data class Reference(val made: Boolean, val volume: Pair<Double, Double>?, val faces: Pair<Int, Int>?, val changed: List<String>)
 
     /**
-     * One drag: [face] of [part] dragged [by] millimetres along its normal. [ours] is the class it was refused with when
-     * last run, or null where it is made; [group] its group, [representative] whether it stands for the group.
+     * One case: [face] of [part] dragged [by] millimetres along its normal where [op] is a drag; for a fillet, the edge
+     * between [face] and [other] rounded at radius [by] ([CREATE]), the Fillet element holding [face] set to radius [by]
+     * ([RESIZE]), or [face] deleted ([REMOVE]), each as the app does it. [ours] is the class it was refused with when last
+     * run, or null where it is made; [group] its group, [representative] whether it stands for the group.
      */
     data class Case(
         val index: Int,
@@ -50,6 +52,8 @@ internal class FaceMoveCorpus(val file: File) {
         val group: Int,
         val representative: Boolean,
         val references: Map<String, Reference>,
+        val op: String = DRAG,
+        val other: String? = null,
     ) {
         companion object {
             fun of(index: Int, tree: JsonObject): Case = Case(
@@ -62,6 +66,8 @@ internal class FaceMoveCorpus(val file: File) {
                 tree.getValue("group").jsonPrimitive.intOrNull ?: error("case $index: group is not a number"),
                 tree["rep"]?.jsonPrimitive?.booleanOrNull == true,
                 tree.filterKeys { it.length == 1 && it[0].isUpperCase() }.mapValues { (_, value) -> reference(value.jsonObject) },
+                tree["op"]?.jsonPrimitive?.content ?: DRAG,
+                tree["other"]?.jsonPrimitive?.content,
             )
 
             private fun JsonObject.text(key: String) = getValue(key).jsonPrimitive.content
@@ -95,6 +101,18 @@ internal class FaceMoveCorpus(val file: File) {
         const val CASE_LINE = "  - {part: "
 
         const val MADE = "made"
+
+        /** A face dragged along its normal. */
+        const val DRAG = "drag"
+
+        /** A fillet put on an edge. */
+        const val CREATE = "create"
+
+        /** A fillet's radius changed. */
+        const val RESIZE = "resize"
+
+        /** A fillet's face deleted. */
+        const val REMOVE = "remove"
 
         private val OURS = Regex("""ours: \d+""")
     }

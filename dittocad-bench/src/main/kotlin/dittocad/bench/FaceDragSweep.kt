@@ -128,7 +128,10 @@ internal class FaceDrag(
         val bodyAfter = after.bodies.values.map { it.laidOut() }.firstOrNull { it.faceNamed(face.name) != null }
             ?: after.bodies.values.singleOrNull()?.laidOut()
         val now = bodyAfter?.faceNamed(face.name)
-        val volumes = bodyAfter?.let { MassProperties.of(body).volume to MassProperties.of(it).volume }
+        // A volume that cannot be measured is a fault of the solid made, kept with the drag rather than ending the run.
+        val measured = bodyAfter?.let { runCatching { MassProperties.of(body).volume to MassProperties.of(it).volume } }
+        val volumes = measured?.getOrNull()
+        val unmeasured = measured?.exceptionOrNull()?.let { "$UNMEASURED: $it" }
         val (result, why) = when {
             new.isNotEmpty() -> "NO" to new.joinToString("; ") { it.said.toString() }
             face.surface !is Plane -> "OK" to ""
@@ -138,9 +141,12 @@ internal class FaceDrag(
             (now.surface as? Plane)?.let { abs(it.signedDistance(at + normal * distance)) <= LOOSEST_FIT } == true -> "OK" to ""
             else -> "WRONG" to "the face does not lie where it was dragged"
         }
-        return DragOutcome(result, ms, why, volumes)
+        return DragOutcome(result, ms, listOfNotNull(why.ifEmpty { null }, unmeasured).joinToString("; "), volumes)
     }
 }
+
+/** How a drag's why starts where the volume of the solid made could not be measured. */
+internal const val UNMEASURED = "its volume could not be measured"
 
 private const val DRAG_HEADER = "part\tface\tsurface\tdistance\tresult\tms\twhy\tpx\tpy\tpz"
 

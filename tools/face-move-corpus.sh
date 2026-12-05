@@ -4,32 +4,40 @@
 # changed unlike the reference (FaceMoveCorpusRun.kt, FaceMoveCorpusReport.kt). Fails naming each drag the corpus holds
 # as made that is refused now. Shared out among one JVM a core, each JVM opening the STEP file once.
 #
-#   tools/face-move-corpus.sh [--all] [--write] [--jobs N] [--limit ms] <corpus> [STEP file]
+#   tools/face-move-corpus.sh [--all] [--write] [--jobs N] [--limit ms] [--resume run folder] <corpus> [STEP file]
 #
 # Without --all only the representatives run, one a group of drags alike (refusal class, surface, direction, the
 # reference's outcome); --all runs every drag. --write writes each drag made now into the corpus as made: commit it with
 # the change that made it, so it is held from then on. The STEP file is the owner's and stays out of the repository:
 # name it, or in cloud sessions it is taken from the zip of that name under /mnt/project-files. Each drag that runs
-# past the limit (10 s unless given) is written as over.
+# past the limit (10 s unless given) is written as over, as is one that runs on long past it without stopping. --resume
+# takes the folder of a run that stopped (a long --all run): the cases it wrote are not made again, and its lines are
+# joined with this run's.
 set -euo pipefail
+shopt -s nullglob
 cd "$(git rev-parse --show-toplevel)"
 which=rep
 write=""
 jobs=""
 limit=10000
+resume=()
 while [ "$#" -gt 1 ]; do
   case "$1" in
     --all) which=all; shift ;;
     --write) write=write; shift ;;
     --jobs) jobs="$2"; shift 2 ;;
     --limit) limit="$2"; shift 2 ;;
+    --resume) resume+=("$2"/part.*.tsv "$2"/done.*.tsv); shift 2 ;;
     *) break ;;
   esac
 done
-corpus="${1:?usage: tools/face-move-corpus.sh [--all] [--write] [--jobs N] [--limit ms] <corpus> [STEP file]}"
+corpus="${1:?usage: tools/face-move-corpus.sh [--all] [--write] [--jobs N] [--limit ms] [--resume run folder] <corpus> [STEP file]}"
 name=$(sed -n 's/^step: "\(.*\)"$/\1/p' "$corpus")
 out=dittocad-bench/build/face-move-corpus/$(basename "$corpus" .yaml)-$(date +%Y%m%d-%H%M%S)
 mkdir -p "$out"
+# The stopped run's lines are kept in this run's folder, so a run resumed again finds them all.
+# A line cut short where the run was stopped is left out: that case runs again.
+for ((i = 0; i < ${#resume[@]}; i++)); do awk -F'\t' 'NF >= 7' "${resume[$i]}" > "$out/done.$i.tsv"; done
 step="${2:-}"
 if [ -z "$step" ]; then
   for zip in /mnt/project-files/*.zip; do
@@ -53,10 +61,20 @@ if [ -z "$jobs" ]; then
   [ "$fit" -lt "$jobs" ] && jobs=$fit
   [ "$jobs" -ge 1 ] || jobs=1
 fi
-for ((i = 0; i < jobs; i++)); do
-  "$java" -Xmx3g -cp "$out/lib/*" dittocad.bench.FaceMoveCorpusRunKt "$out/part.$i.tsv" "$corpus" "$step" "$i/$jobs" "$which" "$limit" \
-done
+# A share ended by a case that ran on past its limit without stopping (status 3) starts again on the cases it has left.
+share() {
+  local i=$1 n=0 code
+  while :; do
+    code=0
+    "$java" -Xmx3g -cp "$out/lib/*" dittocad.bench.FaceMoveCorpusRunKt "$out/part.$i.$n.tsv" "$corpus" "$step" "$i/$jobs" "$which" \
+      "$limit" "$out"/done.*.tsv "$out"/part."$i".*.tsv > "$out/part.$i.$n.log" 2>&1 || code=$?
+    [ "$code" -eq 3 ] || break
+    n=$((n + 1))
+  done
+  [ "$code" -eq 0 ] || echo "share $i stopped early, see $out/part.$i.$n.log" >&2
+}
+for ((i = 0; i < jobs; i++)); do share "$i" & done
 wait
-cat "$out"/part.*.tsv > "$out/run.tsv"
+cat "$out"/part.*.tsv "$out"/done.*.tsv > "$out/run.tsv"
 "$java" -cp "$out/lib/*" dittocad.bench.FaceMoveCorpusReportKt "$corpus" "$out/run.tsv" "$out/report.md" "$which" $write
 rm -rf "$out/lib"

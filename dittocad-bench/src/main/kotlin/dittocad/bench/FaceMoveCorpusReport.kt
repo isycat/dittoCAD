@@ -9,7 +9,9 @@ import kotlin.system.exitProcess
 /**
  * What a run of a face-move corpus came to, against what the corpus says: per refusal class, the drags run, made now,
  * refused where a reference kernel made them (a gap), refused where no reference did, and made with a volume change
- * other than the reference's (a chamfer beside the face kept at its size is the expected difference, counted apart).
+ * other than the reference's (a chamfer beside the face kept at its size is the expected difference, counted apart),
+ * and made with a volume change other than reference C's, which carries the faces running smoothly into the moved one
+ * along with it: counted to be looked into, never failed on.
  * A drag the corpus holds as made and the run refused is lost: the report fails naming each. With `write`, each drag
  * made now that the corpus held as refused is written into the corpus as made, so its list of refusals only shrinks.
  *
@@ -39,6 +41,7 @@ private class CorpusRun(val corpus: FaceMoveCorpus, val runs: List<Pair<FaceMove
     val lost = runs.filter { (case, run) -> case.ours == null && run.result != OK }
     val missing = runs.filter { (_, run) -> run.result == MISSING }
     val madeNow = runs.filter { (case, run) -> case.ours != null && run.result == OK }
+    val unmeasured = runs.filter { (_, run) -> run.result == OK && run.why.contains(UNMEASURED) }
     private val asked = corpus.cases.count { all || it.representative }
 
     /** Nothing lost, nothing missing, and every drag asked came back. */
@@ -51,14 +54,16 @@ private class CorpusRun(val corpus: FaceMoveCorpus, val runs: List<Pair<FaceMove
         appendLine()
         appendLine(
             "| Refused as | Drags | Made now | Refused, a reference made it | Refused, no reference made it | " +
-                "Made flat, volume unlike A | Made, chamfer kept |",
+                "Made flat, volume unlike A | Made, chamfer kept | Made flat, volume unlike C |",
         )
-        appendLine("|---|---|---|---|---|---|---|")
+        appendLine("|---|---|---|---|---|---|---|---|")
         runs.groupBy { (case, _) -> case.ours?.let(corpus.classes::get) ?: "made when last run" }.toList()
             .sortedByDescending { it.second.size }.forEach { (cause, all) -> appendLine(row(cause, all)) }
         appendLine()
         appendLine("Made now that were refused: ${madeNow.size}.")
         appendLine("Lost (made before, refused now): ${lost.size}.")
+        appendLine("Made, but the volume of the solid made could not be measured: ${unmeasured.size}.")
+        unmeasured.forEach { (case, run) -> appendLine("- UNMEASURED ${case.part} ${case.face} by ${case.by}: ${run.why}") }
         lost.forEach { (case, run) -> appendLine("- LOST ${case.part} ${case.face} by ${case.by}: ${run.result} ${run.why}") }
         missing.forEach { (case, _) -> appendLine("- MISSING ${case.part} ${case.face}: the file has no such part or face") }
         if (runs.size < asked) appendLine("- INCOMPLETE: ${runs.size} drags of the $asked asked came back")
@@ -70,18 +75,20 @@ private class CorpusRun(val corpus: FaceMoveCorpus, val runs: List<Pair<FaceMove
         val made = all.filter { it.second.result == OK }
         val unlike = made.count { (case, run) -> !run.chamferBeside && differs(case, run) == true }
         val kept = made.count { (case, run) -> run.chamferBeside && differs(case, run) == true }
-        return "| $cause | ${all.size} | ${made.size} | $gap | ${refused.size - gap} | $unlike | $kept |"
+        val unlikeC = made.count { (case, run) -> differs(case, run, REFERENCE_C) == true }
+        return "| $cause | ${all.size} | ${made.size} | $gap | ${refused.size - gap} | $unlike | $kept | $unlikeC |"
     }
 }
 
 /**
- * Whether [run]'s volume change differs from reference A's for [case]: by more than the run's faces' tolerance allows
- * plus a unit in the last place A's volumes are written to. Null where either did not make it or gave no volume, and
- * for a face that is not flat: a drag carries a round face whole where A offsets it, so their solids are not alike.
+ * Whether [run]'s volume change differs from [reference]'s for [case]: by more than the run's faces' tolerance allows
+ * plus a unit in the last place the reference's volumes are written to. Null where either did not make it or gave no
+ * volume, and for a dragged face that is not flat: a drag carries a round face whole where the references offset it, so
+ * their solids are not alike. A fillet put on, resized or deleted is the same change in each, so its volume is compared.
  */
-private fun differs(case: FaceMoveCorpus.Case, run: RunLine): Boolean? {
-    if (case.surface != FLAT) return null
-    val (before, after) = case.references[REFERENCE_A]?.takeIf { it.made }?.volume ?: return null
+private fun differs(case: FaceMoveCorpus.Case, run: RunLine, reference: String = REFERENCE_A): Boolean? {
+    if (case.op == FaceMoveCorpus.DRAG && case.surface != FLAT) return null
+    val (before, after) = case.references[reference]?.takeIf { it.made }?.volume ?: return null
     val ours = run.volumes ?: return null
     val written = listOf(before, after).maxOf { decimals(it) }
     val allowed = Tolerance.DEFAULT.linear * abs(ours.second) + 10.0.pow(-written)
@@ -115,6 +122,8 @@ private const val OK = "OK"
 private const val FLAT = "Plane"
 
 private const val REFERENCE_A = "A"
+
+private const val REFERENCE_C = "C"
 
 private const val WRITE = "write"
 
