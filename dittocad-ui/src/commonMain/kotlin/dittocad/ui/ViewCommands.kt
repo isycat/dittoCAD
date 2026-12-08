@@ -9,13 +9,15 @@ object ViewCommands {
     const val BLOOM = "view.bloom"
     const val BLACK_LEVEL = "view.black-level"
 
-    val ALL: List<Command> = listOf(
+    val ALL: List<Command> get() = listOf(
         Command(
             BLOOM,
             BLOOM_TITLE,
             Commands.VIEW,
             Icons.Outlined.LightMode,
-            looks = { workspace -> Look(if (workspace.viewing.bloom) "Bloom off" else "Bloom on", Icons.Outlined.LightMode) },
+            looks = { workspace ->
+                Look(if (workspace.viewing.bloom) Language.spoken.bloomOff() else Language.spoken.bloomOn(), Icons.Outlined.LightMode)
+            },
         ) { it.viewing.showBloom(!it.viewing.bloom, it.documents) },
         // A level is set where it is shown: the command opens Settings on it.
         Command(BLACK_LEVEL, BLACK_LEVEL_TITLE, Commands.VIEW, Icons.Outlined.Contrast) { it.openSettings(BLACK_LEVEL_TITLE) },

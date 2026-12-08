@@ -96,9 +96,9 @@ class ReportContext(
 
         private fun tabName(tab: Tab): String = when (tab) {
             is Tab.Part -> "Document ${tab.session.title}"
-            is Tab.Drawing -> "Drawing"
-            Tab.Start -> "Start page"
-            Tab.Settings -> "Settings"
+            is Tab.Drawing -> Language.spoken.drawing()
+            Tab.Start -> Language.spoken.startPage()
+            Tab.Settings -> Language.spoken.settings()
             is Tab.Reading -> "Reading ${tab.name}"
         }
 
@@ -107,9 +107,9 @@ class ReportContext(
             return listOfNotNull(
                 "Part: ${session.part.name}",
                 "Selection: ${view.selection}",
-                view.editing?.let { "Editing element: ${session.part.element(it).name}" },
-                view.sketch.feature?.let { "Sketch open: ${session.part.featureOrNull(it)?.name ?: it}, tool ${view.sketch.tool}" },
-                view.operation?.let { "Tool open: $it" },
+                view.editing?.let { Language.spoken.editingElement(session.part.element(it).name) },
+                view.sketch.feature?.let { Language.spoken.sketchOpenTool(session.part.featureOrNull(it)?.name ?: it, view.sketch.tool) },
+                view.operation?.let { Language.spoken.toolOpen(it) },
                 "Problems: ${session.evaluation.problems.size}",
             ) + session.evaluation.problems.mapNotNull { problem ->
                 // What a fault of dittoCAD's own said, which no failure shows the user as the reason.
@@ -241,13 +241,18 @@ class BugReporting(private val place: BugReportPlace, private val preferences: P
                     // Kept quietly, the failure itself being shown already; said only where it could not be kept.
                     runCatching { place.write(BugReport(ask.description, null, draft), folder) }.onFailure {
                         val why = it.message ?: it::class.simpleName
-                        told(Notice("The failure report could not be saved in $folder: $why", failed = true))
+                        told(Notice(Language.spoken.theFailureReportCouldNotBe(folder, why.toString()), failed = true))
                     }
                 }
                 is Ask.Write -> told(
                     runCatching { place.write(ask.report, folder) }.fold(
-                        { Notice("Bug report ${it.number} saved in ${it.place}", failed = false) },
-                        { Notice("The bug report could not be saved in $folder: ${it.message ?: it::class.simpleName}", failed = true) },
+                        { Notice(Language.spoken.bugReportSavedIn(it.number, it.place), failed = false) },
+                        {
+                            Notice(
+                                Language.spoken.theBugReportCouldNotBe(folder, (it.message ?: it::class.simpleName).toString()),
+                                failed = true,
+                            )
+                        },
                     ),
                 )
             }
@@ -266,9 +271,9 @@ class BugReporting(private val place: BugReportPlace, private val preferences: P
 /** The command that files a bug report: F12 unless rebound, in the menu and the palette. */
 object ReportCommands {
     const val REPORT_BUG = "app.report-bug"
-    private const val FILE = "File"
+    private val FILE: String get() = Language.spoken.file()
 
-    val ALL: List<Command> = listOf(
+    val ALL: List<Command> get() = listOf(
         // A screenshot of the window and what it held, described and cropped, kept where the user chose.
         Command(REPORT_BUG, "$REPORT_TITLE…", FILE, Icons.Outlined.BugReport, available = { it.reporting != null }) { workspace ->
             workspace.reporting?.start(workspace)

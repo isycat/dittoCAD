@@ -87,10 +87,10 @@ class HoldTool(val tool: String, val ways: List<Way>, val kind: HoldKind = HoldK
 
     /** The tool opened with no way chosen yet, as a row of its hold menu and a command: "Create line from ...". */
     val opener: Way? = if (kind == HoldKind.INFERRED) {
-        val label = "Create $makes from ..."
+        val label = Language.spoken.createFrom(makes)
         // Its letter is one no way of the tool has, as in the tool its ways' letters choose them.
         val at = mnemonicsOf(ways.map { it.letter.toString() } + label).last()
-        val needs = "Pick what to make the $makes from, or press a method's letter"
+        val needs = Language.spoken.pickWhatToMakeTheFrom(makes)
         Way("$tool$OPENER", markedAt(label, at), ways.first().base, needs) { null }
     } else {
         null
@@ -126,154 +126,232 @@ object HoldTools {
     const val POINT_WHERE_LINE_MEETS_PLANE = "create.point-where-line-meets-plane"
     const val POINT_WHERE_PLANES_MEET = "create.point-where-planes-meet"
 
-    val PLANE = HoldTool(
-        Commands.ADD_PLANE,
-        listOf(
-            Way(Commands.PLANE_ON_FACE, "Plane on &face", PLANE_BASE, "Pick a flat face", SurfaceWays::planeOnFace)
-                .also { it.makes = Samples.ON_FACE }
-                .taking(Takes(planes = 1)),
-            Way(Commands.PLANE_THROUGH_POINTS, "Plane from &3 points", PLANE_BASE, "Pick 3 points") { session ->
-                session.constructionInputs().takeIf { it.only(points = 3) }?.points?.let(ConstructionPicks::planeThrough)?.let { fixed ->
-                    LinkedConstruction.throughCorners(session, PLANE_PLACES) ?: fixed
-                }
-            }.also { it.ties = MoreConstructionTies::planeThroughPoints }.taking(Takes(points = PLANE_PLACES)),
-            Way(PLANE_THROUGH_LINE_AND_POINT, "Plane through &line and point", PLANE_BASE, "Pick a line and a point off it") { session ->
-                ConstructionWays.planeThroughLineAndPoint(session)?.let { fixed -> LinkedConstruction.throughEdge(session) ?: fixed }
-            }.also { it.ties = ConstructionTies::planeThroughLineAndPoint }.taking(Takes(lines = 1, points = 1)),
-            Way(
-                PLANE_THROUGH_LINES,
-                "Plane through &2 lines",
-                PLANE_BASE,
-                "Pick 2 lines in one plane",
-            ) { session ->
-                ConstructionWays.planeThrough2Lines(session)?.let { LinkedWays.throughTwoEdges(session, it) }
-            }.also { it.ties = ConstructionTies::planeThrough2Lines }.taking(Takes(lines = 2)),
-            Way(
-                PLANE_NORMAL_TO_LINE,
-                "Plane &normal to line at point",
-                PLANE_BASE,
-                "Pick a line and a point",
-                ConstructionWays::planeNormalToLine,
-            ).also { it.ties = ConstructionTies::planeNormalToLine }.taking(Takes(lines = 1, points = 1)),
-            Way(
-                PLANE_PARALLEL_THROUGH_POINT,
-                "Plane parallel through &point",
-                PLANE_BASE,
-                "Pick a plane or flat face and a point",
-                ConstructionWays::planeParallelThroughPoint,
-            ).also { it.ties = ConstructionTies::planeParallelThroughPoint }.taking(Takes(planes = 1, points = 1)),
-            Way(
-                PLANE_MIDWAY,
-                "Plane &midway between 2 planes",
-                PLANE_BASE,
-                "Pick 2 parallel planes or flat faces",
-                ConstructionWays::planeMidway,
-            ).also { it.ties = ConstructionTies::planeMidway }.taking(Takes(planes = 2)),
-            Way(PLANE_AT_ANGLE, "Plane at &angle about line", PLANE_BASE, "Pick a line or a straight edge", PlaneAtAngle::of).also {
-                it.ties = PlaneAtAngle::ties
-                it.says = PlaneAtAngle::says
-                it.makes = Samples.atAngle(PlaneAtAngle.START, line = false)
-            }.taking(Takes(lines = 1)),
-            Way(PLANE_OFFSET, "Plane &offset from plane", PLANE_BASE, "Pick a construction plane", SurfaceWays::planeOffset)
-                .also {
-                    it.ties = SurfaceWays::planeOffsetTies
-                    it.makes = Samples.OFFSET
-                }
-                .taking(Takes(planes = 1)),
-            Way(PLANE_TANGENT, "Plane &tangent to cylinder at point", PLANE_BASE, "Pick a cylinder and a point", SurfaceWays::planeTangent)
-                .also { it.ties = SurfaceWays::planeTangentTies }
-                .taking(Takes(round = 1, points = 1)),
-            Way(
-                PLANE_SQUARE_TO_CURVE,
-                "Plane square to c&urve at point",
-                PLANE_BASE,
-                "Pick a curved edge and a point",
-                CurveWays::planeSquareToCurve,
-            ).also { it.ties = CurveWays::planeSquareToCurveTies }.taking(Takes(round = 1, points = 1)),
-            Way(
-                PLANE_OF_CIRCLE,
-                "Plane of &circle",
-                PLANE_BASE,
-                "Pick a circle or an arc edge",
-            ) { session -> SurfaceWays.planeOfCircle(session)?.let { LinkedWays.ofCircle(session, it) } }.taking(Takes(round = 1)),
-        ),
-        HoldKind.INFERRED,
-        "plane",
-    )
-
-    val LINE = HoldTool(
-        Commands.ADD_LINE,
-        lines(
-            LineIds(
-                Commands.LINE_ALONG_EDGE,
-                Commands.LINE_THROUGH_POINT,
-                Commands.LINE_WHERE_PLANES_MEET,
-                Commands.LINE_FROM_CYLINDER,
-                Commands.LINE_FROM_CIRCLE,
-                LINE_FROM_POINTS,
-            ),
-        ) + listOf(
-            Way(LINE_NORMAL, "Line &normal to plane at point", LINE_BASE, "Pick a plane or flat face and a point", SurfaceWays::lineNormal)
-                .also { it.ties = MoreConstructionTies::lineNormal }
-                .taking(Takes(planes = 1, points = 1)),
-            Way(LINE_NORMAL_TO_LINE, "Line normal to l&ine at point", LINE_BASE, "Pick a line and a point", PlaneAtAngle::lineNormal)
-                .also {
-                    it.ties = PlaneAtAngle::lineNormalTies
+    val PLANE by spoken {
+        HoldTool(
+            Commands.ADD_PLANE,
+            listOf(
+                Way(
+                    Commands.PLANE_ON_FACE,
+                    Language.spoken.planeOnFace(),
+                    PLANE_BASE,
+                    Language.spoken.pickAFlatFace(),
+                    SurfaceWays::planeOnFace,
+                )
+                    .also { it.makes = Samples.ON_FACE }
+                    .taking(Takes(planes = 1)),
+                Way(
+                    Commands.PLANE_THROUGH_POINTS,
+                    Language.spoken.planeFrom3Points(),
+                    PLANE_BASE,
+                    Language.spoken.pick3Points(),
+                ) { session ->
+                    session.constructionInputs().takeIf {
+                        it.only(points = 3)
+                    }?.points?.let(ConstructionPicks::planeThrough)?.let { fixed ->
+                        LinkedConstruction.throughCorners(session, PLANE_PLACES) ?: fixed
+                    }
+                }.also { it.ties = MoreConstructionTies::planeThroughPoints }.taking(Takes(points = PLANE_PLACES)),
+                Way(
+                    PLANE_THROUGH_LINE_AND_POINT,
+                    Language.spoken.planeThroughLineAndPoint(),
+                    PLANE_BASE,
+                    Language.spoken.pickALineAndAPoint(),
+                ) { session ->
+                    ConstructionWays.planeThroughLineAndPoint(session)?.let { fixed -> LinkedConstruction.throughEdge(session) ?: fixed }
+                }.also { it.ties = ConstructionTies::planeThroughLineAndPoint }.taking(Takes(lines = 1, points = 1)),
+                Way(
+                    PLANE_THROUGH_LINES,
+                    Language.spoken.planeThrough2Lines(),
+                    PLANE_BASE,
+                    Language.spoken.pick2LinesInOnePlane(),
+                ) { session ->
+                    ConstructionWays.planeThrough2Lines(session)?.let { LinkedWays.throughTwoEdges(session, it) }
+                }.also { it.ties = ConstructionTies::planeThrough2Lines }.taking(Takes(lines = 2)),
+                Way(
+                    PLANE_NORMAL_TO_LINE,
+                    Language.spoken.planeNormalToLineAtPoint(),
+                    PLANE_BASE,
+                    Language.spoken.pickALineAndAPoint2(),
+                    ConstructionWays::planeNormalToLine,
+                ).also { it.ties = ConstructionTies::planeNormalToLine }.taking(Takes(lines = 1, points = 1)),
+                Way(
+                    PLANE_PARALLEL_THROUGH_POINT,
+                    Language.spoken.planeParallelThroughPoint(),
+                    PLANE_BASE,
+                    Language.spoken.pickAPlaneOrFlatFace(),
+                    ConstructionWays::planeParallelThroughPoint,
+                ).also { it.ties = ConstructionTies::planeParallelThroughPoint }.taking(Takes(planes = 1, points = 1)),
+                Way(
+                    PLANE_MIDWAY,
+                    Language.spoken.planeMidwayBetween2Planes(),
+                    PLANE_BASE,
+                    Language.spoken.pick2ParallelPlanesOrFlat(),
+                    ConstructionWays::planeMidway,
+                ).also { it.ties = ConstructionTies::planeMidway }.taking(Takes(planes = 2)),
+                Way(
+                    PLANE_AT_ANGLE,
+                    Language.spoken.planeAtAngleAboutLine(),
+                    PLANE_BASE,
+                    Language.spoken.pickALineOrAStraight(),
+                    PlaneAtAngle::of,
+                ).also {
+                    it.ties = PlaneAtAngle::ties
                     it.says = PlaneAtAngle::says
-                    it.makes = Samples.atAngle(PlaneAtAngle.LINE_START, line = true)
-                }.taking(Takes(lines = 1, points = 1)),
-            Way(LINE_PARALLEL, "Line parallel through poin&t", LINE_BASE, "Pick a line and a point", SurfaceWays::lineParallel)
-                .also { it.ties = MoreConstructionTies::lineParallel }
-                .taking(Takes(lines = 1, points = 1)),
-            Way(LINE_MIDWAY, "Line mi&dway between 2 lines", LINE_BASE, "Pick 2 parallel lines", SurfaceWays::lineMidway)
-                .also { it.ties = MoreConstructionTies::lineMidway }
-                .taking(Takes(lines = 2)),
-            Way(
-                LINE_TANGENT_TO_CURVE,
-                "Line tangent to c&urve at point",
-                LINE_BASE,
-                "Pick a curved edge and a point",
-                CurveWays::lineTangentToCurve,
-            ).also { it.ties = CurveWays::lineTangentToCurveTies }.taking(Takes(round = 1, points = 1)),
-        ),
-        HoldKind.INFERRED,
-        "line",
-    )
+                    it.makes = Samples.atAngle(PlaneAtAngle.START, line = false)
+                }.taking(Takes(lines = 1)),
+                Way(
+                    PLANE_OFFSET,
+                    Language.spoken.planeOffsetFromPlane(),
+                    PLANE_BASE,
+                    Language.spoken.pickAConstructionPlane(),
+                    SurfaceWays::planeOffset,
+                )
+                    .also {
+                        it.ties = SurfaceWays::planeOffsetTies
+                        it.makes = Samples.OFFSET
+                    }
+                    .taking(Takes(planes = 1)),
+                Way(
+                    PLANE_TANGENT,
+                    Language.spoken.planeTangentToCylinderAtPoint(),
+                    PLANE_BASE,
+                    Language.spoken.pickACylinderAndAPoint(),
+                    SurfaceWays::planeTangent,
+                )
+                    .also { it.ties = SurfaceWays::planeTangentTies }
+                    .taking(Takes(round = 1, points = 1)),
+                Way(
+                    PLANE_SQUARE_TO_CURVE,
+                    Language.spoken.planeSquareToCUrveAt(),
+                    PLANE_BASE,
+                    Language.spoken.pickACurvedEdgeAndA(),
+                    CurveWays::planeSquareToCurve,
+                ).also { it.ties = CurveWays::planeSquareToCurveTies }.taking(Takes(round = 1, points = 1)),
+                Way(
+                    PLANE_OF_CIRCLE,
+                    Language.spoken.planeOfCircle(),
+                    PLANE_BASE,
+                    Language.spoken.pickACircleOrAnArc(),
+                ) { session -> SurfaceWays.planeOfCircle(session)?.let { LinkedWays.ofCircle(session, it) } }.taking(Takes(round = 1)),
+            ),
+            HoldKind.INFERRED,
+            "plane",
+        )
+    }
 
-    val POINT = HoldTool(
-        Commands.ADD_POINT,
-        listOf(
-            Way(Commands.POINT_AT_CORNER, "Point at &vertex", POINT_BASE, "Pick a vertex") { session ->
-                LinkedConstruction.linkedCornerOf(session)
-            }.taking(Takes(points = 1)),
-            Way(Commands.POINT_AT_MIDPOINT, "Point at &midpoint", POINT_BASE, "Pick 2 points or a straight edge") {
-                LinkedConstruction.linkedMidpointOf(it)
-            }.also { it.ties = MoreConstructionTies::pointMidway }.taking(Takes(points = 2), Takes(lines = 1)),
-            Way(Commands.POINT_AT_CENTRE, "Point at &centre", POINT_BASE, "Pick a round face, a circle or an arc") {
-                LinkedConstruction.linkedCentreOf(it)
-            }.also { it.offered = ConstructionOffers::centreOffered }.taking(Takes(round = 1)),
-            Way(Commands.POINT_AT_CENTROID, "Point at c&entroid", POINT_BASE, "Pick 3 or more points, or faces") {
-                LinkedConstruction.linkedCentroidOf(it)
-            }.also {
-                it.offered = ConstructionOffers::centroidOffered
-                it.ties = MoreConstructionTies::pointAtCentroid
-            }
-                .taking(Takes(points = Takes.ANY), Takes(planes = Takes.ANY, round = Takes.ANY)),
-            Way(POINT_WHERE_LINE_MEETS_PLANE, "Point where &line meets plane", POINT_BASE, "Pick a line and a plane") {
-                ConstructionWays.pointWhereLineMeetsPlane(it)?.let(ConstructionPicks::pointAt)
-            }.also { it.ties = ConstructionTies::pointWhereLineMeetsPlane }.taking(Takes(lines = 1, planes = 1)),
-            Way(POINT_WHERE_PLANES_MEET, "Point where &3 planes meet", POINT_BASE, "Pick 3 planes or flat faces") {
-                ConstructionWays.pointWhere3PlanesMeet(it)?.let { at -> LinkedWays.whereFacesMeet(it, at, ConstructionPicks.pointAt(at)) }
-            }.also { it.ties = ConstructionTies::pointWhere3PlanesMeet }.taking(Takes(planes = THREE)),
-            Way(POINT_ALONG, "Point &along edge", POINT_BASE, "Pick an edge", SurfaceWays::pointAlong)
-                .also { it.makes = Samples.ALONG }
-                .taking(Takes(lines = 1), Takes(round = 1)),
-        ),
-        HoldKind.INFERRED,
-        "point",
-    )
+    val LINE by spoken {
+        HoldTool(
+            Commands.ADD_LINE,
+            lines(
+                LineIds(
+                    Commands.LINE_ALONG_EDGE,
+                    Commands.LINE_THROUGH_POINT,
+                    Commands.LINE_WHERE_PLANES_MEET,
+                    Commands.LINE_FROM_CYLINDER,
+                    Commands.LINE_FROM_CIRCLE,
+                    LINE_FROM_POINTS,
+                ),
+            ) + listOf(
+                Way(
+                    LINE_NORMAL,
+                    Language.spoken.lineNormalToPlaneAtPoint(),
+                    LINE_BASE,
+                    Language.spoken.pickAPlaneOrFlatFace(),
+                    SurfaceWays::lineNormal,
+                )
+                    .also { it.ties = MoreConstructionTies::lineNormal }
+                    .taking(Takes(planes = 1, points = 1)),
+                Way(
+                    LINE_NORMAL_TO_LINE,
+                    Language.spoken.lineNormalToLIneAt(),
+                    LINE_BASE,
+                    Language.spoken.pickALineAndAPoint2(),
+                    PlaneAtAngle::lineNormal,
+                )
+                    .also {
+                        it.ties = PlaneAtAngle::lineNormalTies
+                        it.says = PlaneAtAngle::says
+                        it.makes = Samples.atAngle(PlaneAtAngle.LINE_START, line = true)
+                    }.taking(Takes(lines = 1, points = 1)),
+                Way(
+                    LINE_PARALLEL,
+                    Language.spoken.lineParallelThroughPoinT(),
+                    LINE_BASE,
+                    Language.spoken.pickALineAndAPoint2(),
+                    SurfaceWays::lineParallel,
+                )
+                    .also { it.ties = MoreConstructionTies::lineParallel }
+                    .taking(Takes(lines = 1, points = 1)),
+                Way(
+                    LINE_MIDWAY,
+                    Language.spoken.lineMiDwayBetween2Lines(),
+                    LINE_BASE,
+                    Language.spoken.pick2ParallelLines(),
+                    SurfaceWays::lineMidway,
+                )
+                    .also { it.ties = MoreConstructionTies::lineMidway }
+                    .taking(Takes(lines = 2)),
+                Way(
+                    LINE_TANGENT_TO_CURVE,
+                    Language.spoken.lineTangentToCUrveAt(),
+                    LINE_BASE,
+                    Language.spoken.pickACurvedEdgeAndA(),
+                    CurveWays::lineTangentToCurve,
+                ).also { it.ties = CurveWays::lineTangentToCurveTies }.taking(Takes(round = 1, points = 1)),
+            ),
+            HoldKind.INFERRED,
+            "line",
+        )
+    }
 
-    val ALL = listOf(PLANE, LINE, POINT)
+    val POINT by spoken {
+        HoldTool(
+            Commands.ADD_POINT,
+            listOf(
+                Way(Commands.POINT_AT_CORNER, Language.spoken.pointAtVertex(), POINT_BASE, Language.spoken.pickAVertex()) { session ->
+                    LinkedConstruction.linkedCornerOf(session)
+                }.taking(Takes(points = 1)),
+                Way(Commands.POINT_AT_MIDPOINT, Language.spoken.pointAtMidpoint(), POINT_BASE, Language.spoken.pick2PointsOrAStraight()) {
+                    LinkedConstruction.linkedMidpointOf(it)
+                }.also { it.ties = MoreConstructionTies::pointMidway }.taking(Takes(points = 2), Takes(lines = 1)),
+                Way(Commands.POINT_AT_CENTRE, Language.spoken.pointAtCentre(), POINT_BASE, Language.spoken.pickARoundFaceACircle()) {
+                    LinkedConstruction.linkedCentreOf(it)
+                }.also { it.offered = ConstructionOffers::centreOffered }.taking(Takes(round = 1)),
+                Way(Commands.POINT_AT_CENTROID, Language.spoken.pointAtCEntroid(), POINT_BASE, Language.spoken.pick3OrMorePointsOr()) {
+                    LinkedConstruction.linkedCentroidOf(it)
+                }.also {
+                    it.offered = ConstructionOffers::centroidOffered
+                    it.ties = MoreConstructionTies::pointAtCentroid
+                }
+                    .taking(Takes(points = Takes.ANY), Takes(planes = Takes.ANY, round = Takes.ANY)),
+                Way(
+                    POINT_WHERE_LINE_MEETS_PLANE,
+                    Language.spoken.pointWhereLineMeetsPlane(),
+                    POINT_BASE,
+                    Language.spoken.pickALineAndAPlane(),
+                ) {
+                    ConstructionWays.pointWhereLineMeetsPlane(it)?.let(ConstructionPicks::pointAt)
+                }.also { it.ties = ConstructionTies::pointWhereLineMeetsPlane }.taking(Takes(lines = 1, planes = 1)),
+                Way(
+                    POINT_WHERE_PLANES_MEET,
+                    Language.spoken.pointWhere3PlanesMeet(),
+                    POINT_BASE,
+                    Language.spoken.pick3PlanesOrFlatFaces(),
+                ) {
+                    ConstructionWays.pointWhere3PlanesMeet(it)?.let { at ->
+                        LinkedWays.whereFacesMeet(it, at, ConstructionPicks.pointAt(at))
+                    }
+                }.also { it.ties = ConstructionTies::pointWhere3PlanesMeet }.taking(Takes(planes = THREE)),
+                Way(POINT_ALONG, Language.spoken.pointAlongEdge(), POINT_BASE, Language.spoken.pickAnEdge(), SurfaceWays::pointAlong)
+                    .also { it.makes = Samples.ALONG }
+                    .taking(Takes(lines = 1), Takes(round = 1)),
+            ),
+            HoldKind.INFERRED,
+            "point",
+        )
+    }
+
+    val ALL by spoken { listOf(PLANE, LINE, POINT) }
 
     /** The tool [command] is, where it has a hold menu. */
     fun of(command: String): HoldTool? = ALL.firstOrNull { it.tool == command }
@@ -328,25 +406,27 @@ object HoldTools {
      * both ways; one that runs one way, a ray, is a line whose Runs is set so in its inspector (report 608).
      */
     private fun lines(ids: LineIds): List<Way> = listOf(
-        Way(ids.alongEdge, "Line along &edge", LINE_BASE, "Pick a straight edge") { session ->
+        Way(ids.alongEdge, Language.spoken.lineAlongEdge(), LINE_BASE, Language.spoken.pickAStraightEdge()) { session ->
             session.pickedEdge()?.let { ConstructionPicks.lineAlong(it, Direction.BOTH) }?.let { fixed ->
                 LinkedConstruction.throughEdge(session) ?: fixed
             }
         }.taking(Takes(lines = 1)),
-        Way(ids.throughPoint, "Line through &point", LINE_BASE, "Pick a point") { session ->
+        Way(ids.throughPoint, Language.spoken.lineThroughPoint(), LINE_BASE, Language.spoken.pickAPoint()) { session ->
             session.constructionInputs().takeIf { it.only(points = 1) }?.points?.single()?.let(ConstructionPicks::lineThrough)
         }.also { it.ties = MoreConstructionTies::lineThroughPoint }.taking(Takes(points = 1)),
-        Way(ids.fromPoints, "Line from &2 points", LINE_BASE, "Pick 2 points") { session ->
+        Way(ids.fromPoints, Language.spoken.lineFrom2Points(), LINE_BASE, Language.spoken.pick2Points()) { session ->
             ConstructionWays.lineThrough2(session)?.let { fixed -> LinkedConstruction.throughCorners(session, 2) ?: fixed }
         }.also { it.ties = ConstructionTies::lineThrough2 }.taking(Takes(points = 2)),
-        Way(ids.wherePlanesMeet, "Line where 2 planes &meet", LINE_BASE, "Pick 2 planes or flat faces") { session ->
+        Way(ids.wherePlanesMeet, Language.spoken.lineWhere2PlanesMeet(), LINE_BASE, Language.spoken.pick2PlanesOrFlatFaces()) { session ->
             ConstructionPicks.lineWhereMeet(session)?.let { LinkedWays.whereTwoFacesMeet(session, it) }
         }.also { it.ties = ConstructionTies::lineWherePlanesMeet }
             .taking(Takes(planes = 2)),
-        Way(ids.fromCylinder, "Line from &cylinder", LINE_BASE, "Pick a cylinder, a cone or a hole") { session ->
+        Way(ids.fromCylinder, Language.spoken.lineFromCylinder(), LINE_BASE, Language.spoken.pickACylinderAConeOr()) { session ->
             session.lineFromRoundFace()
         }.taking(Takes(round = 1)),
-        Way(ids.fromCircle, "Line from ci&rcle", LINE_BASE, "Pick a circle or an arc edge") { session -> session.lineFromCircle() }
+        Way(ids.fromCircle, Language.spoken.lineFromCiRcle(), LINE_BASE, Language.spoken.pickACircleOrAnArc()) { session ->
+            session.lineFromCircle()
+        }
             .taking(Takes(round = 1)),
     )
 
@@ -513,15 +593,15 @@ class HoldMenus {
     }
 }
 
-private const val CREATE = "Create"
+private val CREATE: String get() = Language.spoken.create()
 private const val OPENER = ".from"
 private const val PLANE_BASE = "plane"
 private const val LINE_BASE = "line"
 private const val POINT_BASE = "point"
 private const val THREE = 3
 private const val UP = "Up"
-private const val DOWN = "Down"
-private const val ENTER = "Enter"
+private val DOWN: String get() = Language.spoken.down()
+private val ENTER: String get() = Language.spoken.enter()
 
 /**
  * Construction geometry of each kind a way makes, standing for what it makes from any picks: what it places by is a

@@ -73,7 +73,7 @@ internal object PlaneAtAngle {
     }
 
     /** What the heads-up place says as [datum] is made by the way named [title]: what its angle is measured from. */
-    fun says(title: String, datum: Datum): String = (datum as? Datum.AtAngle)?.let { "$title, from ${it.reference}" } ?: title
+    fun says(title: String, datum: Datum): String = (datum as? Datum.AtAngle)?.let { Language.spoken.from2(title, it.reference) } ?: title
 
     /**
      * The ring that turns [datum] about its line, dragged round it to set its angle, as the move tool's rings turn; none
@@ -135,7 +135,7 @@ internal object PlaneAtAngle {
         val edge = view.selection.rows.flatMap { it.picks.edges }.singleOrNull()
         val lineAnchor = edge?.let { edgeLine(it, along) } ?: pickedPlaces().lines.singleOrNull()
         if (toward.length > NEAR_POINT) {
-            val off = datum(foot, along, toward.normalized(), "the point", LINE_START).copy(line = true)
+            val off = datum(foot, along, toward.normalized(), Language.spoken.thePoint(), LINE_START).copy(line = true)
             return off to About(off, lineAnchor, null, null)
         }
         val about = edge?.let { aboutEdge(it) } ?: aboutLine(foot, along, lineAnchor)
@@ -163,7 +163,12 @@ internal object PlaneAtAngle {
         val reference = bodies[BodyId(edge.body)]?.solid?.faceOfName(face.name)
             ?.let { facePointAt(active, BodyId(edge.body), it, edge.partOf(middle), bodies.laidOutView()) }
         val written =
-            datum(edge.partOf(middle), edge.partAlong(direction), edge.partAlong(from), "the face ${Names.ofFace(part, face.name.value)}")
+            datum(
+                edge.partOf(middle),
+                edge.partAlong(direction),
+                edge.partAlong(from),
+                Language.spoken.theFace2(Names.ofFace(part, face.name.value)),
+            )
         return About(written, line, reference, line?.ends?.last())
     }
 
@@ -187,7 +192,7 @@ internal object PlaneAtAngle {
         val (axis, plane) = SQUARE.minBy { (axis, _) -> abs(axis dot along) }
         val zero = (axis - along * (axis dot along)).normalized()
         val principal = SQUARE.any { (it, _) -> abs(abs(it dot along) - 1) <= NEAR }
-        val reference = if (principal) "${plane.name} plane" else "the plane through it nearest the ${plane.name} plane"
+        val reference = if (principal) "${plane.name} plane" else Language.spoken.thePlaneThroughItNearestThe(plane.name)
         val from = Anchor.OnPlane(active, plane, listOf(point.x, point.y, point.z))
         return About(datum(point, along, zero cross along, reference), line, from, null)
     }
@@ -201,8 +206,8 @@ internal object PlaneAtAngle {
     )
 
     // The angle a plane is made at, open to type over at once; how short a length is to be none.
-    const val START = "45 deg"
-    const val LINE_START = "0 deg"
+    val START: String get() = Language.spoken.t45Deg2()
+    val LINE_START: String get() = Language.spoken.t0Deg2()
     private const val NEAR = 1e-9
 
     // How far, in millimetres, a point stands from a line to be off it.

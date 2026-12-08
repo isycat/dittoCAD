@@ -31,7 +31,7 @@ fun UnlinkButton(session: Session, choices: List<LinkChoice>, tip: String, all: 
         UNLINK_TITLE,
         Icons.Outlined.LinkOff,
         enabled = choices.isNotEmpty(),
-        tip = if (choices.size > 1) "$tip, one of ${choices.size}" else tip,
+        tip = if (choices.size > 1) Language.spoken.oneOf(tip, choices.size) else tip,
         modifier = Modifier.testTag(UNLINK_BUTTON),
     ) { if (choices.size > 1) session.view.choosingLink = true else choices.singleOrNull()?.cut?.invoke() ?: all() }
     DropdownMenu(expanded = session.view.choosingLink && choices.size > 1, onDismissRequest = { session.view.choosingLink = false }) {
@@ -54,7 +54,7 @@ const val UNLINK_BUTTON = "unlink-button"
 const val LINK_CHOICE = "link-choice"
 
 /** The list's last row, which cuts every link at once. */
-const val ALL_LINKS = "All links"
+val ALL_LINKS: String get() = Language.spoken.allLinks()
 
 /**
  * One link Unlink can cut on its own: what it says it is, and the cut. An element may hold several, as its instance link
@@ -65,7 +65,7 @@ class LinkChoice(val label: String, val cut: () -> Unit)
 /** Each link [element] holds that can be cut now: its instance link, then every link of the features inside it. */
 fun Session.linkChoices(element: ElementId): List<LinkChoice> {
     val instance = part.elementsById[element]?.link?.takeIf { canUnlinkInstance(element) }?.let { link ->
-        LinkChoice("${part.element(element).name}: instance of ${part.element(link.source).name}") { unlinkInstance(element) }
+        LinkChoice(Language.spoken.instanceOf2(part.element(element).name, part.element(link.source).name)) { unlinkInstance(element) }
     }
     return listOfNotNull(instance) + inside(element).flatMap(::linkChoices)
 }
@@ -74,16 +74,16 @@ fun Session.linkChoices(element: ElementId): List<LinkChoice> {
 fun Session.linkChoices(feature: FeatureId): List<LinkChoice> {
     val name = part.feature(feature).name
     val read = part.linksOf(feature).filter { part.unlinking(feature, it, evaluation) != null }.map { link ->
-        LinkChoice("$name: follows ${linkWords(link)}") {
+        LinkChoice(Language.spoken.follows(name, linkWords(link))) {
             change(part.unlinking(feature, link, evaluation) ?: part)
         }
     }
     val snapped = document.snapLinksOf(active, HandleOwner.Feature(feature)).map { snap ->
-        LinkChoice("$name: a handle snapped to the model") { changeDocument(document.unlinkingSnap(snap)) }
+        LinkChoice(Language.spoken.aHandleSnappedToTheModel(name)) { changeDocument(document.unlinkingSnap(snap)) }
     }
     // A mirror follows what it reflects; unlinked, it is a copy of that of its own, standing as its image stood.
     val mirror = feature.takeIf { part.whyNotUnlinkableMirror(it) == null }?.let {
-        LinkChoice("$name: reflects ${linkedName((part.feature(it).definition as MirrorFeature).source)}") {
+        LinkChoice(Language.spoken.reflects2(name, linkedName((part.feature(it).definition as MirrorFeature).source))) {
             change(part.unlinkingMirror(feature) ?: part)
         }
     }
@@ -94,7 +94,7 @@ fun Session.linkChoices(feature: FeatureId): List<LinkChoice> {
 private fun Session.linkWords(link: Link): String = when (link) {
     is Link.Sketch -> "sketch ${linkedName(link.sketch)}"
     is Link.Plane -> "plane ${linkedName(link.plane)}"
-    is Link.Face -> "a face of ${linkedName(makerOf(FaceName(link.face.made)))}"
+    is Link.Face -> Language.spoken.aFaceOf(linkedName(makerOf(FaceName(link.face.made))))
 }
 
 private fun Session.linkedName(feature: FeatureId): String = part.featureOrNull(feature)?.name ?: feature.value

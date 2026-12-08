@@ -78,10 +78,10 @@ fun controlCheck(control: Control): (String) -> FieldCheck = { text ->
     val definition = definitionOf(text, wanted)
     val value = ControlValue.parse(definition)
     when {
-        value == null -> FieldCheck.Invalid("a number as the script writes it, with its unit: ${control.value}")
-        value.dimension != wanted -> FieldCheck.Invalid("this is ${value.dimension}; $wanted is wanted")
+        value == null -> FieldCheck.Invalid(Language.spoken.aNumberAsTheScriptWrites(control.value))
+        value.dimension != wanted -> FieldCheck.Invalid(Language.spoken.thisIsIsWanted(value.dimension, wanted))
         control.type == ControlType.Whole && value.number.text.any { it == '.' || it == 'e' || it == 'E' } ->
-            FieldCheck.Invalid("a whole number is wanted")
+            FieldCheck.Invalid(Language.spoken.aWholeNumberIsWanted())
         else -> FieldCheck.Valid(null, definition)
     }
 }

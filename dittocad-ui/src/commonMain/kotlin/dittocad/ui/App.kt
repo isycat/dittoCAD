@@ -369,13 +369,6 @@ private fun keyDown(workspace: Workspace, event: KeyEvent): Boolean {
         keysOf(event)?.let { workspace.keysTaken(it, keyName(event.key)) } == true
 }
 
-/**
- * [keys], their key [name], taken by the first that takes them: the held tool's key repeating, which does nothing (a
- * hold is one input, owner 2026-11-20), an open hold menu, a question, the open tool's way, a tool's key, the keymap.
- */
-internal fun Workspace.keysTaken(keys: String, name: String?): Boolean = name?.let(heldKeys::repeats) == true ||
-    holdMenus.keys(this, keys) || answerQuestion(keys) || front?.wayKey(keys) == true || pressTool(keys, name) || runKeys(keys)
-
 /** The part last shown, kept composed while another tab shows: see [ShownOrKept]. */
 private class KeptPart {
     var tab: Tab.Part? = null
@@ -386,7 +379,7 @@ private class KeptPart {
  * when the part's screen was let go, and tells the semantics nothing.
  */
 @Composable
-private fun ColumnScope.KeptPartScreen(workspace: Workspace, session: Session, shown: Boolean) {
+internal fun ColumnScope.KeptPartScreen(workspace: Workspace, session: Session, shown: Boolean) {
     var holdsKeys by remember { mutableStateOf(false) }
     val home = LocalHome.current
     if (!shown && holdsKeys) SideEffect { home?.requestFocus() }
@@ -608,7 +601,13 @@ private fun Path(session: Session, keys: String?) {
     }.orEmpty()
     assemblies.forEachIndexed { at, id ->
         if (at > 0) PathArrow()
-        Crumb(Icons.Outlined.Widgets, "Assembly", session.document.assembly(id).name, current = !view.inPart && id == view.assembly) {
+        Crumb(
+            Icons.Outlined.Widgets,
+            Language.spoken.assembly(),
+            session.document.assembly(id).name,
+            current =
+            !view.inPart && id == view.assembly,
+        ) {
             view.enterAssembly(id)
         }
     }
@@ -630,12 +629,12 @@ private fun PartPath(session: Session, keys: String?) {
     val editing = path.lastOrNull()?.first
     // No document crumb: its name is on its tab already (docs/ux-standards.md §13, no repeating context already shown);
     // the way back out to it is the close button's, and Escape's.
-    Crumb(Icons.Outlined.ViewInAr, "Part", part, current = editing == null && operation == null && sketch == null) {
+    Crumb(Icons.Outlined.ViewInAr, Language.spoken.part(), part, current = editing == null && operation == null && sketch == null) {
         session.view.enter(null)
     }
     path.forEach { (id, name) ->
         PathArrow()
-        Crumb(Icons.Outlined.Category, "Element", name, current = id == editing && operation == null && sketch == null) {
+        Crumb(Icons.Outlined.Category, Language.spoken.element(), name, current = id == editing && operation == null && sketch == null) {
             session.view.enter(id)
         }
     }
@@ -723,10 +722,10 @@ const val EDITING_PATH = "editing-path"
 /** Marks what the path says while isolating, and its way out. */
 const val ISOLATION = "isolation"
 
-private const val ISOLATED = "Isolated view"
+private val ISOLATED: String get() = Language.spoken.isolatedView()
 
 /** The way out of isolating, on the path. */
-const val STOP_ISOLATING = "Exit isolated view"
+val STOP_ISOLATING: String get() = Language.spoken.exitIsolatedView()
 
 /** The plus at the top of the hierarchy: a part, an assembly (owner, 2026-11-16), or a part or assembly of another file kept linked to it. */
 @Composable
@@ -754,7 +753,7 @@ private fun AddMenu(session: Session) {
 }
 
 /** The button beside the plus that shows the parameters of what is being worked in. */
-const val PARAMETERS_BUTTON = "Parameters"
+val PARAMETERS_BUTTON: String get() = Language.spoken.parameters()
 
 /**
  * Shows the parameters of where the work is in the inspector: a part or assembly picked keeps its own, with those above
@@ -767,11 +766,11 @@ fun Session.showParameters() {
 }
 
 /** The plus at the top of the elements panel, its menu, and what it adds. */
-const val ADD = "Add"
+val ADD: String get() = Language.spoken.add()
 const val ADD_MENU = "add-menu"
 const val ADD_BUTTON = "add-button"
-const val ADD_PART_TITLE = "Add part"
-const val ADD_ASSEMBLY_TITLE = "Add assembly"
+val ADD_PART_TITLE: String get() = Language.spoken.addPart()
+val ADD_ASSEMBLY_TITLE: String get() = Language.spoken.addAssembly()
 
 @Composable
 private fun ColumnScope.PanelFor(panel: Panel, workspace: Workspace, session: Session) {
@@ -833,8 +832,8 @@ private fun Status(session: Session, modifier: Modifier) {
         }
         val first = problems.firstOrNull()?.let { session.failureOf(it, fixing = false) }
         val state = when {
-            session.evaluating -> "Evaluating; the last result is shown until it is done"
-            first == null -> "Evaluated in ${duration(session.evaluationTime)}"
+            session.evaluating -> Language.spoken.evaluatingTheLastResultIsShown()
+            first == null -> Language.spoken.evaluatedIn(duration(session.evaluationTime))
             else -> "${problems.size} ${if (problems.size == 1) "problem" else "problems"}: ${first.what}"
         }
         // Clicked, the problems open in a list, each its failure card, read in full where they are counted (report 694).
@@ -892,14 +891,8 @@ const val PROBLEMS_LIST = "problems-list"
 private val PROBLEMS_LIST_WIDTH = 360.dp
 private val PROBLEMS_LIST_HEIGHT = 480.dp
 
-/** A tool's [keys] pressed, by its key [name], taken by [Workspace.heldKeys] where they are a tool's; returns whether they were. */
-private fun Workspace.pressTool(keys: String, name: String?): Boolean {
-    name ?: return false
-    return keymap.commandFor(keys, keyScopes())?.let { heldKeys.down(this, name, it) } == true
-}
-
 /** A short duration in whole milliseconds, which is as fine as the status line needs. */
-private fun duration(time: Duration): String = time.inWholeMilliseconds.let { if (it == 0L) "under 1 ms" else "$it ms" }
+private fun duration(time: Duration): String = time.inWholeMilliseconds.let { if (it == 0L) Language.spoken.under1Ms() else "$it ms" }
 
 /** The right button's menu at [at]: the selection's actions first, then the view's, then what can be added. */
 @Composable
@@ -978,17 +971,22 @@ private val VOID_CREATE = listOf(
 private fun ClosingDialog(workspace: Workspace, tab: Tab.Part) {
     val files = workspace.files
     val answers = listOf(
-        DialogAnswer("Don't save") { workspace.close(tab) },
-        DialogAnswer("Cancel") { workspace.closing = null },
+        DialogAnswer(Language.spoken.donTSave()) { workspace.close(tab) },
+        DialogAnswer(Language.spoken.cancel()) { workspace.closing = null },
     ) + listOfNotNull(
         files?.let {
-            DialogAnswer("Save", primary = true) {
+            DialogAnswer(Language.spoken.save(), primary = true) {
                 workspace.closing = null
                 it.request(FileRequest.Save(tab.session, ask = false, thenClose = true))
             }
         },
     )
-    Confirmation("Unsaved changes", "Save the changes to ${tab.session.title}?", "Your changes are lost if you don't save them.", answers) {
+    Confirmation(
+        Language.spoken.unsavedChanges(),
+        Language.spoken.saveTheChangesTo(tab.session.title),
+        Language.spoken.yourChangesAreLostIfYou(),
+        answers,
+    ) {
         workspace.closing = null
     }
 }
@@ -997,13 +995,13 @@ private fun ClosingDialog(workspace: Workspace, tab: Tab.Part) {
 @Composable
 private fun StepOpeningDialog(opening: StepOpening) {
     val answers = listOf(
-        DialogAnswer("Open as STEP") { opening.answer.complete(false) },
-        DialogAnswer("Open the document", primary = true) { opening.answer.complete(true) },
+        DialogAnswer(Language.spoken.openAsStep()) { opening.answer.complete(false) },
+        DialogAnswer(Language.spoken.openTheDocument(), primary = true) { opening.answer.complete(true) },
     )
     Confirmation(
-        "Open STEP",
-        "${opening.name} carries a dittoCAD document",
-        "Open the document to edit it and save it back into this .step, or open as STEP to import its solids alone.",
+        Language.spoken.openStep(),
+        Language.spoken.carriesADittocadDocument(opening.name),
+        Language.spoken.openTheDocumentToEditIt(),
         answers,
     ) { opening.answer.complete(null) }
 }
@@ -1013,10 +1011,15 @@ private fun StepOpeningDialog(opening: StepOpening) {
 private fun QuittingDialog(workspace: Workspace, quit: () -> Unit) {
     val unsaved = workspace.documents.filter { it.dirty }.joinToString { it.title }
     val answers = listOf(
-        DialogAnswer("Quit without saving", onClick = quit),
-        DialogAnswer("Cancel", primary = true) { workspace.quitting = false },
+        DialogAnswer(Language.spoken.quitWithoutSaving(), onClick = quit),
+        DialogAnswer(Language.spoken.cancel(), primary = true) { workspace.quitting = false },
     )
-    Confirmation("Unsaved changes", "Quit with changes not saved?", "Changes to $unsaved are lost if you quit now.", answers) {
+    Confirmation(
+        Language.spoken.unsavedChanges(),
+        Language.spoken.quitWithChangesNotSaved(),
+        Language.spoken.changesToAreLostIfYou(unsaved),
+        answers,
+    ) {
         workspace.quitting = false
     }
 }
@@ -1085,7 +1088,7 @@ private fun Palette(workspace: Workspace) {
         items + found,
         onDismiss = close,
         placeholder =
-        list?.let { "Search ${it.name}" } ?: "Search commands, elements and parameters",
+        list?.let { "Search ${it.name}" } ?: Language.spoken.searchCommandsElementsAndParameters(),
         quick = quick,
     )
 }
@@ -1112,14 +1115,26 @@ private fun partItems(session: Session): List<PaletteItem> {
         if (open != null && (element == null || element !in part.within(open))) view.enter(null)
     }
     val elements = part.elements.map { element ->
-        PaletteItem(element.name, detail = "Element", kind = "Element", icon = Icons.Outlined.Category, verb = "selects") {
+        PaletteItem(
+            element.name,
+            detail = Language.spoken.element(),
+            kind = Language.spoken.element(),
+            icon = Icons.Outlined.Category,
+            verb = "selects",
+        ) {
             reach(element.id)
             view.select(Selection.Element(element.id))
         }
     }
     val features = part.features.map { feature ->
         val inside = feature.element?.let { " in ${part.element(it).name}" }.orEmpty()
-        PaletteItem(feature.name, detail = kindOf(feature) + inside, kind = "Feature", icon = iconOf(feature), verb = "selects") {
+        PaletteItem(
+            feature.name,
+            detail = kindOf(feature) + inside,
+            kind = Language.spoken.feature(),
+            icon = iconOf(feature),
+            verb = "selects",
+        ) {
             reach(feature.element)
             view.select(Selection.Feature(feature.id))
         }
@@ -1127,7 +1142,13 @@ private fun partItems(session: Session): List<PaletteItem> {
     val values = session.evaluation.parameters.inScope
     val parameters = part.parameters.map { parameter ->
         val value = values[parameter.name]?.let { " = $it" }.orEmpty()
-        PaletteItem(parameter.name, detail = parameter.expression + value, kind = "Parameter", icon = Icons.Outlined.Tune, verb = "shows") {
+        PaletteItem(
+            parameter.name,
+            detail = parameter.expression + value,
+            kind = Language.spoken.parameter(),
+            icon = Icons.Outlined.Tune,
+            verb = "shows",
+        ) {
             view.enter(null)
         }
     }

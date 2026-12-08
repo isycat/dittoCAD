@@ -79,13 +79,13 @@ object ToolSchemas {
         }
         is ToolInput.Size -> number("${input.about}: ${written(input.dimension)}.", input.start)
         is ToolInput.Number -> {
-            val sign = if (input.positive) ", never negative" else ""
+            val sign = if (input.positive) Language.spoken.neverNegative() else ""
             number("${input.about}: ${written(input.dimension)}$sign.", input.written)
         }
         is ToolInput.Choice -> words("${input.about}.", input.options, input.chosen)
         is ToolInput.Code -> buildJsonObject {
             put("type", "string")
-            put("description", "The script, in dittoCAD's code: what it makes, from its own values and the part's parameters.")
+            put("description", Language.spoken.theScriptInDittocadSCode())
             put("default", input.source)
         }
         is ToolInput.OnOff -> buildJsonObject {
@@ -94,7 +94,7 @@ object ToolSchemas {
             put("default", input.on)
         }
         is ToolInput.Operation -> words(
-            "What its volume does: a new volume, or added to, cut from or intersected with the volumes it acts on.",
+            Language.spoken.whatItsVolumeDoesANew(),
             Makes.entries.map {
                 it.label
             },
@@ -102,7 +102,7 @@ object ToolSchemas {
         )
         is ToolInput.Point -> buildJsonObject {
             put("type", "array")
-            put("description", "${input.about}: x, y and z, each ${written(Dimension.LENGTH)}.")
+            put("description", Language.spoken.xYAndZEach(input.about, written(Dimension.LENGTH)))
             putJsonObject("items") { put("type", "string") }
             put("minItems", input.coordinates.size)
             put("maxItems", input.coordinates.size)
@@ -131,20 +131,20 @@ object ToolSchemas {
 
     private fun number(description: String, start: String) = buildJsonObject {
         put("type", "string")
-        put("description", "$description Starts at $start.")
+        put("description", Language.spoken.startsAt(description, start))
         put("default", start)
     }
 
     private fun words(description: String, options: List<String>, chosen: String) = buildJsonObject {
         put("type", "string")
-        put("description", "$description Starts as $chosen.")
+        put("description", Language.spoken.startsAs(description, chosen))
         put("enum", JsonArray(options.map(::JsonPrimitive)))
         put("default", chosen)
     }
 
     /** One of the part's things, by id, or where it takes one, a face picked on the model, as list_faces gives it. */
     private fun reference(input: ToolInput.Reference): JsonObject {
-        val named = input.options.joinToString { "$it (${input.named(it)})" }.ifEmpty { "none in the part now" }
+        val named = input.options.joinToString { "$it (${input.named(it)})" }.ifEmpty { Language.spoken.noneInThePartNow() }
         val byId = buildJsonObject {
             put("type", "string")
             if (input.options.isNotEmpty()) put("enum", JsonArray(input.options.map(::JsonPrimitive)))
@@ -153,7 +153,7 @@ object ToolSchemas {
         return buildJsonObject {
             put(
                 "description",
-                "${input.about}: one of $named" + face?.let { ", or a ${it.word.lowercase()} as list_faces gives it" }.orEmpty() + ".",
+                "${input.about}: one of $named" + face?.let { Language.spoken.orAAsListFacesGives(it.word.lowercase()) }.orEmpty() + ".",
             )
             if (face == null) {
                 byId.forEach { (key, value) -> put(key, value) }
@@ -167,9 +167,9 @@ object ToolSchemas {
     /** What a number of [dimension] is written as, with the units it takes. */
     private fun written(dimension: Dimension): String = Unit.entries.filter { it.dimension == dimension }.map { it.symbol }.let { units ->
         if (units.isEmpty()) {
-            "a plain number, or an expression of the part's parameters"
+            Language.spoken.aPlainNumberOrAnExpression()
         } else {
-            "$dimension with its unit (${units.joinToString()}), or an expression of the part's parameters, as typed in its field"
+            Language.spoken.withItsUnitOrAnExpression(dimension, units.joinToString())
         }
     }
 
@@ -226,9 +226,9 @@ object ToolSchemas {
     const val VOLUME = "volume"
     const val ACTS = "acts"
 
-    private const val ACTS_ON =
-        "Volumes it acts on, by id as read_document gives them, each let in (acts true) or kept out (acts false); left out, those its tool volume meets."
-    private const val PICKS_WAITED = "Each as list_faces and list_edges give it, or a part, element, feature or volume by its id."
-    private const val PICKS_OR_SELECTED =
-        "Each as list_faces and list_edges give it, or a part, element, feature or volume by its id; left out, what is selected."
+    private val ACTS_ON: String get() =
+        Language.spoken.volumesItActsOnById()
+    private val PICKS_WAITED: String get() = Language.spoken.eachAsListFacesAndList()
+    private val PICKS_OR_SELECTED: String get() =
+        Language.spoken.eachAsListFacesAndList2()
 }

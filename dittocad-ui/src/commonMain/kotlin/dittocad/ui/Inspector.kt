@@ -183,15 +183,14 @@ fun inspectorTitle(session: Session, selection: Selection): String = when (selec
 }
 
 /** What the inspector is titled where what it shows is gone. */
-const val PART = "Part"
+val PART: String get() = Language.spoken.part()
 
 /** What the inspector is titled with nothing selected while the document is looked at as a whole. */
-const val DOCUMENT = "Document"
+val DOCUMENT: String get() = Language.spoken.document()
 
 /** What drawing in 3D does, said while nothing is drawn yet. */
-private const val DRAWING_3D =
-    "Click corners, edges and faces of the model, or points of the sketch, to draw lines from point to point. Near X, Y or " +
-        "Z from the last point the line runs along it; tap X, Y or Z to hold it there, and type a length."
+private val DRAWING_3D: String get() =
+    Language.spoken.clickCornersEdgesAndFacesOf()
 
 /**
  * The inspector: what is selected, or with nothing selected the part. A feature shows its definition, every number in
@@ -253,7 +252,7 @@ private fun keyOf(selection: Selection): Any = when (selection) {
 
 @Composable
 private fun Inspected(session: Session, selection: Selection) {
-    SideEffect { PanelWork.seen("Inspected") }
+    SideEffect { PanelWork.seen(Language.spoken.inspected()) }
     HintedColumn(Modifier.padding(horizontal = 14.dp), after = PANEL_FOOT) {
         // The move or cut tool open is what the inspector shows until it is applied or cancelled; a pick waited for heads it.
         // Read by value: an edit that leaves the tool open as it was composes none of the inspector again from here.
@@ -352,9 +351,12 @@ private fun Selected(session: Session, selection: Selection) {
             }
             // What every one of them holds, set on all of them at once (owner report 623).
             SharedSettings(session, selection.rows)
-            session.partClearanceText()?.let { ReadOnlyRow("Clearance", it) }
+            session.partClearanceText()?.let { ReadOnlyRow(Language.spoken.clearance(), it) }
             session.pickedCollision()?.let {
-                ReadOnlyRow("Overlap", if (it.volume.isNaN()) "being measured" else "${Units.written.length(it.volume)}³")
+                ReadOnlyRow(
+                    Language.spoken.overlap(),
+                    if (it.volume.isNaN()) Language.spoken.beingMeasured() else "${Units.written.length(it.volume)}³",
+                )
             }
         }
     }
@@ -450,7 +452,7 @@ private fun AssemblyInspector(session: Session, assembly: AssemblyId) {
         enabled = held == null,
     )
     val parts = session.document.partsWithin(assembly).size
-    ReadOnlyRow("Parts", if (parts == 1) "1 part" else "$parts parts")
+    ReadOnlyRow(Language.spoken.parts(), if (parts == 1) Language.spoken.t1Part2() else "$parts parts")
     session.patternOfAssembly(assembly)?.let { PartPatternSection(session, it) }
     // Its own parameters, which every part in it reads (an instance's are its source's), then the document's, last.
     ParametersSection(session, ParameterScope.OfAssembly(source?.id ?: assembly))
@@ -507,35 +509,35 @@ private fun SetElsewhereMark(where: String) = HoverTooltip(tooltip = { Tip(where
 }
 
 /** Why the document's Check for overlaps cannot be switched on: the settings have it off. */
-const val OVERLAPS_OFF_IN_SETTINGS = "Off in Settings, Modelling"
+val OVERLAPS_OFF_IN_SETTINGS: String get() = Language.spoken.offInSettingsModelling()
 
 /** The document's switch, and the settings', that has its parts' overlaps looked for, and its tag. */
-const val CHECK_OVERLAPS = "Check for overlaps"
+val CHECK_OVERLAPS: String get() = Language.spoken.checkForOverlaps()
 
 /** What the document's overlap warning threshold is called, and what it must be. */
-const val OVERLAP_THRESHOLD = "Overlap warning threshold"
-private const val THRESHOLD_WANTED = "a length of nothing or more, written exactly, as 0.05 mm"
+val OVERLAP_THRESHOLD: String get() = Language.spoken.overlapWarningThreshold()
+private val THRESHOLD_WANTED: String get() = Language.spoken.aLengthOfNothingOrMore()
 
 /** The switch that holds a hinge, a slider or stops at one size, set at At, and what it does. */
-const val HOLD_AT_SIZE = "Hold at a size"
-private const val HOLD_AT_SIZE_TIP = "The joint stays at the size set at At; off, it moves freely between From and To."
+val HOLD_AT_SIZE: String get() = Language.spoken.holdAtASize()
+private val HOLD_AT_SIZE_TIP: String get() = Language.spoken.theJointStaysAtTheSize()
 
 /** The switch that leaves a part, or every part in an assembly, out of the check for overlaps with other parts, and its tag. */
-const val SKIP_OVERLAP_CHECK = "Skip overlap check"
+val SKIP_OVERLAP_CHECK: String get() = Language.spoken.skipOverlapCheck()
 
 /** The document's joints, each how it holds, at what size where it holds one, why where it cannot, and a way to remove it. */
 @Composable
 private fun JointsSection(session: Session) {
     val joints = session.document.joints
     if (joints.isEmpty()) return
-    Heading("Joints")
+    Heading(Language.spoken.joints())
     val joined = session.joined()
     joints.forEachIndexed { index, joint ->
         val set = { changed: Joint -> session.setJoints(joints.toMutableList().also { it[index] = changed }, index)?.let(session::refuse) }
         val named = { end: PartFace -> session.document.part(end.part).let { "${it.name}: ${Names.ofEnd(it, end)}" } }
         Caption("${joint.name}: ${named(joint.a)} to ${named(joint.b)}")
         // Each end its face, or the origin of its part or of one of the part's elements.
-        listOf("First" to joint.a, "Second" to joint.b).forEachIndexed { which, (label, end) ->
+        listOf(Language.spoken.first() to joint.a, Language.spoken.second() to joint.b).forEachIndexed { which, (label, end) ->
             val origins = listOf(PartFace.origin(end.part)) +
                 session.document.part(end.part).elements.map { PartFace.origin(end.part, it.id) }
             val ends = listOfNotNull(end.takeUnless { it.isOrigin }) + origins
@@ -545,7 +547,7 @@ private fun JointsSection(session: Session) {
         }
         // Stops stay stops, and a joint that holds the parts stays one.
         val kinds = JointKind.entries.filter { it.stops == joint.holds.stops }
-        Choice("Joint", kinds, joint.holds, { it.word.replaceFirstChar(Char::uppercase) }) { kind ->
+        Choice(Language.spoken.joint(), kinds, joint.holds, { it.word.replaceFirstChar(Char::uppercase) }) { kind ->
             // A hinge or a slider starts free, its limits both nothing, in its own kind of size.
             val none = if (kind.length) startingSize(0.0) else Units.written.angle(0.0)
             set(if (kind.limits && kind != joint.holds) joint.copy(holds = kind, value = none, upTo = none) else joint.copy(holds = kind))
@@ -554,7 +556,7 @@ private fun JointsSection(session: Session) {
             // Limits the same are none: it turns or slides freely.
             val check =
                 expressionCheck(session.evaluation.parameters.ofDocument, if (joint.holds.length) Dimension.LENGTH else Dimension.ANGLE)
-            NumberField("From", joint.value, check, { set(joint.copy(value = it)) })
+            NumberField(Language.spoken.from(), joint.value, check, { set(joint.copy(value = it)) })
             NumberField("To", joint.upTo, check, { set(joint.copy(upTo = it)) })
             TippedSwitch(HOLD_AT_SIZE, HOLD_AT_SIZE_TIP, joint.at != null) { session.drive(index, if (it) joint.value else null) }
             joint.at?.let { at -> NumberField("At", at, check, { session.drive(index, it) }) }
@@ -563,9 +565,9 @@ private fun JointsSection(session: Session) {
             val dimension = if (joint.holds.length) Dimension.LENGTH else Dimension.ANGLE
             val check = expressionCheck(session.evaluation.parameters.ofDocument, dimension)
             val label = when {
-                joint.holds.stops -> "From"
-                joint.holds.length -> "Distance"
-                else -> "Angle"
+                joint.holds.stops -> Language.spoken.from()
+                joint.holds.length -> Language.spoken.distance()
+                else -> Language.spoken.angle()
             }
             NumberField(label, joint.value, check, { set(joint.copy(value = it)) })
             if (joint.holds.stops) {
@@ -575,7 +577,12 @@ private fun JointsSection(session: Session) {
                 joint.at?.let { at -> NumberField("At", at, check, { session.drive(index, it) }) }
             }
         }
-        joined.problems[index]?.let { FailureCard(Failure("${joint.name} does not hold", it.message, hint = it.remedy), inline = true) }
+        joined.problems[index]?.let {
+            FailureCard(
+                Failure(Language.spoken.doesNotHold(joint.name), FailureWords.said(it.message), hint = it.remedy?.let(FailureWords::said)),
+                inline = true,
+            )
+        }
         if (index in joined.redundant) Caption(REDUNDANT)
         if (joint.holds.stops || joint.holds.limits) session.view.stopped?.let { Caption(it) }
         val scope = rememberCoroutineScope()
@@ -585,7 +592,7 @@ private fun JointsSection(session: Session) {
             ) {
                 InspectorAction(SWEEP, Icons.Outlined.PlayArrow) { scope.launch { session.sweep(index) } }
             }
-            DeleteButton("Delete this joint; the parts it held move freely") {
+            DeleteButton(Language.spoken.deleteThisJointThePartsIt()) {
                 session.setJoints(joints.filterIndexed { at, _ -> at != index })
             }
         }
@@ -646,7 +653,7 @@ private fun ElementInspector(session: Session, element: Element) {
         }
     }
     SnapLinksSection(session, session.active, HandleOwner.Element(element.id))
-    Heading("Made of")
+    Heading(Language.spoken.madeOf())
     val holder = source?.id ?: element.id
     val elements = part.elements.filter { it.parent == holder }
     val features = part.features.filter { it.element == holder }
@@ -690,7 +697,7 @@ private fun FeatureInspector(session: Session, id: FeatureId, face: FaceKey? = n
     }
     // A failure's card has its edit, suppress and delete, as icons: they are not shown above it again.
     FeatureButtons(session, id, head.suppressed, head.failing)
-    if (head.suppressed) Caption("Suppressed", Modifier.padding(vertical = 4.dp))
+    if (head.suppressed) Caption(Language.spoken.suppressed(), Modifier.padding(vertical = 4.dp))
     DefinitionEditor(session, id, face)
     // Why it failed under the values that make it, so the one typed first stays at the top, with its edit, suppress
     // and delete as icons, once.
@@ -792,16 +799,16 @@ private fun ProblemsFoot(session: Session, ours: (Problem) -> Boolean) {
 }
 
 /** What the list of problems found in what is selected is headed. */
-internal const val PROBLEMS = "Problems"
+internal val PROBLEMS: String get() = Language.spoken.problems()
 
 /** A solid read from a file: the file, and how many volumes it gave where it holds a whole file. */
 @Composable
 private fun FileReadings(session: Session, feature: FeatureId, definition: ImportedFeature) {
-    ReadOnlyRow("From", definition.file)
+    ReadOnlyRow(Language.spoken.from(), definition.file)
     if (definition.placing != null) return
     watched(session, feature) {
         session.evaluation.outcomes[feature] as? FeatureOutcome.Done
-    }?.let { ReadOnlyRow("Volumes", "${it.created.size}") }
+    }?.let { ReadOnlyRow(Language.spoken.volumes(), "${it.created.size}") }
 }
 
 /** What [feature] has that is read, not edited: what it acts on and how many of each, under every control of it. */
@@ -820,53 +827,57 @@ private fun FeatureReadingsOf(session: Session, id: FeatureId) {
 
 /** What [feature] has that is read, not edited, each a label and what it says: what it acts on and how many of each. */
 private fun readingsOf(session: Session, feature: Feature): List<Pair<String, String>> = when (val definition = feature.definition) {
-    is ShellFeature -> listOf("Open faces" to "${definition.open.size}")
-    is FaceDeleteFeature -> listOf("Faces" to "${definition.faces.size}")
-    is FaceConstraintFeature -> listOf("Linked to" to Names.ofFace(session.part, definition.held.value, session.evaluation))
-    is PatternFeature -> listOf("Repeats" to session.repeatedName(definition.source, definition.body))
-    is MirrorFeature -> listOf("Reflects" to session.repeatedName(definition.source, definition.body))
+    is ShellFeature -> listOf(Language.spoken.openFaces() to "${definition.open.size}")
+    is FaceDeleteFeature -> listOf(Language.spoken.faces() to "${definition.faces.size}")
+    is FaceConstraintFeature -> listOf(Language.spoken.linkedTo() to Names.ofFace(session.part, definition.held.value, session.evaluation))
+    is PatternFeature -> listOf(Language.spoken.repeats() to session.repeatedName(definition.source, definition.body))
+    is MirrorFeature -> listOf(Language.spoken.reflects() to session.repeatedName(definition.source, definition.body))
     is BlendFeature -> {
         // What it rounds, and the faces it made and the volumes they are on, as the model shows them.
         val made = facesMadeBy(session, feature.id)
-        listOf("Edges" to "${definition.edgesNamed.size}", "Faces" to "${made.size}", "Volumes" to "${made.distinctBy { it.body }.size}")
+        listOf(
+            Language.spoken.edges() to "${definition.edgesNamed.size}",
+            Language.spoken.faces() to "${made.size}",
+            Language.spoken.volumes() to "${made.distinctBy { it.body }.size}",
+        )
     }
     else -> emptyList()
 }
 
 /** What an element's inspector says it is: an element, in the element or the part that holds it. */
-internal fun elementCaption(holder: String) = "Element in $holder"
+internal fun elementCaption(holder: String) = Language.spoken.elementIn(holder)
 
 /** An element's switch that makes its volumes one solid, and what its tooltip says it does. */
-const val COMBINE_CHILDREN = "Combine children"
+val COMBINE_CHILDREN: String get() = Language.spoken.combineChildren()
 
 /** The label of what a composite element's one volume does, as a volume's is. */
-const val ELEMENT_MAKES = "Type"
+val ELEMENT_MAKES: String get() = Language.spoken.type()
 
 /** The tag of an element's Type, before its id. */
 const val ELEMENT_MAKES_TAG = "element-makes"
-const val COMBINE_CHILDREN_TIP =
-    "On: every volume inside this element joins into one solid where they touch or overlap. Off: each stays a separate volume."
+val COMBINE_CHILDREN_TIP: String get() =
+    Language.spoken.onEveryVolumeInsideThisElement()
 
 /** The tag of an element's Combine children switch, before its id. */
 const val COMBINE_CHILDREN_TAG = "combine-children"
 
 /** What each of an element's actions says it does. */
-const val ELEMENT_EDIT_TIP = "Open this element to edit what is inside it (or double-click it)"
-const val ELEMENT_UNLINK_TIP = "Cut this element's links: an instance gets a copy of its own, and stops following its source"
-const val FEATURE_UNLINK_TIP = "Cut this element's links: it keeps what it reads now, where it is, and stops following it"
-const val COPY_UNLINK_TIP = "Unlink a copy into an element of its own: it stays where it is and stops following the pattern"
-const val ELEMENT_RELINK_TIP = "Make this element's copies instances again, so an edit of one is an edit of all"
-const val ELEMENT_DELETE_TIP = "Delete this element and everything inside it"
+val ELEMENT_EDIT_TIP: String get() = Language.spoken.openThisElementToEditWhat()
+val ELEMENT_UNLINK_TIP: String get() = Language.spoken.cutThisElementSLinksAn()
+val FEATURE_UNLINK_TIP: String get() = Language.spoken.cutThisElementSLinksIt()
+val COPY_UNLINK_TIP: String get() = Language.spoken.unlinkACopyIntoAnElement()
+val ELEMENT_RELINK_TIP: String get() = Language.spoken.makeThisElementSCopiesInstances()
+val ELEMENT_DELETE_TIP: String get() = Language.spoken.deleteThisElementAndEverythingInside()
 
 /** What an instance says it is: an instance of [source], edited there. */
-fun instanceCaption(source: String) = "Instance of $source"
+fun instanceCaption(source: String) = Language.spoken.instanceOf(source)
 
 /** The mark beside an instance's name: the link, its tooltip naming [source], a click selecting it (owner report 621). */
 private fun instanceMark(session: Session, source: Selection, name: String): @Composable () -> Unit =
     { InheritedMark(session, source, Icons.Outlined.Link, instanceCaption(name)) }
 
 /** What an imported part's title says on pointing at it. */
-private const val IMPORTED_TIP = "Not editable here, but its parameters: open its document to change it, then refresh imports"
+private val IMPORTED_TIP: String get() = Language.spoken.notEditableHereButItsParameters()
 
 /** Make independent, for the instance selected, beside what else can be done to it. */
 @Composable
@@ -879,7 +890,7 @@ private fun MakeIndependentButton(session: Session, whyNot: String? = null) = In
 ) { session.makeIndependent() }
 
 /** What Make independent's tooltip says before why, where an instance cannot be made independent. */
-const val CANNOT_MAKE_INDEPENDENT = "Cannot be made independent"
+val CANNOT_MAKE_INDEPENDENT: String get() = Language.spoken.cannotBeMadeIndependent()
 
 /**
  * The mark beside a reflected part's name, its tooltip saying what that means: an icon, never a sentence under the name
@@ -927,7 +938,7 @@ private fun FeatureButtons(session: Session, feature: FeatureId, suppressed: Boo
             val tip = if (linked) FEATURE_UNLINK_TIP else COPY_UNLINK_TIP
             UnlinkButton(session, session.linkChoices(feature), tip) { session.unlink(feature) }
         }
-        if (!failing && !making) DeleteButton("Delete this element") { session.delete(feature) }
+        if (!failing && !making) DeleteButton(Language.spoken.deleteThisElement()) { session.delete(feature) }
     }
 }
 
@@ -947,7 +958,7 @@ private fun ConvertReadButton(session: Session) {
 }
 
 /** What a feature's Edit says on pointing at it. */
-private const val FEATURE_EDIT_TIP = "Open this element to edit it (or double-click it)"
+private val FEATURE_EDIT_TIP: String get() = Language.spoken.openThisElementToEditIt()
 
 /**
  * Whether [feature] shows a failure card in the inspector, which has its edit, suppress and delete: it failed, or it is a
@@ -970,7 +981,7 @@ private fun VolumeMaterialRow(session: Session, feature: FeatureId, material: Ma
         MATERIAL,
         material,
         given?.let(::Material) ?: inheritedMaterial(watched(session) { session.painting.partColour }),
-        if (given != null) "from the file" else "the part's",
+        if (given != null) Language.spoken.fromTheFile() else Language.spoken.thePartS(),
         session::beginGesture,
         session::endGesture,
     ) { picked -> session.update(feature) { it.copy(material = picked) } }
@@ -992,7 +1003,7 @@ private fun FaceMaterialRow(session: Session, face: FaceKey) {
         MATERIAL,
         maker.faceMaterials[name.value],
         fromFile?.let(::Material) ?: volume,
-        if (fromFile != null) "from the file" else "the volume's",
+        if (fromFile != null) Language.spoken.fromTheFile() else Language.spoken.theVolumeS(),
         session::beginGesture,
         session::endGesture,
     ) { picked ->
@@ -1004,7 +1015,7 @@ private fun FaceMaterialRow(session: Session, face: FaceKey) {
 }
 
 /** What the inspector calls a volume's or a face's material. */
-internal const val MATERIAL = "Material"
+internal val MATERIAL: String get() = Language.spoken.material()
 
 /** A name, taken on Enter or when the field is left; an empty name is not taken. */
 @Composable
@@ -1016,7 +1027,7 @@ internal fun NameField(name: String, mark: (@Composable () -> Unit)? = null, onR
     val enter = Modifier.valueKeys(LocalHome.current, take = { commit() }, putBack = { text = name })
     var focused by remember { mutableStateOf(false) }
     Row(Modifier.padding(top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        FieldLabel("Name")
+        FieldLabel(Language.spoken.name())
         Field(
             text,
             { text = it },
@@ -1042,11 +1053,11 @@ private fun ImportProblems(session: Session, feature: FeatureId) {
 /** Faces deleted from a solid, the gap healed: the faces it took out. */
 @Composable
 private fun FaceDeleteEditor(session: Session, definition: FaceDeleteFeature) {
-    Caption("Deleted ${definition.faces.joinToString { Names.ofFace(session.part, it.value, session.evaluation) }}")
+    Caption(Language.spoken.deleted(definition.faces.joinToString { Names.ofFace(session.part, it.value, session.evaluation) }))
 }
 
 // Said of a joint the others already hold.
-internal const val REDUNDANT = "Already fixed by the other joints: it changes nothing"
+internal val REDUNDANT: String get() = Language.spoken.alreadyFixedByTheOtherJoints()
 
 /**
  * The second direction [pattern]'s rows go first: square to a row along X or Z, Y; to one along Y, X; the rows half as
@@ -1081,7 +1092,7 @@ internal fun Targets(session: Session, feature: FeatureId, targets: TargetScope?
 @Composable
 private fun TargetRows(session: Session, rows: List<TargetDecision>, switch: (BodyId, Boolean) -> Unit) {
     if (rows.isEmpty()) return
-    Heading("Volumes")
+    Heading(Language.spoken.volumes())
     rows.forEach { decision ->
         SwitchField(
             bodyName(session, decision.body.value),
@@ -1099,22 +1110,22 @@ const val ACTS_ON_WHY = "acts-on-why"
 
 /** Why an element acts on a volume, or does not, as its row in the inspector says it: of the volume, in a few plain words. */
 internal fun whyActsOn(reason: TargetReason): String = when (reason) {
-    TargetReason.OVERLAPS -> "Overlaps"
-    TargetReason.CROSSES -> "Crossed by the plane"
-    TargetReason.LISTED -> "Listed"
-    TargetReason.FORCED_IN -> "Switched on by you"
-    TargetReason.EXCLUDED -> "Switched off by you"
-    TargetReason.NOT_LISTED -> "Not listed"
-    TargetReason.APART -> "Does not overlap"
-    TargetReason.SHARES_FACE -> "Shares a face"
-    TargetReason.TOUCHES_ONLY -> "Only touches"
+    TargetReason.OVERLAPS -> Language.spoken.overlaps()
+    TargetReason.CROSSES -> Language.spoken.crossedByThePlane()
+    TargetReason.LISTED -> Language.spoken.listed()
+    TargetReason.FORCED_IN -> Language.spoken.switchedOnByYou()
+    TargetReason.EXCLUDED -> Language.spoken.switchedOffByYou()
+    TargetReason.NOT_LISTED -> Language.spoken.notListed()
+    TargetReason.APART -> Language.spoken.doesNotOverlap()
+    TargetReason.SHARES_FACE -> Language.spoken.sharesAFace()
+    TargetReason.TOUCHES_ONLY -> Language.spoken.onlyTouches()
 }
 
 @Composable
 private fun BodyInspector(session: Session, body: BodyId) {
     val composition = compositionOf(session.part, session.evaluation).firstOrNull { it.body == body } ?: return
     val hidden = body in session.view.hidden
-    Caption(if (hidden) "Hidden" else "Shown", Modifier.padding(top = 6.dp))
+    Caption(if (hidden) Language.spoken.hidden() else Language.spoken.shown(), Modifier.padding(top = 6.dp))
     InspectorButtons {
         if (hidden) {
             InspectorAction(SHOW_TITLE, Icons.Outlined.Visibility) { session.view.setHidden(Showing(setOf(body)), false) }
@@ -1124,7 +1135,7 @@ private fun BodyInspector(session: Session, body: BodyId) {
         InspectorAction(ISOLATE_TITLE, Icons.Outlined.CenterFocusStrong) { session.view.isolate(Showing(setOf(body))) }
     }
     StandingFields(session, Selection.Feature(body.creator))
-    Heading("Made of")
+    Heading(Language.spoken.madeOf())
     composition.volumes.forEach { volume ->
         val feature = session.part.featureOrNull(volume.feature) ?: return@forEach
         Row(
@@ -1153,8 +1164,8 @@ private fun FacesInspector(session: Session, selection: Selection.Faces) {
     // Several faces: what relates two of them, and what they measure together.
     if (selection.faces.size > 1) {
         // On one volume the title links it; on several it says how many.
-        if (bodies.size > 1) Caption("${selection.faces.size} faces on ${bodies.size} volumes", Modifier.padding(top = 6.dp))
-        Heading("Measures")
+        if (bodies.size > 1) Caption(Language.spoken.facesOnVolumes(selection.faces.size, bodies.size), Modifier.padding(top = 6.dp))
+        Heading(Language.spoken.measures())
         val shown = session.view.shown
         remember(shown, selection.faces) {
             relationsOf(shown, selection.faces, Units.shown)
@@ -1170,8 +1181,8 @@ private fun FacesInspector(session: Session, selection: Selection.Faces) {
         // Where they are drawn: a part placed among others draws its solid's own volume moved.
         val drawn = remember(shown, selection.faces) { selection.faces.map(shown::asDrawn) }
         ReadOnlyRow(CENTROID, measures.drawnCentroidOf(drawn)?.let { pointText(it, Units.shown) } ?: MEASURING)
-        ReadOnlyRow("Total area", measures.areaOf(faces)?.let(Units.shown::area) ?: MEASURING)
-        ReadOnlyRow("Outline", Units.shown.length(remember(selection.faces) { outlineOf(selection.faces) }))
+        ReadOnlyRow(Language.spoken.totalArea(), measures.areaOf(faces)?.let(Units.shown::area) ?: MEASURING)
+        ReadOnlyRow(Language.spoken.outline(), Units.shown.length(remember(selection.faces) { outlineOf(selection.faces) }))
         return
     }
     // Read so that an edit of another feature, as each frame of a drag elsewhere, composes none of this again.
@@ -1209,8 +1220,8 @@ private fun FacesInspector(session: Session, selection: Selection.Faces) {
         }
     }
     // Any face's area and perimeter, to read: too rarely wanted to stand on the model.
-    ReadOnlyRow("Area", measures.areaOf(listOf(face.face))?.let(Units.shown::area) ?: MEASURING)
-    ReadOnlyRow("Perimeter", Units.shown.length(remember(face) { outlineOf(listOf(face)) }))
+    ReadOnlyRow(Language.spoken.area(), measures.areaOf(listOf(face.face))?.let(Units.shown::area) ?: MEASURING)
+    ReadOnlyRow(Language.spoken.perimeter(), Units.shown.length(remember(face) { outlineOf(listOf(face)) }))
 }
 
 /** One size of a picked face: what it is called, its value as shown, and the element's number it is, where one drives it. */
@@ -1238,10 +1249,10 @@ private fun FaceSizeRows(session: Session, maker: Feature, face: FaceKey, adjust
                 FaceSizeRow(size.label, size.expression, size)
             } else {
                 val label = when {
-                    own is Annotation.Radius -> "Radius"
+                    own is Annotation.Radius -> Language.spoken.radius()
                     // A curved face's other size runs along it: a cylinder's height.
-                    !face.isOn(Plane::class) -> "Height"
-                    else -> FACE_SIDES.getOrElse(side++) { "Size" }
+                    !face.isOn(Plane::class) -> Language.spoken.height()
+                    else -> FACE_SIDES.getOrElse(side++) { Language.spoken.size() }
                 }
                 FaceSizeRow(label, own.text, null)
             }
@@ -1260,12 +1271,12 @@ private fun FaceSizeRows(session: Session, maker: Feature, face: FaceKey, adjust
     }
     if (farEnd) DeclaredFields(session, maker.id, checkNotNull(extrusion).extentValues(session))
     adjustments()
-    Heading("Face")
+    Heading(Language.spoken.face())
     FaceMaterialRow(session, face)
     own.forEach { ReadOnlyRow(it.label, it.text) }
 }
 
-private const val DISTANCE = "Distance"
+private val DISTANCE: String get() = Language.spoken.distance()
 
 /**
  * What picked edges measure: one its length, where it is round its radius and, for an arc, its angle, then where it
@@ -1278,17 +1289,17 @@ private fun EdgesInspector(session: Session, selection: Selection.Edges) {
     when (selection.edges.size) {
         1 -> {
             val measures = measuresOf(selection.edges.single().edge)
-            measures.radius?.let { ReadOnlyRow("Radius", units.length(it)) }
-            measures.sweep?.takeIf { !selection.edges.single().isClosed }?.let { ReadOnlyRow("Angle", units.angle(it)) }
-            ReadOnlyRow("Length", units.length(measures.length))
+            measures.radius?.let { ReadOnlyRow(Language.spoken.radius(), units.length(it)) }
+            measures.sweep?.takeIf { !selection.edges.single().isClosed }?.let { ReadOnlyRow(Language.spoken.angle(), units.angle(it)) }
+            ReadOnlyRow(Language.spoken.length(), units.length(measures.length))
             EdgeDetails(session, selection.edges.single())
         }
         2 -> session.view.shown.let { shown ->
             val (a, b) = selection.edges
             relationOf(shown.asDrawn(a), shown.asDrawn(b))
         }?.let { relation ->
-            relation.angle?.let { ReadOnlyRow("Angle", units.angle(it)) }
-            if (!relation.meets()) ReadOnlyRow("Distance", units.length(relation.distance))
+            relation.angle?.let { ReadOnlyRow(Language.spoken.angle(), units.angle(it)) }
+            if (!relation.meets()) ReadOnlyRow(Language.spoken.distance(), units.length(relation.distance))
         } ?: TotalLength(selection)
         // Their count is the inspector's title already: what they measure together, as a chain double-clicked does.
         else -> TotalLength(selection)
@@ -1313,7 +1324,7 @@ private fun VerticesInspector(session: Session, selection: Selection.Vertices) {
         }
         else -> {
             val points = selection.vertices.map { session.view.shown.asDrawn(it).position }
-            if (points.size == 2) ReadOnlyRow("Distance", units.length(points[0].distanceTo(points[1])))
+            if (points.size == 2) ReadOnlyRow(Language.spoken.distance(), units.length(points[0].distanceTo(points[1])))
             val middle = points.fold(Vec3.ZERO, Vec3::plus) / points.size.toDouble()
             ReadOnlyRow(if (points.size == 2) MIDPOINT else CENTROID, pointText(middle, units))
             // Three fix a plane, where they are not on one line: which way it faces.
@@ -1326,24 +1337,24 @@ private fun VerticesInspector(session: Session, selection: Selection.Vertices) {
 }
 
 // What the inspector calls the middles and directions it reads off picks.
-private const val CENTROID = "Centroid"
-private const val MIDPOINT = "Midpoint"
-private const val TOTAL_LENGTH = "Total length"
-private const val CENTRE = "Centre"
+private val CENTROID: String get() = Language.spoken.centroid()
+private val MIDPOINT: String get() = Language.spoken.midpoint()
+private val TOTAL_LENGTH: String get() = Language.spoken.totalLength()
+private val CENTRE: String get() = Language.spoken.centre()
 
 // What a reading shows while it is still being measured.
 private const val MEASURING = "…"
-private const val LOCAL_NORMAL = "Normal to its sketch"
-private const val NORMAL = "Normal"
-private const val PLANE_NORMAL = "Plane normal"
+private val LOCAL_NORMAL: String get() = Language.spoken.normalToItsSketch()
+private val NORMAL: String get() = Language.spoken.normal()
+private val PLANE_NORMAL: String get() = Language.spoken.planeNormal()
 
 /** Picks of several kinds: for two, the angle between them where they have one, and the distance between them where it is one. */
 @Composable
 private fun MixedInspector(session: Session, selection: Selection.Mixed) {
     val picks = selection.each().takeIf { it.size == 2 } ?: return
     val measured = between(session.view.shown.asDrawn(picks[0]), session.view.shown.asDrawn(picks[1]), Units.shown)
-    if (measured.isNotEmpty()) Heading("Measures")
-    measured.forEach { ReadOnlyRow(if (it is Annotation.Angle) "Angle" else "Distance", it.text) }
+    if (measured.isNotEmpty()) Heading(Language.spoken.measures())
+    measured.forEach { ReadOnlyRow(if (it is Annotation.Angle) Language.spoken.angle() else Language.spoken.distance(), it.text) }
 }
 
 /** A value to read, not to edit, on the inspector's grid. */
@@ -1359,13 +1370,13 @@ internal fun ReadOnlyRow(label: String, value: String) {
 const val READING = "reading"
 
 // A face's own sizes, in the order its main sizes come.
-private val FACE_SIDES = listOf("Width", "Height")
+private val FACE_SIDES get() = listOf(Language.spoken.width(), Language.spoken.height())
 
 /** Marks the link from a picked face to what made it. */
 const val MADE_BY = "made-by"
 
 // Sweeps a pair of stops from one to the other and back, the parts moving with it.
-private const val SWEEP = "Sweep between stops"
+private val SWEEP: String get() = Language.spoken.sweepBetweenStops()
 
 /**
  * How often the panels composed what they show: work counted, as a test asks that a drag elsewhere composes none of it
@@ -1391,14 +1402,14 @@ private fun PartPatternSection(session: Session, pattern: PartPattern) {
     when (val way = pattern.way) {
         is PatternWay.Row -> {
             PatternCountField(way.count) { set(way.copy(count = it)) }
-            NumberField("Spacing", way.spacing, lengths, { set(way.copy(spacing = it)) })
+            NumberField(Language.spoken.spacing(), way.spacing, lengths, { set(way.copy(spacing = it)) })
         }
         is PatternWay.Round -> {
             PatternCountField(way.count) { set(way.copy(count = it)) }
-            NumberField("Angle", way.angle, expressionCheck(emptyMap(), Dimension.ANGLE), { set(way.copy(angle = it)) })
+            NumberField(Language.spoken.angle(), way.angle, expressionCheck(emptyMap(), Dimension.ANGLE), { set(way.copy(angle = it)) })
         }
         is PatternWay.Mirror -> {
-            ReadOnlyRow("Across", acrossName(way.normal))
+            ReadOnlyRow(Language.spoken.across(), acrossName(way.normal))
             NumberField("At", way.at, lengths, { set(way.copy(at = it)) })
         }
     }
@@ -1407,14 +1418,14 @@ private fun PartPatternSection(session: Session, pattern: PartPattern) {
     TextButton(onClick = { session.view.pickingForParts = if (picking) null else pattern.name }) {
         Text(
             when {
-                picking -> "Picking"
-                pattern.way is PatternWay.Mirror -> "Pick a flat face to mirror in"
-                else -> "Pick a face or an edge to repeat along or round"
+                picking -> Language.spoken.picking()
+                pattern.way is PatternWay.Mirror -> Language.spoken.pickAFlatFaceToMirror()
+                else -> Language.spoken.pickAFaceOrAnEdge()
             },
         )
     }
     InspectorButtons {
-        DeleteButton("Dissolve ${pattern.name}; its copies stay as instances") {
+        DeleteButton(Language.spoken.dissolveItsCopiesStayAsInstances(pattern.name)) {
             session.changeDocument(session.document.dissolvingPattern(pattern.name))
         }
     }
@@ -1423,7 +1434,7 @@ private fun PartPatternSection(session: Session, pattern: PartPattern) {
 /** How many places a pattern has, set to a whole number from 1 to [MAX_PATTERN]. */
 @Composable
 private fun PatternCountField(count: Int, set: (Int) -> Unit) {
-    NumberField("Count", count.toString(), expressionCheck(emptyMap(), Dimension.NONE), { written ->
+    NumberField(Language.spoken.count(), count.toString(), expressionCheck(emptyMap(), Dimension.NONE), { written ->
         val value = (evaluateExpression(written, emptyMap()) as? Checked.Accepted)?.value?.value
         value?.let { kotlin.math.round(it).toInt() }?.takeIf { n -> n in 1..MAX_PATTERN }?.let(set)
     })
@@ -1439,7 +1450,7 @@ private fun acrossName(normal: List<Double>): String {
 }
 
 /** What a part made reflected says in the inspector. */
-const val REFLECTED_TIP = "A mirror image: made as its elements make it, then reflected in its own YZ plane"
+val REFLECTED_TIP: String get() = Language.spoken.aMirrorImageMadeAsIts()
 
 // How near a mirror's normal lies to an axis to be named by it.
 private const val SQUARE_TO_AXIS = 1e-9

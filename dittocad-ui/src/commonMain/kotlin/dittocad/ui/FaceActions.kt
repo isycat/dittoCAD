@@ -89,7 +89,7 @@ private fun referenceOf(face: FaceKey) = FaceReference(face.name.value)
 
 // What a face is pressed or pulled, or turned, by when the action makes the move, before a value is typed.
 private const val PRESS_DISTANCE = "5 mm"
-private const val TURN_ANGLE = "10 deg"
+private val TURN_ANGLE: String get() = Language.spoken.t10Deg2()
 
 /**
  * The rings that tilt flat [face], picked alone, once Rotate is asked for it (owner, 2026-11-18): about its own two

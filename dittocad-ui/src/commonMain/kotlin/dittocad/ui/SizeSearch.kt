@@ -331,5 +331,5 @@ private fun Session.sizeFound(feature: FeatureId, with: (Feature, Double) -> Fea
 internal fun Session.searchingFor(feature: FeatureId): String? = SIZE_SEARCHING.takeIf { view.fixWorking == feature }
 
 /** What a fix that searches for a size says as it starts, and as it writes back the size found. */
-const val SIZE_SEARCHING = "Trying sizes until it holds"
-const val SIZE_FOUND = "Set to the furthest size that holds"
+val SIZE_SEARCHING: String get() = Language.spoken.tryingSizesUntilItHolds()
+val SIZE_FOUND: String get() = Language.spoken.setToTheFurthestSizeThat()

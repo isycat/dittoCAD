@@ -364,8 +364,8 @@ private fun startOf(numbers: Numbers, sketched: SketchedProfile?, frame: Frame, 
     val out = frame.z * wayOf(distance)
     val startsOn = when (extrude.profile) {
         is ProfileDefinition.Sketched -> if (sketched == null) NO_SKETCH else null
-        is ProfileDefinition.Face -> "It starts on the face it follows: move the face to move it"
-        is ProfileDefinition.Frozen -> "It starts where its face was when it was unlinked"
+        is ProfileDefinition.Face -> Language.spoken.itStartsOnTheFaceIt()
+        is ProfileDefinition.Frozen -> Language.spoken.itStartsWhereItsFaceWas()
         is ProfileDefinition.Drawn -> if (runsItsDistance) null else NO_DISTANCE
     }
     if (startsOn != null) return Handle(HandleName.START, middle, -out, abs(distance), Moves.Not(startsOn), start = true)
@@ -759,17 +759,17 @@ object HandleName {
     const val FACING = HandleNames.FACING
 
     /** The handle that extends or cuts a face no face move moves yet. */
-    const val FACE_MOVE = "Extend or cut"
+    val FACE_MOVE: String get() = Language.spoken.extendOrCut()
 
     // A revolve's or a pattern's angle, a pattern's spacing and count, a shell's walls: named as the inspector names them.
-    const val ANGLE = "Angle"
-    const val SPACING = "Spacing"
-    const val COUNT = "Count"
-    const val THICKNESS = "Thickness"
+    val ANGLE: String get() = Language.spoken.angle()
+    val SPACING: String get() = Language.spoken.spacing()
+    val COUNT: String get() = Language.spoken.count()
+    val THICKNESS: String get() = Language.spoken.thickness()
 
     /** A sweep's end, which sets how far along its path it is carried (owner report 275). */
-    const val PORTION = "Portion"
-    const val START = "Start"
+    val PORTION: String get() = Language.spoken.portion()
+    val START: String get() = Language.spoken.start()
     const val WIDTH = HandleNames.WIDTH
     const val HEIGHT = HandleNames.HEIGHT
     const val WIDTH_START = HandleNames.WIDTH_START
@@ -777,40 +777,40 @@ object HandleName {
     const val RADIUS = HandleNames.RADIUS
 
     /** A prism's wall, by its number round from its first corner: it sets the radius, as every wall moves alike. */
-    const val SIDE = "Side"
+    val SIDE: String get() = Language.spoken.side()
 
     /** The move handle's arrows, by the coordinate of the origin each sets, named as the inspector names them. */
-    val ORIGIN = listOf("Origin x", "Origin y", "Origin z")
+    val ORIGIN get() = listOf(Language.spoken.originX(), Language.spoken.originY(), Language.spoken.originZ())
 
     /** The arrows that move a thing, by its own axis each runs along: each sets its location along it. */
     val LOCATION = HandleNames.LOCATION
 
     /** The move handle's one arrow of a plane through three points, along the plane's own normal. */
-    const val ALONG_NORMAL = "Along its normal"
+    val ALONG_NORMAL: String get() = Language.spoken.alongItsNormal()
 
     /** The move handle's point, which moves a thing along all three axes at once. */
-    const val ORIGIN_POINT = "Location"
+    val ORIGIN_POINT: String get() = Language.spoken.location()
 
     /** The move tool's rings, by the thing's own axis each turns it about. */
-    val TURN = listOf("Rotate about x", "Rotate about y", "Rotate about z")
+    val TURN get() = listOf(Language.spoken.rotateAboutX(), Language.spoken.rotateAboutY(), Language.spoken.rotateAboutZ())
 
     /** The move tool's one ring about the edge, round face's axis or construction line picked. */
-    const val TURN_ABOUT_LINE = "Rotate about the line picked"
-    const val SCALE = "Scale about its origin"
+    val TURN_ABOUT_LINE: String get() = Language.spoken.rotateAboutTheLinePicked()
+    val SCALE: String get() = Language.spoken.scaleAboutItsOrigin()
 
     /** The move handle's squares, by the axis each is square to: each moves the origin in the plane of the other two. */
-    val MOVE_IN = listOf("Move in YZ", "Move in XZ", "Move in XY")
+    val MOVE_IN get() = listOf(Language.spoken.moveInYz(), Language.spoken.moveInXz(), Language.spoken.moveInXy())
 }
 
 // A press-pull starts from where its face is; its distance is written to the micrometre.
 private const val NOTHING = "0 mm"
 
-internal const val FORMULA = "A formula sets it: edit the formula to change it"
-private const val NO_SKETCH = "Its sketch is not there"
+internal val FORMULA: String get() = Language.spoken.aFormulaSetsItEditThe()
+private val NO_SKETCH: String get() = Language.spoken.itsSketchIsNotThere()
 
 /** What [Handle.gizmoAxis] is for an arrow along a plane's own normal, or a ring about a line, none of the model's axes. */
 const val ALONG_ITS_NORMAL = 3
-private const val NO_DISTANCE = "It runs without end or up to a plane or a face: its distance does not apply"
+private val NO_DISTANCE: String get() = Language.spoken.itRunsWithoutEndOrUp()
 private const val HALF = 0.5
 internal const val AXIS_COUNT = 3
 

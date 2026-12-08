@@ -94,7 +94,7 @@ fun extension(sketch: SketchDefinition, solved: SolvedSketch, curve: SketchCurve
     val drawn = sketch.curvesById[curve] ?: return null
     val ends = endsOf(drawn) ?: return Extension.Refused(
         "$NOT_EXTENDED: ${if (drawn is SketchCurve.Circle) "a circle has no end" else "a formula draws it"}",
-        if (drawn is SketchCurve.Circle) "Split it first, then extend a piece" else "Change its formula instead",
+        if (drawn is SketchCurve.Circle) Language.spoken.splitItFirstThenExtendA() else Language.spoken.changeItsFormulaInstead(),
     )
     return reach(sketch, solved, drawn, ends, at)
 }
@@ -120,7 +120,7 @@ private fun reach(
     val own = (curve as? SketchCurve.Spline)?.takeIf { it.id !in solved.geometry.wholes }?.let { solved.geometry.splines[it.id] }
     val ending = Ending(if (atEnd) ends.second else ends.first, start, end, atEnd, own)
     if (sketch.curves.any { it.id != curve.id && ending.moving in it.points }) {
-        return Extension.Refused("$NOT_EXTENDED: that end is joined to another curve", "Click nearer its free end, or trim the other curve")
+        return Extension.Refused(Language.spoken.thatEndIsJoinedToAnother(NOT_EXTENDED), Language.spoken.clickNearerItsFreeEndOr())
     }
     val way = own?.let { Shape.Bent(it.extendedTo(it.to + (it.to - it.from) * RUN_ON).extendedTo(it.from - (it.to - it.from) * RUN_ON)) }
         ?: wayOn(curve, solved) ?: return null
@@ -148,7 +148,7 @@ private fun along(sketch: SketchDefinition, solved: SolvedSketch, curve: SketchC
         .minByOrNull { onward(it.place) }
     val whole = (way as? Shape.Bent)?.spline
     val to = next?.place ?: whole?.takeIf { own == null }?.let { if (from > other) it.to else it.from }
-        ?: return Extension.Refused("$NOT_EXTENDED: no curve crosses its way on", "Draw the curve it should reach first")
+        ?: return Extension.Refused(Language.spoken.noCurveCrossesItsWayOn(NOT_EXTENDED), Language.spoken.drawTheCurveItShouldReach())
     val piece = whole?.takeIf { own == null }?.let {
         if (ending.atEnd) listOf(way.placeOf(ending.start), to) else listOf(to, way.placeOf(ending.end))
     }
@@ -187,8 +187,8 @@ fun SketchDefinition.heldAgainst(extension: Extension.To): List<SketchConstraint
 fun extendDropped(dropped: List<SketchConstraint>): String? = dropped.takeIf { it.isNotEmpty() }?.let { held ->
     val names = held.map {
         when (it) {
-            is SketchConstraint.Fixed -> "Fix"
-            is SketchConstraint.Equal -> "Equal"
+            is SketchConstraint.Fixed -> Language.spoken.fix()
+            is SketchConstraint.Equal -> Language.spoken.equal()
             else -> "dimension"
         }
     }.distinct()
@@ -240,7 +240,7 @@ private fun crossingsOf(sketch: SketchDefinition, solved: SolvedSketch, curve: S
         way.meetings(them).filter(them::near).map { Cut(way.placeOf(it), it, other.id, null) }
     }
 
-internal const val NOT_EXTENDED = "That curve was not extended"
+internal val NOT_EXTENDED: String get() = Language.spoken.thatCurveWasNotExtended()
 
 // A spline of its own shape runs on past each end as far again as its own parameters run, for an extend to find what it reaches.
 private const val RUN_ON = 1.0
@@ -253,14 +253,14 @@ private const val GONE = 1e-6
 
 /** Why a split at [at] was not made, there being no curve there where [none], else at the curve's end; and what to do instead. */
 fun notSplit(at: Vec3, none: Boolean) = Problem(
-    if (none) "There is no curve there to split" else "That curve was not split: that is its end",
+    if (none) Language.spoken.thereIsNoCurveThereTo() else Language.spoken.thatCurveWasNotSplitThat(),
     at = listOf(at),
-    remedy = if (none) "Click on a curve where it should part" else "Click inside the curve, away from its ends",
+    remedy = if (none) Language.spoken.clickOnACurveWhereIt() else Language.spoken.clickInsideTheCurveAwayFrom(),
 )
 
 /** Why an extend at [at] was not made, there being no curve there; and what to do instead. */
 fun noCurveToExtend(at: Vec3) =
-    Problem("There is no curve there to extend", at = listOf(at), remedy = "Click on a curve near the end to lengthen")
+    Problem(Language.spoken.thereIsNoCurveThereTo2(), at = listOf(at), remedy = Language.spoken.clickOnACurveNearThe())
 
 /** Why [refused] was not made, at [at]. */
 fun notExtended(refused: Extension.Refused, at: Vec3) = Problem(refused.why, at = listOf(at), remedy = refused.remedy)

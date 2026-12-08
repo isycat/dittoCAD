@@ -20,7 +20,15 @@ import dittocad.model.evaluation.lineOfEdge
  * the scale tool's arrow. Scale is a tool of its own, never a mode of the move tool: a move keeps every size, a scale
  * changes them all.
  */
-enum class ToolHandle(val title: String) { MOVE("Move"), ROTATE("Rotate"), SCALE("Scale") }
+enum class ToolHandle(private val titleSaid: () -> String) {
+    MOVE({ Language.spoken.move() }),
+    ROTATE({ Language.spoken.rotate() }),
+    SCALE({ Language.spoken.scale() }),
+    ;
+
+    /** The words, in the language spoken now. */
+    val title: String get() = titleSaid()
+}
 
 /**
  * The move tool, open on [movers]: it sets where each stands, its location and rotation, never its origin (owner,

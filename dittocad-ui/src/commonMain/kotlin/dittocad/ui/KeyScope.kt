@@ -14,17 +14,27 @@ import androidx.compose.ui.graphics.vector.ImageVector
  * binding of the same keys everywhere. Two bindings of the same keys conflict only where their scopes meet. A mode joins
  * as an entry: its name, its icon, and when it is on; the entries go from the most particular to everywhere, last.
  */
-enum class KeyScope(val title: String, val icon: ImageVector, val isOn: (Workspace) -> Boolean, val ofPicks: Boolean = false) {
-    BUG_REPORT("In a bug report", Icons.Outlined.BugReport, { it.reporting?.draft != null }),
-    FILE_PICKER("In the file picker", Icons.Outlined.FolderOpen, { it.picking }),
-    MOVE_TOOL("In a tool", Icons.Outlined.OpenWith, { it.front?.toolOpen == true }),
-    SKETCH("In a sketch", Icons.Outlined.Draw, { it.front?.view?.sketch?.feature != null }),
-    MOVABLE_PICKED("With something to move picked", Icons.Outlined.ControlCamera, { it.front?.movesPicked() == true }, ofPicks = true),
-    ROTATABLE_PICKED("With something to rotate or scale picked", Icons.Outlined.ControlCamera, {
+enum class KeyScope(
+    private val titleSaid: () -> String,
+    val icon: ImageVector,
+    val isOn: (Workspace) -> Boolean,
+    val ofPicks: Boolean = false,
+) {
+    BUG_REPORT({ Language.spoken.inABugReport() }, Icons.Outlined.BugReport, { it.reporting?.draft != null }),
+    FILE_PICKER({ Language.spoken.inTheFilePicker() }, Icons.Outlined.FolderOpen, { it.picking }),
+    MOVE_TOOL({ Language.spoken.inATool() }, Icons.Outlined.OpenWith, { it.front?.toolOpen == true }),
+    SKETCH({ Language.spoken.inASketch() }, Icons.Outlined.Draw, { it.front?.view?.sketch?.feature != null }),
+    MOVABLE_PICKED({ Language.spoken.withSomethingToMovePicked() }, Icons.Outlined.ControlCamera, {
+        it.front?.movesPicked() == true
+    }, ofPicks = true),
+    ROTATABLE_PICKED({ Language.spoken.withSomethingToRotateOrScale() }, Icons.Outlined.ControlCamera, {
         it.front?.canRotate() == true
     }, ofPicks = true),
-    ALL("Everywhere", Icons.Outlined.Public, { true }),
+    ALL({ Language.spoken.everywhere() }, Icons.Outlined.Public, { true }),
     ;
+
+    /** The words, in the language spoken now. */
+    val title: String get() = titleSaid()
 
     companion object {
         /** Scopes as the keymap keeps them: their names, comma-separated. */

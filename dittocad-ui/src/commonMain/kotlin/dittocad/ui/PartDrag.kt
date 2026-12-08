@@ -168,7 +168,7 @@ private fun Session.dragAssembly(drag: PartDrag, seen: Vec3, pass: Boolean, turn
     val name = document.assembly(assembly).name
     val holder = document.joints.firstOrNull { !it.holds.stops && ((it.a.part in inside) != (it.b.part in inside)) }
     if (holder != null) {
-        view.partDragSays = name to "Joined to a part outside it: open it to drag its parts"
+        view.partDragSays = name to Language.spoken.joinedToAPartOutsideIt()
         return
     }
     // Moved where the pointer is, or, with Ctrl held, turned about the view's direction through its middle as a part is.
@@ -176,7 +176,7 @@ private fun Session.dragAssembly(drag: PartDrag, seen: Vec3, pass: Boolean, turn
     val next = inside.associateWith { motion after Joining.placementOf(document, it) }
     val hit = if (pass) null else runsIntoOutside(drag, inside, next, bodies)
     drag.blocked = hit != null
-    view.partDragSays = name to (hit?.let { "Stopped: runs into ${document.part(it.second).name}. $HOLD_TO_PASS" } ?: HOLD_TO_PASS)
+    view.partDragSays = name to (hit?.let { Language.spoken.stoppedRunsInto(document.part(it.second).name, HOLD_TO_PASS) } ?: HOLD_TO_PASS)
     if (hit == null) {
         placeDragged(drag, next)
         // Held where the pointer is, however it turned.
@@ -260,7 +260,7 @@ private fun Session.turnPart(
     drag.blocked = hit != null
     view.partDragSays =
         "Turning ${document.part(drag.part).name}" to
-        (hit?.let { "Stopped: runs into ${document.part(it.second).name}. $HOLD_TO_PASS" } ?: HOLD_TO_PASS)
+        (hit?.let { Language.spoken.stoppedRunsInto(document.part(it.second).name, HOLD_TO_PASS) } ?: HOLD_TO_PASS)
     if (hit == null) {
         drag.grabbed = turned.inverse().point(seenFrom.point(seen))
         placeDragged(drag, next)
@@ -283,8 +283,8 @@ private fun Session.partDragWords(
     val note = when {
         passing && within.isNotEmpty() -> "$PASSING: in ${within.joinToString(", ") { document.part(it).name }}"
         passing -> PASSING
-        hit != null -> "Stopped: runs into ${document.part(hit.second).name}. $HOLD_TO_PASS"
-        else -> "$HOLD_TO_PASS, Ctrl to turn"
+        hit != null -> Language.spoken.stoppedRunsInto2(document.part(hit.second).name, HOLD_TO_PASS)
+        else -> Language.spoken.ctrlToTurn(HOLD_TO_PASS)
     }
     return said to note
 }
@@ -343,8 +343,8 @@ private const val SNAP_PIXELS = 12.0
 private const val MILLIMETRES_PER_PIXEL = 0.25
 
 // What a part dragged says of passing through others, which holding Alt does while it is held.
-private const val HOLD_TO_PASS = "Hold Alt to pass through parts"
-private const val PASSING = "Passing through parts"
+private val HOLD_TO_PASS: String get() = Language.spoken.holdAltToPassThroughParts()
+private val PASSING: String get() = Language.spoken.passingThroughParts()
 
 // A view this near edge-on to a drag's plane moves nothing.
 private const val EDGE_ON = 1e-6

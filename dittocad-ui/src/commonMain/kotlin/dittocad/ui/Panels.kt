@@ -69,9 +69,13 @@ import com.isycat.compose.components.outerShadow
 enum class Side { LEFT, RIGHT }
 
 /** The panels that float over the viewport, each with its icon and where it starts. */
-enum class Panel(val title: String, val icon: ImageVector, val start: PanelPlace) {
-    ELEMENTS("Elements", Icons.Outlined.AccountTree, PanelPlace(Side.LEFT, collapsed = false, width = 272.dp)),
-    INSPECTOR("Inspector", Icons.Outlined.Tune, PanelPlace(Side.RIGHT, collapsed = false, width = 320.dp)),
+enum class Panel(private val titleSaid: () -> String, val icon: ImageVector, val start: PanelPlace) {
+    ELEMENTS({ Language.spoken.elements() }, Icons.Outlined.AccountTree, PanelPlace(Side.LEFT, collapsed = false, width = 272.dp)),
+    INSPECTOR({ Language.spoken.inspector() }, Icons.Outlined.Tune, PanelPlace(Side.RIGHT, collapsed = false, width = 320.dp)),
+    ;
+
+    /** The words, in the language spoken now. */
+    val title: String get() = titleSaid()
 }
 
 /**

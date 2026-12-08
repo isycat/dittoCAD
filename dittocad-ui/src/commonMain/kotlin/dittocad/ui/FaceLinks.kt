@@ -116,11 +116,11 @@ fun Session.describe(link: FaceLink): String {
     val maker = part.featureOrNull(makerOf(FaceName(link.made)))?.name
     val body = part.featureOrNull(link.body.creator)?.let { bodyName(this, link.body.value) }
     // Named by its side where it has one, as a person says it: "the top face of plate".
-    val face = sideOf(link)?.let { "the $it face" } ?: "a face"
+    val face = sideOf(link)?.let { Language.spoken.theFace(it) } ?: Language.spoken.aFace()
     return when {
-        maker == null || body == null -> "a face not there now"
+        maker == null || body == null -> Language.spoken.aFaceNotThereNow()
         maker == body -> "$face of $body"
-        else -> "$face $maker made on $body"
+        else -> Language.spoken.madeOn(face, maker, body)
     }
 }
 

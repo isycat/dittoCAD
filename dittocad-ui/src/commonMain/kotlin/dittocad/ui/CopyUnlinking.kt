@@ -13,7 +13,7 @@ fun Session.unlinkableCopies(pattern: FeatureId): List<Int> =
 
 /** Each copy of [pattern]'s that Unlink can make a feature of its own, as one of the links it offers. */
 fun Session.copyChoices(pattern: FeatureId): List<LinkChoice> = unlinkableCopies(pattern).map { place ->
-    LinkChoice("${part.feature(pattern).name}: copy $place") { unlinkCopy(pattern, place) }
+    LinkChoice(Language.spoken.copy2(part.feature(pattern).name, place)) { unlinkCopy(pattern, place) }
 }
 
 /** The copy volume [body] is, where a pattern made it and it can be unlinked now, as Unlink offers it. */

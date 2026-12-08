@@ -3,7 +3,7 @@ package dittocad.ui
 import dittocad.model.evaluation.unlinkingFeature
 
 /** Make independent, as menus, the palette and the key settings name it. */
-const val MAKE_INDEPENDENT_TITLE = "Make independent"
+val MAKE_INDEPENDENT_TITLE: String get() = Language.spoken.makeIndependent()
 
 /**
  * Whether what is selected is an instance that can be made a thing of its own: a linked copy of a feature, as Clone for

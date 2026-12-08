@@ -103,7 +103,7 @@ internal class FaceDrag(
     fun made(evaluator: Evaluator, limit: Long): String {
         val (result, ms, why) = outcome(evaluator, limit)
         // One line per placed instance of the part: itself and each linked copy, the point placed in world millimetres.
-        val instances = listOf(part) + document.linkedTo[part.id].orEmpty().mapNotNull { id -> document.parts.firstOrNull { it.id == id } }
+        val instances = listOf(part) + document.linkedTo[part.id].orEmpty().mapNotNull { id -> document.partsById[id] }
         return instances.joinToString("\n") { instance ->
             val world = inside?.let { Joining.placementOf(document, instance.id).point(it) }
             listOf(

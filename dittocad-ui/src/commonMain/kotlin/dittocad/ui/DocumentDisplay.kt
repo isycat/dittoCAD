@@ -23,10 +23,14 @@ internal fun DecimalsRow(session: Session) {
     val places = session.document.decimals
     Row(verticalAlignment = Alignment.CenterVertically) {
         // The count and its buttons stand at the row's end, as every value does.
-        FieldLabel("Decimals", Modifier.weight(1f))
-        PanelButton(Icons.Outlined.Remove, "Fewer decimals", enabled = places > Document.DECIMALS) { session.showDecimals(places - 1) }
+        FieldLabel(Language.spoken.decimals(), Modifier.weight(1f))
+        PanelButton(Icons.Outlined.Remove, Language.spoken.fewerDecimals(), enabled = places > Document.DECIMALS) {
+            session.showDecimals(places - 1)
+        }
         Text("$places", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 8.dp))
-        PanelButton(Icons.Outlined.Add, "More decimals", enabled = places < Document.MOST_DECIMALS) { session.showDecimals(places + 1) }
+        PanelButton(Icons.Outlined.Add, Language.spoken.moreDecimals(), enabled = places < Document.MOST_DECIMALS) {
+            session.showDecimals(places + 1)
+        }
     }
 }
 

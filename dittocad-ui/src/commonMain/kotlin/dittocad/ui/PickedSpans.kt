@@ -41,7 +41,9 @@ internal fun Session.setPickedSpan(size: DrivenSize, expression: String) {
     val shown = size.annotation
     val current = lengthOf(shown) ?: return
     val move = pickedBodies().firstNotNullOfOrNull { moveOf(it, shown) }
-        ?: return refuse(Problem("${size.label} cannot be $expression: $NOTHING_ENDS", remedy = "Pick a face that ends it, and size that"))
+        ?: return refuse(
+            Problem(Language.spoken.cannotBe3(size.label, expression, NOTHING_ENDS), remedy = Language.spoken.pickAFaceThatEndsIt()),
+        )
     setMoved(move, size.label, expression, current)
 }
 
@@ -106,6 +108,6 @@ private fun Session.spanEnd(body: String, span: Annotation.Span): SpanMove? {
     return at(span.from, span.to) ?: at(span.to, span.from)
 }
 
-private const val PICKED_SPAN = "picked span"
+private val PICKED_SPAN: String get() = Language.spoken.pickedSpan()
 private const val ON_END = 1e-6
-private const val NOTHING_ENDS = "no face square to it ends it, so nothing moves along it"
+private val NOTHING_ENDS: String get() = Language.spoken.noFaceSquareToItEnds()

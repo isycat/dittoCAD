@@ -103,7 +103,7 @@ private fun RowScope.PartActions(workspace: Workspace, session: Session) {
     if (making) CreateActions(workspace, session)
     val actions = aFrameLater {
         workspace.offers.now(workspace).map { (command, look) ->
-            Offered(command.id, checkNotNull(look.icon) { "${command.id} is offered by the selection without an icon" }, look.title)
+            Offered(command.id, checkNotNull(look.icon) { Language.spoken.isOfferedByTheSelectionWithout(command.id) }, look.title)
         }
     }
     if (actions.isEmpty()) return
@@ -197,7 +197,7 @@ const val SELECTION_ACTIONS = "selection-actions"
 /** How tall the action bar stands. */
 val ACTION_BAR_HEIGHT = 48.dp
 
-private const val MOVE = "Move"
+private val MOVE: String get() = Language.spoken.move()
 private val GRIP_WIDTH = 20.dp
 private val GRIP_ICON = 20.dp
 private val DIVIDER = 28.dp

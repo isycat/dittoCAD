@@ -160,9 +160,9 @@ fun Session.cancelCut() {
 }
 
 /** What the cut tool says while it waits for what to cut with. */
-const val PICK_CUTTER = "Pick a plane, a flat face or a profile to cut with"
+val PICK_CUTTER: String get() = Language.spoken.pickAPlaneAFlatFace()
 
-private const val CUTTING_PLANE = "cutting plane"
+private val CUTTING_PLANE: String get() = Language.spoken.cuttingPlane()
 private const val CUT_NAME = "cut"
 
 // How far a profile's cut would run were it not through all: the extrusion's size, kept for when it is set to one.

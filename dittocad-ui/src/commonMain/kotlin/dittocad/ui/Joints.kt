@@ -152,10 +152,10 @@ internal fun Session.jointFailures(): List<Failure> {
         val joint = joints.getOrNull(index) ?: return@mapNotNull null
         val at = jointFacesAt(joint)
         Failure(
-            "${joint.name} does not hold",
-            problem.message,
+            Language.spoken.doesNotHold(joint.name),
+            FailureWords.said(problem.message),
             at = at,
-            hint = problem.remedy,
+            hint = problem.remedy?.let(FailureWords::said),
             fixes = listOfNotNull(
                 Fix("Remove ${joint.name}", FixRole.DELETE) { setJoints(joints.filterIndexed { other, _ -> other != index }) },
             ),
@@ -328,9 +328,9 @@ internal class JointPlacing private constructor(
     }
 }
 
-private const val JOINT = "Joint"
-private const val SLIDE = "Slide stops"
-private const val TURN = "Turn stops"
+private val JOINT: String get() = Language.spoken.joint()
+private val SLIDE: String get() = Language.spoken.slideStops()
+private val TURN: String get() = Language.spoken.turnStops()
 
 // Directions this near one way are one.
 private const val SQUARE = 1e-6

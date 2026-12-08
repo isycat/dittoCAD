@@ -49,11 +49,11 @@ fun SketchEditor(session: Session, feature: FeatureId, sketch: SketchDefinition)
     val open = session.view.sketch.feature == feature
     // How defined it is; while it is open, the inspector shows it at its top, where a click lists what can still move.
     when {
-        solved == null -> Caption("Not solved")
+        solved == null -> Caption(Language.spoken.notSolved())
         !open -> Caption(freedomText(solved))
     }
     solved?.let { Caption(regionsText(it.regions)) }
-    if (!open) Button(onClick = { session.openSketch(feature) }, Modifier.padding(vertical = 8.dp)) { Text("Edit sketch") }
+    if (!open) Button(onClick = { session.openSketch(feature) }, Modifier.padding(vertical = 8.dp)) { Text(Language.spoken.editSketch()) }
     // Where it is drawn: in a sketch it is part of, on a face it follows, on a plane through the origin; moved from
     // there by its origin, in the axes of what it is on.
     val parent = sketch.parent?.let { id -> session.part.featureOrNull(id) }
@@ -61,16 +61,16 @@ fun SketchEditor(session: Session, feature: FeatureId, sketch: SketchDefinition)
     val face = sketch.faceLink?.let(session::describe)
         ?: sketch.face?.let { session.describe(FaceLink(BodyId(makerOf(FaceName(it.value)).value), it.value)) }
     when {
-        parent != null -> Caption("Drawn in the sketch ${parent.name}, which it moves with", Modifier.padding(vertical = 4.dp))
+        parent != null -> Caption(Language.spoken.drawnInTheSketchWhichIt(parent.name), Modifier.padding(vertical = 4.dp))
         face != null -> {
-            Caption("Drawn on $face, which it follows as the part changes", Modifier.padding(vertical = 4.dp))
+            Caption(Language.spoken.drawnOnWhichItFollowsAs(face), Modifier.padding(vertical = 4.dp))
             TextButton(onClick = {
                 session.editSketch(feature) { it.copy(face = null, faceLink = null) }
-            }) { Text("Draw it on a plane instead") }
+            }) { Text(Language.spoken.drawItOnAPlaneInstead()) }
         }
     }
-    Heading("Constraints")
-    if (sketch.constraints.isEmpty()) Caption("None")
+    Heading(Language.spoken.constraints())
+    if (sketch.constraints.isEmpty()) Caption(Language.spoken.none())
     val names = SketchNames(sketch, solved)
     sketch.constraints.indices.forEach { index ->
         key(index) { ConstraintRow(session, feature, sketch, solved, names, index, editable = false) }
@@ -85,7 +85,7 @@ const val REGIONS_SECTION = "regions-section"
 internal fun RegionsSection(session: Session, feature: FeatureId, solved: SolvedSketch, picked: List<String>) {
     val measures = measuresOf(regionsOf(solved).filter { it.name in picked })
     Column(Modifier.testTag(REGIONS_SECTION)) {
-        Heading(if (picked.size == 1) "Region" else "${picked.size} regions")
+        Heading(if (picked.size == 1) Language.spoken.region() else "${picked.size} regions")
         // As many to a line as the panel holds, the rest on the next: none is ever cut off.
         FlowRow(
             Modifier.padding(vertical = 8.dp),
@@ -99,9 +99,9 @@ internal fun RegionsSection(session: Session, feature: FeatureId, solved: Solved
             }
         }
         // What they measure, to read, under what can be made of them (docs/ux-standards.md §13).
-        ReadOnlyRow("Area", Units.shown.area(measures.area))
-        ReadOnlyRow("Perimeter", Units.shown.length(measures.perimeter))
-        ReadOnlyRow("Holes", "${measures.holes}")
+        ReadOnlyRow(Language.spoken.area(), Units.shown.area(measures.area))
+        ReadOnlyRow(Language.spoken.perimeter(), Units.shown.length(measures.perimeter))
+        ReadOnlyRow(Language.spoken.holes(), "${measures.holes}")
     }
 }
 
@@ -111,14 +111,14 @@ internal fun RegionsSection(session: Session, feature: FeatureId, solved: Solved
  */
 fun regionsText(regions: Outcome<List<SketchRegion>>): String = when (regions) {
     is Outcome.Done -> when (val count = regions.value.size) {
-        0 -> "Nothing drawn yet"
-        1 -> "Encloses one region"
-        else -> "Encloses $count regions"
+        0 -> Language.spoken.nothingDrawnYet()
+        1 -> Language.spoken.enclosesOneRegion()
+        else -> Language.spoken.enclosesRegions(count)
     }
     is Outcome.Failed -> if (regions.failure.kind ==
         FailureKind.OPEN_BOUNDARY
     ) {
-        "Encloses no region yet"
+        Language.spoken.enclosesNoRegionYet()
     } else {
         Units.written(regions.failure.said)
     }

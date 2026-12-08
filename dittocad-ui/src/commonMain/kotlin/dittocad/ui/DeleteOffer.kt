@@ -75,10 +75,10 @@ internal fun Session.deleteQuestion(offer: DeleteOffer): Question {
     val count = offer.dependents.size
     val all = offer.features.size + offer.holders.size + count
     return Question(
-        if (count == 1) "1 element builds on ${offer.named}" else "$count elements build on ${offer.named}",
+        if (count == 1) Language.spoken.t1ElementBuildsOn2(offer.named) else Language.spoken.elementsBuildOn(count, offer.named),
         DELETE_QUESTION,
         listOf(
-            Answer("Delete &all $all", default = true) { deleteNow(offer.features + offer.dependents, offer.holders) },
+            Answer(Language.spoken.deleteAll(all), default = true) { deleteNow(offer.features + offer.dependents, offer.holders) },
             Answer(KEEP_THEM) { deleteNow(offer.features, offer.holders) },
             Answer(CANCEL, escape = true) { view.deleteOffer = null },
         ),
@@ -97,5 +97,5 @@ internal fun Session.deleteQuestion(offer: DeleteOffer): Question {
 /** Marks the question a delete with dependents asks, and each feature it names. */
 const val DELETE_QUESTION = "delete-question"
 const val DELETE_DEPENDENT = "delete-dependent"
-private const val KEEP_THEM = "&Keep them"
+private val KEEP_THEM: String get() = Language.spoken.keepThem()
 private val DETAIL_WIDTH = 520.dp

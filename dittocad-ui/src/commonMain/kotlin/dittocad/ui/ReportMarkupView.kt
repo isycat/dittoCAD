@@ -77,18 +77,21 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** A tool of the report's markup bar: its command, name and icon, and the kind of mark it draws (none for select and crop). */
-enum class MarkupTool(val title: String, val icon: ImageVector, val kind: MarkKind?, val keys: String) {
-    SELECT("Select marks", Icons.Outlined.NearMe, null, "S"),
-    CROP("Crop", Icons.Outlined.Crop, null, "C"),
-    PEN("Pen", Icons.Outlined.Draw, MarkKind.PEN, "P"),
-    HIGHLIGHTER("Highlighter", Icons.Outlined.BorderColor, MarkKind.HIGHLIGHTER, "H"),
-    ARROW("Arrow", Icons.Outlined.NorthEast, MarkKind.ARROW, "A"),
-    RECTANGLE("Rectangle", Icons.Outlined.CropSquare, MarkKind.RECTANGLE, "R"),
-    ELLIPSE("Ellipse", Icons.Outlined.RadioButtonUnchecked, MarkKind.ELLIPSE, "E"),
-    TEXT("Text", Icons.Outlined.TextFields, MarkKind.TEXT, "T"),
-    PIXELATE("Pixelate", Icons.Outlined.BlurOn, MarkKind.PIXELATE, "X"),
-    REDACT("Redact", Icons.Outlined.Square, MarkKind.REDACT, "D"),
+enum class MarkupTool(private val titleSaid: () -> String, val icon: ImageVector, val kind: MarkKind?, val keys: String) {
+    SELECT({ Language.spoken.selectMarks() }, Icons.Outlined.NearMe, null, "S"),
+    CROP({ Language.spoken.crop() }, Icons.Outlined.Crop, null, "C"),
+    PEN({ Language.spoken.pen() }, Icons.Outlined.Draw, MarkKind.PEN, "P"),
+    HIGHLIGHTER({ Language.spoken.highlighter() }, Icons.Outlined.BorderColor, MarkKind.HIGHLIGHTER, "H"),
+    ARROW({ Language.spoken.arrow() }, Icons.Outlined.NorthEast, MarkKind.ARROW, "A"),
+    RECTANGLE({ Language.spoken.rectangle() }, Icons.Outlined.CropSquare, MarkKind.RECTANGLE, "R"),
+    ELLIPSE({ Language.spoken.ellipse() }, Icons.Outlined.RadioButtonUnchecked, MarkKind.ELLIPSE, "E"),
+    TEXT({ Language.spoken.text() }, Icons.Outlined.TextFields, MarkKind.TEXT, "T"),
+    PIXELATE({ Language.spoken.pixelate() }, Icons.Outlined.BlurOn, MarkKind.PIXELATE, "X"),
+    REDACT({ Language.spoken.redact() }, Icons.Outlined.Square, MarkKind.REDACT, "D"),
     ;
+
+    /** The words, in the language spoken now. */
+    val title: String get() = titleSaid()
 
     /** The command that chooses it, which its keys run. */
     val command: String get() = "report.tool.${name.lowercase()}"
@@ -138,7 +141,17 @@ val MARK_COLOURS: List<Color> = listOf(
 )
 
 /** The colours' names, for their tooltips. */
-private val COLOUR_NAMES = listOf("Red", "Orange", "Yellow", "Green", "Blue", "Purple", "White", "Black")
+private val COLOUR_NAMES get() =
+    listOf(
+        Language.spoken.red(),
+        Language.spoken.orange(),
+        Language.spoken.yellow(),
+        Language.spoken.green(),
+        Language.spoken.blue(),
+        Language.spoken.purple(),
+        Language.spoken.white(),
+        Language.spoken.black(),
+    )
 
 /** Chooses [tool]: a text being typed is finished, and the pick kept only where the tool can change it. */
 fun chooseTool(markup: Markup, style: MarkupStyle, tool: MarkupTool) {
@@ -186,7 +199,7 @@ internal fun MarkupBar(
                 style.widthStep = step
                 picked?.let { mark ->
                     markup.replace(
-                        "Change ${mark.kind.title.lowercase()} width",
+                        Language.spoken.changeWidth(mark.kind.title.lowercase()),
                         painter.fitted(mark.widened(style.width(mark.kind, step, density))),
                     )
                 }
@@ -200,7 +213,7 @@ internal fun MarkupBar(
         }
         PanelButton(
             Icons.AutoMirrored.Outlined.Undo,
-            tip(markup.undoName?.let { "Undo $it" } ?: "Undo", ReportMarkupCommands.UNDO),
+            tip(markup.undoName?.let { "Undo $it" } ?: Language.spoken.undo(), ReportMarkupCommands.UNDO),
             enabled = markup.canUndo,
         ) {
             markup.undo()
@@ -208,7 +221,7 @@ internal fun MarkupBar(
         }
         PanelButton(
             Icons.AutoMirrored.Outlined.Redo,
-            tip(markup.redoName?.let { "Redo $it" } ?: "Redo", ReportMarkupCommands.REDO),
+            tip(markup.redoName?.let { "Redo $it" } ?: Language.spoken.redo(), ReportMarkupCommands.REDO),
             enabled = markup.canRedo,
         ) {
             markup.redo()
@@ -581,36 +594,36 @@ object ReportMarkupCommands {
     const val DELETE = "report.delete-mark"
     const val UNDO = "report.undo-mark"
     const val REDO = "report.redo-mark"
-    private const val REPORT = "Bug report"
+    private val REPORT: String get() = Language.spoken.bugReport()
 
     val IDS: Set<String> = MarkupTool.entries.mapTo(HashSet()) { it.command } + setOf(DELETE, UNDO, REDO)
 
-    val DEFAULTS: Map<String, String> =
+    val DEFAULTS: Map<String, String> get() =
         MarkupTool.entries.associate { it.command to it.keys } +
-            mapOf(DELETE to "Delete, Backspace", UNDO to "Ctrl+Z", REDO to "Ctrl+Y, Ctrl+Shift+Z")
+            mapOf(DELETE to Language.spoken.deleteBackspace(), UNDO to "Ctrl+Z", REDO to Language.spoken.ctrlYCtrlShiftZ())
 
     private fun Workspace.markup(): Pair<Markup, MarkupStyle>? = reporting?.let { r -> r.draft?.markup?.let { it to r.style } }
 
-    val ALL: List<Command> = MarkupTool.entries.map { tool ->
-        Command(tool.command, "Mark up: ${tool.title}", REPORT, tool.icon, inBar = false, available = {
+    val ALL: List<Command> get() = MarkupTool.entries.map { tool ->
+        Command(tool.command, Language.spoken.markUp(tool.title), REPORT, tool.icon, inBar = false, available = {
             it.markup() != null
         }) { workspace ->
             workspace.markup()?.let { (markup, style) -> chooseTool(markup, style, tool) }
         }
     } + listOf(
-        Command(DELETE, "Mark up: $DELETE_MARK", REPORT, Icons.Outlined.Delete, inBar = false, available = {
+        Command(DELETE, Language.spoken.markUp2(DELETE_MARK), REPORT, Icons.Outlined.Delete, inBar = false, available = {
             it.markup()?.first?.selected !=
                 null
         }) {
             it.markup()?.first?.let { markup -> markup.selected?.let(markup::delete) }
         },
-        Command(UNDO, "Mark up: Undo", REPORT, Icons.AutoMirrored.Outlined.Undo, inBar = false, available = {
+        Command(UNDO, Language.spoken.markUpUndo(), REPORT, Icons.AutoMirrored.Outlined.Undo, inBar = false, available = {
             it.markup()?.first?.canUndo ==
                 true
         }) {
             it.markup()?.first?.undo()
         },
-        Command(REDO, "Mark up: Redo", REPORT, Icons.AutoMirrored.Outlined.Redo, inBar = false, available = {
+        Command(REDO, Language.spoken.markUpRedo(), REPORT, Icons.AutoMirrored.Outlined.Redo, inBar = false, available = {
             it.markup()?.first?.canRedo ==
                 true
         }) {
@@ -619,8 +632,8 @@ object ReportMarkupCommands {
     )
 }
 
-private const val DELETE_MARK = "Delete mark"
-private val WIDTH_NAMES = listOf("Thin", "Medium", "Thick")
+private val DELETE_MARK: String get() = Language.spoken.deleteMark()
+private val WIDTH_NAMES get() = listOf(Language.spoken.thin(), Language.spoken.medium(), Language.spoken.thick())
 
 /** The markup's bar, and the field a text mark is typed in, as a test finds them. */
 const val MARKUP_BAR = "bug-report-markup"

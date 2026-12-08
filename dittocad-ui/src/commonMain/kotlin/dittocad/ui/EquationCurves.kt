@@ -21,11 +21,22 @@ import dittocad.model.document.SketchDefinition
 val EQUATION_ICON: ImageVector get() = Icons.Outlined.Functions
 
 /** The ways a formula draws a curve, as the inspector offers them. */
-private enum class EquationKind(val title: String, val form: EquationForm, val from: String, val to: String) {
-    OF_X("y(x)", EquationForm.OfX(DEFAULT_WAVE), "0 mm", "40 mm"),
-    PARAMETRIC("x(t), y(t)", EquationForm.Parametric("20 mm * cos(t)", "10 mm * sin(t)"), "0", "PI"),
-    POLAR("r(t)", EquationForm.Polar("10 mm + 2 mm * t / 1 rad"), "0 deg", "360 deg"),
+private enum class EquationKind(
+    val title: String,
+    val form: EquationForm,
+    private val fromSaid: () -> String,
+    private val toSaid: () -> String,
+) {
+    OF_X("y(x)", EquationForm.OfX(DEFAULT_WAVE), { "0 mm" }, { "40 mm" }),
+    PARAMETRIC("x(t), y(t)", EquationForm.Parametric(Language.spoken.t20MmCosT2(), Language.spoken.t10MmSinT2()), { "0" }, { "PI" }),
+    POLAR("r(t)", EquationForm.Polar(Language.spoken.t10Mm2MmT12()), { Language.spoken.t0Deg2() }, { Language.spoken.t360Deg2() }),
     ;
+
+    /** The words, in the language spoken now. */
+    val from: String get() = fromSaid()
+
+    /** The words, in the language spoken now. */
+    val to: String get() = toSaid()
 
     companion object {
         fun of(form: EquationForm): EquationKind = when (form) {
@@ -65,7 +76,7 @@ fun EquationCurveSection(session: Session, feature: FeatureId, curve: EquationCu
         }
     }
     Heading(equationName(curve))
-    Choice("Formula", EquationKind.entries, EquationKind.of(curve.form), EquationKind::title) { kind ->
+    Choice(Language.spoken.formula(), EquationKind.entries, EquationKind.of(curve.form), EquationKind::title) { kind ->
         edit { it.copy(form = kind.form, from = kind.from, to = kind.to) }
     }
     val variable = curve.form.variable
@@ -82,7 +93,7 @@ fun EquationCurveSection(session: Session, feature: FeatureId, curve: EquationCu
     val range = expressionCheck(parameters, sample.dimension)
     NumberField("$variable from", curve.from, range, { from -> edit { it.copy(from = from) } })
     NumberField("$variable to", curve.to, range, { to -> edit { it.copy(to = to) } })
-    NumberField("Rotation", curve.rotation, expressionCheck(parameters, Dimension.ANGLE), { rotation ->
+    NumberField(Language.spoken.rotation(), curve.rotation, expressionCheck(parameters, Dimension.ANGLE), { rotation ->
         edit { it.copy(rotation = rotation) }
     })
 }
@@ -107,12 +118,12 @@ private fun formulaCheck(parameters: Map<String, Quantity>, variable: String, sa
             is Evaluated.Value -> if (value.quantity.dimension == Dimension.LENGTH) {
                 FieldCheck.Valid(null, text.trim())
             } else {
-                FieldCheck.Invalid("this is ${value.quantity.dimension}; a length is wanted")
+                FieldCheck.Invalid(Language.spoken.thisIsALengthIsWanted(value.quantity.dimension))
             }
         }
     }
 }
 
 // A new curve's wave: one written to be written over, five millimetres high, a turn every 10π millimetres.
-private const val DEFAULT_WAVE = "5 mm * sin(x / 5 mm)"
+private val DEFAULT_WAVE: String get() = Language.spoken.t5MmSinX5Mm2()
 private const val DEFAULT_LENGTH = 40.0

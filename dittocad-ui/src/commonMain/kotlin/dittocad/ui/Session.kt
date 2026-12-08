@@ -831,9 +831,9 @@ class Session(
         get() = saved
         set(value) = show(value.also { saved = it })
 
-    /** Marks the document as it is now as saved, in the file [title] at [place]. */
-    fun markSaved(title: String, place: String?) {
-        saved = document
+    /** Marks [taken], by default the document as it is now, as saved, in the file [title] at [place]. */
+    fun markSaved(title: String, place: String?, taken: Document = document) {
+        saved = taken
         view.groups.changed = false
         this.title = title
         this.place = place
@@ -857,7 +857,7 @@ class Session(
         if (!refreshing) {
             changed.firstNotNullOfOrNull { (was, next) ->
                 was.importChanged(next)
-            }?.let { why -> return refuse(Problem(why, remedy = "Change it in the document it comes from")) }
+            }?.let { why -> return refuse(Problem(why, remedy = Language.spoken.changeItInTheDocumentIt())) }
         }
         // Each part changed as it keeps its imports' values, found by the part it replaces, never by a map of every part.
         val keptValues = changed.map { (was, next) -> next to was.keepingImportValues(next) }
@@ -1083,7 +1083,7 @@ class Session(
     private fun stopped(fault: Throwable) {
         evaluating = false
         loading = null
-        val problem = Problem("it could not be evaluated: ${fault.message ?: fault::class.simpleName}")
+        val problem = Problem(Language.spoken.itCouldNotBeEvaluated((fault.message ?: fault::class.simpleName).toString()))
         if (!refusedMaking(problem)) stopping = problem
     }
 
@@ -1402,7 +1402,7 @@ class Session(
 }
 
 /** What a part is called until the user names it, numbered. */
-const val PART_NAME = "Part"
+val PART_NAME: String get() = Language.spoken.part()
 
 /** Code typed over a code volume's [source] and not run: it holds while the volume's code is still that [source]. */
 data class CodeDraft(val source: String, val value: TextFieldValue)

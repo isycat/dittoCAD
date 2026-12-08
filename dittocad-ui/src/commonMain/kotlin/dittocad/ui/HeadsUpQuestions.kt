@@ -89,7 +89,7 @@ fun Session.question(told: (Notice) -> Unit = {}): Question? {
         )
         view.unlockOffer != null -> checkNotNull(view.unlockOffer).let { offer ->
             Question(
-                "${offer.name} is locked",
+                Language.spoken.isLocked(offer.name),
                 UNLOCK_QUESTION,
                 listOf(
                     Answer(UNLOCK_MARKED, default = true) { unlock(offer) },
@@ -99,7 +99,7 @@ fun Session.question(told: (Notice) -> Unit = {}): Question? {
             )
         }
         joint != null -> Question(
-            "Make a ${joint.holds.word} joint?",
+            Language.spoken.makeAJoint(joint.holds.word),
             JOINT_QUESTION,
             listOf(
                 Answer(MAKE_JOINT_MARKED, default = true) { acceptJointOffer() },
@@ -151,7 +151,7 @@ const val UNLOCK_MARKED = "&Unlock"
 const val DISMISS_MARKED = "&Dismiss"
 
 /** What every unlock question says under its title. */
-const val UNLOCK_DETAIL = "Unlock it to change it"
+val UNLOCK_DETAIL: String get() = Language.spoken.unlockItToChangeIt()
 
 /** Under the unlock question: the closed lock, and what unlocking does. */
 @Composable
@@ -170,11 +170,11 @@ private fun LockedDetail() {
 const val JOINT_QUESTION = "joint-question"
 const val LINK_QUESTION = "link-question"
 
-const val MAKE_JOINT = "Make joint"
-const val NOT_NOW = "Not now"
-private const val MAKE_JOINT_MARKED = "&Make joint"
-private const val NOT_NOW_MARKED = "&Not now"
-private const val CREATE_LINK = "Create link?"
+val MAKE_JOINT: String get() = Language.spoken.makeJoint()
+val NOT_NOW: String get() = Language.spoken.notNow()
+private val MAKE_JOINT_MARKED: String get() = Language.spoken.makeJoint2()
+private val NOT_NOW_MARKED: String get() = Language.spoken.notNow2()
+private val CREATE_LINK: String get() = Language.spoken.createLink()
 private val QUESTION_PADDING_X = 24.dp
 private val QUESTION_PADDING_Y = 16.dp
 private val QUESTION_GAP = 12.dp
@@ -182,5 +182,5 @@ private val ANSWER_GAP = 8.dp
 private val DETAIL_GAP = 8.dp
 private val DETAIL_ICON = 18.dp
 private const val MARK = "&"
-private const val ESCAPE = "Escape"
-private const val ENTER = "Enter"
+private val ESCAPE: String get() = Language.spoken.escape()
+private val ENTER: String get() = Language.spoken.enter()

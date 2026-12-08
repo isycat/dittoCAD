@@ -10,9 +10,13 @@ import dittocad.model.evaluation.SolvedSketch
  * points a line between them, three a circle through them. Each is drawn through the points themselves, so it moves
  * with them.
  */
-enum class PointDrawing(val title: String, val count: Int, val tool: SketchTool) {
-    LINE("Line from 2 points", 2, SketchTool.LINE),
-    CIRCLE("Circle through the 3 points", ON_A_CIRCLE, SketchTool.CIRCLE_3_POINTS),
+enum class PointDrawing(private val titleSaid: () -> String, val count: Int, val tool: SketchTool) {
+    LINE({ Language.spoken.lineFrom2Points2() }, 2, SketchTool.LINE),
+    CIRCLE({ Language.spoken.circleThroughThe3Points() }, ON_A_CIRCLE, SketchTool.CIRCLE_3_POINTS),
+    ;
+
+    /** The words, in the language spoken now. */
+    val title: String get() = titleSaid()
 }
 
 // The fewest points a circle runs through and is fixed by.

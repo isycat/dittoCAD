@@ -54,13 +54,12 @@ internal fun QuickActionSettings(workspace: Workspace) = SettingsColumn { QuickA
 internal fun QuickActionsContent(workspace: Workspace) {
     val actions = workspace.quickActions
     Caption(
-        "Quick actions stand at the top of the command palette while nothing is typed in it, the first ten numbered: " +
-            "a number pressed there runs its action. A quicklist can be one.",
+        Language.spoken.quickActionsStandAtTheTop(),
         Modifier.padding(bottom = 12.dp),
     )
     EditedCommands(workspace, actions.commands, QUICK_ACTIONS, QUICK_ACTION_ADD, actions::move, actions::take, actions::add)
 }
 
 /** What the quick actions are called, and the tag of the search that adds one. */
-const val QUICK_ACTIONS = "Quick actions"
+val QUICK_ACTIONS: String get() = Language.spoken.quickActions()
 const val QUICK_ACTION_ADD = "quick-action-add"

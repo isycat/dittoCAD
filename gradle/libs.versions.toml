@@ -19,6 +19,11 @@ ktlintGradle = "14.2.0"
 ktlint = "1.8.0"
 detekt = "1.23.8"
 launch4j = "4.0.0"
+# The editor module host and its toolkit (isycat/ditto-editor-module-host), from repo.isycat.com: the window, documents
+# and tabs, saving, undo, crash copies, keys, Preferences, the menu, quick search and docks.
+editor-module-host = "0.5.0"
+# LWJGL at kool's version, for every LWJGL library the host brings as well: one version of its natives at run time.
+lwjgl = "3.4.3"
 
 [libraries]
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
@@ -45,6 +50,10 @@ skiko-macos-arm64 = { module = "org.jetbrains.skiko:skiko-awt-runtime-macos-arm6
 skiko-web = { module = "org.jetbrains.skiko:skiko-js-wasm-runtime", version.ref = "skiko" }
 # The date library kotlinx-datetime imports in the browser, by its npm name, as WebJars publishes it to Maven Central.
 js-joda = { module = "org.webjars.npm:js-joda__core", version = "3.2.0" }
+editor-module-api = { module = "com.isycat:editor-module-api", version.ref = "editor-module-host" }
+editor-module-host = { module = "com.isycat:editor-module-host", version.ref = "editor-module-host" }
+editor-module-frame = { module = "com.isycat:editor-module-frame", version.ref = "editor-module-host" }
+lwjgl-bom = { module = "org.lwjgl:lwjgl-bom", version.ref = "lwjgl" }
 
 [plugins]
 kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }

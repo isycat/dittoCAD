@@ -73,9 +73,9 @@ fun ParametersSection(session: Session, scope: ParameterScope = ParameterScope.O
     val naming = remember { FocusRequester() }
     val ofDocument = scope == ParameterScope.OfDocument
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Heading(if (ofDocument) "Document parameters" else "Parameters", Modifier.weight(1f))
+        Heading(if (ofDocument) Language.spoken.documentParameters() else Language.spoken.parameters(), Modifier.weight(1f))
         Box(Modifier.testTag(if (ofDocument) ADD_DOCUMENT_PARAMETER else ADD_PARAMETER)) {
-            PanelButton(Icons.Outlined.Add, if (ofDocument) "Add document parameter" else "Add parameter") {
+            PanelButton(Icons.Outlined.Add, if (ofDocument) Language.spoken.addDocumentParameter() else Language.spoken.addParameter()) {
                 if (adding) naming.requestFocus() else adding = true
             }
         }
@@ -179,7 +179,7 @@ private fun NewParameterRow(
     val kind = NewUnit.entries[unit]
     val check = value.takeIf { it.isNotBlank() }?.let { expressionCheck(values, kind.dimension, exact)(it) }
     val problem = when {
-        session.parametersOf(scope).any { it.name == name } -> "$name is already a parameter"
+        session.parametersOf(scope).any { it.name == name } -> Language.spoken.isAlreadyAParameter(name)
         else -> (check as? FieldCheck.Invalid)?.reason
     }
 
@@ -209,14 +209,14 @@ private fun NewParameterRow(
                 Modifier.width(LABEL_WIDTH).padding(end = 8.dp).focusRequester(naming).testTag(NEW_PARAMETER_NAME)
                     .then(keys { valuing.requestFocus() }),
                 invalid = session.parametersOf(scope).any { it.name == name },
-                placeholder = "Name",
+                placeholder = Language.spoken.name(),
             )
             Field(
                 value,
                 { value = it },
                 Modifier.weight(1f).focusRequester(valuing).testTag(NEW_PARAMETER_VALUE).then(keys { if (add()) home?.requestFocus() }),
                 invalid = check is FieldCheck.Invalid,
-                placeholder = "Value",
+                placeholder = Language.spoken.value(),
                 trailing = (check as? FieldCheck.Valid)?.shown?.let { "= $it" },
                 end = { UnitChip(kind) { unit = (unit + 1) % NewUnit.entries.size } },
             )
@@ -266,10 +266,10 @@ private fun ParameterLock(session: Session, scope: ParameterScope, parameter: Pa
 }
 
 /** What a locked parameter's lock says. */
-internal fun lockedTip(name: String): String = "Locked: dragging never changes $name. Click to let drags change it"
+internal fun lockedTip(name: String): String = Language.spoken.lockedDraggingNeverChangesClickTo(name)
 
 /** What a drivable parameter's open lock says. */
-internal fun unlockedTip(name: String): String = "Drivable: dragging changes $name. Click to lock it"
+internal fun unlockedTip(name: String): String = Language.spoken.drivableDraggingChangesClickToLock(name)
 
 /** Tags each parameter's lock, by the parameter's name after a colon. */
 const val PARAMETER_LOCK = "parameter-lock"
@@ -376,19 +376,19 @@ private fun ParameterName(
         Text(parameter.name, style = MaterialTheme.typography.bodyMedium)
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             ClosesOnEscape { menu = false }
-            MenuRow("Rename", {
+            MenuRow(Language.spoken.rename(), {
                 menu = false
                 renaming = true
             }, leading = { Icon(Icons.Outlined.DriveFileRenameOutline, null, Modifier.size(MENU_ICON)) })
             if (!isNumber(parameter.expression)) {
-                MenuRow("Resolve", {
+                MenuRow(Language.spoken.resolve(), {
                     menu = false
                     session.resolveParameter(scope, parameter.name)
                 }, leading = {
                     Icon(Icons.Outlined.Calculate, null, Modifier.size(MENU_ICON))
                 })
             }
-            MenuRow("Remove", {
+            MenuRow(Language.spoken.remove(), {
                 menu = false
                 session.removeParameter(scope, parameter.name)
             }, leading = {

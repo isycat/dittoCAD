@@ -154,11 +154,11 @@ private fun SavedRow(library: MaterialLibrary, saved: SavedMaterial, pick: () ->
     }
 }
 
-private const val SAVE_AS = "Name"
-private const val FILTER = "Filter"
+private val SAVE_AS: String get() = Language.spoken.name()
+private val FILTER: String get() = Language.spoken.filter()
 private const val LIST_ROWS = 7
-private const val SAVE_TIP = "Save material"
-private const val RENAME_TITLE = "Rename"
+private val SAVE_TIP: String get() = Language.spoken.saveMaterial()
+private val RENAME_TITLE: String get() = Language.spoken.rename()
 private val ROW_HEIGHT = 28.dp
 private val SWATCH = 18.dp
 private val GLOW_DOT_SIZE = 6.dp

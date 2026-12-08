@@ -62,7 +62,7 @@ object Units {
     private val TYPED_DIMENSIONS = setOf(Dimension.LENGTH, Dimension.ANGLE, Dimension.NONE)
 
     /** [message] as the user reads it: its sizes in the units shown. */
-    fun written(message: Message): String = message.written(shown)
+    fun written(message: Message): String = FailureWords.said(message.written(shown))
 
     /** How lengths are written on the model, where the unit is stated once and each length goes without it. */
     val onModel: Notation get() = onModelOf(shown)

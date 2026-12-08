@@ -41,7 +41,7 @@ internal fun Session.planeOnTheFly(sketch: FeatureId, through: List<SketchPointI
     return SpacePlane(null, null, a, normal, made)
 }
 
-private const val PLANE_NAME = "Plane"
+private val PLANE_NAME: String get() = Language.spoken.plane()
 
 /** Said where three points picked for a plane lie in one line, which no one plane runs through. */
-internal const val IN_ONE_LINE = "These three points lie in one line, so no one plane runs through them: pick another"
+internal val IN_ONE_LINE: String get() = Language.spoken.theseThreePointsLieInOne()

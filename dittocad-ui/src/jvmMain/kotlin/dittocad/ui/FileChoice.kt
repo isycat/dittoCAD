@@ -40,9 +40,12 @@ class FileChoice(private val browser: FileBrowser) {
      * is said in the browser's problem where there is a reason.
      */
     suspend fun confirm(): Path? = when (mode) {
-        PickerMode.OPEN -> browser.selected?.let { activate(browser.cursor) } ?: null.also { browser.problem = "Select a file to open" }
+        PickerMode.OPEN -> browser.selected?.let { activate(browser.cursor) }
+            ?: null.also { browser.problem = Language.spoken.pickerSelectFileToOpen() }
         PickerMode.SAVE -> saveTarget()
-        PickerMode.FOLDER -> browser.selected?.path ?: browser.folder ?: null.also { browser.problem = "Open a directory to choose it" }
+        PickerMode.FOLDER ->
+            browser.selected?.path ?: browser.folder
+                ?: null.also { browser.problem = Language.spoken.pickerOpenDirectoryToChoose() }
     }
 
     /** Replaces the file asked about: it is what is chosen. */
@@ -61,9 +64,9 @@ class FileChoice(private val browser: FileBrowser) {
         val target = path?.let(::typedAs)
         val kind = target?.let { kindOf(it, browser.io) }
         browser.problem = when {
-            typed.isEmpty() -> "Type a name to save as"
-            at == null -> "Open a directory to save in"
-            path == null -> "$typed is not a name to save as"
+            typed.isEmpty() -> Language.spoken.pickerTypeNameToSave()
+            at == null -> Language.spoken.pickerOpenDirectoryToSaveIn()
+            path == null -> Language.spoken.pickerNotAName(typed)
             else -> null
         }
         return when {
@@ -71,9 +74,9 @@ class FileChoice(private val browser: FileBrowser) {
             kindOf(path, browser.io) == PathKind.FOLDER -> null.also { openFolder(path) }
             target.parent?.let { kindOf(it, browser.io) } != PathKind.FOLDER -> null.also {
                 browser.problem =
-                    "There is no directory ${target.parent} to save in"
+                    Language.spoken.pickerNoDirectoryToSaveIn(target.parent)
             }
-            kind == PathKind.FOLDER -> null.also { browser.problem = "${target.name} is a directory" }
+            kind == PathKind.FOLDER -> null.also { browser.problem = Language.spoken.pickerIsADirectory(target.name) }
             kind == PathKind.FILE -> null.also { replacing = target }
             else -> target
         }
@@ -106,7 +109,7 @@ class FileChoice(private val browser: FileBrowser) {
     suspend fun typed(text: String): Path? {
         if (text.isBlank()) return null
         val path = locationOf(browser.folder, FileBrowser.unquoted(text))
-            ?: return null.also { browser.problem = "${text.trim()} is not a location" }
+            ?: return null.also { browser.problem = Language.spoken.pickerNotALocation(text.trim()) }
         return when (kindOf(path, browser.io)) {
             PathKind.FOLDER -> null.also { browser.history.go(path) }
             PathKind.FILE -> file(path)
@@ -121,7 +124,7 @@ class FileChoice(private val browser: FileBrowser) {
         val opens = mode == PickerMode.OPEN && browser.allows(path.name)
         if (!opens) browser.select(path)
         when {
-            mode == PickerMode.OPEN && !opens -> browser.problem = "${path.name} is not one of the ${browser.type?.label}"
+            mode == PickerMode.OPEN && !opens -> browser.problem = Language.spoken.pickerNotOneOf(path.name, browser.type?.label.orEmpty())
             mode == PickerMode.SAVE -> browser.name = path.name
         }
         return path.takeIf { opens }
@@ -133,7 +136,7 @@ class FileChoice(private val browser: FileBrowser) {
             browser.history.go(parent)
             browser.name = path.name
         } else {
-            browser.problem = "There is no directory or file at $path"
+            browser.problem = Language.spoken.pickerNothingAt(path)
         }
     }
 }
@@ -195,7 +198,7 @@ class RowEdits(private val browser: FileBrowser) {
                 true
             },
             onFailure = {
-                browser.problem = "${from.name} can't be renamed: ${FileBrowser.why(it, browser.os)}"
+                browser.problem = Language.spoken.pickerCantRename(from.name, FileBrowser.why(it, browser.os))
                 false
             },
         )
@@ -203,7 +206,7 @@ class RowEdits(private val browser: FileBrowser) {
 
     /** Makes a new directory in the open one, named New directory (or New directory 2 where that is taken), selected and being renamed. */
     suspend fun newFolder() {
-        val at = browser.folder ?: return run { browser.problem = "Open a directory to make one in" }
+        val at = browser.folder ?: return run { browser.problem = Language.spoken.pickerOpenDirectoryToMake() }
         val made = withContext(browser.io) {
             runCatching {
                 val free = generateSequence(1) { it + 1 }.map { if (it == 1) FileBrowser.NEW_FOLDER else "${FileBrowser.NEW_FOLDER} $it" }
@@ -215,6 +218,6 @@ class RowEdits(private val browser: FileBrowser) {
             browser.select(created)
             browser.refresh()
             startRename()
-        }.onFailure { browser.problem = "A directory can't be made in $at: ${FileBrowser.why(it, browser.os)}" }
+        }.onFailure { browser.problem = Language.spoken.pickerCantMakeDirectory(at, FileBrowser.why(it, browser.os)) }
     }
 }

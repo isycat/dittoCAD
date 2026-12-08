@@ -6,14 +6,14 @@ package dittocad.ui
  * with the pointer's event rate.
  */
 fun Session.pointerWork(): Map<String, Long> = mapOf(
-    "hover looks" to view.hoverPicks.toLong(),
-    "view steps" to view.viewSteps.toLong(),
-    "orbit pivots" to view.pivotsFound.toLong(),
-    "handle steps" to view.handleSteps.toLong(),
+    Language.spoken.hoverLooks() to view.hoverPicks.toLong(),
+    Language.spoken.viewSteps() to view.viewSteps.toLong(),
+    Language.spoken.orbitPivots() to view.pivotsFound.toLong(),
+    Language.spoken.handleSteps() to view.handleSteps.toLong(),
     "compositions" to PanelWork.by.values.sumOf { it.toLong() },
-    "camera changes" to view.cameraChanges,
-    "model draws" to view.modelDraws,
-    "turned draws" to view.turnedDraws,
+    Language.spoken.cameraChanges() to view.cameraChanges,
+    Language.spoken.modelDraws() to view.modelDraws,
+    Language.spoken.turnedDraws() to view.turnedDraws,
 )
 
 /** The interface's compositions so far, by what was composed: where the "compositions" of [pointerWork] went. */

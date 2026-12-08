@@ -23,7 +23,7 @@ import dittocad.viewport.MotionAxis
 internal fun ColumnScope.ThreeDMouseSettings(workspace: Workspace, input: MotionInput) {
     val settings = workspace.motionSettings
     val flight = settings.flight
-    SettingRow("Device") {
+    SettingRow(Language.spoken.device()) {
         when (val connecting = input.connecting) {
             is MotionConnecting.Unavailable -> DeviceText(connecting.reason)
             is MotionConnecting.OnRequest -> Row(verticalAlignment = Alignment.CenterVertically) {
@@ -33,20 +33,20 @@ internal fun ColumnScope.ThreeDMouseSettings(workspace: Workspace, input: Motion
             MotionConnecting.Automatic -> DeviceText(input.device ?: NONE)
         }
     }
-    SettingRow("Moves") {
+    SettingRow(Language.spoken.moves()) {
         Pills(MODES, flight.mode, { "$MOTION_SETTING:${it.name}" }) { chosen -> settings.change { it.copy(mode = chosen) } }
     }
-    SettingRow("Pan and zoom speed") {
+    SettingRow(Language.spoken.panAndZoomSpeed()) {
         Pills(SPEEDS, flight.panZoomSpeed, { "$MOTION_SETTING:PAN_ZOOM:$it" }) { chosen ->
             settings.change { it.copy(panZoomSpeed = chosen) }
         }
     }
-    SettingRow("Orbit speed") {
+    SettingRow(Language.spoken.orbitSpeed()) {
         Pills(SPEEDS, flight.turnSpeed, { "$MOTION_SETTING:ORBIT:$it" }) { chosen ->
             settings.change { it.copy(turnSpeed = chosen) }
         }
     }
-    SwitchRow("Strongest axis only", flight.dominantOnly, "$MOTION_SETTING:DOMINANT") { chosen ->
+    SwitchRow(Language.spoken.strongestAxisOnly(), flight.dominantOnly, "$MOTION_SETTING:DOMINANT") { chosen ->
         settings.change { it.copy(dominantOnly = chosen) }
     }
     // Each motion the cap makes, on or off, and turned round where it goes the wrong way, applied as they are switched.
@@ -74,17 +74,20 @@ const val MOTION_SETTING = "settings:motion"
 const val MOTION_DEVICE = "settings:motion:device"
 const val MOTION_CONNECT = "settings:motion:connect"
 
-private const val NONE = "None"
+private val NONE: String get() = Language.spoken.none()
 
-private const val REVERSED = "Reversed"
+private val REVERSED: String get() = Language.spoken.reversed()
 
 // The motions the cap makes that move the view, as the user names them; tilting it sideways moves nothing.
-private val AXES = listOf(
-    MotionAxis.TX to "Left and right",
-    MotionAxis.TZ to "Up and down",
-    MotionAxis.TY to "Forward and back (zoom)",
-    MotionAxis.RX to "Tilt forward and back",
-    MotionAxis.RZ to "Twist",
+private val AXES get() = listOf(
+    MotionAxis.TX to Language.spoken.leftAndRight(),
+    MotionAxis.TZ to Language.spoken.upAndDown(),
+    MotionAxis.TY to Language.spoken.forwardAndBackZoom(),
+    MotionAxis.RX to Language.spoken.tiltForwardAndBack(),
+    MotionAxis.RZ to Language.spoken.twist(),
 )
 
-private val MODES = listOf(FlightMode.MOVES_MODEL to "The model", FlightMode.MOVES_CAMERA to "The camera")
+private val MODES get() = listOf(
+    FlightMode.MOVES_MODEL to Language.spoken.theModel(),
+    FlightMode.MOVES_CAMERA to Language.spoken.theCamera(),
+)

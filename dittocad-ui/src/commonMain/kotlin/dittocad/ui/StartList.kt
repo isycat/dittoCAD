@@ -38,8 +38,13 @@ fun StartList(workspace: Workspace, session: Session, modifier: Modifier = Modif
     ) {
         Column(Modifier.padding(bottom = 6.dp)) {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Start with", style = MaterialTheme.typography.titleSmall, color = colors.primary, modifier = Modifier.weight(1f))
-                PanelButton(Icons.Outlined.Close, "Dismiss") { session.view.startDismissed = true }
+                Text(
+                    Language.spoken.startWith(),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.primary,
+                    modifier = Modifier.weight(1f),
+                )
+                PanelButton(Icons.Outlined.Close, Language.spoken.dismiss()) { session.view.startDismissed = true }
             }
             STARTS.mapNotNull { id -> workspace.commandsById[id] }.forEach { command ->
                 CommandMenuItem(workspace, command) {}

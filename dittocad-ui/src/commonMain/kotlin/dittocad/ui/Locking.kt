@@ -73,8 +73,8 @@ internal fun lockCommand(category: String) = Command(
 ) { it.front?.toggleLock() }
 
 const val LOCK = "element.lock"
-const val LOCK_TITLE = "Lock"
-const val UNLOCK_TITLE = "Unlock"
+val LOCK_TITLE: String get() = Language.spoken.lock()
+val UNLOCK_TITLE: String get() = Language.spoken.unlock()
 
 /**
  * What is locked that an edit just tried to change, which the heads-up place offers to unlock, one question for every

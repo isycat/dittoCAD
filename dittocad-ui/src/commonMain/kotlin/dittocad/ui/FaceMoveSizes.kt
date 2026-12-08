@@ -34,7 +34,7 @@ internal fun faceMoveSize(session: Session, shown: Pair<FeatureId?, List<Handle>
         if (changes == null) {
             session.refuse(
                 Problem(
-                    "The face cannot move ${startingSize(length - handle.length)} from where it is",
+                    Language.spoken.theFaceCannotMoveFromWhere(startingSize(length - handle.length)),
                     at = listOf(handle.at),
                     remedy = REACHABLE,
                 ),
@@ -75,7 +75,9 @@ internal fun tappedSize(
         handle.numberOf(expression, parameters)?.let { length ->
             val changes = handle.drag(length)?.takeIf { handle.reach == null || length in checkNotNull(handle.reach) }
             if (changes == null) {
-                session.refuse(Problem("${handle.name} cannot be ${handle.written(length)}", at = listOf(handle.at), remedy = REACHABLE))
+                session.refuse(
+                    Problem(Language.spoken.cannotBe(handle.name, handle.written(length)), at = listOf(handle.at), remedy = REACHABLE),
+                )
             } else {
                 session.dragTo(feature, changes)
             }
@@ -158,7 +160,7 @@ internal fun overOf(session: Session, aim: Aim): (Vec3) -> Over {
 internal fun tapKeyOf(handle: Handle): String = handle.of?.let { "${sizeLabelOf(handle)} $it" } ?: sizeLabelOf(handle)
 
 // The key of a moved round face's radius, apart from the distance of the press-pull that moved it.
-internal const val FACE_RADIUS = "face radius"
+internal val FACE_RADIUS: String get() = Language.spoken.faceRadius()
 
 // What a size refused for being out of reach offers to try.
-internal const val REACHABLE = "Type a size it can reach"
+internal val REACHABLE: String get() = Language.spoken.typeASizeItCanReach()

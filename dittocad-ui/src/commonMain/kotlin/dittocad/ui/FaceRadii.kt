@@ -39,7 +39,10 @@ internal fun Session.setFaceRadius(face: FaceKey, size: DrivenSize, expression: 
     val move =
         roundMoveOf(face.body, ownOf(face, radius)) { it != face }
             ?: return refuse(
-                Problem("${size.label} cannot be $expression: $NOTHING_MOVES", remedy = "Size it on the element that made the round face"),
+                Problem(
+                    Language.spoken.cannotBe2(size.label, expression, NOTHING_MOVES),
+                    remedy = Language.spoken.sizeItOnTheElementThat(),
+                ),
             )
     setMoved(move, size.label, expression, radius.centre.distanceTo(radius.to))
 }
@@ -50,5 +53,5 @@ private fun Session.ownOf(face: FaceKey, radius: Annotation.Radius) = radius.sta
 /** Whether [size] is one of a picked face's own radii. */
 internal fun faceRound(size: DrivenSize): Boolean = size.key.startsWith(FACE_ROUND)
 
-private const val FACE_ROUND = "face round"
-private const val NOTHING_MOVES = "no round face of it moves out from its axis or in toward it"
+private val FACE_ROUND: String get() = Language.spoken.faceRound()
+private val NOTHING_MOVES: String get() = Language.spoken.noRoundFaceOfItMoves()

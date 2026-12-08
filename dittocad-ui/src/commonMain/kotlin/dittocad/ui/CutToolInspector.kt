@@ -22,6 +22,6 @@ internal fun Session.cutterName(cutter: Cutter): String = when (cutter) {
 }
 
 /** The cut tool's name, as its command and its heading say it. */
-const val CUT_TITLE = "Cut"
-private const val CUTS_LABEL = "Cuts"
-private const val WITH_LABEL = "With"
+val CUT_TITLE: String get() = Language.spoken.cut()
+private val CUTS_LABEL: String get() = Language.spoken.cuts()
+private val WITH_LABEL: String get() = Language.spoken.with()

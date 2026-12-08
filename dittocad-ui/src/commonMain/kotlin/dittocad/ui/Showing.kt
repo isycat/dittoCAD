@@ -107,9 +107,9 @@ data class Hiding(val bodies: Set<BodyId> = emptySet(), val datums: Set<FeatureI
 fun hidingChange(before: Hiding, after: Hiding): String = when {
     before.beforeIsolating == null && after.beforeIsolating != null -> ISOLATE_TITLE
     before.beforeIsolating != null && after == before.beforeIsolating -> STOP_ISOLATING
-    after.bodies.isEmpty() && after.datums.isEmpty() -> "Show all"
-    after.bodies.containsAll(before.bodies) && after.datums.containsAll(before.datums) -> "Hide"
-    before.bodies.containsAll(after.bodies) && before.datums.containsAll(after.datums) -> "Show"
+    after.bodies.isEmpty() && after.datums.isEmpty() -> Language.spoken.showAll()
+    after.bodies.containsAll(before.bodies) && after.datums.containsAll(before.datums) -> Language.spoken.hide()
+    before.bodies.containsAll(after.bodies) && before.datums.containsAll(after.datums) -> Language.spoken.show()
     else -> ISOLATE_TITLE
 }
 

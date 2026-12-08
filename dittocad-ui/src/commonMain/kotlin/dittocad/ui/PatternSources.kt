@@ -173,7 +173,7 @@ private fun Session.rowAlong(pattern: PartPattern, direction: Vec3): PatternWay 
 /** [pattern] round the line through [origin] along [axis], as many as it holds, evenly the whole way round. */
 private fun roundAbout(pattern: PartPattern, origin: Vec3, axis: Vec3): PatternWay {
     val count = pattern.way.count.coerceAtLeast(1)
-    val angle = if (FULL_TURN % count == 0) "${FULL_TURN / count} deg" else "$FULL_TURN deg / $count"
+    val angle = if (FULL_TURN % count == 0) "${FULL_TURN / count} deg" else Language.spoken.deg(FULL_TURN, count)
     return PatternWay.Round(origin.numbers(), axis.normalized().numbers(), angle, count)
 }
 
@@ -199,7 +199,7 @@ internal fun Session.patternOf(part: PartId): PartPattern? =
 /** The command repeating the parts and assemblies picked whole as a pattern of linked instances, listed under [category]. */
 internal fun patternPartsCommand(category: String) = Command(
     PATTERN_PARTS,
-    "Pattern parts",
+    Language.spoken.patternParts(),
     category,
     Icons.Outlined.ViewWeek,
     forSelection = true,
@@ -209,7 +209,7 @@ internal fun patternPartsCommand(category: String) = Command(
 /** The command reflecting the parts and assemblies picked whole as linked mirror images, listed under [category]. */
 internal fun mirrorPartsCommand(category: String) = Command(
     MIRROR_PARTS,
-    "Mirror parts",
+    Language.spoken.mirrorParts(),
     category,
     Icons.Outlined.Flip,
     forSelection = true,
@@ -218,9 +218,9 @@ internal fun mirrorPartsCommand(category: String) = Command(
 
 const val PATTERN_PARTS = "part.pattern"
 const val MIRROR_PARTS = "part.mirror"
-private const val MIRROR = "Mirror"
+private val MIRROR: String get() = Language.spoken.mirror()
 
 // How far past the parts a new mirror's plane lies, for their width.
 private const val MIRROR_CLEAR = 0.25
-private const val PATTERN = "Pattern"
+private val PATTERN: String get() = Language.spoken.pattern()
 private const val COUNT = 3

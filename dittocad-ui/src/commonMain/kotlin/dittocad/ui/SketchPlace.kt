@@ -90,10 +90,10 @@ fun SketchPlace?.lit(): Pick? = when (this) {
 
 /** What a click would do now, for the heads-up while a sketch is being placed, construction planes by [name]. */
 fun placingText(aimed: SketchPlace?, name: (FeatureId) -> String): String = when (aimed) {
-    null -> "Pick a plane or a flat face"
-    is SketchPlace.OnPlane -> "Sketch on the ${aimed.plane.name} plane"
-    is SketchPlace.OnDatum -> "Sketch on ${name(aimed.plane)}"
-    is SketchPlace.OnFace -> "Sketch on the face"
+    null -> Language.spoken.pickAPlaneOrAFlat()
+    is SketchPlace.OnPlane -> Language.spoken.sketchOnThePlane(aimed.plane.name)
+    is SketchPlace.OnDatum -> Language.spoken.sketchOn(name(aimed.plane))
+    is SketchPlace.OnFace -> Language.spoken.sketchOnTheFace()
 }
 
 /** The construction geometry the view [shown], where [reach] draws it. */

@@ -19,8 +19,8 @@ data class OpenTime(
     val waited: Duration = Duration.ZERO,
     val handed: Duration = Duration.ZERO,
 ) {
-    override fun toString() = "opened $name in ${total.ms()}: read ${read.ms()}, waited for the engine ${waited.ms()}, " +
-        "made ${made.ms()}, meshed $volumes volumes ${meshed.ms()}, handed to the window ${handed.ms()}"
+    override fun toString() =
+        Language.spoken.openedInReadWaitedForThe(name, total.ms(), read.ms(), waited.ms(), made.ms(), volumes, meshed.ms(), handed.ms())
 
     private fun Duration.ms() = "$inWholeMilliseconds ms"
 }

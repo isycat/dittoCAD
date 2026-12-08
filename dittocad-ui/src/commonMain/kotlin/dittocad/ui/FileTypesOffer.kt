@@ -82,7 +82,7 @@ class FileTypesOffer(
             asking = false
             failure = null
         }.onFailure { failed ->
-            failure = "Could not make dittoCAD open its files: ${failed.message ?: failed::class.simpleName}"
+            failure = Language.spoken.couldNotMakeDittocadOpenIts((failed.message ?: failed::class.simpleName).toString())
         }
     }
 

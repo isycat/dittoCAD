@@ -24,7 +24,7 @@ internal fun ElementsSearch(folds: TreeFolds, query: String) {
     SearchBox(
         query,
         { folds.search = it },
-        "Search elements",
+        Language.spoken.searchElements(),
         focus,
         Modifier.padding(horizontal = 6.dp, vertical = 4.dp).testTag(ELEMENTS_SEARCH),
         onEmptyEscape = { folds.search = null },
@@ -36,8 +36,11 @@ object ElementsSearchCommands {
     const val FIND_ELEMENTS = "view.find-elements"
 
     /** Opens the elements panel's search, its box taking the keyboard: rows are found by name. */
-    val ALL = listOf(
-        Command(FIND_ELEMENTS, "Search elements", "View", Icons.Outlined.ManageSearch, available = { it.front != null }) { workspace ->
+    val ALL: List<Command> get() = listOf(
+        Command(FIND_ELEMENTS, Language.spoken.searchElements(), Language.spoken.view(), Icons.Outlined.ManageSearch, available = {
+            it.front !=
+                null
+        }) { workspace ->
             workspace.panels.unfold(Panel.ELEMENTS)
             workspace.session.view.folds.searchElements()
         },

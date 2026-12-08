@@ -21,8 +21,12 @@ internal class CollisionSearchTold {
             println("collision search: started, ${search.pairs} pairs of parts, ${search.unmeshed()} volumes without a mesh yet")
         }
         val counts =
-            "${search.exact} pairs of volumes intersected exactly, ${search.apart} apart by their meshes, $collisions collisions, " +
-                "${started.elapsedNow().inWholeMilliseconds} ms"
+            Language.spoken.pairsOfVolumesIntersectedExactlyApart(
+                search.exact,
+                search.apart,
+                collisions,
+                started.elapsedNow().inWholeMilliseconds,
+            )
         if (search.done) {
             println("collision search: ${search.pairs} pairs of parts, $counts")
         } else if (told.elapsedNow() >= EVERY) {

@@ -22,4 +22,4 @@ fun Session.cloneForEach() {
 }
 
 /** What Clone for each interaction is called. */
-const val CLONE_FOR_EACH_TITLE = "Clone for each interaction"
+val CLONE_FOR_EACH_TITLE: String get() = Language.spoken.cloneForEachInteraction()

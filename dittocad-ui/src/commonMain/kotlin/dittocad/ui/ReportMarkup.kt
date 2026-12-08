@@ -165,16 +165,16 @@ class Markup(val width: Int, val height: Int) {
             }
             mark.text.isBlank() -> {
                 live(state.copy(marks = marks.filter { it.id != id }))
-                commit("Delete text")
+                commit(Language.spoken.deleteText())
                 selected = null
             }
-            else -> commit(if (editingNew) "Add text" else "Edit text")
+            else -> commit(if (editingNew) Language.spoken.addText() else Language.spoken.editText())
         }
     }
 
     companion object {
-        const val CROP_STEP = "Crop"
-        const val KEEP_ALL = "Keep the whole window"
+        val CROP_STEP: String get() = Language.spoken.crop()
+        val KEEP_ALL: String get() = Language.spoken.keepTheWholeWindow()
     }
 }
 
@@ -185,15 +185,19 @@ data class MarkupState(val marks: List<Mark>, val crop: Crop?) {
 }
 
 /** What a mark is, as its tool and its undo steps name it. */
-enum class MarkKind(val title: String) {
-    PEN("Pen"),
-    HIGHLIGHTER("Highlighter"),
-    ARROW("Arrow"),
-    RECTANGLE("Rectangle"),
-    ELLIPSE("Ellipse"),
-    TEXT("Text"),
-    PIXELATE("Pixelate"),
-    REDACT("Redact"),
+enum class MarkKind(private val titleSaid: () -> String) {
+    PEN({ Language.spoken.pen() }),
+    HIGHLIGHTER({ Language.spoken.highlighter() }),
+    ARROW({ Language.spoken.arrow() }),
+    RECTANGLE({ Language.spoken.rectangle() }),
+    ELLIPSE({ Language.spoken.ellipse() }),
+    TEXT({ Language.spoken.text() }),
+    PIXELATE({ Language.spoken.pixelate() }),
+    REDACT({ Language.spoken.redact() }),
+    ;
+
+    /** The words, in the language spoken now. */
+    val title: String get() = titleSaid()
 }
 
 /**

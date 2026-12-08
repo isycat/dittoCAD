@@ -186,7 +186,7 @@ private fun Session.patternedAlong(pattern: PatternFeature, along: RotationAxis)
 private const val SQUARE = 1e-9
 
 /** What a pattern's axis taken from a round face is announced as. */
-const val AXIS_FROM_ROUND = "Axis from cylinder"
+val AXIS_FROM_ROUND: String get() = Language.spoken.axisFromCylinder()
 
 // The line on [round]'s axis, linked to it, where it is a round face of a volume.
 private fun axisLine(round: FaceKey): Datum? = round.takeIf { isRound(it.face) && toolOf(it.body) == null }?.let {

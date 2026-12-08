@@ -100,7 +100,7 @@ fun MaterialRow(
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         FieldLabel(label)
         Swatch(material, if (chosen == null) given else null, open, Modifier.weight(1f)) { open = !open }
-        if (chosen != null) PanelButton(Icons.Outlined.Close, "Back to $given") { onChange(null) }
+        if (chosen != null) PanelButton(Icons.Outlined.Close, Language.spoken.backTo(given)) { onChange(null) }
         // Beside the row, never in it: nothing in the panel moves as it opens (UX standards, 11.9).
         if (open) MaterialPopup(material, begin, end, { open = false }) { onChange(it) }
     }
@@ -116,7 +116,7 @@ private fun Swatch(material: Material, note: String?, open: Boolean, modifier: M
         modifier.height(SWATCH_HEIGHT).clip(MaterialTheme.shapes.small).background(fill)
             .border(1.dp, border, MaterialTheme.shapes.small)
             .pointerTarget().clickable(onClick = onToggle)
-            .semantics { contentDescription = "Material ${material.base.hex}" }
+            .semantics { contentDescription = Language.spoken.pickerMaterialHex(material.base.hex) }
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -132,7 +132,14 @@ private fun inkOn(fill: Color): Color =
     if (LUMA_RED * fill.red + LUMA_GREEN * fill.green + LUMA_BLUE * fill.blue > LIGHT) Color(DARK_INK) else Color(LIGHT_INK)
 
 /** Which of a material's two colours the popup's picker sets. */
-private enum class Tint(val title: String) { BASE("Base"), EMISSIVE("Emissive") }
+private enum class Tint(private val titleSaid: () -> String) {
+    BASE({ Language.spoken.base() }),
+    EMISSIVE({ Language.spoken.emissive() }),
+    ;
+
+    /** The words, in the language spoken now. */
+    val title: String get() = titleSaid()
+}
 
 /**
  * The popup [material] is set in, beside what opened it: its base and emissive colours, one of them in the picker, and
@@ -168,9 +175,9 @@ private fun MaterialPopup(material: Material, begin: () -> Unit, end: () -> Unit
                         onChange(if (tint == Tint.BASE) material.copy(base = picked) else material.copy(emissive = picked))
                     }
                 }
-                LevelRow("Metallic", material.metallic, begin, end) { onChange(material.copy(metallic = it)) }
-                LevelRow("Roughness", material.roughness, begin, end) { onChange(material.copy(roughness = it)) }
-                LevelRow("Opacity", material.opacity, begin, end) { onChange(material.copy(opacity = it)) }
+                LevelRow(Language.spoken.metallic(), material.metallic, begin, end) { onChange(material.copy(metallic = it)) }
+                LevelRow(Language.spoken.roughness(), material.roughness, begin, end) { onChange(material.copy(roughness = it)) }
+                LevelRow(Language.spoken.opacity(), material.opacity, begin, end) { onChange(material.copy(opacity = it)) }
                 // How strongly it glows: its emissive colour up to ten times over, past which any colour is white.
                 LevelRow(GLOW, material.emissiveIntensity, begin, end, Material.MOST_GLOW) {
                     onChange(material.copy(emissiveIntensity = it))
@@ -301,7 +308,7 @@ private fun ColourPicker(colour: Colour, begin: () -> Unit, end: () -> Unit, onC
             Modifier.fillMaxWidth().height(SQUARE_HEIGHT).clip(MaterialTheme.shapes.small).onSizeChanged { square = it }
                 .background(Brush.horizontalGradient(listOf(Color.White, hueColor(hsv.hue))))
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black)))
-                .semantics { contentDescription = "Saturation and value" }
+                .semantics { contentDescription = Language.spoken.saturationAndValue() }
                 .pressAndDrag(begin, end) {
                     emit(
                         hsv.copy(saturation = (it.x / square.width).coerceIn(0f, 1f), value = 1f - (it.y / square.height).coerceIn(0f, 1f)),
@@ -321,12 +328,12 @@ private fun ColourPicker(colour: Colour, begin: () -> Unit, end: () -> Unit, onC
             Modifier.fillMaxWidth().height(14.dp).clip(MaterialTheme.shapes.small)
                 .background(Brush.horizontalGradient((0..HUE_STOPS).map { hueColor(it / HUE_STOPS.toFloat()) }))
                 .onSizeChanged { bar = it.width }
-                .semantics { contentDescription = "Hue" }
+                .semantics { contentDescription = Language.spoken.hue() }
                 .pressAndDrag(begin, end) { emit(hsv.copy(hue = (it.x / bar).coerceIn(0f, 1f))) },
         ) {
             Box(Modifier.offset { IntOffset((hsv.hue * bar).roundToInt() - 3, 0) }.width(6.dp).fillMaxHeight().border(2.dp, Color.White))
         }
-        ValueRow({ RowLabel("Hex", it) }) { place ->
+        ValueRow({ RowLabel(Language.spoken.hex(), it) }) { place ->
             TypedValue(colour.hex, ::hexOf, place.testTag("$MATERIAL_VALUE:Hex")) { typed ->
                 Colour.of(typed)?.let { picked -> emit(hsvOf(picked)) }
             }
@@ -417,7 +424,7 @@ private const val LIGHT_INK = 0xDDFFFFFF
 private const val PERCENT = 100.0
 
 /** The popup's row of how strongly the material glows. */
-internal const val GLOW = "Glow"
+internal val GLOW: String get() = Language.spoken.glow()
 private val SWATCH_HEIGHT = 28.dp
 private val SQUARE_HEIGHT = 120.dp
 private val GLOW_DOT = 12.dp

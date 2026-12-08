@@ -96,11 +96,11 @@ fun DittoTitleBar(workspace: Workspace, window: TitleBarWindow?, icon: Painter?)
         window = window,
         windowButtons = TitleBarWindowButtons.Compact,
         menu = { expanded, close -> AppMenu(expanded, workspace, close) },
-        menuDescription = "Menu",
+        menuDescription = Language.spoken.menu(),
         // The command search box, unless the settings hide it; its keys open the palette either way.
         search = TitleBarSearch(
             onClick = { workspace.runCommand(Commands.PALETTE) },
-            placeholder = "Commands",
+            placeholder = Language.spoken.commands(),
             shortcut = workspace.keymap.keysFor(Commands.PALETTE),
             hidden = workspace.paletteOpen,
         ).takeIf { workspace.panels.commandBox },
@@ -114,10 +114,10 @@ fun DittoTitleBar(workspace: Workspace, window: TitleBarWindow?, icon: Painter?)
                 // Each names what it would do: "Undo Set Distance of plate to 25 mm".
                 // With a tool open, undo leaves it, undoing no step: it names none.
                 undoTooltip = withKeys(
-                    listOfNotNull("Undo", undoSteps.firstOrNull().takeUnless { words.leavesTool }).joinToString(" "),
+                    listOfNotNull(Language.spoken.undo(), undoSteps.firstOrNull().takeUnless { words.leavesTool }).joinToString(" "),
                     Commands.UNDO,
                 ),
-                redoTooltip = withKeys(listOfNotNull("Redo", redoSteps.firstOrNull()).joinToString(" "), Commands.REDO),
+                redoTooltip = withKeys(listOfNotNull(Language.spoken.redo(), redoSteps.firstOrNull()).joinToString(" "), Commands.REDO),
                 undoSteps = undoSteps,
                 redoSteps = redoSteps,
                 onUndoSteps = { session?.undo(it) },
@@ -126,7 +126,7 @@ fun DittoTitleBar(workspace: Workspace, window: TitleBarWindow?, icon: Painter?)
         },
         onNewTab = workspace::openStart,
         onMoveTab = workspace::move,
-        newTabDescription = withKeys("New tab", Commands.NEW_TAB),
+        newTabDescription = withKeys(Language.spoken.newTab(), Commands.NEW_TAB),
         tabTitleMaxWidth = TAB_TITLE_MAX_WIDTH,
         // The tab in front in the panes' colour, running on into what it shows.
         colors = TitleBarDefaults.colors(selectedTab = MaterialTheme.colorScheme.surface),
@@ -144,8 +144,8 @@ private data class UndoWords(
 )
 
 /** The titles of the start page's and the settings' tabs. */
-const val START_TITLE = "Start"
-const val SETTINGS_TITLE = "Settings"
+val START_TITLE: String get() = Language.spoken.start()
+val SETTINGS_TITLE: String get() = Language.spoken.settings()
 
 /**
  * The menu behind the hamburger: every command in [Commands.MENU]'s groups, each with the keys that run it. With no

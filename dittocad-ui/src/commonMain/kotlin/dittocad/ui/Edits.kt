@@ -321,12 +321,12 @@ private fun neutralFor(faces: List<FaceKey>): SketchPlane {
 /** The part's planes a draft can be pulled square to, each with its pull, in the order a new draft tries them. */
 private val NEUTRAL_PLANES = listOf(Vec3.Z to SketchPlane.XY, Vec3.Y to SketchPlane.XZ, Vec3.X to SketchPlane.YZ)
 
-private const val SHELL = "Shell"
-private const val DRAFT = "Draft"
+private val SHELL: String get() = Language.spoken.shell()
+private val DRAFT: String get() = Language.spoken.draft()
 
 /** The walls a new shell starts with, and the angle a new draft tilts its faces by. */
 internal const val SHELL_THICKNESS = "2 mm"
-internal const val DRAFT_ANGLE = "3 deg"
+internal val DRAFT_ANGLE: String get() = Language.spoken.t3Deg2()
 
 /**
  * Removes [feature] from the part with the edits made in place to its volumes (report 652); its bodies go with it, and

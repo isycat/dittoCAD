@@ -8,13 +8,18 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 object TabCommands {
     const val NEXT_TAB = "view.next-tab"
     const val PREVIOUS_TAB = "view.previous-tab"
-    private const val VIEW = "View"
+    private val VIEW: String get() = Language.spoken.view()
 
-    val ALL: List<Command> = listOf(
-        Command(NEXT_TAB, "Tab used before", VIEW, Icons.AutoMirrored.Outlined.ArrowForward, available = { it.tabs.size > 1 }) {
+    val ALL: List<Command> get() = listOf(
+        Command(NEXT_TAB, Language.spoken.tabUsedBefore(), VIEW, Icons.AutoMirrored.Outlined.ArrowForward, available = {
+            it.tabs.size > 1
+        }) {
             it.stepTab(back = false)
         },
-        Command(PREVIOUS_TAB, "Tab used longest ago", VIEW, Icons.AutoMirrored.Outlined.ArrowBack, available = { it.tabs.size > 1 }) {
+        Command(PREVIOUS_TAB, Language.spoken.tabUsedLongestAgo(), VIEW, Icons.AutoMirrored.Outlined.ArrowBack, available = {
+            it.tabs.size >
+                1
+        }) {
             it.stepTab(back = true)
         },
     )

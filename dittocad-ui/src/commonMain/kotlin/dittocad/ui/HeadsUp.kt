@@ -50,15 +50,15 @@ fun HeadsUp(session: Session, modifier: Modifier, told: (Notice) -> Unit = {}) {
         view.pickingFace != null -> {
             val text =
                 view.replacingFace?.let { gone ->
-                    "The face to read in place of ${Names.ofFace(session.part, gone.value, session.evaluation)}"
+                    Language.spoken.theFaceToReadInPlace(Names.ofFace(session.part, gone.value, session.evaluation))
                 }
                     ?: view.replacingLink?.let { gone ->
-                        "The face to follow in place of ${Names.ofFace(session.part, gone.made, session.evaluation)}"
+                        Language.spoken.theFaceToFollowInPlace(Names.ofFace(session.part, gone.made, session.evaluation))
                     }
                     ?: when (session.part.featureOrNull(view.pickingFace)?.definition) {
                         is MirrorFeature -> MIRROR_IN_FACE
                         is PlaneCutFeature -> CUT_WITH_FACE
-                        is CodeFeature -> "A flat face for '${view.pickingInput}'"
+                        is CodeFeature -> Language.spoken.aFlatFaceFor(view.pickingInput.toString())
                         is PatternFeature -> ROUND_TO_REPEAT_ROUND
                         is RevolveFeature -> ROUND_TO_TURN_ABOUT
                         else -> UP_TO_FACE
@@ -68,7 +68,7 @@ fun HeadsUp(session: Session, modifier: Modifier, told: (Notice) -> Unit = {}) {
         // A locked parameter's handle held: its size stays, and the place says so with the lock.
         dragging?.handle?.locked != null -> Readout(
             "${dragging.handle.locked} = ${sizeText(dragging.handle, dragging.length)}",
-            "Locked: let go to unlock it",
+            Language.spoken.lockedLetGoToUnlockIt(),
             modifier,
             locked = true,
         )
@@ -76,8 +76,8 @@ fun HeadsUp(session: Session, modifier: Modifier, told: (Notice) -> Unit = {}) {
             dragging.all.joinToString("  ") { signed(it.change) },
             when (dragging.snap) {
                 Snap.ZOOM -> null
-                Snap.LARGE -> "large steps"
-                Snap.NONE -> "no snapping"
+                Snap.LARGE -> Language.spoken.largeSteps()
+                Snap.NONE -> Language.spoken.noSnapping()
             },
             modifier,
         )
@@ -108,26 +108,26 @@ fun HeadsUp(session: Session, modifier: Modifier, told: (Notice) -> Unit = {}) {
 }
 
 /** What a ring of the move tool clicked waits for, with its angle open to type. */
-const val PICK_TURN_LINE = "Pick an edge, a round face or a construction line to rotate about, or type the angle"
+val PICK_TURN_LINE: String get() = Language.spoken.pickAnEdgeARoundFace()
 
 /** What the rotate tool says while it waits for the line to rotate about. */
-const val PICK_AXIS_LINE = "Click an edge, a round face or a construction line to rotate about"
+val PICK_AXIS_LINE: String get() = Language.spoken.clickAnEdgeARoundFace()
 
 /** What point to point waits for: the point to move, then where it goes. */
-const val PICK_FROM = "Pick the point to move"
-const val PICK_TO = "Pick where it goes"
+val PICK_FROM: String get() = Language.spoken.pickThePointToMove()
+val PICK_TO: String get() = Language.spoken.pickWhereItGoes()
 
 /** What Set origin waits for: where the origin goes, nothing moved. */
-const val PICK_ORIGIN = "Click where its origin goes: nothing moves"
-const val PICK_PIVOT_POINT = "Click the point to rotate about"
+val PICK_ORIGIN: String get() = Language.spoken.clickWhereItsOriginGoesNothing()
+val PICK_PIVOT_POINT: String get() = Language.spoken.clickThePointToRotateAbout()
 
 // What an extrusion waiting for a face to run up to shows, and a mirror waiting for one to reflect in.
-private const val UP_TO_FACE = "Up to a flat face"
-private const val PICK_PATH = "Along the curves picked"
-private const val MIRROR_IN_FACE = "Click a flat face or a plane to mirror in"
-private const val CUT_WITH_FACE = "Cut with a flat face"
-private const val ROUND_TO_REPEAT_ROUND = "Click a round face to repeat round, or an edge, a line or a flat face to repeat along"
-private const val ROUND_TO_TURN_ABOUT = "A round face to rotate about"
+private val UP_TO_FACE: String get() = Language.spoken.upToAFlatFace()
+private val PICK_PATH: String get() = Language.spoken.alongTheCurvesPicked()
+private val MIRROR_IN_FACE: String get() = Language.spoken.clickAFlatFaceOrA()
+private val CUT_WITH_FACE: String get() = Language.spoken.cutWithAFlatFace()
+private val ROUND_TO_REPEAT_ROUND: String get() = Language.spoken.clickARoundFaceToRepeat()
+private val ROUND_TO_TURN_ABOUT: String get() = Language.spoken.aRoundFaceToRotateAbout()
 
 /** A change written with its sign and unit, as +12 mm or −3 mm; no change as 0 mm. */
 fun signed(change: Double): String {

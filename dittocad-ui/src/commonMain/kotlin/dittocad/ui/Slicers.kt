@@ -140,7 +140,7 @@ class Slicers(private val preferences: Preferences, private val launcher: Slicer
 
     /** Sends [file], a mesh in [slicer]'s form, to [slicer]. */
     suspend fun send(file: MeshFile, slicer: Slicer) =
-        checkNotNull(launcher) { "nothing starts slicers here" }.send(file, slicer.form, slicer)
+        checkNotNull(launcher) { Language.spoken.nothingStartsSlicersHere() }.send(file, slicer.form, slicer)
 
     private fun change(next: List<Slicer>) {
         entries = next
@@ -178,7 +178,7 @@ class Slicers(private val preferences: Preferences, private val launcher: Slicer
         const val NAME = "name"
         const val LAUNCH = "launch"
         const val FORM = "form"
-        const val NEW_NAME = "Slicer"
+        val NEW_NAME: String get() = Language.spoken.slicer()
     }
 }
 

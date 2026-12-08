@@ -90,7 +90,7 @@ sealed interface ToolInput {
         val choose: (dittocad.model.document.Operation) -> FeatureDefinition,
     ) : ToolInput {
         override val name: String get() = OPERATION
-        override val about: String get() = "Type"
+        override val about: String get() = Language.spoken.type()
         val chosen: Makes get() = Makes.of(operation)
     }
 
@@ -100,7 +100,7 @@ sealed interface ToolInput {
      */
     data class Targets(val scope: TargetScope) : ToolInput {
         override val name: String get() = ACTS_ON_VOLUMES
-        override val about: String get() = "Volumes"
+        override val about: String get() = Language.spoken.volumes()
     }
 
     /**
@@ -156,7 +156,7 @@ sealed interface ToolInput {
     /** A script, [source] now; running another makes the definition [set] gives. */
     data class Code(val source: String, val set: (String) -> FeatureDefinition) : ToolInput {
         override val name: String get() = "source"
-        override val about: String get() = "Code"
+        override val about: String get() = Language.spoken.code()
     }
 
     /** Text a tool reads whole, named [name]: a document as read_document gives it. */
@@ -190,22 +190,35 @@ sealed interface ToolInput {
  * What a value waits for picked on the model: a flat face, a round face's axis, or a sketch's curves as a path; its
  * [word] names one picked, [pick] the row of its field that waits for one, and [waiting] what the field says meanwhile.
  */
-enum class OnModel(val word: String, val pick: String, val waiting: String) {
-    FACE("Face", "Pick a flat face on the model", "Click a flat face…"),
-    ROUND_FACE("Round face's axis", "Pick a round face on the model", "Click a round face…"),
-    PATH("Path", "Pick the path on the model", "Click the path's curves…"),
+enum class OnModel(private val wordSaid: () -> String, private val pickSaid: () -> String, private val waitingSaid: () -> String) {
+    FACE({ Language.spoken.face() }, { Language.spoken.pickAFlatFaceOnThe() }, { Language.spoken.clickAFlatFace() }),
+    ROUND_FACE({ Language.spoken.roundFaceSAxis() }, { Language.spoken.pickARoundFaceOnThe() }, { Language.spoken.clickARoundFace() }),
+    PATH({ Language.spoken.path() }, { Language.spoken.pickThePathOnTheModel() }, { Language.spoken.clickThePathSCurves() }),
+    ;
+
+    /** The words, in the language spoken now. */
+    val word: String get() = wordSaid()
+
+    /** The words, in the language spoken now. */
+    val pick: String get() = pickSaid()
+
+    /** The words, in the language spoken now. */
+    val waiting: String get() = waitingSaid()
 }
 
 /** A pick on the model a [SelectField] also takes: what its row says, whether it waits for one now, and what starts or stops it. */
 class PickOnModel(val title: String, val waiting: String, val picking: Boolean, val toggle: () -> Unit)
 
 /** What a feature's volume does, as its Type offers it. */
-enum class Makes(val label: String, val icon: ImageVector) {
-    NEW_BODY("New volume", Icons.Outlined.ViewInAr),
-    ADD("Add", Icons.Outlined.AddCircleOutline),
-    CUT("Cut", Icons.Outlined.RemoveCircleOutline),
-    INTERSECT("Intersect", Icons.Outlined.JoinInner),
+enum class Makes(private val labelSaid: () -> String, val icon: ImageVector) {
+    NEW_BODY({ Language.spoken.newVolume() }, Icons.Outlined.ViewInAr),
+    ADD({ Language.spoken.add() }, Icons.Outlined.AddCircleOutline),
+    CUT({ Language.spoken.cut() }, Icons.Outlined.RemoveCircleOutline),
+    INTERSECT({ Language.spoken.intersect() }, Icons.Outlined.JoinInner),
     ;
+
+    /** The words, in the language spoken now. */
+    val label: String get() = labelSaid()
 
     /** The operation it is, acting on [scope]. */
     fun operation(scope: TargetScope): dittocad.model.document.Operation = when (this) {
@@ -244,7 +257,7 @@ fun Command.allInputs(session: Session?): List<Declared> {
     return (listOfNotNull(anyPicks) + inputs.filterNot { it is ToolInput.Size }).map { Declared(it, null) } + values(session)
 }
 
-private const val ACTS_ON_PICKS = "What it acts on"
+private val ACTS_ON_PICKS: String get() = Language.spoken.whatItActsOn()
 
 /** [check], and where what it takes comes to less than nothing, refused: a length or count that is never negative. */
 fun neverNegative(check: (String) -> FieldCheck, parameters: Map<String, Quantity>): (String) -> FieldCheck = { text ->
@@ -254,4 +267,4 @@ fun neverNegative(check: (String) -> FieldCheck, parameters: Map<String, Quantit
 }
 
 /** What a field that is never negative says of a negative value. */
-const val NEGATIVE = "this is never negative"
+val NEGATIVE: String get() = Language.spoken.thisIsNeverNegative()

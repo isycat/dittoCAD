@@ -82,17 +82,17 @@ sealed interface SpaceSnap {
 
     /** On a point of the sketch, in 3D or on its plane: the line joins it. */
     class OnPoint(val id: SketchPointId) : SpaceSnap {
-        override val words = "On point"
+        override val words = Language.spoken.onPoint()
     }
 
     /** On the model: linked to the spot on the face or edge, or to the corner. */
     class OnModel(val hit: ModelHit) : SpaceSnap {
         override val words = when (hit) {
-            is ModelHit.OnFace -> "On face"
-            is ModelHit.OnEdge -> "On edge"
-            is ModelHit.OnVertex -> "On corner"
-            is ModelHit.AtMiddle -> "Edge middle"
-            is ModelHit.AtCentre -> "Centre"
+            is ModelHit.OnFace -> Language.spoken.onFace()
+            is ModelHit.OnEdge -> Language.spoken.onEdge()
+            is ModelHit.OnVertex -> Language.spoken.onCorner()
+            is ModelHit.AtMiddle -> Language.spoken.edgeMiddle()
+            is ModelHit.AtCentre -> Language.spoken.centre()
         }
     }
 
@@ -103,12 +103,12 @@ sealed interface SpaceSnap {
 
     /** On the sketch's plane, where a line in 3D starts in empty space. */
     data object OnPlane : SpaceSnap {
-        override val words = "On the sketch's plane"
+        override val words = Language.spoken.onTheSketchSPlane()
     }
 
     /** On the plane of the flat face picked to draw on, [plane]: the point is linked to the spot of the face's plane. */
     class OnFacePlane(val plane: SpacePlane) : SpaceSnap {
-        override val words = if (plane.construction != null) "On the plane" else "On the face's plane"
+        override val words = if (plane.construction != null) Language.spoken.onThePlane() else Language.spoken.onTheFaceSPlane()
     }
 
     /**
@@ -116,7 +116,7 @@ sealed interface SpaceSnap {
      * pointer, on the plane through the line's last point that faces the view.
      */
     data object Free : SpaceSnap {
-        override val words = "Type a length, or tap X, Y or Z"
+        override val words = Language.spoken.typeALengthOrTapX()
     }
 }
 
@@ -771,15 +771,14 @@ private val LABEL_SIZE = 12.sp
 private val BANNER_TOP = 48.dp
 
 /** Said when a click in 3D lands on nothing that gives its point a depth, so nothing is placed. */
-internal const val NOTHING_GIVES_DEPTH = "Nothing here gives the point a depth: click a point, corner, edge or face, tap X, Y or Z, " +
-    "or type a length"
+internal val NOTHING_GIVES_DEPTH: String get() = Language.spoken.nothingHereGivesThePointA()
 
-private const val IN_3D = "Drawing in 3D · 3 to draw on the sketch's plane · P to draw on a face's plane"
+private val IN_3D: String get() = Language.spoken.drawingIn3d3ToDraw()
 
 /** Said while a flat face to draw on is asked for. */
-internal const val PICK_A_FLAT_FACE = "Click a flat face, or three of the sketch's points, to draw on that plane · P to draw in space again"
+internal val PICK_A_FLAT_FACE: String get() = Language.spoken.clickAFlatFaceOrThree()
 
-private const val ON_FACE_PLANE = "Drawing in 3D on a plane · P to draw in space again"
+private val ON_FACE_PLANE: String get() = Language.spoken.drawingIn3dOnAPlane()
 private const val DASH_ON = 8f
 private const val PLANE_POINTS = 3
 

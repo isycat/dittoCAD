@@ -155,7 +155,7 @@ private fun SketchItemRows(session: Session, through: Through, close: () -> Unit
         val name = when (item) {
             is SketchItem.Curve -> names.curve(item.id)
             is SketchItem.Point -> sketch.curves.firstOrNull { it.centre == item.id }
-                ?.let { "Centre of ${names.curve(it.id).replaceFirstChar(Char::lowercase)}" } ?: names.point(item.id)
+                ?.let { Language.spoken.centreOf2(names.curve(it.id).replaceFirstChar(Char::lowercase)) } ?: names.point(item.id)
             else -> return@forEachIndexed
         }
         var adding by remember { mutableStateOf(false) }
@@ -219,7 +219,13 @@ internal fun distinct(names: List<String>): List<String> {
     val counts = names.groupingBy { it }.eachCount()
     val seen = mutableMapOf<String, Int>()
     return names.map { name ->
-        if (counts.getValue(name) > 1) "$name ${(seen.getOrElse(name) { 0 } + 1).also { seen[name] = it }}" else name
+        if (counts.getValue(name) >
+            1
+        ) {
+            Language.spoken.t1AlsoSeenNameIt2(name, (seen.getOrElse(name) { 0 } + 1).also { seen[name] = it })
+        } else {
+            name
+        }
     }
 }
 

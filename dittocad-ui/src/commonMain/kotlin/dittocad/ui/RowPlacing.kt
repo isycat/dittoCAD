@@ -37,8 +37,8 @@ internal fun Part.heldFrom(scope: ElementId?, item: Selection, wanted: List<Sele
     val built = rows(features.filter { it.id in own }.flatMap { it.buildsOn() }).filter { it.second > at }.minByOrNull { it.second }
     val builders = rows(features.filter { reader -> reader.id !in own && reader.buildsOn().any(own::contains) }.map { it.id })
         .filter { it.second in 0 until at }.maxByOrNull { it.second }
-    return built?.let { "${nameOf(item)} comes after ${nameOf(it.first)}, which it builds on" }
-        ?: builders?.let { "${nameOf(it.first)} builds on ${nameOf(item)}, so it comes after it" }
+    return built?.let { Language.spoken.comesAfterWhichItBuildsOn(nameOf(item), nameOf(it.first)) }
+        ?: builders?.let { Language.spoken.buildsOnSoItComesAfter(nameOf(it.first), nameOf(item)) }
 }
 
 /**
@@ -115,14 +115,14 @@ internal fun Session.placeOrdered(moved: Part, scope: ElementId?, item: Selectio
         (lands - before).isNotEmpty() -> {
             val needed = reached(stepOf(item)) { order.needs[it].orEmpty() }
             val by = got.takeWhile { it != item }.lastOrNull { it in lands - before && stepOf(it) in needed } ?: (lands - before).last()
-            RowPlace.Held("${placed.nameOf(item)} comes after ${placed.nameOf(by)}, which it builds on")
+            RowPlace.Held(Language.spoken.comesAfterWhichItBuildsOn2(placed.nameOf(item), placed.nameOf(by)))
         }
         // Kept further up: by what builds on it, the nearest below it named.
         else -> {
             val by = got.dropWhile { it != item }.firstOrNull { other ->
                 other in before - lands && stepOf(item) in reached(stepOf(other)) { order.needs[it].orEmpty() }
             } ?: (before - lands).first()
-            RowPlace.Held("${placed.nameOf(by)} builds on ${placed.nameOf(item)}, so it comes after it")
+            RowPlace.Held(Language.spoken.buildsOnSoItComesAfter2(placed.nameOf(by), placed.nameOf(item)))
         }
     }
 }

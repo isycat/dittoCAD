@@ -109,21 +109,21 @@ fun ExportDialog(workspace: Workspace, exporting: Exporting) {
             modifier = Modifier.widthIn(max = WIDTH).testTag(EXPORT_DIALOG).taps(Unit) {}.outerShadow(8.dp, MaterialTheme.shapes.medium),
         ) {
             DialogFrame(
-                "Export",
+                Language.spoken.export2(),
                 close = close,
                 buttons = {
-                    DialogButton("Cancel", close)
-                    DialogButton("Export…", ::export, primary = true, enabled = possible)
+                    DialogButton(Language.spoken.cancel(), close)
+                    DialogButton(Language.spoken.export(), ::export, primary = true, enabled = possible)
                 },
             ) {
                 Text(
-                    "Export ${exportedName(session, exporting)} as",
+                    Language.spoken.exportAs(exportedName(session, exporting)),
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.SemiBold,
                 )
                 forms.forEach { form ->
                     val offered = form != ExportForm.DXF || sketch != null
-                    val note = if (offered) form.holds else "${form.holds}: open or select the sketch to export"
+                    val note = if (offered) form.holds else Language.spoken.openOrSelectTheSketchTo(form.holds)
                     FormRow(form, note, chosen == form, offered) { chosen = form }
                     if (form == ExportForm.STEP && chosen == ExportForm.STEP) DocumentChoice(workspace)
                 }
@@ -150,7 +150,11 @@ private fun DocumentChoice(workspace: Workspace) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Checkbox(workspace.exportsDocument, { workspace.exportsDocument = it }, Modifier.pointerTarget())
-        Text("Include dittoCAD project data", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f, fill = false))
+        Text(
+            Language.spoken.includeDittocadProjectData(),
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f, fill = false),
+        )
         HoverTooltip(tooltip = { Tip(DOCUMENT_WARNING) }) {
             Icon(
                 Icons.Outlined.WarningAmber,
@@ -163,9 +167,8 @@ private fun DocumentChoice(workspace: Workspace) {
 }
 
 /** What carrying the document in a STEP file shares. */
-const val DOCUMENT_WARNING =
-    "The file carries the whole document: its elements, sketches, parameters and scripts. Anyone you give it to can open " +
-        "and edit all of it in dittoCAD, not only the solids other programs read."
+val DOCUMENT_WARNING: String get() =
+    Language.spoken.theFileCarriesTheWholeDocument()
 
 /** Marks the choice to carry the document in a STEP export. */
 const val EXPORT_DOCUMENT = "export-document"

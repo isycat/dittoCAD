@@ -20,7 +20,7 @@ internal fun Session.pickedParts(picked: Selection = view.selection): Set<PartId
 }
 
 /** What sending a mesh to the slicer chosen in Settings is called. */
-const val PRINT_TITLE = "Print"
+val PRINT_TITLE: String get() = Language.spoken.print()
 
 /** Whether what is picked is for a mesh of its own: parts or assemblies, one or several, or nothing, for the whole document. */
 private fun Workspace.meshesPicks(): Boolean = front?.let { it.view.selection == Selection.Empty || it.pickedParts() != null } == true
@@ -47,7 +47,7 @@ internal fun slicerCommands(category: String) = listOf(
     },
     Command(
         Commands.EXPORT_MESH,
-        "Export mesh…",
+        Language.spoken.exportMesh(),
         category,
         Icons.Outlined.IosShare,
         forSelection = true,

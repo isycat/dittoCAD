@@ -74,15 +74,15 @@ sealed interface OpenTool {
 
     /** A handle clicked, waiting for what its size reaches to. */
     data object Reach : OpenTool {
-        override val title = "Reach"
-        override val says = "Click a vertex, an edge or a face for the size to reach to"
+        override val title = Language.spoken.reach()
+        override val says = Language.spoken.clickAVertexAnEdgeOr()
         override val applies = false
     }
 
     /** An extrusion, a mirror or a script waiting for a flat face. */
     data object PickFace : OpenTool {
-        override val title = "Pick a face"
-        override val says = "Click a flat face on the model"
+        override val title = Language.spoken.pickAFace()
+        override val says = Language.spoken.clickAFlatFaceOnThe()
         override val applies = false
     }
 
@@ -100,8 +100,8 @@ sealed interface OpenTool {
 
     /** A sweep or a pattern waiting for the curves of its path. */
     data object PickCurves : OpenTool {
-        override val title = "Pick a path"
-        override val says = "Click the curves of a sketch for the path"
+        override val title = Language.spoken.pickAPath()
+        override val says = Language.spoken.clickTheCurvesOfASketch()
         override val applies = false
     }
 }
@@ -229,7 +229,7 @@ private fun Session.applyOperation() {
     if ((definitionOf(feature) as? BlendFeature)?.isEmpty == true) {
         val kind = part.featureOrNull(feature)?.let(::kindOf)
         cancelOperation()
-        return view.announce("Nothing picked: no $kind made")
+        return view.announce(Language.spoken.nothingPickedNoMade(kind.toString()))
     }
     val from = operationFrom
     endOwnWait(feature)
@@ -324,13 +324,13 @@ fun withKeys(title: String, keys: String?): String = keys?.let { "$title ($it)" 
 const val TOOL_PANEL = "tool-panel"
 
 /** What the cut tool says once it has what it cuts with. */
-const val CUT_TOOL_SAYS = "Apply to cut, or pick another plane, face or profile"
+val CUT_TOOL_SAYS: String get() = Language.spoken.applyToCutOrPickAnother()
 
 /** What a construction way open as an operation says once its picks place something. */
-const val CONSTRUCT_SAYS = "Apply to place it, or click to add or take away picks"
+val CONSTRUCT_SAYS: String get() = Language.spoken.applyToPlaceItOrClick()
 
 /** What a feature open in its own context says. */
-const val OPERATION_SAYS = "Click edges, faces or volumes to add them or take them away"
+val OPERATION_SAYS: String get() = Language.spoken.clickEdgesFacesOrVolumesTo()
 
 /** What the move tool says while it waits for nothing: nothing, its handle and its values being there to use. */
 const val MOVE_TOOL_SAYS = ""

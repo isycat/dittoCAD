@@ -40,10 +40,10 @@ fun OpeningBar(workspace: Workspace, modifier: Modifier = Modifier) {
     // Meshed for Print or Export mesh: said at once, the window never seeming to sit still (owner, 2026-12-02: Print froze).
     val meshing = workspace.files?.meshing
     val (name, stage) = when {
-        reading != null -> reading to "Reading"
+        reading != null -> reading to Language.spoken.reading()
         meshing != null -> meshing.title to "Meshing ${meshing.where}"
         loading != null -> workspace.front?.title.orEmpty() to stageOf(loading)
-        showing -> workspace.front?.title.orEmpty() to "Drawing"
+        showing -> workspace.front?.title.orEmpty() to Language.spoken.drawing()
         else -> return
     }
     val colours = MaterialTheme.colorScheme
@@ -74,9 +74,9 @@ internal fun barShare(loading: Loading?): Float = loading?.share ?: 1f
  * 81" over a bar not half full (owner, 2026-12-02).
  */
 internal fun stageOf(loading: Loading): String = when {
-    loading.of != null -> "Meshing ${loading.meshed} of ${loading.of} volumes"
-    loading.meshed > 0 -> "Meshing: ${loading.meshed} volumes so far"
-    else -> "Making volumes"
+    loading.of != null -> Language.spoken.meshingOfVolumes(loading.meshed, loading.of)
+    loading.meshed > 0 -> Language.spoken.meshingVolumesSoFar(loading.meshed)
+    else -> Language.spoken.makingVolumes()
 }
 
 /** What the bar shows: never less than it has shown. */

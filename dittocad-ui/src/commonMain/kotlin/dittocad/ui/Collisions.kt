@@ -154,7 +154,7 @@ private fun Session.measureFirst(collision: Collision) {
 }
 
 /** How a collision not yet measured is said: that its two parts overlap, by how much still being worked out. */
-internal const val MEASURING_SAYS = ", by how much still being measured"
+internal val MEASURING_SAYS: String get() = Language.spoken.byHowMuchStillBeingMeasured()
 
 /** [collision] in words: its two parts and how much space they share. */
 internal fun Session.collisionInWords(collision: Collision): String =

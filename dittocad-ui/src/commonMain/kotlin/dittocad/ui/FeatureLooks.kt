@@ -80,17 +80,17 @@ fun wordOf(feature: Feature, way: FaceWay? = null): String? = when (feature.defi
         if (way ==
             FaceWay.BOTH
         ) {
-            "Cut and add"
+            Language.spoken.cutAndAdd()
         } else if (takes(it, way)) {
-            "Cut"
+            Language.spoken.cut()
         } else {
-            "Add"
+            Language.spoken.add()
         }
     }
-    is Operation.Add -> "Add"
-    is Operation.Cut -> "Cut"
-    is Operation.Intersect -> "Intersect"
-    Operation.NewBody -> "New volume"
+    is Operation.Add -> Language.spoken.add()
+    is Operation.Cut -> Language.spoken.cut()
+    is Operation.Intersect -> Language.spoken.intersect()
+    Operation.NewBody -> Language.spoken.newVolume()
 }
 
 /**
@@ -134,7 +134,7 @@ fun tintKindOf(feature: Feature, way: FaceWay? = null): RowTint = when (val defi
 
 /** A plane: a flat sheet seen at a slant, a rectangle as the owner asked (226), drawn in outline as the icons are. */
 val PlaneIcon: ImageVector by lazy {
-    ImageVector.Builder("Plane", ICON.dp, ICON.dp, ICON, ICON).path(
+    ImageVector.Builder(Language.spoken.plane(), ICON.dp, ICON.dp, ICON, ICON).path(
         stroke = SolidColor(Color.Black),
         strokeLineWidth = STROKE,
         strokeLineJoin = StrokeJoin.Round,

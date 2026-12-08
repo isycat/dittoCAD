@@ -58,15 +58,15 @@ import dittocad.viewport.FaceKey
  */
 fun FeatureDefinition.values(session: Session? = null, feature: FeatureId? = null, face: FaceKey? = null): List<ToolInput>? = when (this) {
     is BlendFeature -> listOf(
-        choice("Shape", BlendShape.entries, shape, ::shapeWord) { copy(shape = it) },
+        choice(Language.spoken.shape(), BlendShape.entries, shape, ::shapeWord) { copy(shape = it) },
         ToolInput.Size(if (shape == BlendShape.FILLET) SizeField.RADIUS else SizeField.DISTANCE, size, shared = true),
     )
     is ShellFeature -> listOf(ToolInput.Size(SizeField.THICKNESS, thickness, shared = true))
     is DraftFeature -> listOf(
         ToolInput.Size(SizeField.ANGLE, angle, shared = true),
-        choice("Neutral plane", SketchPlane.entries, plane, SketchPlane::name) { copy(plane = it) },
-        ToolInput.Point("through", "Through", origin) { copy(origin = it) },
-        choice("Pull", listOf(false, true), flipped, { if (it) AGAINST_NORMAL else ALONG_NORMAL }) { copy(flipped = it) },
+        choice(Language.spoken.neutralPlane(), SketchPlane.entries, plane, SketchPlane::name) { copy(plane = it) },
+        ToolInput.Point("through", Language.spoken.through(), origin) { copy(origin = it) },
+        choice(Language.spoken.pull(), listOf(false, true), flipped, { if (it) AGAINST_NORMAL else ALONG_NORMAL }) { copy(flipped = it) },
     )
     is ExtrudeFeature -> extrusionValues(session, feature, face)
     is RevolveFeature -> listOfNotNull(
@@ -86,7 +86,7 @@ fun FeatureDefinition.values(session: Session? = null, feature: FeatureId? = nul
     is MirrorFeature -> listOfNotNull(operationValue()) + planeValues(session, plane) { copy(plane = it) } +
         listOfNotNull(targetsValue())
     is PlaneCutFeature -> planeValues(session, plane) { copy(plane = it) } +
-        choice("Keeps", listOf(false, true), flipped, { if (it) IN_FRONT else BEHIND }) { copy(flipped = it) } +
+        choice(Language.spoken.keeps(), listOf(false, true), flipped, { if (it) IN_FRONT else BEHIND }) { copy(flipped = it) } +
         listOfNotNull(targetsValue())
     is ConstructionFeature -> constructionValues(session)
     is ImportedFeature -> importedValues()
@@ -94,8 +94,8 @@ fun FeatureDefinition.values(session: Session? = null, feature: FeatureId? = nul
     is SketchFeature -> sketchValues(session, feature)
     // Every face it moves goes out or in together, by a length never negative (owner report 283).
     is FaceMoveFeature -> listOf(
-        choice("Type", listOf(false, true), cuts, { if (it) CUT_WORD else EXTEND_WORD }) { moving(it, length) },
-        ToolInput.Number("distance", "Distance", Dimension.LENGTH, length, positive = true) { moving(cuts, it) },
+        choice(Language.spoken.type(), listOf(false, true), cuts, { if (it) CUT_WORD else EXTEND_WORD }) { moving(it, length) },
+        ToolInput.Number("distance", Language.spoken.distance(), Dimension.LENGTH, length, positive = true) { moving(cuts, it) },
     )
     else -> null
 }
@@ -109,10 +109,10 @@ private fun ImportedFeature.importedValues(): List<ToolInput> = when {
         // An older file's sphere says no operation: it makes a new volume.
         ToolInput.Operation(operation ?: Operation.NewBody, ::withOperation),
         ToolInput.Size(SizeField.RADIUS, checkNotNull(sphere).radius),
-        ToolInput.Point("centre", "Centre", origin) { copy(origin = it) },
+        ToolInput.Point("centre", Language.spoken.centre(), origin) { copy(origin = it) },
         targetsValue(),
     )
-    placing != null -> listOf(ToolInput.Point("moved_by", "Moved by", origin) { copy(origin = it) })
+    placing != null -> listOf(ToolInput.Point("moved_by", Language.spoken.movedBy(), origin) { copy(origin = it) })
     else -> emptyList()
 }
 
@@ -203,7 +203,7 @@ private fun ExtrudeFeature.extrusionValues(session: Session?, feature: FeatureId
         is ProfileDefinition.Sketched -> listOf(sketchRow(drawn))
         // A linked face's outline is its link, listed with the links.
         is ProfileDefinition.Face -> emptyList()
-        is ProfileDefinition.Frozen -> listOf(ToolInput.Reading("Sweeps the outline it kept when unlinked"))
+        is ProfileDefinition.Frozen -> listOf(ToolInput.Reading(Language.spoken.sweepsTheOutlineItKeptWhen()))
     }
     // How far it runs bears on its far end alone; where it is placed, on none of its faces.
     val extentValues = if (face == null || isFarEnd(face)) extentValues(session) else emptyList()
@@ -214,7 +214,7 @@ private fun ExtrudeFeature.extrusionValues(session: Session?, feature: FeatureId
     val makesVolume = feature != null && session?.evaluation?.bodies?.keys?.any { it.creator == feature } == true
     val placing = if (face == null && placed) {
         listOfNotNull(
-            choice("Plane", SketchPlane.entries, plane, SketchPlane::name) { copy(plane = it) },
+            choice(Language.spoken.plane(), SketchPlane.entries, plane, SketchPlane::name) { copy(plane = it) },
             ToolInput.Point("location", LOCATION_ROW, origin) { copy(origin = it) }.takeUnless { makesVolume },
         )
     } else {
@@ -229,9 +229,9 @@ private fun ExtrudeFeature.extrusionValues(session: Session?, feature: FeatureId
  */
 private fun ExtrudeFeature.regularity(polygon: ProfileDefinition.Polygon, parameters: Map<String, Quantity>) = ToolInput.OnOff(
     "regular",
-    "Regular",
+    Language.spoken.regular(),
     polygon.regular,
-    "Holds every wall the same distance from its middle, so dragging one moves them all.",
+    Language.spoken.holdsEveryWallTheSameDistance(),
     constraint = true,
 ) { held ->
     val sides = cornersOf(polygon, parameters)?.sides ?: 0
@@ -246,7 +246,7 @@ internal fun ExtrudeFeature.extentValues(session: Session?): List<ToolInput> {
         is Extent.ThroughAll -> Runs.THROUGH_ALL
         is Extent.UpTo, is Extent.UpToFace, is Extent.UpToFixed -> Runs.UP_TO
     }
-    val chosen = ToolInput.Choice("extent", "Extent", Runs.entries.map { it.label }, runs.label, OnModel.FACE) { word ->
+    val chosen = ToolInput.Choice("extent", Language.spoken.extent(), Runs.entries.map { it.label }, runs.label, OnModel.FACE) { word ->
         when (Runs.entries.first { it.label == word }) {
             Runs.DISTANCE -> copy(extent = Extent.Distance)
             // A volume without end can only take away: one that would add becomes a cut.
@@ -279,13 +279,13 @@ internal fun ExtrudeFeature.extentValues(session: Session?): List<ToolInput> {
     return listOf(chosen) + when (val runsTo = extent) {
         Extent.Distance -> listOf(ToolInput.Size(SizeField.DISTANCE, distance))
         is Extent.ThroughAll -> listOf(
-            choice("Direction", Direction.entries, runsTo.direction, ::runsWord) {
+            choice(Language.spoken.direction(), Direction.entries, runsTo.direction, ::runsWord) {
                 copy(extent = Extent.ThroughAll(it))
             },
         )
         is Extent.UpTo -> listOf(upTo(runsTo.plane.value))
         is Extent.UpToFace -> listOf(upTo(ToolInput.ON_MODEL))
-        is Extent.UpToFixed -> listOf(upTo(FIXED), ToolInput.Reading("Up to a plane fixed where it was"))
+        is Extent.UpToFixed -> listOf(upTo(FIXED), ToolInput.Reading(Language.spoken.upToAPlaneFixedWhere()))
     }
 }
 
@@ -302,13 +302,13 @@ private fun RevolveFeature.revolveAxis(): ToolInput.Reference {
     }
     val named = { option: String ->
         when (option) {
-            LINE -> "Line"
-            FIXED -> "Fixed"
+            LINE -> Language.spoken.line()
+            FIXED -> Language.spoken.fixed()
             else -> option
         }
     }
     // Any axis input takes a round face's axis (docs/ux-standards.md §1).
-    return ToolInput.Reference("axis", "Axis", SketchDirection.entries.map { it.name }, chosen, named, OnModel.ROUND_FACE) {
+    return ToolInput.Reference("axis", Language.spoken.axis(), SketchDirection.entries.map { it.name }, chosen, named, OnModel.ROUND_FACE) {
         copy(axis = RevolveAxis.OfSketch(SketchDirection.valueOf(it)))
     }
 }
@@ -319,7 +319,7 @@ private fun SweepFeature.pathValue(session: Session?): ToolInput.Reference {
     val paths = session?.let { found -> found.part.features.filter { it.id != drawn }.mapNotNull { found.pathIn(it.id) } }.orEmpty()
     return ToolInput.Reference(
         "path",
-        "Path",
+        Language.spoken.path(),
         paths.map {
             it.sketch.value
         },
@@ -336,7 +336,7 @@ private fun SweepFeature.pathValue(session: Session?): ToolInput.Reference {
 private fun PatternFeature.patternValues(session: Session?): List<ToolInput> {
     val sketches = session?.part?.features?.filter { it.definition is SketchFeature }.orEmpty().map { it.id }
     val spreads = listOf(Spread.ALONG, Spread.AROUND) + if (sketches.isEmpty()) emptyList() else listOf(Spread.PATH)
-    val placed = choice("Placed", spreads, spreadOf(placement), Spread::label) { chosen ->
+    val placed = choice(Language.spoken.placed(), spreads, spreadOf(placement), Spread::label) { chosen ->
         when (chosen) {
             Spread.ALONG -> copy(placement = Placement.Along())
             Spread.AROUND -> copy(placement = Placement.Around())
@@ -347,13 +347,16 @@ private fun PatternFeature.patternValues(session: Session?): List<ToolInput> {
     val placing = when (val spread = placement) {
         is Placement.Along -> listOfNotNull(
             // Along a line on the model, said so; an axis chosen lets the line go.
-            spread.along?.let { line -> session?.let { ToolInput.Reading("Along ${turnAxisName(it, line)}, following it") } },
-            choice("Along", Axis.entries, spread.axis, Axis::name) { set(spread.copy(axis = it, along = null)) },
+            spread.along?.let { line -> session?.let { ToolInput.Reading(Language.spoken.alongFollowingIt(turnAxisName(it, line))) } },
+            choice(Language.spoken.along(), Axis.entries, spread.axis, Axis::name) { set(spread.copy(axis = it, along = null)) },
             ToolInput.Size(SizeField.SPACING, spread.spacing),
         )
         is Placement.Around -> listOfNotNull(
             aroundValue(session, spread, set),
-            ToolInput.Point("through", "Through", spread.origin) { set(spread.copy(origin = it)) }.takeIf { spread.about == null },
+            ToolInput.Point("through", Language.spoken.through(), spread.origin) { set(spread.copy(origin = it)) }.takeIf {
+                spread.about ==
+                    null
+            },
             ToolInput.Size(SizeField.ANGLE, spread.angle),
         )
         is Placement.Path -> pathValues(session, spread, sketches, set)
@@ -369,28 +372,45 @@ private fun PatternFeature.pathValues(
     sketches: List<FeatureId>,
     set: (Placement) -> FeatureDefinition,
 ): List<ToolInput> = listOfNotNull(
-    ToolInput.Reference("sketch", "Sketch", sketches.map { it.value }, spread.sketch.value, featureNamed(session), OnModel.PATH) { chosen ->
+    ToolInput.Reference(
+        "sketch",
+        Language.spoken.sketch(),
+        sketches.map {
+            it.value
+        },
+        spread.sketch.value,
+        featureNamed(session),
+        OnModel.PATH,
+    ) { chosen ->
         val path = session?.let { pathAlong(it, FeatureId(chosen)) }
         path?.let { set(it.copy(distance = spread.distance, reversed = spread.reversed, follows = spread.follows)) } ?: this
     },
-    choice("Over", listOf(false, true), spread.distance != null, { if (it) "Distance" else "Whole path" }) {
+    choice(Language.spoken.over(), listOf(false, true), spread.distance != null, {
+        if (it) Language.spoken.distance() else Language.spoken.wholePath()
+    }) {
         set(spread.copy(distance = if (it) spread.distance ?: PATH_DISTANCE else null))
     },
     spread.distance?.let { ToolInput.Size(SizeField.DISTANCE, it) },
-    choice("From", listOf(false, true), spread.reversed, { if (it) "End" else "Start" }) { set(spread.copy(reversed = it)) },
+    choice(Language.spoken.from(), listOf(false, true), spread.reversed, {
+        if (it) Language.spoken.end() else Language.spoken.start()
+    }) { set(spread.copy(reversed = it)) },
     ToolInput.OnOff("turns", TURN_WITH_PATH, spread.follows, TURN_WITH_PATH_TIP) { set(spread.copy(follows = it)) },
 )
 
 /** A pattern's second direction, which makes its row a grid: a rectangular pattern, or rows of any other. */
 private fun PatternFeature.rowValues(session: Session?): List<ToolInput> = listOf(
-    choice("Rows", listOf(false, true), across != null, { if (it) "Several (grid)" else "One" }) { chosen ->
+    choice(Language.spoken.rows(), listOf(false, true), across != null, {
+        if (it) Language.spoken.severalGrid() else Language.spoken.one()
+    }) { chosen ->
         copy(across = if (chosen) across ?: session?.rowsAcross(this) ?: Across() else null)
     },
 ) + across?.let { grid ->
     listOf(
-        choice("Rows along", Axis.entries, grid.axis, Axis::name) { copy(across = grid.copy(axis = it)) },
-        ToolInput.Number("row_count", "Row count", Dimension.NONE, grid.count) { copy(across = grid.copy(count = it)) },
-        ToolInput.Number("row_spacing", "Row spacing", Dimension.LENGTH, grid.spacing) { copy(across = grid.copy(spacing = it)) },
+        choice(Language.spoken.rowsAlong(), Axis.entries, grid.axis, Axis::name) { copy(across = grid.copy(axis = it)) },
+        ToolInput.Number("row_count", Language.spoken.rowCount(), Dimension.NONE, grid.count) { copy(across = grid.copy(count = it)) },
+        ToolInput.Number("row_spacing", Language.spoken.rowSpacing(), Dimension.LENGTH, grid.spacing) {
+            copy(across = grid.copy(spacing = it))
+        },
     )
 }.orEmpty()
 
@@ -408,7 +428,16 @@ private fun aroundValue(session: Session?, placement: Placement.Around, set: (Pl
         else -> ToolInput.ON_MODEL
     }
     val named = { option: String -> if (option in lines) session?.nameOf(FeatureId(option)) ?: option else option }
-    return ToolInput.Reference("around", "Around", Axis.entries.map { it.name } + lines, chosen, named, OnModel.ROUND_FACE) { option ->
+    return ToolInput.Reference(
+        "around",
+        Language.spoken.around(),
+        Axis.entries.map {
+            it.name
+        } + lines,
+        chosen,
+        named,
+        OnModel.ROUND_FACE,
+    ) { option ->
         Axis.entries.firstOrNull { it.name == option }?.let { set(placement.copy(axis = it, about = null)) }
             ?: set(placement.copy(about = RotationAxis.Construction(FeatureId(option))))
     }
@@ -431,7 +460,7 @@ private fun planeValues(session: Session?, current: PlaneReference, set: (PlaneR
             is Link.Sketch, null -> PRINCIPAL
         }
     }
-    val named = { option: String -> if (option == PRINCIPAL) "Plane" else planeNamed(session, planes)(option) }
+    val named = { option: String -> if (option == PRINCIPAL) Language.spoken.plane() else planeNamed(session, planes)(option) }
     val reference = ToolInput.Reference("plane", "In", listOf(PRINCIPAL) + planes.map { it.value }, chosen, named, OnModel.FACE) { option ->
         when {
             option == PRINCIPAL -> if (current is PlaneReference.Principal) set(current) else set(PlaneReference.Principal())
@@ -440,11 +469,11 @@ private fun planeValues(session: Session?, current: PlaneReference, set: (PlaneR
     }
     return listOf(reference) + when (current) {
         is PlaneReference.Principal -> listOf(
-            choice("Parallel to", SketchPlane.entries, current.plane, SketchPlane::name) { set(current.copy(plane = it)) },
-            ToolInput.Point("through", "Through", current.origin) { set(current.copy(origin = it)) },
+            choice(Language.spoken.parallelTo(), SketchPlane.entries, current.plane, SketchPlane::name) { set(current.copy(plane = it)) },
+            ToolInput.Point("through", Language.spoken.through(), current.origin) { set(current.copy(origin = it)) },
         )
         is PlaneReference.Construction, is PlaneReference.Face -> emptyList()
-        is PlaneReference.Fixed -> listOf(ToolInput.Reading("In a plane fixed where it was"))
+        is PlaneReference.Fixed -> listOf(ToolInput.Reading(Language.spoken.inAPlaneFixedWhereIt()))
     }
 }
 
@@ -456,9 +485,9 @@ private fun ConstructionFeature.constructionValues(session: Session?): List<Tool
     // A plane through three points is placed by its points, a line on an axis by the axis, a plane on a face or fixed
     // where one lay by its offset; the others by a point they pass through.
     val through = when (val made = datum) {
-        is Datum.Plane -> ToolInput.Point("through", "Through", made.origin) { set(made.copy(origin = it)) }
-        is Datum.Line -> ToolInput.Point("through", "Through", made.origin) { set(made.copy(origin = it)) }
-        is Datum.Point -> ToolInput.Point("through", "Through", made.origin) { set(made.copy(origin = it)) }
+        is Datum.Plane -> ToolInput.Point("through", Language.spoken.through(), made.origin) { set(made.copy(origin = it)) }
+        is Datum.Line -> ToolInput.Point("through", Language.spoken.through(), made.origin) { set(made.copy(origin = it)) }
+        is Datum.Point -> ToolInput.Point("through", Language.spoken.through(), made.origin) { set(made.copy(origin = it)) }
         else -> null
     }
     return datumValues(session) + listOfNotNull(leading, through) + if (datum.isPlane) cuttingValues() else emptyList()
@@ -468,21 +497,29 @@ private fun ConstructionFeature.constructionValues(session: Session?): List<Tool
 private fun ConstructionFeature.datumValues(session: Session?): List<ToolInput> {
     val set = { changed: Datum -> copy(datum = changed) }
     val onLink = { link: FaceLink -> session?.let { Names.onLink(it.part, link) } ?: link.made }
-    val runs = { runs: Direction -> choice("Runs", Direction.entries, runs, ::runsWord) { set(datum.withRuns(it)) } }
+    val runs = { runs: Direction -> choice(Language.spoken.runs(), Direction.entries, runs, ::runsWord) { set(datum.withRuns(it)) } }
     val heading = { text: String -> ToolInput.Reading(text, heading = true) }
     return when (val made = datum) {
         is Datum.Plane -> listOf(
             heading(PLANE),
-            choice("Parallel to", SketchPlane.entries, made.plane, SketchPlane::name) { set(made.copy(plane = it)) },
+            choice(Language.spoken.parallelTo(), SketchPlane.entries, made.plane, SketchPlane::name) { set(made.copy(plane = it)) },
         )
         is Datum.Line -> listOf(
             heading(LINE_HEADING),
-            ToolInput.Reading(if (made.runs == Direction.BOTH) "Without end both ways" else "From its point, without end one way: a ray"),
-            choice("Along", Axis.entries, made.axis, Axis::name) { set(made.copy(axis = it)) },
+            ToolInput.Reading(
+                if (made.runs ==
+                    Direction.BOTH
+                ) {
+                    Language.spoken.withoutEndBothWays()
+                } else {
+                    Language.spoken.fromItsPointWithoutEndOne()
+                },
+            ),
+            choice(Language.spoken.along(), Axis.entries, made.axis, Axis::name) { set(made.copy(axis = it)) },
             runs(made.runs),
         )
         is Datum.Point -> listOf(heading(POINT))
-        is Datum.ThroughPoints -> listOf(heading(PLANE), ToolInput.Reading("A plane without bounds through three points")) +
+        is Datum.ThroughPoints -> listOf(heading(PLANE), ToolInput.Reading(Language.spoken.aPlaneWithoutBoundsThroughThree())) +
             made.points.mapIndexed { index, point ->
                 ToolInput.Point("point_${index + 1}", "Point ${index + 1}", point) { moved ->
                     set(made.copy(points = made.points.mapIndexed { at, old -> if (at == index) moved else old }))
@@ -527,28 +564,28 @@ private fun headingOf(datum: Datum): String = when (datum) {
 private fun placedBy(datum: Datum, onLink: (FaceLink) -> String): String = when (datum) {
     is Datum.Between -> datum.ends.map { onLink(it.faces.first()) }.let { ends ->
         when {
-            ends.size == 1 && datum.along != null -> "Part way along the edge of ${ends.single()}, following it"
-            ends.size == 1 -> "At the middle of the edge of ${ends.single()}, following it"
+            ends.size == 1 && datum.along != null -> Language.spoken.partWayAlongTheEdgeOf(ends.single())
+            ends.size == 1 -> Language.spoken.atTheMiddleOfTheEdge(ends.single())
             else -> "Midway between corners of ${ends.joinToString(" and ")}, following them"
         }
     }
     is Datum.Centroid -> "At the centroid of faces of ${datum.faces.map(onLink).distinct().joinToString(" and ")}, following them"
     is Datum.Through -> "Through ${if (datum.planar) "three" else "two"} places on " +
         "${datum.places.map { onLink(it.faces.first()) }.distinct().joinToString(" and ")}, following them"
-    is Datum.OnAxis -> "Along the axis of ${onLink(datum.link)}, following it"
+    is Datum.OnAxis -> Language.spoken.alongTheAxisOfFollowingIt(onLink(datum.link))
     is Datum.FixedLine -> if (datum.from !=
         null
     ) {
-        "Fixed where the axis it was linked to lay"
+        Language.spoken.fixedWhereTheAxisItWas()
     } else {
-        "Fixed along its direction where it was placed"
+        Language.spoken.fixedAlongItsDirectionWhereIt()
     }
-    is Datum.OnFace -> "On the face ${onLink(datum.link)}, out from it by its distance, following it"
-    is Datum.Fixed -> "Fixed where a face or plane lay, out from it by its distance"
+    is Datum.OnFace -> Language.spoken.onTheFaceOutFromIt(onLink(datum.link))
+    is Datum.Fixed -> Language.spoken.fixedWhereAFaceOrPlane()
     is Datum.AtAngle -> if (datum.line) {
-        "Square to a line fixed where it lay, at an angle about it from ${datum.reference}"
+        Language.spoken.squareToALineFixedWhere(datum.reference)
     } else {
-        "At an angle about a line fixed where it lay, from ${datum.reference}"
+        Language.spoken.atAnAngleAboutALine(datum.reference)
     }
     is Datum.Plane, is Datum.Line, is Datum.Point, is Datum.ThroughPoints -> error("${datum::class.simpleName} is placed by its own values")
 }
@@ -558,13 +595,16 @@ private fun placedBy(datum: Datum, onLink: (FaceLink) -> String): String = when 
  * whether pieces that come apart are volumes of their own, and the volumes it splits.
  */
 private fun ConstructionFeature.cuttingValues(): List<ToolInput> {
-    val kind = choice("Kind", listOf(false, true), cutting != null, { if (it) "Cutting" else "Plain" }) { cuts ->
-        copy(cutting = cutting.takeIf { cuts } ?: Cutting().takeIf { cuts })
-    }
+    val kind =
+        choice(Language.spoken.kind(), listOf(false, true), cutting != null, {
+            if (it) Language.spoken.cutting() else Language.spoken.plain()
+        }) { cuts ->
+            copy(cutting = cutting.takeIf { cuts } ?: Cutting().takeIf { cuts })
+        }
     val cuts = cutting ?: return listOf(kind)
     return listOf(
         kind,
-        choice("Keep", Keep.entries, cuts.keep, ::keepLabel) { copy(cutting = cuts.copy(keep = it)) },
+        choice(Language.spoken.keep(), Keep.entries, cuts.keep, ::keepLabel) { copy(cutting = cuts.copy(keep = it)) },
         ToolInput.OnOff("separate_volumes", SEPARATE_VOLUMES, cuts.separate, SEPARATE_TIP) { copy(cutting = cuts.copy(separate = it)) },
         ToolInput.Targets(cuts.targets),
     )
@@ -588,9 +628,9 @@ internal fun Session.constructionPlanes() = part.features.filter { feature ->
 private fun planeNamed(session: Session?, planes: List<FeatureId>): (String) -> String = { option ->
     when {
         option == ToolInput.ON_MODEL -> OnModel.FACE.word
-        option == FIXED -> "Fixed"
+        option == FIXED -> Language.spoken.fixed()
         FeatureId(option) in planes -> session?.nameOf(FeatureId(option)) ?: option
-        else -> "a plane no longer there"
+        else -> Language.spoken.aPlaneNoLongerThere()
     }
 }
 
@@ -613,25 +653,28 @@ private fun throughHeading(datum: Datum.Through): String = when {
 /** What a cutting plane keeping [keep] keeps, as its choice says it. */
 internal fun keepLabel(keep: Keep): String = when (keep) {
     Keep.BEHIND -> BEHIND
-    Keep.BOTH -> "Both"
+    Keep.BOTH -> Language.spoken.both()
     Keep.IN_FRONT -> IN_FRONT
 }
 
 /** Which way a line runs from its point, or an extrusion without end: both ways, or along or against its axis. */
 private fun runsWord(direction: Direction): String = when (direction) {
-    Direction.ALONG -> "Along"
-    Direction.AGAINST -> "Against"
-    Direction.BOTH -> "Both ways"
+    Direction.ALONG -> Language.spoken.along()
+    Direction.AGAINST -> Language.spoken.against()
+    Direction.BOTH -> Language.spoken.bothWays()
 }
 
 private fun shapeWord(shape: BlendShape) = shape.word.replaceFirstChar(Char::uppercase)
 
 /** The profile an extrusion draws itself. */
-private enum class Outline(val label: String) {
-    RECTANGLE("Rectangle"),
-    CIRCLE("Circle"),
-    POLYGON("Polygon"),
+private enum class Outline(private val labelSaid: () -> String) {
+    RECTANGLE({ Language.spoken.rectangle() }),
+    CIRCLE({ Language.spoken.circle() }),
+    POLYGON({ Language.spoken.polygon() }),
     ;
+
+    /** The words, in the language spoken now. */
+    val label: String get() = labelSaid()
 
     /** [drawn] drawn as this outline instead, round [radius]: a rectangle as wide as the circle round it, the same one kept. */
     fun from(drawn: ProfileDefinition, radius: String): ProfileDefinition = when (this) {
@@ -642,10 +685,26 @@ private enum class Outline(val label: String) {
 }
 
 /** How far an extrusion runs: as far as its distance, without end, or up to a plane. */
-private enum class Runs(val label: String) { DISTANCE("Distance"), THROUGH_ALL("Infinite"), UP_TO("Up to") }
+private enum class Runs(private val labelSaid: () -> String) {
+    DISTANCE({ Language.spoken.distance() }),
+    THROUGH_ALL({ Language.spoken.infinite() }),
+    UP_TO({ "Up to" }),
+    ;
+
+    /** The words, in the language spoken now. */
+    val label: String get() = labelSaid()
+}
 
 /** How a pattern places its copies. */
-private enum class Spread(val label: String) { ALONG("Along"), AROUND("Around"), PATH("Path") }
+private enum class Spread(private val labelSaid: () -> String) {
+    ALONG({ Language.spoken.along() }),
+    AROUND({ Language.spoken.around() }),
+    PATH({ Language.spoken.path() }),
+    ;
+
+    /** The words, in the language spoken now. */
+    val label: String get() = labelSaid()
+}
 
 private fun spreadOf(placement: Placement): Spread = when (placement) {
     is Placement.Along -> Spread.ALONG
@@ -659,7 +718,7 @@ private const val PATH_DISTANCE = "10 mm"
 // How many definitions a kind's choices are followed to: more than any kind's choices make.
 private const val MOST_VARIANTS = 512
 
-private const val PROFILE = "Profile"
+private val PROFILE: String get() = Language.spoken.profile()
 
 /**
  * A code element's values: what it does, where its script's zero stands while it makes no volume (one that makes one
@@ -683,7 +742,7 @@ private fun SketchFeature.sketchValues(session: Session?, feature: FeatureId?): 
     val base = if (session != null && feature != null) session.settledSketch(feature, sketch) else sketch
     val onSomething = base.parent != null || base.face != null || base.faceLink != null
     return listOfNotNull(
-        choice("Plane", SketchPlane.entries, base.plane, SketchPlane::name) {
+        choice(Language.spoken.plane(), SketchPlane.entries, base.plane, SketchPlane::name) {
             SketchFeature(base.copy(plane = it))
         }.takeIf { !onSomething },
         ToolInput.Point("location", if (onSomething || base.on != null) OFFSET else LOCATION_ROW, base.origin) {
@@ -692,25 +751,25 @@ private fun SketchFeature.sketchValues(session: Session?, feature: FeatureId?): 
     )
 }
 
-private const val OFFSET = "Offset"
+private val OFFSET: String get() = Language.spoken.offset()
 
 // What a face move's Type says it does.
-private const val EXTEND_WORD = "Extend"
-private const val CUT_WORD = "Cut"
+private val EXTEND_WORD: String get() = Language.spoken.extend()
+private val CUT_WORD: String get() = Language.spoken.cut()
 
 /** What the switch that keeps a feature's pieces that do not touch as volumes of their own is called, and what it does. */
-internal const val SEPARATE_VOLUMES = "Separate volumes"
-internal const val SEPARATE_TIP = "Pieces that do not touch become volumes of their own."
-private const val TURN_WITH_PATH = "Turn with path"
-private const val TURN_WITH_PATH_TIP = "Each copy turns as the path turns, rather than keeping the way the first one faces."
-private const val ALONG_NORMAL = "Along the normal"
-private const val AGAINST_NORMAL = "Against the normal"
-private const val BEHIND = "Behind"
-private const val IN_FRONT = "In front"
+internal val SEPARATE_VOLUMES: String get() = Language.spoken.separateVolumes()
+internal val SEPARATE_TIP: String get() = Language.spoken.piecesThatDoNotTouchBecome()
+private val TURN_WITH_PATH: String get() = Language.spoken.turnWithPath()
+private val TURN_WITH_PATH_TIP: String get() = Language.spoken.eachCopyTurnsAsThePath()
+private val ALONG_NORMAL: String get() = Language.spoken.alongTheNormal()
+private val AGAINST_NORMAL: String get() = Language.spoken.againstTheNormal()
+private val BEHIND: String get() = Language.spoken.behind()
+private val IN_FRONT: String get() = Language.spoken.inFront()
 private const val PRINCIPAL = "principal"
 private const val FIXED = "fixed"
 private const val LINE = "line"
-private const val PLANE = "Construction plane"
-private const val LINE_HEADING = "Construction line"
-private const val RAY = "Construction ray"
-private const val POINT = "Construction point"
+private val PLANE: String get() = Language.spoken.constructionPlane()
+private val LINE_HEADING: String get() = Language.spoken.constructionLine()
+private val RAY: String get() = Language.spoken.constructionRay()
+private val POINT: String get() = Language.spoken.constructionPoint()

@@ -9,10 +9,10 @@ import androidx.compose.material.icons.outlined.Inventory2
  */
 object ProjectCommands {
     const val SAVE_AS_PROJECT = "document.save-as-project"
-    private const val FILE = "File"
+    private val FILE: String get() = Language.spoken.file()
 
-    val ALL: List<Command> = listOf(
-        Command(SAVE_AS_PROJECT, "Save as project…", FILE, Icons.Outlined.Inventory2, available = { it.canSaveProjects() }) {
+    val ALL: List<Command> get() = listOf(
+        Command(SAVE_AS_PROJECT, Language.spoken.saveAsProject(), FILE, Icons.Outlined.Inventory2, available = { it.canSaveProjects() }) {
             checkNotNull(it.files).request(FileRequest.Save(checkNotNull(it.document), ask = true, asProject = true))
         },
     )

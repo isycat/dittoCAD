@@ -81,7 +81,7 @@ fun BoxScope.HorizontalScrollHints(state: ScrollableState, modifier: Modifier = 
             ) {
                 Icon(
                     if (forward) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                    contentDescription = if (forward) "Scroll right" else "Scroll left",
+                    contentDescription = if (forward) Language.spoken.scrollRight() else Language.spoken.scrollLeft(),
                     tint = if (hovered) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 2.dp).size(24.dp),
                 )

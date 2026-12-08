@@ -101,8 +101,11 @@ private fun withoutTemplates(line: String): String = buildString {
     }
 }
 
-/** Sources whose text no person reads in the window: a command's search words from other programs, the MCP tools' schemas. */
-private val NOT_READ_BY_PEOPLE = setOf("CommandWords.kt", "ToolSchemas.kt")
+/**
+ * Sources whose text no person reads in the window: the MCP tools' schemas, and the English sentences the kernel says
+ * (the catalogue's keys, which find a sentence again to say it in the language spoken, and are never shown themselves).
+ */
+private val NOT_READ_BY_PEOPLE = setOf("ToolSchemas.kt", "ProblemCatalogue.kt")
 
 /** The never-used words of docs/terminology.md that are never right in any sense a user reads. */
 internal val NEVER_WORDS = listOf(

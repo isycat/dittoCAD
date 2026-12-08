@@ -207,7 +207,7 @@ class FilePicker(
                 else -> if (browser.mode ==
                     PickerMode.OPEN
                 ) {
-                    browser.problem = "Select a file to open"
+                    browser.problem = Language.spoken.pickerSelectFileToOpen()
                 } else {
                     now.choose(browser.choice.confirm())
                 }
@@ -263,7 +263,9 @@ class FilePicker(
         val browser = now.browser
         val apply = binds(keysFor(MoveCommands.TOOL_APPLY) ?: APPLY_KEYS, pressed)
         val cancel = binds(keysFor(MoveCommands.TOOL_CANCEL) ?: CANCEL_KEYS, pressed)
-        if (browser.choice.replacing != null) return true.also { answerReplace(apply || pressed == REPLACE_LETTER, cancel) }
+        if (browser.choice.replacing != null) {
+            return true.also { answerReplace(apply || replaceLetter(pressed), cancel) }
+        }
         val typing = typedIn(now)
         val action = PickerAction.entries.firstOrNull { binds(keysFor(it.id), pressed) }?.takeIf { !typing || !editsText(pressed, now) }
         val letter = mnemonicOf(now, pressed)
@@ -347,11 +349,16 @@ class FilePicker(
         const val PAGE = 12
 
         /** The name field's label, its underlined letter reaching it. */
-        const val NAME_LABEL = "Name"
+        val NAME_LABEL: String get() = Language.spoken.pickerName()
 
         /** The replace question's answer. */
-        const val REPLACE = "Replace"
+        val REPLACE: String get() = Language.spoken.pickerReplace()
         private const val REPLACE_LETTER = "R"
+
+        /** Whether [pressed] is the letter that answers the replace question, in English or the language spoken. */
+        private fun replaceLetter(pressed: String): Boolean =
+            pressed.equals(REPLACE_LETTER, ignoreCase = true) || pressed.equals(REPLACE.take(1), ignoreCase = true)
+
         private const val APPLY_KEYS = "Enter"
         private const val CANCEL_KEYS = "Escape"
     }

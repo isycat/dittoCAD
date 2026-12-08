@@ -203,7 +203,7 @@ private fun DrawScope.drawLock(lock: Painter, handle: DrawnHandle, colour: Color
 }
 
 /** What a locked handle's description says after its key: that it is drawn with the closed lock. */
-const val LOCKED_SAYS = ", locked"
+val LOCKED_SAYS: String get() = Language.spoken.locked()
 
 // The lock beside a locked handle: this big, its middle this many of its sides off the arrow's head.
 private val LOCK_SIDE = 14.dp

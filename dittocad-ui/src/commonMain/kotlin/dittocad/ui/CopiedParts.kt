@@ -182,7 +182,7 @@ const val PASTE_AS_COPY = "edit.paste-as-copy"
  */
 internal fun pasteAsCopyCommand(category: String) = Command(
     PASTE_AS_COPY,
-    "Paste as copy",
+    Language.spoken.pasteAsCopy(),
     category,
     Icons.Outlined.ContentPaste,
     available = { !it.keysOwned && it.copied?.pastesIn(it) == true },

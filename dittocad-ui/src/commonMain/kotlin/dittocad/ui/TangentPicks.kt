@@ -18,8 +18,8 @@ import dittocad.viewport.keyOf
  * that edge runs on into smoothly with it, through corners where they carry on tangent. It acts only on the click: what
  * is picked already stays as it is when it is switched, and switching it is no edit, so undo and redo pass it by.
  */
-const val SELECT_TANGENT = "Select tangent edges"
-const val SELECT_TANGENT_TIP = "A click on an edge also picks the edges it runs on into smoothly. Edges already picked stay as they are."
+val SELECT_TANGENT: String get() = Language.spoken.selectTangentEdges()
+val SELECT_TANGENT_TIP: String get() = Language.spoken.aClickOnAnEdgeAlso()
 
 /** Whether the tool open picks edges: a fillet or a chamfer waiting for its picks, or a blend open in its edit context. */
 internal val Session.picksEdges: Boolean get() = when (val tool = openTool()) {

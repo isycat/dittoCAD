@@ -58,9 +58,9 @@ fun Session.linkAgain(link: SnapLink) {
 internal fun Session.linkAgainPrompt(link: SnapLink): String {
     val holder = (link.handle.of as? HandleOwner.Feature)?.feature?.let(::nameOf) ?: "it"
     return when (link.holds) {
-        "Located at" -> "Click where $holder is to be located"
-        "Facing" -> "Click what $holder is to face"
-        "Aimed at" -> "Click what $holder is to aim at"
-        else -> "Click where to snap $holder"
+        Language.spoken.locatedAt() -> Language.spoken.clickWhereIsToBeLocated(holder)
+        Language.spoken.facing() -> Language.spoken.clickWhatIsToFace(holder)
+        Language.spoken.aimedAt() -> Language.spoken.clickWhatIsToAimAt(holder)
+        else -> Language.spoken.clickWhereToSnap(holder)
     }
 }

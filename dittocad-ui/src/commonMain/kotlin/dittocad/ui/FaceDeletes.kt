@@ -17,7 +17,7 @@ import dittocad.model.evaluation.makerOf
 import dittocad.viewport.FaceKey
 
 /** What faces deleted from a solid are called where they are listed. */
-private const val DELETED_FACES = "deleted faces"
+private val DELETED_FACES: String get() = Language.spoken.deletedFaces()
 
 /**
  * Delete on picked [faces]: on a solid read from a file, the faces go and the gap is healed, and where it cannot be
@@ -56,7 +56,7 @@ private fun Session.deleteMakersOf(faces: List<FaceKey>, whole: List<FaceName>) 
         val more = refused.instead.filterNot { it in whole }
         if (more.isNotEmpty()) {
             deleteMakersOf(faces, whole + more)
-            view.announce("Delete ${(faces.map { it.name } + whole + more).distinct().size} faces together")
+            view.announce(Language.spoken.deleteWholeMoreDistinctSizeFaces((faces.map { it.name } + whole + more).distinct().size))
         }
         more.isNotEmpty()
     }

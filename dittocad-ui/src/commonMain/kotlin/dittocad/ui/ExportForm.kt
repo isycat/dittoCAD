@@ -4,13 +4,16 @@ import dittocad.model.document.PartId
 import dittocad.model.exchange.MeshForm
 
 /** What a part can be exported as, each a form of file other programs read, with what it holds, and its mesh form where it is a mesh. */
-enum class ExportForm(val form: FileForm, val title: String, val holds: String, val mesh: MeshForm? = null) {
-    STEP(FileForm.STEP, "STEP", "Exact solids with their faces' names and colours, for any CAD system"),
-    STL(FileForm.STL, "STL", "A mesh of every volume, for printing", MeshForm.STL),
-    THREE_MF(FileForm.THREE_MF, "3MF", "A mesh of every volume, each an object of its own with its unit, for printing", MeshForm.THREE_MF),
-    OBJ(FileForm.OBJ, "OBJ", "A mesh of every volume, each an object of its own, for printing and rendering", MeshForm.OBJ),
-    DXF(FileForm.DXF, "DXF", "The curves of a sketch, for drawing and cutting programs"),
+enum class ExportForm(val form: FileForm, val title: String, private val holdsSaid: () -> String, val mesh: MeshForm? = null) {
+    STEP(FileForm.STEP, "STEP", { Language.spoken.exactSolidsWithTheirFacesNames() }),
+    STL(FileForm.STL, "STL", { Language.spoken.aMeshOfEveryVolumeFor() }, MeshForm.STL),
+    THREE_MF(FileForm.THREE_MF, "3MF", { Language.spoken.aMeshOfEveryVolumeEach() }, MeshForm.THREE_MF),
+    OBJ(FileForm.OBJ, "OBJ", { Language.spoken.aMeshOfEveryVolumeEach2() }, MeshForm.OBJ),
+    DXF(FileForm.DXF, "DXF", { Language.spoken.theCurvesOfASketchFor() }),
     ;
+
+    /** The words, in the language spoken now. */
+    val holds: String get() = holdsSaid()
 
     companion object {
         /** The forms that are meshes. */

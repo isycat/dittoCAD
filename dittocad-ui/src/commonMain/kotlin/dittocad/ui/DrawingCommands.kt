@@ -13,8 +13,8 @@ object DrawingCommands {
     const val EXPORT_DXF = "drawing.export-dxf"
     const val EXPORT_SVG = "drawing.export-svg"
 
-    private const val FILE = "File"
-    private const val PART = "Part"
+    private val FILE: String get() = Language.spoken.file()
+    private val PART: String get() = Language.spoken.part()
 
     /** Whether a drawing's tab is in front, with the drawing made, and the platform can write files. */
     private fun Workspace.drawingShown(): Boolean =
@@ -26,18 +26,18 @@ object DrawingCommands {
         checkNotNull(files).request(FileRequest.ExportDrawing(tab.session, tab.drawing, form))
     }
 
-    val ALL: List<Command> = listOf(
+    val ALL: List<Command> get() = listOf(
         // A drawing of the part being edited, in the same document, in a tab of its own.
-        Command(NEW_DRAWING, "New drawing", PART, Icons.Outlined.Architecture, available = { it.front != null }) {
+        Command(NEW_DRAWING, Language.spoken.newDrawing(), PART, Icons.Outlined.Architecture, available = { it.front != null }) {
             checkNotNull(it.front).let { session -> it.openDrawing(session, session.addDrawing()) }
         },
-        Command(EXPORT_PDF, "Export drawing as PDF…", FILE, Icons.Outlined.PictureAsPdf, available = { it.drawingShown() }) {
+        Command(EXPORT_PDF, Language.spoken.exportDrawingAsPdf(), FILE, Icons.Outlined.PictureAsPdf, available = { it.drawingShown() }) {
             it.exportDrawing(FileForm.PDF)
         },
-        Command(EXPORT_DXF, "Export drawing as DXF…", FILE, Icons.Outlined.IosShare, available = { it.drawingShown() }) {
+        Command(EXPORT_DXF, Language.spoken.exportDrawingAsDxf(), FILE, Icons.Outlined.IosShare, available = { it.drawingShown() }) {
             it.exportDrawing(FileForm.DXF)
         },
-        Command(EXPORT_SVG, "Export drawing as SVG…", FILE, Icons.Outlined.Image, available = { it.drawingShown() }) {
+        Command(EXPORT_SVG, Language.spoken.exportDrawingAsSvg(), FILE, Icons.Outlined.Image, available = { it.drawingShown() }) {
             it.exportDrawing(FileForm.SVG)
         },
     )

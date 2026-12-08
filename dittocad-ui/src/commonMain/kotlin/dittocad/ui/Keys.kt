@@ -45,9 +45,9 @@ fun Workspace.holdKey(event: KeyEvent): Boolean {
     return !isModifier(event.key) && (holds || !down)
 }
 
-private const val CTRL = "Ctrl"
-private const val SHIFT = "Shift"
-private const val ALT = "Alt"
+private val CTRL: String get() = Language.spoken.ctrl()
+private val SHIFT: String get() = Language.spoken.shift()
+private val ALT: String get() = Language.spoken.alt()
 
 /**
  * Runs the command [keys] are bound to where the scopes on now are, if one is and it is available; returns whether one
@@ -72,9 +72,9 @@ fun Workspace.runKeys(keys: String): Boolean {
 /** Why [command] cannot run on [picked], what is picked in words, or on nothing: and what it takes, where it says. */
 fun cannotRun(command: Command, picked: String?): String {
     val on =
-        picked?.let { "${command.title} does not apply to ${it.replaceFirstChar(Char::lowercase)}" }
-            ?: "Nothing is picked for ${command.title}"
-    return command.needs?.let { "$on: pick $it" } ?: on
+        picked?.let { Language.spoken.doesNotApplyTo(command.title, it.replaceFirstChar(Char::lowercase)) }
+            ?: Language.spoken.nothingIsPickedFor(command.title)
+    return command.needs?.let { Language.spoken.pick(on, it) } ?: on
 }
 
 /** A key press as the keymap writes it: modifiers, then the key's name, as `Ctrl+Space`; null for a key with no name. */
@@ -107,7 +107,7 @@ object UndeliveredKeys {
     fun deliver(keys: String): Boolean = takers.asReversed().any { it(keys) }
 }
 
-private val NAMES: Map<Key, String> = buildMap {
+private val NAMES: Map<Key, String> get() = buildMap {
     listOf(
         Key.A, Key.B, Key.C, Key.D, Key.E, Key.F, Key.G, Key.H, Key.I, Key.J, Key.K, Key.L, Key.M,
         Key.N, Key.O, Key.P, Key.Q, Key.R, Key.S, Key.T, Key.U, Key.V, Key.W, Key.X, Key.Y, Key.Z,
@@ -120,23 +120,23 @@ private val NAMES: Map<Key, String> = buildMap {
     ).forEachIndexed { index, key -> put(key, "Num $index") }
     listOf(Key.F1, Key.F2, Key.F3, Key.F4, Key.F5, Key.F6, Key.F7, Key.F8, Key.F9, Key.F10, Key.F11, Key.F12)
         .forEachIndexed { index, key -> put(key, "F${index + 1}") }
-    put(Key.Spacebar, "Space")
-    put(Key.Escape, "Escape")
-    put(Key.Enter, "Enter")
+    put(Key.Spacebar, Language.spoken.space())
+    put(Key.Escape, Language.spoken.escape())
+    put(Key.Enter, Language.spoken.enter())
     // The number pad's Enter is Enter, as every field takes it.
-    put(Key.NumPadEnter, "Enter")
-    put(Key.Tab, "Tab")
-    put(Key.Backspace, "Backspace")
-    put(Key.Delete, "Delete")
-    put(Key.Insert, "Insert")
-    put(Key.MoveHome, "Home")
-    put(Key.MoveEnd, "End")
-    put(Key.PageUp, "Page Up")
-    put(Key.PageDown, "Page Down")
+    put(Key.NumPadEnter, Language.spoken.enter())
+    put(Key.Tab, Language.spoken.tab())
+    put(Key.Backspace, Language.spoken.backspace())
+    put(Key.Delete, Language.spoken.delete())
+    put(Key.Insert, Language.spoken.insert())
+    put(Key.MoveHome, Language.spoken.home())
+    put(Key.MoveEnd, Language.spoken.end())
+    put(Key.PageUp, Language.spoken.pageUp())
+    put(Key.PageDown, Language.spoken.pageDown())
     put(Key.DirectionUp, "Up")
-    put(Key.DirectionDown, "Down")
-    put(Key.DirectionLeft, "Left")
-    put(Key.DirectionRight, "Right")
+    put(Key.DirectionDown, Language.spoken.down())
+    put(Key.DirectionLeft, Language.spoken.left())
+    put(Key.DirectionRight, Language.spoken.right())
     put(Key.Comma, ",")
     put(Key.Period, ".")
     put(Key.Slash, "/")
@@ -145,4 +145,17 @@ private val NAMES: Map<Key, String> = buildMap {
     put(Key.Semicolon, ";")
     put(Key.LeftBracket, "[")
     put(Key.RightBracket, "]")
+}
+
+/**
+ * [keys], their key [name], taken by the first that takes them: the held tool's key repeating, which does nothing (a
+ * hold is one input, owner 2026-11-20), an open hold menu, a question, the open tool's way, a tool's key, the keymap.
+ */
+internal fun Workspace.keysTaken(keys: String, name: String?): Boolean = name?.let(heldKeys::repeats) == true ||
+    holdMenus.keys(this, keys) || answerQuestion(keys) || front?.wayKey(keys) == true || pressTool(keys, name) || runKeys(keys)
+
+/** A tool's [keys] pressed, by its key [name], taken by [Workspace.heldKeys] where they are a tool's; returns whether they were. */
+private fun Workspace.pressTool(keys: String, name: String?): Boolean {
+    name ?: return false
+    return keymap.commandFor(keys, keyScopes())?.let { heldKeys.down(this, name, it) } == true
 }

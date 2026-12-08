@@ -108,7 +108,7 @@ private const val CORNER_AND_ENDS = 3
 
 /** Why a click with the fillet or the chamfer [tool] at [at] made nothing, and what to do instead. */
 fun noCorner(at: Vec3, tool: SketchTool) = Problem(
-    if (tool == SketchTool.FILLET) "A fillet rounds a corner where two lines meet" else "A chamfer cuts a corner where two lines meet",
+    if (tool == SketchTool.FILLET) Language.spoken.aFilletRoundsACornerWhere() else Language.spoken.aChamferCutsACornerWhere(),
     at = listOf(at),
-    remedy = "Click the point where two lines meet at an angle",
+    remedy = Language.spoken.clickThePointWhereTwoLines(),
 )

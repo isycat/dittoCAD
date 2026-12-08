@@ -69,12 +69,12 @@ private fun FaceLink(session: Session, face: FaceKey) = PickLink(session, Select
 /** Marks each link to a face an edge or a vertex lies on. */
 const val FACE_LINK = "face-link"
 
-private const val DIRECTION = "Direction"
-private const val CENTRE = "Centre"
-private const val AXIS = "Axis"
-private const val START = "Start"
-private const val END = "End"
-private const val FACES = "Faces"
+private val DIRECTION: String get() = Language.spoken.direction()
+private val CENTRE: String get() = Language.spoken.centre()
+private val AXIS: String get() = Language.spoken.axis()
+private val START: String get() = Language.spoken.start()
+private val END: String get() = Language.spoken.end()
+private val FACES: String get() = Language.spoken.faces()
 
 /**
  * The face [face] names on the model now, of [body] where one is named, else of whichever volume has it: as it was

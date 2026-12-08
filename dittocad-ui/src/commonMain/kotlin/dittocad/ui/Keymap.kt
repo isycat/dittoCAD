@@ -201,10 +201,10 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
     }
 
     companion object {
-        const val STANDARD = "Standard"
+        val STANDARD: String get() = Language.spoken.standard()
 
         /** The name the keys changed before there were schemes are kept under. */
-        const val CARRIED = "My keys"
+        val CARRIED: String get() = Language.spoken.myKeys()
         private const val SCHEMES = "keys.schemes"
         private const val CHOSEN = "keys.scheme"
 
@@ -224,26 +224,26 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
             ReportCommands.REPORT_BUG to "F12",
             Commands.UNDO to "Ctrl+Z",
             Commands.REDO to "Ctrl+Y",
-            Commands.DELETE to "Delete",
+            Commands.DELETE to Language.spoken.delete(),
             Commands.SELECT_ALL to "Ctrl+A",
             Commands.DUPLICATE to "Ctrl+D",
             Commands.ROW_UP to "Up",
-            Commands.ROW_DOWN to "Down",
+            Commands.ROW_DOWN to Language.spoken.down(),
             Commands.COPY to "Ctrl+C",
             Commands.PASTE to "Ctrl+V",
             PASTE_AS_COPY to "Ctrl+Shift+V",
             Commands.PALETTE to "Ctrl+Space",
-            Commands.PEEK to "Ctrl",
+            Commands.PEEK to Language.spoken.ctrl(),
             Commands.FRAME_ALL to "F",
             Commands.FRAME_SELECTION to "Shift+F",
             Commands.SHOW_ALL to "Shift+H",
-            Commands.BACK to "Escape",
+            Commands.BACK to Language.spoken.escape(),
             MoveCommands.MOVE to "M",
             MoveCommands.ROTATE to "R",
             MoveCommands.SCALE to "S",
-            MoveCommands.TOOL_APPLY to "Enter",
-            MoveCommands.TOOL_CANCEL to "Escape",
-            MoveCommands.TOOL_HANDLE to "Space",
+            MoveCommands.TOOL_APPLY to Language.spoken.enter(),
+            MoveCommands.TOOL_CANCEL to Language.spoken.escape(),
+            MoveCommands.TOOL_HANDLE to Language.spoken.space(),
             // Back and forward through what was selected and opened, as JetBrains' IDEs go (owner report 585).
             Commands.PREVIOUS to "Ctrl+Alt+Left",
             Commands.NEXT to "Ctrl+Alt+Right",
@@ -267,7 +267,7 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
             SketchCommands.constraintCommand(ConstraintKind.DIMENSION) to "D",
             SketchCommands.LINEAR_PATTERN to "P",
             SketchCommands.CIRCULAR_PATTERN to "Shift+P",
-            Commands.EDIT_ELEMENT to "Enter",
+            Commands.EDIT_ELEMENT to Language.spoken.enter(),
             Commands.GROUP to "Ctrl+G",
             LOCK to "Ctrl+L",
             // Ungroup is Ctrl+Shift+G, as Ctrl+G groups (owner, 2026-11-20); Unlink, which breaks links, takes Ctrl+Alt+G.
@@ -283,13 +283,13 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
             Commands.UNFOLD_ALL to "Ctrl+Shift+=",
             Commands.HIDE to "H",
             Commands.ISOLATE to "I",
-            Commands.viewCommand(StandardView.FRONT) to "Num 1",
-            Commands.viewCommand(StandardView.BACK) to "Ctrl+Num 1",
-            Commands.viewCommand(StandardView.RIGHT) to "Num 3",
-            Commands.viewCommand(StandardView.LEFT) to "Ctrl+Num 3",
-            Commands.viewCommand(StandardView.TOP) to "Num 7",
-            Commands.viewCommand(StandardView.BOTTOM) to "Ctrl+Num 7",
-            Commands.viewCommand(StandardView.ISOMETRIC) to "Num 0",
+            Commands.viewCommand(StandardView.FRONT) to Language.spoken.num1(),
+            Commands.viewCommand(StandardView.BACK) to Language.spoken.ctrlNum1(),
+            Commands.viewCommand(StandardView.RIGHT) to Language.spoken.num3(),
+            Commands.viewCommand(StandardView.LEFT) to Language.spoken.ctrlNum3(),
+            Commands.viewCommand(StandardView.TOP) to Language.spoken.num7(),
+            Commands.viewCommand(StandardView.BOTTOM) to Language.spoken.ctrlNum7(),
+            Commands.viewCommand(StandardView.ISOMETRIC) to Language.spoken.num0(),
         ) + SelectionGroups.KEYS + FilePickerCommands.DEFAULTS + ReportMarkupCommands.DEFAULTS
     }
 }
@@ -299,8 +299,8 @@ fun Keymap.nameProblem(name: String, renaming: String? = null): String? {
     val wanted = name.trim()
     val taken = schemes.firstOrNull { it.name.equals(wanted, ignoreCase = true) && it.name != renaming }
     return when {
-        wanted.isEmpty() -> "A name is needed"
-        taken != null -> "${taken.name} is taken"
+        wanted.isEmpty() -> Language.spoken.aNameIsNeeded()
+        taken != null -> Language.spoken.isTaken(taken.name)
         else -> null
     }
 }

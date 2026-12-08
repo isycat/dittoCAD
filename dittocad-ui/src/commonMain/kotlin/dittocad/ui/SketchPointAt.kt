@@ -62,5 +62,5 @@ internal fun Session.sketchedPointsStillThere(picked: Selection.SketchedPoints):
 /** Sketch points picked in words: "Point of sketch 1", "2 points of sketch 1". */
 fun sketchedPointsInWords(session: Session, selection: Selection.SketchedPoints): String {
     val sketch = session.part.featureOrNull(selection.sketch)?.name.orEmpty()
-    return if (selection.points.size == 1) "Point of $sketch" else "${selection.points.size} points of $sketch"
+    return if (selection.points.size == 1) Language.spoken.pointOf2(sketch) else Language.spoken.pointsOf(selection.points.size, sketch)
 }

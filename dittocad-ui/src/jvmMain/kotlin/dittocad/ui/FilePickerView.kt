@@ -164,10 +164,10 @@ fun FilePickerView(picker: FilePicker) {
         browser.choice.replacing?.let { file ->
             SlimDialog(
                 FilePicker.REPLACE,
-                "${file.fileName} is already there",
-                "Replace it with what is being saved?",
+                Language.spoken.pickerIsAlreadyThere(file.fileName),
+                Language.spoken.pickerReplaceIt(),
                 listOf(
-                    DialogAnswer("Cancel", onClick = picker::back),
+                    DialogAnswer(Language.spoken.pickerCancel(), onClick = picker::back),
                     DialogAnswer(FilePicker.REPLACE, primary = true, letterAt = 0, onClick = picker::replace),
                 ),
                 picker::back,
@@ -183,7 +183,7 @@ private fun TitleRow(title: String, cancel: () -> Unit) {
         Icon(Icons.Outlined.Folder, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.width(8.dp))
         Text(title, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f), maxLines = 1)
-        PanelButton(Icons.Outlined.Close, "Cancel", onClick = cancel)
+        PanelButton(Icons.Outlined.Close, Language.spoken.pickerCancel(), onClick = cancel)
     }
 }
 
@@ -216,7 +216,7 @@ private fun Toolbar(picker: FilePicker, now: FilePicker.Asking, focus: Map<Picke
                 { now.location = it },
                 Modifier.fillMaxWidth().alpha(if (now.editingLocation) 1f else 0f).focusRequester(focus.getValue(PickerArea.LOCATION))
                     .then(if (now.editingLocation) Modifier.testTag(FILE_PICKER_LOCATION) else Modifier),
-                FieldLook(placeholder = "Directory or file"),
+                FieldLook(placeholder = Language.spoken.pickerDirectoryOrFile()),
             )
             if (!now.editingLocation) Steps(browser) { now.moveTo(PickerArea.LOCATION) }
         }
@@ -225,7 +225,7 @@ private fun Toolbar(picker: FilePicker, now: FilePicker.Asking, focus: Map<Picke
         SearchBox(
             browser.query,
             browser::search,
-            "Search this directory",
+            Language.spoken.pickerSearchDirectory(),
             focus.getValue(PickerArea.SEARCH),
             Modifier.width(SEARCH_WIDTH).onFocusChanged { if (it.hasFocus) now.moveTo(PickerArea.SEARCH) }.testTag(FILE_PICKER_SEARCH),
             height = FIELD_HEIGHT.value.toInt(),
@@ -236,7 +236,7 @@ private fun Toolbar(picker: FilePicker, now: FilePicker.Asking, focus: Map<Picke
         }
         PanelButton(
             if (browser.showHidden) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
-            if (browser.showHidden) "Hide hidden files" else "Show hidden files",
+            if (browser.showHidden) Language.spoken.pickerHideHidden() else Language.spoken.pickerShowHidden(),
             selected = browser.showHidden,
         ) { browser.showHidden = !browser.showHidden }
         PanelButton(PickerAction.REFRESH.icon, said(PickerAction.REFRESH, keysFor)) { picker.act(PickerAction.REFRESH) }
@@ -260,7 +260,7 @@ private fun Steps(browser: FileBrowser, edit: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(Modifier.weight(1f, fill = false).horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) {
-            Step(Icons.Outlined.Computer, "This computer", browser.folder == null) { browser.history.go(null) }
+            Step(Icons.Outlined.Computer, Language.spoken.pickerThisComputer(), browser.folder == null) { browser.history.go(null) }
             steps.forEachIndexed { index, (path, name) ->
                 Icon(Icons.Outlined.ChevronRight, null, Modifier.size(14.dp), tint = colors.onSurfaceVariant)
                 Step(null, name, index == steps.lastIndex) { browser.history.go(path) }
@@ -363,9 +363,9 @@ private fun Rows(now: FilePicker.Asking, focus: FocusRequester, modifier: Modifi
     var spaceMenu by remember { mutableStateOf<Offset?>(null) }
     Column(modifier.focusRequester(focus).focusable().testTag(FILE_PICKER_LIST)) {
         Row(Modifier.fillMaxWidth().height(HEADER_HEIGHT).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            SortHeader(browser, FileSort.NAME, "Name", Modifier.weight(1f).padding(start = 24.dp))
-            SortHeader(browser, FileSort.MODIFIED, "Modified", Modifier.width(DATE_WIDTH))
-            SortHeader(browser, FileSort.SIZE, "Size", Modifier.width(SIZE_WIDTH), end = true)
+            SortHeader(browser, FileSort.NAME, Language.spoken.pickerName(), Modifier.weight(1f).padding(start = 24.dp))
+            SortHeader(browser, FileSort.MODIFIED, Language.spoken.pickerModified(), Modifier.width(DATE_WIDTH))
+            SortHeader(browser, FileSort.SIZE, Language.spoken.pickerSize(), Modifier.width(SIZE_WIDTH), end = true)
         }
         HorizontalDivider(color = colors.outlineVariant)
         Box(
@@ -380,11 +380,11 @@ private fun Rows(now: FilePicker.Asking, focus: FocusRequester, modifier: Modifi
             }
             val empty = when {
                 browser.loading || rows.isNotEmpty() -> null
-                browser.query.isNotBlank() -> "Nothing here is named like \u201c${browser.query.trim()}\u201d"
-                browser.entries.isEmpty() && browser.problem == null -> "This directory is empty"
-                browser.mode == PickerMode.FOLDER -> "No directories here"
-                browser.type != null -> "No ${browser.type?.name} here"
-                else -> "Only hidden files are here"
+                browser.query.isNotBlank() -> Language.spoken.pickerNothingNamed(browser.query.trim())
+                browser.entries.isEmpty() && browser.problem == null -> Language.spoken.pickerDirectoryEmpty()
+                browser.mode == PickerMode.FOLDER -> Language.spoken.pickerNoDirectories()
+                browser.type != null -> Language.spoken.pickerNoKindHere(browser.type?.name.orEmpty())
+                else -> Language.spoken.pickerOnlyHidden()
             }
             if (empty != null) Text(empty, Modifier.align(Alignment.Center).padding(24.dp), color = colors.onSurfaceVariant)
             spaceMenu?.let { at -> RowMenu(now, null, at) { spaceMenu = null } }
@@ -404,7 +404,7 @@ private fun RowMenu(now: FilePicker.Asking, row: FileEntry?, at: Offset, close: 
     val picker = now.picker
     val rows: List<Triple<String, String?, () -> Unit>> = if (row != null) {
         listOf(
-            Triple(if (row.folder) "Open" else now.request.confirm, null) {
+            Triple(if (row.folder) Language.spoken.pickerOpen() else now.request.confirm, null) {
                 browser.shown.indexOf(row).takeIf { it >= 0 }?.let(now::activate)
                     ?: Unit
             },
@@ -415,7 +415,10 @@ private fun RowMenu(now: FilePicker.Asking, row: FileEntry?, at: Offset, close: 
         listOf(
             Triple(PickerAction.NEW_FOLDER.title, keysFor(PickerAction.NEW_FOLDER.id)) { picker.act(PickerAction.NEW_FOLDER) },
             Triple(PickerAction.REFRESH.title, keysFor(PickerAction.REFRESH.id)) { picker.act(PickerAction.REFRESH) },
-            Triple(if (browser.showHidden) "Hide hidden files" else "Show hidden files", null) { browser.showHidden = !browser.showHidden },
+            Triple(if (browser.showHidden) Language.spoken.pickerHideHidden() else Language.spoken.pickerShowHidden(), null) {
+                browser.showHidden =
+                    !browser.showHidden
+            },
         )
     }
     val letters = mnemonicsOf(rows.map { it.first })
@@ -647,7 +650,9 @@ private fun Foot(picker: FilePicker, now: FilePicker.Asking, focus: Map<PickerAr
                         Modifier
                     }
                 }
-                OutlinedButton(onClick = picker::cancel, modifier = ring(PickerButton.CANCEL).pointerTarget()) { Text("Cancel") }
+                OutlinedButton(onClick = picker::cancel, modifier = ring(PickerButton.CANCEL).pointerTarget()) {
+                    Text(Language.spoken.pickerCancel())
+                }
                 Button(
                     onClick = picker::confirm,
                     modifier = ring(PickerButton.CONFIRM).pointerTarget().testTag(FILE_PICKER_CONFIRM),
@@ -709,7 +714,7 @@ private fun iconOf(kind: PlaceKind): ImageVector = when (kind) {
 
 private const val KB = 1024L
 private const val SCRIM = 0.4f
-private const val ALL_FILES = "All files"
+private val ALL_FILES: String get() = Language.spoken.pickerAllFiles()
 private val DATES: DateTimeFormatter = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT).withZone(ZoneId.systemDefault())
 private val WIDTH = 980.dp
 private val HEIGHT = 640.dp

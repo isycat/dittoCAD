@@ -64,9 +64,9 @@ import kotlinx.coroutines.launch
 
 /** The switch that serves dittoCAD to MCP clients, what it is called, and what it says it does. */
 const val MCP_SWITCH = "mcp-switch"
-const val MCP_LABEL = "Let AI assistants use dittoCAD (MCP server)"
-const val MCP_CAPTION =
-    "Off unless you turn it on, and then on this computer alone: an MCP client such as Claude can run every dittoCAD command on the open documents, at the address below."
+val MCP_LABEL: String get() = Language.spoken.letAiAssistantsUseDittocadMcp()
+val MCP_CAPTION: String get() =
+    Language.spoken.offUnlessYouTurnItOn()
 
 /** Marks each command's row in the keys settings, and the place keys are pressed to bind them. */
 const val KEY_ROW = "key-row"
@@ -77,11 +77,15 @@ const val KEY_RECORDER = "key-recorder"
 private class Conflict(val command: String, val keys: String, val holder: String, val use: () -> Unit)
 
 /** The settings' pages, each a tab on the rail at the settings' left. */
-enum class SettingsSection(val title: String, val icon: ImageVector) {
-    GENERAL("General", Icons.Outlined.Tune),
-    KEYBINDINGS("Shortcuts", Icons.Outlined.Keyboard),
-    QUICK_LISTS("Quicklists", Icons.AutoMirrored.Outlined.PlaylistPlay),
-    QUICK_ACTIONS(dittocad.ui.QUICK_ACTIONS, Icons.Outlined.Bolt),
+enum class SettingsSection(private val titleSaid: () -> String, val icon: ImageVector) {
+    GENERAL({ Language.spoken.general() }, Icons.Outlined.Tune),
+    KEYBINDINGS({ Language.spoken.shortcuts() }, Icons.Outlined.Keyboard),
+    QUICK_LISTS({ Language.spoken.quicklists() }, Icons.AutoMirrored.Outlined.PlaylistPlay),
+    QUICK_ACTIONS({ dittocad.ui.QUICK_ACTIONS }, Icons.Outlined.Bolt),
+    ;
+
+    /** The words, in the language spoken now. */
+    val title: String get() = titleSaid()
 }
 
 /**
@@ -168,34 +172,34 @@ internal fun SettingsColumn(content: @Composable ColumnScope.() -> Unit) {
 /** The general settings, each group under its heading. */
 @Composable
 private fun GeneralGroups(workspace: Workspace) {
-    SettingsGroup("View", first = true) { ViewSettings(workspace) }
-    workspace.motion?.let { input -> SettingsGroup("3D mouse") { ThreeDMouseSettings(workspace, input) } }
-    SettingsGroup("Code") {
+    SettingsGroup(Language.spoken.view(), first = true) { ViewSettings(workspace) }
+    workspace.motion?.let { input -> SettingsGroup(Language.spoken.t3dMouse2()) { ThreeDMouseSettings(workspace, input) } }
+    SettingsGroup(Language.spoken.code()) {
         CodeThemeRow(workspace)
-        SwitchRow("Offer top-level vals as controls", workspace.viewing.offerValues, OFFER_VALUES) {
+        LanguageRow(workspace)
+        SwitchRow(Language.spoken.offerTopLevelValsAsControls(), workspace.viewing.offerValues, OFFER_VALUES) {
             workspace.viewing.offerValues(it, workspace.documents)
         }
     }
-    SettingsGroup("Modelling") { ModellingSettings(workspace) }
+    SettingsGroup(Language.spoken.modelling()) { ModellingSettings(workspace) }
     if (workspace.fileTypes.possible) {
-        SettingsGroup("Files") {
+        SettingsGroup(Language.spoken.files()) {
             SwitchRow(
-                "Offer to open dittoCAD's files on a double click",
+                Language.spoken.offerToOpenDittocadSFiles(),
                 workspace.fileTypes.offering,
                 OFFER_FILE_TYPES_SWITCH,
                 workspace.fileTypes::offering,
             )
         }
     }
-    SettingsGroup("Mesh export") { MeshSettingsFields(workspace.meshExporting, files = false) }
-    if (workspace.slicers.possible) SettingsGroup("Slicers") { SlicerSettings(workspace.slicers) }
+    SettingsGroup(Language.spoken.meshExport()) { MeshSettingsFields(workspace.meshExporting, files = false) }
+    if (workspace.slicers.possible) SettingsGroup(Language.spoken.slicers()) { SlicerSettings(workspace.slicers) }
     workspace.reporting?.let { reporting ->
-        SettingsGroup("Bug reports") {
+        SettingsGroup(Language.spoken.bugReports()) {
             ReportsFolderRow(reporting)
             val keys = workspace.keymap.keysFor(ReportCommands.REPORT_BUG)?.let { " ($it)" }.orEmpty()
             SettingNote(
-                "$REPORT_TITLE$keys saves a screenshot of the window, what you write, the document and what the app logged " +
-                    "here, a numbered directory for each",
+                Language.spoken.savesAScreenshotOfTheWindow(REPORT_TITLE, keys),
             )
         }
     }
@@ -206,33 +210,33 @@ private fun GeneralGroups(workspace: Workspace) {
             workspace.mcp.address?.let { SettingNote("Address: $it") }
         }
     }
-    SettingsGroup("Panels") {
+    SettingsGroup(Language.spoken.panels()) {
         SwitchRow(
-            "Inspector with nothing selected",
+            Language.spoken.inspectorWithNothingSelected(),
             workspace.panels.inspectorAlways,
             INSPECTOR_ALWAYS_SWITCH,
             workspace.panels::inspectorAlways,
         )
-        SwitchRow("Command box in the title bar", workspace.panels.commandBox, COMMAND_BOX_SWITCH, workspace.panels::commandBox)
-        SettingRow("Panel layout") { OutlinedButton(onClick = workspace.panels::reset) { Text("Reset") } }
+        SwitchRow(Language.spoken.commandBoxInTheTitleBar(), workspace.panels.commandBox, COMMAND_BOX_SWITCH, workspace.panels::commandBox)
+        SettingRow(Language.spoken.panelLayout()) { OutlinedButton(onClick = workspace.panels::reset) { Text(Language.spoken.reset()) } }
     }
 }
 
 @Composable
 private fun ModellingSettings(workspace: Workspace) {
-    SwitchRow("One sweep per separate region", workspace.modelling.splitsRegions, SPLIT_REGIONS_SWITCH) {
+    SwitchRow(Language.spoken.oneSweepPerSeparateRegion(), workspace.modelling.splitsRegions, SPLIT_REGIONS_SWITCH) {
         workspace.modelling.splitsRegions(it, workspace.documents)
     }
-    SwitchRow("Line tool repeats", workspace.modelling.lineRepeats, LINE_REPEATS_SWITCH) {
+    SwitchRow(Language.spoken.lineToolRepeats(), workspace.modelling.lineRepeats, LINE_REPEATS_SWITCH) {
         workspace.modelling.lineRepeats(it, workspace.documents)
     }
-    SwitchRow("Rows that build on nothing at the top", workspace.modelling.freeRowsFirst, FREE_ROWS_FIRST_SWITCH) {
+    SwitchRow(Language.spoken.rowsThatBuildOnNothingAt(), workspace.modelling.freeRowsFirst, FREE_ROWS_FIRST_SWITCH) {
         workspace.modelling.freeRowsFirst(it, workspace.documents)
     }
     SwitchRow(CHECK_OVERLAPS, workspace.modelling.checksCollisions, CHECK_OVERLAPS_SWITCH) {
         workspace.modelling.checksCollisions(it, workspace.documents)
     }
-    SettingRow("Hold time") {
+    SettingRow(Language.spoken.holdTime()) {
         Dropdown(
             HoldTimes.entries.map { DropdownOption(it, it.label) },
             workspace.holdTime.chosen,
@@ -240,7 +244,7 @@ private fun ModellingSettings(workspace: Workspace) {
             Modifier.width(LINKING_WIDTH).testTag(HOLD_TIME),
         )
     }
-    SettingRow("Link when snapping") {
+    SettingRow(Language.spoken.linkWhenSnapping()) {
         Dropdown(
             SnapLinking.entries.map { DropdownOption(it, it.label) },
             workspace.modelling.linking,
@@ -358,7 +362,7 @@ private fun CodeThemeRow(workspace: Workspace) {
     var failure by remember { mutableStateOf<String?>(null) }
     // The machine's JetBrains scheme is looked for as the settings open, off the window's thread.
     LaunchedEffect(themes) { themes.look() }
-    SettingRow("Code theme") {
+    SettingRow(Language.spoken.codeTheme()) {
         Dropdown(
             themes.choices.map { DropdownOption(it.id, if (it.detail.isEmpty()) it.label else "${it.label} · ${it.detail}") },
             themes.chosen,
@@ -366,7 +370,7 @@ private fun CodeThemeRow(workspace: Workspace) {
                 themes.choiceOf(id)?.let { choice ->
                     scope.launch {
                         val failed = runCatching { themes.choose(choice) }.exceptionOrNull()
-                        failure = failed?.let { "${choice.label} could not be read: ${it.message}" }
+                        failure = failed?.let { Language.spoken.couldNotBeRead(choice.label, it.message.toString()) }
                     }
                 }
             },
@@ -375,10 +379,27 @@ private fun CodeThemeRow(workspace: Workspace) {
         OutlinedButton(
             onClick = { scope.launch { failure = workspace.codeThemes.importFrom(workspace.documentFiles) } },
             modifier = Modifier.padding(start = 8.dp).testTag(IMPORT_CODE_THEME),
-        ) { Text("Import") }
+        ) { Text(Language.spoken.import()) }
     }
     failure?.let { Caption(it, Modifier.padding(bottom = 6.dp)) }
 }
+
+/** The language the interface speaks, each named in itself; a new choice takes effect when dittoCAD next starts. */
+@Composable
+private fun LanguageRow(workspace: Workspace) {
+    val chosen = workspace.language.chosen
+    SettingRow(Language.spoken.settingsLanguage()) {
+        Dropdown(
+            Language.entries.map { DropdownOption(it.tag, it.strings().languageName()) },
+            chosen.tag,
+            { tag -> Language.withTag(tag)?.let(workspace.language::choose) },
+            Modifier.width(LINKING_WIDTH).testTag(LANGUAGE),
+        )
+    }
+}
+
+/** Marks the choice of the interface's language. */
+const val LANGUAGE = "language"
 
 /** Marks the code theme's choice, and the button that imports one. */
 const val CODE_THEME = "code-theme"
@@ -433,7 +454,7 @@ private fun KeyRow(
                     command.id in Keymap.HELD,
                 )
             } else {
-                KeysChip(keys ?: "None", muted = keys == null, onClick = onRecord)
+                KeysChip(keys ?: Language.spoken.none(), muted = keys == null, onClick = onRecord)
             }
         }
         Row(Modifier.width(ACTIONS_COLUMN), horizontalArrangement = Arrangement.End) {
@@ -444,13 +465,13 @@ private fun KeyRow(
                     if (default ==
                         null
                     ) {
-                        "Put back: no keys"
+                        Language.spoken.putBackNoKeys()
                     } else {
-                        "Put back $default"
+                        Language.spoken.putBack(default)
                     },
                 ) { change { keymap.reset(command.id) } }
             }
-            if (keys != null) PanelButton(Icons.Outlined.Close, "Remove keys") { change { keymap.unbind(command.id) } }
+            if (keys != null) PanelButton(Icons.Outlined.Close, Language.spoken.removeKeys()) { change { keymap.unbind(command.id) } }
         }
     }
 }
@@ -475,7 +496,7 @@ private fun SchemeRow(
     onRemove: () -> Unit,
     onRestore: (RemovedScheme) -> Unit,
 ) {
-    SettingRow("Scheme") {
+    SettingRow(Language.spoken.scheme()) {
         Dropdown(
             keymap.schemes.map { DropdownOption(it.name, it.name) },
             keymap.scheme.name,
@@ -487,11 +508,13 @@ private fun SchemeRow(
         Row(Modifier.width(ACTIONS_COLUMN), horizontalArrangement = Arrangement.End) {
             if (!keymap.scheme.shipped) {
                 val rename = Modifier.testTag(RENAME_KEY_SCHEME)
-                PanelButton(Icons.Outlined.DriveFileRenameOutline, "Rename", modifier = rename, onClick = onRename)
+                PanelButton(Icons.Outlined.DriveFileRenameOutline, Language.spoken.rename(), modifier = rename, onClick = onRename)
                 PanelButton(Icons.Outlined.Delete, "Remove", modifier = Modifier.testTag(REMOVE_KEY_SCHEME), onClick = onRemove)
             } else if (removed != null) {
                 val restore = Modifier.testTag(RESTORE_KEY_SCHEME)
-                PanelButton(Icons.AutoMirrored.Outlined.Undo, "Put back ${removed.name}", modifier = restore) { onRestore(removed) }
+                PanelButton(Icons.AutoMirrored.Outlined.Undo, Language.spoken.putBack2(removed.name), modifier = restore) {
+                    onRestore(removed)
+                }
             }
         }
     }
@@ -521,10 +544,20 @@ private fun NameRow(keymap: Keymap, renaming: String?, onName: (String) -> Unit,
             ).focusRequester(focus).testTag(KEY_SCHEME_NAME).dialogKeys(LocalKeys.current, cancel = onCancel, confirm = ::take),
             invalid = problem != null && name.isNotEmpty(),
             trailing = problem.takeIf { name.isNotEmpty() },
-            placeholder = if (renaming == null) "Name of the copy" else "New name",
+            placeholder = if (renaming == null) Language.spoken.nameOfTheCopy() else Language.spoken.newName(),
         )
-        TextButton(onClick = ::take, enabled = problem == null) { Text(if (renaming == null) "Save" else "Rename") }
-        TextButton(onClick = onCancel) { Text("Cancel") }
+        TextButton(onClick = ::take, enabled = problem == null) {
+            Text(
+                if (renaming ==
+                    null
+                ) {
+                    Language.spoken.save()
+                } else {
+                    Language.spoken.rename()
+                },
+            )
+        }
+        TextButton(onClick = onCancel) { Text(Language.spoken.cancel()) }
     }
 }
 
@@ -598,7 +631,7 @@ private fun Recorder(onPressed: (String) -> Unit, onCancel: () -> Unit, held: Bo
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text("Press keys", style = MaterialTheme.typography.labelLarge, color = colors.primary)
+        Text(Language.spoken.pressKeys(), style = MaterialTheme.typography.labelLarge, color = colors.primary)
     }
 }
 
@@ -611,17 +644,17 @@ private fun ConflictRow(workspace: Workspace, conflict: Conflict, onUse: () -> U
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            "${conflict.keys} runs $holder.",
+            Language.spoken.runs2(conflict.keys, holder),
             style = MaterialTheme.typography.bodySmall,
             color = WarningColour,
             modifier = Modifier.weight(1f),
         )
-        TextButton(onClick = onUse) { Text("Use for $command") }
-        TextButton(onClick = onCancel) { Text("Keep") }
+        TextButton(onClick = onUse) { Text(Language.spoken.useFor(command)) }
+        TextButton(onClick = onCancel) { Text(Language.spoken.keep()) }
     }
 }
 
-private const val ESCAPE = "Escape"
+private val ESCAPE: String get() = Language.spoken.escape()
 private val ROW_HEIGHT = 40.dp
 private val CHIP_HEIGHT = 28.dp
 private val ICON = 18.dp
@@ -673,7 +706,7 @@ private fun ReportsFolderRow(reporting: BugReporting) {
     }
 }
 
-private const val FOLDER = "Directory"
+private val FOLDER: String get() = Language.spoken.directory()
 
 /** Marks the field bug reports' folder is typed in. */
 const val REPORTS_FOLDER = "reports-folder"

@@ -237,7 +237,7 @@ private fun CodeField(session: Session, feature: FeatureId, code: ToolInput.Code
         toParameter = { session.goToParameter(it) },
         problem = session.evaluation.problems.firstOrNull { it.feature == feature && it.source != null }?.let { codeProblemOf(it, source) },
     )
-    Button(onClick = run, enabled = text.text != source, modifier = Modifier.padding(vertical = 8.dp)) { Text("Run") }
+    Button(onClick = run, enabled = text.text != source, modifier = Modifier.padding(vertical = 8.dp)) { Text(Language.spoken.run()) }
 }
 
 private val CODE_HEIGHT = 220.dp

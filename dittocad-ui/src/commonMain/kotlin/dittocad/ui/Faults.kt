@@ -25,5 +25,5 @@ fun faultWords(fault: Throwable): String {
     val where = fault.stackTraceToString().lineSequence().map(String::trim).firstOrNull { it.startsWith("at dittocad.") }
         ?.substringAfterLast('(', "")?.substringBefore(')')?.takeIf { it.isNotEmpty() }?.let { " in $it" }.orEmpty()
     val what = fault.message?.let { "${fault::class.simpleName}: $it" } ?: fault::class.simpleName
-    return "Something failed$where ($what). What was under way was taken back; the full trace is in the log."
+    return Language.spoken.somethingFailedWhatWasUnderWay(where, what.toString())
 }

@@ -40,11 +40,18 @@ object RoleCommands {
     const val SWAP_ROLES = "selection.swap-roles"
 
     /** What swapping the roles of two picks is called. */
-    const val SWAP_TITLE = "Swap roles"
+    val SWAP_TITLE: String get() = Language.spoken.swapRoles()
 
-    val ALL: List<Command> = listOf(
-        Command(SWAP_ROLES, SWAP_TITLE, "Selection", Icons.Outlined.SwapHoriz, forSelection = true, available = { workspace ->
-            workspace.front?.let { it.view.sketch.feature == null && !it.inTool && it.pickRoles() != null } == true
-        }) { it.front?.swapRoles() },
+    val ALL: List<Command> get() = listOf(
+        Command(
+            SWAP_ROLES,
+            SWAP_TITLE,
+            Language.spoken.selection(),
+            Icons.Outlined.SwapHoriz,
+            forSelection = true,
+            available = { workspace ->
+                workspace.front?.let { it.view.sketch.feature == null && !it.inTool && it.pickRoles() != null } == true
+            },
+        ) { it.front?.swapRoles() },
     )
 }

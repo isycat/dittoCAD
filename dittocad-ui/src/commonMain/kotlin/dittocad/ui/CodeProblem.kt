@@ -35,7 +35,17 @@ class CodeProblem(val source: String, val span: Span, val says: String, val edit
 
 /** [problem] of the code [source] as the editor shows it; null where it says nothing of where in the code it is. */
 fun codeProblemOf(problem: Problem, source: String): CodeProblem? = problem.source?.let { span ->
-    CodeProblem(source, span, listOfNotNull(problem.message, problem.remedy?.let { "To fix it, $it" }).joinToString(". "), problem.edit)
+    CodeProblem(
+        source,
+        span,
+        listOfNotNull(
+            FailureWords.said(problem.message),
+            problem.remedy?.let {
+                Language.spoken.toFixIt(FailureWords.said(it))
+            },
+        ).joinToString(". "),
+        problem.edit,
+    )
 }
 
 /** Marks the mark of a problem in the code. */

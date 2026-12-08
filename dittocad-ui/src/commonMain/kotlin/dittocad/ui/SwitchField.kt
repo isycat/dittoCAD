@@ -63,7 +63,7 @@ fun SwitchField(
 }
 
 /** What a control says where several things picked hold different values. */
-const val MIXED = "Mixed"
+val MIXED: String get() = Language.spoken.mixed()
 
 /** A [SwitchField] for [label], [on] now, whose [tip] says on hover what turning it on does. */
 @Composable

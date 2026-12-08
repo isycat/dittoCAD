@@ -89,10 +89,14 @@ class Modelling(private val preferences: Preferences) : SnapLinkChoice {
 }
 
 /** Whether a snap links what it moved to what it was snapped to: it asks each time, always does, or never does. */
-enum class SnapLinking(val label: String) {
-    ASK("Ask"),
-    ALWAYS("Always"),
-    NEVER("Never"),
+enum class SnapLinking(private val labelSaid: () -> String) {
+    ASK({ Language.spoken.ask() }),
+    ALWAYS({ Language.spoken.always() }),
+    NEVER({ Language.spoken.never() }),
+    ;
+
+    /** The words, in the language spoken now. */
+    val label: String get() = labelSaid()
 }
 
 /** How snaps link, and where a choice of it is kept. */

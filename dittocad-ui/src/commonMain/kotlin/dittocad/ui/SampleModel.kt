@@ -12,7 +12,7 @@ import dittocad.model.document.ProfileDefinition
  * cuts both because its volume overlaps both.
  */
 object SampleModel {
-    const val TITLE = "sample model"
+    val TITLE: String get() = Language.spoken.sampleModel()
 
     const val BLOCK_SOURCE = "val size by param(40.mm)\nval block by volume(box(size, size, 20.mm).move(70.mm, 0.mm, 0.mm))\n"
 
@@ -22,7 +22,7 @@ object SampleModel {
         .adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("70 mm", "40 mm"), "thickness")).first
         .adding("block", CodeFeature(BLOCK_SOURCE)).first
         .adding(
-            "through hole",
+            Language.spoken.throughHole(),
             ExtrudeFeature(
                 ProfileDefinition.Circle("hole"),
                 "-40 mm",
@@ -53,7 +53,7 @@ object BracketModel {
                 ExtrudeFeature(
                     ProfileDefinition.Circle("5 mm"),
                     "-30 mm",
-                    origin = listOf("30 mm", "20 mm", "thickness + 20 mm"),
+                    origin = listOf("30 mm", "20 mm", Language.spoken.thickness20Mm()),
                     operation = Operation.Cut(),
                 ),
                 element = boss,

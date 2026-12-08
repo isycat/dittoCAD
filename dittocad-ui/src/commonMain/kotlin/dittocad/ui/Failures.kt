@@ -123,12 +123,12 @@ fun Session.failureOf(found: Problem, of: Part = part, fixing: Boolean = true): 
     val feature = of.featureOrNull(problem.feature)
     val paused = of === part && isPaused(problem)
     val what = when {
-        feature != null && paused -> "${feature.name} is paused"
+        feature != null && paused -> Language.spoken.isPaused(feature.name)
         // Made, but what it made has a problem: it did not fail, so its card does not say it did.
-        feature != null && of === part && evaluation.outcomes[feature.id] is FeatureOutcome.Done -> "Problem in ${feature.name}"
+        feature != null && of === part && evaluation.outcomes[feature.id] is FeatureOutcome.Done -> Language.spoken.problemIn(feature.name)
         feature != null -> "${feature.name} failed"
-        problem.parameter != null -> "Parameter ${problem.parameter} has no value"
-        else -> "The part failed"
+        problem.parameter != null -> Language.spoken.parameterHasNoValue(problem.parameter!!)
+        else -> Language.spoken.thePartFailed()
     }
     val place = placeOf(problem, of)
     // A sketch whose constraints cannot all hold names them, and offers to open it or to delete each.
@@ -195,7 +195,7 @@ private fun Session.fixesOf(problem: Problem): List<Fix> {
     // A face it reads gone with the feature that made it suppressed comes back with that feature.
     val makers = feature.definition.facesRead.map { makerOf(FaceName(it.value)) }.distinct()
         .mapNotNull { part.featureOrNull(it) }.filter { it.suppressed }
-    val restore = makers.map { maker -> Fix("Apply ${maker.name} again") { update(maker.id) { it.copy(suppressed = false) } } }
+    val restore = makers.map { maker -> Fix(Language.spoken.applyAgain(maker.name)) { update(maker.id) { it.copy(suppressed = false) } } }
     // Every one opens in full, its picks and values there to change (report 637), the value it is made around open to
     // type over.
     val edit = Fix("Edit ${feature.name}", FixRole.EDIT) { openFeatureEditor(feature.id) }
@@ -215,7 +215,7 @@ private fun Session.fixesOf(problem: Problem): List<Fix> {
 }
 
 /** The fix that adds to a blend the edges its edges run on into smoothly, each named. */
-const val ADD_TANGENT = "Add the tangent edges"
+val ADD_TANGENT: String get() = Language.spoken.addTheTangentEdges()
 
 /** Refuses an edit the model cannot take: [problem] says why, until the next pick. */
 fun Session.refuse(problem: Problem) {
@@ -228,12 +228,12 @@ private fun Session.refusedFailure(refused: Problem): Failure {
     val problem = Names.inProblem(part, refused)
     val place = placeOf(problem)
     return Failure(
-        "That was not done",
+        Language.spoken.thatWasNotDone(),
         Units.written(problem.said),
         place.faces,
         place.at,
         problem.fix?.let(Units::written),
-        listOfNotNull(Fix("Dismiss") { view.refused = null }),
+        listOfNotNull(Fix(Language.spoken.dismiss()) { view.refused = null }),
         problem.feature,
         pressing = true,
         lettered = FaceLetters.letteredFaces(problem),
@@ -244,19 +244,19 @@ private fun Session.refusedFailure(refused: Problem): Failure {
 private fun Session.letGoFailure(): Failure? {
     val links = view.letGo.takeIf { it.isNotEmpty() } ?: return null
     return Failure(
-        if (links.size == 1) "A link was let go" else "${links.size} links were let go",
-        links.joinToString("; ") { "${heldBy(it)} no longer follows ${describe(it)}" },
+        if (links.size == 1) Language.spoken.aLinkWasLetGo() else Language.spoken.linksWereLetGo(links.size),
+        links.joinToString("; ") { Language.spoken.noLongerFollows(heldBy(it), describe(it)) },
         fixes = listOf(
             Fix(
                 if (links.size ==
                     1
                 ) {
-                    "Keep the link"
+                    Language.spoken.keepTheLink()
                 } else {
-                    "Keep the links"
+                    Language.spoken.keepTheLinks()
                 },
             ) { keepLinks(links) },
-            Fix("Dismiss") { view.letGo = emptyList() },
+            Fix(Language.spoken.dismiss()) { view.letGo = emptyList() },
         ),
         pressing = true,
     )
@@ -287,12 +287,12 @@ private fun Session.conflictFailure(): Failure? {
         view.sketch.added = null
     }
     return Failure(
-        "This constraint over-constrains the sketch",
+        Language.spoken.thisConstraintOverConstrainsTheSketch(),
         "It cannot hold together with: ${with.joinToString("; ")}",
         fixes = listOf(
-            Fix("Delete those") { settle { it in others } },
-            Fix("Keep the conflict") { view.sketch.added = null },
-            Fix("Cancel") { settle { it == added } },
+            Fix(Language.spoken.deleteThose()) { settle { it in others } },
+            Fix(Language.spoken.keepTheConflict()) { view.sketch.added = null },
+            Fix(Language.spoken.cancel()) { settle { it == added } },
         ),
         feature = feature,
         pressing = true,
@@ -480,7 +480,7 @@ private fun FailureWords(failure: Failure, actions: Boolean, modifier: Modifier)
         failure.why?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp)) }
         // What may help, where it is not what the reason says already (report 588).
         failure.hint?.takeUnless { hint -> failure.why?.let { sameWords(it, hint) } == true }?.let {
-            Caption("Try: $it", Modifier.padding(top = 2.dp))
+            Caption(Language.spoken.pickerTryHint(FailureWords.said(it)), Modifier.padding(top = 2.dp))
         }
         if (fixes.isNotEmpty()) {
             FlowRow(
@@ -515,7 +515,7 @@ internal fun sameWords(why: String, hint: String): Boolean {
 }
 
 /** What the button that reports a fault of dittoCAD's own is called. */
-const val REPORT_IT = "Report it"
+val REPORT_IT: String get() = Language.spoken.reportIt()
 
 /** What reports a fault from its failure's card: a bug report started on the window as it is; null where none can be filed. */
 val LocalReportFault = staticCompositionLocalOf<(() -> Unit)?> { null }

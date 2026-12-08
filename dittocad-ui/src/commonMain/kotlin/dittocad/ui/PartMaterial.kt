@@ -64,7 +64,7 @@ internal fun PartMaterialRow(session: Session, part: PartId) {
         MATERIAL,
         session.partMaterial(part),
         inheritedMaterial(colour),
-        if (session.partMaterialsMixed(part)) "its volumes' own" else "the part's colour",
+        if (session.partMaterialsMixed(part)) Language.spoken.itsVolumesOwn() else Language.spoken.thePartSColour(),
         session::beginGesture,
         session::endGesture,
         opening = session.view.materialAsked,

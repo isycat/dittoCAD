@@ -49,6 +49,14 @@ interface SystemPlaces {
     fun isFolder(path: Path): Boolean
 }
 
+/** What a usual directory is called in the language spoken now; [name] is its name on disk. */
+private fun usualName(kind: PlaceKind, name: String): String = when (kind) {
+    PlaceKind.DESKTOP -> Language.spoken.pickerDesktop()
+    PlaceKind.DOCUMENTS -> Language.spoken.pickerDocuments()
+    PlaceKind.DOWNLOADS -> Language.spoken.pickerDownloads()
+    else -> name
+}
+
 private val USUAL = listOf(PlaceKind.DESKTOP to "Desktop", PlaceKind.DOCUMENTS to "Documents", PlaceKind.DOWNLOADS to "Downloads")
 
 /** The types of file system that are shares on another computer. */
@@ -61,8 +69,8 @@ private val NETWORK_TYPES =
  * system and each drive mounted under /media, /run/media or /mnt, shares under Network.
  */
 fun placesOf(os: HostOs, system: SystemPlaces): List<PlaceGroup> {
-    val usual = listOf(FilePlace("Home", system.home, PlaceKind.HOME)) + USUAL.mapNotNull { (kind, name) ->
-        (system.knownFolder(kind) ?: system.home.resolve(name)).takeIf(system::isFolder)?.let { FilePlace(name, it, kind) }
+    val usual = listOf(FilePlace(Language.spoken.pickerHome(), system.home, PlaceKind.HOME)) + USUAL.mapNotNull { (kind, name) ->
+        (system.knownFolder(kind) ?: system.home.resolve(name)).takeIf(system::isFolder)?.let { FilePlace(usualName(kind, name), it, kind) }
     }
     val (shares, local) = when (os) {
         HostOs.WINDOWS -> system.roots().map { root ->
@@ -83,16 +91,25 @@ fun placesOf(os: HostOs, system: SystemPlaces): List<PlaceGroup> {
                 },
             )
         }
-        HostOs.MAC -> listOf(FilePlace("Computer", system.roots().firstOrNull() ?: Path.of("/"), PlaceKind.DRIVE)) +
+        HostOs.MAC -> listOf(FilePlace(Language.spoken.pickerComputer(), system.roots().firstOrNull() ?: Path.of("/"), PlaceKind.DRIVE)) +
             system.mounts().map { FilePlace(it.path.name, it.path, if (it.type in NETWORK_TYPES) PlaceKind.NETWORK else PlaceKind.VOLUME) }
-        HostOs.LINUX -> listOf(FilePlace("File system", Path.of("/"), PlaceKind.DRIVE)) + system.mounts()
+        HostOs.LINUX -> listOf(FilePlace(Language.spoken.pickerFileSystem(), Path.of("/"), PlaceKind.DRIVE)) + system.mounts()
             .filter(::personal)
             .map { FilePlace(it.path.name, it.path, if (it.type in NETWORK_TYPES) PlaceKind.NETWORK else PlaceKind.VOLUME) }
     }.partition { it.kind == PlaceKind.NETWORK }
     return listOfNotNull(
-        PlaceGroup("Places", usual),
-        PlaceGroup(if (os == HostOs.MAC) "Locations" else "Drives", local).takeIf { local.isNotEmpty() },
-        PlaceGroup("Network", shares).takeIf { shares.isNotEmpty() },
+        PlaceGroup(Language.spoken.pickerPlaces(), usual),
+        PlaceGroup(
+            if (os ==
+                HostOs.MAC
+            ) {
+                Language.spoken.pickerLocations()
+            } else {
+                Language.spoken.pickerDrives()
+            },
+            local,
+        ).takeIf { local.isNotEmpty() },
+        PlaceGroup(Language.spoken.pickerNetwork(), shares).takeIf { shares.isNotEmpty() },
     )
 }
 

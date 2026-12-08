@@ -119,7 +119,7 @@ fun Dimensions(
     opened: () -> Unit = {},
     closed: (kept: Boolean) -> Unit = {},
 ) {
-    SideEffect { PanelWork.seen("Dimensions") }
+    SideEffect { PanelWork.seen(Language.spoken.dimensions()) }
     val measurer = rememberTextMeasurer()
     val colors = MaterialTheme.colorScheme
     val density = LocalDensity.current

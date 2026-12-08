@@ -57,7 +57,7 @@ fun LinkMark(linked: Boolean) {
     }
 }
 
-internal const val LINKED = "Linked"
+internal val LINKED: String get() = Language.spoken.linked()
 private val MARK = 16.dp
 private val MARK_ROOM = 24.dp
 
@@ -72,7 +72,7 @@ fun LinksSection(session: Session, feature: FeatureId) {
     val frozen = part.frozenOf(feature)
     val snapped = session.document.snapLinksOf(part.id, HandleOwner.Feature(feature))
     if (links.isEmpty() && frozen.isEmpty() && snapped.isEmpty()) return
-    Heading("Links")
+    Heading(Language.spoken.links())
     SnapLinkRows(session, snapped)
     links.forEach { link ->
         Row(Modifier.fillMaxWidth().testTag(LINK_ROW), verticalAlignment = Alignment.CenterVertically) {
@@ -83,7 +83,7 @@ fun LinksSection(session: Session, feature: FeatureId) {
     }
     frozen.forEach { link ->
         Row(Modifier.fillMaxWidth().testTag(FROZEN_ROW), verticalAlignment = Alignment.CenterVertically) {
-            Caption("Frozen from", Modifier)
+            Caption(Language.spoken.frozenFrom(), Modifier)
             LinkName(session, link, Modifier.weight(1f))
             val relinked = part.relinking(feature, link)
             PanelButton(Icons.Outlined.Link, RELINK_TITLE, enabled = relinked != null) { relinked?.let(session::change) }
@@ -106,7 +106,7 @@ fun SnapLinkRows(session: Session, links: List<SnapLink>) = links.forEach { link
         link.notHolding(it.bodies.laidOutView(), it.datums, SketchPoints.of(it.sketches))
     }?.let { problem ->
         Text(
-            "Not holding: ${problem.message}",
+            Language.spoken.notHolding(FailureWords.said(problem.message)),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error,
             modifier = Modifier.padding(start = 6.dp).testTag(LINK_NOT_HOLDING),
@@ -116,18 +116,25 @@ fun SnapLinkRows(session: Session, links: List<SnapLink>) = links.forEach { link
     if (link.offset.isNotBlank()) {
         val turned = link.to is Anchor.Turned
         val check = expressionCheck(parametersInScope(session), if (turned) Dimension.ANGLE else Dimension.LENGTH)
-        NumberField(if (turned) "Angle" else "Distance", link.offset.trim().removePrefix("-").trim().removeSurrounding("(", ")"), check, {
-            session.settingOffset(link, it)
-        })
+        NumberField(
+            if (turned) Language.spoken.angle() else Language.spoken.distance(),
+            link.offset.trim().removePrefix(
+                "-",
+            ).trim().removeSurrounding("(", ")"),
+            check,
+            {
+                session.settingOffset(link, it)
+            },
+        )
     }
 }
 
 /** What a link part holds, in words before what it is tied to: its location, its facing, its aim, or what was snapped. */
 internal val SnapLink.holds: String get() = when {
-    handle.names == listOf(HandleNames.FACING) -> "Facing"
-    handle.names == listOf(HandleNames.AIMING) -> "Aimed at"
-    handle.names.all { it in HandleNames.LOCATION } -> "Located at"
-    else -> "Snapped to"
+    handle.names == listOf(HandleNames.FACING) -> Language.spoken.facing()
+    handle.names == listOf(HandleNames.AIMING) -> Language.spoken.aimedAt()
+    handle.names.all { it in HandleNames.LOCATION } -> Language.spoken.locatedAt()
+    else -> Language.spoken.snappedTo()
 }
 
 /** The links made by snapping a handle of [owner] of part [part], under their heading, where there are any. */
@@ -135,7 +142,7 @@ internal val SnapLink.holds: String get() = when {
 fun SnapLinksSection(session: Session, part: PartId, owner: HandleOwner) {
     val links = session.document.snapLinksOf(part, owner)
     if (links.isEmpty()) return
-    Heading("Links")
+    Heading(Language.spoken.links())
     SnapLinkRows(session, links)
 }
 
@@ -197,7 +204,7 @@ private fun LinkName(session: Session, link: Link, modifier: Modifier) {
             style = MaterialTheme.typography.bodyMedium,
             modifier = modifier,
         )
-        is Link.Plane -> Text("The plane ${named(link.plane)}", style = MaterialTheme.typography.bodyMedium, modifier = modifier)
+        is Link.Plane -> Text(Language.spoken.thePlane(named(link.plane)), style = MaterialTheme.typography.bodyMedium, modifier = modifier)
     }
 }
 

@@ -41,14 +41,24 @@ fun StartPage(workspace: Workspace, modifier: Modifier = Modifier) {
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(START_TITLE, style = MaterialTheme.typography.headlineSmall)
-                StartChoice(Icons.Outlined.Add, "New document", "One empty part", workspace.keymap.keysFor(Commands.NEW_DOCUMENT)) {
+                StartChoice(
+                    Icons.Outlined.Add,
+                    Language.spoken.newDocument(),
+                    Language.spoken.oneEmptyPart(),
+                    workspace.keymap.keysFor(Commands.NEW_DOCUMENT),
+                ) {
                     workspace.newDocument()
                 }
                 workspace.files?.let { files ->
-                    StartChoice(Icons.Outlined.FolderOpen, "Open…", "A document saved before", workspace.keymap.keysFor(Commands.OPEN)) {
+                    StartChoice(
+                        Icons.Outlined.FolderOpen,
+                        Language.spoken.open(),
+                        Language.spoken.aDocumentSavedBefore(),
+                        workspace.keymap.keysFor(Commands.OPEN),
+                    ) {
                         files.request(FileRequest.Open)
                     }
-                    if (files.recent.isNotEmpty()) Heading("Recent")
+                    if (files.recent.isNotEmpty()) Heading(Language.spoken.recent())
                     files.recent.forEach { place ->
                         StartChoice(
                             Icons.Outlined.History,
@@ -59,15 +69,15 @@ fun StartPage(workspace: Workspace, modifier: Modifier = Modifier) {
                         }
                     }
                 }
-                Heading("Samples")
+                Heading(Language.spoken.samples())
                 StartChoice(
                     Icons.Outlined.ViewInAr,
-                    "Sample model",
-                    "A plate drawn in the window, a block written as code, and a hole through both",
+                    Language.spoken.sampleModel2(),
+                    Language.spoken.aPlateDrawnInTheWindow(),
                 ) {
                     workspace.open(Session(SampleModel.document(), SampleModel.TITLE, evaluations = workspace.evaluations))
                 }
-                StartChoice(Icons.Outlined.Category, "Bracket", "Composed of elements: a plate, a boss with its own bore, and slots") {
+                StartChoice(Icons.Outlined.Category, Language.spoken.bracket(), Language.spoken.composedOfElementsAPlateA()) {
                     workspace.open(Session(BracketModel.document(), BracketModel.TITLE, evaluations = workspace.evaluations))
                 }
             }

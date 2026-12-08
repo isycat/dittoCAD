@@ -173,7 +173,7 @@ internal fun Session.partsToJoin(): Pair<PartId, PartId>? {
     return parts.takeIf { it.size == 2 && it[0] != it[1] }?.let { it[0] to it[1] }
 }
 
-private const val JOINT = "Joint"
+private val JOINT: String get() = Language.spoken.joint()
 
 // Faces within 3 degrees of facing one way, and this near, are near enough to be offered a joint.
 private val ALIGNED = kotlin.math.cos(3.0 * kotlin.math.PI / 180.0)

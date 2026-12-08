@@ -38,7 +38,7 @@ import dittocad.model.exchange.MeshForm
 @Composable
 fun MeshSettingsFields(exporting: MeshExporting, files: Boolean) {
     val settings = exporting.settings
-    SettingRow("Detail") {
+    SettingRow(Language.spoken.detail()) {
         Dropdown(
             MeshDetail.entries.map { DropdownOption(it, it.title) },
             settings.detail,
@@ -47,26 +47,26 @@ fun MeshSettingsFields(exporting: MeshExporting, files: Boolean) {
         )
     }
     // Searched in the settings, each value shows where the search finds it.
-    if (settings.detail == MeshDetail.CUSTOM && settingShown("Surface deviation")) {
-        NumberField("Surface deviation", settings.deviation, expressionCheck(emptyMap(), Dimension.LENGTH), {
+    if (settings.detail == MeshDetail.CUSTOM && settingShown(Language.spoken.surfaceDeviation())) {
+        NumberField(Language.spoken.surfaceDeviation(), settings.deviation, expressionCheck(emptyMap(), Dimension.LENGTH), {
             exporting.change(exporting.settings.copy(deviation = it))
         })
     }
-    if (settings.detail == MeshDetail.CUSTOM && settingShown("Normal angle")) {
-        NumberField("Normal angle", settings.angle, expressionCheck(emptyMap(), Dimension.ANGLE), {
+    if (settings.detail == MeshDetail.CUSTOM && settingShown(Language.spoken.normalAngle())) {
+        NumberField(Language.spoken.normalAngle(), settings.angle, expressionCheck(emptyMap(), Dimension.ANGLE), {
             exporting.change(exporting.settings.copy(angle = it))
         })
     }
-    if (settings.detail == MeshDetail.CUSTOM && settingShown("Longest side")) {
+    if (settings.detail == MeshDetail.CUSTOM && settingShown(Language.spoken.longestSide())) {
         NumberField(
-            "Longest side",
+            Language.spoken.longestSide(),
             settings.longestSide.orEmpty(),
             { text -> if (text.isBlank()) FieldCheck.Valid(null, "") else expressionCheck(emptyMap(), Dimension.LENGTH)(text) },
             { exporting.change(exporting.settings.copy(longestSide = it.ifBlank { null })) },
-            placeholder = "No limit",
+            placeholder = Language.spoken.noLimit(),
         )
     }
-    SettingRow("Unit") {
+    SettingRow(Language.spoken.unit()) {
         Dropdown(
             MeshUnit.entries.map { DropdownOption(it, it.title) },
             settings.unit,
@@ -75,7 +75,7 @@ fun MeshSettingsFields(exporting: MeshExporting, files: Boolean) {
         )
     }
     if (files) {
-        SettingRow("Files") {
+        SettingRow(Language.spoken.files()) {
             Dropdown(
                 MeshFiles.entries.map { DropdownOption(it, it.title) },
                 settings.files,
@@ -120,7 +120,7 @@ fun SlicerSettings(slicers: Slicers) {
                     Modifier.weight(1f).testTag("$SLICER_LAUNCH$index"),
                     code = true,
                     invalid = slicer.launch.isNotBlank() && missing,
-                    placeholder = "\"C:\\Program Files\\Slicer\\slicer.exe\" \"\$file\" or slicer://open?file=\$uri",
+                    placeholder = Language.spoken.cProgramFilesSlicerSlicerExe(),
                     end = if (missing) {
                         {
                             HoverTooltip(tooltip = { Tip(NOT_FOUND) }) {
@@ -141,12 +141,12 @@ fun SlicerSettings(slicers: Slicers) {
     }
     Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         PanelButton(Icons.Outlined.Add, "Add a slicer", modifier = Modifier.testTag(ADD_SLICER)) { slicers.add() }
-        PanelButton(Icons.Outlined.RestartAlt, "Put back the built-in slicers") { slicers.reset() }
+        PanelButton(Icons.Outlined.RestartAlt, Language.spoken.putBackTheBuiltInSlicers()) { slicers.reset() }
     }
 }
 
 /** What a slicer's warning says where its program is not on this computer. */
-const val NOT_FOUND = "Not found on this computer"
+val NOT_FOUND: String get() = Language.spoken.notFoundOnThisComputer()
 
 /** Marks the mesh detail, unit and files choices. */
 const val MESH_DETAIL = "mesh-detail"

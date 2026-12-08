@@ -1,9 +1,22 @@
+import com.isycat.fluent.codegen.FluentMode
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 
 // The interface, common to every platform: the desktop (dittocad-desktop) and the browser each wrap it thinly.
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.kotlin.compose)
+    id("com.isycat.fluent") version "0.2.0"
+}
+
+// Every word the interface shows comes from src/fluent/strings/<language>/*.ftl; English is the reference, and a message
+// a language lacks shows in English.
+fluent {
+    bundles.register("strings") {
+        packageName.set("dittocad.ui.l10n")
+        locale.set("en")
+        mode.set(FluentMode.SWAPPABLE)
+        useIsolating.set(false)
+    }
 }
 
 // The revision this build is made from, written into the code of every platform's build alike: the commit's short hash and
@@ -63,12 +76,16 @@ kotlin {
             api(libs.compose.foundation)
             api(libs.compose.material3)
             api(libs.compose.lib)
+            // The editor module host with its standard look, which the app runs on.
+            api(libs.editor.module.frame)
             implementation(libs.compose.icons)
             implementation(libs.kotlinx.serialization.json)
         }
         jvmMain.dependencies {
             // The file picker's places on Windows: its known folders and how each drive is attached.
             implementation(libs.jna.platform)
+            // The host's LWJGL libraries at kool's LWJGL version.
+            implementation(project.dependencies.platform(libs.lwjgl.bom))
         }
         // Tests check solids where they stand and meshes where they are drawn ([InPart], [MeshPlacing]).
         jvmTest.languageSettings {

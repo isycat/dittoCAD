@@ -42,4 +42,4 @@ internal fun nameOf(session: Session, selection: Selection): String = when (sele
 
 /** Marks an inherited value's mark, and what its tooltip says before the source's name. */
 const val INHERITED_MARK = "inherited-mark"
-const val SET_ON = "Set on"
+val SET_ON: String get() = Language.spoken.setOn()

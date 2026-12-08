@@ -176,7 +176,7 @@ private fun measuredRadius(curve: SketchCurve, sketch: SketchDefinition, solved:
     val centre = curve.centre?.let(solved.geometry.points::get) ?: return null
     val at = sketch.measuredAt.firstOrNull { it.curve == curve.id }?.to
     val annotation = radiusOf(curve, solved, "R ${Units.onModel.length(radius)}", at) ?: return null
-    val label = "Radius of the ${if (curve is SketchCurve.Circle) "circle" else "arc"}"
+    val label = if (curve is SketchCurve.Circle) Language.spoken.pickerRadiusOfCircle() else Language.spoken.pickerRadiusOfArc()
     return SketchSize(
         DrivenSize(label, startingSize(radius), annotation, measured = true, key = "$label ${curve.id.value}"),
         place = { definition, to -> definition.measuredAt(curve.id, ShownAt(to.x - centre.x, to.y - centre.y)) },
@@ -293,7 +293,7 @@ data class LiveSize(val from: Vec2, val to: Vec2, val text: String, val radius: 
 
 /** A polygon's radius to its corner with how many sides it has, which a count typed after a comma changes; else [size]. */
 private fun withSides(mode: SketchMode, size: LiveSize): LiveSize =
-    if (mode.tool == SketchTool.POLYGON) size.copy(text = "${size.text}, ${mode.sides} sides") else size
+    if (mode.tool == SketchTool.POLYGON) size.copy(text = Language.spoken.sides2(size.text, mode.sides)) else size
 
 /**
  * The sizes of what the drawing tool would draw next, as the pointer moves: a line's length, a rectangle's width and
@@ -334,7 +334,7 @@ private fun rectangleSides(corner: Vec2, pointer: Vec2): List<LiveSize> {
     )
 }
 
-private const val LINE_LENGTH = "Length of the line"
+private val LINE_LENGTH: String get() = Language.spoken.lengthOfTheLine()
 
 // Up and to the right, a unit long: where an offset between circles is measured.
 private const val DIAGONAL = 0.7071067811865476

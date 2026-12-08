@@ -15,7 +15,7 @@ import dittocad.model.document.BlendFeature
 const val CLEAR_PICKS = "clear-picks"
 
 /** What the button that lets go of a tool's picks is called, as its tooltip says. */
-const val CLEAR_PICKS_TITLE = "Clear picks"
+val CLEAR_PICKS_TITLE: String get() = Language.spoken.clearPicks()
 
 /**
  * How many things the open tool works on were picked for it, for every tool that works on picked geometry, the same
@@ -56,7 +56,7 @@ fun Session.clearToolPicks() {
 internal fun ToolPicksRow(session: Session) {
     val picks = watched(session) { session.toolPicks() } ?: return
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Caption(if (picks == 1) "1 picked" else "$picks picked")
+        Caption(if (picks == 1) Language.spoken.t1Picked2() else "$picks picked")
         InspectorAction(
             CLEAR_PICKS_TITLE,
             Icons.Outlined.Close,

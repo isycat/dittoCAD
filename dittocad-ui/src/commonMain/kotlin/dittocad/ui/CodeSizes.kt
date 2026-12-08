@@ -66,11 +66,11 @@ internal fun Session.driveCheck(drive: Drive): (String) -> FieldCheck = { text -
     val definition = definitionOf(text, Dimension.LENGTH)
     when {
         ControlValue.parse(definition)?.dimension != Dimension.LENGTH ->
-            FieldCheck.Invalid("a length as the script writes it, with its unit: ${drive.control.value}")
+            FieldCheck.Invalid(Language.spoken.aLengthAsTheScriptWrites(drive.control.value))
         drivenSetting(
             drive,
             definition,
-        ) == null -> FieldCheck.Invalid("no number in place of ${drive.control.value} gives $definition exactly")
+        ) == null -> FieldCheck.Invalid(Language.spoken.noNumberInPlaceOfGives(drive.control.value, definition))
         else -> FieldCheck.Valid(null, definition)
     }
 }

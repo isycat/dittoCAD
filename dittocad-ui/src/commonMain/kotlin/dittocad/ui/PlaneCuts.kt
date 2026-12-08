@@ -40,7 +40,7 @@ fun Session.cutWith(face: FaceKey) {
     add(CUTTING_PLANE, ConstructionFeature(Datum.OnFace(linkTo(BodyId(face.body), face.name)), Cutting()))
 }
 
-private const val CUTTING_PLANE = "cutting plane"
+private val CUTTING_PLANE: String get() = Language.spoken.cuttingPlane()
 
 /**
  * Makes what feature [feature] leaves in pieces that do not touch go on as one derived volume per piece, or as one
@@ -87,7 +87,7 @@ internal fun planeCutCommands(create: String, selection: String): List<Command> 
     // A plane is made a cutting plane, or plain again: one element either way.
     Command(
         Commands.CUTTING_PLANE,
-        "Make cutting plane",
+        Language.spoken.makeCuttingPlane(),
         create,
         Icons.Outlined.ContentCut,
         forSelection = true,
@@ -96,7 +96,7 @@ internal fun planeCutCommands(create: String, selection: String): List<Command> 
     ) { it.session.setCutting(checkNotNull(it.session.selectedPlane()), cutting = true) },
     Command(
         Commands.PLAIN_PLANE,
-        "Make plain plane",
+        Language.spoken.makePlainPlane(),
         create,
         PlaneIcon,
         forSelection = true,
@@ -106,7 +106,7 @@ internal fun planeCutCommands(create: String, selection: String): List<Command> 
     // A piece, or a side's pieces, of a cutting plane or of a feature set apart, kept as one volume again.
     Command(
         Commands.KEEP_TOGETHER,
-        "Keep pieces together",
+        Language.spoken.keepPiecesTogether(),
         selection,
         Icons.AutoMirrored.Outlined.CallMerge,
         forSelection = true,

@@ -92,12 +92,15 @@ fun Session.lookAtPlane(sketch: FeatureId) {
 }
 
 /** What sweeping a sketch makes: a new volume standing on it, a cut through the part from it, or a volume turned about an axis. */
-enum class Sweep(val title: String, val noun: String) {
-    EXTRUDE("Extrude", "extrusion"),
-    CUT("Cut", "cut"),
-    REVOLVE("Revolve", "revolution"),
-    SWEEP("Sweep", "sweep"),
+enum class Sweep(private val titleSaid: () -> String, val noun: String) {
+    EXTRUDE({ Language.spoken.extrude() }, "extrusion"),
+    CUT({ Language.spoken.cut() }, "cut"),
+    REVOLVE({ Language.spoken.revolve() }, "revolution"),
+    SWEEP({ Language.spoken.sweep() }, "sweep"),
     ;
+
+    /** The words, in the language spoken now. */
+    val title: String get() = titleSaid()
 
     /**
      * What it makes of [profile] as it starts: a volume [DEPTH] deep; a cut through everything, into the face a sketch

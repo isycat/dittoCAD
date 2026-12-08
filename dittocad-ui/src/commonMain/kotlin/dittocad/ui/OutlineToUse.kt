@@ -49,10 +49,14 @@ fun Session.useEdge(sketch: FeatureId, body: BodyId, edge: Edge, at: Vec3) {
     val definition = sketchOf(this, sketch) ?: return
     val frame = evaluation.sketches[sketch]?.frame
         ?: return refuse(
-            Problem(EDGE_NOT_USED + "the sketch has not solved yet", at = listOf(at), remedy = "Fix what the sketch says first"),
+            Problem(EDGE_NOT_USED + "the sketch has not solved yet", at = listOf(at), remedy = Language.spoken.fixWhatTheSketchSaysFirst()),
         )
     val used = usedEdgeOf(body, edge, evaluation.bodies.laidOutView()) ?: return refuse(
-        Problem(EDGE_NOT_USED + "it is not between two faces of a solid", at = listOf(at), remedy = "Click an edge where two faces meet"),
+        Problem(
+            EDGE_NOT_USED + "it is not between two faces of a solid",
+            at = listOf(at),
+            remedy = Language.spoken.clickAnEdgeWhereTwoFaces(),
+        ),
     )
     val taken = definition.constraints.filterIsInstance<SketchConstraint.UsesEdge>().any { it.edge == used }
     if (taken) {
@@ -60,7 +64,7 @@ fun Session.useEdge(sketch: FeatureId, body: BodyId, edge: Edge, at: Vec3) {
             Problem(
                 EDGE_NOT_USED + "the sketch uses it already",
                 at = listOf(at),
-                remedy = "Click another edge, or unlink its curve to draw it again",
+                remedy = Language.spoken.clickAnotherEdgeOrUnlinkIts(),
             ),
         )
     }
@@ -70,7 +74,7 @@ fun Session.useEdge(sketch: FeatureId, body: BodyId, edge: Edge, at: Vec3) {
             Problem(
                 EDGE_NOT_USED + "it is seen end on from the sketch's plane, so it would be only a point",
                 at = listOf(at),
-                remedy = "Click an edge that runs along the sketch's plane, or sketch on a plane this edge runs along",
+                remedy = Language.spoken.clickAnEdgeThatRunsAlong(),
             ),
         )
     }
@@ -81,7 +85,7 @@ fun Session.useEdge(sketch: FeatureId, body: BodyId, edge: Edge, at: Vec3) {
 
 /** Says, by [at], where the Use edge tool was clicked, that there is no edge there, and what to click instead. */
 fun Session.noEdgeToUse(at: Vec3?) =
-    refuse(Problem("There is no edge of the model there to use", at = listOfNotNull(at), remedy = "Click on an edge of the model"))
+    refuse(Problem(Language.spoken.thereIsNoEdgeOfThe(), at = listOfNotNull(at), remedy = Language.spoken.clickOnAnEdgeOfThe()))
 
 /**
  * What a sketch started on a face asks while it has drawn nothing yet (docs/ux-standards.md §9): whether to use the
@@ -98,8 +102,8 @@ internal fun Session.outlineQuestion(told: (Notice) -> Unit): Question? {
                 view.outlineOffer = null
                 val unusable = useOutline(sketch)
                 if (unusable > 0) {
-                    val edges = if (unusable == 1) "1 edge of the face is" else "$unusable edges of the face are"
-                    told(Notice("$edges seen end on, so the sketch does not use them", failed = false))
+                    val edges = if (unusable == 1) Language.spoken.t1EdgeOfTheFaceIs2() else Language.spoken.edgesOfTheFaceAre(unusable)
+                    told(Notice(Language.spoken.seenEndOnSoTheSketch(edges), failed = false))
                 }
             },
             Answer(NO, escape = true) { view.outlineOffer = null },
@@ -111,6 +115,6 @@ private const val EDGE_NOT_USED = "That edge was not used: "
 
 /** Marks the question a sketch started on a face asks. */
 const val OUTLINE_QUESTION = "outline-question"
-private const val USE_OUTLINE_QUESTION = "Use the face's outline?"
-private const val USE_OUTLINE = "&Use outline"
+private val USE_OUTLINE_QUESTION: String get() = Language.spoken.useTheFaceSOutline()
+private val USE_OUTLINE: String get() = Language.spoken.useOutline()
 private const val NO = "&No"

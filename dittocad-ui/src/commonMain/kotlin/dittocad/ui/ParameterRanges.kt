@@ -46,10 +46,10 @@ internal fun ParameterRange(
     Column(Modifier.padding(start = LABEL_WIDTH / 2).testTag("$PARAMETER_RANGE:${parameter.name}")) {
         NumberField(MIN, parameter.min.orEmpty(), orNone, { written ->
             session.setParameterRange(scope, parameter.name, written.ifBlank { null }, parameter.max)
-        }, placeholder = "none")
+        }, placeholder = Language.spoken.pickerNone())
         NumberField(MAX, parameter.max.orEmpty(), orNone, { written ->
             session.setParameterRange(scope, parameter.name, parameter.min, written.ifBlank { null })
-        }, placeholder = "none")
+        }, placeholder = Language.spoken.pickerNone())
     }
 }
 
@@ -106,8 +106,8 @@ internal fun writtenTo(value: Double, fine: Double): String {
 
 private const val DEGREES_A_RADIAN = 180.0 / PI
 private const val PLACES_EPSILON = 1e-9
-private const val MIN = "Min"
-private const val MAX = "Max"
+private val MIN: String get() = Language.spoken.min()
+private val MAX: String get() = Language.spoken.max()
 
 /** Marks a parameter's opened least and most values. */
 const val PARAMETER_RANGE = "parameter-range"

@@ -17,14 +17,16 @@ import androidx.compose.ui.Modifier
  */
 @Composable
 internal fun HeldConstraint(input: ToolInput.OnOff, set: (Boolean) -> Unit) {
-    Heading("Constraints")
+    Heading(Language.spoken.constraints())
     if (!input.on) {
-        Caption("None")
-        InspectorButtons { InspectorAction("Make ${input.about.lowercase()} again", Icons.Outlined.Hexagon, tip = input.tip) { set(true) } }
+        Caption(Language.spoken.none())
+        InspectorButtons {
+            InspectorAction(Language.spoken.makeAgain(input.about.lowercase()), Icons.Outlined.Hexagon, tip = input.tip) { set(true) }
+        }
         return
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(input.about, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        PanelButton(Icons.Outlined.Delete, "Remove this constraint, so each wall moves alone") { set(false) }
+        PanelButton(Icons.Outlined.Delete, Language.spoken.removeThisConstraintSoEachWall()) { set(false) }
     }
 }

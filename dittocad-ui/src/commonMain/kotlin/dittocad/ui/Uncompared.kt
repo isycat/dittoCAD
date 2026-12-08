@@ -22,10 +22,10 @@ internal fun Session.uncompared(): List<Uncompared> = if (gesturing || document.
 
 /** The pairs of parts the search for collisions has still to reach, counted in words; null where it has reached them all. */
 internal fun Session.stillComparing(): String? = uncompared().count { it.failure == null }.takeIf { it > 0 }?.let {
-    if (it == 1) "1 pair of parts still being compared" else "$it pairs of parts still being compared"
+    if (it == 1) Language.spoken.t1PairOfPartsStillBeing2() else Language.spoken.pairsOfPartsStillBeingCompared(it)
 }
 
 /** Each pair of parts the kernel could not compare, in words, with why. */
 internal fun Session.notCompared(): List<String> = uncompared().mapNotNull { pair ->
-    pair.failure?.let { "${document.part(pair.a).name} and ${document.part(pair.b).name} could not be compared: ${it.message}" }
+    pair.failure?.let { Language.spoken.andCouldNotBeCompared(document.part(pair.a).name, document.part(pair.b).name, it.message) }
 }

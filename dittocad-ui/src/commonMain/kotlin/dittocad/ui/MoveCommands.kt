@@ -25,10 +25,10 @@ object MoveCommands {
     const val TOOL_HANDLE = "tool.switch-handle"
     const val SET_ORIGIN = "feature.set-origin"
 
-    private const val EDIT = "Edit"
+    private val EDIT: String get() = Language.spoken.edit()
 
     /** What Move is called with two points picked: the first's volume moved to put it on the second. */
-    const val POINT_TO_POINT = "Move point to point"
+    val POINT_TO_POINT: String get() = Language.spoken.movePointToPoint()
 
     private fun Workspace.canMove() = front?.movesPicked() == true
 
@@ -39,7 +39,7 @@ object MoveCommands {
     /** What the move tool moves and rotates: faces, volumes, elements and parts. */
     private val MOVED = setOf(PickKind.FACE, PickKind.VOLUME, PickKind.FEATURE, PickKind.ELEMENT, PickKind.PART)
 
-    val ALL: List<Command> = listOf(
+    val ALL: List<Command> get() = listOf(
         Command(
             MOVE,
             ToolHandle.MOVE.title,
@@ -57,8 +57,8 @@ object MoveCommands {
                     }
                 }
             },
-            needs = "a volume, a face or two points",
-            inputs = listOf(ToolInput.Picks(MOVED + PickKind.VERTEX, "Pick what to move")),
+            needs = Language.spoken.aVolumeAFaceOrTwo(),
+            inputs = listOf(ToolInput.Picks(MOVED + PickKind.VERTEX, Language.spoken.pickWhatToMove())),
         ) { workspace ->
             // One Move for whatever is picked (owner report 649): one face in the move tool, its own location and rotation;
             // several faces along their normals; volumes in the move tool.
@@ -76,7 +76,7 @@ object MoveCommands {
             Icons.Outlined.Rotate90DegreesCcw,
             forSelection = true,
             available = { it.front?.canRotate() == true },
-            inputs = listOf(ToolInput.Picks(MOVED, "Pick what to rotate")),
+            inputs = listOf(ToolInput.Picks(MOVED, Language.spoken.pickWhatToRotate())),
         ) {
             it.front?.openMove(ToolHandle.ROTATE)
         },
@@ -90,7 +90,7 @@ object MoveCommands {
             forSelection = true,
             available = { it.front?.canScale() == true },
             inBar = false,
-            inputs = listOf(ToolInput.Picks(setOf(PickKind.VOLUME, PickKind.FEATURE), "Pick a volume to scale")),
+            inputs = listOf(ToolInput.Picks(setOf(PickKind.VOLUME, PickKind.FEATURE), Language.spoken.pickAVolumeToScale())),
         ) {
             it.front?.openMove(ToolHandle.SCALE)
         },
@@ -102,7 +102,7 @@ object MoveCommands {
             Icons.Outlined.MyLocation,
             forSelection = true,
             available = { it.front?.canSetOrigin() == true },
-            inputs = listOf(ToolInput.Picks(MOVED, "Pick what to set the origin of")),
+            inputs = listOf(ToolInput.Picks(MOVED, Language.spoken.pickWhatToSetTheOrigin())),
         ) {
             it.front?.openSetOrigin()
         },
@@ -113,7 +113,7 @@ object MoveCommands {
         },
         Command(
             TOOL_HANDLE,
-            "Switch between moving and rotating",
+            Language.spoken.switchBetweenMovingAndRotating(),
             EDIT,
             Icons.Outlined.SwapHoriz,
             available = { it.inMoveTool() },
@@ -142,7 +142,7 @@ internal fun Session.openSetOrigin() {
 }
 
 /** Set origin, as menus name it. */
-const val SET_ORIGIN_TITLE = "Set origin"
+val SET_ORIGIN_TITLE: String get() = Language.spoken.setOrigin()
 
 /** Whether the scale tool can open on what is picked, or is open: one whole volume alone, and no other tool open. */
 internal fun Session.canScale(): Boolean = view.tool?.handle == ToolHandle.SCALE ||
@@ -163,7 +163,7 @@ internal fun Session.movesPicked(): Boolean = canMove() || movesFaces()
 internal fun Session.movesFaces(): Boolean = !canMove() && view.sketch.feature == null && facesToMove() != null
 
 /** What Move is called with faces picked. */
-const val MOVE_FACE = "Move face"
+val MOVE_FACE: String get() = Language.spoken.moveFace()
 
 /**
  * Whether the move tool can open on what is picked, or is open: on whole volumes (a volume, an element, a part, rows),

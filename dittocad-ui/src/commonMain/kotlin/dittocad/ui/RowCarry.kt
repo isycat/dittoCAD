@@ -344,7 +344,7 @@ fun Session.place(item: Selection, drop: Drop.Beside): RowPlace? {
  * longer hold, where it did before. Null where every volume still reaches what it builds on.
  */
 internal fun Session.unreachedIn(moved: Part): String? = (moved.unreached() - part.unreached()).firstOrNull()?.let { (reader, read) ->
-    "${moved.nameOf(Selection.Feature(reader))} builds on ${moved.nameOf(Selection.Feature(read))}, which it could not reach from there"
+    Language.spoken.buildsOnWhichItCouldNot(moved.nameOf(Selection.Feature(reader)), moved.nameOf(Selection.Feature(read)))
 }
 
 /** [unreachedIn] as a problem of the volume that could not reach what it builds on, to be shown where that volume is. */
@@ -387,7 +387,7 @@ fun Session.step(up: Boolean) {
     when (place) {
         is RowPlace.To -> change(place.part)
         is RowPlace.Held -> refuse(
-            Problem(place.why, feature = (item as? Selection.Feature)?.id, remedy = "Move what holds it there first"),
+            Problem(place.why, feature = (item as? Selection.Feature)?.id, remedy = Language.spoken.moveWhatHoldsItThereFirst()),
         )
         null -> Unit
     }

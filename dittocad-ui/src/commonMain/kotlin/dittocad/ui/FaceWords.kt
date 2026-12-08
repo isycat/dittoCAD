@@ -62,7 +62,7 @@ private val SIDES = listOf(
 /** What [face] is, before the volume it is of: "Top face", "Cylindrical face", "Face". */
 internal fun faceWords(face: FaceKey): String {
     val kind = sideOf(face) ?: surfaceKind(face).takeIf { !face.isOn(Plane::class) }
-    return kind?.let { "${it.replaceFirstChar(Char::uppercase)} face" } ?: "Face"
+    return kind?.let { "${it.replaceFirstChar(Char::uppercase)} face" } ?: Language.spoken.face()
 }
 
 /** What [edge] is, before the volume it is of: "Edge between top and front faces", "Circle". */

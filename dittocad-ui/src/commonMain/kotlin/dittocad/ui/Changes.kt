@@ -24,14 +24,18 @@ import dittocad.model.evaluation.cuts
  * it was made; an edit of several things at once is named for what it changed.
  */
 fun changeBetween(before: Document, after: Document): String = partsChange(before, after)
-    ?: parametersChange(before.parameters, after.parameters, "document parameter")
+    ?: parametersChange(before.parameters, after.parameters, Language.spoken.documentParameter())
     ?: settingsChange(before, after)
     ?: CHANGE
 
 /** A change to the document's own settings: its overlap warning threshold, an assembly's overlaps ignored. */
 private fun settingsChange(before: Document, after: Document): String? {
-    if (before.overlapThreshold != after.overlapThreshold) return "Set overlap warning threshold to ${after.overlapThreshold}"
-    if (before.ignoreOverlaps != after.ignoreOverlaps) return if (after.ignoreOverlaps) "Skip overlap check" else "Check for overlaps"
+    if (before.overlapThreshold != after.overlapThreshold) return Language.spoken.setOverlapWarningThresholdTo(after.overlapThreshold)
+    if (before.ignoreOverlaps !=
+        after.ignoreOverlaps
+    ) {
+        return if (after.ignoreOverlaps) Language.spoken.skipOverlapCheck() else Language.spoken.checkForOverlaps()
+    }
     val flipped = after.assemblies.filter { now ->
         before.assembliesById[now.id]?.let {
             it.ignoreOverlaps !=
@@ -52,11 +56,11 @@ private fun partsChange(before: Document, after: Document): String? {
     val removed = before.parts.filter { it.id !in news }
     val changed = after.parts.mapNotNull { part -> olds[part.id]?.takeIf { it != part }?.let { it to part } }
     return when {
-        added.size == 1 && removed.isEmpty() -> "Add part ${added.single().name}"
-        removed.size == 1 && added.isEmpty() -> "Remove part ${removed.single().name}"
-        added.isNotEmpty() || removed.isNotEmpty() -> "Change the parts"
+        added.size == 1 && removed.isEmpty() -> Language.spoken.addPart2(added.single().name)
+        removed.size == 1 && added.isEmpty() -> Language.spoken.removePart(removed.single().name)
+        added.isNotEmpty() || removed.isNotEmpty() -> Language.spoken.changeTheParts()
         changed.size == 1 -> changed.single().let { (old, new) -> partChange(old, new) ?: "Change ${new.name}" }
-        changed.size > 1 -> sameChange(changed) ?: "Change ${changed.size} parts"
+        changed.size > 1 -> sameChange(changed) ?: Language.spoken.changeParts(changed.size)
         else -> null
     }
 }
@@ -72,17 +76,19 @@ private fun sameChange(changed: List<Pair<Part, Part>>): String? {
             changed.map {
                 it.second.ignoreOverlaps
             }.distinct().singleOrNull()?.let { "${if (it) "Skip" else "Check"} overlaps on $count parts" }
-        changed.all { (old, new) -> old.copy(features = new.features) == new && materialsOnly(old, new) } -> "Set material of $count parts"
+        changed.all { (old, new) ->
+            old.copy(features = new.features) == new && materialsOnly(old, new)
+        } -> Language.spoken.setMaterialOfParts(count)
         changed.all { (old, new) -> old.copy(parameters = new.parameters) == new } ->
             changed.flatMap { (old, new) -> new.parameters.filter { it !in old.parameters }.map { it.name } }.distinct().singleOrNull()
-                ?.let { "Set $it on $count parts" }
+                ?.let { Language.spoken.setOnParts(it, count) }
         else -> null
     }
 }
 
 private fun partChange(before: Part, after: Part): String? = orderChange(before, after) ?: regrouped(before, after) ?: when {
     unlinkedIn(before, after) != null -> "Unlink ${unlinkedIn(before, after)}"
-    before.name != after.name -> "Rename ${before.name} to ${after.name}"
+    before.name != after.name -> Language.spoken.renameTo(before.name, after.name)
     materialsOnly(before, after) -> materialChange(before, after)
     before.ignoreOverlaps != after.ignoreOverlaps -> "${if (after.ignoreOverlaps) "Skip" else "Check"} overlaps of ${after.name}"
     before.parameters != after.parameters -> parametersChange(before.parameters, after.parameters, "parameter")
@@ -99,7 +105,7 @@ private fun materialsOnly(before: Part, after: Part): Boolean =
 /** The materials [after] set: of the one volume's feature, or of the part where several. */
 private fun materialChange(before: Part, after: Part): String =
     before.features.zip(after.features).filter { (old, new) -> old.material != new.material }.let { changed ->
-        "Set material of ${changed.singleOrNull()?.second?.name ?: after.name}"
+        Language.spoken.setMaterialOf(changed.singleOrNull()?.second?.name ?: after.name)
     }
 
 /** A change to the parameters, [what] they are: one added, removed or set. */
@@ -109,10 +115,10 @@ private fun parametersChange(before: List<Parameter>, after: List<Parameter>, wh
     val removed = before.filter { parameter -> after.none { it.name == parameter.name } }
     val set = after.filter { parameter -> before.any { it.name == parameter.name && it.expression != parameter.expression } }
     return when {
-        added.size == 1 && removed.isEmpty() && set.isEmpty() -> added.single().let { "Add $what ${it.name} = ${it.expression}" }
+        added.size == 1 && removed.isEmpty() && set.isEmpty() -> added.single().let { Language.spoken.add2(what, it.name, it.expression) }
         removed.size == 1 && added.isEmpty() && set.isEmpty() -> "Remove $what ${removed.single().name}"
-        set.size == 1 && added.isEmpty() && removed.isEmpty() -> set.single().let { "Set ${it.name} to ${it.expression}" }
-        else -> "Change ${what}s"
+        set.size == 1 && added.isEmpty() && removed.isEmpty() -> set.single().let { Language.spoken.setTo(it.name, it.expression) }
+        else -> Language.spoken.changeS(what)
     }
 }
 
@@ -129,7 +135,7 @@ private fun unlinkedCopies(before: Part, after: Part): String? {
         (now - was.toSet()).takeIf { it.isNotEmpty() }?.let { feature.name to it }
     }
     val (name, places) = grown.singleOrNull() ?: return null
-    return if (places.size == 1) "copy ${places.single()} of $name" else "${places.size} copies of $name"
+    return if (places.size == 1) Language.spoken.copyOf(places.single(), name) else Language.spoken.copiesOf(places.size, name)
 }
 
 private fun elementsChange(before: List<Element>, after: List<Element>): String {
@@ -144,7 +150,7 @@ private fun elementsChange(before: List<Element>, after: List<Element>): String 
     return when {
         added.size == 1 && removed.isEmpty() -> "Add ${added.single().name}"
         removed.size == 1 && added.isEmpty() -> "Delete ${removed.single().name}"
-        renamed.size == 1 -> renamed.single().let { (old, new) -> "Rename ${old.name} to ${new.name}" }
+        renamed.size == 1 -> renamed.single().let { (old, new) -> Language.spoken.renameTo2(old.name, new.name) }
         moved.size == 1 -> moved.single().let { (old, new) -> move(new.name, old.parent, new.parent, after.associateBy { it.id }) }
         placed.size == 1 -> "Move ${placed.single().name}"
         turned.size == 1 -> "Turn ${turned.single().name}"
@@ -161,7 +167,7 @@ private fun switchChange(olds: Map<ElementId, Element>, after: List<Element>): S
         acting.size == 1 -> acting.single().let { (old, new) -> operationChange(old.operation, new.operation, new.name) }
         switched.size == 1 -> switched.single().let { "Turn Combine children ${if (it.joined) "on" else "off"} for ${it.name}" }
         locked.size == 1 -> locked.single().let { "${if (it.locked) LOCK_TITLE else UNLOCK_TITLE} ${it.name}" }
-        else -> "Change elements"
+        else -> Language.spoken.changeElements()
     }
 }
 
@@ -172,8 +178,9 @@ private fun featuresChange(before: Part, after: Part): String? {
     val madeElement = after.elements.filter { before.elementsById[it.id] == null }
     return when {
         added.size == 1 && removed.isEmpty() -> faceMoveChange(after, added.single()) ?: "Add ${added.single().name}"
-        removed.isNotEmpty() && added.isEmpty() -> removed.singleOrNull()?.let { "Delete ${it.name}" } ?: "Delete ${removed.size} volumes"
-        madeElement.size == 1 && changed.size == 1 -> "Make an element of ${changed.single().second.name}"
+        removed.isNotEmpty() && added.isEmpty() -> removed.singleOrNull()?.let { "Delete ${it.name}" }
+            ?: Language.spoken.deleteVolumes(removed.size)
+        madeElement.size == 1 && changed.size == 1 -> Language.spoken.makeAnElementOf(changed.single().second.name)
         changed.size == 1 -> changed.single().let { (old, new) ->
             when {
                 old.element != new.element -> move(new.name, old.element, new.element, after.elementsById)
@@ -181,7 +188,7 @@ private fun featuresChange(before: Part, after: Part): String? {
                 else -> featureChange(old, new)
             }
         }
-        changed.size > 1 -> suppressedAll(changed) ?: "Change ${changed.size} volumes"
+        changed.size > 1 -> suppressedAll(changed) ?: Language.spoken.changeVolumes(changed.size)
         else -> null
     }
 }
@@ -201,7 +208,7 @@ private fun faceMoveChange(part: Part, feature: Feature): String? = (feature.def
 private fun featureChange(before: Feature, after: Feature): String {
     val name = after.name
     return when {
-        before.name != after.name -> "Rename ${before.name} to ${after.name}"
+        before.name != after.name -> Language.spoken.renameTo(before.name, after.name)
         before.suppressed != after.suppressed -> if (after.suppressed) "Suppress $name" else "Apply $name"
         before.priority != after.priority -> "Reorder $name"
         else -> definitionChange(before.definition, after.definition, name)
@@ -214,55 +221,61 @@ private fun definitionChange(before: FeatureDefinition, after: FeatureDefinition
         when {
             before.operation != after.operation -> operationChange(before.operation, after.operation, name)
             before.origin != after.origin -> "Move $name"
-            else -> "Edit the code of $name"
+            else -> Language.spoken.editTheCodeOf(name)
         }
     before is SketchFeature && after is SketchFeature -> "Edit $name"
     else -> "Change $name"
 }
 
 private fun extrudeChange(before: ExtrudeFeature, after: ExtrudeFeature, name: String): String = when {
-    before.distance != after.distance -> "Set Distance of $name to ${after.distance}"
+    before.distance != after.distance -> Language.spoken.setDistanceOfTo(name, after.distance)
     before.profile != after.profile -> profileChange(before.profile, after.profile, name)
     before.operation != after.operation -> operationChange(before.operation, after.operation, name)
     before.extent != after.extent -> when (val extent = after.extent) {
-        Extent.Distance -> "Run $name its distance"
-        is Extent.ThroughAll -> "Run $name without end"
-        is Extent.UpTo -> "Run $name up to a plane"
-        is Extent.UpToFace -> "Run $name up to a face"
-        is Extent.UpToFixed -> "Run $name up to a fixed plane"
+        Extent.Distance -> Language.spoken.runItsDistance(name)
+        is Extent.ThroughAll -> Language.spoken.runWithoutEnd(name)
+        is Extent.UpTo -> Language.spoken.runUpToAPlane(name)
+        is Extent.UpToFace -> Language.spoken.runUpToAFace(name)
+        is Extent.UpToFixed -> Language.spoken.runUpToAFixedPlane(name)
     }
-    before.plane != after.plane -> "Put $name on ${after.plane}"
+    before.plane != after.plane -> Language.spoken.putOn(name, after.plane)
     before.origin != after.origin -> "Move $name"
     else -> "Change $name"
 }
 
 private fun polygonChange(before: ProfileDefinition.Polygon, after: ProfileDefinition.Polygon, name: String): String = when {
-    before.radius != after.radius -> "Set Radius of $name to ${after.radius}"
-    before.sides != after.sides -> "Set Sides of $name to ${after.sides}"
-    before.angle != after.angle -> "Set Angle of $name to ${after.angle}"
-    before.regular != after.regular -> if (after.regular) "Make $name regular" else "Remove the Regular constraint of $name"
+    before.radius != after.radius -> Language.spoken.setRadiusOfTo(name, after.radius)
+    before.sides != after.sides -> Language.spoken.setSidesOfTo(name, after.sides)
+    before.angle != after.angle -> Language.spoken.setAngleOfTo(name, after.angle)
+    before.regular != after.regular -> if (after.regular) {
+        Language.spoken.makeRegular(
+            name,
+        )
+    } else {
+        Language.spoken.removeTheRegularConstraintOf(name)
+    }
     else -> after.walls.indices.firstOrNull { before.walls[it] != after.walls[it] }
-        ?.let { "Move wall ${it + 1} of $name to ${after.walls[it]}" } ?: "Change $name"
+        ?.let { Language.spoken.moveWallOfTo(it + 1, name, after.walls[it]) } ?: "Change $name"
 }
 
 private fun profileChange(before: ProfileDefinition, after: ProfileDefinition, name: String): String = when {
     before is ProfileDefinition.Rectangle && after is ProfileDefinition.Rectangle && before.width != after.width ->
-        "Set Width of $name to ${after.width}"
-    before is ProfileDefinition.Rectangle && after is ProfileDefinition.Rectangle -> "Set Height of $name to ${after.height}"
-    before is ProfileDefinition.Circle && after is ProfileDefinition.Circle -> "Set Radius of $name to ${after.radius}"
+        Language.spoken.setWidthOfTo(name, after.width)
+    before is ProfileDefinition.Rectangle && after is ProfileDefinition.Rectangle -> Language.spoken.setHeightOfTo(name, after.height)
+    before is ProfileDefinition.Circle && after is ProfileDefinition.Circle -> Language.spoken.setRadiusOfTo(name, after.radius)
     before is ProfileDefinition.Polygon && after is ProfileDefinition.Polygon -> polygonChange(before, after, name)
-    after is ProfileDefinition.Circle -> "Make $name round"
-    after is ProfileDefinition.Polygon -> "Make $name a polygon"
-    after is ProfileDefinition.Rectangle -> "Make $name a rectangle"
-    else -> "Change the profile of $name"
+    after is ProfileDefinition.Circle -> Language.spoken.makeRound(name)
+    after is ProfileDefinition.Polygon -> Language.spoken.makeAPolygon(name)
+    after is ProfileDefinition.Rectangle -> Language.spoken.makeARectangle(name)
+    else -> Language.spoken.changeTheProfileOf(name)
 }
 
 private fun operationChange(before: Operation, after: Operation, name: String): String = when {
-    before::class == after::class -> "Change what $name acts on"
-    after is Operation.NewBody -> "Make $name a volume of its own"
-    after is Operation.Cut -> "Make $name a cut"
-    after is Operation.Add -> "Make $name an add"
-    else -> "Make $name an intersection"
+    before::class == after::class -> Language.spoken.changeWhatActsOn(name)
+    after is Operation.NewBody -> Language.spoken.makeAVolumeOfItsOwn(name)
+    after is Operation.Cut -> Language.spoken.makeACut(name)
+    after is Operation.Add -> Language.spoken.makeAnAdd(name)
+    else -> Language.spoken.makeAnIntersection(name)
 }
 
 /**
@@ -280,7 +293,7 @@ private fun regrouped(before: Part, after: Part): String? {
         else -> made.singleOrNull()?.takeIf { group ->
             after.elements.size == before.elements.size + 1 && (movedFeatures + movedElements).isNotEmpty() &&
                 movedFeatures.all { it.element == group.id } && movedElements.all { it.parent == group.id }
-        }?.let { "Group into ${it.name}" }
+        }?.let { Language.spoken.groupInto(it.name) }
     }
 }
 
@@ -312,7 +325,7 @@ private fun orderChange(before: Part, after: Part): String? {
     } + elements.filter { (old, new) -> old.parent != new.parent }.map { (old, new) ->
         move(new.name, old.parent, new.parent, after.elementsById)
     }
-    if (moves.isNotEmpty()) return moves.singleOrNull() ?: "Move ${moves.size} elements and volumes"
+    if (moves.isNotEmpty()) return moves.singleOrNull() ?: Language.spoken.moveElementsAndVolumes(moves.size)
     val old = ranked(before)
     val new = ranked(after)
     // What moved is what was given a priority of its own, where one or two were; else what, taken out, leaves the rest in
@@ -322,8 +335,8 @@ private fun orderChange(before: Part, after: Part): String? {
     val moved = given.takeIf { it.size in 1..2 } ?: old.filter { name -> old - name == new - name }
     return when (moved.size) {
         1 -> "Reorder ${moved.single()}"
-        2 -> "Reorder ${moved.first()} and ${moved.last()}"
-        else -> "Reorder"
+        2 -> Language.spoken.reorderAnd(moved.first(), moved.last())
+        else -> Language.spoken.reorder()
     }
 }
 
@@ -353,7 +366,8 @@ private fun ranked(part: Part): List<String> {
 /** A move of [name] from the element [from] to [to], either the part's own level where null, named by [elements]. */
 private fun move(name: String, from: ElementId?, to: ElementId?, elements: Map<ElementId, Element>): String {
     fun named(id: ElementId) = elements[id]?.name
-    return to?.let(::named)?.let { "Move $name into $it" } ?: from?.let(::named)?.let { "Move $name out of $it" } ?: "Move $name"
+    return to?.let(::named)?.let { Language.spoken.moveInto(name, it) } ?: from?.let(::named)?.let { Language.spoken.moveOutOf(name, it) }
+        ?: "Move $name"
 }
 
-private const val CHANGE = "Change"
+private val CHANGE: String get() = Language.spoken.change()

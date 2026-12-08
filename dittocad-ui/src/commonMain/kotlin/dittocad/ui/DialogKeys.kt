@@ -27,5 +27,5 @@ fun Modifier.dialogKeys(
     }
 }
 
-private const val CANCEL_KEYS = "Escape"
-private const val APPLY_KEYS = "Enter"
+private val CANCEL_KEYS: String get() = Language.spoken.escape()
+private val APPLY_KEYS: String get() = Language.spoken.enter()

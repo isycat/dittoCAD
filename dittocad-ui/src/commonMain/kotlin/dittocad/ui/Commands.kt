@@ -84,6 +84,7 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.sphere
 import dittocad.model.evaluation.DatumGeometry
+import dittocad.ui.l10n.Strings
 import kotlin.reflect.KClass
 
 /**
@@ -134,16 +135,16 @@ fun Command.actsOnPicks(workspace: Workspace): Boolean {
 fun Command.onBar(workspace: Workspace): Boolean = inBar && inMenu(workspace)
 
 /** What suppressing a feature is called: it stays defined, and the model is made as if it were not there. */
-const val SUPPRESS = "Suppress"
+val SUPPRESS: String get() = Language.spoken.suppress()
 
 /** What undoing a suppression is called: the element acts on the model again. Never "Apply", which is an open tool's. */
-const val UNSUPPRESS = "Unsuppress"
+val UNSUPPRESS: String get() = Language.spoken.unsuppress()
 
 /** What makes an open tool's work one edit. */
-const val APPLY = "Apply"
+val APPLY: String get() = Language.spoken.apply()
 
 /** What takes back all an open tool did. */
-const val CANCEL = "Cancel"
+val CANCEL: String get() = Language.spoken.cancel()
 
 /** What a command is called and drawn as. */
 data class Look(val title: String, val icon: ImageVector?)
@@ -260,81 +261,53 @@ object Commands {
     /** The command that turns the view to look from [view]'s direction. */
     fun viewCommand(view: StandardView) = "view.${view.name.lowercase()}"
 
-    private const val FILE = "File"
-    internal const val EDIT = "Edit"
-    internal const val VIEW = "View"
-    private const val SELECTION = "Selection"
-    internal const val CREATE = "Create"
-    private const val ELEMENT = "Element"
-    private const val PART = "Part"
+    private val FILE: String get() = Language.spoken.file()
+    internal val EDIT: String get() = Language.spoken.edit()
+    internal val VIEW: String get() = Language.spoken.view()
+    private val SELECTION: String get() = Language.spoken.selection()
+    internal val CREATE: String get() = Language.spoken.create()
+    private val ELEMENT: String get() = Language.spoken.element()
+    private val PART: String get() = Language.spoken.part()
 
-    private val UNWRAPPED: List<Command> = listOf(
-        Command(NEW_TAB, "New tab", FILE, Icons.Outlined.Tab) { it.openStart() },
-        Command(NEW_DOCUMENT, "New document", FILE, Icons.Outlined.Add) { it.newDocument() },
-        Command(ADD_PART, "Add part", PART, Icons.Outlined.ViewInAr, available = { it.hasPart() }) { it.session.addPart() },
-        // The start page never closes.
-        Command(CLOSE_TAB, "Close tab", FILE, Icons.Outlined.Close, available = { it.shown != Tab.Start }) { it.requestClose(it.shown) },
-        Command(OPEN, "Open…", FILE, Icons.Outlined.FolderOpen, available = { it.files?.opening == false }) {
-            checkNotNull(it.files).request(FileRequest.Open)
-        },
-        // A part or assembly of another document or a STEP file, kept linked to it (report 516).
-        Command(IMPORT_DOCUMENT, IMPORT_FROM_FILE, FILE, Icons.Outlined.FolderOpen, available = {
-            it.files != null && it.hasPart()
-        }) {
-            checkNotNull(it.files).request(FileRequest.ImportDocument(it.session))
-        },
-        Command(
-            REFRESH_IMPORTS,
-            "Refresh imports",
-            FILE,
-            Icons.Outlined.Refresh,
-            available = { it.files != null && it.front?.importedFiles()?.isNotEmpty() == true },
-        ) { checkNotNull(it.files).request(FileRequest.RefreshImports(it.session, asked = true)) },
-        Command(
-            OPEN_IMPORTED,
-            "Open its document",
-            FILE,
-            Icons.AutoMirrored.Outlined.OpenInNew,
-            forSelection = true,
-            inBar = false,
-            available = { it.files != null && it.front?.importedFrom() != null },
-        ) { checkNotNull(it.files).request(FileRequest.OpenAt(checkNotNull(it.session.importedFrom()))) },
-        Command(SAVE, "Save", FILE, Icons.Outlined.Save, available = { it.canSave() }) { it.save(ask = false) },
-        Command(SAVE_AS, "Save as…", FILE, Icons.Outlined.SaveAs, available = { it.canSave() }) { it.save(ask = true) },
-        // Every other program's form is written through one dialog (report 296).
-        Command(EXPORT, "Export…", FILE, Icons.Outlined.IosShare, available = { it.files != null && it.hasPart() }) {
-            it.exporting = Exporting(it.session)
-        },
-        Command(SETTINGS, "Settings", FILE, Icons.Outlined.Settings) { it.openSettings() },
-        Command(UNDO, "Undo", EDIT, Icons.AutoMirrored.Outlined.Undo, available = { it.document?.undoes == true }) { it.document?.undo() },
-        Command(REDO, "Redo", EDIT, Icons.AutoMirrored.Outlined.Redo, available = { it.document?.canRedo == true }) { it.document?.redo() },
+    private val UNWRAPPED: List<Command> get() = listOf(
+        Command(UNDO, Language.spoken.undo(), EDIT, Icons.AutoMirrored.Outlined.Undo, available = {
+            it.document?.undoes == true
+        }) { it.document?.undo() },
+        Command(REDO, Language.spoken.redo(), EDIT, Icons.AutoMirrored.Outlined.Redo, available = {
+            it.document?.canRedo == true
+        }) { it.document?.redo() },
         // One copy and paste for the whole app, each kind pasted in the edit context it was copied in; text being
         // typed copies and pastes as text.
         // Everything in the edit context open, as Ctrl+A picks everything in any program (report 341).
-        Command(SELECT_ALL, "Select all", EDIT, Icons.Outlined.SelectAll, available = { !it.keysOwned && it.hasPart() }) {
+        Command(SELECT_ALL, Language.spoken.selectAll(), EDIT, Icons.Outlined.SelectAll, available = { !it.keysOwned && it.hasPart() }) {
             it.session.selectAll()
         },
         // The arrow keys step through the elements panel's rows as they are drawn (report 343).
-        Command(ROW_UP, "Select the row above", EDIT, Icons.Outlined.KeyboardArrowUp, available = { it.steps(-1) }) {
+        Command(ROW_UP, Language.spoken.selectTheRowAbove(), EDIT, Icons.Outlined.KeyboardArrowUp, available = { it.steps(-1) }) {
             it.session.stepRow(-1)
         },
-        Command(ROW_DOWN, "Select the row below", EDIT, Icons.Outlined.KeyboardArrowDown, available = { it.steps(1) }) {
+        Command(ROW_DOWN, Language.spoken.selectTheRowBelow(), EDIT, Icons.Outlined.KeyboardArrowDown, available = { it.steps(1) }) {
             it.session.stepRow(1)
         },
         // What is picked, copied and pasted at once, the clipboard left as it was (report 342).
         Command(
             DUPLICATE,
-            "Duplicate",
+            Language.spoken.duplicate(),
             EDIT,
             Icons.Outlined.FileCopy,
             forSelection = true,
             inBar = false,
             available = { !it.keysOwned && it.copyPicked()?.pastesIn(it) == true },
         ) { it.copyPicked()?.pasteIn(it) },
-        Command(COPY, "Copy", EDIT, Icons.Outlined.ContentCopy, available = { !it.keysOwned && it.copyForPaste() != null }) {
+        Command(COPY, Language.spoken.copy(), EDIT, Icons.Outlined.ContentCopy, available = {
+            !it.keysOwned && it.copyForPaste() != null
+        }) {
             it.copied = it.copyForPaste()
         },
-        Command(PASTE, "Paste", EDIT, Icons.Outlined.ContentPaste, available = { !it.keysOwned && it.copied?.pastesIn(it) == true }) {
+        Command(PASTE, Language.spoken.paste(), EDIT, Icons.Outlined.ContentPaste, available = {
+            !it.keysOwned &&
+                it.copied?.pastesIn(it) == true
+        }) {
             checkNotNull(it.copied).pasteIn(it)
         },
         Command(
@@ -364,12 +337,12 @@ object Commands {
         },
         Command(
             FRAME_ALL,
-            "Frame all",
+            Language.spoken.frameAll(),
             VIEW,
             Icons.Outlined.FitScreen,
             available = { it.hasPart() },
             looks = { workspace ->
-                Look("Frame selection", Icons.Outlined.CropFree).takeIf {
+                Look(Language.spoken.frameSelection(), Icons.Outlined.CropFree).takeIf {
                     workspace.front?.view?.selection.let {
                         it != null &&
                             it != Selection.Empty
@@ -379,7 +352,7 @@ object Commands {
         ) { it.session.view.frame() },
         Command(
             FRAME_SELECTION,
-            "Frame selection",
+            Language.spoken.frameSelection(),
             VIEW,
             Icons.Outlined.CropFree,
             forSelection = true,
@@ -387,46 +360,46 @@ object Commands {
         ) { it.session.view.frameSelection() },
         Command(
             SHOW_ALL,
-            "Show all volumes",
+            Language.spoken.showAllVolumes(),
             VIEW,
             Icons.Outlined.Visibility,
             available = { it.hasPart { session -> session.view.hidesAny } },
         ) { it.session.view.showAll() },
         Command(
             PEEK,
-            "Look under the tool",
+            Language.spoken.lookUnderTheTool(),
             VIEW,
             Icons.Outlined.Layers,
             available = { it.front?.view?.peekable == true },
         ) { it.session.view.peeking = !it.session.view.peeking },
-        Command(PALETTE, "Command palette", VIEW, Icons.Outlined.Search) {
+        Command(PALETTE, Language.spoken.commandPalette(), VIEW, Icons.Outlined.Search) {
             it.paletteOpen = !it.paletteOpen || it.paletteList != null
             it.paletteList = null
         },
         Command(
             PREVIOUS,
-            "Previous selection",
+            Language.spoken.previousSelection(),
             SELECTION,
             Icons.AutoMirrored.Outlined.ArrowBack,
             available = { it.hasPart { session -> session.view.steps.canGoBack } },
         ) { it.session.view.steps.back() },
         Command(
             NEXT,
-            "Next selection",
+            Language.spoken.nextSelection(),
             SELECTION,
             Icons.AutoMirrored.Outlined.ArrowForward,
             available = { it.hasPart { session -> session.view.steps.canGoForward } },
         ) { it.session.view.steps.forward() },
         Command(
             CLEAR_SELECTION,
-            "Clear selection",
+            Language.spoken.clearSelection(),
             SELECTION,
             Icons.Outlined.Deselect,
             available = { it.onPart { session -> session.view.selection != Selection.Empty } },
         ) { it.session.view.select(Selection.Empty) },
         Command(
             BACK,
-            "Back: stop drawing, finish the sketch, clear the selection, stop isolating, then leave the operation, the element, then the part",
+            Language.spoken.backStopDrawingFinishTheSketch(),
             SELECTION,
             Icons.AutoMirrored.Outlined.ArrowBack,
             available = {
@@ -440,7 +413,7 @@ object Commands {
         ) { workspace -> back(workspace.session) },
         Command(
             EDIT_ELEMENT,
-            "Edit",
+            Language.spoken.edit(),
             ELEMENT,
             Icons.Outlined.Edit,
             // On the menu of anything with an edit context, opening it as a double click does (owner report 293).
@@ -449,7 +422,7 @@ object Commands {
         ) { workspace -> editing(workspace.session)?.invoke() },
         Command(
             RENAME,
-            "Rename",
+            Language.spoken.rename(),
             ELEMENT,
             Icons.Outlined.DriveFileRenameOutline,
             // On every named thing's own menu, in the list and on the model (owner report 278), its row shown to rename in.
@@ -460,11 +433,13 @@ object Commands {
             workspace.panels.unfold(Panel.ELEMENTS)
             workspace.session.view.renaming = workspace.session.view.selection
         },
-        Command(NEW_ELEMENT, "New element", ELEMENT, Icons.Outlined.Category, available = { it.hasPart() }) { it.session.newElement() },
+        Command(NEW_ELEMENT, Language.spoken.newElement(), ELEMENT, Icons.Outlined.Category, available = {
+            it.hasPart()
+        }) { it.session.newElement() },
         // Elements and volumes, under one element or several: they go into a new element where they all are.
         Command(
             GROUP,
-            "Combine",
+            Language.spoken.combine(),
             ELEMENT,
             Icons.Outlined.Category,
             forSelection = true,
@@ -473,16 +448,22 @@ object Commands {
         // An element picked dissolves, what it holds going in its place; a volume picked comes out of its element.
         Command(
             UNGROUP,
-            "Ungroup",
+            Language.spoken.ungroup(),
             ELEMENT,
             Icons.AutoMirrored.Outlined.CallSplit,
             forSelection = true,
             available = { it.onPart { session -> session.canUngroup() } },
         ) { it.session.ungroup() },
         // A fillet, chamfer, shell or draft across elements: one in each, sharing the size they are made around (report 452).
-        Command(SEPARATE, "Separate by element", ELEMENT, Icons.Outlined.AccountTree, forSelection = true, inBar = false, available = {
-            it.onPart { session -> session.separable() != null }
-        }) { it.session.separateByElement() },
+        Command(
+            SEPARATE,
+            Language.spoken.separateByElement(),
+            ELEMENT,
+            Icons.Outlined.AccountTree,
+            forSelection = true,
+            inBar = false,
+            available = { it.onPart { session -> session.separable() != null } },
+        ) { it.session.separateByElement() },
         lockCommand(ELEMENT),
         // An add, cut or intersection acting in several elements: a linked one in each, edited as one (report 451).
         Command(CLONE_FOR_EACH, CLONE_FOR_EACH_TITLE, ELEMENT, Icons.Outlined.AccountTree, forSelection = true, inBar = false, available = {
@@ -550,7 +531,7 @@ object Commands {
         },
         Command(
             SELECT_FEATURE,
-            "Select the element that made it",
+            Language.spoken.selectTheElementThatMadeIt(),
             SELECTION,
             Icons.Outlined.AccountTree,
             forSelection = true,
@@ -575,7 +556,7 @@ object Commands {
         // Faces picked are the openings of the volumes they lie on; a volume or body picked is hollowed closed all round.
         Command(
             SHELL,
-            "Shell",
+            Language.spoken.shell(),
             CREATE,
             Glyphs.Shell,
             forSelection = true,
@@ -589,7 +570,7 @@ object Commands {
         ) { it.session.shell(it.session.pickedFaces(), it.session.pickedBodies()) },
         Command(
             DRAFT,
-            "Draft",
+            Language.spoken.draft(),
             CREATE,
             Icons.Outlined.Details,
             forSelection = true,
@@ -611,7 +592,7 @@ object Commands {
     ) + planeCutCommands(CREATE, SELECTION) + listOf(
         Command(
             CUT_WITH_FACE,
-            "Cut with this face",
+            Language.spoken.cutWithThisFace(),
             CREATE,
             Icons.Outlined.ContentCut,
             forSelection = true,
@@ -620,7 +601,7 @@ object Commands {
         ) { it.session.cutWith(checkNotNull(it.session.flatFacePicked())) },
         Command(
             TURN_FACE,
-            "Rotate face",
+            Language.spoken.rotateFace(),
             CREATE,
             Icons.Outlined.Rotate90DegreesCcw,
             forSelection = true,
@@ -631,9 +612,9 @@ object Commands {
         },
     ) + listOf(
         // The second face picked linked to the first: parallel, at the distance between them, or in its plane.
-        Triple(MAKE_PARALLEL, "Make parallel", FaceLinkWay.PARALLEL),
-        Triple(LINK_DISTANCE, "Link distance", FaceLinkWay.DISTANCE),
-        Triple(MAKE_COINCIDENT, "Make coincident", FaceLinkWay.COINCIDENT),
+        Triple(MAKE_PARALLEL, Language.spoken.makeParallel(), FaceLinkWay.PARALLEL),
+        Triple(LINK_DISTANCE, Language.spoken.linkDistance(), FaceLinkWay.DISTANCE),
+        Triple(MAKE_COINCIDENT, Language.spoken.makeCoincident(), FaceLinkWay.COINCIDENT),
     ).map { (id, title, way) ->
         Command(
             id,
@@ -653,8 +634,8 @@ object Commands {
         ) { workspace -> checkNotNull(workspace.session.facesToLink()).let { (to, moved) -> workspace.session.linkFaces(to, moved, way) } }
     } + listOf(
         // The second face picked, one of two at least one of which is round, on the first's axis or touching it.
-        Triple(MAKE_CONCENTRIC, "Make concentric", FaceLinkWay.CONCENTRIC),
-        Triple(MAKE_TANGENT, "Make tangent", FaceLinkWay.TANGENT),
+        Triple(MAKE_CONCENTRIC, Language.spoken.makeConcentric(), FaceLinkWay.CONCENTRIC),
+        Triple(MAKE_TANGENT, Language.spoken.makeTangent(), FaceLinkWay.TANGENT),
     ).map { (id, title, way) ->
         Command(
             id,
@@ -676,7 +657,7 @@ object Commands {
         // Two faces of two parts picked, the document looked at whole: the parts joined as the faces suggest.
         Command(
             JOIN,
-            "Make joint",
+            Language.spoken.makeJoint(),
             CREATE,
             Icons.Outlined.Link,
             forSelection = true,
@@ -686,7 +667,7 @@ object Commands {
         // The same two faces kept between stops as the parts are dragged: how far one slides or turns from the other.
         Command(
             ADD_STOPS,
-            "Add stops",
+            Language.spoken.addStops(),
             CREATE,
             Icons.Outlined.Link,
             forSelection = true,
@@ -696,19 +677,19 @@ object Commands {
         // A part dragged stops where it runs into another, or, with this, passes through.
         Command(
             DRAG_THROUGH,
-            "Drag parts through each other",
+            Language.spoken.dragPartsThroughEachOther(),
             SELECTION,
             Icons.Outlined.Link,
             available = { it.onPart { session -> !session.view.inPart && session.document.parts.size > 1 } },
             looks = { workspace ->
-                workspace.front?.takeIf { it.view.dragThrough }?.let { Look("Stop parts where they meet", Icons.Outlined.Link) }
+                workspace.front?.takeIf { it.view.dragThrough }?.let { Look(Language.spoken.stopPartsWhereTheyMeet(), Icons.Outlined.Link) }
             },
         ) { it.session.view.dragThrough = !it.session.view.dragThrough },
     ) + listOf(
         // A volume, or its row with a construction line's (a pattern) or plane's (a mirror) picked with it.
         Command(
             PATTERN,
-            "Pattern",
+            Language.spoken.pattern(),
             CREATE,
             Icons.Outlined.ViewWeek,
             forSelection = true,
@@ -722,7 +703,7 @@ object Commands {
         },
         Command(
             MIRROR,
-            "Mirror",
+            Language.spoken.mirror(),
             CREATE,
             Icons.Outlined.Flip,
             forSelection = true,
@@ -739,38 +720,40 @@ object Commands {
         patternPartsCommand(CREATE) +
         mirrorPartsCommand(CREATE) +
         Primitive.entries.map(::primitiveCommand) +
-        Command(ADD_SPHERE, "Add sphere", CREATE, Icons.Outlined.Language, available = { it.hasPart() }, inputs = SPHERE_INPUTS) {
+        Command(ADD_SPHERE, Language.spoken.addSphere(), CREATE, Icons.Outlined.Language, available = {
+            it.hasPart()
+        }, inputs = SPHERE_INPUTS) {
             it.session.add("sphere", sphere(RADIUS))
-        } + Command(ADD_CODE, "Add code element", CREATE, Icons.Outlined.Code, available = { it.hasPart() }) {
+        } + Command(ADD_CODE, Language.spoken.addCodeElement(), CREATE, Icons.Outlined.Code, available = { it.hasPart() }) {
             // A volume written as code, its size a parameter, open to edit: the code beside the model.
             it.session.add("code", CodeFeature(CODE_START))
         } + listOf(
             // The elements panel's rows folded and opened by key, as a code editor folds (owner, 2026-11-19).
-            Command(FOLD, "Fold", ELEMENT, Icons.Outlined.UnfoldLess, available = {
+            Command(FOLD, Language.spoken.fold(), ELEMENT, Icons.Outlined.UnfoldLess, available = {
                 it.onPart { session -> session.foldRows(open = false, picked = true, apply = false) }
             }) {
                 it.session.foldRows(open = false, picked = true)
             },
-            Command(UNFOLD, "Unfold", ELEMENT, Icons.Outlined.UnfoldMore, available = {
+            Command(UNFOLD, Language.spoken.unfold(), ELEMENT, Icons.Outlined.UnfoldMore, available = {
                 it.onPart { session -> session.foldRows(open = true, picked = true, apply = false) }
             }) {
                 it.session.foldRows(open = true, picked = true)
             },
-            Command(FOLD_ALL, "Fold all", ELEMENT, Icons.Outlined.UnfoldLess, available = {
+            Command(FOLD_ALL, Language.spoken.foldAll(), ELEMENT, Icons.Outlined.UnfoldLess, available = {
                 it.hasPart()
             }) { it.session.foldRows(open = false, picked = false) },
-            Command(UNFOLD_ALL, "Unfold all", ELEMENT, Icons.Outlined.UnfoldMore, available = {
+            Command(UNFOLD_ALL, Language.spoken.unfoldAll(), ELEMENT, Icons.Outlined.UnfoldMore, available = {
                 it.hasPart()
             }) { it.session.foldRows(open = true, picked = false) },
         ) + listOf(
             // A tap runs the one way the selection allows, or else opens its menu, every way of which opens as an operation.
-            Command(ADD_PLANE, "Add construction plane", CREATE, iconOf(Datum.Plane()), available = { it.hasPart() }) {
+            Command(ADD_PLANE, Language.spoken.addConstructionPlane(), CREATE, iconOf(Datum.Plane()), available = { it.hasPart() }) {
                 it.tapTool(HoldTools.PLANE)
             },
-            Command(ADD_LINE, "Add construction line", CREATE, iconOf(Datum.Line()), available = { it.hasPart() }) {
+            Command(ADD_LINE, Language.spoken.addConstructionLine(), CREATE, iconOf(Datum.Line()), available = { it.hasPart() }) {
                 it.tapTool(HoldTools.LINE)
             },
-            Command(ADD_POINT, "Add construction point", CREATE, iconOf(Datum.Point()), available = { it.hasPart() }) {
+            Command(ADD_POINT, Language.spoken.addConstructionPoint(), CREATE, iconOf(Datum.Point()), available = { it.hasPart() }) {
                 it.tapTool(HoldTools.POINT)
             },
         ) + HoldTools.COMMANDS + StandardView.entries.map { view ->
@@ -786,7 +769,15 @@ object Commands {
         ReportMarkupCommands.ALL
 
     /** Every command, each tool that works on picks able to open and wait for them (owner report 641). */
-    val STANDARD: List<Command> = UNWRAPPED.map(WaitingTools::waiting)
+    val STANDARD: List<Command>
+        get() {
+            // Read in a composable, the language it was made in is a dependency of it: a new language makes the list again.
+            val said = Language.spoken
+            return made?.takeIf { it.first === said }?.second
+                ?: (DocumentCommands.ALL + UNWRAPPED).map(WaitingTools::waiting).also { made = said to it }
+        }
+
+    private var made: Pair<Strings, List<Command>>? = null
 
     /**
      * The hamburger menu's groups, in order, a divider between each: the app's and the document's commands alone; tools
@@ -801,11 +792,6 @@ object Commands {
     )
 }
 
-/** Saves the document in front, where it was opened from unless [ask], else where the user chooses. */
-internal fun Workspace.canSave() = files != null && document != null
-
-private fun Workspace.save(ask: Boolean) = checkNotNull(files).request(FileRequest.Save(checkNotNull(document), ask))
-
 /** Whether a document is in front and [test] holds for it. */
 internal fun Workspace.hasPart(test: (Session) -> Boolean = { true }) = front?.let(test) == true
 
@@ -816,7 +802,7 @@ private fun Workspace.steps(by: Int) = !typing && hasPart { it.rowStep(by) != nu
 internal fun Workspace.onPart(test: (Session) -> Boolean) = hasPart { session -> session.view.sketch.feature == null && test(session) }
 
 /** The document in front, which a command for one is only available with. */
-internal val Workspace.session: Session get() = checkNotNull(front) { "no document is in front" }
+internal val Workspace.session: Session get() = checkNotNull(front) { Language.spoken.noDocumentIsInFront() }
 
 /** The features that made each thing picked, once each, as rows of the elements panel. */
 private fun Session.makersPicked(): List<Selection> = view.selection.items.mapNotNull(::featureOf).distinct().map(Selection::Feature)
@@ -956,31 +942,32 @@ private fun linkInputs(way: FaceLinkWay) = listOf(
     ToolInput.Picks(
         setOf(PickKind.FACE),
         when (way) {
-            FaceLinkWay.PARALLEL -> "Pick two flat faces"
-            FaceLinkWay.CONCENTRIC -> "Pick two round faces"
-            FaceLinkWay.TANGENT -> "Pick a round face and another face"
-            FaceLinkWay.DISTANCE, FaceLinkWay.COINCIDENT -> "Pick two parallel faces"
+            FaceLinkWay.PARALLEL -> Language.spoken.pickTwoFlatFaces()
+            FaceLinkWay.CONCENTRIC -> Language.spoken.pickTwoRoundFaces()
+            FaceLinkWay.TANGENT -> Language.spoken.pickARoundFaceAndAnother()
+            FaceLinkWay.DISTANCE, FaceLinkWay.COINCIDENT -> Language.spoken.pickTwoParallelFaces()
         },
     ),
 )
 
-private val SHELL_INPUTS = listOf(ToolInput.Picks(setOf(PickKind.FACE, PickKind.VOLUME), "Pick the faces to open, or a volume to hollow"))
-private val DRAFT_INPUTS = listOf(ToolInput.Picks(setOf(PickKind.FACE), "Pick the faces to draft"))
-private val CUT_INPUTS = listOf(ToolInput.Picks(setOf(PickKind.VOLUME, PickKind.FEATURE, PickKind.ELEMENT), "Pick the volumes to cut"))
-private val CUT_WITH_FACE_INPUTS = listOf(ToolInput.Picks(setOf(PickKind.FACE), "Pick a flat face to cut with"))
-private val TURN_FACE_INPUTS = listOf(
-    ToolInput.Picks(setOf(PickKind.FACE, PickKind.EDGE, PickKind.FEATURE), "Pick a flat face, and an edge or a line to rotate it about"),
+private val SHELL_INPUTS get() = listOf(ToolInput.Picks(setOf(PickKind.FACE, PickKind.VOLUME), Language.spoken.pickTheFacesToOpenOr()))
+private val DRAFT_INPUTS get() = listOf(ToolInput.Picks(setOf(PickKind.FACE), Language.spoken.pickTheFacesToDraft()))
+private val CUT_INPUTS get() =
+    listOf(ToolInput.Picks(setOf(PickKind.VOLUME, PickKind.FEATURE, PickKind.ELEMENT), Language.spoken.pickTheVolumesToCut()))
+private val CUT_WITH_FACE_INPUTS get() = listOf(ToolInput.Picks(setOf(PickKind.FACE), Language.spoken.pickAFlatFaceToCut()))
+private val TURN_FACE_INPUTS get() = listOf(
+    ToolInput.Picks(setOf(PickKind.FACE, PickKind.EDGE, PickKind.FEATURE), Language.spoken.pickAFlatFaceAndAn()),
 )
 
 /** What a joint and its stops are made between. */
-private const val ON_TWO_PARTS = "Pick a face on each of two parts"
+private val ON_TWO_PARTS: String get() = Language.spoken.pickAFaceOnEachOf()
 private val JOIN_INPUTS = listOf(ToolInput.Picks(setOf(PickKind.FACE, PickKind.PART), ON_TWO_PARTS))
 private val STOPS_INPUTS = listOf(ToolInput.Picks(setOf(PickKind.FACE), ON_TWO_PARTS))
 
 /** What a pattern or a mirror repeats, and what along or in. */
 private val REPEATED = setOf(PickKind.VOLUME, PickKind.FEATURE, PickKind.ELEMENT)
-private val PATTERN_INPUTS = listOf(ToolInput.Picks(REPEATED, "Pick a volume and a construction line"))
-private val MIRROR_INPUTS = listOf(ToolInput.Picks(REPEATED, "Pick a volume and a construction plane"))
+private val PATTERN_INPUTS get() = listOf(ToolInput.Picks(REPEATED, Language.spoken.pickAVolumeAndAConstruction()))
+private val MIRROR_INPUTS get() = listOf(ToolInput.Picks(REPEATED, Language.spoken.pickAVolumeAndAConstruction2()))
 
 /** The volume a pattern's or a mirror's tool is given, as its starting values are told before one is. */
 private val PICKED_VOLUME = FeatureId("picked")
@@ -1008,54 +995,77 @@ private fun primitiveCommand(primitive: Primitive) = Command(
 /** The bodies and volumes a command adds at the origin, each a profile swept along Z. */
 private enum class Primitive(
     val id: String,
-    val title: String,
+    private val titleSaid: () -> String,
     val icon: ImageVector,
-    val base: String,
+    private val baseSaid: () -> String,
     val profile: ProfileDefinition,
     val operation: Operation,
 ) {
-    BOX(Commands.ADD_BOX, "Add box", Icons.Outlined.CropSquare, "box", ProfileDefinition.Rectangle(SIZE, SIZE), Operation.NewBody),
+    BOX(
+        Commands.ADD_BOX,
+        { Language.spoken.addBox() },
+        Icons.Outlined.CropSquare,
+        { "box" },
+        ProfileDefinition.Rectangle(SIZE, SIZE),
+        Operation.NewBody,
+    ),
     CYLINDER(
         Commands.ADD_CYLINDER,
-        "Add cylinder",
+        { Language.spoken.addCylinder() },
         Icons.Outlined.RadioButtonUnchecked,
-        "cylinder",
+        { "cylinder" },
         ProfileDefinition.Circle(RADIUS),
         Operation.NewBody,
     ),
     PRISM(
         Commands.ADD_PRISM,
-        "Add prism",
+        { Language.spoken.addPrism() },
         Icons.Outlined.Hexagon,
-        "prism",
+        { "prism" },
         ProfileDefinition.Polygon(RADIUS, FIRST_SIDES.toString()),
         Operation.NewBody,
     ),
     BOX_CUT(
         Commands.CUT_BOX,
-        "Cut with a box",
+        { Language.spoken.cutWithABox() },
         Icons.Outlined.ContentCut,
-        "box cut",
+        { Language.spoken.boxCut() },
         ProfileDefinition.Rectangle(SIZE, SIZE),
         Operation.Cut(),
     ),
-    BOSS(Commands.ADD_TO_BOX, "Add a box onto it", Icons.Outlined.AddBox, "boss", ProfileDefinition.Rectangle(SIZE, SIZE), Operation.Add()),
+    BOSS(
+        Commands.ADD_TO_BOX,
+        { Language.spoken.addABoxOntoIt() },
+        Icons.Outlined.AddBox,
+        { "boss" },
+        ProfileDefinition.Rectangle(SIZE, SIZE),
+        Operation.Add(),
+    ),
     ;
+
+    /** The words, in the language spoken now. */
+    val title: String get() = titleSaid()
+
+    /** The words, in the language spoken now. */
+    val base: String get() = baseSaid()
 
     /** What it adds, as it starts. */
     val makes: ExtrudeFeature get() = ExtrudeFeature(profile, SIZE, operation = operation)
 }
 
 /** The views a command or the view cube turns to, each by the direction it looks from. */
-enum class StandardView(val title: String, val cube: CubeView) {
-    FRONT("Front", CubeView(0, -1, 0)),
-    BACK("Back", CubeView(0, 1, 0)),
-    RIGHT("Right", CubeView(1, 0, 0)),
-    LEFT("Left", CubeView(-1, 0, 0)),
-    TOP("Top", CubeView(0, 0, 1)),
-    BOTTOM("Bottom", CubeView(0, 0, -1)),
-    ISOMETRIC("Isometric", CubeView(1, -1, 1)),
+enum class StandardView(private val titleSaid: () -> String, val cube: CubeView) {
+    FRONT({ Language.spoken.front() }, CubeView(0, -1, 0)),
+    BACK({ Language.spoken.back() }, CubeView(0, 1, 0)),
+    RIGHT({ Language.spoken.right() }, CubeView(1, 0, 0)),
+    LEFT({ Language.spoken.left() }, CubeView(-1, 0, 0)),
+    TOP({ Language.spoken.top() }, CubeView(0, 0, 1)),
+    BOTTOM({ Language.spoken.bottom() }, CubeView(0, 0, -1)),
+    ISOMETRIC({ Language.spoken.isometric() }, CubeView(1, -1, 1)),
     ;
+
+    /** The words, in the language spoken now. */
+    val title: String get() = titleSaid()
 
     /** The direction it looks from, in the world's axes. */
     val direction: Vec3 get() = cube.direction

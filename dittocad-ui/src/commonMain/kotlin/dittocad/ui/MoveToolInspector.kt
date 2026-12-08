@@ -120,17 +120,17 @@ private fun ScaleField(session: Session, mover: Mover.Volume) {
 }
 
 /** The move tool's rows and actions. */
-const val LOCATION_ROW = "Location"
-const val ROTATION_ROW = "Rotation"
-const val PICK_AXIS = "Pick axis"
-const val PICK_PIVOT = "Pick pivot"
-const val POINT_TO_POINT = "Point to point"
+val LOCATION_ROW: String get() = Language.spoken.location()
+val ROTATION_ROW: String get() = Language.spoken.rotation()
+val PICK_AXIS: String get() = Language.spoken.pickAxis()
+val PICK_PIVOT: String get() = Language.spoken.pickPivot()
+val POINT_TO_POINT: String get() = Language.spoken.pointToPoint()
 
 /** The row naming what the move tool moves, and what it says while that is nothing. */
-const val MOVING = "Moving"
-const val NOTHING_PICKED = "Nothing: pick what to move"
+val MOVING: String get() = Language.spoken.moving()
+val NOTHING_PICKED: String get() = Language.spoken.nothingPickWhatToMove()
 
 /** The row naming what the scale tool scales, and what it says while that is nothing. */
-const val SCALING = "Scaling"
-const val NOTHING_TO_SCALE = "Nothing: pick a volume to scale"
-private const val SCALE = "Scale"
+val SCALING: String get() = Language.spoken.scaling()
+val NOTHING_TO_SCALE: String get() = Language.spoken.nothingPickAVolumeToScale()
+private val SCALE: String get() = Language.spoken.scale()

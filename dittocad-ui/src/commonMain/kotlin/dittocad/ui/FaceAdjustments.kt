@@ -58,7 +58,11 @@ private fun FaceAdjustmentItems(session: Session, holder: Feature, shows: (FaceR
         val placed = { next: List<FaceLocation> -> session.change(session.part.locatingIn(holder.id, next)) }
         // Deleted, its face stands where what made it put it.
         InspectorItem(LOCATION_OF, { placed(holder.locationsHeld - location) }, faceLink(session, location.face, location.body)) {
-            XyzField("Location", location.location, expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)) {
+            XyzField(
+                Language.spoken.location(),
+                location.location,
+                expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH),
+            ) {
                     axis,
                     written,
                 ->
@@ -87,17 +91,17 @@ private fun faceLink(session: Session, face: FaceReference, body: BodyId?): @Com
 internal fun edgeName(first: String, second: String): String {
     val of = first.indexOf(OF_QUOTED).takeIf { it >= 0 }?.let { first.substring(it) }
     val one = if (of != null && second.endsWith(of)) first.removeSuffix(of) else first
-    return "Edge between $one and $second"
+    return Language.spoken.edgeBetweenAnd(one, second)
 }
 
 private const val OF_QUOTED = " of \""
 
 /** What the list of a volume's face adjustments, each a location or a rotation of one of its faces, is headed. */
-const val FACE_ADJUSTMENTS = "Face adjustments"
+val FACE_ADJUSTMENTS: String get() = Language.spoken.faceAdjustments()
 
 // What each face adjustment's card is headed, before the link to its face.
-internal const val ROTATION_OF = "Rotation of"
-internal const val LOCATION_OF = "Location of"
+internal val ROTATION_OF: String get() = Language.spoken.rotationOf()
+internal val LOCATION_OF: String get() = Language.spoken.locationOf()
 
 @Composable
 private fun FaceRotationEditor(session: Session, holder: FeatureId, rotation: FaceRotation, set: (FaceRotation) -> Unit) {
@@ -111,13 +115,13 @@ private fun FaceRotationEditor(session: Session, holder: FeatureId, rotation: Fa
     // Any axis input takes a round face's axis (docs/ux-standards.md §1, report 521), in the one field (report 672).
     val picking = session.pickingOnModel(holder, OnModel.ROUND_FACE)
     val pick = PickOnModel(OnModel.ROUND_FACE.pick, OnModel.ROUND_FACE.waiting, picking) { session.pickOnModel(holder, OnModel.ROUND_FACE) }
-    SelectField("About", axes, rotation.about, { turnAxisName(session, it) }, pick) { set(rotation.copy(about = it)) }
+    SelectField(Language.spoken.about(), axes, rotation.about, { turnAxisName(session, it) }, pick) { set(rotation.copy(about = it)) }
     (rotation.about as? RotationAxis.Principal)?.let { through ->
-        XyzField("Through", through.origin, expressionCheck(scope, Dimension.LENGTH)) { index, written ->
+        XyzField(Language.spoken.through(), through.origin, expressionCheck(scope, Dimension.LENGTH)) { index, written ->
             set(rotation.copy(about = through.copy(origin = through.origin.mapIndexed { at, old -> if (at == index) written else old })))
         }
     }
-    NumberField("Angle", rotation.angle, expressionCheck(scope, Dimension.ANGLE), { set(rotation.copy(angle = it)) })
+    NumberField(Language.spoken.angle(), rotation.angle, expressionCheck(scope, Dimension.ANGLE), { set(rotation.copy(angle = it)) })
 }
 
 /** What [axis] is called in the inspector: the edge or the axis it was made about, X, Y or Z, or its construction line's name. */
@@ -126,10 +130,10 @@ internal fun turnAxisName(session: Session, axis: RotationAxis): String = when (
         Names.ofFace(session.part, axis.edge.first.value, session.evaluation),
         Names.ofFace(session.part, axis.edge.second.value, session.evaluation),
     )
-    is RotationAxis.OfFace -> "Axis of ${Names.ofFace(session.part, axis.face.value, session.evaluation)}"
+    is RotationAxis.OfFace -> Language.spoken.axisOf(Names.ofFace(session.part, axis.face.value, session.evaluation))
     is RotationAxis.Principal -> axis.axis.name
     is RotationAxis.Construction -> session.part.featureOrNull(axis.feature)?.name ?: axis.feature.value
-    is RotationAxis.Fixed -> "Fixed line"
+    is RotationAxis.Fixed -> Language.spoken.fixedLine()
     is RotationAxis.OwnAxis -> "Own axis ${if (axis.which == 0) "U" else "V"} of ${Names.ofFace(
         session.part,
         axis.face.value,

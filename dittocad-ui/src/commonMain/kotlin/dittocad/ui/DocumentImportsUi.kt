@@ -63,7 +63,7 @@ internal fun Session.importFailureOf(part: Part, unreadable: Map<String, String>
     return Failure(
         "$IMPORT_NOT_REFRESHED ${from.name}",
         why,
-        hint = "Find the file where it is now, or make ${part.name} independent to keep it as it is",
+        hint = Language.spoken.findTheFileWhereItIs(part.name),
         fixes = listOf(
             Fix(FIND_FILE) { request(FileRequest.FindImport(this, from.file)) },
             Fix(MAKE_INDEPENDENT_TITLE) { makeImportsLocal(listOf(part.id)) },
@@ -81,10 +81,10 @@ val LocalPartFiles = staticCompositionLocalOf<PartFiles?> { null }
 const val IMPORTED_FROM = "imported-from"
 
 /** What an imported part's failure begins with, before the name of its file. */
-const val IMPORT_NOT_REFRESHED = "Could not refresh from"
+val IMPORT_NOT_REFRESHED: String get() = Language.spoken.couldNotRefreshFrom()
 
 /** The fix that finds an imported part's file where it is now. */
-const val FIND_FILE = "Find the file…"
+val FIND_FILE: String get() = Language.spoken.findTheFile()
 
 /** Import from file, as the Add menu, the app menu and the palette name it. */
-const val IMPORT_FROM_FILE = "Import from file…"
+val IMPORT_FROM_FILE: String get() = Language.spoken.importFromFile()

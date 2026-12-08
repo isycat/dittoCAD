@@ -417,13 +417,15 @@ internal fun viewAt(camera: Camera, at: Offset, width: Float, height: Float): Cu
 
 private fun band(fraction: Float): Int = BANDS.indexOfFirst { (from, to) -> fraction in from..to }.coerceAtLeast(0)
 
-private val FACES = listOf(
-    CubeFace(CubeView(0, -1, 0), CubeView(1, 0, 0), CubeView(0, 0, 1), "Front"),
-    CubeFace(CubeView(0, 1, 0), CubeView(-1, 0, 0), CubeView(0, 0, 1), "Back"),
-    CubeFace(CubeView(1, 0, 0), CubeView(0, 1, 0), CubeView(0, 0, 1), "Right"),
-    CubeFace(CubeView(-1, 0, 0), CubeView(0, -1, 0), CubeView(0, 0, 1), "Left"),
-    CubeFace(CubeView(0, 0, 1), CubeView(1, 0, 0), CubeView(0, 1, 0), "Top"),
-    CubeFace(CubeView(0, 0, -1), CubeView(1, 0, 0), CubeView(0, -1, 0), "Bottom"),
+private val FACES: List<CubeFace> by spoken { facesIn() }
+
+private fun facesIn() = listOf(
+    CubeFace(CubeView(0, -1, 0), CubeView(1, 0, 0), CubeView(0, 0, 1), Language.spoken.front()),
+    CubeFace(CubeView(0, 1, 0), CubeView(-1, 0, 0), CubeView(0, 0, 1), Language.spoken.back()),
+    CubeFace(CubeView(1, 0, 0), CubeView(0, 1, 0), CubeView(0, 0, 1), Language.spoken.right()),
+    CubeFace(CubeView(-1, 0, 0), CubeView(0, -1, 0), CubeView(0, 0, 1), Language.spoken.left()),
+    CubeFace(CubeView(0, 0, 1), CubeView(1, 0, 0), CubeView(0, 1, 0), Language.spoken.top()),
+    CubeFace(CubeView(0, 0, -1), CubeView(1, 0, 0), CubeView(0, -1, 0), Language.spoken.bottom()),
 )
 
 // A face's edge bands, each this fraction of its width; between them, the face itself.

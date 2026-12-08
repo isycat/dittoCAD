@@ -453,7 +453,9 @@ fun expressionCheck(
         is Checked.Accepted -> {
             val value = evaluated.value
             when {
-                dimension != null && value.dimension != dimension -> FieldCheck.Invalid("this is ${value.dimension}; $dimension is wanted")
+                dimension != null && value.dimension != dimension -> FieldCheck.Invalid(
+                    Language.spoken.thisIsIsWanted2(value.dimension, dimension),
+                )
                 else -> {
                     // Written from the exact value where there is one, the parameters' from [exact]: 0.1 + 0.2 is 0.3.
                     val exactly = parseMaths(definition).valueOrNull()?.exactly(exact::get)

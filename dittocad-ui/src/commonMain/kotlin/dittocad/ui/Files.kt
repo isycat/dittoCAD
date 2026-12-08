@@ -55,18 +55,27 @@ const val PART_EXTENSION = "dittocad"
  * for printing, the volumes meshed as STL, 3MF or OBJ, which dittoCAD writes and does not open; or a sketch as a DXF drawing,
  * which opens as a part of that one sketch. Each has its [media] type.
  */
-enum class FileForm(val extension: String, val kind: String, val media: String, val opens: Boolean = true, val binary: Boolean = false) {
-    PART(PART_EXTENSION, "dittoCAD parts", "application/yaml"),
-    STEP("step", "STEP files", "model/step"),
-    STEPX("stepx", "STEP files with the dittoCAD document", "model/step"),
-    STL("stl", "STL meshes", "model/stl", opens = false),
-    THREE_MF("3mf", "3MF packages", "model/3mf", opens = false),
-    OBJ("obj", "OBJ meshes", "model/obj", opens = false),
-    DXF("dxf", "DXF drawings", "image/vnd.dxf"),
-    F3D("f3d", "Fusion 360 archives", "application/octet-stream", binary = true),
-    PDF("pdf", "PDF documents", "application/pdf", opens = false),
-    SVG("svg", "SVG pictures", "image/svg+xml", opens = false),
+enum class FileForm(
+    val extension: String,
+    private val kindSaid: () -> String,
+    val media: String,
+    val opens: Boolean = true,
+    val binary: Boolean = false,
+) {
+    PART(PART_EXTENSION, { Language.spoken.dittocadParts() }, "application/yaml"),
+    STEP("step", { Language.spoken.stepFiles() }, "model/step"),
+    STEPX("stepx", { Language.spoken.stepFilesWithTheDittocadDocument() }, "model/step"),
+    STL("stl", { Language.spoken.stlMeshes() }, "model/stl", opens = false),
+    THREE_MF("3mf", { Language.spoken.t3mfPackages2() }, "model/3mf", opens = false),
+    OBJ("obj", { Language.spoken.objMeshes() }, "model/obj", opens = false),
+    DXF("dxf", { Language.spoken.dxfDrawings() }, "image/vnd.dxf"),
+    F3D("f3d", { Language.spoken.fusion360Archives() }, "application/octet-stream", binary = true),
+    PDF("pdf", { Language.spoken.pdfDocuments() }, "application/pdf", opens = false),
+    SVG("svg", { Language.spoken.svgPictures() }, "image/svg+xml", opens = false),
     ;
+
+    /** The words, in the language spoken now. */
+    val kind: String get() = kindSaid()
 
     companion object {
         private const val STP = "stp"
@@ -273,13 +282,13 @@ sealed interface FileRequest {
 class Meshing(val title: String, val where: String)
 
 /** What a file a document imports from needs where the platform cannot read it again by itself, as the browser cannot. */
-const val PICK_AGAIN = "is read here only when it is picked: find the file to refresh from it"
+val PICK_AGAIN: String get() = Language.spoken.isReadHereOnlyWhenIt()
 
 /** The forms of the files a document imports parts from kept linked: dittoCAD documents and STEP files. */
 private val IMPORTED = setOf(FileForm.PART, FileForm.STEP, FileForm.STEPX)
 
 /** Why a project cannot be opened where the platform cannot find files by their place, as a browser cannot. */
-private const val CANNOT_READ_PROJECTS = "dittoCAD here cannot read projects: open it saved as a dittoCAD file"
+private val CANNOT_READ_PROJECTS: String get() = Language.spoken.dittocadHereCannotReadProjectsOpen()
 
 /** The last step of [place], a file's name. */
 private fun fileNameIn(place: String): String = place.split('/', '\\').last { it.isNotEmpty() }
@@ -434,6 +443,15 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         }
     }
 
+    /** Whether the file at [place] is a project's own file or a piece of one, which is saved back as part of its project. */
+    internal fun inProject(place: String?): Boolean = place != null && (place in projects || place in pieces)
+
+    /**
+     * Saves [session] where it came from, as Save does, a project or a piece of one too, and returns once it is written:
+     * false where the user cancelled a choice of where; a write that fails throws [FileFailure] saying why.
+     */
+    internal suspend fun saveNow(session: Session): Boolean = saved(FileRequest.Save(session, ask = false))
+
     /** Does [request]: a project saved as one where asked, or where it is one and is saved where it came from. */
     private suspend fun saved(request: FileRequest.Save): Boolean {
         val place = request.session.place
@@ -463,7 +481,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
      */
     private suspend fun saveProject(session: Session, place: String?): Boolean {
         val placed = files as? PlacedFiles ?: throw FileFailure("dittoCAD here cannot write projects: save it as a dittoCAD file")
-        val root = place ?: placed.chooseProject("Save ${session.title} as a project") ?: return false
+        val root = place ?: placed.chooseProject(Language.spoken.saveAsAProject(session.title)) ?: return false
         placed.writeProject(root, ProjectFiles.write(session.saving(), fileNameIn(root)))
         projects += root
         session.markSaved(projectTitleOf(root), root)
@@ -555,7 +573,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         when {
             single != null -> files.write(single.bytes, fileNameOf(single.name), place = null, form)
             files is PlacedFiles -> {
-                val folder = files.chooseFolder("Export ${meshes.size} ${form.kind} to") ?: return
+                val folder = files.chooseFolder(Language.spoken.exportTo(meshes.size, form.kind)) ?: return
                 meshes.forEach { files.write(it.bytes, fileNameOf(it.name), files.placeIn(folder, fileNameOf(it.name), form), form) }
             }
             else -> meshes.forEach { files.write(it.bytes, fileNameOf(it.name), place = null, form) }
@@ -569,7 +587,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
             meshOf(request.session, fileNameOf(title), request.slicer.form, settings, request.parts).single()
                 .also { workspace.slicers.send(it, request.slicer) }
         }
-        workspace.notices.notify(workspace.shown, Notice("$title sent to ${request.slicer.name}", failed = false))
+        workspace.notices.notify(workspace.shown, Notice(Language.spoken.sentTo(title, request.slicer.name), failed = false))
     }
 
     /** Does [work], meshing [title] [where], said as it goes ([meshing]). */
@@ -588,7 +606,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
 
     private suspend fun importSketch(session: Session, sketch: FeatureId) {
         val current = sketchOf(session, sketch) ?: return
-        val picked = files.pickText("Import DXF", FileForm.DXF.kind, listOf(FileForm.DXF.extension)) ?: return
+        val picked = files.pickText(Language.spoken.importDxf(), FileForm.DXF.kind, listOf(FileForm.DXF.extension)) ?: return
         val read = readDxf(picked.text, picked.name, current)
         session.editSketch(sketch) { read.sketch }
         read.notice?.let { workspace.notices.notify(workspace.shown, Notice("${picked.name}: $it", failed = false)) }
@@ -614,8 +632,8 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
     private fun linkable(picked: OpenedFile, session: Session): String {
         val place = picked.place ?: "${picked.name}.${picked.form.extension}"
         val why = when {
-            picked.form !in IMPORTED -> "is neither a dittoCAD document nor a STEP file, which alone are imported kept linked"
-            picked.place != null && picked.place == session.place -> "is this document: a document cannot import itself"
+            picked.form !in IMPORTED -> Language.spoken.isNeitherADittocadDocumentNor()
+            picked.place != null && picked.place == session.place -> Language.spoken.isThisDocumentADocumentCannot()
             else -> null
         }
         why?.let { throw FileFailure("${picked.name} $it") }
@@ -716,7 +734,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         if (gone.isEmpty()) return
         workspace.notices.notify(
             workspace.shown,
-            Notice("No longer in their files, left as they were: ${gone.joinToString()}", failed = false),
+            Notice(Language.spoken.noLongerInTheirFilesLeft(gone.joinToString()), failed = false),
         )
     }
 
@@ -808,11 +826,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         // The new tab shows how its making and meshing go from here.
         opening = false
         openingName = null
-        val opening = OpenStart(file.name, asked, asked.elapsedNow(), workspace.opened)
-        val title = place?.let(::titleAt) ?: file.name
-        val session = Session(document, title, place, workspace.evaluations, opening, solids)
-        // A document of several parts opens as a whole; one of a single part opens in that part.
-        if (session.document.parts.size > 1) session.view.enterPart(null)
+        val session = sessionOf(document, place, file.name, OpenStart(file.name, asked, asked.elapsedNow(), workspace.opened), solids)
         workspace.replace(reading, Tab.Part(session))
         readOn(session)
         // How the file was read is the new tab's to tell, and nothing went wrong.
@@ -820,11 +834,28 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         (place ?: file.place)?.let(::remember)
     }
 
+    /**
+     * The dittoCAD document [file] holds, a project's or a piece of one too, as a session not yet shown, read as Open reads
+     * it: what the editor module host opens as a document ([DocumentType]).
+     */
+    internal suspend fun sessionOf(file: OpenedFile): Session {
+        val asked = TimeSource.Monotonic.markNow()
+        val (document, place) = documentOf(file)
+        return sessionOf(document, place, file.name, OpenStart(file.name, asked, asked.elapsedNow(), workspace.opened), solids = null)
+            .also { (place ?: file.place)?.let(::remember) }
+    }
+
+    private fun sessionOf(document: Document, place: String?, name: String, opening: OpenStart, solids: Evaluator?): Session =
+        Session(document, place?.let(::titleAt) ?: name, place, workspace.evaluations, opening, solids).also { session ->
+            // A document of several parts opens as a whole; one of a single part opens in that part.
+            if (session.document.parts.size > 1) session.view.enterPart(null)
+        }
+
     /** What a document saved at [place] is called, where it is a piece of a project or a project's own file. */
     private fun titleAt(place: String): String? = pieces[place]?.title ?: place.takeIf { it in projects }?.let(::projectTitleOf)
 
     /** What [session], just opened, reads on from here: its imported parts as their files make them now, or each said to be unreadable. */
-    private fun readOn(session: Session) {
+    internal fun readOn(session: Session) {
         if (session.importedFiles().isNotEmpty()) request(FileRequest.RefreshImports(session))
     }
 

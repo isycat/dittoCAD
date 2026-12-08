@@ -54,7 +54,13 @@ internal fun Session.roundPlaces(face: FaceKey, point: Vec3, rims: List<EdgeKey>
         val circle = rim.edge.curve as Circle
         val shown = Selection.Edges(listOf(rim))
         listOf(
-            SnapPlace("Centre of ${name.replaceFirstChar(Char::lowercase)}", drawn(circle.frame.origin), Snapped.CENTRE, body, shown),
+            SnapPlace(
+                Language.spoken.centreOf(name.replaceFirstChar(Char::lowercase)),
+                drawn(circle.frame.origin),
+                Snapped.CENTRE,
+                body,
+                shown,
+            ),
             SnapPlace(name, drawn(rim.edge.curve.point(rim.edge.parameterOf(own))), Snapped.EDGE, body, shown),
         )
     } + SnapPlace(describe(this, faceShown).orEmpty(), point, Snapped.FACE, body, faceShown)

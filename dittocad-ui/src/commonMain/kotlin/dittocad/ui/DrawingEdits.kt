@@ -21,7 +21,7 @@ import dittocad.model.document.ViewKind
 import dittocad.model.document.ViewSide
 
 /** What a new drawing is called, before a number where the name is taken. */
-const val DRAWING_NAME = "Drawing"
+val DRAWING_NAME: String get() = Language.spoken.drawing()
 
 /** The box the volumes of [part] lie in, as last evaluated; null where it has none. */
 fun Session.boundsOf(part: PartId): Aabb? =

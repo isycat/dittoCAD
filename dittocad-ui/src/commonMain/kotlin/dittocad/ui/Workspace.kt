@@ -77,6 +77,9 @@ class Workspace(
     /** How the platform starts slicers with a mesh, where it can. */
     slicerLauncher: SlicerLauncher? = null,
 ) {
+    /** The language the interface speaks from the start, as chosen in the settings: made before anything reads a word. */
+    val language = LanguageChoice(preferences)
+
     var tabs: List<Tab> by mutableStateOf(listOfNotNull(Tab.Start, first?.let(Tab::Part)))
         private set
     private var inFront: Tab by mutableStateOf(tabs.last())
@@ -199,7 +202,9 @@ class Workspace(
     val commands: List<Command>
         get() {
             val own = materials.commands
-            return withMaterials?.takeIf { it.first === own }?.second ?: (Commands.STANDARD + own).also { withMaterials = own to it }
+            val standard = Commands.STANDARD
+            return withMaterials?.takeIf { it.first === own && it.second === standard }?.third
+                ?: (standard + own).also { withMaterials = Triple(own, standard, it) }
         }
 
     /** The commands by id, found again only when they change; the first of an id. */
@@ -212,7 +217,7 @@ class Workspace(
     private var byId: Pair<List<Command>, Map<String, Command>>? = null
 
     // The commands with the saved materials' own, made again only when the library changes.
-    private var withMaterials: Pair<List<Command>, List<Command>>? = null
+    private var withMaterials: Triple<List<Command>, List<Command>, List<Command>>? = null
 
     /** What the selection in front offers in the action bar, as last asked ([Offers]). */
     internal val offers = Offers()
@@ -324,33 +329,29 @@ class Workspace(
         tabs = tabs.toMutableList().apply { add(to, removeAt(from)) }
     }
 
-    /** Keeps a report, without asking, of each edit in [session] that makes something newly fail, where reports are kept. */
-    // Each document is meshed to print as the settings say, ahead of Print.
-    private fun printsAsSet(session: Session) {
-        session.printSettings = { meshExporting.settings }
-    }
-
-    private fun reportFailures(session: Session) {
-        val reporting = reporting ?: return
-        session.newFailures.told = { before, after, problems -> reporting.fileFailure(session, before, after, problems) }
-    }
-
     init {
-        first?.let(::reportFailures)
-        first?.let(::printsAsSet)
-        first?.let(viewing::applyTo)
-        first?.let(modelling::applyTo)
+        first?.let { adopt(it) }
     }
 
     private fun place(tab: Tab) {
-        (tab as? Tab.Part)?.session?.let(::reportFailures)
-        (tab as? Tab.Part)?.session?.let(::printsAsSet)
-        (tab as? Tab.Part)?.session?.let(viewing::applyTo)
-        (tab as? Tab.Part)?.session?.let(modelling::applyTo)
+        (tab as? Tab.Part)?.session?.let { adopt(it) }
         if (shown == Tab.Start) notices.dismiss(Tab.Start)
         tabs = tabs + tab
         shown = tab
     }
+}
+
+/**
+ * Makes [session] one of the window's documents: meshed to print, viewed and modelled as the settings say, and each
+ * edit that makes something newly fail reported without asking, where reports are kept.
+ */
+internal fun Workspace.adopt(session: Session) {
+    reporting?.let { reporting ->
+        session.newFailures.told = { before, after, problems -> reporting.fileFailure(session, before, after, problems) }
+    }
+    session.printSettings = { meshExporting.settings }
+    viewing.applyTo(session)
+    modelling.applyTo(session)
 }
 
 /** Shows drawing [id] of [session]'s document, in its tab if it is open, or a tab of its own. */
@@ -383,4 +384,4 @@ fun Workspace.newDocument() {
     open(Session(Part(), title, evaluations = evaluations))
 }
 
-private const val UNTITLED = "Untitled"
+private val UNTITLED: String get() = Language.spoken.untitled()

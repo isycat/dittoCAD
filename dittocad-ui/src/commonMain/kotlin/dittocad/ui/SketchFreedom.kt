@@ -36,7 +36,7 @@ const val SKETCH_FREEDOM = "sketch-freedom"
 const val FREE_ROW = "free-row"
 
 /** Marks the action that fully defines the open sketch. */
-const val FULLY_DEFINE = "Fully define"
+val FULLY_DEFINE: String get() = Language.spoken.fullyDefine()
 
 /** Marks each row of the list of constraints that cannot all hold, or that repeat others. */
 const val CONFLICT_ROW = "conflict-row"
@@ -44,9 +44,9 @@ const val CONFLICT_ROW = "conflict-row"
 /** How defined a sketch is, in words: over-constrained, fully defined, or how many ways it can still move. */
 fun freedomText(solved: SolvedSketch): String = when {
     solved.unsettled && solved.conflicting.isNotEmpty() ->
-        "Does not settle: ${solved.conflicting.size} constraints cannot be met from where it is drawn"
-    solved.conflicting.isNotEmpty() -> "Over-constrained: ${solved.conflicting.size} constraints cannot all hold"
-    solved.freedom.count == 0 -> "Fully defined"
+        Language.spoken.doesNotSettleConstraintsCannotBe(solved.conflicting.size)
+    solved.conflicting.isNotEmpty() -> Language.spoken.overConstrainedConstraintsCannotAllHold(solved.conflicting.size)
+    solved.freedom.count == 0 -> Language.spoken.fullyDefined()
     else -> "${solved.freedom.count} free"
 }
 
@@ -98,7 +98,7 @@ fun SketchFreedom(session: Session, solved: SolvedSketch, modifier: Modifier = M
             InspectorAction(
                 FULLY_DEFINE,
                 Icons.Outlined.Straighten,
-                tip = "Dimension every free point from the origin and every free radius, as they are now",
+                tip = Language.spoken.dimensionEveryFreePointFromThe(),
                 modifier = Modifier.testTag(FULLY_DEFINE),
             ) { session.fullyDefine(feature) }
         }
@@ -106,7 +106,13 @@ fun SketchFreedom(session: Session, solved: SolvedSketch, modifier: Modifier = M
 }
 
 /** How many constraints repeat what the others already hold, in words. */
-fun repeatsText(count: Int): String = if (count == 1) "1 constraint repeats others" else "$count constraints repeat others"
+fun repeatsText(count: Int): String = if (count ==
+    1
+) {
+    Language.spoken.t1ConstraintRepeatsOthers2()
+} else {
+    Language.spoken.constraintsRepeatOthers(count)
+}
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -121,7 +127,7 @@ private fun FreeList(session: Session, solved: SolvedSketch, free: List<SketchIt
             val (name, how) = when (item) {
                 is SketchItem.Point -> names.point(item.id) to solved.freedom.motions[item.id]?.let(::motionText)
                 is SketchItem.Curve -> names.curve(item.id) to
-                    (if (item.id in solved.freedom.curves) "its radius can change" else "moves with its points")
+                    (if (item.id in solved.freedom.curves) Language.spoken.itsRadiusCanChange() else Language.spoken.movesWithItsPoints())
                 is SketchItem.Constraint, is SketchItem.Region, is SketchItem.Text -> return@forEach
             }
             val fix: ((dittocad.model.document.SketchDefinition) -> dittocad.model.document.SketchDefinition)? = when (item) {
@@ -147,10 +153,12 @@ private fun FreeList(session: Session, solved: SolvedSketch, free: List<SketchIt
                     how?.let { Caption(it) }
                 }
                 fix?.let { change ->
-                    TextButton({ session.editSketch(feature, change) }) { Text("Dimension") }
+                    TextButton({ session.editSketch(feature, change) }) { Text(Language.spoken.dimension()) }
                 }
                 if (item is SketchItem.Point) {
-                    TextButton({ session.editSketch(feature) { it.constrained(SketchConstraint.Fixed(item.id)) } }) { Text("Fix") }
+                    TextButton({
+                        session.editSketch(feature) { it.constrained(SketchConstraint.Fixed(item.id)) }
+                    }) { Text(Language.spoken.fix()) }
                 }
             }
         }
@@ -169,11 +177,11 @@ private fun ConflictList(session: Session, solved: SolvedSketch, listed: Collect
         ClosesOnEscape(close)
         Caption(
             if (solved.unsettled) {
-                "Drag their points nearer where these put them, or delete one"
+                Language.spoken.dragTheirPointsNearerWhereThese()
             } else if (solved.conflicting.isNotEmpty()) {
-                "Delete one of these, or change a size"
+                Language.spoken.deleteOneOfTheseOrChange()
             } else {
-                "These hold already; deleting one changes nothing"
+                Language.spoken.theseHoldAlreadyDeletingOneChanges()
             },
             Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
         )

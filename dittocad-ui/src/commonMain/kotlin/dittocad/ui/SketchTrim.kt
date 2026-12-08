@@ -430,11 +430,11 @@ private fun heldBy(constraint: SketchConstraint): List<SketchCurveId> = when (co
 data class TrimSweep(val last: Offset, val trimmed: Int = 0, val moved: Boolean = false)
 
 /** Said when a drag with the trim tool crosses no curve. */
-const val NOTHING_SWEPT = "Nothing trimmed: drag across the curves to trim"
+val NOTHING_SWEPT: String get() = Language.spoken.nothingTrimmedDragAcrossTheCurves()
 
 /** Why a click with the trim tool at [at] trimmed nothing, and what to do instead. */
 fun noCurveToTrim(at: Vec3) = Problem(
-    "Trim takes away the piece of a curve clicked, and there is no curve here",
+    Language.spoken.trimTakesAwayThePieceOf(),
     at = listOf(at),
-    remedy = "Click a curve, or drag across curves to trim each one crossed",
+    remedy = Language.spoken.clickACurveOrDragAcross(),
 )

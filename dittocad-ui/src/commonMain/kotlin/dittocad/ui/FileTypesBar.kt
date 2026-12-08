@@ -21,12 +21,12 @@ fun FileTypesBar(offer: FileTypesOffer) {
     val waiting = !offer.working
     val actions = if (failure == null) {
         listOf(
-            NoticeAction("Open them with dittoCAD", waiting) { scope.launch { offer.accept() } },
-            NoticeAction("Not now", waiting, offer::decline),
-            NoticeAction("Don't ask again", waiting, offer::dontAskAgain),
+            NoticeAction(Language.spoken.openThemWithDittocad(), waiting) { scope.launch { offer.accept() } },
+            NoticeAction(Language.spoken.notNow(), waiting, offer::decline),
+            NoticeAction(Language.spoken.donTAskAgain(), waiting, offer::dontAskAgain),
         )
     } else {
-        listOf(NoticeAction("Close", act = offer::decline))
+        listOf(NoticeAction(Language.spoken.close(), act = offer::decline))
     }
     NoticeBar(
         failure ?: offer.question,

@@ -53,7 +53,7 @@ fun Session.canUnlinkPart(part: PartId): Boolean = document.whyNotUnlinkable(par
 fun Session.canUnlinkAssembly(assembly: AssemblyId): Boolean = document.whyNotUnlinkableAssembly(assembly) == null
 
 /** What a new assembly is called, before its number. */
-const val ASSEMBLY = "Assembly"
+val ASSEMBLY: String get() = Language.spoken.assembly()
 
 /**
  * The bodies of every part in [assembly], however deep, hidden or not: those found last while each part's are those

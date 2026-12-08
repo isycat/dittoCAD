@@ -18,13 +18,13 @@ import kotlin.math.roundToInt
  * at an angle.
  */
 fun motionText(ways: List<Vec2>): String {
-    val way = ways.singleOrNull() ?: return "moves anywhere"
+    val way = ways.singleOrNull() ?: return Language.spoken.movesAnywhere()
     val degrees = (atan2(way.y, way.x) * HALF_TURN_DEGREES / PI).let { if (it < 0) it + HALF_TURN_DEGREES else it }
         .let { if (it >= HALF_TURN_DEGREES - HALF_DEGREE) 0.0 else it }
     return when {
-        abs(degrees) < HALF_DEGREE -> "slides left and right"
-        abs(degrees - RIGHT_ANGLE_DEGREES) < HALF_DEGREE -> "slides up and down"
-        else -> "slides along a line at ${degrees.roundToInt()}°"
+        abs(degrees) < HALF_DEGREE -> Language.spoken.slidesLeftAndRight()
+        abs(degrees - RIGHT_ANGLE_DEGREES) < HALF_DEGREE -> Language.spoken.slidesUpAndDown()
+        else -> Language.spoken.slidesAlongALineAt(degrees.roundToInt())
     }
 }
 

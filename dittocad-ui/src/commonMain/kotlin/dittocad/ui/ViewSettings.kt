@@ -28,7 +28,7 @@ import dittocad.viewport.TangentEdges
 internal fun ColumnScope.ViewSettings(workspace: Workspace) {
     val viewing = workspace.viewing
     val parts = workspace.documents
-    SettingRow("Projection") {
+    SettingRow(Language.spoken.projection()) {
         Dropdown(
             PROJECTIONS.map { (projection, title) -> DropdownOption(projection, title) },
             viewing.projection,
@@ -36,10 +36,10 @@ internal fun ColumnScope.ViewSettings(workspace: Workspace) {
             Modifier.width(PROJECTION_WIDTH).testTag(PROJECTION_SETTING),
         )
     }
-    SwitchRow("Ortho when orbited face-on", viewing.orthoWhenFaceOn, ORTHO_LOCK) { viewing.orthoWhenFaceOn(it, parts) }
+    SwitchRow(Language.spoken.orthoWhenOrbitedFaceOn(), viewing.orthoWhenFaceOn, ORTHO_LOCK) { viewing.orthoWhenFaceOn(it, parts) }
     // Searched, it shows with the switch it belongs to, found by that switch's words as by its own.
-    if (settingShown("Ortho when orbited face-on, within")) {
-        NumberField("Within", viewing.orthoWithin, ::orthoWithinCheck, { viewing.orthoWithin(it, parts) })
+    if (settingShown(Language.spoken.orthoWhenOrbitedFaceOnWithin())) {
+        NumberField(Language.spoken.within(), viewing.orthoWithin, ::orthoWithinCheck, { viewing.orthoWithin(it, parts) })
     }
     SettingRow(ORBIT_TITLE) {
         Pills(ORBITS, viewing.orbitAbout, { "$VIEW_SETTING:${it.name}" }) { viewing.choose(it, parts) }
@@ -47,13 +47,13 @@ internal fun ColumnScope.ViewSettings(workspace: Workspace) {
     SettingRow(HANDLES_TITLE) {
         Pills(HANDLE_SHOWS, viewing.handleShow, { "$VIEW_SETTING:HANDLES:${it.name}" }) { viewing.choose(it, parts) }
     }
-    SwitchRow("Show only significant sizes", viewing.faceSizes == FaceSizes.OVERALL, "$VIEW_SETTING:SIGNIFICANT") {
+    SwitchRow(Language.spoken.showOnlySignificantSizes(), viewing.faceSizes == FaceSizes.OVERALL, "$VIEW_SETTING:SIGNIFICANT") {
         viewing.choose(if (it) FaceSizes.OVERALL else FaceSizes.EVERY_EDGE, parts)
     }
-    SwitchRow("Selection through objects", viewing.selectionThrough, "$VIEW_SETTING:SELECTION_THROUGH") {
+    SwitchRow(Language.spoken.selectionThroughObjects(), viewing.selectionThrough, "$VIEW_SETTING:SELECTION_THROUGH") {
         viewing.showSelectionThrough(it, parts)
     }
-    SwitchRow("Grid", viewing.grid, "$VIEW_SETTING:GRID") { viewing.showGrid(it, parts) }
+    SwitchRow(Language.spoken.grid(), viewing.grid, "$VIEW_SETTING:GRID") { viewing.showGrid(it, parts) }
     SwitchRow(BLOOM_TITLE, viewing.bloom, "$VIEW_SETTING:BLOOM") { viewing.showBloom(it, parts) }
     // Set live as it is dragged or typed, every part's view with it.
     SettingRow(BLACK_LEVEL_TITLE) {
@@ -126,11 +126,11 @@ const val VIEW_SETTING = "settings:view"
 const val PROJECTION_SETTING = "settings:projection"
 
 /** The settings' row of how edges between smoothly meeting faces are drawn: its title, and the tag its choices are found by. */
-internal const val TANGENT_EDGES_TITLE = "Tangent edges"
+internal val TANGENT_EDGES_TITLE: String get() = Language.spoken.tangentEdges2()
 const val TANGENT_EDGES_TAG = "settings:tangent-edges"
 
 /** The settings' smoothing (anti-aliasing) row's title, and the tag its choices are found by. */
-internal const val SMOOTHING_TITLE = "Smooth edges"
+internal val SMOOTHING_TITLE: String get() = Language.spoken.smoothEdges2()
 const val SMOOTHING_TAG = "settings:smoothing"
 
 private val SETTING_ROW = 48.dp

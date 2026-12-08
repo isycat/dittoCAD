@@ -20,7 +20,7 @@ import dittocad.model.evaluation.SolvedSketch
 import dittocad.model.evaluation.textProfiles
 
 /** What a new text says until it is written over. */
-const val NEW_TEXT = "Text"
+val NEW_TEXT: String get() = Language.spoken.text()
 
 /** How tall a new text's capitals are written. */
 const val NEW_TEXT_HEIGHT = "5 mm"
@@ -53,12 +53,18 @@ fun TextSection(session: Session, feature: FeatureId, text: SketchText) {
     val edit = { change: (SketchText) -> SketchText ->
         session.editSketch(feature) { sketch -> sketch.copy(texts = sketch.texts.map { if (it.id == text.id) change(it) else it }) }
     }
-    Heading("Text")
+    Heading(Language.spoken.text())
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-        FieldLabel("Says")
+        FieldLabel(Language.spoken.says())
         Field(text.text, { said -> edit { it.copy(text = said) } }, Modifier.weight(1f).testTag(TEXT_FIELD), singleLine = false)
     }
-    NumberField("Height", text.height, expressionCheck(parameters, Dimension.LENGTH), { height -> edit { it.copy(height = height) } })
-    NumberField("Angle", text.angle, expressionCheck(parameters, Dimension.ANGLE), { angle -> edit { it.copy(angle = angle) } })
-    Choice("Use", listOf(false, true), text.note, { if (it) "Note" else "Profile" }) { note -> edit { it.copy(note = note) } }
+    NumberField(Language.spoken.height(), text.height, expressionCheck(parameters, Dimension.LENGTH), { height ->
+        edit { it.copy(height = height) }
+    })
+    NumberField(Language.spoken.angle(), text.angle, expressionCheck(parameters, Dimension.ANGLE), { angle ->
+        edit { it.copy(angle = angle) }
+    })
+    Choice(Language.spoken.use(), listOf(false, true), text.note, {
+        if (it) Language.spoken.note() else Language.spoken.profile()
+    }) { note -> edit { it.copy(note = note) } }
 }

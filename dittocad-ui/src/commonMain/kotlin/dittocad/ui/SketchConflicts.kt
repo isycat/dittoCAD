@@ -29,7 +29,13 @@ internal fun Session.conflictingNames(sketch: FeatureId): List<Pair<Int, String>
  * where solving them did not settle, that they do not settle from where it is drawn.
  */
 internal fun Session.conflictWhy(sketch: FeatureId): String {
-    val failing = if (evaluation.sketches[sketch]?.unsettled == true) "do not settle from where it is drawn" else "cannot all hold"
+    val failing = if (evaluation.sketches[sketch]?.unsettled ==
+        true
+    ) {
+        Language.spoken.doNotSettleFromWhereIt()
+    } else {
+        Language.spoken.cannotAllHold()
+    }
     return "${part.featureOrNull(sketch)?.name ?: "The sketch"}'s constraints $failing: " +
         conflictingNames(sketch).joinToString("; ") { it.second }
 }

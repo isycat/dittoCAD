@@ -13,22 +13,22 @@ object RowCommands {
     const val MOVE_UP = "element.up"
     const val MOVE_DOWN = "element.down"
 
-    private const val ELEMENT = "Element"
+    private val ELEMENT: String get() = Language.spoken.element()
 
     /** Whether a part is in front with no sketch open in it, and its picked row has a row [up] its level, or down, to pass. */
     private fun Workspace.steps(up: Boolean) = front?.let { it.view.sketch.feature == null && it.canStep(up) } == true
 
-    val ALL: List<Command> = listOf(
+    val ALL: List<Command> get() = listOf(
         Command(
             MOVE_UP,
-            "Move up",
+            Language.spoken.moveUp(),
             ELEMENT,
             Icons.Outlined.ArrowUpward,
             available = { it.steps(up = true) },
         ) { it.front?.step(up = true) },
         Command(
             MOVE_DOWN,
-            "Move down",
+            Language.spoken.moveDown(),
             ELEMENT,
             Icons.Outlined.ArrowDownward,
             available = { it.steps(up = false) },

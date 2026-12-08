@@ -82,7 +82,7 @@ private data object MaterialShared : Shared {
             MATERIAL,
             values.singleOrNull(),
             Material(Colour(MIXED_GREY, MIXED_GREY, MIXED_GREY)),
-            if (values.size > 1) MIXED else "the parts' colours",
+            if (values.size > 1) MIXED else Language.spoken.thePartsColours(),
             shown.session::beginGesture,
             shown.session::endGesture,
         ) { picked -> shown.setAll { document, holder -> shown.session.withPartMaterial(document, (holder as Holder.OfPart).id, picked) } }

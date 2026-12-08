@@ -44,10 +44,10 @@ internal fun FreedomMark(session: Session, part: PartId) {
 /** Marks how a part can move, beside its name. */
 const val FREEDOM_MARK = "freedom-mark"
 
-private const val FOLLOWED = "Moves freely: the parts joined to it follow"
-private const val HELD_FAST = "Fixed by its joints"
-private const val FREELY = "Freely: no joint holds it"
-private const val MOVES_FREELY = "Moves freely: no joint holds it"
+private val FOLLOWED: String get() = Language.spoken.movesFreelyThePartsJoinedTo()
+private val HELD_FAST: String get() = Language.spoken.fixedByItsJoints()
+private val FREELY: String get() = Language.spoken.freelyNoJointHoldsIt()
+private val MOVES_FREELY: String get() = Language.spoken.movesFreelyNoJointHoldsIt()
 
 /**
  * How [part] can still move with the document's joints, in words: held fast, free of every joint, or the ways it
@@ -68,8 +68,8 @@ internal fun Session.freedomOf(part: PartId): String {
 private fun Session.motionsOf(part: PartId): String {
     val motions = joined().motions[part].orEmpty()
     if (motions.isEmpty()) return HELD_FAST
-    val slides = motions.filterIsInstance<Motion.Translation>().map { "slides along ${wayOf(it.direction)}" }
-    val turns = motions.filterIsInstance<Motion.Rotation>().map { "turns about ${wayOf(it.direction)}" }
+    val slides = motions.filterIsInstance<Motion.Translation>().map { Language.spoken.slidesAlong(wayOf(it.direction)) }
+    val turns = motions.filterIsInstance<Motion.Rotation>().map { Language.spoken.turnsAbout(wayOf(it.direction)) }
     return (slides + turns).joinToString(", ").replaceFirstChar(Char::uppercase)
 }
 

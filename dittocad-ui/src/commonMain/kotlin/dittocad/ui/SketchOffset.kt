@@ -316,9 +316,9 @@ private class Offsetting(
 
 /** Why an offset was not made, and what to do instead: said by the curves it would copy, at [at]. */
 fun offsetRefused(at: List<Vec3>) = Problem(
-    "$OFFSET_REFUSED: that far, it leaves a circle or an arc no room, or a spline's copy meets the next's nowhere at a corner",
+    Language.spoken.thatFarItLeavesACircle(OFFSET_REFUSED),
     at = at,
-    remedy = "Offset to the other side, or by less",
+    remedy = Language.spoken.offsetToTheOtherSideOr(),
 )
 
 /** Where the line through [a] square to [outA] crosses the line through [b] square to [outB]; null where they are parallel. */
@@ -343,7 +343,7 @@ private sealed interface Meeting {
 }
 
 // What an offset not made starts by saying.
-internal const val OFFSET_REFUSED = "That offset was not made"
+internal val OFFSET_REFUSED: String get() = Language.spoken.thatOffsetWasNotMade()
 
 // How near a spline's offset is fitted to the true offset, and how near two copies' ends must come to be one corner.
 private const val SPLINE_FIT = 1e-6

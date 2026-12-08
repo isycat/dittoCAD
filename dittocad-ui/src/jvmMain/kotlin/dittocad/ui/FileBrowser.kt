@@ -27,10 +27,14 @@ class FileEntry(val path: Path, val name: String, val folder: Boolean, val size:
 enum class FileSort { NAME, MODIFIED, SIZE }
 
 /** What the file picker asks for: a file to open, where to save one, or a folder. Its main button says [confirm]. */
-enum class PickerMode(val confirm: String) {
-    OPEN("Open"),
-    SAVE("Save"),
-    FOLDER("Choose directory"),
+enum class PickerMode(private val confirmSaid: () -> String) {
+    OPEN({ Language.spoken.pickerOpen() }),
+    SAVE({ Language.spoken.pickerSave() }),
+    FOLDER({ Language.spoken.pickerChooseDirectory() }),
+    ;
+
+    /** The main button's words, in the language spoken now. */
+    val confirm: String get() = confirmSaid()
 }
 
 /** A kind of file the picker offers, by its [name] and the [extensions] (no dot) its files end in. */
@@ -236,7 +240,7 @@ class FileBrowser(val request: PickerRequest, start: Path?, internal val io: Cor
             selectWanted(rows)
         }.onFailure { failure ->
             entries = emptyList()
-            problem = "${reading ?: "The drives"} can't be read: ${why(failure, os)}"
+            problem = Language.spoken.pickerCantBeRead(reading ?: Language.spoken.pickerTheDrives(), why(failure, os))
         }
     }
 
@@ -285,13 +289,13 @@ class FileBrowser(val request: PickerRequest, start: Path?, internal val io: Cor
     }
 
     companion object {
-        const val NEW_FOLDER = "New directory"
+        val NEW_FOLDER: String get() = Language.spoken.pickerNewDirectory()
 
         /** What no file's name may hold on one system or another, and why not; null where [name] can name a file. */
         fun nameProblem(name: String): String? = when {
-            name.isBlank() -> "A name is needed"
-            name.any { it in "\\/:*?\"<>|" || it < ' ' } -> "A name cannot hold \\ / : * ? \" < > |"
-            name.trimEnd() != name || name.endsWith('.') -> "A name cannot end in a space or a dot"
+            name.isBlank() -> Language.spoken.pickerNameNeeded()
+            name.any { it in "\\/:*?\"<>|" || it < ' ' } -> Language.spoken.pickerNameCannotHold()
+            name.trimEnd() != name || name.endsWith('.') -> Language.spoken.pickerNameCannotEnd()
             else -> null
         }
 
@@ -334,12 +338,12 @@ class FileBrowser(val request: PickerRequest, start: Path?, internal val io: Cor
         /** Why [failure] stopped a read or write, in words for the user; on macOS, where a refusal is put right. */
         fun why(failure: Throwable, os: HostOs): String = when (failure) {
             is AccessDeniedException -> if (os == HostOs.MAC) {
-                "access is denied. Allow dittoCAD in System Settings, Privacy & Security, Files and Folders"
+                Language.spoken.pickerAccessDeniedMac()
             } else {
-                "access is denied"
+                Language.spoken.pickerAccessDenied()
             }
-            is NoSuchFileException -> "it is no longer there"
-            is FileAlreadyExistsException -> "${failure.file?.let { Path.of(it).name }} is already there"
+            is NoSuchFileException -> Language.spoken.pickerNoLongerThere()
+            is FileAlreadyExistsException -> Language.spoken.pickerIsAlreadyThere(failure.file?.let { Path.of(it).name }.orEmpty())
             is FileSystemException -> failure.reason ?: failure::class.simpleName.orEmpty()
             else -> failure.message ?: failure::class.simpleName.orEmpty()
         }

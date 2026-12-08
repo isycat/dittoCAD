@@ -49,7 +49,7 @@ fun SketchPicksInspector(session: Session, feature: FeatureId, sketch: SketchDef
     // A region is what the curves round it enclose: it goes only with them.
     if (picked.any { it !is SketchItem.Region }) {
         InspectorButtons {
-            DeleteButton("Delete what is picked, with the constraints on it") {
+            DeleteButton(Language.spoken.deleteWhatIsPickedWithThe()) {
                 session.editSketch(feature) { it.without(picked) }
                 session.view.sketch.pick(null, adding = false)
             }
@@ -57,7 +57,9 @@ fun SketchPicksInspector(session: Session, feature: FeatureId, sketch: SketchDef
     }
     if (curves.isNotEmpty()) {
         val all = sketch.curves.filter { it.id in curves }.all { it.construction }
-        SwitchField("Construction", all, { session.editSketch(feature) { it.asConstruction(curves) } }, tag = CONSTRUCTION_SWITCH)
+        SwitchField(Language.spoken.construction(), all, {
+            session.editSketch(feature) { it.asConstruction(curves) }
+        }, tag = CONSTRUCTION_SWITCH)
     }
     val regions = picked.filterIsInstance<SketchItem.Region>().map { it.name }
     if (solved != null && regions.isNotEmpty()) RegionsSection(session, feature, solved, regions)
@@ -83,8 +85,8 @@ fun SketchPicksInspector(session: Session, feature: FeatureId, sketch: SketchDef
     }
     val involved = constraintsInvolving(sketch, picked)
     if (picked.any { it !is SketchItem.Region }) {
-        Heading("Constraints")
-        if (involved.isEmpty()) Caption("None")
+        Heading(Language.spoken.constraints())
+        if (involved.isEmpty()) Caption(Language.spoken.none())
         involved.forEach { index ->
             key(index) { ConstraintRow(session, feature, sketch, solved, names, index, editable = index !in fielded) }
         }
@@ -151,7 +153,7 @@ private fun PointSection(names: SketchNames, point: SketchPointId, solved: Solve
             ReadOnlyRow("Y", Units.shown.length(it.y))
         }
         val through = sketch.curves.filter { point in it.points }
-        if (through.isNotEmpty()) ReadOnlyRow("Curves", "${through.size}")
+        if (through.isNotEmpty()) ReadOnlyRow(Language.spoken.curves(), "${through.size}")
     }
 }
 
@@ -187,9 +189,9 @@ private fun CurveSection(
                     measured != null -> NumberField(LENGTH, startingSize(measured), length, commit)
                 }
                 if (a != null && b != null) {
-                    ReadOnlyRow("Angle", Units.shown.angle(directionOf(b - a)))
-                    ReadOnlyRow("Start", Units.shown.coordinates(a.x, a.y))
-                    ReadOnlyRow("End", Units.shown.coordinates(b.x, b.y))
+                    ReadOnlyRow(Language.spoken.angle(), Units.shown.angle(directionOf(b - a)))
+                    ReadOnlyRow(Language.spoken.start(), Units.shown.coordinates(a.x, a.y))
+                    ReadOnlyRow(Language.spoken.end(), Units.shown.coordinates(b.x, b.y))
                 }
             }
             is SketchCurve.Circle, is SketchCurve.Arc -> {
@@ -197,13 +199,13 @@ private fun CurveSection(
                     sizing != null -> NumberField(RADIUS, sizeOf(sketch.constraints[sizing]).orEmpty(), length, commit)
                     radius != null -> NumberField(RADIUS, startingSize(radius), length, commit)
                 }
-                curve.centre?.let(points::get)?.let { ReadOnlyRow("Centre", Units.shown.coordinates(it.x, it.y)) }
+                curve.centre?.let(points::get)?.let { ReadOnlyRow(Language.spoken.centre(), Units.shown.coordinates(it.x, it.y)) }
                 if (curve is SketchCurve.Arc && radius != null) {
                     val centre = points[curve.centre]
                     val (start, end) = points[curve.start] to points[curve.end]
                     if (centre != null && start != null && end != null) {
                         val swept = sweepOf(directionOf(start - centre), directionOf(end - centre))
-                        ReadOnlyRow("Sweep", Units.shown.angle(swept))
+                        ReadOnlyRow(Language.spoken.sweep(), Units.shown.angle(swept))
                         ReadOnlyRow(LENGTH, Units.shown.length(swept * radius))
                     }
                 }
@@ -237,8 +239,8 @@ internal fun ConstraintRow(
             color = if (conflicting) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
         )
-        if (redundant) Caption("repeats others", Modifier.padding(end = 4.dp))
-        PanelButton(Icons.Outlined.Close, "Remove constraint ${index + 1}") {
+        if (redundant) Caption(Language.spoken.repeatsOthers(), Modifier.padding(end = 4.dp))
+        PanelButton(Icons.Outlined.Close, Language.spoken.removeConstraint(index + 1)) {
             session.editSketch(feature) { it.copy(constraints = it.constraints.filterIndexed { at, _ -> at != index }) }
             session.view.sketch.picked = session.view.sketch.picked.filterNot { it is SketchItem.Constraint }
         }
@@ -257,13 +259,13 @@ internal fun ConstraintRow(
 
 /** What a sizing constraint holds, as its field is labelled: a length, a width across, a height up, a radius, an angle. */
 internal fun holdsOf(constraint: SketchConstraint): String = when (constraint) {
-    is SketchConstraint.HorizontalDistance -> "Across"
+    is SketchConstraint.HorizontalDistance -> Language.spoken.across()
     is SketchConstraint.VerticalDistance -> "Up"
-    is SketchConstraint.Radius -> "Radius"
-    is SketchConstraint.Angle -> "Angle"
-    is SketchConstraint.Offset -> "Offset"
-    is SketchConstraint.PointGap, is SketchConstraint.CurveGap -> "Distance"
-    else -> "Length"
+    is SketchConstraint.Radius -> Language.spoken.radius()
+    is SketchConstraint.Angle -> Language.spoken.angle()
+    is SketchConstraint.Offset -> Language.spoken.offset()
+    is SketchConstraint.PointGap, is SketchConstraint.CurveGap -> Language.spoken.distance()
+    else -> Language.spoken.length()
 }
 
 /** The place of the dimension that holds [curve]'s own size: a line's length between its ends, a circle's or an arc's radius. */
@@ -299,12 +301,12 @@ private fun directionOf(way: Vec2): Double = atan2(way.y, way.x)
 /** How far an arc turns, counterclockwise from [start] to [end]. */
 private fun sweepOf(start: Double, end: Double): Double = (end - start).let { if (it <= 0.0) it + 2 * PI else it }
 
-private const val LENGTH = "Length"
-private const val RADIUS = "Radius"
-private const val FREE = "Free to move"
-private const val DEFINED = "Fully defined"
-private const val POINT = "Point"
-private const val CURVE = "Curve"
-private const val CONSTRAINT = "Constraint"
-private const val REGION = "Region"
-private const val TEXT = "Text"
+private val LENGTH: String get() = Language.spoken.length()
+private val RADIUS: String get() = Language.spoken.radius()
+private val FREE: String get() = Language.spoken.freeToMove()
+private val DEFINED: String get() = Language.spoken.fullyDefined()
+private val POINT: String get() = Language.spoken.point()
+private val CURVE: String get() = Language.spoken.curve()
+private val CONSTRAINT: String get() = Language.spoken.constraint()
+private val REGION: String get() = Language.spoken.region()
+private val TEXT: String get() = Language.spoken.text()

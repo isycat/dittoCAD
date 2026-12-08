@@ -99,7 +99,7 @@ fun BugReportDialog(reporting: BugReporting, draft: ReportDraft, keys: (String) 
                 closeTitle = CANCEL,
                 buttons = {
                     // Each button its word alone; the keys that do it in its tooltip (owner, 2026-11-20).
-                    HoverTooltip(tooltip = { Tip(withKeys(CANCEL, "Escape")) }) { DialogButton(CANCEL, reporting::cancel) }
+                    HoverTooltip(tooltip = { Tip(withKeys(CANCEL, Language.spoken.escape())) }) { DialogButton(CANCEL, reporting::cancel) }
                     HoverTooltip(tooltip = { Tip(withKeys(SAVE_REPORT, "Ctrl+Enter")) }) {
                         DialogButton(SAVE_REPORT, save, Modifier.testTag(BUG_REPORT_SAVE), primary = true)
                     }
@@ -107,7 +107,7 @@ fun BugReportDialog(reporting: BugReporting, draft: ReportDraft, keys: (String) 
             ) {
                 val screenshot = draft.screenshot
                 if (screenshot == null || markup == null) {
-                    Caption("No screenshot: ${draft.noScreenshot}")
+                    Caption(Language.spoken.noScreenshot(draft.noScreenshot.toString()))
                 } else {
                     val measurer = rememberTextMeasurer()
                     val density = LocalDensity.current
@@ -123,7 +123,7 @@ fun BugReportDialog(reporting: BugReporting, draft: ReportDraft, keys: (String) 
                     Row(Modifier.fillMaxWidth().heightIn(min = CAPTION_ROW), verticalAlignment = Alignment.CenterVertically) {
                         Caption(cropCaption(screenshot, markup.crop), Modifier.weight(1f).testTag(BUG_REPORT_CROP))
                         // Shown, not offered, while nothing is cropped, so nothing moves as a crop is made.
-                        TextButton(onClick = { markup.cropTo(null) }, enabled = markup.crop != null) { Text("Keep all of it") }
+                        TextButton(onClick = { markup.cropTo(null) }, enabled = markup.crop != null) { Text(Language.spoken.keepAllOfIt()) }
                     }
                 }
                 Field(
@@ -132,10 +132,10 @@ fun BugReportDialog(reporting: BugReporting, draft: ReportDraft, keys: (String) 
                     Modifier.fillMaxWidth().heightIn(min = DESCRIPTION_HEIGHT).padding(top = 8.dp).focusRequester(focus)
                         .testTag(BUG_REPORT_DESCRIPTION),
                     singleLine = false,
-                    placeholder = "What went wrong, and what you expected",
+                    placeholder = Language.spoken.whatWentWrongAndWhatYou(),
                 )
                 Caption(
-                    "Saved in ${reporting.folder}, with the document, the app's version and what it logged this run",
+                    Language.spoken.savedInWithTheDocumentThe(reporting.folder),
                     Modifier.padding(top = 8.dp),
                 )
             }
@@ -145,13 +145,13 @@ fun BugReportDialog(reporting: BugReporting, draft: ReportDraft, keys: (String) 
 
 /** What the crop keeps, in the screenshot's pixels, or how to crop where it keeps all of it. */
 private fun cropCaption(screenshot: ImageBitmap, crop: Crop?): String = if (crop == null) {
-    "The whole window, ${screenshot.width} × ${screenshot.height} px"
+    Language.spoken.theWholeWindowPx(screenshot.width, screenshot.height)
 } else {
-    "Cropped to ${crop.width} × ${crop.height} px of ${screenshot.width} × ${screenshot.height}"
+    Language.spoken.croppedToPxOf(crop.width, crop.height, screenshot.width, screenshot.height)
 }
 
 /** What the dialog and its command are called. */
-const val REPORT_TITLE = "Report a bug"
+val REPORT_TITLE: String get() = Language.spoken.reportABug()
 
 /** Mark the bug report's dialog, its screenshot, what its crop keeps, its description and its save button. */
 const val BUG_REPORT_DIALOG = "bug-report-dialog"
@@ -173,4 +173,4 @@ private const val SCRIM = 0.4f
 /** A pixelated square's side, in dp. */
 private const val PIXEL_BLOCK = 8
 
-private const val SAVE_REPORT = "Save report"
+private val SAVE_REPORT: String get() = Language.spoken.saveReport()

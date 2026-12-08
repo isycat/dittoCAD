@@ -143,10 +143,10 @@ fun FlowRowScope.DeleteButton(tip: String, onClick: () -> Unit) = InspectorActio
 )
 
 /** What deleting is called, and the inspector's delete button's tag. */
-const val DELETE_TITLE = "Delete"
+val DELETE_TITLE: String get() = Language.spoken.delete()
 
 /** What opening a feature or an element to edit is called. */
-const val EDIT_TITLE = "Edit"
+val EDIT_TITLE: String get() = Language.spoken.edit()
 
 // Every action is this tall, its icon this big, this far from the next; a disabled one is this faint.
 private val ACTION_HEIGHT = 28.dp
@@ -158,11 +158,11 @@ private const val DISABLED = 0.38f
 private const val MAIN_HOVER = 0.12f
 
 /** What the commands and the inspector's actions on links and on what shows call themselves, alike wherever drawn. */
-const val UNLINK_TITLE = "Unlink"
-const val RELINK_TITLE = "Link again"
-const val HIDE_TITLE = "Hide"
-const val SHOW_TITLE = "Show"
-const val ISOLATE_TITLE = "Isolated view"
+val UNLINK_TITLE: String get() = Language.spoken.unlink()
+val RELINK_TITLE: String get() = Language.spoken.linkAgain()
+val HIDE_TITLE: String get() = Language.spoken.hide()
+val SHOW_TITLE: String get() = Language.spoken.show()
+val ISOLATE_TITLE: String get() = Language.spoken.isolatedView()
 
 /** One of a [ModeToggle]'s modes: its [title], its [icon], and the [tip] its tooltip says, keys and all. */
 data class Mode(val title: String, val icon: ImageVector, val tip: String = title)

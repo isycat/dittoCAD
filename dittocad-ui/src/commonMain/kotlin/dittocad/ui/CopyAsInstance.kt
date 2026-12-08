@@ -79,7 +79,7 @@ internal fun Session.instanceOf(picked: Selection) = when (picked) {
 }
 
 /** The command's title, the same for an element, a part and an assembly. */
-const val COPY_AS_INSTANCE = "Copy as instance"
+val COPY_AS_INSTANCE: String get() = Language.spoken.copyAsInstance()
 
 /** How far apart a new instance stands from what it copies, for that one's width. */
 private const val COPY_SPREAD = 1.5

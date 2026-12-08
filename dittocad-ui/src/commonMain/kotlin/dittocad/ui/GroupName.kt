@@ -77,6 +77,6 @@ const val GROUP_NAME = "group-name"
 const val GROUP_RENAME = "group-rename"
 
 /** What the pencil beside a group's name says. */
-const val RENAME_GROUP = "Rename group"
+val RENAME_GROUP: String get() = Language.spoken.renameGroup()
 
 private val GROUP_FIELD = 220.dp

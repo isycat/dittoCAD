@@ -260,7 +260,7 @@ fun describe(session: Session, selection: Selection): String? = when (selection)
 /** Regions picked in words: "Region of sketch 1", "2 regions of sketch 1". */
 fun regionsInWords(session: Session, selection: Selection.Regions): String {
     val sketch = session.part.featureOrNull(selection.sketch)?.name.orEmpty()
-    return if (selection.regions.size == 1) "Region of $sketch" else "${selection.regions.size} regions of $sketch"
+    return if (selection.regions.size == 1) Language.spoken.regionOf(sketch) else Language.spoken.regionsOf(selection.regions.size, sketch)
 }
 
 /** [face] in words: "Top face of plate", "Cylindrical face of boss", "Face of plate". */
@@ -277,7 +277,7 @@ private fun vertexInWords(session: Session, vertex: VertexKey): String =
 fun edgeKind(edge: EdgeKey): String = when (edge.edge.curve) {
     is Line -> "edge"
     is Circle -> if (edge.isClosed) "circle" else "arc"
-    else -> "curved edge"
+    else -> Language.spoken.curvedEdge()
 }
 
 /** The kind of surface a face lies on, as a word. */

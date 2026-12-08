@@ -49,7 +49,7 @@ internal suspend fun Session.sweep(index: Int) {
             val hit = if (going && moved.isNotEmpty()) collider.first(document, moved, already) else null
             if (hit != null) {
                 drive(index, write(from + (to - from) * share))
-                view.stopped = "Stopped where ${document.part(hit.first).name} runs into ${document.part(hit.second).name}"
+                view.stopped = Language.spoken.stoppedWhereRunsInto(document.part(hit.first).name, document.part(hit.second).name)
                 going = false
                 step = 2 * SWEEP_STEPS - (share * SWEEP_STEPS).toInt()
             } else {

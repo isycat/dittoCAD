@@ -34,7 +34,7 @@ import androidx.compose.ui.unit.dp
 fun DialogFrame(
     title: String,
     close: () -> Unit,
-    closeTitle: String = "Close",
+    closeTitle: String = Language.spoken.close(),
     buttons: @Composable RowScope.() -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) = Column {

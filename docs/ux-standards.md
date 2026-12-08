@@ -1444,3 +1444,15 @@ Nothing from the owner's list of 2026-11-16 is left to build; new items join her
 any two picks is drawn on the model, edges within their ends and faces within their edges (`LeastBetween`,
 `LeastBetweenTest`).
 
+
+## Localization
+
+Every word the interface shows lives in `dittocad-ui/src/fluent/strings/<language>/*.ftl`, with English the reference
+and a message a language lacks shown in English. Fluent (fluent-kotlin 0.2.0, swappable mode) generates one `Strings`
+interface and a compiled class per language; `Language.spoken` is the one in use. A new choice in Settings applies at
+once: lists of words (commands, options, names) are getters, never values made once at start. Languages:
+English, German, Swedish, Simplified and Traditional Chinese, Japanese, Korean. Terms follow docs/terminology.md in each
+language: one word per idea. New text is a message in every language's `interface.ftl`, never a literal in code. What the model and the kernel say
+when something cannot be made stays English in their code and is said in the language spoken by `FailureWords`, from
+the sentences in `problems.ftl` (`PROBLEM_CATALOGUE`): a new sentence there needs its message in every language, and
+`ProblemCatalogueTest` fails for one that has none.

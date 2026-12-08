@@ -2,6 +2,7 @@ rootProject.name = "dittoCAD"
 
 pluginManagement {
     repositories {
+        maven("https://repo.isycat.com") { content { includeGroupAndSubgroups("com.isycat") } }
         gradlePluginPortal()
         mavenCentral()
     }
@@ -14,6 +15,7 @@ plugins {
 dependencyResolutionManagement {
     repositories {
         mavenCentral()
+        maven("https://repo.isycat.com") { content { includeGroupAndSubgroups("com.isycat") } }
         // Compose's AndroidX libraries are published only to Google's repository.
         google {
             content { includeGroupByRegex("""androidx\..*""") }

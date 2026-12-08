@@ -178,7 +178,7 @@ private fun BoxScope.ScrollArrow(state: ScrollableState, down: Boolean, viewport
         ) {
             Icon(
                 if (down) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
-                contentDescription = if (down) "Scroll down" else "Scroll up",
+                contentDescription = if (down) Language.spoken.scrollDown() else Language.spoken.scrollUp(),
                 tint = if (hovered) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
                     .scrollable(state, Orientation.Vertical, reverseDirection = true)

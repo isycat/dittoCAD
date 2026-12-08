@@ -124,7 +124,7 @@ private fun Session.linkConcentric(to: FaceKey, moved: FaceKey) {
                     evaluation,
                 )} on the axis of ${Names.ofFace(part, to.name.value, evaluation)} " +
                     "would lie wholly inside the wider hole",
-                remedy = "link it to another axis, or remove the narrower hole",
+                remedy = Language.spoken.linkItToAnotherAxisOr(),
             ),
         )
     }
@@ -205,7 +205,7 @@ private fun Session.linkPoint(moved: FaceKey, drawn: Vec3, anchor: Anchor, to: F
 
 private fun Session.refuseLoop(to: FaceKey) {
     refuse(
-        Problem("${Names.ofFace(part, to.name.value, evaluation)} cannot be linked to without a loop: pick another face to link to"),
+        Problem(Language.spoken.cannotBeLinkedToWithoutA(Names.ofFace(part, to.name.value, evaluation))),
     )
 }
 

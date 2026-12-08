@@ -62,7 +62,7 @@ internal fun Session.farthestTurnFix(feature: Feature): Fix? {
         val search = SizeSearch(document, active, feature.id, ANGLE_STEP, evaluations.behindWidth) { holder, degrees ->
             holder.holding(holder.rotationsHeld.dropLast(1) + last.copy(angle = startingAngle(degrees / DEGREES)))
         }
-        searchSize(search, 0.0, asked * DEGREES, "No rotation of it holds, so its angle is not why it fails")
+        searchSize(search, 0.0, asked * DEGREES, Language.spoken.noRotationOfItHoldsSo())
     }
 }
 
@@ -123,18 +123,18 @@ internal fun Session.keepBuiltSizes(proposed: Document) {
     if (built.isNotEmpty()) builtSizes = builtSizes + built
 }
 
-private const val NO_BLEND_SIZE = "No smaller size of it holds, so its size is not why it fails"
+private val NO_BLEND_SIZE: String get() = Language.spoken.noSmallerSizeOfItHolds()
 
 private fun Session.sizeAsked(expression: String, dimension: Dimension): Double? =
     quantityOf(expression, evaluation.parameters.inScope, dimension)?.value?.takeIf { it != 0.0 }
 
 /** What the fixes that move or turn a face as far as it goes, and make a fillet or chamfer as large as fits, are called. */
-const val FARTHEST = "Move it as far as it goes"
-const val FARTHEST_TURN = "Rotate it as far as it goes"
-const val LARGEST = "Make it as large as fits"
+val FARTHEST: String get() = Language.spoken.moveItAsFarAsIt()
+val FARTHEST_TURN: String get() = Language.spoken.rotateItAsFarAsIt()
+val LARGEST: String get() = Language.spoken.makeItAsLargeAsFits()
 
 /** What the button of the fix that moves a face as far as it goes says while it finds how far that is. */
-const val REACH_FINDING = "Finding how far it goes"
+val REACH_FINDING: String get() = Language.spoken.findingHowFarItGoes()
 
 // The finest steps the searches write a size to: a hundredth of a degree, a micrometre; degrees in a radian.
 private const val ANGLE_STEP = 0.01

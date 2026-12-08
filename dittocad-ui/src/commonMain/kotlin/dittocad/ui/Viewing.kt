@@ -256,7 +256,7 @@ fun orthoWithinCheck(text: String): FieldCheck = when (val checked = expressionC
         val most = angleOf(MOST_OFF) ?: 0.0
         when {
             angle < 0 -> FieldCheck.Invalid("at least ${written(definitionOf("0", Dimension.ANGLE))}")
-            angle > most -> FieldCheck.Invalid("at most ${written(MOST_OFF)}")
+            angle > most -> FieldCheck.Invalid(Language.spoken.atMost(written(MOST_OFF)))
             else -> checked
         }
     }
@@ -297,7 +297,7 @@ fun ViewMenu(workspace: Workspace, modifier: Modifier = Modifier) {
                 }
             }
             if (workspace.viewing.projection == Projection.PERSPECTIVE_WITH_ORTHO_FACES) {
-                Choice("Ortho when orbited face-on", workspace.viewing.orthoWhenFaceOn, ORTHO_FACE_ON_CHOICE) {
+                Choice(Language.spoken.orthoWhenOrbitedFaceOn(), workspace.viewing.orthoWhenFaceOn, ORTHO_FACE_ON_CHOICE) {
                     workspace.viewing.orthoWhenFaceOn(!workspace.viewing.orthoWhenFaceOn, workspace.documents)
                     open = false
                 }
@@ -313,7 +313,7 @@ fun ViewMenu(workspace: Workspace, modifier: Modifier = Modifier) {
                 }
             }
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
-            Choice("Grid", workspace.viewing.grid, GRID_CHOICE) {
+            Choice(Language.spoken.grid(), workspace.viewing.grid, GRID_CHOICE) {
                 workspace.viewing.showGrid(!workspace.viewing.grid, workspace.documents)
                 open = false
             }
@@ -321,7 +321,7 @@ fun ViewMenu(workspace: Workspace, modifier: Modifier = Modifier) {
                 workspace.viewing.showBloom(!workspace.viewing.bloom, workspace.documents)
                 open = false
             }
-            Choice("Reset view", chosen = false, name = RESET) {
+            Choice(Language.spoken.resetView(), chosen = false, name = RESET) {
                 workspace.front?.view?.frameAll()
                 open = false
             }
@@ -369,28 +369,32 @@ internal fun <T> Pills(options: List<Pair<T, String>>, chosen: T, tag: (T) -> St
 /** The view menu's test tag; each choice's is this, a colon and its name. */
 const val VIEW_MENU = "view-menu"
 
-private const val VIEW_TITLE = "View"
+private val VIEW_TITLE: String get() = Language.spoken.view()
 
 // The projections in the order the menu offers them, each with its title.
-internal val PROJECTIONS = listOf(
-    Projection.ORTHOGRAPHIC to "Orthographic",
-    Projection.PERSPECTIVE to "Perspective",
-    Projection.PERSPECTIVE_WITH_ORTHO_FACES to "Perspective with Ortho Faces",
+internal val PROJECTIONS get() = listOf(
+    Projection.ORTHOGRAPHIC to Language.spoken.orthographic(),
+    Projection.PERSPECTIVE to Language.spoken.perspective(),
+    Projection.PERSPECTIVE_WITH_ORTHO_FACES to Language.spoken.perspectiveWithOrthoFaces(),
 )
 
 // What the view turns about, each with its title, in the order the menu offers them; and the toggle's and reset's names.
-internal const val ORBIT_TITLE = "Orbit around"
+internal val ORBIT_TITLE: String get() = Language.spoken.orbitAround()
 
 /** Marks the view menu's choices of what the view orbits about: this, a colon and the choice. */
 const val ORBIT_CHOICE = "ORBIT"
-internal const val HANDLES_TITLE = "Handles"
+internal val HANDLES_TITLE: String get() = Language.spoken.handles()
 
 // When a selected volume's or element's handles show, each with its title.
-internal val HANDLE_SHOWS = listOf(HandleShow.ALWAYS to "Always", HandleShow.NEAR to "Near pointer", HandleShow.OFF to "Off")
-internal val ORBITS = listOf(
-    OrbitAbout.SELECTION to "Selection",
-    OrbitAbout.CURSOR to "Cursor",
-    OrbitAbout.CENTRE to "View",
+internal val HANDLE_SHOWS get() = listOf(
+    HandleShow.ALWAYS to Language.spoken.always(),
+    HandleShow.NEAR to Language.spoken.nearPointer(),
+    HandleShow.OFF to Language.spoken.off(),
+)
+internal val ORBITS get() = listOf(
+    OrbitAbout.SELECTION to Language.spoken.selection(),
+    OrbitAbout.CURSOR to Language.spoken.cursor(),
+    OrbitAbout.CENTRE to Language.spoken.view(),
 )
 private const val RESET = "RESET"
 private const val GRID_CHOICE = "GRID"
@@ -409,10 +413,10 @@ fun Viewing.showBlackLevel(level: Float, parts: List<Session>) {
 }
 
 /** What Settings and the commands call the grey black materials scatter light as. */
-const val BLACK_LEVEL_TITLE = "Black level"
+val BLACK_LEVEL_TITLE: String get() = Language.spoken.blackLevel()
 
 /** What the view menu, Settings and the commands call bloom: what glows spreading its light round it. */
-const val BLOOM_TITLE = "Bloom"
+val BLOOM_TITLE: String get() = Language.spoken.bloom()
 private const val ORTHO_FACE_ON_CHOICE = "ORTHO_FACE_ON"
 
 // A pill's height and each choice's room either side.

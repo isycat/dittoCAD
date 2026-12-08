@@ -32,15 +32,15 @@ internal fun SketchInputs(session: Session, feature: FeatureId, definition: Code
     val inputs = session.scripts.sketchNames(definition.source)
     if (inputs.isEmpty()) return
     val sketches = session.part.features.filter { it.definition is SketchFeature }
-    Heading("Sketches")
+    Heading(Language.spoken.sketches())
     inputs.forEach { input ->
         var open by remember(input) { mutableStateOf(false) }
         Row(Modifier.fillMaxWidth().testTag("$SKETCH_INPUT:$input"), verticalAlignment = Alignment.CenterVertically) {
             FieldLabel(input)
             val bound = definition.sketches[input]?.let { session.part.featureOrNull(it) }?.takeIf { it.definition is SketchFeature }?.name
-            Caption(bound ?: "No sketch is picked", Modifier.weight(1f))
+            Caption(bound ?: Language.spoken.noSketchIsPicked(), Modifier.weight(1f))
             Box {
-                TextButton(onClick = { open = true }, enabled = sketches.isNotEmpty()) { Text("Pick a sketch") }
+                TextButton(onClick = { open = true }, enabled = sketches.isNotEmpty()) { Text(Language.spoken.pickASketch()) }
                 DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                     ClosesOnEscape { open = false }
                     sketches.forEach { sketch ->

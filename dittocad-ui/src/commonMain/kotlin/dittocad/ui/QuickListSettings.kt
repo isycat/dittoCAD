@@ -39,8 +39,7 @@ import com.isycat.compose.components.matchScore
 internal fun QuickListSettings(workspace: Workspace) = SettingsColumn {
     val lists = workspace.quickLists
     Caption(
-        "A quicklist opens the palette with its commands alone, in its order. Give it keys in Shortcuts, where it is " +
-            "listed under its name.",
+        Language.spoken.aQuicklistOpensThePaletteWith(),
         Modifier.padding(bottom = 12.dp),
     )
     lists.lists.forEachIndexed { index, list -> QuickListEditor(workspace, index + 1, list) }
@@ -48,7 +47,7 @@ internal fun QuickListSettings(workspace: Workspace) = SettingsColumn {
         onClick = { lists.add(QuickLists.defaultName(lists.lists.size + 1)) },
         enabled = lists.lists.size < QuickLists.SLOTS,
         modifier = Modifier.padding(top = 8.dp).testTag(ADD_QUICK_LIST),
-    ) { Text("Add a quicklist") }
+    ) { Text(Language.spoken.addAQuicklist()) }
 }
 
 /** The quick lists the settings' search finds, by their names or the commands they list, each to change in place. */
@@ -72,7 +71,10 @@ private fun QuickListEditor(workspace: Workspace, number: Int, list: QuickList) 
                 Modifier.weight(1f).testTag("$QUICK_LIST_NAME:$number"),
                 placeholder = QuickLists.defaultName(number),
             )
-            Caption(workspace.keymap.keysFor(QuickLists.commandOf(number)) ?: "No keys", Modifier.padding(horizontal = 12.dp))
+            Caption(
+                workspace.keymap.keysFor(QuickLists.commandOf(number)) ?: Language.spoken.noKeys(),
+                Modifier.padding(horizontal = 12.dp),
+            )
             PanelButton(Icons.Outlined.Delete, "Remove ${list.name}") { lists.remove(number) }
         }
         EditedCommands(
@@ -109,16 +111,16 @@ internal fun EditedCommands(
                 command.icon?.let { Icon(it, null, Modifier.size(LISTED_ICON), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             Text(command.lookIn(workspace).title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            PanelButton(Icons.Outlined.ArrowUpward, "Move up", enabled = commands.first() != id) { move(id, -1) }
-            PanelButton(Icons.Outlined.ArrowDownward, "Move down", enabled = commands.last() != id) { move(id, 1) }
-            PanelButton(Icons.Outlined.Close, "Take out of $name") { take(id) }
+            PanelButton(Icons.Outlined.ArrowUpward, Language.spoken.moveUp(), enabled = commands.first() != id) { move(id, -1) }
+            PanelButton(Icons.Outlined.ArrowDownward, Language.spoken.moveDown(), enabled = commands.last() != id) { move(id, 1) }
+            PanelButton(Icons.Outlined.Close, Language.spoken.takeOutOf(name)) { take(id) }
         }
     }
     SearchField(
         typed,
         { typed = it },
         Modifier.fillMaxWidth().padding(top = 4.dp).typingField { it.hasFocus }.testTag(adding),
-        placeholder = "Add a command to $name",
+        placeholder = Language.spoken.addACommandTo(name),
     )
     val wanted = typed.trim()
     if (wanted.isNotEmpty()) {

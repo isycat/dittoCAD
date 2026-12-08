@@ -27,16 +27,16 @@ internal fun CodeBindings(session: Session, feature: FeatureId, definition: Code
 private fun FaceInputs(session: Session, feature: FeatureId, definition: CodeFeature) {
     val inputs = session.scripts.inputNames(definition.source)
     if (inputs.isEmpty()) return
-    Heading("Faces")
+    Heading(Language.spoken.faces())
     inputs.forEach { input ->
         val picking = session.view.pickingFace == feature && session.view.pickingInput == input
         Row(Modifier.fillMaxWidth().testTag("$FACE_INPUT:$input"), verticalAlignment = Alignment.CenterVertically) {
             FieldLabel(input)
-            Caption(definition.inputs[input]?.let(session::describe) ?: "No face is picked", Modifier.weight(1f))
+            Caption(definition.inputs[input]?.let(session::describe) ?: Language.spoken.noFaceIsPicked(), Modifier.weight(1f))
             TextButton(onClick = {
                 session.view.pickingInput = input.takeIf { !picking }
                 session.view.pickingFace = feature.takeIf { !picking }
-            }) { Text(if (picking) "Picking a face" else "Pick a face") }
+            }) { Text(if (picking) Language.spoken.pickingAFace() else Language.spoken.pickAFace()) }
         }
     }
 }
@@ -49,6 +49,6 @@ const val FACE_INPUT = "face-input"
 private fun ControlsSection(session: Session, feature: FeatureId) {
     val controls = session.controls(feature)
     if (controls.isEmpty()) return
-    Heading("Controls")
+    Heading(Language.spoken.controls())
     controls.forEach { control -> ControlRow(control) { session.setControl(feature, control.id, it) } }
 }

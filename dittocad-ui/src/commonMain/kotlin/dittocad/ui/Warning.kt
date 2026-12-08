@@ -157,7 +157,7 @@ const val WARNINGS_MENU = "warnings-menu"
 const val WARNING_ROW = "warning-row"
 
 /** What the warning sign is called. */
-const val WARNINGS_TITLE = "Warnings"
+val WARNINGS_TITLE: String get() = Language.spoken.warnings()
 
 private val WARNING_ICON = 15.dp
 private val WARNINGS_WIDTH = 420.dp

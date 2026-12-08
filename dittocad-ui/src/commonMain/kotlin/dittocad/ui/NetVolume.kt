@@ -228,8 +228,8 @@ private fun inside(a: Aabb, b: Aabb): Boolean {
     return shared.maxX - shared.minX > least && shared.maxY - shared.minY > least && shared.maxZ - shared.minZ > least
 }
 
-private const val VOLUME = "Volume"
-private const val CUTS = "Cuts"
+private val VOLUME: String get() = Language.spoken.volume()
+private val CUTS: String get() = Language.spoken.cuts()
 
 // Less than this taken is nothing taken: a cutter that meets nothing.
 private const val NOTHING = 1e-6

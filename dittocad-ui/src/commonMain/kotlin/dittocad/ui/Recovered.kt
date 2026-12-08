@@ -115,7 +115,7 @@ private fun stepOf(step: Pair<Document, Hiding>, texts: MutableMap<PackedText, I
 /** A step as [stepOf] wrote it, each file's text put back from [texts]; one written whole, as before, read as it is. */
 private fun stepFrom(step: JsonElement, texts: List<PackedText>): Pair<Document, Hiding> {
     val kept = step.jsonObject
-    val written = DocumentFormat.decodeTree(checkNotNull(kept[KEPT_DOCUMENT] as? JsonObject) { "a step with no document" })
+    val written = DocumentFormat.decodeTree(checkNotNull(kept[KEPT_DOCUMENT] as? JsonObject) { Language.spoken.aStepWithNoDocument() })
     val at = kept[KEPT_TEXTS]?.jsonObject.orEmpty()
     val document = if (at.isEmpty()) {
         written

@@ -31,23 +31,31 @@ import kotlin.math.acos
 import kotlin.math.asin
 
 /** How two picked faces' surfaces stand to each other, where they stand in one of these ways. */
-enum class Arrangement(val word: String) {
-    COPLANAR("Coplanar"),
-    PARALLEL("Parallel"),
-    PERPENDICULAR("Perpendicular"),
-    COAXIAL("Coaxial"),
-    CONCENTRIC("Concentric"),
+enum class Arrangement(private val wordSaid: () -> String) {
+    COPLANAR({ Language.spoken.coplanar() }),
+    PARALLEL({ Language.spoken.parallel() }),
+    PERPENDICULAR({ Language.spoken.perpendicular() }),
+    COAXIAL({ Language.spoken.coaxial() }),
+    CONCENTRIC({ Language.spoken.concentric() }),
+    ;
+
+    /** The words, in the language spoken now. */
+    val word: String get() = wordSaid()
 }
 
 /** What a relation between picked faces measures, most telling first: the order they are listed and drawn in. */
-enum class RelationKind(val label: String) {
-    ARRANGEMENT("Relation"),
-    MIN_DISTANCE("Min distance"),
-    ANGLE("Angle"),
-    BETWEEN_PLANES("Between planes"),
-    BETWEEN_AXES("Between axes"),
-    AXIS_TO_PLANE("Axis to plane"),
-    BETWEEN_CENTRES("Between centres"),
+enum class RelationKind(private val labelSaid: () -> String) {
+    ARRANGEMENT({ Language.spoken.relation() }),
+    MIN_DISTANCE({ Language.spoken.minDistance() }),
+    ANGLE({ Language.spoken.angle() }),
+    BETWEEN_PLANES({ Language.spoken.betweenPlanes() }),
+    BETWEEN_AXES({ Language.spoken.betweenAxes() }),
+    AXIS_TO_PLANE({ Language.spoken.axisToPlane() }),
+    BETWEEN_CENTRES({ Language.spoken.betweenCentres() }),
+    ;
+
+    /** The words, in the language spoken now. */
+    val label: String get() = labelSaid()
 }
 
 /**

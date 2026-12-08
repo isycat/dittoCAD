@@ -18,8 +18,8 @@ fun memberOf(item: Selection): Member? = when (item) {
 }
 
 /** Why a piece of a split cannot be carried anywhere: it stands where the split made it. */
-const val PIECE_HELD = "A piece stands under the cut that made it"
-const val HALF_HELD = "A half stands under the fillet or chamfer it forks from"
+val PIECE_HELD: String get() = Language.spoken.aPieceStandsUnderTheCut()
+val HALF_HELD: String get() = Language.spoken.aHalfStandsUnderTheFillet()
 
 /** The document with the part or assembly [item] put beside the row [drop] names, at that row's level. */
 internal fun Session.besideMember(item: Selection, drop: Drop.Beside): Document? {

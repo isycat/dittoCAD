@@ -47,18 +47,22 @@ import kotlin.concurrent.Volatile
 import kotlin.math.abs
 
 /** The numbers of a volume's definition that are sizes on the model, each of its [dimension]. */
-enum class SizeField(val label: String, val dimension: Dimension = Dimension.LENGTH) {
-    WIDTH("Width"),
-    HEIGHT("Height"),
-    RADIUS("Radius"),
-    DISTANCE("Distance"),
-    ANGLE("Angle", Dimension.ANGLE),
-    SPACING("Spacing"),
-    COUNT("Count", Dimension.NONE),
-    THICKNESS("Thickness"),
-    PORTION("Portion", Dimension.NONE),
-    DIAMETER("Diameter"),
-    SIDES("Sides", Dimension.NONE),
+enum class SizeField(private val labelSaid: () -> String, val dimension: Dimension = Dimension.LENGTH) {
+    WIDTH({ Language.spoken.width() }),
+    HEIGHT({ Language.spoken.height() }),
+    RADIUS({ Language.spoken.radius() }),
+    DISTANCE({ Language.spoken.distance() }),
+    ANGLE({ Language.spoken.angle() }, Dimension.ANGLE),
+    SPACING({ Language.spoken.spacing() }),
+    COUNT({ Language.spoken.count() }, Dimension.NONE),
+    THICKNESS({ Language.spoken.thickness() }),
+    PORTION({ Language.spoken.portion() }, Dimension.NONE),
+    DIAMETER({ Language.spoken.diameter() }),
+    SIDES({ Language.spoken.sides() }, Dimension.NONE),
+    ;
+
+    /** The words, in the language spoken now. */
+    val label: String get() = labelSaid()
 }
 
 /**

@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.dp
 const val CONSTRUCT_WAY = "construct-way"
 
 /** The row of the way field that leaves the way to what is picked. */
-const val AUTOMATIC_WAY = "Automatic"
+val AUTOMATIC_WAY: String get() = Language.spoken.automatic()
 
 /**
  * The method of the construction tool open (docs/ux-standards.md §3): a field that lists every method of its tool, each
@@ -92,5 +92,5 @@ private fun WayRow(marked: String, chosen: Boolean, onClick: () -> Unit) = Dropd
     },
 )
 
-private const val WAY_LABEL = "Method"
+private val WAY_LABEL: String get() = Language.spoken.method()
 private val ARROW = 20.dp

@@ -24,23 +24,26 @@ import androidx.compose.ui.graphics.vector.ImageVector
  * them ([keysOn]): Windows Explorer's on Windows and Linux, Finder's on macOS. A command's keys may be several, written
  * apart by [KEYS_OR], as Up a directory is Backspace or Alt+Up.
  */
-enum class PickerAction(val id: String, val title: String, val icon: ImageVector) {
-    UP("file-picker.up", "Up a directory", Icons.Outlined.ArrowUpward),
-    BACK("file-picker.back", "Back", Icons.AutoMirrored.Outlined.ArrowBack),
-    FORWARD("file-picker.forward", "Forward", Icons.AutoMirrored.Outlined.ArrowForward),
-    LOCATION("file-picker.location", "Type a location", Icons.Outlined.EditLocationAlt),
-    REFRESH("file-picker.refresh", "Refresh", Icons.Outlined.Refresh),
-    RENAME("file-picker.rename", "Rename", Icons.Outlined.DriveFileRenameOutline),
-    NEW_FOLDER("file-picker.new-folder", "New directory", Icons.Outlined.CreateNewFolder),
-    NEXT_AREA("file-picker.next-area", "Next area", Icons.AutoMirrored.Outlined.KeyboardTab),
-    PREVIOUS_AREA("file-picker.previous-area", "Previous area", Icons.AutoMirrored.Outlined.KeyboardTab),
-    ROW_ABOVE("file-picker.row-above", "Select the row above", Icons.Outlined.KeyboardArrowUp),
-    ROW_BELOW("file-picker.row-below", "Select the row below", Icons.Outlined.KeyboardArrowDown),
-    PAGE_ABOVE("file-picker.page-above", "Select a page above", Icons.Outlined.KeyboardDoubleArrowUp),
-    PAGE_BELOW("file-picker.page-below", "Select a page below", Icons.Outlined.KeyboardDoubleArrowDown),
-    FIRST_ROW("file-picker.first-row", "Select the first row", Icons.Outlined.FirstPage),
-    LAST_ROW("file-picker.last-row", "Select the last row", Icons.AutoMirrored.Outlined.LastPage),
+enum class PickerAction(val id: String, private val titleSaid: () -> String, val icon: ImageVector) {
+    UP("file-picker.up", { Language.spoken.upADirectory() }, Icons.Outlined.ArrowUpward),
+    BACK("file-picker.back", { Language.spoken.back() }, Icons.AutoMirrored.Outlined.ArrowBack),
+    FORWARD("file-picker.forward", { Language.spoken.forward() }, Icons.AutoMirrored.Outlined.ArrowForward),
+    LOCATION("file-picker.location", { Language.spoken.typeALocation() }, Icons.Outlined.EditLocationAlt),
+    REFRESH("file-picker.refresh", { Language.spoken.refresh() }, Icons.Outlined.Refresh),
+    RENAME("file-picker.rename", { Language.spoken.rename() }, Icons.Outlined.DriveFileRenameOutline),
+    NEW_FOLDER("file-picker.new-folder", { Language.spoken.newDirectory() }, Icons.Outlined.CreateNewFolder),
+    NEXT_AREA("file-picker.next-area", { Language.spoken.nextArea() }, Icons.AutoMirrored.Outlined.KeyboardTab),
+    PREVIOUS_AREA("file-picker.previous-area", { Language.spoken.previousArea() }, Icons.AutoMirrored.Outlined.KeyboardTab),
+    ROW_ABOVE("file-picker.row-above", { Language.spoken.selectTheRowAbove() }, Icons.Outlined.KeyboardArrowUp),
+    ROW_BELOW("file-picker.row-below", { Language.spoken.selectTheRowBelow() }, Icons.Outlined.KeyboardArrowDown),
+    PAGE_ABOVE("file-picker.page-above", { Language.spoken.selectAPageAbove() }, Icons.Outlined.KeyboardDoubleArrowUp),
+    PAGE_BELOW("file-picker.page-below", { Language.spoken.selectAPageBelow() }, Icons.Outlined.KeyboardDoubleArrowDown),
+    FIRST_ROW("file-picker.first-row", { Language.spoken.selectTheFirstRow() }, Icons.Outlined.FirstPage),
+    LAST_ROW("file-picker.last-row", { Language.spoken.selectTheLastRow() }, Icons.AutoMirrored.Outlined.LastPage),
     ;
+
+    /** The words, in the language spoken now. */
+    val title: String get() = titleSaid()
 
     /** The keys it starts with on [os], as that system's own file dialogs use them. */
     fun keysOn(os: HostOs): String = if (os == HostOs.MAC) {
@@ -48,7 +51,7 @@ enum class PickerAction(val id: String, val title: String, val icon: ImageVector
     } else {
         when (this) {
             // Alt+D is Windows Explorer's own; GTK's dialogs take Ctrl+L alone.
-            LOCATION -> if (os == HostOs.WINDOWS) "Ctrl+L, Alt+D" else "Ctrl+L"
+            LOCATION -> if (os == HostOs.WINDOWS) Language.spoken.ctrlLAltD() else "Ctrl+L"
             else -> PC_KEYS.getValue(this)
         }
     }
@@ -68,21 +71,21 @@ fun keysIn(binding: String): List<String> = binding.split(KEYS_OR)
 /** Whether [binding] holds [keys]: they are its keys, or one of them. */
 fun binds(binding: String?, keys: String): Boolean = binding != null && keys in keysIn(binding)
 
-private val ROWS = mapOf(
+private val ROWS get() = mapOf(
     PickerAction.ROW_ABOVE to "Up",
-    PickerAction.ROW_BELOW to "Down",
-    PickerAction.PAGE_ABOVE to "Page Up",
-    PickerAction.PAGE_BELOW to "Page Down",
-    PickerAction.FIRST_ROW to "Home",
-    PickerAction.LAST_ROW to "End",
-    PickerAction.NEXT_AREA to "Tab, F6",
-    PickerAction.PREVIOUS_AREA to "Shift+Tab, Shift+F6",
+    PickerAction.ROW_BELOW to Language.spoken.down(),
+    PickerAction.PAGE_ABOVE to Language.spoken.pageUp(),
+    PickerAction.PAGE_BELOW to Language.spoken.pageDown(),
+    PickerAction.FIRST_ROW to Language.spoken.home(),
+    PickerAction.LAST_ROW to Language.spoken.end(),
+    PickerAction.NEXT_AREA to Language.spoken.tabF6(),
+    PickerAction.PREVIOUS_AREA to Language.spoken.shiftTabShiftF6(),
     PickerAction.RENAME to "F2",
 )
 
-private val PC_KEYS = ROWS + mapOf(
+private val PC_KEYS get() = ROWS + mapOf(
     // Backspace as Windows Explorer goes up; Alt+Up as both Explorer and GTK do.
-    PickerAction.UP to "Backspace, Alt+Up",
+    PickerAction.UP to Language.spoken.backspaceAltUp(),
     PickerAction.BACK to "Alt+Left",
     PickerAction.FORWARD to "Alt+Right",
     PickerAction.REFRESH to "F5",
@@ -101,14 +104,14 @@ private val MAC_KEYS = ROWS + mapOf(
 
 /** The file picker's commands, acting while it is open. */
 object FilePickerCommands {
-    private const val PICKER = "File picker"
+    private val PICKER: String get() = Language.spoken.filePicker()
 
     val IDS: Set<String> = PickerAction.entries.mapTo(HashSet()) { it.id }
 
     /** Each action's keys on the system this runs on. */
     val DEFAULTS: Map<String, String> = PickerAction.entries.associate { it.id to it.keysOn(HOST_OS) }
 
-    val ALL: List<Command> = PickerAction.entries.map { action ->
+    val ALL: List<Command> get() = PickerAction.entries.map { action ->
         Command(action.id, action.title, PICKER, action.icon, available = { it.picking }) { it.pickerAction(action) }
     }
 }

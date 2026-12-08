@@ -110,7 +110,7 @@ import kotlin.math.sign
  */
 @Composable
 fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection) -> Unit, modifier: Modifier = Modifier) {
-    SideEffect { PanelWork.seen("Viewport") }
+    SideEffect { PanelWork.seen(Language.spoken.viewport()) }
     val colors = MaterialTheme.colorScheme
     val grips = remember(session) { HandleGrips() }
     BoxWithConstraints(modifier.background(colors.background).clipToBounds().handleGrips(session, grips)) {
@@ -242,7 +242,11 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         // The move handle, drawn in the model by the GPU: its handles found once for each edit, laid out for each frame.
         val moving = remember(session) { derivedStateOf { handlesShown(session)?.second?.filter { it.gizmoAxis != null && !it.ring } } }
         val centreColour = colors.onSurface
-        Canvas(Modifier.fillMaxSize().pointerHoverIcon(pointer).then(input).semantics { contentDescription = "model view" }) {
+        Canvas(
+            Modifier.fillMaxSize().pointerHoverIcon(pointer).then(input).semantics {
+                contentDescription = Language.spoken.modelView()
+            },
+        ) {
             val drawing = gpu ?: return@Canvas
             session.view.modelDraws++
             val (w, h) = size.width.roundToInt().coerceAtLeast(1) to size.height.roundToInt().coerceAtLeast(1)
@@ -300,7 +304,10 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         session.view.through?.let { ThroughList(session, it) }
         if (session.failing.isNotEmpty()) FailureOverlay(session, cameraNow, width, height)
         if (shown.bodies.isEmpty() && sketching == null) {
-            Caption(if (session.scene.bodies.isEmpty()) "Empty part" else "Every volume is hidden", Modifier.align(Alignment.Center))
+            Caption(
+                if (session.scene.bodies.isEmpty()) Language.spoken.emptyPart() else Language.spoken.everyVolumeIsHidden(),
+                Modifier.align(Alignment.Center),
+            )
         }
     }
 }

@@ -99,13 +99,13 @@ class SelectionGroups {
             val outsideSketch = { workspace: Workspace -> workspace.front?.view?.sketch?.feature == null && workspace.front != null }
             val has = { workspace: Workspace -> outsideSketch(workspace) && workspace.front?.groupOf(number) != null }
             listOf(
-                Command(selectCommand(number), "Select group $number", SELECTION, Icons.Outlined.Filter1, available = has) {
+                Command(selectCommand(number), Language.spoken.selectGroup(number), SELECTION, Icons.Outlined.Filter1, available = has) {
                     checkNotNull(it.front).selectGroup(number)
                 },
-                Command(addCommand(number), "Add group $number", SELECTION, Icons.Outlined.Filter1, available = has) {
+                Command(addCommand(number), Language.spoken.addGroup(number), SELECTION, Icons.Outlined.Filter1, available = has) {
                     checkNotNull(it.front).selectGroup(number, adding = true)
                 },
-                Command(setCommand(number), "Set group $number", SELECTION, Icons.Outlined.Edit, available = outsideSketch) {
+                Command(setCommand(number), Language.spoken.setGroup(number), SELECTION, Icons.Outlined.Edit, available = outsideSketch) {
                     checkNotNull(it.front).setGroup(number)
                 },
             )
@@ -185,7 +185,7 @@ private fun rowsOf(selection: Selection): List<Selection>? = when (selection) {
     else -> null
 }
 
-private const val SELECTION = "Selection"
+private val SELECTION: String get() = Language.spoken.selection()
 
 /** The document as it is saved: with the selection groups the view keeps. */
 fun Session.saving(): dittocad.model.document.Document = document.copy(groups = view.groups.saved())

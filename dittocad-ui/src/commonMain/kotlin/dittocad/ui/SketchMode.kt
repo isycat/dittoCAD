@@ -29,48 +29,66 @@ import kotlin.math.sin
  * its own, with its key.
  */
 enum class SketchTool(
-    val title: String,
+    private val titleSaid: () -> String,
     val places: Boolean = false,
     val listed: Boolean = true,
     val way: String? = null,
     val types: Boolean = places,
     val commanded: Boolean = listed || way != null,
 ) {
-    SELECT("Select"),
-    LINE("Line", places = true),
-    RECTANGLE("Rectangle", places = true, way = "Rectangle from 2 &corners"),
-    CENTRE_RECTANGLE("Centre rectangle", places = true, listed = false, way = "C&entre rectangle"),
+    SELECT({ Language.spoken.select() }),
+    LINE({ Language.spoken.line() }, places = true),
+    RECTANGLE({ Language.spoken.rectangle() }, places = true, way = Language.spoken.rectangleFrom2Corners()),
+    CENTRE_RECTANGLE({ Language.spoken.centreRectangle() }, places = true, listed = false, way = Language.spoken.cEntreRectangle()),
 
     /** A regular polygon by its centre and a corner, its sides typed with its size (report 503). */
-    POLYGON("Polygon", places = true, listed = false, way = "&Polygon"),
-    CIRCLE("Circle", places = true, way = "Circle by &centre and radius"),
-    CIRCLE_2_POINTS("Circle from 2 points", places = true, listed = false, way = "Circle from &2 points", types = false),
-    CIRCLE_3_POINTS("Circle from 3 points", places = true, listed = false, way = "Circle from &3 points", types = false),
-    ARC("Arc", places = true, way = "Arc by c&entre"),
-    ARC_3_POINTS("Arc from 3 points", places = true, listed = false, way = "Arc from &3 points", types = false),
+    POLYGON({ Language.spoken.polygon() }, places = true, listed = false, way = "&Polygon"),
+    CIRCLE({ Language.spoken.circle() }, places = true, way = Language.spoken.circleByCentreAndRadius()),
+    CIRCLE_2_POINTS(
+        { Language.spoken.circleFrom2Points() },
+        places = true,
+        listed = false,
+        way = Language.spoken.circleFrom2Points2(),
+        types = false,
+    ),
+    CIRCLE_3_POINTS(
+        { Language.spoken.circleFrom3Points() },
+        places = true,
+        listed = false,
+        way = Language.spoken.circleFrom3Points2(),
+        types = false,
+    ),
+    ARC({ Language.spoken.arc() }, places = true, way = Language.spoken.arcByCEntre()),
+    ARC_3_POINTS({
+        Language.spoken.arcFrom3Points()
+    }, places = true, listed = false, way = Language.spoken.arcFrom3Points2(), types = false),
 
     /** Draws an arc on from the end of a line or an arc, touching it there, and on from each arc's end. */
-    TANGENT_ARC("Tangent arc", places = true, listed = false, way = "&Tangent arc", types = false),
-    SLOT("Slot", places = true, types = false),
-    TEXT("Text", places = true, types = false),
-    TRIM("Trim", way = "&Trim"),
+    TANGENT_ARC({ Language.spoken.tangentArc() }, places = true, listed = false, way = Language.spoken.tangentArc2(), types = false),
+    SLOT({ Language.spoken.slot() }, places = true, types = false),
+    TEXT({ Language.spoken.text() }, places = true, types = false),
+    TRIM({ Language.spoken.trim() }, way = "&Trim"),
 
     /** Parts the curve clicked in two at the point clicked, by the trim tool's hold menu. */
-    SPLIT("Split", listed = false, way = "&Split at a point"),
+    SPLIT({ Language.spoken.split() }, listed = false, way = Language.spoken.splitAtAPoint()),
 
     /** Lengthens the curve clicked from its end nearer the click to the next curve on, by the trim tool's hold menu. */
-    EXTEND("Extend", listed = false, way = "&Extend to the next curve"),
-    FILLET("Fillet"),
-    CHAMFER("Chamfer"),
+    EXTEND({ Language.spoken.extend() }, listed = false, way = Language.spoken.extendToTheNextCurve()),
+    FILLET({ Language.spoken.fillet() }),
+    CHAMFER({ Language.spoken.chamfer() }),
 
     /** Offsets the chain or loop of curves clicked; its button is the Offset command's, which offsets what is picked. */
-    OFFSET("Offset", listed = false),
+    OFFSET({ Language.spoken.offset() }, listed = false),
 
     /**
      * Draws the model's edge clicked into the sketch as the curve it is, held on it as the model changes: by its key and
      * the command palette, the bar being full.
      */
-    USE_EDGE("Use edge", listed = false, commanded = true),
+    USE_EDGE({ Language.spoken.useEdge() }, listed = false, commanded = true),
+    ;
+
+    /** The words, in the language spoken now. */
+    val title: String get() = titleSaid()
 }
 
 /**

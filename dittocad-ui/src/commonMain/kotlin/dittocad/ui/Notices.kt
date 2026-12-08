@@ -116,7 +116,7 @@ fun NoticeLine(
             modifier = Modifier.weight(1f, fill = false).padding(horizontal = 8.dp, vertical = 6.dp),
         )
         actions.forEach { action -> NoticeLink(action) }
-        if (dismiss != null) PanelButton(Icons.Outlined.Close, "Dismiss", onClick = dismiss)
+        if (dismiss != null) PanelButton(Icons.Outlined.Close, Language.spoken.dismiss(), onClick = dismiss)
     }
 }
 

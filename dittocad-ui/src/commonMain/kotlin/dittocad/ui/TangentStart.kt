@@ -77,16 +77,16 @@ fun SketchDefinition.withTangentArc(start: TangentStart, end: Placed): Pair<Sket
 
 /** Why a tangent arc did not start at [at], and what to do instead. */
 fun noTangentStart(at: Vec3) = Problem(
-    "A tangent arc starts at the end of one line or arc",
+    Language.spoken.aTangentArcStartsAtThe(),
     at = listOf(at),
-    remedy = "Click the free end of a line or an arc",
+    remedy = Language.spoken.clickTheFreeEndOfA(),
 )
 
 /** Why a tangent arc was not drawn to [at], its end lying straight on from its start, and what to do instead. */
 fun tangentArcInLine(at: Vec3) = Problem(
-    "No arc reaches there: it lies straight on from where the arc starts",
+    Language.spoken.noArcReachesThereItLies(),
     at = listOf(at),
-    remedy = "Click to one side, or draw a line",
+    remedy = Language.spoken.clickToOneSideOrDraw(),
 )
 
 // An end this little off the start's way, as a share of how far it is, lies straight on from it: the arc would be

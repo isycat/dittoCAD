@@ -16,20 +16,20 @@ object Glyphs {
      * as there.
      */
     val Chamfer: ImageVector = glyph(
-        "Chamfer",
+        Language.spoken.chamfer(),
         "M19 19h2v2h-2v-2zm0-2h2v-2h-2v2zM3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm0-4h2V3H3v2zm4 0h2V3H7v2zm8 16h2v-2h-2v2z" +
             "m-4 0h2v-2h-2v2zm4 0h2v-2h-2v2zm-8 0h2v-2H7v2zm-4 0h2v-2H3v2zM11 3h4l6 6v4h-2V9.83L14.17 5H11V3z",
     )
 
     /** A shell: a volume cut through, hollowed to a wall all round; its opening, the face taken away, dotted as the fillet's faces are. */
     val Shell: ImageVector = glyph(
-        "Shell",
+        Language.spoken.shell(),
         "M3 3h2v16h14V3h2v18H3V3zm4 0h2v2H7V3zm4 0h2v2h-2V3zm4 0h2v2h-2V3z",
     )
 
     /** A slot: a straight band with round ends, as the Slot tool draws, outlined as Material's crop shapes are. */
     val Slot: ImageVector = glyph(
-        "Slot",
+        Language.spoken.slot(),
         "M7 7h10a5 5 0 0 1 0 10H7a5 5 0 0 1 0-10zm0 2a3 3 0 0 0 0 6h10a3 3 0 0 0 0-6H7z",
     )
 

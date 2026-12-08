@@ -14,7 +14,9 @@ object SketchWays {
         listOf(SketchTool.TRIM, SketchTool.SPLIT, SketchTool.EXTEND),
     )
 
-    private val MENUS = FAMILIES.associate { family ->
+    private val MENUS by spoken { menus() }
+
+    private fun menus() = FAMILIES.associate { family ->
         family.first() to HoldTool(
             SketchCommands.toolCommand(family.first()),
             family.map { tool ->
@@ -26,7 +28,7 @@ object SketchWays {
     }
 
     /** Every sketch tool's hold menu. */
-    val ALL: List<HoldTool> get() = MENUS.values.toList()
+    val ALL: List<HoldTool> by spoken { MENUS.values.toList() }
 
     /** The hold menu of [tool], the first way of its family, where it has one. */
     fun of(tool: SketchTool): HoldTool? = MENUS[tool]

@@ -158,11 +158,11 @@ const val ASSEMBLY_ROW = "assembly-row"
 const val LOCK_MARK = "lock-mark"
 
 /** What a locked row's lock mark says. */
-const val LOCKED_TIP = "Locked: unlock it to change it"
+val LOCKED_TIP: String get() = Language.spoken.lockedUnlockItToChangeIt()
 const val IMPORT_MARK = "import-mark"
 
 /** What an imported part's mark says: where it came from, and where it is changed. */
-fun importCaption(from: String) = "Imported from $from: open its document to change it"
+fun importCaption(from: String) = Language.spoken.importedFromOpenItsDocumentTo(from)
 const val ELEMENT_ROW = "element-row"
 const val VOLUME_ROW = "volume-row"
 const val PIECE_ROW = "piece-row"
@@ -217,7 +217,7 @@ fun kindOf(feature: Feature, way: FaceWay? = null): String = when (val definitio
     is MirrorFeature -> "mirror"
     is ShellFeature -> "shell"
     is DraftFeature -> "draft"
-    is FaceDeleteFeature -> "deleted faces"
+    is FaceDeleteFeature -> Language.spoken.deletedFaces()
     is FaceConstraintFeature -> definition.holds.word
     // A solid read from a file is a solid, as it is: where it came from is its history, not its kind (owner, 2026-11-12).
     // One made as a sphere is a solid too, still called a sphere (owner, 2026-11-16).
@@ -407,7 +407,7 @@ private fun DrawingRow(drawing: Drawing, open: () -> Unit) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        PanelButton(Icons.Outlined.Edit, "Open", onClick = open)
+        PanelButton(Icons.Outlined.Edit, Language.spoken.open2(), onClick = open)
     }
 }
 
@@ -452,7 +452,7 @@ private fun PartRow(session: Session, row: ListRow.OfPart) {
         }
         val locked = remember(session, id) { derivedStateOf { session.document.partsById[id]?.locked == true } }.value
         LockMark(locked)
-        if (!editing && row.imported == null) PanelButton(Icons.Outlined.Edit, "Edit") { session.view.enterPart(id) }
+        if (!editing && row.imported == null) PanelButton(Icons.Outlined.Edit, Language.spoken.edit()) { session.view.enterPart(id) }
         RowEnd { Visibility(session, shown, hidden) }
     }
 }
@@ -484,7 +484,7 @@ private fun AssemblyRow(session: Session, row: ListRow.OfAssembly) {
     ) {
         RowName(session, stands, row.name, Modifier.weight(1f), dim = hidden) { session.renameAssembly(row.id, it) }
         row.source?.let { source -> LinkMark(instanceCaption(source)) }
-        if (!row.editing) PanelButton(Icons.Outlined.Edit, "Edit", onClick = opens)
+        if (!row.editing) PanelButton(Icons.Outlined.Edit, Language.spoken.edit(), onClick = opens)
         RowEnd { Visibility(session, shown, hidden) }
     }
 }
@@ -1142,7 +1142,7 @@ private fun ElementRow(session: Session, row: ListRow.OfElement) {
             }
         }
         LockMark(state.locked)
-        PanelButton(Icons.Outlined.Edit, "Edit") { session.view.enter(element.id) }
+        PanelButton(Icons.Outlined.Edit, Language.spoken.edit()) { session.view.enter(element.id) }
         RowEnd { Visibility(session, shown, hidden) }
     }
 }
@@ -1325,8 +1325,8 @@ private fun Session.rowState(feature: Feature): RowState {
         paused != null -> paused
         problem != null -> problem
         feature.suppressed -> "suppressed"
-        evaluation.outcomes[feature.id] == null -> "not applied"
-        meetsNothing(feature) -> "meets no volume"
+        evaluation.outcomes[feature.id] == null -> Language.spoken.notApplied()
+        meetsNothing(feature) -> Language.spoken.meetsNoVolume()
         else -> null
     }
     val shown = view.shownBy(Selection.Feature(feature.id))
@@ -1416,7 +1416,7 @@ private fun HalfRow(session: Session, row: ListRow.OfHalf) {
     TreeRow(session, row, HALF_ROW, iconOf(feature), tintOf(feature), toggle = {}) {
         RowText(row.name, Modifier.weight(1f), dim = feature.suppressed)
         RowEnd {
-            val said = if (row.linked) "Linked to $blend: unlink to give it its own size" else "Its own size: link it to $blend"
+            val said = if (row.linked) Language.spoken.linkedToUnlinkToGiveIt(blend) else Language.spoken.itsOwnSizeLinkItTo(blend)
             HoverTooltip(tooltip = { Tip(said) }) {
                 PanelButton(
                     if (row.linked) Icons.Outlined.Link else Icons.Outlined.LinkOff,
@@ -1476,7 +1476,7 @@ private fun FoldButton(open: Boolean, toggle: () -> Unit) {
     val chevron = if (open) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Outlined.KeyboardArrowRight
     PanelButton(
         chevron,
-        if (open) "Fold" else "Unfold",
+        if (open) Language.spoken.fold() else Language.spoken.unfold(),
         size = STEP,
         iconSize = FOLD_ICON,
         modifier = Modifier.testTag(ROW_FOLD),
@@ -1509,7 +1509,7 @@ private fun RowEnd(content: @Composable () -> Unit) {
 /** Selects the faces [faces] name, lit in the viewport and their rows lit, as a click on them there would. */
 @Composable
 private fun AttachedLink(session: Session, faces: List<FaceReference>) {
-    PanelButton(Icons.Outlined.Link, "Show what it holds") {
+    PanelButton(Icons.Outlined.Link, Language.spoken.showWhatItHolds()) {
         val names = faces.map { it.value }.toSet()
         val found = session.view.shown.faces.filter { key -> !ofAnotherPart(key.body) && key.origins.any { it.value in names } }
         if (found.isNotEmpty()) session.view.select(Selection.Faces(found))
@@ -1540,7 +1540,7 @@ private fun EditedLink(session: Session, feature: Feature) {
 private fun Visibility(session: Session, shown: Showing, hidden: Boolean) {
     PanelButton(
         if (hidden) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-        if (hidden) "Show" else "Hide",
+        if (hidden) Language.spoken.show() else Language.spoken.hide(),
         enabled = !shown.isEmpty(),
     ) { session.view.toggleHidden(shown) }
 }
@@ -1807,7 +1807,7 @@ const val ROW_KIND_ICON = "row-kind-icon"
 
 /** The link an edit's row ends in, to the volume it edits, and its tooltip. */
 const val EDITED_LINK = "edited-link"
-private const val EDITED_LINK_TITLE = "Show what it edits"
+private val EDITED_LINK_TITLE: String get() = Language.spoken.showWhatItEdits()
 
 /** What [PanelWork] counts each time the rows are listed anew. */
 internal const val LISTED = "ListRows"

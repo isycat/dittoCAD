@@ -25,37 +25,37 @@ import dittocad.model.evaluation.remadeAsFeatures
 const val CONVERT = "element.convert"
 
 /** What converting a feature to code is called. */
-const val CONVERT_TO_CODE = "Convert to code"
+val CONVERT_TO_CODE: String get() = Language.spoken.convertToCode()
 
 /** What converting a code feature to its visual form is called. */
-const val CONVERT_TO_VISUAL = "Convert to visual"
+val CONVERT_TO_VISUAL: String get() = Language.spoken.convertToVisual()
 
 /** What converting is called where what it makes is not said: the inspector's button for a solid read from a file. */
-const val CONVERT_TITLE = "Convert"
+val CONVERT_TITLE: String get() = Language.spoken.convert()
 
 /** What Convert's tooltip says before why, where a solid read from a file cannot be converted. */
-const val CANNOT_BE_CONVERTED = "Cannot be converted"
+val CANNOT_BE_CONVERTED: String get() = Language.spoken.cannotBeConverted()
 
 /** What making a turned solid read from a file again as a sketch and a revolve is called. */
-const val CONVERT_TO_REVOLVE = "Convert to revolve"
+val CONVERT_TO_REVOLVE: String get() = Language.spoken.convertToRevolve()
 
 /** What making a prism read from a file again as a sketch and an extrusion is called. */
-const val CONVERT_TO_EXTRUSION = "Convert to extrusion"
+val CONVERT_TO_EXTRUSION: String get() = Language.spoken.convertToExtrusion()
 
 /** What making a solid read from a file again as several extrusions, stacked or cutting it, is called. */
-const val CONVERT_TO_EXTRUSIONS = "Convert to extrusions"
+val CONVERT_TO_EXTRUSIONS: String get() = Language.spoken.convertToExtrusions()
 
 /** What making a solid read from a file again as a revolve and extrusions cutting it is called. */
-const val CONVERT_TO_REVOLVE_AND_EXTRUSIONS = "Convert to revolve and extrusions"
+val CONVERT_TO_REVOLVE_AND_EXTRUSIONS: String get() = Language.spoken.convertToRevolveAndExtrusions()
 
 /** What making a solid read from a file again as extrusions and revolves cutting it, as drilled holes, is called. */
-const val CONVERT_TO_EXTRUSIONS_AND_REVOLVES = "Convert to extrusions and revolves"
+val CONVERT_TO_EXTRUSIONS_AND_REVOLVES: String get() = Language.spoken.convertToExtrusionsAndRevolves()
 
 /** What making a solid read from a file again as a revolve and revolves cutting it is called. */
-const val CONVERT_TO_REVOLVES = "Convert to revolves"
+val CONVERT_TO_REVOLVES: String get() = Language.spoken.convertToRevolves()
 
 /** What making a solid read from a file again as a revolve, revolves and extrusions cutting it is called. */
-const val CONVERT_TO_REVOLVES_AND_EXTRUSIONS = "Convert to revolves and extrusions"
+val CONVERT_TO_REVOLVES_AND_EXTRUSIONS: String get() = Language.spoken.convertToRevolvesAndExtrusions()
 
 /** What the selected element's feature is asked of, to know its other form; null where no feature is selected. */
 private fun Session.conversionAsked(): ConversionAsked? =

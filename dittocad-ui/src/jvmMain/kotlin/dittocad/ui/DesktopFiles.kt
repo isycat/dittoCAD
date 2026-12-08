@@ -53,7 +53,7 @@ class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
     override fun Picker() = FilePickerView(picker)
 
     override suspend fun pick(): OpenedFile? =
-        picker.ask(PickerRequest("Open", PickerMode.OPEN, listOf(OPENED)))?.let { read(it.toString()) }
+        picker.ask(PickerRequest(Language.spoken.pickerOpen(), PickerMode.OPEN, listOf(OPENED)))?.let { read(it.toString()) }
 
     override suspend fun pickText(title: String, kind: String, extensions: List<String>): PickedText? {
         val file = picker.ask(PickerRequest(title, PickerMode.OPEN, listOf(FileType(kind, extensions))))?.toFile() ?: return null
@@ -61,24 +61,25 @@ class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
             try {
                 PickedText(file.name, fileText(file.readBytes()))
             } catch (failed: IOException) {
-                throw FileFailure("${file.path} could not be read: ${failed.message}", failed)
+                throw FileFailure(Language.spoken.pickerCouldNotBeRead(file.path, failed.message.orEmpty()), failed)
             }
         }
     }
 
     override suspend fun read(place: String): OpenedFile = withContext(Dispatchers.IO) {
         val file = File(place)
-        if (!file.isFile) throw FileFailure("${file.path} is not there any more")
+        if (!file.isFile) throw FileFailure(Language.spoken.pickerNotThereAnyMore(file.path))
         try {
             OpenedFile.of(file.name, file.readBytes(), file.path)
         } catch (failed: IOException) {
-            throw FileFailure("${file.path} could not be read: ${failed.message}", failed)
+            throw FileFailure(Language.spoken.pickerCouldNotBeRead(file.path, failed.message.orEmpty()), failed)
         }
     }
 
     override suspend fun choose(name: String, forms: List<FileForm>): SaveChoice? {
         val types = forms.map(::savedAs)
-        val chosen = picker.ask(PickerRequest("Save as", PickerMode.SAVE, types, fileNameOf(name)))?.toString() ?: return null
+        val chosen =
+            picker.ask(PickerRequest(Language.spoken.pickerSaveAs(), PickerMode.SAVE, types, fileNameOf(name)))?.toString() ?: return null
         // A .step saved with STEP with the dittoCAD document chosen carries it, as a .stepx does.
         val carried = picker.lastType == savedAs(FileForm.STEPX) && FileForm.of(chosen) == FileForm.STEP
         return SaveChoice(chosen, withDocument = carried)
@@ -97,7 +98,7 @@ class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
         try {
             ProjectFiles.own(filesIn(folder), root.name).associateWith { fileText(File(folder, it).readBytes()) }
         } catch (failed: IOException) {
-            throw FileFailure("${folder.path} could not be read: ${failed.message}", failed)
+            throw FileFailure(Language.spoken.pickerCouldNotBeRead(folder.path, failed.message.orEmpty()), failed)
         }
     }
 
@@ -108,7 +109,7 @@ class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
             (gone ?: ProjectFiles.stale(filesIn(folder).toSet(), files.keys)).forEach { File(folder, it).delete() }
             emptiedIn(folder)
         } catch (failed: IOException) {
-            throw FileFailure("${folder.path} could not be written: ${failed.message}", failed)
+            throw FileFailure(Language.spoken.pickerCouldNotBeWritten(folder.path, failed.message.orEmpty()), failed)
         }
     }
 
@@ -118,7 +119,7 @@ class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
         try {
             ProjectPieces.open(FolderSource(folder), root.name, File(piece).absoluteFile.relativeTo(folder).invariantSeparatorsPath)
         } catch (failed: IOException) {
-            throw FileFailure("${folder.path} could not be read: ${failed.message}", failed)
+            throw FileFailure(Language.spoken.pickerCouldNotBeRead(folder.path, failed.message.orEmpty()), failed)
         }
     }
 
@@ -135,7 +136,7 @@ class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
                 is ProjectFiles.Root.At -> return File(directory, found.name).path
                 // Which of several is meant is asked, never guessed (FEAT-22).
                 is ProjectFiles.Root.Choose -> return picker.ask(
-                    PickerRequest("Open which project?", PickerMode.OPEN, listOf(PROJECT), start = directory.toPath()),
+                    PickerRequest(Language.spoken.pickerOpenWhichProject(), PickerMode.OPEN, listOf(PROJECT), start = directory.toPath()),
                 )?.toString()
                 ProjectFiles.Root.None -> Unit
             }
@@ -146,14 +147,19 @@ class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
     override suspend fun write(bytes: ByteArray, name: String, place: String?, form: FileForm): SavedFile? {
         val file = place?.let(::File)
             ?: picker.ask(
-                PickerRequest("Export as ${form.extension.uppercase()}", PickerMode.SAVE, listOf(typeOf(form)), fileNameOf(name)),
+                PickerRequest(
+                    Language.spoken.pickerExportAs(form.extension.uppercase()),
+                    PickerMode.SAVE,
+                    listOf(typeOf(form)),
+                    fileNameOf(name),
+                ),
             )?.toFile()
             ?: return null
         withContext(Dispatchers.IO) {
             try {
                 replace(file, bytes)
             } catch (failed: IOException) {
-                throw FileFailure("${file.path} could not be written: ${failed.message}", failed)
+                throw FileFailure(Language.spoken.pickerCouldNotBeWritten(file.path, failed.message.orEmpty()), failed)
             }
         }
         return SavedFile(file.nameWithoutExtension, file.path)
@@ -194,7 +200,7 @@ class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
     }
 
     private companion object {
-        val PROJECT = FileType("dittoCAD projects", listOf(ProjectFiles.EXTENSION))
+        val PROJECT: FileType get() = FileType(Language.spoken.pickerDittocadProjects(), listOf(ProjectFiles.EXTENSION))
 
         /** The first lines of [file], where a project's own file says so, read without reading it whole. */
         fun headOf(file: File): String = file.bufferedReader().use { reader ->
@@ -239,6 +245,6 @@ class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
             }
         }
 
-        val OPENED = FileType("dittoCAD documents, STEP, DXF and another app files", FileForm.OPENED)
+        val OPENED: FileType get() = FileType(Language.spoken.pickerDittocadDocuments(), FileForm.OPENED)
     }
 }

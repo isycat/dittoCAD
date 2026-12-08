@@ -50,7 +50,7 @@ internal fun Session.setSpan(move: SpanMove, wanted: Double, current: Double): S
         step?.let { handle to it }
     }.minByOrNull { (handle, _) -> handle.at.distanceTo(at) } ?: return NOTHING_MOVES
     val (handle, step) = reaching
-    val changes = handle.drag(handle.length + out * step) ?: return "what sizes the face cannot take it that far"
+    val changes = handle.drag(handle.length + out * step) ?: return Language.spoken.whatSizesTheFaceCannotTake()
     dragTo(maker, changes)
     return null
 }
@@ -100,7 +100,11 @@ internal fun relationSizes(session: Session): List<Pair<DrivenSize, (String) -> 
     size to { expression: String ->
         lengthOf(expression, session.evaluation.parameters.inScope)?.let { session.setSpan(move, it, current) }?.let { why ->
             session.refuse(
-                Problem("${relation.kind.label} cannot be $expression: $why", at = listOf(move.at), faces = listOf(move.face.name)),
+                Problem(
+                    Language.spoken.cannotBe4(relation.kind.label, expression, why),
+                    at = listOf(move.at),
+                    faces = listOf(move.face.name),
+                ),
             )
         }
         Unit
@@ -124,8 +128,8 @@ private fun angleSize(session: Session, kind: RelationKind, drawn: Annotation.An
             if (!session.setTurn(still, turned, drawn, it.value)) {
                 session.refuse(
                     Problem(
-                        "${kind.label} cannot be $expression: the rotation of the face there has no angle to add to",
-                        remedy = "Set the angle on the element that made the face",
+                        Language.spoken.cannotBeTheRotationOfThe(kind.label, expression),
+                        remedy = Language.spoken.setTheAngleOnTheElement(),
                     ),
                 )
             }
@@ -159,7 +163,14 @@ internal fun Session.setShownSize(face: FaceKey?, feature: FeatureId?, size: Dri
 internal fun Session.setMoved(move: SpanMove, label: String, expression: String, current: Double) {
     val wanted = lengthOf(expression, evaluation.parameters.inScope) ?: return
     setSpan(move, wanted, current)?.let { why ->
-        refuse(Problem("$label cannot be $expression: $why", at = listOf(move.at), faces = listOf(move.face.name), remedy = REACHABLE))
+        refuse(
+            Problem(
+                Language.spoken.cannotBe5(label, expression, why),
+                at = listOf(move.at),
+                faces = listOf(move.face.name),
+                remedy = REACHABLE,
+            ),
+        )
     }
 }
 
@@ -169,7 +180,10 @@ internal fun Session.setFaceSpan(face: FaceKey, size: DrivenSize, expression: St
     val move =
         spanMoveOf(face, span)
             ?: return refuse(
-                Problem("${size.label} cannot be $expression: $NOTHING_MOVES", remedy = "Size it on the element that made the face"),
+                Problem(
+                    Language.spoken.cannotBe2(size.label, expression, NOTHING_MOVES),
+                    remedy = Language.spoken.sizeItOnTheElementThat2(),
+                ),
             )
     setMoved(move, size.label, expression, span.from.distanceTo(span.to))
 }
@@ -264,8 +278,8 @@ internal fun drawnRelations(session: Session): List<Relation> {
 // A handle runs along a face's normal where their directions differ by less than this; relation sizes' keys start so.
 private const val ALONG = 1e-9
 private const val RELATION = "relation"
-private const val FACE_SPAN = "face span"
+private val FACE_SPAN: String get() = Language.spoken.faceSpan()
 private const val ON_PLANE = 1e-6
-private const val NOTHING_MOVES = "nothing that sizes the face moves it along this distance"
+private val NOTHING_MOVES: String get() = Language.spoken.nothingThatSizesTheFaceMoves()
 
 // What a face turned by typing the angle it makes, or by its action, is named after.

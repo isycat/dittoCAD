@@ -89,7 +89,7 @@ class QuickLists(private val preferences: Preferences) {
             Command(
                 commandOf(number),
                 defaultName(number),
-                "View",
+                Language.spoken.view(),
                 icon,
                 available = { it.quickLists.at(number) != null },
                 looks = { workspace -> workspace.quickLists.at(number)?.let { Look(it.name.ifBlank { defaultName(number) }, icon) } },

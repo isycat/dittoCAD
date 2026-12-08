@@ -20,13 +20,13 @@ internal fun Session.meetsNothing(feature: Feature): Boolean = feature.definitio
 internal fun Session.retargetedWords(feature: Feature, change: TargetChange): String {
     val verb = when (feature.definition.operation) {
         is Operation.Cut -> "cuts"
-        is Operation.Add -> "adds to"
+        is Operation.Add -> Language.spoken.addsTo()
         null -> "splits"
-        else -> "acts on"
+        else -> Language.spoken.actsOn()
     }
     val names = { bodies: List<BodyId> -> bodies.joinToString { "\"${Names.ofBody(part, it, evaluation.derived, evaluation)}\"" } }
     return listOfNotNull(
-        change.gained.takeIf { it.isNotEmpty() }?.let { "now $verb ${names(it)} too" },
-        change.lost.takeIf { it.isNotEmpty() }?.let { "no longer $verb ${names(it)}" },
+        change.gained.takeIf { it.isNotEmpty() }?.let { Language.spoken.nowToo(verb, names(it)) },
+        change.lost.takeIf { it.isNotEmpty() }?.let { Language.spoken.noLonger(verb, names(it)) },
     ).joinToString("; ")
 }

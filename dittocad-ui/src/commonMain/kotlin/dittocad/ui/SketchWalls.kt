@@ -95,11 +95,11 @@ private class RoundWall(override val curve: SketchCurve, val at: Vec2?) : Wall {
  */
 private class PlacedWall(val curve: SketchCurve, val at: Vec2, val out: Vec2, val centre: Vec2?, val whole: Double? = null) {
     val kind: String get() = when (curve) {
-        is SketchCurve.Line -> "Line"
-        is SketchCurve.Circle -> "Circle"
-        is SketchCurve.Arc -> "Arc"
-        is EquationCurve -> "Curve"
-        is SketchCurve.Spline -> "Spline"
+        is SketchCurve.Line -> Language.spoken.line()
+        is SketchCurve.Circle -> Language.spoken.circle()
+        is SketchCurve.Arc -> Language.spoken.arc()
+        is EquationCurve -> Language.spoken.curve()
+        is SketchCurve.Spline -> Language.spoken.spline()
     }
 
     /** How far the wall stands out as [geometry] solves the sketch, measured where it stands now. */
@@ -457,4 +457,4 @@ private const val MOVES = 0.5
 private const val NEGLIGIBLE = 1e-6
 private const val HALF = 0.5
 private const val FULL = 2 * PI
-private const val HELD = "The sketch's constraints hold it where it is: change them in the sketch to move it"
+private val HELD: String get() = Language.spoken.theSketchSConstraintsHoldIt()
