@@ -600,7 +600,7 @@ object ReportMarkupCommands {
 
     val DEFAULTS: Map<String, String> get() =
         MarkupTool.entries.associate { it.command to it.keys } +
-            mapOf(DELETE to Language.spoken.deleteBackspace(), UNDO to "Ctrl+Z", REDO to Language.spoken.ctrlYCtrlShiftZ())
+            mapOf(DELETE to "Delete, Backspace", UNDO to "Ctrl+Z", REDO to "Ctrl+Y, Ctrl+Shift+Z")
 
     private fun Workspace.markup(): Pair<Markup, MarkupStyle>? = reporting?.let { r -> r.draft?.markup?.let { it to r.style } }
 

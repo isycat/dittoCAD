@@ -203,8 +203,9 @@ see-through and picked like a tool volume, its construction geometry as when sho
 ## 1. Every input is standard
 
 - **Every action is a command.** It has a stable id, a name in [terminology.md](terminology.md)'s words, and keys
-  that can be rebound in Settings (Keys). No key is hard-wired into a view. Keys bound in a narrower scope (in a
-  sketch) win over the same keys bound everywhere (report 366).
+  that can be rebound in Settings (Keys), the editor module host's keys page over the host's keymap (`CadKeys`). No key
+  is hard-wired into a view. Keys bound in a narrower scope (in a sketch) win over the same keys bound everywhere, and
+  each command's keys may act in any of dittoCAD's scopes, each a toggle on its row (report 366).
 - **No selection-order rituals.** An action that is symmetric takes its inputs in any order. Where roles matter (the
   face that moves, the face it is linked to), Swap roles in the action bar swaps them (PickRolesTest): the face that
   moves is the one a link moves, a joint moves, a turn turns about the edge they share and a typed angle or distance
@@ -290,9 +291,9 @@ the pointer.
   read while held, never latched; a tool does not stay armed after its key is released; a text field does not keep
   the keyboard after Enter, Escape, or a click anywhere else ([§6](#6-editable-text-in-place)). Every place that takes
   input is held to this by a test (ToolKeysTest for tools' keys).
-- **Held commands.** A command that acts only while its key is down is listed in `Keymap.HELD` and goes through one
+- **Held commands.** A command that acts only while its key is down is listed in `CadKeys.HELD` and goes through one
   path (`Workspace.holdKey`): on while its key is held where its keys act, off as it is let go, wherever. Its key may be
-  a modifier alone (the key recorder takes one pressed and let go alone); a modifier held so still modifies other keys.
+  a modifier alone (its default; the host's key recorder takes no modifier alone yet); a modifier held so still modifies other keys.
   "Look under the tool" (Ctrl in a tool) is one: the volumes drawn as they were before the open tool, what it acts on
   lit, so what it took away can be picked out again (report 648). `PeekUnderToolTest`.
 - **Every key goes through the keymap.** A dialog's or popup's keys are `dialogKeys`: the keys bound to Apply confirm

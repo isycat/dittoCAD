@@ -1,10 +1,12 @@
 package dittocad.ui
 
+import com.isycat.editormodule.Command
 import com.isycat.editormodule.Log
 import com.isycat.editormodule.host.DesktopHost
 import com.isycat.editormodule.host.HostDialogs
 import com.isycat.editormodule.host.HostDocuments
 import com.isycat.editormodule.host.HostExtensions
+import com.isycat.editormodule.host.perform
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.Part
@@ -23,7 +25,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** dittoCAD's documents as the editor module host opens, saves, saves as and recovers them, through dittoCAD's module. */
@@ -60,7 +61,6 @@ class HostModuleTest {
         assertEquals(listOf("Bracket"), opened.session.document.parts.map { it.name })
         assertFalse(opened.dirty)
         assertFalse(opened.untitled)
-        assertNull(opened.undo, "undo stays the session's own")
     }
 
     @Test
@@ -74,6 +74,29 @@ class HostModuleTest {
         assertFalse(documents.unsaved(opened), "saved: ${documents.problem}")
         assertEquals(listOf("Bracket", "Plate"), partsIn(file))
         assertTrue(opened.session.canUndo, "saving leaves the history as it was")
+    }
+
+    @Test
+    fun theHostsUndoRedoAndHistoryAreTheSessionsOwn() {
+        val file = fileOf("bracket", "Bracket")
+        documents.open(file.filePath)
+        val opened = assertIs<HostedDocument>(documents.front)
+        opened.session.changeDocument(opened.session.document.addingPart("Plate").first)
+        opened.session.changeDocument(opened.session.document.addingPart("Lid").first)
+        assertEquals(2, opened.undo.history.size)
+        assertEquals(opened.session.undoSteps.first(), opened.undo.history.last().name, "the newest step is worded as the session words it")
+        assertEquals(0, opened.undo.savedAt, "saved as opened")
+        perform(documents, Command.UNDO)
+        assertEquals(listOf("Bracket", "Plate"), opened.session.document.parts.map { it.name })
+        assertEquals(1, opened.undo.future.size)
+        perform(documents, Command.REDO)
+        assertEquals(listOf("Bracket", "Plate", "Lid"), opened.session.document.parts.map { it.name })
+        opened.undo.jumpTo(0)
+        assertEquals(listOf("Bracket"), opened.session.document.parts.map { it.name }, "a jump in the History panel")
+        assertFalse(opened.dirty)
+        opened.undo.jumpTo(2)
+        documents.save(opened)
+        assertEquals(2, opened.undo.savedAt, "saved after both steps")
     }
 
     @Test

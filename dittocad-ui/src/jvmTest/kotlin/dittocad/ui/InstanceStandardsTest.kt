@@ -28,7 +28,7 @@ class InstanceStandardsTest {
         val workspace = workspace()
         val command = workspace.commands.single { it.id == INSTANCE }
         assertEquals("Copy as instance", command.title)
-        workspace.keymap.copy("Mine")
+        workspace.keymap.keymap.copy("Mine")
         workspace.keymap.bind(INSTANCE, "Ctrl+Alt+I")
         assertEquals("Ctrl+Alt+I", workspace.keymap.keysFor(INSTANCE), "rebindable in Settings (Keys)")
         val session = checkNotNull(workspace.front)

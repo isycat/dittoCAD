@@ -65,7 +65,6 @@ class KeyHandlersTest {
         // A size's field on the model: what is typed is the value; Delete takes out what it stands for.
         "ui/Dimensions.kt" to 1,
         // The key recorder: every key pressed is the binding being recorded.
-        "ui/SettingsPage.kt" to 1,
         // The one search box: Escape empties what is typed in it, then puts it away; every other key is the search.
         "ui/SettingsSearch.kt" to 1,
         // A field's focusing click: any key ends it; the key itself is left to the field, never taken.

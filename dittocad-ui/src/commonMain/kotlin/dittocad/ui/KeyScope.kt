@@ -19,6 +19,8 @@ enum class KeyScope(
     val icon: ImageVector,
     val isOn: (Workspace) -> Boolean,
     val ofPicks: Boolean = false,
+    /** Its id in the keymap file, the host's own scope's where it is one (everywhere). */
+    private val id: String? = null,
 ) {
     BUG_REPORT({ Language.spoken.inABugReport() }, Icons.Outlined.BugReport, { it.reporting?.draft != null }),
     FILE_PICKER({ Language.spoken.inTheFilePicker() }, Icons.Outlined.FolderOpen, { it.picking }),
@@ -30,36 +32,30 @@ enum class KeyScope(
     ROTATABLE_PICKED({ Language.spoken.withSomethingToRotateOrScale() }, Icons.Outlined.ControlCamera, {
         it.front?.canRotate() == true
     }, ofPicks = true),
-    ALL({ Language.spoken.everywhere() }, Icons.Outlined.Public, { true }),
+    ALL({ Language.spoken.everywhere() }, Icons.Outlined.Public, { true }, id = "EVERYWHERE"),
     ;
 
     /** The words, in the language spoken now. */
     val title: String get() = titleSaid()
 
-    companion object {
-        /** Scopes as the keymap keeps them: their names, comma-separated. */
-        fun written(scopes: Set<KeyScope>): String = entries.filter { it in scopes }.joinToString(",") { it.name }
+    /**
+     * The scope as the host's keymap knows it (report 366): everywhere is the host's own, the others dittoCAD's, each by
+     * an id of its own, named as the language spoken names it when the keys are declared.
+     */
+    val host: toolkit.appshell.keys.KeyScope
+        get() = if (id == "EVERYWHERE") {
+            toolkit.appshell.keys.KeyScope.EVERYWHERE
+        } else {
+            toolkit.appshell.keys.KeyScope(hostId, title, title.replaceFirstChar(Char::lowercase), icon)
+        }
 
-        /** Scopes [text] keeps, where it names any; null where it names none. */
-        fun read(text: String): Set<KeyScope>? =
-            text.split(',').mapNotNull { name -> entries.firstOrNull { it.name == name } }.toSet().takeIf { it.isNotEmpty() }
+    private val hostId: String get() = id ?: "dittocad.${name.lowercase().replace('_', '-')}"
+
+    companion object {
+        /** dittoCAD's scope the host's keymap knows as [scope], or null for one of another program's. */
+        fun of(scope: toolkit.appshell.keys.KeyScope): KeyScope? = entries.firstOrNull { it.hostId == scope.id }
     }
 }
 
 /** The scopes on in this workspace now, keys bound in them acting, the most particular first. */
 fun Workspace.keyScopes(): Set<KeyScope> = KeyScope.entries.filter { it.isOn(this) }.toSet()
-
-/** Where [command]'s keys act: as the scheme says, else where the command itself acts ([defaultScopesOf]). */
-fun Keymap.scopesOf(command: String): Set<KeyScope> = scoped[command] ?: defaultScopesOf(command)
-
-/**
- * The command [keys] run where the scopes [on] are on: of those bound to them there, the one bound in the most
- * particular scope, as a sketch's own over one everywhere.
- */
-fun Keymap.commandFor(keys: String, on: Set<KeyScope> = setOf(KeyScope.ALL)): String? = bound.entries
-    .filter { binds(it.value, keys) && scopesOf(it.key).any(on::contains) }
-    .minByOrNull { binding -> scopesOf(binding.key).filter(on::contains).minOf { it.ordinal } }?.key
-
-/** The command other than [command] bound to [keys] in any of [scopes]: what binding them to [command] there takes them from. */
-fun Keymap.holderOf(keys: String, scopes: Set<KeyScope>, command: String): String? =
-    bound.entries.firstOrNull { binds(it.value, keys) && it.key != command && scopesOf(it.key).any(scopes::contains) }?.key

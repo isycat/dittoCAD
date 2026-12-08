@@ -99,7 +99,7 @@ fun BugReportDialog(reporting: BugReporting, draft: ReportDraft, keys: (String) 
                 closeTitle = CANCEL,
                 buttons = {
                     // Each button its word alone; the keys that do it in its tooltip (owner, 2026-11-20).
-                    HoverTooltip(tooltip = { Tip(withKeys(CANCEL, Language.spoken.escape())) }) { DialogButton(CANCEL, reporting::cancel) }
+                    HoverTooltip(tooltip = { Tip(withKeys(CANCEL, "Escape")) }) { DialogButton(CANCEL, reporting::cancel) }
                     HoverTooltip(tooltip = { Tip(withKeys(SAVE_REPORT, "Ctrl+Enter")) }) {
                         DialogButton(SAVE_REPORT, save, Modifier.testTag(BUG_REPORT_SAVE), primary = true)
                     }

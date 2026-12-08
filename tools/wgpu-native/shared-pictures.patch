@@ -1,0 +1,264 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 3694f8f..d6a9f87 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -134,6 +134,7 @@ hal = { workspace = true, features = ["renderdoc"] }
+ 
+ [target.'cfg(windows)'.dependencies]
+ hal = { workspace = true, features = ["dx12", "renderdoc"] }
++ash = "0.38.0"
+ 
+ [dependencies.wgt]
+ workspace = true
+diff --git a/src/lib.rs b/src/lib.rs
+index 6ebd47d..421ac2b 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -4689,3 +4689,247 @@ pub unsafe extern "C" fn wgpuDittoMemoryHeld(out: *mut i64, capacity: usize) ->
+         0
+     }
+ }
++
++/// A picture wgpu draws into for another API on the same device to show (dittoCAD's model view in the editor host's
++/// window): a texture of wgpu's whose memory is exported, and the ready and done semaphores handed over with it, each by
++/// an opaque Windows handle the importer owns. [`wgpuDittoSharedPictureCreate`]'s; freed by [`wgpuDittoSharedPictureFree`].
++#[repr(C)]
++pub struct WGPUDittoSharedPicture {
++    pub texture: native::WGPUTexture,
++    pub memory_size: u64,
++    pub state: *mut core::ffi::c_void,
++}
++
++#[cfg(windows)]
++struct SharedState {
++    context: Arc<Context>,
++    device: id::DeviceId,
++    queue: id::QueueId,
++    texture: id::TextureId,
++    ready: hal::vulkan::shared::SharedSemaphore,
++    done: hal::vulkan::shared::SharedSemaphore,
++    acquire: hal::vulkan::shared::HandOver,
++    release: hal::vulkan::shared::HandOver,
++    drawn: bool,
++}
++
++/// Makes a shared picture of `width` × `height` in `format`, for drawing into as a render target and copying from, on a
++/// device wgpu opened on Vulkan; false where it cannot (another backend, no exportable memory or semaphores).
++#[no_mangle]
++pub unsafe extern "C" fn wgpuDittoSharedPictureCreate(
++    device: native::WGPUDevice,
++    width: u32,
++    height: u32,
++    format: native::WGPUTextureFormat,
++    out: *mut WGPUDittoSharedPicture,
++) -> bool {
++    #[cfg(windows)]
++    {
++        let device = device.as_ref().expect("invalid device");
++        let context = &device.context;
++        let wgt_format = match conv::map_texture_format(format) {
++            Some(it) => it,
++            None => return false,
++        };
++        let usage = wgt::TextureUsages::RENDER_ATTACHMENT | wgt::TextureUsages::COPY_SRC | wgt::TextureUsages::COPY_DST | wgt::TextureUsages::TEXTURE_BINDING;
++        let size = wgt::Extent3d { width, height, depth_or_array_layers: 1 };
++        let hal_desc = hal::TextureDescriptor {
++            label: Some("ditto shared picture"),
++            size,
++            mip_level_count: 1,
++            sample_count: 1,
++            dimension: wgt::TextureDimension::D2,
++            format: wgt_format,
++            usage: wgt::TextureUses::COLOR_TARGET | wgt::TextureUses::COPY_SRC | wgt::TextureUses::COPY_DST | wgt::TextureUses::RESOURCE,
++            memory_flags: hal::MemoryFlags::empty(),
++            view_formats: vec![],
++        };
++        let made = context.device_as_hal::<hal::api::Vulkan, _, _>(device.id, |hal_device| {
++            let hal_device = hal_device?;
++            let image = hal_device.shared_image(&hal_desc).ok()?;
++            let ready = hal_device.shared_semaphore().ok()?;
++            let done = hal_device.shared_semaphore().ok()?;
++            let acquire = hal_device.hand_over_buffer().ok()?;
++            let release = hal_device.hand_over_buffer().ok()?;
++            Some((image, ready, done, acquire, release))
++        });
++        let Some((image, ready, done, acquire, release)) = made else { return false };
++        let desc = wgt::TextureDescriptor {
++            label: Some(std::borrow::Cow::Borrowed("ditto shared picture")),
++            size,
++            mip_level_count: 1,
++            sample_count: 1,
++            dimension: wgt::TextureDimension::D2,
++            format: wgt_format,
++            usage,
++            view_formats: vec![],
++        };
++        let memory_size = image.memory_size;
++        let (texture_id, error) = context.create_texture_from_hal(Box::new(image.texture), device.id, &desc, None);
++        if let Some(cause) = error {
++            handle_error(&device.error_sink, cause, None, "wgpuDittoSharedPictureCreate");
++            return false;
++        }
++        let texture = Arc::into_raw(Arc::new(WGPUTextureImpl {
++            context: context.clone(),
++            id: texture_id,
++            error_sink: device.error_sink.clone(),
++            surface_id: None,
++            has_surface_presented: Arc::default(),
++            data: TextureData {
++                usage: (native::WGPUTextureUsage_RenderAttachment | native::WGPUTextureUsage_CopySrc | native::WGPUTextureUsage_CopyDst | native::WGPUTextureUsage_TextureBinding) as _,
++                dimension: native::WGPUTextureDimension_2D,
++                size: native::WGPUExtent3D { width, height, depthOrArrayLayers: 1 },
++                format,
++                mip_level_count: 1,
++                sample_count: 1,
++            },
++        }));
++        let state = Box::new(SharedState {
++            context: context.clone(),
++            device: device.id,
++            queue: device.queue.id,
++            texture: texture_id,
++            ready,
++            done,
++            acquire,
++            release,
++            drawn: false,
++        });
++        *out = WGPUDittoSharedPicture {
++            texture: texture as native::WGPUTexture,
++            memory_size,
++            state: Box::into_raw(state) as *mut core::ffi::c_void,
++        };
++        true
++    }
++    #[cfg(not(windows))]
++    {
++        let _ = (device, width, height, format, out);
++        false
++    }
++}
++
++/// Before drawing into `picture`: takes it back from the other API, after its done semaphore where `wait` is 1, after
++/// its own ready semaphore where 2 (finished and never taken), at once where 0. Nothing to do before its first drawing.
++#[no_mangle]
++pub unsafe extern "C" fn wgpuDittoSharedPictureAcquire(picture: *const WGPUDittoSharedPicture, wait: u32) -> bool {
++    #[cfg(windows)]
++    {
++        let state = &mut *((*picture).state as *mut SharedState);
++        if !state.drawn {
++            return true;
++        }
++        let semaphore = match wait {
++            1 => Some(state.done.raw),
++            2 => Some(state.ready.raw),
++            _ => None,
++        };
++        hand_over(state, semaphore, None, false)
++    }
++    #[cfg(not(windows))]
++    {
++        let _ = (picture, wait);
++        false
++    }
++}
++
++/// Once its drawing is submitted: hands `picture` to the other API, readable, and signals its ready semaphore.
++#[no_mangle]
++pub unsafe extern "C" fn wgpuDittoSharedPictureRelease(picture: *const WGPUDittoSharedPicture) -> bool {
++    #[cfg(windows)]
++    {
++        let state = &mut *((*picture).state as *mut SharedState);
++        state.drawn = true;
++        let ready = state.ready.raw;
++        hand_over(state, None, Some(ready), true)
++    }
++    #[cfg(not(windows))]
++    {
++        let _ = picture;
++        false
++    }
++}
++
++#[cfg(windows)]
++unsafe fn hand_over(state: &SharedState, wait: Option<ash::vk::Semaphore>, signal: Option<ash::vk::Semaphore>, release: bool) -> bool {
++    use ash::vk::ImageLayout;
++    let (from, to) = if release {
++        (ImageLayout::COLOR_ATTACHMENT_OPTIMAL, ImageLayout::SHADER_READ_ONLY_OPTIMAL)
++    } else {
++        (ImageLayout::SHADER_READ_ONLY_OPTIMAL, ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
++    };
++    let buffer = if release { &state.release } else { &state.acquire };
++    state.context.device_as_hal::<hal::api::Vulkan, _, _>(state.device, |device| {
++        let Some(device) = device else { return false };
++        state.context.queue_as_hal::<hal::api::Vulkan, _, _>(state.queue, |queue| {
++            let Some(queue) = queue else { return false };
++            state.context.texture_as_hal::<hal::api::Vulkan, _, _>(state.texture, |texture| {
++                let Some(texture) = texture else { return false };
++                device.hand_over(queue, buffer, texture, wait, signal, from, to, release).is_ok()
++            })
++        })
++    })
++}
++
++/// New Windows handles to `picture`'s memory, ready and done semaphores, in that order, written to `out`; each the
++/// importer's to own. False where they cannot be had.
++#[no_mangle]
++pub unsafe extern "C" fn wgpuDittoSharedPictureHandles(picture: *const WGPUDittoSharedPicture, out: *mut i64) -> bool {
++    #[cfg(windows)]
++    {
++        let state = &*((*picture).state as *const SharedState);
++        let handles = state.context.device_as_hal::<hal::api::Vulkan, _, _>(state.device, |device| {
++            let device = device?;
++            state.context.texture_as_hal::<hal::api::Vulkan, _, _>(state.texture, |texture| {
++                device.shared_handles(texture?, state.ready.raw, state.done.raw).ok()
++            })
++        });
++        let Some(handles) = handles else { return false };
++        for (i, handle) in handles.iter().enumerate() {
++            *out.add(i) = *handle as i64;
++        }
++        true
++    }
++    #[cfg(not(windows))]
++    {
++        let _ = (picture, out);
++        false
++    }
++}
++
++/// Frees what `picture` holds beside its texture, which the caller releases as any other: its semaphores and buffers.
++/// First consumes the signals still owed to them, waited on wgpu's queue: its done semaphore's where `waits` has 1,
++/// its ready semaphore's where it has 2 (finished and never taken).
++#[no_mangle]
++pub unsafe extern "C" fn wgpuDittoSharedPictureFree(picture: *const WGPUDittoSharedPicture, waits: u32) {
++    #[cfg(windows)]
++    {
++        let state = Box::from_raw((*picture).state as *mut SharedState);
++        let SharedState { context, device, queue, ready, done, acquire, release, .. } = *state;
++        context.device_as_hal::<hal::api::Vulkan, _, _>(device, |hal_device| {
++            if let Some(hal_device) = hal_device {
++                let mut owed = Vec::new();
++                if waits & 1 != 0 {
++                    owed.push(done.raw);
++                }
++                if waits & 2 != 0 {
++                    owed.push(ready.raw);
++                }
++                context.queue_as_hal::<hal::api::Vulkan, _, _>(queue, |hal_queue| {
++                    if let Some(hal_queue) = hal_queue {
++                        let _ = hal_device.settle(hal_queue, &release, &owed);
++                    }
++                });
++                hal_device.destroy_hand_over_buffer(acquire);
++                hal_device.destroy_hand_over_buffer(release);
++                hal_device.destroy_shared_semaphore(ready.raw);
++                hal_device.destroy_shared_semaphore(done.raw);
++            }
++        });
++    }
++    #[cfg(not(windows))]
++    {
++        let _ = (picture, waits);
++    }
++}

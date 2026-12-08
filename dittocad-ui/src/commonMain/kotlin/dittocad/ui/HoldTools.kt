@@ -600,8 +600,8 @@ private const val LINE_BASE = "line"
 private const val POINT_BASE = "point"
 private const val THREE = 3
 private const val UP = "Up"
-private val DOWN: String get() = Language.spoken.down()
-private val ENTER: String get() = Language.spoken.enter()
+private const val DOWN = "Down"
+private const val ENTER = "Enter"
 
 /**
  * Construction geometry of each kind a way makes, standing for what it makes from any picks: what it places by is a

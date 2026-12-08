@@ -182,5 +182,5 @@ private val ANSWER_GAP = 8.dp
 private val DETAIL_GAP = 8.dp
 private val DETAIL_ICON = 18.dp
 private const val MARK = "&"
-private val ESCAPE: String get() = Language.spoken.escape()
-private val ENTER: String get() = Language.spoken.enter()
+private const val ESCAPE = "Escape"
+private const val ENTER = "Enter"

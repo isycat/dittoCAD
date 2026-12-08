@@ -1,6 +1,7 @@
 package dittocad.ui
 
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -62,19 +63,14 @@ import com.isycat.compose.ui.AppTabItem
 import com.isycat.compose.ui.TabPlacement
 import kotlinx.coroutines.launch
 
+/** Marks each command's row among the keys a settings search finds. */
+const val KEY_ROW = "key-row"
+
 /** The switch that serves dittoCAD to MCP clients, what it is called, and what it says it does. */
 const val MCP_SWITCH = "mcp-switch"
 val MCP_LABEL: String get() = Language.spoken.letAiAssistantsUseDittocadMcp()
 val MCP_CAPTION: String get() =
     Language.spoken.offUnlessYouTurnItOn()
-
-/** Marks each command's row in the keys settings, and the place keys are pressed to bind them. */
-const val KEY_ROW = "key-row"
-const val KEY_RECORDER = "key-recorder"
-
-/** Keys pressed for [command] that another command, [holder], already has. */
-// [keys] of [holder] that [command] would take, by [use].
-private class Conflict(val command: String, val keys: String, val holder: String, val use: () -> Unit)
 
 /** The settings' pages, each a tab on the rail at the settings' left. */
 enum class SettingsSection(private val titleSaid: () -> String, val icon: ImageVector) {
@@ -86,6 +82,11 @@ enum class SettingsSection(private val titleSaid: () -> String, val icon: ImageV
 
     /** The words, in the language spoken now. */
     val title: String get() = titleSaid()
+
+    companion object {
+        /** The pages this platform has: the keys' only where the host's keys page runs ([HAS_KEYS_PAGE]). */
+        val shown: List<SettingsSection> get() = entries.filter { it != KEYBINDINGS || HAS_KEYS_PAGE }
+    }
 }
 
 /**
@@ -105,10 +106,10 @@ fun SettingsPage(workspace: Workspace, modifier: Modifier = Modifier) {
         }
     }
     AppLayout(
-        tabs = SettingsSection.entries.map { AppTabItem(it.title) { Icon(it.icon, null) } },
-        selectedTabIndex = section.ordinal,
+        tabs = SettingsSection.shown.map { AppTabItem(it.title) { Icon(it.icon, null) } },
+        selectedTabIndex = SettingsSection.shown.indexOf(section),
         onTabSelected = {
-            section = SettingsSection.entries[it]
+            section = SettingsSection.shown[it]
             query = ""
         },
         modifier = modifier.testTag(SETTINGS_PAGE),
@@ -122,11 +123,16 @@ fun SettingsPage(workspace: Workspace, modifier: Modifier = Modifier) {
             }
             // Searching, every page's settings the search finds, under their pages' and headings' names.
             if (query.isNotBlank()) {
-                CompositionLocalProvider(LocalSettingsQuery provides query) { SettingsFound(workspace, query) }
+                CompositionLocalProvider(LocalSettingsQuery provides query) {
+                    SettingsFound(workspace, query) {
+                        section = SettingsSection.KEYBINDINGS
+                        query = ""
+                    }
+                }
             } else {
                 when (section) {
                     SettingsSection.GENERAL -> SettingsColumn { GeneralGroups(workspace) }
-                    SettingsSection.KEYBINDINGS -> SettingsColumn { KeysContent(workspace, "") }
+                    SettingsSection.KEYBINDINGS -> KeysPage(workspace, Modifier.widthIn(max = PAGE_WIDTH).fillMaxSize())
                     SettingsSection.QUICK_LISTS -> QuickListSettings(workspace)
                     SettingsSection.QUICK_ACTIONS -> QuickActionSettings(workspace)
                 }
@@ -137,11 +143,10 @@ fun SettingsPage(workspace: Workspace, modifier: Modifier = Modifier) {
 
 /** Every setting [query] finds, on whatever page it is: the general ones, then the commands' keys, then the quicklists. */
 @Composable
-private fun SettingsFound(workspace: Workspace, query: String) = SettingsColumn {
+private fun SettingsFound(workspace: Workspace, query: String, openKeys: () -> Unit) = SettingsColumn {
     GeneralGroups(workspace)
-    if (workspace.commands.any { keysFound(workspace, it, query) }) {
-        SettingsGroup(SettingsSection.KEYBINDINGS.title) { KeysContent(workspace, query) }
-    }
+    val found = if (HAS_KEYS_PAGE) workspace.commands.filter { keysFound(workspace, it, query) } else emptyList()
+    if (found.isNotEmpty()) SettingsGroup(SettingsSection.KEYBINDINGS.title) { FoundKeys(workspace, found, openKeys) }
     SettingsGroup(SettingsSection.QUICK_LISTS.title) { QuickListsFound(workspace) }
     // The quick actions are found by the page's name, or by a command among them.
     val actions = workspace.quickActions.commands.mapNotNull { id ->
@@ -153,10 +158,6 @@ private fun SettingsFound(workspace: Workspace, query: String) = SettingsColumn 
         }
     }
 }
-
-/** Whether [query] finds [command] among the keys: by its name, its category, its keys or its other words. */
-private fun keysFound(workspace: Workspace, command: Command, query: String): Boolean =
-    finds(query, listOfNotNull(command.title, command.category, workspace.keymap.keysFor(command.id)) + command.keywords)
 
 /** Marks the settings. */
 const val SETTINGS_PAGE = "settings-page"
@@ -255,103 +256,6 @@ private fun ModellingSettings(workspace: Workspace) {
 }
 
 /**
- * The keys of every command [query] finds, under the scheme they are kept in: each changed by pressing new ones, a collision
- * with another command's keys shown as it is made.
- */
-@Composable
-private fun KeysContent(workspace: Workspace, query: String) {
-    var recording by remember { mutableStateOf<String?>(null) }
-    var conflict by remember { mutableStateOf<Conflict?>(null) }
-    var naming by remember { mutableStateOf<Naming?>(null) }
-    var removed by remember { mutableStateOf<RemovedScheme?>(null) }
-    val keymap = workspace.keymap
-
-    // A change to a shipped scheme waits for a name for the copy it is made in.
-    fun change(action: () -> Unit) {
-        if (keymap.scheme.shipped) naming = Naming.Copy(action) else action()
-    }
-
-    fun pressed(command: String, keys: String) {
-        recording = null
-        change {
-            val holder = keymap.holderOf(keys, keymap.scopesOf(command), command)
-            if (holder == null) keymap.bind(command, keys) else conflict = Conflict(command, keys, holder) { keymap.bind(command, keys) }
-        }
-    }
-
-    // Keys made to act where another command's same keys act ask first, as keys pressed do.
-    fun scoped(command: String, scopes: Set<KeyScope>) {
-        change {
-            val holder = keymap.keysFor(command)?.let { keys -> keymap.holderOf(keys, scopes, command)?.let { keys to it } }
-            if (holder == null) {
-                keymap.scope(command, scopes)
-            } else {
-                conflict = Conflict(command, holder.first, holder.second) { keymap.scope(command, scopes) }
-            }
-        }
-    }
-    Column {
-        // The scheme's row and the name asked for in its place, at one height, so nothing below moves.
-        Box(Modifier.fillMaxWidth().padding(bottom = 12.dp).height(SCHEME_ROW), contentAlignment = Alignment.CenterStart) {
-            when (val asked = naming) {
-                // The scheme the found commands' keys are kept in shows, whatever is searched for.
-                null -> CompositionLocalProvider(LocalSettingsQuery provides "") {
-                    SchemeRow(
-                        keymap,
-                        removed,
-                        onCopy = { naming = Naming.Copy() },
-                        onRename = { naming = Naming.Rename },
-                        onRemove = { removed = keymap.remove(keymap.scheme.name) },
-                        onRestore = { gone ->
-                            keymap.restore(gone)
-                            removed = null
-                        },
-                    )
-                }
-                else -> NameRow(
-                    keymap,
-                    renaming = (asked as? Naming.Rename)?.let { keymap.scheme.name },
-                    onName = { name ->
-                        naming = null
-                        when (asked) {
-                            is Naming.Copy -> {
-                                keymap.copy(name)
-                                asked.then()
-                            }
-                            Naming.Rename -> keymap.rename(keymap.scheme.name, name)
-                        }
-                    },
-                    onCancel = { naming = null },
-                )
-            }
-        }
-        workspace.commands
-            .filter { keysFound(workspace, it, query) }
-            .forEach { command ->
-                KeyRow(
-                    workspace,
-                    command,
-                    recording = recording == command.id,
-                    onRecord = {
-                        conflict = null
-                        recording = command.id
-                    },
-                    onPressed = { pressed(command.id, it) },
-                    onCancel = { if (recording == command.id) recording = null },
-                    onScope = { scoped(command.id, it) },
-                    change = ::change,
-                )
-                conflict?.takeIf { it.command == command.id }?.let { collision ->
-                    ConflictRow(workspace, collision, onUse = {
-                        change(collision.use)
-                        conflict = null
-                    }, onCancel = { conflict = null })
-                }
-            }
-    }
-}
-
-/**
  * The code theme scripts are edited in: chosen among the bundled ones, the scheme this machine's JetBrains IDE uses and
  * those imported, or imported from a file, a JetBrains scheme, a VS Code theme or VS Code settings.
  */
@@ -415,258 +319,6 @@ const val SNAP_LINKING = "snap-linking"
 
 private val LINKING_WIDTH = 160.dp
 
-@Composable
-private fun KeyRow(
-    workspace: Workspace,
-    command: Command,
-    recording: Boolean,
-    onRecord: () -> Unit,
-    onPressed: (String) -> Unit,
-    onCancel: () -> Unit,
-    onScope: (Set<KeyScope>) -> Unit,
-    change: (() -> Unit) -> Unit,
-) {
-    val keymap = workspace.keymap
-    val keys = keymap.keysFor(command.id)
-    val scopes = keymap.scopesOf(command.id)
-    Row(Modifier.fillMaxWidth().height(ROW_HEIGHT).testTag(KEY_ROW), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.width(ICON_COLUMN)) {
-            command.icon?.let { Icon(it, null, Modifier.size(ICON), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-        }
-        // A quick list is listed under the name the user gave it.
-        val title = if (command in QuickLists.COMMANDS) command.lookIn(workspace).title else command.title
-        Text(command.listed(title), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        Caption(command.category, Modifier.width(CATEGORY_COLUMN))
-        // Where the keys act, any of the scopes, at least one (report 366).
-        Row(Modifier.width(SCOPES_COLUMN).testTag(KEY_SCOPES)) {
-            KeyScope.entries.forEach { scope ->
-                val on = scope in scopes
-                PanelButton(scope.icon, scope.title, enabled = !on || scopes.size > 1, selected = on) {
-                    onScope(if (on) scopes - scope else scopes + scope)
-                }
-            }
-        }
-        Box(Modifier.width(KEYS_COLUMN)) {
-            if (recording) {
-                Recorder(
-                    onPressed,
-                    onCancel,
-                    command.id in Keymap.HELD,
-                )
-            } else {
-                KeysChip(keys ?: Language.spoken.none(), muted = keys == null, onClick = onRecord)
-            }
-        }
-        Row(Modifier.width(ACTIONS_COLUMN), horizontalArrangement = Arrangement.End) {
-            if (!keymap.isDefault(command.id)) {
-                val default = Keymap.DEFAULTS[command.id]
-                PanelButton(
-                    Icons.Outlined.Restore,
-                    if (default ==
-                        null
-                    ) {
-                        Language.spoken.putBackNoKeys()
-                    } else {
-                        Language.spoken.putBack(default)
-                    },
-                ) { change { keymap.reset(command.id) } }
-            }
-            if (keys != null) PanelButton(Icons.Outlined.Close, Language.spoken.removeKeys()) { change { keymap.unbind(command.id) } }
-        }
-    }
-}
-
-/** What the name field over the keys is for: a copy of the chosen scheme, [then] a change to make in it; or a new name for it. */
-private sealed interface Naming {
-    class Copy(val then: () -> Unit = {}) : Naming
-
-    data object Rename : Naming
-}
-
-/**
- * The scheme the keys are bound by, to choose; it can be copied, and renamed and removed where it is the user's own. A
- * scheme just [removed] is put back from where its buttons were, while Standard, chosen as it went, is.
- */
-@Composable
-private fun SchemeRow(
-    keymap: Keymap,
-    removed: RemovedScheme?,
-    onCopy: () -> Unit,
-    onRename: () -> Unit,
-    onRemove: () -> Unit,
-    onRestore: (RemovedScheme) -> Unit,
-) {
-    SettingRow(Language.spoken.scheme()) {
-        Dropdown(
-            keymap.schemes.map { DropdownOption(it.name, it.name) },
-            keymap.scheme.name,
-            keymap::choose,
-            Modifier.width(THEME_WIDTH).testTag(KEY_SCHEME),
-        )
-        OutlinedButton(onClick = onCopy, modifier = Modifier.padding(start = 8.dp).testTag(COPY_KEY_SCHEME)) { Text("Copy") }
-        // Room for both is kept on a shipped scheme too, so nothing moves as schemes are chosen.
-        Row(Modifier.width(ACTIONS_COLUMN), horizontalArrangement = Arrangement.End) {
-            if (!keymap.scheme.shipped) {
-                val rename = Modifier.testTag(RENAME_KEY_SCHEME)
-                PanelButton(Icons.Outlined.DriveFileRenameOutline, Language.spoken.rename(), modifier = rename, onClick = onRename)
-                PanelButton(Icons.Outlined.Delete, "Remove", modifier = Modifier.testTag(REMOVE_KEY_SCHEME), onClick = onRemove)
-            } else if (removed != null) {
-                val restore = Modifier.testTag(RESTORE_KEY_SCHEME)
-                PanelButton(Icons.AutoMirrored.Outlined.Undo, Language.spoken.putBack2(removed.name), modifier = restore) {
-                    onRestore(removed)
-                }
-            }
-        }
-    }
-}
-
-/** A name for a new scheme, or for [renaming]: Enter or the button takes it where no other scheme has it, Escape leaves it. */
-@Composable
-private fun NameRow(keymap: Keymap, renaming: String?, onName: (String) -> Unit, onCancel: () -> Unit) {
-    var name by remember { mutableStateOf(renaming ?: "") }
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
-    val unchanged = name.trim() == renaming
-    val problem = keymap.nameProblem(name, renaming).takeUnless { unchanged }
-
-    fun take() {
-        when {
-            unchanged -> onCancel()
-            problem == null -> onName(name)
-        }
-    }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Field(
-            name,
-            { written -> name = written.filter { it != '\n' && it != '\t' } },
-            Modifier.weight(
-                1f,
-            ).focusRequester(focus).testTag(KEY_SCHEME_NAME).dialogKeys(LocalKeys.current, cancel = onCancel, confirm = ::take),
-            invalid = problem != null && name.isNotEmpty(),
-            trailing = problem.takeIf { name.isNotEmpty() },
-            placeholder = if (renaming == null) Language.spoken.nameOfTheCopy() else Language.spoken.newName(),
-        )
-        TextButton(onClick = ::take, enabled = problem == null) {
-            Text(
-                if (renaming ==
-                    null
-                ) {
-                    Language.spoken.save()
-                } else {
-                    Language.spoken.rename()
-                },
-            )
-        }
-        TextButton(onClick = onCancel) { Text(Language.spoken.cancel()) }
-    }
-}
-
-/** Mark the key scheme's choice, its buttons and the field a scheme's name is written in. */
-const val KEY_SCHEME = "key-scheme"
-const val COPY_KEY_SCHEME = "copy-key-scheme"
-const val RENAME_KEY_SCHEME = "rename-key-scheme"
-const val REMOVE_KEY_SCHEME = "remove-key-scheme"
-const val KEY_SCHEME_NAME = "key-scheme-name"
-const val RESTORE_KEY_SCHEME = "restore-key-scheme"
-
-private val SCHEME_ROW = 40.dp
-
-/** A command's keys as a chip; a click starts listening for new ones. */
-@Composable
-private fun KeysChip(text: String, muted: Boolean, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Surface(
-        onClick = onClick,
-        shape = MaterialTheme.shapes.small,
-        color = colors.surfaceContainerHigh,
-        modifier = Modifier.height(CHIP_HEIGHT),
-    ) {
-        Box(Modifier.padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
-            Text(text, style = MaterialTheme.typography.labelLarge, color = if (muted) colors.onSurfaceVariant else colors.onSurface)
-        }
-    }
-}
-
-/**
- * Listens for keys: the first key pressed with its modifiers is taken, a modifier on its own is waited past, Escape
- * stops listening, and so does a click elsewhere. For a command [held], a modifier pressed and let go alone is taken.
- */
-@Composable
-private fun Recorder(onPressed: (String) -> Unit, onCancel: () -> Unit, held: Boolean = false) {
-    // The modifier pressed with nothing else yet, to be taken as it is let go.
-    var alone by remember { mutableStateOf<String?>(null) }
-    val focus = remember { FocusRequester() }
-    // While it listens, every key is its own: the window runs none of them (report 585).
-    val recording = LocalRecordingKeys.current
-    DisposableEffect(Unit) {
-        recording(true)
-        onDispose { recording(false) }
-    }
-    var focused by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { focus.requestFocus() }
-    val colors = MaterialTheme.colorScheme
-    Box(
-        Modifier.height(CHIP_HEIGHT)
-            .border(1.dp, colors.primary, MaterialTheme.shapes.small)
-            .testTag(KEY_RECORDER)
-            .focusRequester(focus)
-            .onFocusChanged { state ->
-                if (focused && !state.isFocused) onCancel()
-                focused = state.isFocused
-            }
-            .onPreviewKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown) {
-                    alone = heldName(event.key)?.takeIf { held && isModifier(event.key) }
-                    when (val keys = keysOf(event)) {
-                        null -> Unit
-                        ESCAPE -> onCancel()
-                        else -> onPressed(keys)
-                    }
-                } else if (event.type == KeyEventType.KeyUp && alone != null && alone == heldName(event.key)) {
-                    alone?.let(onPressed)
-                }
-                true
-            }
-            .focusable()
-            .padding(horizontal = 10.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(Language.spoken.pressKeys(), style = MaterialTheme.typography.labelLarge, color = colors.primary)
-    }
-}
-
-@Composable
-private fun ConflictRow(workspace: Workspace, conflict: Conflict, onUse: () -> Unit, onCancel: () -> Unit) {
-    val holder = workspace.commandsById[conflict.holder]?.title ?: conflict.holder
-    val command = workspace.commandsById[conflict.command]?.title ?: conflict.command
-    Row(
-        Modifier.fillMaxWidth().padding(start = ICON_COLUMN).bringIntoViewClearOfHints(conflict),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            Language.spoken.runs2(conflict.keys, holder),
-            style = MaterialTheme.typography.bodySmall,
-            color = WarningColour,
-            modifier = Modifier.weight(1f),
-        )
-        TextButton(onClick = onUse) { Text(Language.spoken.useFor(command)) }
-        TextButton(onClick = onCancel) { Text(Language.spoken.keep()) }
-    }
-}
-
-private val ESCAPE: String get() = Language.spoken.escape()
-private val ROW_HEIGHT = 40.dp
-private val CHIP_HEIGHT = 28.dp
-private val ICON = 18.dp
-private val ICON_COLUMN = 32.dp
-private val CATEGORY_COLUMN = 90.dp
-private val KEYS_COLUMN = 150.dp
-private val ACTIONS_COLUMN = 64.dp
-private val SCOPES_COLUMN = 72.dp
-
-/** Marks each key row's scopes, where its keys act. */
-const val KEY_SCOPES = "key-scopes"
-
 /** Marks the setting that has code volumes offer their top-level vals as controls. */
 const val OFFER_VALUES = "offer-values"
 const val SPLIT_REGIONS_SWITCH = "split-regions"
@@ -710,3 +362,28 @@ private val FOLDER: String get() = Language.spoken.directory()
 
 /** Marks the field bug reports' folder is typed in. */
 const val REPORTS_FOLDER = "reports-folder"
+
+/** Whether [query] finds [command] among the keys: by its name, its category, its keys or its other words. */
+private fun keysFound(workspace: Workspace, command: Command, query: String): Boolean =
+    finds(query, listOfNotNull(command.title, command.category, workspace.keymap.keysFor(command.id)) + command.keywords)
+
+/** The commands [found] by a search, each with its keys; a click opens the keys page, where keys are changed. */
+@Composable
+private fun FoundKeys(workspace: Workspace, found: List<Command>, open: () -> Unit) {
+    for (command in found) {
+        Row(
+            Modifier.fillMaxWidth().height(FOUND_KEY_ROW).clickable(onClick = open).testTag(KEY_ROW),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(command.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+            Text(
+                workspace.keymap.keysFor(command.id).orEmpty(),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+private val FOUND_KEY_ROW = 36.dp

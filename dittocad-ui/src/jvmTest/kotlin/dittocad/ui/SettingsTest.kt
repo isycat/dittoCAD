@@ -1,7 +1,10 @@
 package dittocad.ui
 
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -27,7 +30,10 @@ class SettingsTest {
         onNodeWithTag(OFFER_VALUES).assertExists()
         onAllNodesWithTag(KEY_ROW).assertCountEquals(0)
         onNodeWithText("Shortcuts").performClick()
-        assertTrue(onAllNodesWithTag(KEY_ROW).fetchSemanticsNodes().isNotEmpty(), "every command's keys")
+        val keys = SemanticsMatcher("a command's keys on the host's keys page") {
+            it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("keys ${CadKeys.CONTEXT.id}/") == true
+        }
+        assertTrue(onAllNodes(keys, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty(), "every command's keys")
         onNodeWithTag(ORTHO_LOCK).assertDoesNotExist()
         onNodeWithText("General").performClick()
         onNodeWithTag(ORTHO_LOCK).assertExists()

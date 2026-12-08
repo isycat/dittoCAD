@@ -3,22 +3,21 @@ package dittocad.ui
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isAltPressed
-import androidx.compose.ui.input.key.isCtrlPressed
-import androidx.compose.ui.input.key.isMetaPressed
-import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import toolkit.appshell.keys.KeyChord
+import toolkit.appshell.keys.chordOf
+import toolkit.appshell.keys.code
 
 /**
- * The name the keymap gives [key]: a letter or digit as itself, a number pad's digit as `Num 1`, F1 to F12,
- * punctuation as its character, and the named keys; null for any other key, a modifier on its own among them.
+ * The name the keymap gives [key], as the host's keymap writes it: a letter or digit as itself, a number pad's digit as
+ * `Num 1`, F1 to F12, punctuation as its character, and the named keys; null for a modifier on its own.
  */
-fun keyName(key: Key): String? = NAMES[key]
+fun keyName(key: Key): String? = KeyChord.of(key.code, control = false, shift = false, alt = false)?.toString()
 
 /** The name of [key] as a key held alone: a modifier by its name, `Ctrl`, `Shift` or `Alt`, any other as [keyName] names it. */
 fun heldName(key: Key): String? = when (key) {
-    Key.CtrlLeft, Key.CtrlRight -> CTRL
+    Key.CtrlLeft, Key.CtrlRight, Key.MetaLeft, Key.MetaRight -> CTRL
     Key.ShiftLeft, Key.ShiftRight -> SHIFT
     Key.AltLeft, Key.AltRight -> ALT
     else -> keyName(key)
@@ -36,7 +35,7 @@ fun Workspace.holdKey(event: KeyEvent): Boolean {
     val name = heldName(event.key) ?: return false
     val view = front?.view ?: return false
     val down = event.type == KeyEventType.KeyDown
-    val ownKeys = Keymap.HELD.filter { keymap.keysFor(it) == name }
+    val ownKeys = CadKeys.HELD.filter { command -> keymap.chordsFor(command).any { keysText(it) == name } }
     if (ownKeys.isEmpty()) return false
     // Down, it holds only where its keys act and nothing else was held with it; up, it lets go wherever.
     val holds = down && (isModifier(event.key) || keysOf(event) == name) &&
@@ -45,9 +44,9 @@ fun Workspace.holdKey(event: KeyEvent): Boolean {
     return !isModifier(event.key) && (holds || !down)
 }
 
-private val CTRL: String get() = Language.spoken.ctrl()
-private val SHIFT: String get() = Language.spoken.shift()
-private val ALT: String get() = Language.spoken.alt()
+private const val CTRL = "Ctrl"
+private const val SHIFT = "Shift"
+private const val ALT = "Alt"
 
 /**
  * Runs the command [keys] are bound to where the scopes on now are, if one is and it is available; returns whether one
@@ -77,16 +76,8 @@ fun cannotRun(command: Command, picked: String?): String {
     return command.needs?.let { Language.spoken.pick(on, it) } ?: on
 }
 
-/** A key press as the keymap writes it: modifiers, then the key's name, as `Ctrl+Space`; null for a key with no name. */
-fun keysOf(event: KeyEvent): String? = keyName(event.key)?.let { name ->
-    buildString {
-        if (event.isCtrlPressed) append("Ctrl+")
-        if (event.isShiftPressed) append("Shift+")
-        if (event.isAltPressed) append("Alt+")
-        if (event.isMetaPressed) append("Cmd+")
-        append(name)
-    }
-}
+/** A key press as the keymap writes it: modifiers, then the key's name, as `Ctrl+Space`; null for a modifier alone. */
+fun keysOf(event: KeyEvent): String? = chordOf(event)?.let(::keysText)
 
 /**
  * Keys a platform delivers no key event for, as Compose for the web delivers none for Alt and a letter or digit, which it
@@ -105,46 +96,6 @@ object UndeliveredKeys {
 
     /** Whether a taker took [keys]. */
     fun deliver(keys: String): Boolean = takers.asReversed().any { it(keys) }
-}
-
-private val NAMES: Map<Key, String> get() = buildMap {
-    listOf(
-        Key.A, Key.B, Key.C, Key.D, Key.E, Key.F, Key.G, Key.H, Key.I, Key.J, Key.K, Key.L, Key.M,
-        Key.N, Key.O, Key.P, Key.Q, Key.R, Key.S, Key.T, Key.U, Key.V, Key.W, Key.X, Key.Y, Key.Z,
-    ).forEachIndexed { index, key -> put(key, ('A' + index).toString()) }
-    listOf(Key.Zero, Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six, Key.Seven, Key.Eight, Key.Nine)
-        .forEachIndexed { index, key -> put(key, index.toString()) }
-    listOf(
-        Key.NumPad0, Key.NumPad1, Key.NumPad2, Key.NumPad3, Key.NumPad4, Key.NumPad5, Key.NumPad6, Key.NumPad7, Key.NumPad8,
-        Key.NumPad9,
-    ).forEachIndexed { index, key -> put(key, "Num $index") }
-    listOf(Key.F1, Key.F2, Key.F3, Key.F4, Key.F5, Key.F6, Key.F7, Key.F8, Key.F9, Key.F10, Key.F11, Key.F12)
-        .forEachIndexed { index, key -> put(key, "F${index + 1}") }
-    put(Key.Spacebar, Language.spoken.space())
-    put(Key.Escape, Language.spoken.escape())
-    put(Key.Enter, Language.spoken.enter())
-    // The number pad's Enter is Enter, as every field takes it.
-    put(Key.NumPadEnter, Language.spoken.enter())
-    put(Key.Tab, Language.spoken.tab())
-    put(Key.Backspace, Language.spoken.backspace())
-    put(Key.Delete, Language.spoken.delete())
-    put(Key.Insert, Language.spoken.insert())
-    put(Key.MoveHome, Language.spoken.home())
-    put(Key.MoveEnd, Language.spoken.end())
-    put(Key.PageUp, Language.spoken.pageUp())
-    put(Key.PageDown, Language.spoken.pageDown())
-    put(Key.DirectionUp, "Up")
-    put(Key.DirectionDown, Language.spoken.down())
-    put(Key.DirectionLeft, Language.spoken.left())
-    put(Key.DirectionRight, Language.spoken.right())
-    put(Key.Comma, ",")
-    put(Key.Period, ".")
-    put(Key.Slash, "/")
-    put(Key.Minus, "-")
-    put(Key.Equals, "=")
-    put(Key.Semicolon, ";")
-    put(Key.LeftBracket, "[")
-    put(Key.RightBracket, "]")
 }
 
 /**

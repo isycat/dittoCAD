@@ -31,6 +31,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
@@ -512,38 +513,26 @@ class WindowContentTest {
     }
 
     @Test
-    fun keysAreReboundByPressingThemAndACollisionIsShownBeforeItIsMade() = uiTest {
+    fun keysAreReboundOnTheHostsKeysPageByPressingThemAnyKeysAmongThem() = uiTest {
         val workspace = workspace()
         setContent { App(workspace) }
         workspace.openSettings()
         waitForIdle()
         onNodeWithText("Shortcuts").performClick()
-        // Found as a user finds it, by its name: the list is longer than the window.
-        onNode(hasSetTextAction()).performTextInput("Frame all")
         waitForIdle()
-        val rowTop = onAllNodesWithTag(KEY_ROW)[0].fetchSemanticsNode().boundsInRoot.top
-        onNodeWithText("F").performClick()
-        onNodeWithTag(KEY_RECORDER).performKeyInput { pressKey(Key.G) }
+        val frameAll = "${CadKeys.CONTEXT.id}/${Commands.FRAME_ALL}"
+        onNodeWithTag("keys $frameAll F", useUnmergedTree = true).performScrollTo().performClick()
+        onNodeWithText("Press the keys…").performKeyInput { pressKey(Key.G) }
         waitForIdle()
-        assertEquals("F", workspace.keymap.keysFor(Commands.FRAME_ALL), "Standard is shipped: the change waits for a copy's name")
-        assertEquals(rowTop, onAllNodesWithTag(KEY_ROW)[0].fetchSemanticsNode().boundsInRoot.top, "the name is asked where nothing moves")
-        onNodeWithTag(KEY_SCHEME_NAME).performTextInput("Mine")
-        onNodeWithTag(KEY_SCHEME_NAME).performKeyInput { pressKey(Key.Enter) }
+        assertEquals("G", workspace.keymap.keysFor(Commands.FRAME_ALL))
+        assertTrue(!workspace.keymap.keymap.shipped, "Standard is shipped: the change is made in a copy of the person's own")
+        // Keys the window runs commands from are recorded too, as nothing else hears them while the page has the keyboard.
+        onNodeWithTag("keys $frameAll G", useUnmergedTree = true).performClick()
+        onNodeWithText("Press the keys…").performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.T) } }
         waitForIdle()
-        assertEquals(KeyScheme("Mine", shipped = false), workspace.keymap.scheme, "the copy is made and chosen")
-        assertEquals("G", workspace.keymap.keysFor(Commands.FRAME_ALL), "and the change made in it")
-        onNodeWithTag(REMOVE_KEY_SCHEME).performClick()
-        assertEquals(Keymap.STANDARD, workspace.keymap.scheme.name, "removing it chooses Standard")
-        onNodeWithTag(RESTORE_KEY_SCHEME).performClick()
-        assertEquals("G", workspace.keymap.keysFor(Commands.FRAME_ALL), "and it is put back as it was")
-        onNodeWithText("G").performClick()
-        onNodeWithTag(KEY_RECORDER).performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.T) } }
-        waitForIdle()
-        onNodeWithText("Ctrl+T runs New tab.").assertExists()
-        assertEquals("G", workspace.keymap.keysFor(Commands.FRAME_ALL), "nothing changes until the collision is settled")
-        onNodeWithText("Use for Frame all").performClick()
         assertEquals("Ctrl+T", workspace.keymap.keysFor(Commands.FRAME_ALL))
-        assertEquals(null, workspace.keymap.keysFor(Commands.NEW_TAB))
+        assertEquals(null, workspace.keymap.keysFor(Commands.NEW_TAB), "taken from New tab, which the page says")
+        assertEquals(Tab.Settings, workspace.shown, "and no new tab opened")
     }
 
     @Test

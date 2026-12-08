@@ -67,7 +67,7 @@ class CommandAccessTest {
         waitForIdle()
         assertEquals(listOf(QuickList("Views", listOf(Commands.FRAME_ALL, Commands.SHOW_ALL))), workspace.quickLists.lists)
         assertEquals(workspace.quickLists.lists, workspace().quickLists.lists, "kept for the next run")
-        workspace.keymap.copy("Mine")
+        workspace.keymap.keymap.copy("Mine")
         workspace.keymap.bind(QuickLists.commandOf(1), "Ctrl+Q")
         workspace.show(workspace.tabs.first { it is Tab.Part })
         waitForIdle()

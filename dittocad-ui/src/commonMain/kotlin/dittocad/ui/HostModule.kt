@@ -27,25 +27,24 @@ import toolkit.files.FileKind
 import toolkit.files.FilePath
 import toolkit.files.FileStore
 import toolkit.files.shown
-import toolkit.ui.model.UndoStack
+import toolkit.ui.model.DocumentHistory
 
 /**
  * dittoCAD as a module of the editor module host: the `.dittocad` file type, its documents opened, saved, saved as and
  * kept against a crash by the host, each a [Session] of [workspace], read and written as dittoCAD's own Open and Save
- * read and write them ([PartFiles]).
+ * read and write them ([PartFiles]); its commands' keys and the scopes they act in, in the host's keymap ([CadKeys]).
  */
 class DittoCadModule(private val workspace: Workspace) : EditorExtension {
     override val id = MODULE_ID
     override val name = "dittoCAD"
 
-    override fun install(host: EditorExtensionHost) = host.files(
-        DocumentType(
-            workspace,
-            files = checkNotNull(workspace.files) {
-                NO_FILES
-            },
-        ),
-    )
+    override fun install(host: EditorExtensionHost) {
+        host.files(DocumentType(workspace, files = checkNotNull(workspace.files) { NO_FILES }))
+        // Its keys, each acting where it starts until made to act in any other of its scopes, the most particular first
+        // (report 366); everywhere is the host's own.
+        for (scope in KeyScope.entries) if (scope != KeyScope.ALL) host.keyScope(scope.host) { scope.isOn(workspace) }
+        host.keys(workspace.keymap.declarations)
+    }
 }
 
 /** The `.dittocad` file type: a document, a project or a piece of one, opened as dittoCAD's Open opens it. */
@@ -104,8 +103,8 @@ class DocumentType(private val workspace: Workspace, private val files: PartFile
 /**
  * [session] as a document of the host: its tab's title and whether it has changes its file does not hold are the
  * session's; Save, Save as and the copies kept against a crash write it as one `.dittocad` file ([snapshot]), and a
- * project or a piece of one is saved with its project, as dittoCAD's Save saves it ([saveAndWait]). Undo stays the
- * session's own ([undo] null): its keys run it while the document is in front.
+ * project or a piece of one is saved with its project, as dittoCAD's Save saves it ([saveAndWait]). The host's undo,
+ * redo and History are the session's own history ([SessionHistory]).
  */
 class HostedDocument(
     private val context: DocumentContext,
@@ -124,7 +123,7 @@ class HostedDocument(
     override val untitled: Boolean get() = session.place == null
     override val title: String get() = session.title
     override val dirty: Boolean get() = session.dirty
-    override val undo: UndoStack? = null
+    override val undo: DocumentHistory = SessionHistory(session)
 
     override fun save() {
         context.scope.launch { saveAndWait() }

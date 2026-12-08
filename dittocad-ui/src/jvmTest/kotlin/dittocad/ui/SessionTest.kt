@@ -90,7 +90,7 @@ class SessionTest {
         assertTrue(workspace.runKeys("Escape"), "with nothing selected, Escape leaves the part")
         assertTrue(!session.view.inPart, "for the document as a whole")
         assertTrue(!workspace.runKeys("Escape"), "nothing is left to go back from")
-        workspace.keymap.copy("Mine")
+        workspace.keymap.keymap.copy("Mine")
         workspace.keymap.bind("view.frame-all", "Ctrl+Space")
         session.view.camera = session.view.camera.orbited(1.0, 0.2)
         workspace.runKeys("Ctrl+Space")

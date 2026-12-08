@@ -64,7 +64,7 @@ class CommandWordsTest {
     @Test
     fun everyDefaultLetterKeyIsALetterOfItsCommandsName() {
         val titles = commands.associate { it.id to it.title }
-        val wrong = Keymap.DEFAULTS.mapNotNull { (id, keys) ->
+        val wrong = CadKeys.DEFAULTS.mapNotNull { (id, keys) ->
             val letter = keys.removePrefix("Shift+").takeIf { it.length == 1 && it[0].isLetter() } ?: return@mapNotNull null
             val title = titles.getValue(id)
             "$keys for $title".takeIf { id != SketchCommands.CONSTRUCTION && !title.contains(letter, ignoreCase = true) }

@@ -51,7 +51,7 @@ enum class PickerAction(val id: String, private val titleSaid: () -> String, val
     } else {
         when (this) {
             // Alt+D is Windows Explorer's own; GTK's dialogs take Ctrl+L alone.
-            LOCATION -> if (os == HostOs.WINDOWS) Language.spoken.ctrlLAltD() else "Ctrl+L"
+            LOCATION -> if (os == HostOs.WINDOWS) "Ctrl+L, Alt+D" else "Ctrl+L"
             else -> PC_KEYS.getValue(this)
         }
     }
@@ -73,25 +73,26 @@ fun binds(binding: String?, keys: String): Boolean = binding != null && keys in 
 
 private val ROWS get() = mapOf(
     PickerAction.ROW_ABOVE to "Up",
-    PickerAction.ROW_BELOW to Language.spoken.down(),
-    PickerAction.PAGE_ABOVE to Language.spoken.pageUp(),
-    PickerAction.PAGE_BELOW to Language.spoken.pageDown(),
-    PickerAction.FIRST_ROW to Language.spoken.home(),
-    PickerAction.LAST_ROW to Language.spoken.end(),
-    PickerAction.NEXT_AREA to Language.spoken.tabF6(),
-    PickerAction.PREVIOUS_AREA to Language.spoken.shiftTabShiftF6(),
+    PickerAction.ROW_BELOW to "Down",
+    PickerAction.PAGE_ABOVE to "Page Up",
+    PickerAction.PAGE_BELOW to "Page Down",
+    PickerAction.FIRST_ROW to "Home",
+    PickerAction.LAST_ROW to "End",
+    PickerAction.NEXT_AREA to "Tab, F6",
+    PickerAction.PREVIOUS_AREA to "Shift+Tab, Shift+F6",
     PickerAction.RENAME to "F2",
 )
 
 private val PC_KEYS get() = ROWS + mapOf(
     // Backspace as Windows Explorer goes up; Alt+Up as both Explorer and GTK do.
-    PickerAction.UP to Language.spoken.backspaceAltUp(),
+    PickerAction.UP to "Backspace, Alt+Up",
     PickerAction.BACK to "Alt+Left",
     PickerAction.FORWARD to "Alt+Right",
     PickerAction.REFRESH to "F5",
     PickerAction.NEW_FOLDER to "Ctrl+Shift+N",
 )
 
+// Written as macOS names them: the keymap reads Cmd as the Ctrl it stands for there.
 private val MAC_KEYS = ROWS + mapOf(
     PickerAction.UP to "Cmd+Up",
     PickerAction.BACK to "Cmd+[",

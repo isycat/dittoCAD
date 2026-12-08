@@ -206,3 +206,17 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
   drag and a context switch never make it, and linked instances and pattern copies are counted until they are
   converted. The motion is recorded as a dependency. Tests compare face names and counts, references found again in a
   saved document, and sizes shown exactly as on the same part unplaced. This adds no element kind and no stored type.
+
+## 2026-12-08
+
+### Decided by the coordinator while the owner was away; hers to overrule
+
+- **dittoCAD's model view inside the editor module host's window.** The host draws each window's interface on one
+  surface of its own, and shows a 3D view by taking finished frames from another graphics API on the same device
+  (SharedPictures: Vulkan images shared by the platform's handles). dittoCAD's model view presents straight to its own
+  window under a see-through interface, which cannot happen inside the host's window. Reading frames back to the
+  interface works today but measured about 98 frames a second against 240, so it is not taken. The interim choice is to
+  try first giving the model view's wgpu frames to the host as shared pictures (wgpu-native patched to draw into images
+  it can share, as dittoCAD already patches it), measured by frames presented and work counted. If that fails, the host
+  gains an additive way for a program to draw its window's own surface under a see-through interface. The probes stay
+  local until the owner approves a host release.

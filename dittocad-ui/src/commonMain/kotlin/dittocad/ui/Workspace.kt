@@ -158,7 +158,7 @@ class Workspace(
     /** Told how long each file took to open, once its model is handed to the window: the platform keeps the record. */
     var opened: (OpenTime) -> Unit = {}
 
-    val keymap = Keymap(preferences)
+    val keymap = CadKeys(preferences)
 
     /** The commands last run from the palette, listed first there. */
     val recentCommands = RecentCommands(preferences)

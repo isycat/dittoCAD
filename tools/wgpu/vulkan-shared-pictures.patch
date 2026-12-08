@@ -1,0 +1,290 @@
+diff --git a/wgpu-hal/src/vulkan/adapter.rs b/wgpu-hal/src/vulkan/adapter.rs
+index a98936c..54bb5ee 100644
+--- a/wgpu-hal/src/vulkan/adapter.rs
++++ b/wgpu-hal/src/vulkan/adapter.rs
+@@ -1053,6 +1053,11 @@ impl PhysicalDeviceProperties {
+             extensions.push(khr::external_memory_win32::NAME);
+         }
+ 
++        // Optional `VK_KHR_external_semaphore_win32`: the semaphores of pictures shared with another API (dittoCAD).
++        if self.supports_extension(khr::external_semaphore_win32::NAME) {
++            extensions.push(khr::external_semaphore_win32::NAME);
++        }
++
+         // Optional `VK_KHR_external_memory_fd`
+         if self.supports_extension(khr::external_memory_fd::NAME) {
+             extensions.push(khr::external_memory_fd::NAME);
+diff --git a/wgpu-hal/src/vulkan/device.rs b/wgpu-hal/src/vulkan/device.rs
+index 75c6b06..d584aad 100644
+--- a/wgpu-hal/src/vulkan/device.rs
++++ b/wgpu-hal/src/vulkan/device.rs
+@@ -697,7 +697,7 @@ impl super::Device {
+     }
+ 
+     #[cfg(windows)]
+-    fn find_memory_type_index(
++    pub(super) fn find_memory_type_index(
+         &self,
+         type_bits_req: u32,
+         flags_req: vk::MemoryPropertyFlags,
+@@ -722,7 +722,7 @@ impl super::Device {
+         None
+     }
+ 
+-    fn create_image_without_memory(
++    pub(super) fn create_image_without_memory(
+         &self,
+         desc: &crate::TextureDescriptor,
+         external_memory_image_create_info: Option<&mut vk::ExternalMemoryImageCreateInfo>,
+@@ -2987,10 +2987,10 @@ fn handle_unexpected(err: vk::Result) -> ! {
+     panic!("Unexpected Vulkan error: `{err}`")
+ }
+ 
+-struct ImageWithoutMemory {
+-    raw: vk::Image,
+-    requirements: vk::MemoryRequirements,
+-    copy_size: crate::CopyExtent,
+-    view_formats: Vec<wgt::TextureFormat>,
+-    raw_flags: vk::ImageCreateFlags,
++pub(super) struct ImageWithoutMemory {
++    pub(super) raw: vk::Image,
++    pub(super) requirements: vk::MemoryRequirements,
++    pub(super) copy_size: crate::CopyExtent,
++    pub(super) view_formats: Vec<wgt::TextureFormat>,
++    pub(super) raw_flags: vk::ImageCreateFlags,
+ }
+diff --git a/wgpu-hal/src/vulkan/mod.rs b/wgpu-hal/src/vulkan/mod.rs
+index 784169e..6cc488c 100644
+--- a/wgpu-hal/src/vulkan/mod.rs
++++ b/wgpu-hal/src/vulkan/mod.rs
+@@ -34,6 +34,7 @@ mod drm;
+ pub mod held;
+ mod instance;
+ mod sampler;
++pub mod shared;
+ 
+ use std::{
+     borrow::Borrow,
+diff --git a/wgpu-hal/src/vulkan/shared.rs b/wgpu-hal/src/vulkan/shared.rs
+new file mode 100644
+index 0000000..07826e1
+--- /dev/null
++++ b/wgpu-hal/src/vulkan/shared.rs
+@@ -0,0 +1,217 @@
++//! Pictures drawn by wgpu that another graphics API on the same device shows (dittoCAD): images whose memory, and
++//! semaphores, are exported by Windows handles, handed between the two queues by raw submissions on wgpu's own queue.
++
++use alloc::vec::Vec;
++
++use ash::{khr, vk};
++
++/// An image wgpu draws into, its memory exported, as a texture of wgpu's, and the handle another API imports it by.
++pub struct SharedImage {
++    pub texture: super::Texture,
++    pub memory_size: u64,
++}
++
++/// A semaphore exported by a Windows handle: [`Device::shared_semaphore`]'s.
++pub struct SharedSemaphore {
++    pub raw: vk::Semaphore,
++}
++
++impl super::Device {
++    /// An image for `desc` whose memory is exported as an opaque Windows handle, for another API on this device to show.
++    ///
++    /// # Safety
++    /// Vulkan with `VK_KHR_external_memory_win32`; the texture is wgpu's to free, the handle the caller's.
++    #[cfg(windows)]
++    pub unsafe fn shared_image(&self, desc: &crate::TextureDescriptor) -> Result<SharedImage, crate::DeviceError> {
++        let handle_type = vk::ExternalMemoryHandleTypeFlags::OPAQUE_WIN32;
++        let mut external = vk::ExternalMemoryImageCreateInfo::default().handle_types(handle_type);
++        let image = self.create_image_without_memory(desc, Some(&mut external))?;
++        let mem_type_index = self
++            .find_memory_type_index(image.requirements.memory_type_bits, vk::MemoryPropertyFlags::DEVICE_LOCAL)
++            .ok_or(crate::DeviceError::ResourceCreationFailed)?;
++        let mut export = vk::ExportMemoryAllocateInfo::default().handle_types(handle_type);
++        let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().image(image.raw);
++        let allocate = vk::MemoryAllocateInfo::default()
++            .allocation_size(image.requirements.size)
++            .memory_type_index(mem_type_index as _)
++            .push_next(&mut export)
++            .push_next(&mut dedicated);
++        let memory = unsafe { self.shared.raw.allocate_memory(&allocate, None) }.map_err(super::map_host_device_oom_err)?;
++        unsafe { self.shared.raw.bind_image_memory(image.raw, memory, 0) }.map_err(super::map_host_device_oom_err)?;
++        self.counters.textures.add(1);
++        Ok(SharedImage {
++            texture: super::Texture {
++                raw: image.raw,
++                drop_guard: None,
++                external_memory: Some(memory),
++                block: None,
++                usage: desc.usage,
++                format: desc.format,
++                raw_flags: image.raw_flags,
++                copy_size: image.copy_size,
++                view_formats: image.view_formats,
++            },
++            memory_size: image.requirements.size,
++        })
++    }
++
++    /// A binary semaphore exported as an opaque Windows handle, the caller's to destroy ([`Device::destroy_shared_semaphore`]).
++    ///
++    /// # Safety
++    /// Vulkan with `VK_KHR_external_semaphore_win32`.
++    #[cfg(windows)]
++    pub unsafe fn shared_semaphore(&self) -> Result<SharedSemaphore, crate::DeviceError> {
++        let handle_type = vk::ExternalSemaphoreHandleTypeFlags::OPAQUE_WIN32;
++        let mut export = vk::ExportSemaphoreCreateInfo::default().handle_types(handle_type);
++        let info = vk::SemaphoreCreateInfo::default().push_next(&mut export);
++        let raw = unsafe { self.shared.raw.create_semaphore(&info, None) }.map_err(super::map_host_device_oom_err)?;
++        Ok(SharedSemaphore { raw })
++    }
++
++    /// New Windows handles to `texture`'s memory and to `ready` and `done`, each the importer's to own.
++    ///
++    /// # Safety
++    /// `texture` is a [`SharedImage`]'s, the semaphores [`Device::shared_semaphore`]'s.
++    #[cfg(windows)]
++    pub unsafe fn shared_handles(
++        &self,
++        texture: &super::Texture,
++        ready: vk::Semaphore,
++        done: vk::Semaphore,
++    ) -> Result<[isize; 3], crate::DeviceError> {
++        let memory = texture.external_memory.ok_or(crate::DeviceError::ResourceCreationFailed)?;
++        let memories = khr::external_memory_win32::Device::new(&self.shared.instance.raw, &self.shared.raw);
++        let semaphores = khr::external_semaphore_win32::Device::new(&self.shared.instance.raw, &self.shared.raw);
++        let info = vk::MemoryGetWin32HandleInfoKHR::default()
++            .memory(memory)
++            .handle_type(vk::ExternalMemoryHandleTypeFlags::OPAQUE_WIN32);
++        let memory = unsafe { memories.get_memory_win32_handle(&info) }.map_err(super::map_host_device_oom_err)?;
++        let semaphore = |raw: vk::Semaphore| {
++            let get = vk::SemaphoreGetWin32HandleInfoKHR::default()
++                .semaphore(raw)
++                .handle_type(vk::ExternalSemaphoreHandleTypeFlags::OPAQUE_WIN32);
++            unsafe { semaphores.get_semaphore_win32_handle(&get) }.map_err(super::map_host_device_oom_err)
++        };
++        Ok([memory, semaphore(ready)?, semaphore(done)?])
++    }
++
++    /// # Safety
++    /// No submission still waits on or signals `semaphore`.
++    pub unsafe fn destroy_shared_semaphore(&self, semaphore: vk::Semaphore) {
++        unsafe { self.shared.raw.destroy_semaphore(semaphore, None) };
++    }
++
++    /// A command buffer and fence of their own for hand-overs ([`Device::hand_over`]), one per picture and direction.
++    pub unsafe fn hand_over_buffer(&self) -> Result<HandOver, crate::DeviceError> {
++        let raw = &self.shared.raw;
++        let pool_info = vk::CommandPoolCreateInfo::default()
++            .queue_family_index(self.shared.family_index)
++            .flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER);
++        let pool = unsafe { raw.create_command_pool(&pool_info, None) }.map_err(super::map_host_device_oom_err)?;
++        let cmd = unsafe {
++            raw.allocate_command_buffers(&vk::CommandBufferAllocateInfo::default().command_pool(pool).command_buffer_count(1))
++        }
++        .map_err(super::map_host_device_oom_err)?[0];
++        let fence = unsafe { raw.create_fence(&vk::FenceCreateInfo::default().flags(vk::FenceCreateFlags::SIGNALED), None) }
++            .map_err(super::map_host_device_oom_err)?;
++        Ok(HandOver { pool, cmd, fence })
++    }
++
++    /// # Safety
++    /// Its last hand-over has run (its fence waited for, as this waits).
++    pub unsafe fn destroy_hand_over_buffer(&self, buffer: HandOver) {
++        let raw = &self.shared.raw;
++        unsafe {
++            let _ = raw.wait_for_fences(&[buffer.fence], true, u64::MAX);
++            raw.destroy_fence(buffer.fence, None);
++            raw.destroy_command_pool(buffer.pool, None);
++        }
++    }
++
++    /// Hands `texture` between wgpu and the other API on wgpu's queue: waits on `wait`, moves it from `from` to `to`,
++    /// to `VK_QUEUE_FAMILY_EXTERNAL` where `release`, else from it, and signals `signal`. Waits for `buffer`'s last
++    /// hand-over to have run before recording it again, which is long done when each picture has its own.
++    ///
++    /// # Safety
++    /// Called on the thread that submits wgpu's work, between its submissions; `texture` is a [`SharedImage`]'s.
++    pub unsafe fn hand_over(
++        &self,
++        queue: &super::Queue,
++        buffer: &HandOver,
++        texture: &super::Texture,
++        wait: Option<vk::Semaphore>,
++        signal: Option<vk::Semaphore>,
++        from: vk::ImageLayout,
++        to: vk::ImageLayout,
++        release: bool,
++    ) -> Result<(), crate::DeviceError> {
++        let raw = &self.shared.raw;
++        let family = self.shared.family_index;
++        unsafe { raw.wait_for_fences(&[buffer.fence], true, u64::MAX) }.map_err(super::map_host_device_oom_err)?;
++        unsafe { raw.reset_fences(&[buffer.fence]) }.map_err(super::map_host_device_oom_err)?;
++        let cmd = buffer.cmd;
++        unsafe { raw.reset_command_buffer(cmd, vk::CommandBufferResetFlags::empty()) }.map_err(super::map_host_device_oom_err)?;
++        let begin = vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
++        unsafe { raw.begin_command_buffer(cmd, &begin) }.map_err(super::map_host_device_oom_err)?;
++        let (src_family, dst_family) = if release { (family, vk::QUEUE_FAMILY_EXTERNAL) } else { (vk::QUEUE_FAMILY_EXTERNAL, family) };
++        let barrier = vk::ImageMemoryBarrier::default()
++            .src_access_mask(vk::AccessFlags::MEMORY_WRITE | vk::AccessFlags::MEMORY_READ)
++            .dst_access_mask(vk::AccessFlags::MEMORY_WRITE | vk::AccessFlags::MEMORY_READ)
++            .old_layout(from)
++            .new_layout(to)
++            .src_queue_family_index(src_family)
++            .dst_queue_family_index(dst_family)
++            .image(texture.raw)
++            .subresource_range(vk::ImageSubresourceRange::default().aspect_mask(vk::ImageAspectFlags::COLOR).level_count(1).layer_count(1));
++        unsafe {
++            raw.cmd_pipeline_barrier(
++                cmd,
++                vk::PipelineStageFlags::ALL_COMMANDS,
++                vk::PipelineStageFlags::ALL_COMMANDS,
++                vk::DependencyFlags::empty(),
++                &[],
++                &[],
++                &[barrier],
++            );
++            raw.end_command_buffer(cmd)
++        }
++        .map_err(super::map_host_device_oom_err)?;
++        let waits: Vec<vk::Semaphore> = wait.into_iter().collect();
++        let stages = vec![vk::PipelineStageFlags::ALL_COMMANDS; waits.len()];
++        let signals: Vec<vk::Semaphore> = signal.into_iter().collect();
++        let cmds = [cmd];
++        let submit = vk::SubmitInfo::default()
++            .wait_semaphores(&waits)
++            .wait_dst_stage_mask(&stages)
++            .command_buffers(&cmds)
++            .signal_semaphores(&signals);
++        unsafe { raw.queue_submit(queue.raw, &[submit], buffer.fence) }.map_err(super::map_host_device_oom_err)
++    }
++}
++
++impl super::Device {
++    /// Waits on `waits` on wgpu's queue, with nothing else submitted, and for that to have run: the signals still owed to
++    /// a picture's semaphores consumed before they go.
++    ///
++    /// # Safety
++    /// As [`Device::hand_over`].
++    pub unsafe fn settle(&self, queue: &super::Queue, buffer: &HandOver, waits: &[vk::Semaphore]) -> Result<(), crate::DeviceError> {
++        let raw = &self.shared.raw;
++        unsafe { raw.wait_for_fences(&[buffer.fence], true, u64::MAX) }.map_err(super::map_host_device_oom_err)?;
++        if waits.is_empty() {
++            return Ok(());
++        }
++        unsafe { raw.reset_fences(&[buffer.fence]) }.map_err(super::map_host_device_oom_err)?;
++        let stages = vec![vk::PipelineStageFlags::ALL_COMMANDS; waits.len()];
++        let submit = vk::SubmitInfo::default().wait_semaphores(waits).wait_dst_stage_mask(&stages);
++        unsafe { raw.queue_submit(queue.raw, &[submit], buffer.fence) }.map_err(super::map_host_device_oom_err)?;
++        unsafe { raw.wait_for_fences(&[buffer.fence], true, u64::MAX) }.map_err(super::map_host_device_oom_err)
++    }
++}
++
++/// A hand-over's command buffer, its pool and the fence its last submission signals.
++pub struct HandOver {
++    pool: vk::CommandPool,
++    cmd: vk::CommandBuffer,
++    fence: vk::Fence,
++}

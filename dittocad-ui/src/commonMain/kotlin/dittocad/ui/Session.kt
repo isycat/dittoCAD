@@ -645,11 +645,27 @@ class Session(
      * each history, however often the window draws them.
      */
     val undoSteps: List<String>
-        get() = worded().first
+        get() = worded().first.asReversed().take(STEPS_LISTED)
 
     /** What redoing would redo, the next first, each in a few words; as many as a list of them shows. */
     val redoSteps: List<String>
-        get() = worded().second
+        get() = worded().second.take(STEPS_LISTED)
+
+    /** Every step undo would undo, the oldest first, and every step redo would redo, the next first, each in a few words. */
+    internal val stepsWorded: Pair<List<String>, List<String>>
+        get() = worded()
+
+    /**
+     * How many steps were done when the document was last saved, counted as [historyLength] counts them: the state saved,
+     * found among those undo and redo go to; -1 where none of them is it.
+     */
+    internal val savedDepth: Int
+        get() = when {
+            document == saved -> past.size
+            else -> past.indexOfLast { it.document == saved }.takeIf { it >= 0 }
+                ?: future.indexOfLast { it.document == saved }.takeIf { it >= 0 }?.let { past.size + future.size - it }
+                ?: -1
+        }
 
     // The words worked out last, with the history they were worked out for.
     private var wordedFor: History? = null
@@ -660,8 +676,8 @@ class Session(
         // the drag words nothing anew.
         val (before, after, now) = Triple(past, future, gestureStart?.let { Step(it, view.hiding) } ?: here)
         if (wordedFor?.isFor(before, after, now) == true) return words
-        words = before.indices.reversed().take(STEPS_LISTED).map { at -> before[at].changeTo(before.getOrNull(at + 1) ?: now) } to
-            after.indices.reversed().take(STEPS_LISTED).map { at -> (after.getOrNull(at + 1) ?: now).changeTo(after[at]) }
+        words = before.indices.map { at -> before[at].changeTo(before.getOrNull(at + 1) ?: now) } to
+            after.indices.reversed().map { at -> (after.getOrNull(at + 1) ?: now).changeTo(after[at]) }
         wordedFor = History(before, after, now)
         return words
     }

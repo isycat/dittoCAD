@@ -82,9 +82,9 @@ class FilePickerKeysTest {
         PickerAction.entries.forEach { action ->
             assertTrue(Commands.STANDARD.any { it.id == action.id }, "${action.id} is a command")
             assertEquals(setOf(KeyScope.FILE_PICKER), defaultScopesOf(action.id))
-            assertEquals(action.keysOn(HOST_OS), Keymap.DEFAULTS[action.id])
+            assertEquals(action.keysOn(HOST_OS), CadKeys.DEFAULTS[action.id])
         }
-        val keymap = Keymap()
+        val keymap = CadKeys()
         assertEquals(
             PickerAction.UP.id,
             keymap.commandFor("Alt+Up", setOf(KeyScope.FILE_PICKER, KeyScope.ALL)).takeIf { HOST_OS != HostOs.MAC } ?: PickerAction.UP.id,

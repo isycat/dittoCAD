@@ -91,7 +91,7 @@ class PeekUnderToolTest {
         session.view.enter(null, round)
         waitForIdle()
         // Rebound to Q, Ctrl no longer looks under the tool; Q does.
-        workspace.keymap.copy("mine")
+        workspace.keymap.keymap.copy("mine")
         workspace.keymap.bind(Commands.PEEK, "Q")
         onRoot().performKeyInput { keyDown(Key.CtrlLeft) }
         waitForIdle()

@@ -18,7 +18,7 @@ class ToolButtonWordsTest {
         assertEquals("Apply" to "Apply (Enter)", apply.word to apply.tip)
         assertEquals("Cancel", cancel.word)
         assertEquals("Cancel (${workspace.keymap.keysFor(Commands.BACK)})", cancel.tip)
-        workspace.keymap.copy("mine")
+        workspace.keymap.keymap.copy("mine")
         workspace.keymap.bind(MoveCommands.TOOL_APPLY, "Ctrl+Enter")
         assertEquals("Apply (Ctrl+Enter)", toolButtons(OpenTool.Reach, keys).first.tip, "the tooltip follows the user's keys")
     }

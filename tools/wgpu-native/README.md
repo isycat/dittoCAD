@@ -11,12 +11,19 @@ folder and builds it with cargo, found as `-Pcargo`, `CARGO_HOME`'s bin, `~/.car
 - `patched-wgpu.patch`: builds wgpu from `../wgpu`, its source at the tag wgpu-native names, cloned there and patched
   with `tools/wgpu`'s patches by `wgpuNativeSource`, rather than the tag itself; and offers the app what wgpu's Vulkan
   devices hold of GPU memory (`wgpuDittoMemoryHeld`, read by kool's `WgpuReport.memory`).
+- `shared-pictures.patch`: pictures wgpu draws into for the editor host's interface to show on the same GPU, with
+  nothing read back (`wgpuDittoSharedPicture*`, used by kool's `SharedTarget`): a texture whose memory, and a ready and
+  a done semaphore, are exported by Windows handles, handed between wgpu's queue and the interface's with a queue
+  family transfer. Vulkan on Windows; elsewhere the calls answer false.
 
 ## wgpu's own patches (`tools/wgpu`)
 
 - `vulkan-memory-held.patch`: counts the memory wgpu-hal's Vulkan devices allocate and free, by memory type, and the
   command encoders they make (`wgpu_hal::vulkan::held`). With `WGPU_RELEASE_COMMAND_MEMORY` set, each encoder's
   command pool gives the driver back its memory as it is reset, rather than keeping what its largest frame needed.
+- `vulkan-shared-pictures.patch`: what `shared-pictures.patch` builds on (`wgpu_hal::vulkan::shared`): images with
+  exportable dedicated memory, exportable semaphores, and the submissions that hand an image over to another API and
+  back on wgpu's queue.
 
 ## The bindings
 
