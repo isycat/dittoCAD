@@ -9,7 +9,6 @@ import dittocad.model.evaluation.Joining
 import dittocad.model.exchange.F3dDocuments
 import dittocad.model.exchange.OpenedStep
 import dittocad.model.exchange.StepDocuments
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.File
 import kotlin.test.Test
 import kotlin.time.Duration
@@ -21,14 +20,13 @@ import kotlin.time.TimeSource
  * evaluated anew, bodies meshed and files read, and how long it took, go to build/assembly-cost.md beside the test's
  * output. The owner's priority is performance: Wabeco and the RC buggy are the files this is for.
  */
+@AssemblyProbe
 class AssemblyFileCostTest {
     private class Cost(val what: String, val parts: Int, val meshed: Int, val read: Int, val took: Duration)
 
     @Test
     fun countWhatEditingTheGivenAssemblyCosts() {
-        val path = System.getProperty("dittocad.assemblyFile")
-        assumeTrue(!path.isNullOrBlank(), "no file given")
-        val file = File(path)
+        val file = File(checkNotNull(System.getProperty("dittocad.assemblyFile")) { "no file given: -PassemblyFile=<file>" })
         val costs = mutableListOf<Cost>()
         lateinit var session: Session
         fun step(what: String, work: () -> Unit) {

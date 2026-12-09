@@ -1,7 +1,6 @@
 package dittocad.ui
 
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -58,22 +57,23 @@ class HeapRestTest {
             askedOn = Thread.currentThread()
             asks++
             asking.countDown()
-            release.await(WAIT, TimeUnit.SECONDS)
+            release.await()
         }
         // Returned while the ask is still held: the caller waited on none of it.
-        assertTrue(asking.await(WAIT, TimeUnit.SECONDS), "the ask ran")
+        asking.await()
         assertTrue(askedOn !== Thread.currentThread(), "asked on ${askedOn?.name}")
         val queued = CountDownLatch(1)
         repeat(ASKS) { handOff { asks++.also { queued.countDown() } } }
         release.countDown()
-        assertTrue(queued.await(WAIT, TimeUnit.SECONDS), "the next ask ran")
-        Thread.sleep(SETTLE)
+        queued.await()
+        // An ask made once the next has begun runs after all asked before it: every ask before it has then run.
+        val ranAll = CountDownLatch(1)
+        handOff { ranAll.countDown() }
+        ranAll.await()
         assertEquals(2, asks, "asks while one waited came to it")
     }
 
     private companion object {
-        const val WAIT = 10L
         const val ASKS = 5
-        const val SETTLE = 200L
     }
 }

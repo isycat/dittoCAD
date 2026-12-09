@@ -10,7 +10,6 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import dittocad.model.document.ExtrudeFeature
@@ -58,7 +57,7 @@ class PausedIsNoFailureTest {
     }
 
     @Test
-    fun aRowNoteIsOneLineWhateverItSays() = runComposeUiTest {
+    fun aRowNoteIsOneLineWhateverItSays() = uiTest {
         val long = "side 2 of \"plate\" cannot move 7 mm that way: the offsets of the faces round a corner do not meet at one point"
         setContent { MaterialTheme { Box(Modifier.width(160.dp)) { RowNote(long) } } }
         val layouts = mutableListOf<TextLayoutResult>()
@@ -67,7 +66,7 @@ class PausedIsNoFailureTest {
     }
 
     @Test
-    fun editSuppressAndDeleteAreIconsNamedInTheirTooltips() = runComposeUiTest {
+    fun editSuppressAndDeleteAreIconsNamedInTheirTooltips() = uiTest {
         setContent {
             MaterialTheme {
                 InspectorButtons {

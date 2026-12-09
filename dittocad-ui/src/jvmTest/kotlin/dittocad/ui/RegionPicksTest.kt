@@ -4,10 +4,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performMultiModalInput
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.pressKey
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureId
@@ -92,6 +98,42 @@ class RegionPicksTest {
         val swept = part.part.features.mapNotNull { it.definition as? ExtrudeFeature }
             .flatMap { assertIs<ProfileDefinition.Sketched>(it.profile).regions.orEmpty() }
         assertEquals(setOf(left, right), swept.toSet(), "Extrude takes both profiles picked")
+    }
+
+    @Test
+    fun eOnAPickedProfileExtrudesItWithItsDistanceTakingTheKeyboardAtOnce() = uiTest {
+        val left = regionAt(15.0, 10.0)
+        setContent { App(workspace) }
+        part.view.select(Selection.Regions(sketch, listOf(left)))
+        waitForIdle()
+        onRoot().performKeyInput { pressKey(Key.E) }
+        waitForIdle()
+        val made = assertNotNull(part.part.features.lastOrNull { it.definition is ExtrudeFeature }, "E extrudes the profile picked")
+        assertEquals(listOf(left), assertIs<ProfileDefinition.Sketched>((made.definition as ExtrudeFeature).profile).regions)
+        onNodeWithTag("$NUMBER_FIELD:Distance").assertIsFocused()
+        assertTrue(workspace.keysOwned, "typed keys go to the distance")
+        typesOverTheDistance()
+    }
+
+    @Test
+    fun eOnASketchUnderThePanelsOpensItsDistanceWhereItShowsTakingTheKeyboard() = uiTest {
+        setContent { App(workspace) }
+        part.view.select(Selection.Feature(sketch))
+        waitForIdle()
+        onRoot().performKeyInput { pressKey(Key.E) }
+        waitForIdle()
+        onNodeWithTag("$NUMBER_FIELD:Distance").assertIsFocused()
+        assertTrue(workspace.keysOwned, "typed keys go to the distance")
+        typesOverTheDistance()
+    }
+
+    /** 7 and Enter typed: the distance is 7 mm, what it opened with typed over, never typed beside. */
+    private fun ComposeUiTest.typesOverTheDistance() {
+        onNodeWithTag("$NUMBER_FIELD:Distance").performTextInput("7")
+        onNodeWithTag("$NUMBER_FIELD:Distance").performKeyInput { pressKey(Key.Enter) }
+        waitForIdle()
+        val made = part.part.features.last { it.definition is ExtrudeFeature }
+        assertEquals("7", (made.definition as ExtrudeFeature).distance.removeSuffix("mm").trim(), "7 typed over the distance")
     }
 
     @Test

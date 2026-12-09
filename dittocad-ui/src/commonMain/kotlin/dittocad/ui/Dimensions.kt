@@ -96,7 +96,8 @@ const val SIZE_EDITOR = "size-editor"
  * and Enter gives to [onSet]; Escape leaves it, and calls [escaped], as a tool open there is cancelled. A size that [DrivenSize.stands] for an item, a sketch's dimension, is
  * that item as [items] says: a click picks it as it opens, the right button picks it and opens the menu on it, and
  * Delete removes it, its field open or not. While [passive], as a constraint waits for its picks, the sizes are only drawn and
- * every click goes through them to the geometry beneath.
+ * every click goes through them to the geometry beneath. The size [editing] with no place on the view once it is
+ * [still] is [unplaced].
  */
 @Composable
 fun Dimensions(
@@ -118,6 +119,8 @@ fun Dimensions(
     escaped: () -> Unit = {},
     opened: () -> Unit = {},
     closed: (kept: Boolean) -> Unit = {},
+    still: Boolean = true,
+    unplaced: () -> Unit = {},
 ) {
     SideEffect { PanelWork.seen(Language.spoken.dimensions()) }
     val measurer = rememberTextMeasurer()
@@ -158,6 +161,10 @@ fun Dimensions(
         with(density) { APART.toPx() },
         covered,
     )
+    // The size open for typing with nowhere to stand, under a panel or seen edge on, once the view is [still]: it is
+    // [unplaced], so the value is typed somewhere it shows and the keyboard never goes nowhere.
+    val editingAt = driven.indexOfFirst { it.key == editing }
+    if (still && editingAt >= 0 && places[shown.size + editingAt] == null) LaunchedEffect(editing) { unplaced() }
     Canvas(Modifier.fillMaxSize()) {
         // No line is ever drawn through text, a size's own or another's: every line stops at every text's box.
         val boxes = Path().apply { places.forEachIndexed { index, place -> place?.let { textBox(it, sizes[index], GAP_PAD.toPx()) } } }

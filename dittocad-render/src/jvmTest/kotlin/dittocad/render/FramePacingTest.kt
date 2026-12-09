@@ -20,16 +20,11 @@ import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.ImageInfo
 import org.jetbrains.skia.Surface
 import java.util.concurrent.Semaphore
-import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 
 private const val WIDTH = 320
 private const val HEIGHT = 200
-
-/** How long a frame made off the window's thread is waited for before the test fails rather than hangs. */
-private const val WAIT_SECONDS = 60L
 
 /**
  * How many frames the GPU makes as the window draws: one for each change of what is shown, and none while the window
@@ -63,7 +58,7 @@ class FramePacingTest {
         val (asked, frames) = view.asked to view.frames
         view.drawMade(canvas, frame) { made.release() }
         if (expectsOne) {
-            assertTrue(made.tryAcquire(WAIT_SECONDS, TimeUnit.SECONDS), "no frame was made in $WAIT_SECONDS s")
+            made.acquire()
             assertEquals(1, view.frames - frames, "frames the GPU made")
         }
         return view.asked - asked

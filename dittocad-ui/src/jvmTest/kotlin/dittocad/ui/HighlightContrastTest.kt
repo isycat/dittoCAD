@@ -66,7 +66,7 @@ class HighlightContrastTest {
 
     @Test
     fun hoveredAndPickedFacesAndTheirEdgesStandOut() {
-        assumeGpu()
+        requireGpu()
         val bodies = (0 until 3).map(::box)
         val scene = Scene(bodies)
         val faces = { body: SceneBody -> body.body.faces.map { FaceKey(body.id, it) } }

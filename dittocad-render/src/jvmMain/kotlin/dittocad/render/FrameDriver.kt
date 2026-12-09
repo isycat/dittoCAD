@@ -36,6 +36,9 @@ class FrameDriver<T : Any>(
     var failures = 0
         private set
 
+    /** Whether a frame is being presented or due on the worker: a drain queued or running. */
+    val presenting: Boolean get() = synchronized(this) { draining }
+
     /** Where the driver stands, for a check that waited on it in vain: what waits, and whether a frame is being presented. */
     val standing: String
         get() = synchronized(this) {
@@ -52,6 +55,7 @@ class FrameDriver<T : Any>(
             if (latest === state) unpresented = true
             (waiting != null).also { draining = it }
         }
+        Happenings.happened()
         if (more) worker(::drain)
     }
 
@@ -135,6 +139,7 @@ class FrameDriver<T : Any>(
                 // A newer state may be waiting already: what could not be presented matters only while it is the latest.
                 if (latest === state) unpresented = !presented
             }
+            Happenings.happened()
         }
     }
 }

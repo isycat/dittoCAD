@@ -118,6 +118,9 @@ class SurfaceView(private val surface: Component) {
 
     /** How many frames have been presented, and how many changes of what is shown were asked for. */
     val presents: Int get() = driver.presents
+
+    /** Whether a frame is being presented or due. */
+    val presenting: Boolean get() = driver.presenting
     val changes: Int get() = driver.changes
 
     /** How many frames the surface gave nothing to draw into, as while its window changes size: each was shown again. */

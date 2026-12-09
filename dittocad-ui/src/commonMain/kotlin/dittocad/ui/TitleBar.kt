@@ -124,9 +124,10 @@ fun DittoTitleBar(workspace: Workspace, window: TitleBarWindow?, icon: Painter?)
                 onRedoSteps = { session?.redo(it) },
             )
         },
-        onNewTab = workspace::openStart,
+        // The + after the tabs opens a new empty document, in front, as a browser's opens a new page.
+        onNewTab = workspace::newDocument,
         onMoveTab = workspace::move,
-        newTabDescription = withKeys(Language.spoken.newTab(), Commands.NEW_TAB),
+        newTabDescription = withKeys(Language.spoken.newDocument(), Commands.NEW_DOCUMENT),
         tabTitleMaxWidth = TAB_TITLE_MAX_WIDTH,
         // The tab in front in the panes' colour, running on into what it shows.
         colors = TitleBarDefaults.colors(selectedTab = MaterialTheme.colorScheme.surface),

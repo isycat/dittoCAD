@@ -100,7 +100,7 @@ internal fun UiRun.regionExtrudes(): String? = gapOf {
     val profile = (made.definition as ExtrudeFeature).profile as? ProfileDefinition.Sketched
     if (profile?.regions != listOf(left)) gap("E extruded ${profile?.regions ?: "the whole sketch"}, not the region picked")
     // As a person sees the field open before typing: the keyboard is its within a moment of the tool opening.
-    val typing = settles("the distance field taking the keyboard", FOCUS_SECONDS) { workspace.keysOwned }
+    val typing = valueTyped(session, "the distance")
     key(KeyEvent.VK_7, '7', "7")
     key(KeyEvent.VK_ENTER, '\n', "Enter")
     settled(session, "the distance typed")
@@ -138,12 +138,19 @@ private fun rectangle(drawn: SketchDefinition, x: Double): SketchDefinition {
     }
 }
 
+/**
+ * Whether the value just made opened, on the model or in the inspector, and has the keyboard once the window has done
+ * all it was asked: a field that had the keyboard before it opened never counts.
+ */
+private fun UiRun.valueTyped(session: Session, what: String): Boolean {
+    val placed = settles("$what opened where it shows") { session.view.opening?.onModel != null || session.view.opening == null }
+    idle("$what taking the keyboard")
+    return placed && step("$what open") { session.view.opening != null } && workspace.keysOwned
+}
+
 private const val WHOLE = 30f
 private const val RECT_X = 30.0
 private const val RECT_Y = 20.0
-
-// How long a tool's value field may take to have the keyboard once the tool opens.
-private const val FOCUS_SECONDS = 1L
 
 /**
  * Sweep, as Extrude: a profile sketch picked and Sweep (the bar's button runs it): made along the sketch whose curve
@@ -185,7 +192,7 @@ internal fun UiRun.sweeps(): String? {
     val first = sweepOnce() ?: return "Sweep did not run on a profile sketch with a path starting on its plane"
     val done = step("its outcome") { session.evaluation.outcomes[first] is FeatureOutcome.Done }
     val open = session.view.operation == first
-    val typing = settles("its portion taking the keyboard", FOCUS_SECONDS) { workspace.keysOwned }
+    val typing = valueTyped(session, "its portion")
     key(KeyEvent.VK_ESCAPE, what = "Escape")
     settled(session, "the sweep taken back")
     val cancelled = first !in session.part.featurePlaces
@@ -199,7 +206,6 @@ internal fun UiRun.sweeps(): String? {
         "no value field had the keyboard as it opened".takeIf { !typing },
         "Escape did not take it back".takeIf { !cancelled },
         "Enter did not keep it and end the tool".takeIf { !kept },
-        "its path is a sketch's curves only, never edges of the model".takeIf { true },
     ).joinToString("; ").ifEmpty { null }
 }
 
@@ -261,6 +267,22 @@ internal fun UiRun.compositeBlends(): String? {
 }
 
 private const val PATH = 30.0
+
+/** Delete on a part picked takes it away and Ctrl+Z brings it back, in a new document of two parts. */
+internal fun UiRun.deletesAndUndoesBuilt(): String? {
+    val session = step("a new document of two parts") {
+        workspace.newDocument()
+        val session = workspace.front ?: fail("$name: a new document opened no part")
+        val block = ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")
+        val document = session.document.updatingPart(session.active) { it.adding("block", block).first }
+            .addingPart("Second").let { (d, p) -> d.updatingPart(p) { it.adding("block", block).first } }
+        session.changeDocument(document)
+        session.view.enterPart(null)
+        session
+    }
+    settled(session, "the document made")
+    return deletesAndUndoes(session)
+}
 
 /**
  * Tree carries in a document made for it: two assemblies, each holding a part, and two parts beside them; an assembly's

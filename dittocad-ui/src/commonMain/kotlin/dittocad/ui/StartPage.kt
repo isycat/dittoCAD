@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import dittocad.revision.BUILD_REVISION
 
 /** Marks each choice on the start page. */
 const val START_CHOICE = "start-choice"

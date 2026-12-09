@@ -7,7 +7,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import kotlin.test.Test
@@ -22,7 +21,7 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class ChoiceFitsTest {
     @Test
-    fun everyOptionReadsWholeInANarrowPanel() = runComposeUiTest {
+    fun everyOptionReadsWholeInANarrowPanel() = uiTest {
         val options = listOf("Fixed line", "X", "Y", "Z", "Construction line 12")
         setContent {
             MaterialTheme {

@@ -15,8 +15,8 @@ import dittocad.viewport.Camera
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Picking
 import java.lang.management.ManagementFactory
-import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -33,7 +33,7 @@ class ManyFacesWindowWorkTest {
     private class Plate(pockets: Int) {
         val engineRuns = Executors.newSingleThreadExecutor()
         val engines = EngineThread(deliver = { handed.add(it) }, engine = engineRuns)
-        private val handed = ConcurrentLinkedQueue<() -> Unit>()
+        private val handed = LinkedBlockingQueue<() -> Unit>()
         val session: Session
         val chamfer: FeatureId
 
@@ -69,7 +69,7 @@ class ManyFacesWindowWorkTest {
         }
 
         fun settle() {
-            while (session.evaluating || handed.isNotEmpty()) handed.poll()?.invoke() ?: Thread.sleep(1)
+            while (session.evaluating || handed.isNotEmpty()) handed.take()()
         }
 
         fun sized(step: Int) {

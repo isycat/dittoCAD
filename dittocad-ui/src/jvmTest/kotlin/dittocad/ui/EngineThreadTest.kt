@@ -10,7 +10,6 @@ import dittocad.model.document.Part
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -219,8 +218,8 @@ class EngineThreadTest {
         val ownThread = EngineThread(deliver = handedOver::put).also(made::add)
         var ranOn: String? = null
         ownThread.run({ Thread.currentThread().name }) { ranOn = it.getOrThrow() }
-        // Shown at once, or handed over when it comes, however busy the machine is; the bound only stops a hang.
-        if (ranOn == null) checkNotNull(handedOver.poll(1, TimeUnit.MINUTES)) { "nothing was handed over" }()
+        // Shown at once, or handed over when it comes, however busy the machine is.
+        if (ranOn == null) handedOver.take()()
         assertEquals(EngineThread.ENGINE, ranOn)
     }
 
@@ -239,10 +238,36 @@ class EngineThreadTest {
         for (run in asked) {
             run(traced) { kept += it }
             run({ knotsKeptLately() }) { kept += it }
-            // Each handed over as it comes, however busy the machine is; the bound only stops a hang.
-            repeat(2) { checkNotNull(handedOver.poll(1, TimeUnit.MINUTES)) { "nothing was handed over" }() }
+            // Each handed over as it comes, however busy the machine is.
+            repeat(2) { handedOver.take()() }
         }
         assertTrue(kept[0] > 0L && kept[2] > 0L, "the traced curves are kept while the work goes on: $kept")
         assertEquals(listOf(0L, 0L), listOf(kept[1], kept[3]), "nothing of a piece is kept once it is done")
+    }
+
+    /**
+     * Work behind the window, as the collision search, never holds what waits for the window to be quiet: the window
+     * is quiet while it runs, though not idle, and it ends, as idle, once handed back.
+     */
+    @Test
+    fun workBehindTheWindowLeavesItQuietButNotIdle() {
+        val behindWork = ArrayDeque<Runnable>()
+        val withBehind = EngineThread(
+            deliver = handed::addLast,
+            engine = Executor(waiting::addLast),
+            behind = Executor(behindWork::addLast),
+        )
+            .also(made::add)
+        val quietBefore = OffWindow.quiet
+        val idleBefore = OffWindow.idle
+        withBehind.runBehind({ 1 }) { }
+        assertEquals(quietBefore, OffWindow.quiet, "work behind leaves the window as quiet as it was")
+        assertTrue(!OffWindow.idle, "but not idle while it runs")
+        val seen = OffWindow.endings
+        while (behindWork.isNotEmpty()) behindWork.removeFirst().run()
+        runHanded()
+        assertTrue(OffWindow.awaitEnding(seen), "a piece that ended before the wait is an ending, never nothing left")
+        assertTrue(OffWindow.endings > seen, "its end is an ending")
+        assertEquals(idleBefore, OffWindow.idle, "and the window as idle as before")
     }
 }

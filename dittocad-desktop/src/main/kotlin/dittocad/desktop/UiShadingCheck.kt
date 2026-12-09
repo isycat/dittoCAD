@@ -44,16 +44,11 @@ private fun UiRun.zoomedOut(factor: Double): Image {
         view.frame()
         view.camera = view.camera.copy(distance = view.camera.distance * factor)
     }
-    repeat(SETTLE_FRAMES - 1) {
-        frame("the frame $factor times as far off")
-        Thread.sleep(SETTLE_MILLIS)
-    }
+    idle("the window $factor times as far off")
     return frame("the frame $factor times as far off")
 }
 
 private val ZOOMED_OUT = listOf(1.0, 3.0, 9.0, 27.0)
-private const val SETTLE_FRAMES = 40
-private const val SETTLE_MILLIS = 16L
 
 /**
  * The share of the model's pixels that must be lit above near black ([LIT]). The default material's box, seen as first

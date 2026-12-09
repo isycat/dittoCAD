@@ -14,8 +14,8 @@ import dittocad.model.document.sphere
 import dittocad.viewport.Camera
 import dittocad.viewport.FaceKey
 import java.lang.management.ManagementFactory
-import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -32,7 +32,7 @@ class TurnedViewHandlesTest {
 
         private val engineRuns = Executors.newSingleThreadExecutor()
         private val engines = EngineThread(deliver = { handed.add(it) }, engine = engineRuns)
-        private val handed = ConcurrentLinkedQueue<() -> Unit>()
+        private val handed = LinkedBlockingQueue<() -> Unit>()
         val part = made.copy(id = PartId("P1"))
         val session =
             Session(
@@ -50,7 +50,7 @@ class TurnedViewHandlesTest {
         }
 
         fun settle() {
-            while (session.evaluating || handed.isNotEmpty()) handed.poll()?.invoke() ?: Thread.sleep(1)
+            while (session.evaluating || handed.isNotEmpty()) handed.take()()
         }
 
         fun close() = engines.close()

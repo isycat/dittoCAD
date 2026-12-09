@@ -60,7 +60,7 @@ internal fun UiRun.saveAndOpen(): String {
 
 /** [file] opened as the window opens a recent file, and its tab. */
 private fun UiRun.openedFrom(files: PartFiles, file: File): Session {
-    step("opening ${file.name}", OPEN_SECONDS) {
+    step("opening ${file.name}") {
         runBlocking { files.perform(FileRequest.OpenAt(file.absolutePath)) }
         files.failure?.let { fail("$name: ${file.name} did not open: $it") }
     }
@@ -83,4 +83,3 @@ private fun block(depth: Int) = Document().updatingPart(PartId("P1")) { part ->
 
 private const val FIRST = 10
 private const val SAVED = 25
-private const val OPEN_SECONDS = 120L

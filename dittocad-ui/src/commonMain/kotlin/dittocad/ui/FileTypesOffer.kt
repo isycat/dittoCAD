@@ -4,7 +4,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** How the platform makes the dittoCAD running now the opener of dittoCAD's files on a double click, and tells whether it is. */
@@ -30,7 +29,7 @@ interface FileOpeners {
 class FileTypesOffer(
     private val preferences: Preferences,
     private val openers: FileOpeners?,
-    private val away: CoroutineDispatcher = Dispatchers.Default,
+    private val away: CoroutineDispatcher = offWindow,
 ) {
     /** What the bar asks. */
     val question = "Make this dittoCAD open ${FileOpeners.EXTENSIONS.dropLast(1).joinToString(", ") { ".$it" }} and " +

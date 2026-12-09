@@ -19,7 +19,6 @@ import dittocad.viewport.FaceKey
 import jdk.jfr.Recording
 import jdk.jfr.consumer.RecordedEvent
 import jdk.jfr.consumer.RecordingFile
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.File
 import java.lang.management.ManagementFactory
 import java.nio.file.Files
@@ -46,12 +45,11 @@ import kotlin.test.Test
  */
 @OptIn(ExperimentalTestApi::class)
 @Alone
+@AssemblyProbe
 class LargeAssemblyWorkTest {
     @Test
     fun theWindowsWorkInEachPhaseOfALargeFileCounted() {
-        val path = System.getProperty("dittocad.assemblyFile")
-        assumeTrue(!path.isNullOrBlank(), "no file given")
-        val file = File(path)
+        val file = File(checkNotNull(System.getProperty("dittocad.assemblyFile")) { "no file given: -PassemblyFile=<file>" })
         val reading = System.nanoTime()
         // A STEP file's solids read with it are handed to the window, as the app hands them: none read again.
         val opened = if (file.name.endsWith(".dittocad")) {
@@ -271,7 +269,9 @@ class LargeAssemblyWorkTest {
          */
         fun settled(start: Long = System.nanoTime(), ready: () -> Boolean = { true }): String {
             var quiet = 0
-            while (quiet < QUIET_FRAMES && System.nanoTime() - start < LIMIT_NANOS) {
+            while (quiet < QUIET_FRAMES) {
+                // A frame where something is handed over; waited for where the work behind has not handed it yet.
+                if (!handing) OffWindow.awaitAll()
                 frame()
                 quiet = if (ready() && !handing && calm()) quiet + 1 else 0
             }
@@ -407,7 +407,6 @@ class LargeAssemblyWorkTest {
         const val SAMPLES = "jdk.ExecutionSample"
         const val SHOWN = 50
         const val QUIET_FRAMES = 30
-        const val LIMIT_NANOS = 600_000_000_000L
         const val FRAMES = 60
         const val PHASES = 4
         const val FACE_STEP = 0.02

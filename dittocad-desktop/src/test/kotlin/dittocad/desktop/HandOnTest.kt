@@ -70,6 +70,31 @@ class HandOnTest {
     }
 
     /**
+     * The events' own clock counts whole ticks of the system's, about 16 ms on Windows: a steady drag whose stamps jump a
+     * tick between two events has not rested, and its move goes with the next frame drawn, not between frames (the exe's
+     * window check, 2026-12-09: 899 hand-ons against a limit of 724).
+     */
+    @Test
+    fun aClockTickInASteadyDragIsNoRest() {
+        val pace = HandOn(SCREEN)
+        var handed = 0
+        var frames = 0
+        var now = 0L
+        var frameAt = SLOW_FRAME
+        while (now < FLOOD) {
+            if (pace.kept(now, now - now % TICK) == HandOn.At.NOW) handed++.also { pace.handed(now) }
+            now += FLOOD_REPORT
+            if (now >= frameAt) {
+                frames++
+                pace.drawn()
+                if (pace.frame()) handed++.also { pace.handed(frameAt) }
+                frameAt += SLOW_FRAME
+            }
+        }
+        assertTrue(handed <= frames + 1, "$handed hand-ons in $frames frames drawn")
+    }
+
+    /**
      * The window's thread behind a flood of events (smoke-model's portable check, 2026-11-30: 794 hand-ons in 359 frames
      * drawn): what is kept goes with the frames the window draws, never between them as its thread comes free, nor again
      * from the timer kept for a window that draws none.
@@ -173,5 +198,9 @@ class HandOnTest {
         const val RENDER = 2_000_000L
         const val DISPATCH = 3_000_000L
         const val FLOOD = 1_000_000_000L
+
+        // The system clock's tick on Windows; a window drawing slower than its screen, 100 frames a second.
+        const val TICK = 15_625_000L
+        const val SLOW_FRAME = 10_000_000L
     }
 }

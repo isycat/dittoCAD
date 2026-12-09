@@ -52,12 +52,6 @@ private const val SECOND_TURN = 6.0
 /** What the tree's rows are named after a face turned by its own Turn, as RelationEdits names it. */
 private const val TURN_ROW = "Turn"
 
-/** How long a rotation or a face turn may take to show what it made. */
-internal const val TURN_SECONDS = 30L
-
-/** A frame's time, waited between frames while the GPU draws. */
-internal const val FRAME_MILLIS = 16L
-
 /** Places along an edge, as shares of it, a click to pick it is tried at: clear of its corners and the rings between. */
 internal val ALONG_EDGE = listOf(0.5, 0.3, 0.7, 0.2, 0.8)
 
@@ -72,7 +66,7 @@ internal fun UiRun.rotateVolume(): String {
     val made = step("the box as made") { boundsOf(session, box) }
     rotateFromRow(session)
     val (edge, axis) = clickAnEdge(session, box)
-    if (!settles("the size editor open on the angle", TURN_SECONDS) { session.view.editingSize != null }) {
+    if (!settles("the size editor open on the angle") { session.view.editingSize != null }) {
         fail("$name: an edge clicked with Rotate open showed no angle to type")
     }
     type(ROTATE_BY)
@@ -180,10 +174,8 @@ internal fun UiRun.boxDocument(element: String? = null): Pair<Session, BodyId> {
         session.view.camera = session.view.camera.turnedTo(StandardView.ISOMETRIC.direction)
         session.view.frame()
     }
-    val until = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(TURN_SECONDS)
-    while (!drawn(pictured("the frame of the box"))) {
-        if (System.nanoTime() > until) fail("$name: the box is not drawn within ${TURN_SECONDS}s")
-        Thread.sleep(FRAME_MILLIS)
+    if (!settles("the box drawn") { drawn(pictured("the frame of the box")) }) {
+        fail("$name: the box is not drawn, and the window has nothing left to do")
     }
     return session to box
 }

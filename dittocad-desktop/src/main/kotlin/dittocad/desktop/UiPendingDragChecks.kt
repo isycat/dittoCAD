@@ -120,7 +120,7 @@ internal fun UiRun.filletFaceInspector(): String {
             ?: fail("$name: the fillet made no face of its own")
         session.view.select(Selection.Faces(listOf(FaceKey(box.value, round))))
     }
-    if (!settles("the round face's inspector", INSPECTOR_WAIT_SECONDS) { "Area" in inspectorTexts() }) {
+    if (!settles("the round face's inspector") { "Area" in inspectorTexts() }) {
         fail("$name: the fillet's round face shows no Area: ${inspectorTexts()}")
     }
     val texts = inspectorTexts()
@@ -155,7 +155,7 @@ internal fun UiRun.sideFaceDrag(): String {
     }.firstNotNullOfOrNull { face: FaceKey -> faceMiddle(session, face)?.let { face to it } }
         ?: fail("$name: no side of the box is in view")
     clickAt(at, "the box's side")
-    if (!settles("the side's inspector", INSPECTOR_WAIT_SECONDS) { "Area" in inspectorTexts() }) {
+    if (!settles("the side's inspector") { "Area" in inspectorTexts() }) {
         fail("$name: the box's side picked shows no Area (picked ${session.view.selection})")
     }
     val extrusions = listOf("Type", "Profile", "Rectangle", "Extrusion").filter { it in inspectorTexts() }

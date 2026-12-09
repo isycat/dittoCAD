@@ -94,6 +94,8 @@ tasks.processResources {
 tasks.test {
     // Off-screen rendering only: the tests draw into images and never open a window.
     systemProperty("java.awt.headless", "true")
+    // The off-screen UI check's edits (OwnModelEditsTest) hold the sample model and every edit's own documents at once.
+    maxHeapSize = "3g"
 }
 
 // Every JVM the build starts with the app's classes finds wgpu's library where the root build puts it: started without,

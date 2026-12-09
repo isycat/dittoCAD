@@ -11,10 +11,9 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.viewport.FaceKey
 import java.lang.management.ManagementFactory
 import java.lang.ref.WeakReference
-import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.LinkedBlockingQueue
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -59,12 +58,15 @@ class StepMeshesLetGoTest {
         // The work beside and behind the engine, as placing a result for where the view stands, waited for as the engine's
         // is: work still queued there holds the step it was asked for, and its meshes, till it runs.
         val aside = Pending()
-        val handed = ConcurrentLinkedQueue<() -> Unit>()
+        val handed = LinkedBlockingQueue<() -> Unit>()
         val threads = EngineThread(deliver = { handed.add(it) }, engine = engineRuns, besides = aside, behind = aside, opening = aside)
         val session = Session(document, "blocks", null, threads)
-        val settle = {
-            while (session.evaluating || handed.isNotEmpty() || aside.busy) handed.poll()?.invoke() ?: Thread.sleep(1)
+        // The work aside is waited for till all it has queued has run, its results handed over; the engine's by what it hands over.
+        val busy = {
+            aside.ranAll()
+            session.evaluating || handed.isNotEmpty()
         }
+        val settle = { while (busy()) handed.take()() }
         settle()
         session.view.enterPart(blocks.first().id)
         settle()
@@ -97,19 +99,12 @@ class StepMeshesLetGoTest {
     /** A thread of its own that says whether any work given it is still to run or running. */
     private class Pending : Executor {
         private val runs = Executors.newSingleThreadExecutor()
-        private val waiting = AtomicInteger()
 
-        val busy: Boolean get() = waiting.get() > 0
+        override fun execute(command: Runnable) = runs.execute(command)
 
-        override fun execute(command: Runnable) {
-            waiting.incrementAndGet()
-            runs.execute {
-                try {
-                    command.run()
-                } finally {
-                    waiting.decrementAndGet()
-                }
-            }
+        /** Waits till everything queued here has run, and handed its result over. */
+        fun ranAll() {
+            runs.submit {}.get()
         }
 
         fun shutdown() = runs.shutdown()

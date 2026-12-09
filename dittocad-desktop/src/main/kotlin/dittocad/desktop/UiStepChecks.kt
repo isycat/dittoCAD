@@ -40,7 +40,7 @@ internal fun UiRun.stepRoundTrip(): String {
         kept.writeText(StepDocuments.write(plate(), KEPT, Evaluator(scripts = KotlinScripts()), STAMP, embed = true))
     }
     val solids = opened(files, plain, asked = false) { it.title == PLAIN }
-    if (!settles("the plate drawn", OPEN_SECONDS) { volumes(solids) == listOf(PLATE) }) {
+    if (!settles("the plate drawn") { volumes(solids) == listOf(PLATE) }) {
         fail("$name: the plate's plain STEP file opened as ${volumes(solids)} mm³, not one solid of $PLATE")
     }
     step("closing it") { workspace.close(Tab.Part(solids)) }
@@ -57,7 +57,7 @@ internal fun UiRun.stepRoundTrip(): String {
     ctrlHeld = true
     key(KeyEvent.VK_S, what = "Ctrl+S")
     ctrlHeld = false
-    if (!settles("the tab saved", OPEN_SECONDS) {
+    if (!settles("the tab saved") {
             !document.dirty
         }
     ) {
@@ -65,7 +65,7 @@ internal fun UiRun.stepRoundTrip(): String {
     }
     step("closing its tab") { workspace.close(Tab.Part(document)) }
     val again = opened(files, kept, asked = true) { it.place == kept.absolutePath }
-    if (!settles("the plate and the box drawn", OPEN_SECONDS) { volumes(again) == listOf(ADDED_BOX, PLATE) }) {
+    if (!settles("the plate and the box drawn") { volumes(again) == listOf(ADDED_BOX, PLATE) }) {
         fail("$name: saved and opened again, the file holds ${volumes(again)} mm³, not the box's $ADDED_BOX and the plate's $PLATE")
     }
     if (step("unsaved") { again.dirty }) fail("$name: opened again, the tab is unsaved")
@@ -85,12 +85,12 @@ private fun UiRun.opened(files: PartFiles, file: File, asked: Boolean, it: (Sess
     val open = step("the tabs open") { workspace.documents.toSet() }
     step("opening ${file.name}") { files.request(FileRequest.OpenAt(file.absolutePath)) }
     if (asked) {
-        if (!settles("asked how to open ${file.name}", OPEN_SECONDS) { boundsOfText(CONFIRMATION, OPEN_DOCUMENT) != null }) {
+        if (!settles("asked how to open ${file.name}") { boundsOfText(CONFIRMATION, OPEN_DOCUMENT) != null }) {
             fail("$name: ${file.name}, which carries its document, opened without asking")
         }
         clickAt(step("finding $OPEN_DOCUMENT") { boundsOfText(CONFIRMATION, OPEN_DOCUMENT)!!.center }, OPEN_DOCUMENT)
     }
-    if (!settles("${file.name} opened", OPEN_SECONDS) { workspace.documents.any { tab -> tab !in open && it(tab) } }) {
+    if (!settles("${file.name} opened") { workspace.documents.any { tab -> tab !in open && it(tab) } }) {
         fail("$name: ${file.name} opened no tab (${files.failure}): ${workspace.documents.map { tab -> tab.title to tab.place }}")
     }
     return step("its tab") { workspace.documents.first { tab -> tab !in open && it(tab) } }
@@ -124,4 +124,3 @@ private const val PLAIN = "plate"
 private const val KEPT = "kept"
 private const val OPEN_DOCUMENT = "Open the document"
 private const val STAMP = "2026-01-01T00:00:00Z"
-private const val OPEN_SECONDS = 120L

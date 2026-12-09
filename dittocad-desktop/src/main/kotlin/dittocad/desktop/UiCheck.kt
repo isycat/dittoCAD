@@ -37,6 +37,7 @@ import dittocad.ui.EngineThread
 import dittocad.ui.EvaluateNow
 import dittocad.ui.FileRequest
 import dittocad.ui.ModelDrawing
+import dittocad.ui.OffWindow
 import dittocad.ui.Picked
 import dittocad.ui.Placed
 import dittocad.ui.Selection
@@ -65,12 +66,12 @@ import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import java.awt.Component
 import java.awt.EventQueue
+import java.awt.Toolkit
 import java.awt.event.KeyEvent
 import java.io.File
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 import kotlin.math.abs
 import androidx.compose.ui.input.key.KeyEvent as ComposeKeyEvent
 
@@ -80,27 +81,11 @@ private const val UI_HEIGHT = 900
 /** One frame's worth of time, as the scene is told it passes. */
 private const val FRAME_NANOS = 16_000_000L
 
-/** The longest one step may take: a frame, a click, a hover or a drag step. Longer is a freeze. */
-private const val STEP_SECONDS = 10L
-
 // How many places beside the model the orbit tries before every one is found on a handle.
 internal const val HANDLE_TRIES = 40
 
-/** The longest opening a file may take. */
-private const val OPEN_SECONDS = 120L
-
-/** The longest the GPU's first frame of the model may take to show. */
-private const val SHOW_SECONDS = 30L
-
 // How many edges, longest on the screen first, the edge-chain check tries a click on.
 private const val EDGE_TRIES = 12
-
-/**
- * How long a single click on an edge is given to pick it before the next edge is tried: a pick is made in the frames
- * after the click, and one that misses, as on an edge hidden behind another part, never comes. Each try took the whole
- * [SHOW_SECONDS] on Wabeco, opened as 58 parts, and the check ran to the deploy's limit.
- */
-private const val EDGE_TRY_SECONDS = 3L
 
 /** How much nearer the eye than an edge's middle, as a share of its distance, a face may be met and the edge still be seen. */
 private const val SEEN_SLACK = 1e-4
@@ -147,9 +132,6 @@ private const val DRAWN_PIXELS = 40
 private const val PICKED_TOLERANCE = 0.1f
 private const val NAME = "Name"
 
-// Frames after a key, enough for what it opens to be laid out and take the keyboard.
-private const val KEY_FRAMES = 4
-
 /** What the window's key events come from: a component of no window, so no key of the system is ever pressed. */
 private val keySource = object : Component() {}
 
@@ -167,46 +149,52 @@ internal const val LOOK_STEP = 4
 private const val DRAG_STEPS = 12
 
 // The edits after the orbit: steps of each, how far a face is dragged each step and a chamfer's sizes, in millimetres,
-// and how long one may take, its evaluation run where the check runs.
 private const val EDIT_STEPS = 4
 private const val EDIT_DRAG = 0.2
 private const val CHAMFER_SIZE = "0.2 mm"
 private const val CHAMFER_STEP = 0.1
-private const val EDIT_SECONDS = 60L
 
 /**
  * `--ui-check <png> <file> [file ...]`: the app as the window shows it, off-screen and driven by pointer events, for
  * each file in turn: it opens, the GPU's drawing of its model shows in the viewport, a click on the model, a hover
- * across it and an orbit drag each answer within [STEP_SECONDS], and the model is still drawn after. The window's
+ * across it and an orbit drag each answer, and the model is still drawn after. The window's
  * last frame of each file is written beside [picture]. Ends 0 where every step passed, 1 with the step and file that
  * failed. The GPU draws as the app does, a frame made off the window's thread and shown when ready. No window opens,
  * no dialog shows and the system's pointer is never moved.
  */
 fun uiCheck(picture: String, files: List<String>, edits: List<String> = emptyList()): Nothing {
+    HangGuard.start("UI check")
+    val code = uiChecked(picture, files, edits)?.let { failure ->
+        System.err.println("UI check failed: $failure")
+        1
+    } ?: 0
+    Runtime.getRuntime().halt(code)
+    error("unreachable")
+}
+
+/** The UI check of [files], each with [edits] made where named, run in this process: what failed, or null where all passed. */
+fun uiChecked(picture: String, files: List<String>, edits: List<String> = emptyList()): String? {
     require(files.isNotEmpty()) { "--ui-check needs a file to open" }
     val worker = Executors.newSingleThreadExecutor { Thread(it, "ui check").apply { isDaemon = true } }
-    val code = try {
+    return try {
         Offscreen.start()
         val gpu = ReadbackImage()
         val drawing = ModelDrawing(gpu::drawMade)
         files.forEachIndexed { at, file ->
             // An edit that reads what is worked out behind the engine, as the collision search, runs with the engine on its own thread.
-            val run = UiRun(worker, drawing, file, behind = edits.any { it in BEHIND_EDITS }, standingIn = gpu::standingIn)
+            val run = UiRun(worker, drawing, file, behind = edits.any { it in BEHIND_EDITS }, pictures = gpu)
             val numbered = File(picture).numbered(at, files.size)
             // With edits named (--ui-edit), each file is opened and those edits made on it: see UiEdits.kt.
             if (edits.isEmpty()) run.check(numbered) else run.edited(numbered, edits)
         }
-        0
+        null
     } catch (failed: UiCheckFailed) {
-        System.err.println("UI check failed: ${failed.message}")
-        1
+        failed.message
     } catch (failed: IllegalStateException) {
-        System.err.println("UI check failed: ${failed.message ?: failed::class.simpleName}")
-        1
+        failed.message ?: failed::class.simpleName
+    } finally {
+        worker.shutdown()
     }
-    // A frozen step still holds the worker: the process ends without waiting for it.
-    Runtime.getRuntime().halt(code)
-    error("unreachable")
 }
 
 /** Whether the model covers enough of the middle of [image] to count as drawn. */
@@ -224,15 +212,31 @@ internal class UiRun(
     drawing: ModelDrawing,
     val file: String,
     behind: Boolean = false,
-    /** Whether the model's picture drawn last stood in for the one the window asked for, still being made. */
-    internal val standingIn: () -> Boolean = { false },
+    /** The GPU's pictures of the model, made off the window's thread: none where the model is drawn on it. */
+    private val pictures: ReadbackImage? = null,
 ) {
+    /** What the window has left to do, and its pictures of the model. */
+    internal val stillness = Stillness(pictures)
+
+    /** The window's time: what its frames are told, and what its delays and time limits end by. */
+    private val frameTime = stillness.frameTime
+
+    /** The frame made last. */
+    lateinit var lastFrame: Image
+        private set
+
     val name = File(file).name
+
+    /** The files the window reads and writes, and the ones it watches. */
+    val desktopFiles = DesktopFiles()
+
+    /** What hands the window's meshes to slicers: a check's own slicer is a program that ends once it has the file. */
+    val slicers = DesktopSlicers(sent = checkFolder("slicer").toFile())
     val workspace = Workspace(
-        documentFiles = DesktopFiles(),
+        documentFiles = desktopFiles,
         evaluations = if (behind) EngineThread() else EvaluateNow,
         modelDrawing = drawing,
-        slicerLauncher = DesktopSlicers(sent = checkFolder("slicer").toFile()),
+        slicerLauncher = slicers,
     )
     private lateinit var scene: ImageComposeScene
     private var time = 0L
@@ -249,7 +253,7 @@ internal class UiRun(
         val waited = mutableListOf<String>()
         while (selected < none + DRAWN_PIXELS && frames < SKETCH_DRAWN_FRAMES) {
             waited += step("the view as the frame waits") { "turning ${session.view.turning != null}, evaluating ${session.evaluating}" }
-            Thread.sleep(FRAME_NANOS / NANOS_PER_MILLI)
+            stillness.still()
             selected = pickedPixels(frame("a later frame with the sketch selected"))
             frames++
         }
@@ -262,13 +266,13 @@ internal class UiRun(
     fun open(): Image {
         val asked = System.nanoTime()
         workspace.opened = { println("UI check: $it") }
-        step("opening", OPEN_SECONDS) {
+        step("opening") {
             val parts = checkNotNull(workspace.files) { "The desktop opens files" }
             runBlocking { parts.perform(FileRequest.OpenAt(File(file).absolutePath)) }
             parts.failure?.let { fail("$name did not open: $it") }
-            scene = ImageComposeScene(UI_WIDTH, UI_HEIGHT, Density(1f)) { App(workspace, PictureWindow, rememberAppIcon()) }
+            scene = ImageComposeScene(UI_WIDTH, UI_HEIGHT, Density(1f), frameTime) { App(workspace, PictureWindow, rememberAppIcon()) }
         }
-        val shown = shows("the model's first frame", SHOW_SECONDS)
+        val shown = shows("the model's first frame")
         println("UI check: $name showed its model ${(System.nanoTime() - asked) / NANOS_PER_MILLI} ms after it was asked to open")
         return shown
     }
@@ -358,7 +362,7 @@ internal class UiRun(
         }
         // The window shows the frame made last until the orbit's own is made, off its thread: on a large model that
         // is several window frames later.
-        val after = shows("the model after the orbit", SHOW_SECONDS, differingFrom = before)
+        val after = shows("the model after the orbit", differingFrom = before)
             ?: fail("$name: the view did not change when orbited")
         picture.parentFile?.mkdirs()
         picture.writeBytes(checkNotNull(after.encodeToData(EncodedImageFormat.PNG)) { "no PNG encoder" }.bytes)
@@ -384,16 +388,16 @@ internal class UiRun(
         val session = workspace.front ?: return ""
         var said = ""
         val dragged = (1..EDIT_STEPS).count { i ->
-            step("face drag step $i of $EDIT_STEPS", EDIT_SECONDS) {
+            step("face drag step $i of $EDIT_STEPS") {
                 session.dragPickedFace(EDIT_DRAG)
             }.also { if (it) frame("the frame after face drag step $i") }
         }
         if (dragged > 0) said += ", dragged a face"
-        val chamfer = step("a chamfer on a picked edge", EDIT_SECONDS) { session.chamferPickedEdge(CHAMFER_SIZE) }
+        val chamfer = step("a chamfer on a picked edge") { session.chamferPickedEdge(CHAMFER_SIZE) }
         if (chamfer != null) {
             frame("the frame after the chamfer")
             repeat(EDIT_STEPS) { i ->
-                step("chamfer size ${i + 1} of $EDIT_STEPS", EDIT_SECONDS) {
+                step("chamfer size ${i + 1} of $EDIT_STEPS") {
                     // Only ever a chamfer's size: the feature is the chamfer's own, by its id.
                     session.update(chamfer) { feature ->
                         (feature.definition as? BlendFeature)?.let {
@@ -446,7 +450,7 @@ internal class UiRun(
                 press(place)
                 release(place)
             }
-            settles("an edge picked by a single click", EDGE_TRY_SECONDS) { session.view.selection is Selection.Edges }.also {
+            settles("an edge picked by a single click") { session.view.selection is Selection.Edges }.also {
                 // Long enough after it that the double click's first click is not a second click of this one.
                 time += TimeUnit.SECONDS.toNanos(1)
                 frame("a pause after trying an edge")
@@ -703,15 +707,35 @@ internal class UiRun(
         repeat(APART_FRAMES) { frame("the frame after the click on $what") }
     }
 
-    /** Frames until [done], within [seconds]; whether it came. [done] is read within a step: it makes no step itself. */
-    fun settles(what: String, seconds: Long = SHOW_SECONDS, done: () -> Boolean): Boolean {
-        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds)
-        while (System.nanoTime() < until) {
+    /**
+     * Frames until [done]; whether it came. Between frames it waits for what the window handed off its thread and the
+     * GPU's pictures of the model to come back, never for a time. Once a frame finds the window with nothing left to do,
+     * the window's time passes to the end of the delays it waits on: false where none waits, or where passing it
+     * brought no work handed back and no picture, only the same delays asked again, as a caret's blink asks them. Not
+     * [passingTime], false there at once, the delays left pending, as for a user going straight on.
+     * [done] is read within a step: it makes no step itself.
+     */
+    fun settles(what: String, passingTime: Boolean = true, done: () -> Boolean): Boolean =
+        HangGuard.waitingFor({ what }) { settling(what, passingTime, done) }
+
+    private fun settling(what: String, passingTime: Boolean, done: () -> Boolean): Boolean {
+        // The delays the window's time last passed, and the work handed back and pictures made by then.
+        var jumped: Pair<List<Long>, Pair<Long, Int>>? = null
+        while (true) {
+            val before = stillness.happened()
             frame(what)
             if (step(what, action = done)) return true
-            Thread.sleep(FRAME_NANOS / NANOS_PER_MILLI)
+            if (stillness.still() || stillness.happened() != before || step(what) { scene.hasInvalidations() }) continue
+            // Nothing the window waits for is left: where time may pass, what is asked may be what the work behind it
+            // finds, as the collisions, and its next piece is waited for, one that ended since this frame began counted
+            // too, as its result waits on the window's thread. Idle, that work is left to go on.
+            if (passingTime && OffWindow.awaitEnding(before.first)) continue
+            val waits = frameTime.waits
+            val worked = OffWindow.endings to stillness.picturesMade()
+            val due = frameTime.lastDue?.takeIf { passingTime && jumped != waits to worked } ?: return false
+            jumped = waits to worked
+            step("the window's time passed to its delays' ends") { time = maxOf(time, due) }
         }
-        return false
     }
 
     /** Every text the window shows, as its semantics read it, read within a step. */
@@ -763,7 +787,7 @@ internal class UiRun(
             if (char != KeyEvent.CHAR_UNDEFINED) send(KeyEvent.KEY_TYPED, KeyEventType.Unknown, KeyEvent.VK_UNDEFINED)
             send(KeyEvent.KEY_RELEASED, KeyEventType.KeyUp)
         }
-        repeat(KEY_FRAMES) { frame("the frame after $what") }
+        idle("the window after $what")
     }
 
     private fun press(at: Offset, button: PointerButton = PointerButton.Primary) = scene.sendPointerEvent(
@@ -794,40 +818,35 @@ internal class UiRun(
         buttons = PointerButtons(isPrimaryPressed = pressed),
     )
 
-    /** One frame, as the window would draw it next, within [STEP_SECONDS]. */
+    /** One frame, as the window would draw it next: the window's time passes a frame, its delays ending by then ended. */
     fun frame(what: String): Image = step(what) {
         time += FRAME_NANOS
-        scene.render(time)
+        frameTime.passTo(time)
+        scene.render(time).also { lastFrame = it }
     }
 
-    /** Frames until the model shows in the middle of the window, within [seconds]. */
-    private fun shows(what: String, seconds: Long): Image = checkNotNull(shows(what, seconds, differingFrom = null))
+    /** Frames until the model shows in the middle of the window. */
+    private fun shows(what: String): Image = checkNotNull(shows(what, differingFrom = null))
 
     /**
      * Frames until the model shows in the middle of the window and, where [differingFrom] is given, the window differs
-     * from it, within [seconds]; null where the model shows and the window stayed as [differingFrom] has it.
+     * from it; null where the model shows and the window, with nothing left to do, stayed as [differingFrom] has it.
      */
-    private fun shows(what: String, seconds: Long, differingFrom: Image?): Image? {
-        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds)
-        while (true) {
-            val image = frame(what)
-            val showing = covered(image) >= COVERED
-            if (showing && (differingFrom == null || !sameImage(differingFrom, image))) return image
-            if (System.nanoTime() > until) {
-                if (showing) return null
-                fail("$name: $what did not show within ${seconds}s (the viewport stays blank)")
-            }
-            Thread.sleep(FRAME_NANOS / NANOS_PER_MILLI)
-        }
+    private fun shows(what: String, differingFrom: Image?): Image? {
+        val showing = { covered(lastFrame) >= COVERED }
+        if (settles(what) { showing() && (differingFrom == null || !sameImage(differingFrom, lastFrame)) }) return lastFrame
+        if (showing()) return null
+        fail("$name: $what did not show, and the window has nothing left to do (the viewport stays blank)")
     }
 
     /**
-     * Runs [action] within [seconds], on the window's own thread once the scene is made, as the app runs everything the
-     * window does: what the engine and the work aside hand back comes on that thread too, so it never lands while a
-     * frame is being made (a frame and a handed-back result at once broke the scene's layout). A step asked for within
-     * a step runs at once, within the step that holds the thread: waiting for the thread there would wait for itself.
+     * Runs [action] on the window's own thread once the scene is made, as the app runs everything the window does:
+     * what the engine and the work aside hand back comes on that thread too, so it never lands while a frame is being
+     * made (a frame and a handed-back result at once broke the scene's layout). A step asked for within a step runs at
+     * once, within the step that holds the thread: waiting for the thread there would wait for itself. A step that
+     * never ends is the hang guard's to report ([HangGuard]).
      */
-    fun <T> step(what: String, seconds: Long = STEP_SECONDS, action: () -> T): T {
+    fun <T> step(what: String, action: () -> T): T {
         if (inStep.get()) return action()
         val stepping = {
             inStep.set(true)
@@ -838,9 +857,7 @@ internal class UiRun(
             }
         }
         return try {
-            worker.submit<T> { if (::scene.isInitialized) onWindowThread(stepping) else stepping() }.get(seconds, TimeUnit.SECONDS)
-        } catch (frozen: TimeoutException) {
-            throw UiCheckFailed("$name: $what took over ${seconds}s (frozen)", frozen)
+            worker.submit<T> { if (::scene.isInitialized) onWindowThread(stepping) else stepping() }.get()
         } catch (failed: ExecutionException) {
             throw failed.cause as? UiCheckFailed ?: UiCheckFailed("$name: $what failed: ${failed.cause}", failed)
         }
@@ -877,15 +894,18 @@ internal const val PERCENT = 100
 
 /**
  * A frame of the window drawn once the model's picture it asks for is made: frames until the picture drawn is the
- * window's own, not the one made before standing in for it, within [SHOW_SECONDS]. Read once an edit is evaluated,
- * a single frame drew the picture from before the edit (the assemblies' instance, 2026-11-30).
+ * window's own, not the one made before standing in for it, each after the picture asked is made. Read once an edit is
+ * evaluated, a single frame drew the picture from before the edit (the assemblies' instance, 2026-11-30).
  */
 internal fun UiRun.pictured(what: String): Image {
-    val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(SHOW_SECONDS)
     while (true) {
+        val made = stillness.picturesMade()
         val image = frame(what)
-        if (!standingIn() || System.nanoTime() > until) return image
-        Thread.sleep(FRAME_NANOS / NANOS_PER_MILLI)
+        if (!stillness.standingIn()) return image
+        stillness.awaitPicture()
+        // The picture asked was made and the frame still stands in: the view asked another since. One made and none
+        // asked since is drawn by the next frame.
+        if (stillness.picturesMade() == made) return image
     }
 }
 
@@ -958,4 +978,54 @@ private fun sameImage(a: Image, b: Image): Boolean {
 internal fun seen(picking: Picking, camera: Camera, point: Vec3): Boolean {
     val (ray, along) = camera.sightOf(point)
     return (picking.hitAt(ray)?.second ?: Double.POSITIVE_INFINITY) >= along - SEEN_SLACK * maxOf(1.0, abs(along))
+}
+
+/**
+ * What a check's window has left to do: the work it handed off its thread ([OffWindow]), its delays on its own time
+ * ([frameTime]), and the GPU's pictures of its model ([pictures]), made off its thread; none where it draws on its own.
+ */
+internal class Stillness(private val pictures: ReadbackImage?) {
+    /** The window's time: what its frames are told, and what its delays and time limits end by. */
+    val frameTime = FrameTime()
+
+    /** Whether the model's picture drawn last stood in for the one the window asked for, still being made. */
+    fun standingIn() = pictures?.standingIn == true
+
+    /** How many pictures of the model have been made. */
+    fun picturesMade() = pictures?.made ?: 0
+
+    /** Waits until the picture of the model asked for last is made. */
+    fun awaitPicture() {
+        pictures?.awaitMade()
+    }
+
+    /** What has happened that the window waits on, counted: the work it handed back, its delays ended, its pictures made. */
+    fun happened() = Triple(OffWindow.endings, frameTime.ended, picturesMade())
+
+    /**
+     * Waits until nothing the window handed off its thread is left, no picture of its model is being made, and its
+     * thread has run all it was handed; whether it ran anything meanwhile. Never within a step, which holds that thread.
+     */
+    fun still(): Boolean {
+        check(!inStep.get()) { "waiting for the window to be still within a step, which holds its thread" }
+        var ran = false
+        while (true) {
+            OffWindow.awaitQuiet()
+            pictures?.awaitMade()
+            var drained = 0
+            var posted = true
+            while (posted) {
+                EventQueue.invokeAndWait { posted = Toolkit.getDefaultToolkit().systemEventQueue.peekEvent() != null }
+                drained++
+            }
+            if (drained > 1) ran = true
+            pictures?.failure?.let { throw UiCheckFailed("a picture of the model failed as it was made: $it", it) }
+            if (drained == 1 && OffWindow.quiet && pictures?.busy != true) return ran
+        }
+    }
+}
+
+/** Frames until the window has nothing left to do now: all it was asked done, and drawn; its delays left pending. */
+internal fun UiRun.idle(what: String) {
+    settles(what, passingTime = false) { false }
 }

@@ -10,8 +10,8 @@ import dittocad.model.document.PartId
 import dittocad.model.document.PartPlace
 import dittocad.model.document.ProfileDefinition
 import dittocad.viewport.FaceKey
-import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
 import kotlin.test.Test
 import kotlin.test.assertNotSame
 import kotlin.test.assertSame
@@ -31,7 +31,7 @@ class DrawnAsResultsComeTest {
         val assemblies = listOf(Assembly(AssemblyId("A1"), "Assembly 1", null, place = 1))
         val places = blocks.mapIndexed { i, part -> PartPlace(part.id, listOf(i * 30.0, 0.0, 0.0)) }
         val engineRuns = Executors.newSingleThreadExecutor()
-        val handed = ConcurrentLinkedQueue<() -> Unit>()
+        val handed = LinkedBlockingQueue<() -> Unit>()
         val engines = EngineThread(deliver = { handed.add(it) }, engine = engineRuns)
         val session = Session(
             Document(parts = blocks, nextPart = 4, assemblies = assemblies, nextAssembly = 2, places = places),
@@ -39,7 +39,7 @@ class DrawnAsResultsComeTest {
             null,
             engines,
         )
-        val settle = { while (session.evaluating || handed.isNotEmpty()) handed.poll()?.invoke() ?: Thread.sleep(1) }
+        val settle = { while (session.evaluating || handed.isNotEmpty()) handed.take()() }
         settle()
         session.view.enterPart(blocks.first().id)
         settle()

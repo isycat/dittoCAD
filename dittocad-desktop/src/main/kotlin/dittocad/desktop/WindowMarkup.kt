@@ -38,39 +38,39 @@ internal fun reportMarkup(workspace: Workspace, window: Window, target: Componen
         val made = checkNotNull(workspace.front)
         made.change(made.part.adding("box", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm")).first)
     }
-    waitUntil("the box evaluated") { workspace.front?.let { !it.evaluating && it.evaluation.bodies.isNotEmpty() } == true }
+    awaitUntil("the box evaluated") { workspace.front?.let { !it.evaluating && it.evaluation.bodies.isNotEmpty() } == true }
     onWindow { target.dispatchEvent(FocusEvent(target, FocusEvent.FOCUS_GAINED)) }
     key(target, onWindow, KeyEvent.VK_F12)
-    waitUntil("the bug report open with its picture") { reporting.draft?.markup != null }
+    awaitUntil("the bug report open with its picture") { reporting.draft?.markup != null }
     val markup = checkNotNull(reporting.draft?.markup)
     val layer = findLayer(window) ?: stop("the window has no Skia layer")
     val scale = (window as? ComposeWindow)?.graphicsConfiguration?.defaultTransform?.scaleX ?: 1.0
     var picture: Rect? = null
-    waitUntil("the picture laid out") {
+    awaitUntil("the picture laid out") {
         picture = boundsOf(window) { it.tag == BUG_REPORT_SCREENSHOT }
         picture != null
     }
     val pen = boundsOf(window) { node -> node.said.any { it.startsWith(MarkupTool.PEN.title) } }
         ?: stop("the markup's bar shows no ${MarkupTool.PEN.title} button")
     click(layer, pen, scale)
-    waitUntil("the Pen chosen by its button") { reporting.style.tool == MarkupTool.PEN }
+    awaitUntil("the Pen chosen by its button") { reporting.style.tool == MarkupTool.PEN }
     val shown = checkNotNull(picture)
     drag(layer, shown, scale, from = 0.3f to 0.4f, to = 0.7f to 0.6f)
-    waitUntil("the stroke one mark") { markup.marks.map { it.kind } == listOf(MarkKind.PEN) }
+    awaitUntil("the stroke one mark") { markup.marks.map { it.kind } == listOf(MarkKind.PEN) }
     key(target, onWindow, KeyEvent.VK_Z, InputEvent.CTRL_DOWN_MASK)
-    waitUntil("Ctrl+Z taking it away") { markup.marks.isEmpty() }
+    awaitUntil("Ctrl+Z taking it away") { markup.marks.isEmpty() }
     key(target, onWindow, KeyEvent.VK_Y, InputEvent.CTRL_DOWN_MASK)
-    waitUntil("Ctrl+Y bringing it back") { markup.marks.size == 1 }
+    awaitUntil("Ctrl+Y bringing it back") { markup.marks.size == 1 }
     key(target, onWindow, KeyEvent.VK_R, char = 'r')
-    waitUntil("R choosing the Rectangle") { reporting.style.tool == MarkupTool.RECTANGLE }
+    awaitUntil("R choosing the Rectangle") { reporting.style.tool == MarkupTool.RECTANGLE }
     drag(layer, shown, scale, from = 0.2f to 0.2f, to = 0.45f to 0.35f)
-    waitUntil("a rectangle drawn") { markup.marks.map { it.kind } == listOf(MarkKind.PEN, MarkKind.RECTANGLE) }
-    Thread.sleep(SETTLE_MILLIS)
+    awaitUntil("a rectangle drawn") { markup.marks.map { it.kind } == listOf(MarkKind.PEN, MarkKind.RECTANGLE) }
+    WindowWaits.shown(workspace.modelDrawing as? dittocad.ui.ModelSurface)
     val saved = File(System.getProperty(PICTURES_PROPERTY) ?: System.getProperty("java.io.tmpdir")).also { it.mkdirs() }
         .resolve("report-markup.png")
     pictureOf(window).getOrNull()?.let { ImageIO.write(it.toAwtImage(), "png", saved) }
     repeat(ESCAPES) { if (reporting.draft != null) key(target, onWindow, KeyEvent.VK_ESCAPE) }
-    waitUntil("Escape closing the report") { reporting.draft == null && !reporting.busy }
+    awaitUntil("Escape closing the report") { reporting.draft == null && !reporting.busy }
     println(
         "Window check: $REPORT_MARKUP: the Pen's button and a drag made a stroke; Ctrl+Z and Ctrl+Y took it away and back; " +
             "R and a drag made a rectangle; Escape closed it: $saved",
@@ -132,7 +132,7 @@ private fun mouse(layer: org.jetbrains.skiko.SkiaLayer, id: Int, at: Pair<Int, I
         val button = if (id == MouseEvent.MOUSE_PRESSED || id == MouseEvent.MOUSE_RELEASED) MouseEvent.BUTTON1 else MouseEvent.NOBUTTON
         target.dispatchEvent(MouseEvent(target, id, System.currentTimeMillis(), modifiers, at.first, at.second, 1, false, button))
     }
-    Thread.sleep(MOUSE_MILLIS)
+    WindowWaits.still()
 }
 
 /** [code] pressed, typed where it types [char], and let go, with [modifiers], as the system hands a key to [target]. */
@@ -145,10 +145,8 @@ private fun key(target: Component, onWindow: (() -> Unit) -> Unit, code: Int, mo
         }
     }
     onWindow { target.dispatchEvent(KeyEvent(target, KeyEvent.KEY_RELEASED, System.currentTimeMillis(), modifiers, code, char)) }
-    Thread.sleep(MOUSE_MILLIS)
+    WindowWaits.still()
 }
 
 private const val DRAG_STEPS = 12
-private const val MOUSE_MILLIS = 40L
-private const val SETTLE_MILLIS = 500L
 private const val ESCAPES = 3

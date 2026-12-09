@@ -45,6 +45,9 @@ private const val STP = "stp"
  * each file's place its path, and every write made whole beside the file before it replaces it.
  */
 class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
+    /** The files watched and what the system has said of them ([changes]). */
+    val watch = FileWatch()
+
     override val picking: Boolean get() = picker.showing
 
     override fun pickerAction(action: PickerAction) = picker.act(action)
@@ -57,7 +60,7 @@ class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
 
     override suspend fun pickText(title: String, kind: String, extensions: List<String>): PickedText? {
         val file = picker.ask(PickerRequest(title, PickerMode.OPEN, listOf(FileType(kind, extensions))))?.toFile() ?: return null
-        return withContext(Dispatchers.IO) {
+        return withContext(offWindowFiles) {
             try {
                 PickedText(file.name, fileText(file.readBytes()))
             } catch (failed: IOException) {
@@ -66,7 +69,7 @@ class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
         }
     }
 
-    override suspend fun read(place: String): OpenedFile = withContext(Dispatchers.IO) {
+    override suspend fun read(place: String): OpenedFile = withContext(offWindowFiles) {
         val file = File(place)
         if (!file.isFile) throw FileFailure(Language.spoken.pickerNotThereAnyMore(file.path))
         try {
@@ -92,7 +95,7 @@ class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
     override suspend fun chooseProject(title: String): String? =
         picker.ask(PickerRequest(title, PickerMode.SAVE, listOf(PROJECT), ProjectFiles.ROOT))?.toString()
 
-    override suspend fun readProject(place: String): Map<String, String> = withContext(Dispatchers.IO) {
+    override suspend fun readProject(place: String): Map<String, String> = withContext(offWindowFiles) {
         val root = File(place).absoluteFile
         val folder = root.parentFile
         try {
@@ -102,7 +105,7 @@ class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
         }
     }
 
-    override suspend fun writeProject(place: String, files: Map<String, String>, gone: Set<String>?) = withContext(Dispatchers.IO) {
+    override suspend fun writeProject(place: String, files: Map<String, String>, gone: Set<String>?) = withContext(offWindowFiles) {
         val folder = File(place).absoluteFile.parentFile
         try {
             files.forEach { (at, text) -> replace(File(folder, at).also { it.parentFile.mkdirs() }, text.encodeToByteArray()) }
@@ -113,7 +116,7 @@ class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
         }
     }
 
-    override suspend fun openPiece(place: String, piece: String): ProjectPieces.Opened = withContext(Dispatchers.IO) {
+    override suspend fun openPiece(place: String, piece: String): ProjectPieces.Opened = withContext(offWindowFiles) {
         val root = File(place).absoluteFile
         val folder = root.parentFile
         try {
@@ -124,10 +127,10 @@ class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
     }
 
     override suspend fun projectOf(place: String): String? {
-        val directories = withContext(Dispatchers.IO) { generateSequence(File(place).absoluteFile.parentFile) { it.parentFile }.toList() }
+        val directories = withContext(offWindowFiles) { generateSequence(File(place).absoluteFile.parentFile) { it.parentFile }.toList() }
         for (directory in directories) {
-            val names = withContext(Dispatchers.IO) { directory.list()?.filter { it.endsWith(".${ProjectFiles.EXTENSION}") }.orEmpty() }
-            val found = withContext(Dispatchers.IO) {
+            val names = withContext(offWindowFiles) { directory.list()?.filter { it.endsWith(".${ProjectFiles.EXTENSION}") }.orEmpty() }
+            val found = withContext(offWindowFiles) {
                 ProjectFiles.rootOf(names) { name ->
                     runCatching { ProjectFiles.saysProject(headOf(File(directory, name))) }.getOrDefault(false)
                 }
@@ -155,7 +158,7 @@ class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
                 ),
             )?.toFile()
             ?: return null
-        withContext(Dispatchers.IO) {
+        withContext(offWindowFiles) {
             try {
                 replace(file, bytes)
             } catch (failed: IOException) {
@@ -175,9 +178,13 @@ class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
         val wanted = places.associateBy { File(it).absoluteFile.toPath() }
         return callbackFlow {
             val service = FileSystems.getDefault().newWatchService()
-            wanted.keys.mapNotNull { it.parent }.distinct().filter { Files.isDirectory(it) }.forEach { folder ->
+            val folders = wanted.keys.mapNotNull { it.parent }.distinct().filter { Files.isDirectory(it) }
+            folders.forEach { folder ->
                 folder.register(service, StandardWatchEventKinds.ENTRY_CREATE, StandardWatchEventKinds.ENTRY_MODIFY)
             }
+            val watched = wanted.keys.filter { it.parent in folders }
+            watch.watching(watched)
+            // Waits on the system for as long as the files are watched: never counted as work off the window's thread.
             val watching = launch(Dispatchers.IO) {
                 while (isActive) {
                     val key = try {
@@ -187,12 +194,16 @@ class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
                     }
                     val folder = key.watchable() as Path
                     key.pollEvents().mapNotNull { (it.context() as? Path)?.let(folder::resolve) }.forEach { written ->
-                        wanted[written]?.let(::trySend)
+                        wanted[written]?.let {
+                            trySend(it)
+                            watch.heard(written)
+                        }
                     }
                     key.reset()
                 }
             }
             awaitClose {
+                watch.unwatched(watched)
                 service.close()
                 watching.cancel()
             }

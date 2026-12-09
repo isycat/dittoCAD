@@ -60,8 +60,7 @@ internal fun leadingSize(definition: FeatureDefinition): SizeField? = when (defi
  * Selects [id], just made, with the value it is made around open and selected, so what is typed replaces it and Enter
  * takes it; made and valued, it is one edit to undo.
  */
-internal fun Session.made(id: FeatureId) {
-    val from = view.selection
+internal fun Session.made(id: FeatureId, from: Selection = view.selection) {
     view.select(Selection.Feature(id))
     // A tool that acts on what is picked on the model goes on taking picks as it is made: each edge, face or volume
     // clicked is added to it or taken from it, in its own edit context, until it is left (owner, 2026-11-16).

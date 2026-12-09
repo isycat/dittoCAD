@@ -66,7 +66,7 @@ internal fun UiRun.tangentPick(): String {
     }
     step("applying it") { session.applyTool() }
     step("picking the fillet") { session.view.select(Selection.Feature(session.part.features.last().id)) }
-    if (settles("no switch in the fillet's inspector", seconds = NONE_SECONDS) {
+    if (settles("no switch in the fillet's inspector") {
             switch() != null
         }
     ) {
@@ -77,6 +77,3 @@ internal fun UiRun.tangentPick(): String {
 
 // The edges of the run: the top's edge along side 0, the corner's arc, the edge along side 1.
 private const val RUN = 3
-
-// How long the inspector is given to show a switch it must not show.
-private const val NONE_SECONDS = 2L

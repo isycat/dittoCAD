@@ -232,11 +232,11 @@ class DrawingTabTest {
         onNode(hasTestTag(DRAWING_SHEET)).assertExists()
         onNode(hasTestTag(DRAWING_PANEL)).assertExists()
         assertTrue(workspace.runCommand(DrawingCommands.EXPORT_PDF))
-        waitUntil(timeoutMillis = HANDED_OFF) { files.texts.size == 1 }
+        settleUntil("the first file written") { files.texts.size == 1 }
         assertTrue(workspace.runCommand(DrawingCommands.EXPORT_DXF))
-        waitUntil(timeoutMillis = HANDED_OFF) { files.texts.size == 2 }
+        settleUntil("the second file written") { files.texts.size == 2 }
         assertTrue(workspace.runCommand(DrawingCommands.EXPORT_SVG))
-        waitUntil(timeoutMillis = HANDED_OFF) { files.texts.size == 3 }
+        settleUntil("the third file written") { files.texts.size == 3 }
         assertEquals(listOf(FileForm.PDF, FileForm.DXF, FileForm.SVG), files.forms)
         assertTrue(files.texts[0].startsWith("%PDF"))
         assertTrue("ENTITIES" in files.texts[1])
@@ -252,7 +252,7 @@ class DrawingTabTest {
         onNode(hasTestTag("$TITLE_FIELD:Number")).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals("WB-0042", session.document.drawing(id).titleBlock.number)
-        waitUntil(timeoutMillis = HANDED_OFF) { session.drawn(id)?.drawn?.drawing?.titleBlock?.number == "WB-0042" }
+        settleUntil("the title block read back") { session.drawn(id)?.drawn?.drawing?.titleBlock?.number == "WB-0042" }
         assertTrue(assertNotNull(session.drawn(id)).picture.marks.any { it is SheetMark.Text && it.text == "WB-0042" }, "on the sheet")
         session.undo()
         assertEquals("", session.document.drawing(id).titleBlock.number, "one undo takes it back")

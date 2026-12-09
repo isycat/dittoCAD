@@ -3,26 +3,27 @@ package dittocad.ui
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.v2.runComposeUiTest
-import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration
 
 /**
- * Every interface test's run: Compose's own, with a time limit that a busy machine doesn't break. Compose gives a test
- * 60 s; alone the slowest take a few seconds, but beside several checks at once one took 53 s and another ran out. A
- * test that hangs still fails, after [UI_TEST_TIME_LIMIT], and the build's per-test limit still names any that are slow.
+ * Every interface test's run: Compose's own, with no time limit of its own. A test passes or fails on what it sees,
+ * never on how long it took; one that hangs is stopped by the build's guard against hung tests, which fails it loudly.
  */
 @OptIn(ExperimentalTestApi::class)
-internal fun uiTest(block: suspend ComposeUiTest.() -> Unit) = runComposeUiTest(testTimeout = UI_TEST_TIME_LIMIT, block = block)
+internal fun uiTest(block: suspend ComposeUiTest.() -> Unit) = runComposeUiTest(testTimeout = Duration.INFINITE, block = block)
 
-/** How long one interface test may take before it counts as hung. */
-internal val UI_TEST_TIME_LIMIT = 5.minutes
+/** [uiTest] on Compose's first test run, whose effects run as they are launched: with no time limit of its own either. */
+@OptIn(ExperimentalTestApi::class)
+internal fun uiTestV1(block: suspend ComposeUiTest.() -> Unit) =
+    androidx.compose.ui.test.runComposeUiTest(testTimeout = Duration.INFINITE, block = block)
 
 /**
  * The GPU's drawing of the model for a test that looks at the model's pixels: each frame drawn on the test's thread, so
  * what is captured shows the model as it is. A viewport given no drawing draws nothing of the model.
  */
 internal fun testModelDrawing(): ModelDrawing {
-    // Skipped where there is no GPU to draw with, rather than taking the test run down with it.
-    assumeGpu()
+    // Fails where there is no GPU to draw with, naming the driver to install: never skipped.
+    requireGpu()
     val gpu = dittocad.render.ReadbackImage()
     return ModelDrawing { canvas, frame, _ -> gpu.draw(canvas, frame) }
 }

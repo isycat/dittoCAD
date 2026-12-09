@@ -1,7 +1,6 @@
 package dittocad.render
 
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -15,14 +14,12 @@ private const val THREADS = 4
 private const val FAILS_EVERY = 997
 private const val UNREADY_EVERY = 31
 
-/** The longest the whole of it may take: bounded, so a driver that stalls fails the test and does not hang it. */
-private const val LIMIT_SECONDS = 60L
-
 /**
  * Frames go on being presented whatever happens to one of them (report 398: once, on a loaded machine, a drag presented
  * no frame for 30 s). States are shown from several threads at once while presenting fails for some and finds nothing
  * to present on for others; after each burst the state shown last must come to be presented, and no burst may end with
- * the driver stalled. Counted, and bounded in time.
+ * the driver stalled. Counted, never timed: the frames' thread is waited on by a task queued behind what it has, and a
+ * show that presents nothing at all is a stall.
  */
 class FrameDriverStressTest {
     @Test
@@ -46,28 +43,37 @@ class FrameDriverStressTest {
                 (n % UNREADY_EVERY != 0).also { if (it) lastPresented.set(state) }
             },
         )
-        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(LIMIT_SECONDS)
+        // Everything queued on the frames' thread has run, including the drain a failed frame queues behind it: what a
+        // show handed it has been presented or failed, and nothing is due.
+        val presentedAll = {
+            do worker.submit {}.get() while (driver.presenting)
+        }
         var stalls = 0
         repeat(STATES / 1000) { burst ->
             val last = burst * 1000 + 999
             val done = (0 until THREADS).map { thread ->
                 showers.submit { for (state in burst * 1000 + thread until last step THREADS) driver.show(state) }
             }
-            done.forEach { it.get(LIMIT_SECONDS, TimeUnit.SECONDS) }
-            driver.show(last)
-            // The last state comes to be presented: shown again, as the window shows it at every one of its frames.
-            while (lastPresented.get() != last && System.nanoTime() < until) {
+            done.forEach { it.get() }
+            // The last state comes to be presented: shown again, as the window shows it at every one of its frames, until
+            // it is, or until a show tries no frame at all, which is the driver stalled.
+            var moved = true
+            while (lastPresented.get() != last && moved) {
+                val before = tried.get()
                 driver.show(last)
-                Thread.sleep(1)
+                presentedAll()
+                moved = tried.get() > before
             }
             if (lastPresented.get() != last) stalls++
         }
         // Shows that come faster than frames are presented are merged, so the bursts may try fewer than FAILS_EVERY frames:
         // new states one at a time until one has failed, so a failure is always among them.
         var next = STATES
-        while (driver.failures == 0 && System.nanoTime() < until) {
-            driver.show(next++)
-            Thread.sleep(1)
+        repeat(FAILS_EVERY) {
+            if (driver.failures == 0) {
+                driver.show(next++)
+                presentedAll()
+            }
         }
         showers.shutdownNow()
         worker.shutdownNow()

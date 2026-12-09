@@ -10,7 +10,7 @@ import dittocad.model.document.PartPlace
 import dittocad.model.document.ProfileDefinition
 import dittocad.viewport.FaceKey
 import java.lang.management.ManagementFactory
-import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.LinkedBlockingQueue
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -31,7 +31,7 @@ class ManyPartsFrameTest {
             }
             val places = blocks.mapIndexed { i, part -> PartPlace(part.id, listOf(i % ROW * 30.0, i / ROW * 30.0, 0.0)) }
             // Evaluated behind the window, as the app evaluates, its results handed over at the start of a frame.
-            val handed = ConcurrentLinkedQueue<() -> Unit>()
+            val handed = LinkedBlockingQueue<() -> Unit>()
             val engine = EngineThread(deliver = { handed.add(it) })
             val session = Session(Document(parts = blocks, nextPart = parts + 1, places = places), "blocks", null, engine)
             val take = {
@@ -39,7 +39,14 @@ class ManyPartsFrameTest {
                 waitForIdle()
                 generateSequence { handed.poll() }.forEach { it() }
             }
-            while (session.evaluating || handed.isNotEmpty() || session.scene.faces.isEmpty()) take()
+            // A frame for each result handed over, waited for while none has come: never a frame spun while the engine works.
+            val settle = { more: () -> Boolean ->
+                while (session.evaluating || handed.isNotEmpty() || more()) {
+                    if (handed.isEmpty()) handed.take().let { first -> first() }
+                    take()
+                }
+            }
+            settle { session.scene.faces.isEmpty() }
             val workspace = Workspace(session)
             setContent { App(workspace) }
             waitForIdle()
@@ -48,7 +55,7 @@ class ManyPartsFrameTest {
             val shown = session.view.shown.bodies.first { session.view.drawing.partOf(it.id) == blocks.first().id }
             session.view.select(FaceKey(shown.id, shown.body.faces.first()))
             val chamfer = checkNotNull(session.chamferPickedEdge("0.5 mm"))
-            while (session.evaluating || handed.isNotEmpty()) take()
+            settle { false }
             var step = 0
             val frame = {
                 step++
@@ -61,7 +68,7 @@ class ManyPartsFrameTest {
                 }
                 // What the engine made for the step handed over before the frame, as the window's frame takes it: waited
                 // for, so each frame takes the same.
-                while (session.evaluating || handed.isNotEmpty()) handed.poll()?.invoke() ?: Thread.sleep(1)
+                while (session.evaluating || handed.isNotEmpty()) handed.take()()
                 mainClock.advanceTimeByFrame()
                 waitForIdle()
             }

@@ -35,9 +35,6 @@ import java.io.File
 import java.math.BigDecimal
 import java.math.RoundingMode
 
-/** The longest an edit's evaluation may take, its meshing included, before the check calls it frozen. */
-private const val EDIT_SECONDS = 120L
-
 /** Steps a face is dragged in, and a pocket moved across a ball in. */
 private const val EDIT_STEPS = 5
 
@@ -175,7 +172,7 @@ internal fun UiRun.edited(picture: File, edits: List<String>) {
     }
     framedWhole()
     // The model's picture is drawn off the window's thread, a few frames after the view is framed on a large model.
-    if (!settles("the model drawn after the edits", EDIT_SECONDS) { drawn(pictured("the frame after the edits")) }) {
+    if (!settles("the model drawn after the edits") { drawn(pictured("the frame after the edits")) }) {
         fail("$name: the model is not drawn after the edits (${seenNow()})")
     }
     val last = frame("the frame after the edits")
@@ -246,7 +243,7 @@ private fun UiRun.ballCut(session: Session): String {
         val start = if (way.forward) floor + way.into * (-r) else floor
         return listOf(mm(start.x), mm(start.y), mm(start.z))
     }
-    val cut = step("cutting a pocket into the ball", EDIT_SECONDS) {
+    val cut = step("cutting a pocket into the ball") {
         session.add(
             "Ball cut",
             ExtrudeFeature(
@@ -260,7 +257,7 @@ private fun UiRun.ballCut(session: Session): String {
     }
     valid(session, before, "a pocket cut into the ball", made = cut)
     for (i in 1 until EDIT_STEPS) {
-        step("moving the pocket, step $i", EDIT_SECONDS) {
+        step("moving the pocket, step $i") {
             session.update(cut) { feature ->
                 feature.copy(definition = (feature.definition as ExtrudeFeature).copy(origin = at(i)))
             }
@@ -321,8 +318,8 @@ internal fun UiRun.bodyOf(session: Session, body: BodyId): Body =
 
 /** Frames until the latest edit is evaluated; what the part's problems say then. */
 internal fun UiRun.settled(session: Session, what: String): Set<String> {
-    val done = settles(what, EDIT_SECONDS) { !session.evaluating }
-    if (!done) fail("$name: $what was not evaluated within ${EDIT_SECONDS}s")
+    val done = settles(what) { !session.evaluating }
+    if (!done) fail("$name: $what was not evaluated, and the window has nothing left to do")
     return step("reading the part's problems") { session.evaluation.problems.map { it.said.toString() }.toSet() }
 }
 

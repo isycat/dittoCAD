@@ -1,59 +1,9 @@
-import com.isycat.fluent.codegen.FluentMode
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 
 // The interface, common to every platform: the desktop (dittocad-desktop) and the browser each wrap it thinly.
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.kotlin.compose)
-    id("com.isycat.fluent") version "0.2.0"
-}
-
-// Every word the interface shows comes from src/fluent/strings/<language>/*.ftl; English is the reference, and a message
-// a language lacks shows in English.
-fluent {
-    bundles.register("strings") {
-        packageName.set("dittocad.ui.l10n")
-        locale.set("en")
-        mode.set(FluentMode.SWAPPABLE)
-        useIsolating.set(false)
-    }
-}
-
-// The revision this build is made from, written into the code of every platform's build alike: the commit's short hash and
-// its time in UTC, and a plus where the worktree has edits not committed. Empty where there is no git to ask.
-fun git(vararg args: String): Provider<String> = providers
-    .exec {
-        commandLine("git", *args)
-        environment("TZ", "UTC")
-        isIgnoreExitValue = true
-    }.standardOutput.asText
-    .map { it.trim() }
-
-val revisionLabel = providers.provider {
-    runCatching {
-        val hash = git("rev-parse", "--short=8", "HEAD").get()
-        val time = git("show", "-s", "--format=%cd", "--date=format-local:%Y-%m-%d %H:%M", "HEAD").get()
-        val edited = if (git("status", "--porcelain", "--untracked-files=no").get().isEmpty()) "" else "+"
-        if (hash.isEmpty()) "" else "$hash$edited · $time UTC"
-    }.getOrDefault("")
-}
-
-val generateRevision by tasks.registering {
-    description = "Writes BuildRevision.kt: the commit this build is made from"
-    val out = layout.buildDirectory.file("generated/revision/dittocad/ui/BuildRevision.kt")
-    val label = revisionLabel
-    outputs.file(out)
-    outputs.upToDateWhen { false }
-    doLast {
-        out.get().asFile.apply {
-            parentFile.mkdirs()
-            writeText(
-                "package dittocad.ui\n\n" +
-                    "/** The commit this build is made from and its time, written by the build; empty where it could not be read. */\n" +
-                    "const val BUILD_REVISION = \"${label.get()}\"\n",
-            )
-        }
-    }
 }
 
 kotlin {
@@ -66,13 +16,16 @@ kotlin {
     }
 
     sourceSets {
-        commonMain { kotlin.srcDir(generateRevision.map { layout.buildDirectory.dir("generated/revision") }) }
         commonMain.dependencies {
             api(project(":dittocad-model"))
             api(project(":dittocad-drawing"))
             api(project(":dittocad-code-kotlin"))
             api(project(":dittocad-viewport"))
             api(project(":dittocad-constraints"))
+            // Every word the interface shows (dittocad-strings, from src/fluent/strings here).
+            api(project(":dittocad-strings"))
+            // The commit the build is made from, shown at the foot of the start page.
+            implementation(project(":dittocad-revision"))
             api(libs.compose.foundation)
             api(libs.compose.material3)
             api(libs.compose.lib)

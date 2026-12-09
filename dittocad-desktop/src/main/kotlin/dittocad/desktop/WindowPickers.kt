@@ -30,7 +30,7 @@ internal const val FILE_PICKERS = "file-pickers"
 /** How a window step acts on the window: on its thread, waiting for what it says, and stopping with why. */
 internal class WindowSteps(
     val onWindow: (() -> Unit) -> Unit,
-    val waitUntil: (String, () -> Boolean) -> Unit,
+    val awaitUntil: (String, () -> Boolean) -> Unit,
     val stop: (String) -> Nothing,
 )
 
@@ -43,7 +43,7 @@ internal class PickerWindow(
     steps: WindowSteps,
 ) {
     val onWindow = steps.onWindow
-    val waitUntil = steps.waitUntil
+    val awaitUntil = steps.awaitUntil
     val stop = steps.stop
 }
 
@@ -80,7 +80,7 @@ private fun newBox(window: PickerWindow) = with(window) {
         session = made
     }
     val box = checkNotNull(session)
-    waitUntil("the box evaluated") { !box.evaluating && box.evaluation.bodies.isNotEmpty() }
+    awaitUntil("the box evaluated") { !box.evaluating && box.evaluation.bodies.isNotEmpty() }
 }
 
 private fun save(window: PickerWindow, parts: Path) = with(window) {
@@ -89,26 +89,26 @@ private fun save(window: PickerWindow, parts: Path) = with(window) {
     val places = picker.asking?.places.orEmpty().flatMap { it.places }
     if (places.none { it.kind == PlaceKind.HOME }) stop("the save picker lists no home among its places: $places")
     keys(window, KeyEvent.VK_L, InputEvent.CTRL_DOWN_MASK)
-    waitUntil("Ctrl+L turning the location to text, taking the keyboard") { picker.asking?.editingLocation == true && workspace.keysOwned }
+    awaitUntil("Ctrl+L turning the location to text, taking the keyboard") { picker.asking?.editingLocation == true && workspace.keysOwned }
     type(window, parts.toString())
     keys(window, KeyEvent.VK_ENTER)
-    waitUntil("the typed location opening") { picker.asking?.browser?.let { it.folder == parts && !it.loading } == true }
+    awaitUntil("the typed location opening") { picker.asking?.browser?.let { it.folder == parts && !it.loading } == true }
     keys(window, KeyEvent.VK_N, InputEvent.ALT_DOWN_MASK)
-    waitUntil("Alt+N reaching the name, taking the keyboard") { picker.asking?.area == PickerArea.NAME && workspace.keysOwned }
+    awaitUntil("Alt+N reaching the name, taking the keyboard") { picker.asking?.area == PickerArea.NAME && workspace.keysOwned }
     type(window, "plate")
-    waitUntil("the name typed over, its extension kept") { picker.asking?.browser?.name == "plate.dittocad" }
+    awaitUntil("the name typed over, its extension kept") { picker.asking?.browser?.name == "plate.dittocad" }
     shoot(window, "save")
     keys(window, KeyEvent.VK_S, InputEvent.ALT_DOWN_MASK)
     val saved = parts.resolve("plate.dittocad")
-    waitUntil("Alt+S saving plate.dittocad") { !picker.showing && saved.isRegularFile() }
+    awaitUntil("Alt+S saving plate.dittocad") { !picker.showing && saved.isRegularFile() }
     println("Window check: $FILE_PICKERS: saved by Ctrl+Shift+S, Ctrl+L, Alt+N and Alt+S to $saved")
     keys(window, KeyEvent.VK_S, InputEvent.CTRL_DOWN_MASK or InputEvent.SHIFT_DOWN_MASK)
     asked(window, PickerMode.SAVE, "Ctrl+Shift+S again")
     keys(window, KeyEvent.VK_S, InputEvent.ALT_DOWN_MASK)
-    waitUntil("the replace question") { picker.asking?.browser?.choice?.replacing == saved }
+    awaitUntil("the replace question") { picker.asking?.browser?.choice?.replacing == saved }
     shoot(window, "save-replace")
     keys(window, KeyEvent.VK_R)
-    waitUntil("R replacing it") { !picker.showing }
+    awaitUntil("R replacing it") { !picker.showing }
     println("Window check: $FILE_PICKERS: saved over itself after the replace question, R answering it")
 }
 
@@ -118,25 +118,25 @@ private fun export(window: PickerWindow, parts: Path) = with(window) {
         workspace.runCommand(Commands.EXPORT)
     }
     // Shown, it takes the keyboard as it is first drawn: Enter is pressed once it has it, as a person presses it on seeing it.
-    waitUntil("the export dialog taking the keyboard") { workspace.exporting != null && workspace.keysOwned }
+    awaitUntil("the export dialog taking the keyboard") { workspace.exporting != null && workspace.keysOwned }
     keys(window, KeyEvent.VK_ENTER)
     asked(window, PickerMode.SAVE, "Export")
-    waitUntil("the export picker in the last folder") { picker.asking?.browser?.let { it.folder == parts && !it.loading } == true }
+    awaitUntil("the export picker in the last folder") { picker.asking?.browser?.let { it.folder == parts && !it.loading } == true }
     shoot(window, "export")
     onWindow { picker.asking?.dropped(listOf(parts.resolve("old").toUri().toString())) }
-    waitUntil("a dropped folder opening") { picker.asking?.browser?.folder == parts.resolve("old") }
+    awaitUntil("a dropped folder opening") { picker.asking?.browser?.folder == parts.resolve("old") }
     keys(window, KeyEvent.VK_LEFT, InputEvent.ALT_DOWN_MASK)
-    waitUntil("Alt+Left going back") { picker.asking?.browser?.folder == parts }
+    awaitUntil("Alt+Left going back") { picker.asking?.browser?.folder == parts }
     keys(window, KeyEvent.VK_N, InputEvent.ALT_DOWN_MASK)
-    waitUntil("Alt+N reaching the name") { picker.asking?.area == PickerArea.NAME && workspace.keysOwned }
+    awaitUntil("Alt+N reaching the name") { picker.asking?.area == PickerArea.NAME && workspace.keysOwned }
     type(window, "exported")
-    waitUntil("the name typed over, its extension kept") { picker.asking?.browser?.name == "exported.step" }
+    awaitUntil("the name typed over, its extension kept") { picker.asking?.browser?.name == "exported.step" }
     keys(window, KeyEvent.VK_S, InputEvent.ALT_DOWN_MASK)
     val written = parts.resolve("exported.step")
-    waitUntil("Alt+S exporting exported.step") { !picker.showing && written.isRegularFile() }
+    awaitUntil("Alt+S exporting exported.step") { !picker.showing && written.isRegularFile() }
     // A plain STEP file says in plain words what it keeps and what it leaves out, where the window shows it.
     var said: String? = null
-    waitUntil("the export saying what the file leaves out") {
+    awaitUntil("the export saying what the file leaves out") {
         said = workspace.notices.of(workspace.shown)?.text
         said?.contains(PLAIN_STEP_SAYS) == true
     }
@@ -152,40 +152,40 @@ private const val PLAIN_STEP_SAYS = "Plain STEP holds the shapes alone"
 private fun saveAsProject(window: PickerWindow, root: Path, parts: Path) = with(window) {
     onWindow { workspace.runCommand(ProjectCommands.SAVE_AS_PROJECT) }
     asked(window, PickerMode.SAVE, "Save as project")
-    waitUntil("the project picker in the last folder") { picker.asking?.browser?.let { it.folder == parts && !it.loading } == true }
+    awaitUntil("the project picker in the last folder") { picker.asking?.browser?.let { it.folder == parts && !it.loading } == true }
     shoot(window, "save-as-project")
     keys(window, KeyEvent.VK_UP, InputEvent.ALT_DOWN_MASK)
-    waitUntil("Alt+Up going up a folder") { picker.asking?.browser?.folder == root }
+    awaitUntil("Alt+Up going up a folder") { picker.asking?.browser?.folder == root }
     keys(window, KeyEvent.VK_LEFT, InputEvent.ALT_DOWN_MASK)
-    waitUntil("Alt+Left going back") { picker.asking?.browser?.folder == parts }
+    awaitUntil("Alt+Left going back") { picker.asking?.browser?.folder == parts }
     keys(window, KeyEvent.VK_ESCAPE)
-    waitUntil("Escape cancelling the project") { !picker.showing }
+    awaitUntil("Escape cancelling the project") { !picker.showing }
     println("Window check: $FILE_PICKERS: Save as project asked where its own file goes; Alt+Up, Alt+Left and Escape answered")
 }
 
 private fun open(window: PickerWindow, parts: Path) = with(window) {
     // A picker closed gives the keyboard back to the window: its shortcuts act at once.
-    waitUntil("the window's keys back after the picker closed") { !workspace.keysOwned }
+    awaitUntil("the window's keys back after the picker closed") { !workspace.keysOwned }
     keys(window, KeyEvent.VK_O, InputEvent.CTRL_DOWN_MASK)
     asked(window, PickerMode.OPEN, "Ctrl+O")
-    waitUntil("the open picker in the last folder") { picker.asking?.browser?.let { it.folder == parts && !it.loading } == true }
+    awaitUntil("the open picker in the last folder") { picker.asking?.browser?.let { it.folder == parts && !it.loading } == true }
     shoot(window, "open")
     type(window, "pla")
-    waitUntil("typing searching the folder") { picker.asking?.browser?.selected?.name == "plate.dittocad" }
+    awaitUntil("typing searching the folder") { picker.asking?.browser?.selected?.name == "plate.dittocad" }
     keys(window, KeyEvent.VK_ENTER)
-    waitUntil("Enter opening plate") { !picker.showing && workspace.front?.title == "plate" }
+    awaitUntil("Enter opening plate") { !picker.showing && workspace.front?.title == "plate" }
     println("Window check: $FILE_PICKERS: Ctrl+O, typing and Enter opened plate")
 }
 
 private fun asked(window: PickerWindow, mode: PickerMode, by: String) =
-    window.waitUntil("$by asking in the window for ${mode.name.lowercase()}") { window.picker.asking?.request?.mode == mode }
+    window.awaitUntil("$by asking in the window for ${mode.name.lowercase()}") { window.picker.asking?.request?.mode == mode }
 
 /**
  * The window's own pixels with the picker showing, saved for a person to look at: as Windows draws the window, without
  * the model's picture laid over the viewport, which would hide the picker over it.
  */
 private fun shoot(window: PickerWindow, name: String) {
-    Thread.sleep(SETTLE_MILLIS)
+    WindowWaits.shown(window.workspace.modelDrawing as? dittocad.ui.ModelSurface)
     val picture = window.picture().getOrElse { window.stop("the $name picker's picture could not be taken: ${it.message}") }
     val folder = File(System.getProperty(PICTURES_PROPERTY) ?: System.getProperty("java.io.tmpdir")).also { it.mkdirs() }
     val saved = folder.resolve("picker-$name.png")
@@ -193,8 +193,12 @@ private fun shoot(window: PickerWindow, name: String) {
     println("Window check: $FILE_PICKERS: the $name picker: ${saved.absolutePath}")
 }
 
-/** [code] pressed and let go with [modifiers], as the system hands keys over; a key that types sends what it types too. */
+/**
+ * [code] pressed and let go with [modifiers], as the system hands keys over; a key that types sends what it types too.
+ * Sent once the window has done all it was asked and drawn it, as a person presses a key on what they see.
+ */
 private fun keys(window: PickerWindow, code: Int, modifiers: Int = 0) = with(window) {
+    WindowWaits.still("the window before ${KeyEvent.getKeyText(code)}")
     val char = when (code) {
         KeyEvent.VK_ENTER -> '\n'
         KeyEvent.VK_BACK_SPACE -> '\b'
@@ -210,8 +214,9 @@ private fun keys(window: PickerWindow, code: Int, modifiers: Int = 0) = with(win
     onWindow { target.dispatchEvent(KeyEvent(target, KeyEvent.KEY_RELEASED, System.currentTimeMillis(), modifiers, code, char)) }
 }
 
-/** [text] typed a character at a time, each pressed, typed and let go as the system hands them over. */
+/** [text] typed a character at a time, each pressed, typed and let go as the system hands them over, once the window is still. */
 private fun type(window: PickerWindow, text: String) = with(window) {
+    WindowWaits.still("the window before typing $text")
     text.forEach { char ->
         val code = KeyEvent.getExtendedKeyCodeForChar(char.code)
         onWindow {
@@ -222,6 +227,3 @@ private fun type(window: PickerWindow, text: String) = with(window) {
         }
     }
 }
-
-/** How long a picker is left to draw what changed before its picture is taken, in ms. */
-private const val SETTLE_MILLIS = 400L

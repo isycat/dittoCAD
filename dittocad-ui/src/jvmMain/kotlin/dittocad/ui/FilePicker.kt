@@ -7,7 +7,6 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -32,7 +31,7 @@ enum class PickerButton { CANCEL, CONFIRM }
 class FilePicker(
     private val places: () -> List<PlaceGroup> = { placesOf(HOST_OS, RunningPlaces()) },
     private val os: HostOs = HOST_OS,
-    private val io: CoroutineContext = Dispatchers.IO,
+    private val io: CoroutineContext = offWindowFiles,
 ) {
     /** What is being asked now, shown while it waits for an answer, and where the keyboard is in it. */
     inner class Asking(

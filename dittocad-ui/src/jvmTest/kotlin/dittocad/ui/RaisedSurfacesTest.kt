@@ -11,7 +11,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import java.io.File
 import kotlin.math.abs
@@ -26,7 +25,7 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class RaisedSurfacesTest {
     @Test
-    fun aFloatingSurfaceIsOneColourFromItsMiddleToItsEdge() = runComposeUiTest {
+    fun aFloatingSurfaceIsOneColourFromItsMiddleToItsEdge() = uiTestV1 {
         setContent {
             DittoTheme {
                 Box(Modifier.background(Color(0xFFAFAFEA)).padding(40.dp).testTag(SCENE)) {

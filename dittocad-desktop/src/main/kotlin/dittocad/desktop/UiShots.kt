@@ -13,7 +13,7 @@ import java.io.File
  * `shots`: pictures of the model as opened, framed whole and [CLOSE_UP] times as far off, the latter again with the
  * face in its middle picked, at twice the window's density,
  * as a screen at 200% shows them, to compare a change before and after: in the folder `DITTOCAD_SHOTS` names, or the
- * temporary folder. Each waits [SHOT_FRAMES] frames for the model's picture, drawn off the window's thread.
+ * temporary folder. Each is the frame once the window has nothing left to draw, the model's picture drawn off the window's thread included.
  */
 internal fun UiRun.shots(): String {
     val folder = File(System.getenv(SHOTS_FOLDER) ?: System.getProperty("java.io.tmpdir")).apply { mkdirs() }
@@ -60,11 +60,15 @@ internal fun UiRun.shots(): String {
         }
         // Seen from a corner, the move handle open on what is picked.
         if (shot.from != null) step("opening Move") { workspace.runCommand(dittocad.ui.MoveCommands.MOVE) }
+        // Frames until one shows all there is: nothing ran for it, no new picture of the model came, nothing to redraw.
         var image: Image? = null
-        repeat(SHOT_FRAMES) {
-            time += SHOT_FRAME_NANOS
-            image = step("a frame at twice the density") { big.render(time) }
-            Thread.sleep(SHOT_FRAME_NANOS / NANOS_PER_MILLI)
+        HangGuard.waitingFor({ "the shot $what drawn" }) {
+            do {
+                val made = stillness.picturesMade()
+                time += SHOT_FRAME_NANOS
+                image = step("a frame at twice the density") { big.render(time) }
+                val ran = stillness.still()
+            } while (ran || stillness.picturesMade() != made || step("the scene at twice the density") { big.hasInvalidations() })
         }
         File(folder, "${File(name).nameWithoutExtension}-$what.png").also {
             it.writeBytes(checkNotNull(checkNotNull(image).encodeToData(EncodedImageFormat.PNG)).bytes)
@@ -90,7 +94,6 @@ private data class Shot(
 private const val SHOT_WIDTH = 2886
 private const val SHOT_HEIGHT = 1800
 private const val CLOSE_UP = 0.35
-private const val SHOT_FRAMES = 40
 private const val SHOT_FRAME_NANOS = 16_000_000L
 
 // The environment variable naming the folder the pictures go in.

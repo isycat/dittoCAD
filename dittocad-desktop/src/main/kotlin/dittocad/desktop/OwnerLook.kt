@@ -10,6 +10,7 @@ import dittocad.kernel.mesh.MeshCorners
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.Part
 import dittocad.model.evaluation.FeatureOutcome
+import dittocad.render.Happenings
 import dittocad.ui.CHECK_OVERLAPS
 import dittocad.ui.FileRequest
 import dittocad.ui.ModelSurface
@@ -21,14 +22,10 @@ import dittocad.ui.featureShownFor
 import dittocad.ui.holdPickedFace
 import dittocad.viewport.FaceKey
 import dittocad.viewport.InPart
-import org.jetbrains.skia.Canvas
-import org.jetbrains.skiko.SkiaLayer
-import org.jetbrains.skiko.SkikoRenderDelegate
 import java.awt.Window
 import java.io.File
 import java.util.Collections
 import java.util.IdentityHashMap
-import java.util.concurrent.atomic.AtomicInteger
 import javax.imageio.ImageIO
 
 internal const val OWNER_LOOK = "owner-look"
@@ -47,17 +44,16 @@ internal fun ownerLook(
     workspace: Workspace,
     window: Window,
     onWindow: (() -> Unit) -> Unit,
-    waitUntil: (String, () -> Boolean) -> Unit,
+    awaitUntil: (String, () -> Boolean) -> Unit,
     stop: (String) -> Nothing,
 ) {
     val file = System.getProperty(OWNER_LOOK_FILE)?.let(::File)?.takeIf { it.isFile } ?: stop("-D$OWNER_LOOK_FILE names no file")
     val surface = workspace.modelDrawing as? ModelSurface
     val folder = File(System.getProperty(PICTURES_PROPERTY) ?: System.getProperty("java.io.tmpdir")).also { it.mkdirs() }
-    val interfaceFrames = onWindowFrames(window, onWindow)
     fun picture(step: String) {
         // The interface as Compose draws it after the step, never the frame it drew last before: the picture of the
         // opened file showed the loading card over the model the GPU had drawn already.
-        interfaceFrames?.drawn(step, waitUntil)
+        WindowWaits.still(step)
         val taken = pictureOf(window) { surface?.picture() }.getOrElse { stop("$step: the window's picture: ${it.message}") }
         val saved = folder.resolve("$OWNER_LOOK-$step.png")
         check(ImageIO.write(taken.toAwtImage(), "png", saved)) { "No PNG writer" }
@@ -65,15 +61,15 @@ internal fun ownerLook(
     }
     fun settled(session: Session, what: String) {
         val before = surface?.presented ?: 0
-        waitUntil(what) { !session.evaluating }
-        surface?.let { drawn -> waitUntil("$what, drawn") { drawn.presented > before } }
+        awaitUntil(what) { !session.evaluating }
+        surface?.let { drawn -> awaitUntil("$what, drawn") { drawn.presented > before } }
     }
 
     opening(workspace, file, ::picture, onWindow, stop)
     val session = checkNotNull(workspace.front)
-    waitUntil("${file.name} made") { !session.evaluating && session.loading == null }
+    awaitUntil("${file.name} made") { !session.evaluating && session.loading == null }
     // On the screen as the opening bar says: it goes once a frame of the model is presented, not one standing in.
-    waitUntil("${file.name} on the screen") { session.view.presented }
+    awaitUntil("${file.name} on the screen") { session.view.presented }
     picture("opened")
 
     // A part with a fillet read from the file, the Plateau rond where there is one.
@@ -97,9 +93,9 @@ internal fun ownerLook(
     println("Window check: $OWNER_LOOK: the round picked shows ${if (shown == blend) "its Fillet" else "$shown, not its Fillet $blend"}")
     picture("round-picked")
 
-    dragBack(session, ::picture, onWindow, waitUntil, stop)
-    laggingDrag(session, onWindow, waitUntil, stop)
-    failureCard(session, blend, ::picture, onWindow, waitUntil)
+    dragBack(session, ::picture, onWindow, awaitUntil, stop)
+    laggingDrag(session, onWindow, awaitUntil, stop)
+    failureCard(session, blend, ::picture, onWindow, awaitUntil)
 
     onWindow { session.view.enterPart(null) }
     onWindow { session.view.select(Selection.Empty) }
@@ -109,7 +105,7 @@ internal fun ownerLook(
     settled(session, "${part.name} picked whole")
     picture("overlaps-part")
     onWindow { workspace.openSettings(CHECK_OVERLAPS) }
-    Thread.sleep(SHOW_MILLIS)
+    WindowWaits.shown(surface)
     picture("overlaps-settings")
 }
 
@@ -124,8 +120,9 @@ private fun opening(
     workspace.files?.request(FileRequest.OpenAt(file.absolutePath)) ?: stop("the desktop opens no files")
     val seen = mutableListOf<Float>()
     var next = 0f
-    val until = System.nanoTime() + OPEN_NANOS
-    while (System.nanoTime() < until) {
+    // Looked at again each time something happens in the window, until the file is open.
+    var happened = Happenings.count
+    while (true) {
         var bar: Float? = null
         var done = false
         onWindow {
@@ -141,7 +138,7 @@ private fun opening(
                 next = now + BAR_STEP
             }
         }
-        Thread.sleep(POLL_MILLIS)
+        happened = Happenings.awaitAfter(happened)
     }
     val back = seen.zipWithNext().firstOrNull { (was, now) -> now < was }
     println(
@@ -171,7 +168,7 @@ private fun dragBack(
     session: Session,
     picture: (String) -> Unit,
     onWindow: (() -> Unit) -> Unit,
-    waitUntil: (String, () -> Boolean) -> Unit,
+    awaitUntil: (String, () -> Boolean) -> Unit,
     stop: (String) -> Nothing,
 ) {
     var top: FaceKey? = null
@@ -185,24 +182,24 @@ private fun dragBack(
     }
     val face = top ?: stop("no face of the part faces up to drag")
     onWindow { session.view.select(face) }
-    waitUntil("its top picked") { !session.evaluating }
+    awaitUntil("its top picked") { !session.evaluating }
     var held: dittocad.ui.HeldFace? = null
     onWindow { held = session.holdPickedFace() }
     val drag = held ?: stop("the top picked shows no handle to drag")
     listOf("drag-past" to -height * 2, "drag-back" to BACK_UP).forEach { (step, by) ->
         onWindow { drag.to(by) }
-        waitUntil("$step made") { !session.evaluating }
-        Thread.sleep(SHOW_MILLIS)
+        awaitUntil("$step made") { !session.evaluating }
+        WindowWaits.still()
         picture(step)
         var problems = 0
         onWindow { problems = session.evaluation.problems.size }
         println("Window check: $OWNER_LOOK: $step by $by mm: $problems problems")
     }
     onWindow { drag.end() }
-    waitUntil("the drag let go") { !session.evaluating }
+    awaitUntil("the drag let go") { !session.evaluating }
     picture("drag-let-go")
     onWindow { session.undo() }
-    waitUntil("the drag undone") { !session.evaluating }
+    awaitUntil("the drag undone") { !session.evaluating }
 }
 
 /**
@@ -213,7 +210,7 @@ private fun dragBack(
 private fun laggingDrag(
     session: Session,
     onWindow: (() -> Unit) -> Unit,
-    waitUntil: (String, () -> Boolean) -> Unit,
+    awaitUntil: (String, () -> Boolean) -> Unit,
     stop: (String) -> Nothing,
 ) {
     fun top(): Pair<FaceKey, Vec3>? = session.scene.faces.filter { key ->
@@ -226,15 +223,15 @@ private fun laggingDrag(
     val (face, from) = before ?: stop("no face of the part faces up to drag")
     val normal = face.face.normalAt(from)
     onWindow { session.view.select(face) }
-    waitUntil("its top picked") { !session.evaluating }
+    awaitUntil("its top picked") { !session.evaluating }
     var meshed: List<MeshCorners> = emptyList()
     onWindow { meshed = meshOf(face.body).map { it.triangles } }
     var held: dittocad.ui.HeldFace? = null
     onWindow { held = session.holdPickedFace() }
     val drag = held ?: stop("the top picked shows no handle to drag")
     onWindow { drag.to(BACK_UP / LAGGING_STEPS) }
-    waitUntil("the first step made") { !session.evaluating }
-    Thread.sleep(SHOW_MILLIS)
+    awaitUntil("the first step made") { !session.evaluating }
+    WindowWaits.still()
     onWindow {
         val kept = meshed.toCollection(Collections.newSetFromMap(IdentityHashMap()))
         val faces = meshOf(face.body)
@@ -243,8 +240,8 @@ private fun laggingDrag(
     }
     for (step in 2..LAGGING_STEPS) onWindow { drag.to(BACK_UP * step / LAGGING_STEPS) }
     onWindow { drag.end() }
-    waitUntil("the lagging drag let go") { !session.evaluating }
-    Thread.sleep(SHOW_MILLIS)
+    awaitUntil("the lagging drag let go") { !session.evaluating }
+    WindowWaits.still()
     var after: Vec3? = null
     var problems = 0
     onWindow {
@@ -255,7 +252,7 @@ private fun laggingDrag(
     val asked = "$LAGGING_STEPS steps run ahead of their evaluation to $BACK_UP mm"
     println("Window check: $OWNER_LOOK: $asked ended $moved mm up, $problems problems")
     onWindow { session.undo() }
-    waitUntil("the lagging drag undone") { !session.evaluating }
+    awaitUntil("the lagging drag undone") { !session.evaluating }
 }
 
 /** The fillet made far too large, its failure's card shown beside the inspector's buttons, then undone. */
@@ -264,17 +261,17 @@ private fun failureCard(
     blend: dittocad.model.document.FeatureId,
     picture: (String) -> Unit,
     onWindow: (() -> Unit) -> Unit,
-    waitUntil: (String, () -> Boolean) -> Unit,
+    awaitUntil: (String, () -> Boolean) -> Unit,
 ) {
     onWindow {
         session.change(session.part.updating(blend) { it.copy(definition = (it.definition as BlendFeature).copy(size = TOO_LARGE)) })
         session.view.select(Selection.Feature(blend))
     }
-    waitUntil("the fillet too large made") { !session.evaluating }
-    Thread.sleep(SHOW_MILLIS)
+    awaitUntil("the fillet too large made") { !session.evaluating }
+    WindowWaits.still()
     picture("failure-card")
     onWindow { session.undo() }
-    waitUntil("the fillet as it was") { !session.evaluating }
+    awaitUntil("the fillet as it was") { !session.evaluating }
 }
 
 private const val PLATEAU = "plateau"
@@ -283,38 +280,3 @@ private const val UPWARD = 0.99
 private const val BACK_UP = 5.0
 private const val LAGGING_STEPS = 12
 private const val BAR_STEP = 0.2f
-private const val POLL_MILLIS = 20L
-private const val SHOW_MILLIS = 700L
-private const val OPEN_NANOS = 180_000_000_000L
-
-/**
- * Counts the frames Compose draws [window]'s interface in, so a picture waits for one drawn after what it shows: the
- * interface's own picture is the frame it drew last, which may be from before the step. Null where the window has no
- * layer of Compose's.
- */
-private fun onWindowFrames(window: Window, onWindow: (() -> Unit) -> Unit): InterfaceFrames? {
-    var made: InterfaceFrames? = null
-    onWindow { made = findLayer(window)?.let(::InterfaceFrames) }
-    return made
-}
-
-private class InterfaceFrames(private val layer: SkiaLayer) {
-    private val count = AtomicInteger()
-
-    init {
-        val drawing = layer.renderDelegate
-        layer.renderDelegate = object : SkikoRenderDelegate {
-            override fun onRender(canvas: Canvas, width: Int, height: Int, nanoTime: Long) {
-                drawing?.onRender(canvas, width, height, nanoTime)
-                count.incrementAndGet()
-            }
-        }
-    }
-
-    /** Has the interface drawn again, asked on the window's thread as [waitUntil] looks, till a frame begun after this call. */
-    fun drawn(what: String, waitUntil: (String, () -> Boolean) -> Unit) {
-        // A frame being drawn as this is called may have begun before the step: the one after it is waited for.
-        val before = count.get()
-        waitUntil("$what, the interface drawn") { (count.get() >= before + 2).also { done -> if (!done) layer.needRedraw() } }
-    }
-}

@@ -3,7 +3,6 @@ package dittocad.ui
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asSkiaBitmap
 import dittocad.model.document.DocumentFormat
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
@@ -40,7 +39,7 @@ class ReportFolders(
     override val defaultFolder: String,
     private val version: String,
     private val errors: Path?,
-    private val io: CoroutineContext = Dispatchers.IO,
+    private val io: CoroutineContext = offWindowFiles,
     private val take: () -> Result<ImageBitmap>,
 ) : BugReportPlace {
     override suspend fun capture(): Result<ImageBitmap> = withContext(io) { take() }

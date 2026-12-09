@@ -64,12 +64,22 @@ val lint by tasks.registering {
 }
 
 /**
- * The longest one test may run, on the JVM or in V8. The slowest takes about 40 s in V8 on a quiet machine, but up to
- * 160 s while several checks share it, so the 60 s that catches a runaway test alone is scaled: by 5 unless
- * -PtestTimeScale= or DITTOCAD_TEST_TIME_SCALE says otherwise (1 on a quiet machine).
+ * How long a test runs before it is taken as hung, on the JVM, and how long a whole test task runs before it is: a guard
+ * that fails loudly, naming the test, where a test would otherwise never end. It never decides a pass: a test's result
+ * is its assertions on what it counted, never how long it took, and the guards stand far past any test's work.
  */
-val testTimeLimitSeconds = 60.0 *
-    (providers.gradleProperty("testTimeScale").orElse(providers.environmentVariable("DITTOCAD_TEST_TIME_SCALE")).orNull?.toDouble() ?: 5.0)
+val testHungAfter: java.time.Duration = java.time.Duration.ofMinutes(30)
+val testTaskHungAfter: java.time.Duration = java.time.Duration.ofHours(3)
+
+/**
+ * The JUnit tags of the probes, each run only when given what it measures: the property or environment variable that
+ * gives it, by tag.
+ */
+val probeInputs = mapOf(
+    "probe-assembly" to "assemblyFile",
+    "probe-click" to "clickPart",
+    "probe-sweep" to "DITTOCAD_SWEEP",
+)
 
 /** The JUnit tag of the tests [apart] runs each in a JVM of its own. */
 val aloneTag = "alone"
@@ -297,8 +307,12 @@ subprojects {
     // detekt 1.23 reads class files no newer than JVM 22, the newest its Kotlin compiler knows; the code is compiled for 25.
     tasks.withType<Detekt>().configureEach { jvmTarget = "22" }
 
+    // Probes measure a file or a sweep they are given and fail nothing (AssemblyProbe, ClickProbe and SweepProbe in the tests): they run only when given
+    // it, never in the suite, where one given nothing would count as passed having done nothing.
+    val notGiven = probeInputs.filterValues { !providers.gradleProperty(it).isPresent && !providers.environmentVariable(it).isPresent }.keys
     tasks.withType<Test>().configureEach {
         useJUnitPlatform()
+        (options as org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions).excludeTags(*notGiven.toTypedArray())
         maxHeapSize = "1g"
         // A test's temporary files go in the build's own folder, emptied as its tests start, never the system's
         // temporary folder, where nothing takes them away (owner, 2026-12-02).
@@ -340,23 +354,12 @@ subprojects {
         }
     }
 
-    // V8 runs one test at a time and nothing can stop one, so a test that ran too long fails its task once the reports are in.
-    tasks.withType<AbstractTestTask>().configureEach {
-        val results = reports.junitXml.outputLocation
-        val limit = testTimeLimitSeconds
-        doLast {
-            val slow = results.get().asFile.listFiles { file -> file.extension == "xml" }.orEmpty().flatMap { report ->
-                val cases = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(report).getElementsByTagName("testcase")
-                (0 until cases.length).map { cases.item(it).attributes }.mapNotNull { test ->
-                    val seconds = test.getNamedItem("time")?.nodeValue?.toDoubleOrNull() ?: return@mapNotNull null
-                    (seconds to "${test.getNamedItem("classname").nodeValue}.${test.getNamedItem("name").nodeValue}").takeIf { seconds > limit }
-                }
-            }.sortedByDescending { it.first }
-            if (slow.isNotEmpty()) {
-                throw GradleException(slow.joinToString("\n", "No test may run longer than ${limit}s:\n") { (seconds, test) -> "$test ran ${seconds}s" })
-            }
-        }
+    // A test that never ends fails, named, instead of holding the build: on the JVM the test is interrupted where it waits,
+    // and a task still running past its guard, as V8 running one test that never ends, is stopped.
+    tasks.withType<Test>().configureEach {
+        systemProperty("junit.jupiter.execution.timeout.default", "${testHungAfter.toMinutes()} m")
     }
+    tasks.withType<AbstractTestTask>().configureEach { timeout.set(testTaskHungAfter) }
 
     @OptIn(ExperimentalWasmDsl::class)
     plugins.withType<D8Plugin> { the<D8EnvSpec>().installationDirectory.set(tools.map { it.dir("d8") }) }

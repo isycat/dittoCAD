@@ -6,6 +6,8 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -64,6 +66,32 @@ class EngineThread(
 
     override fun close() {
         listOf(engine, besides, behind, opening).distinct().forEach { (it as? ExecutorService)?.shutdownNow() }
+        // What was dropped unrun is work off the window's thread no longer.
+        repeat(pending.getAndSet(0)) { OffWindow.end() }
+        repeat(pendingBehind.getAndSet(0)) { OffWindow.end(behind = true) }
+    }
+
+    /** The work asked of these threads and not yet handed back ([OffWindow]): the window's, and that behind it. */
+    private val pending = AtomicInteger()
+    private val pendingBehind = AtomicInteger()
+
+    /**
+     * Counts the work [hand] hands off as begun, [behind] the window's where so; where the threads refuse it (an engine
+     * closed), as ended again at once.
+     */
+    private inline fun <R> handingOff(behind: Boolean = false, hand: () -> R): R {
+        (if (behind) pendingBehind else pending).incrementAndGet()
+        OffWindow.begin(behind)
+        try {
+            return hand()
+        } catch (refused: RejectedExecutionException) {
+            handedBack(behind)
+            throw refused
+        }
+    }
+
+    private fun handedBack(behind: Boolean = false) {
+        if ((if (behind) pendingBehind else pending).getAndUpdate { maxOf(0, it - 1) } > 0) OffWindow.end(behind)
     }
 
     // Half the processors, the rest left to the engine and the view, and no more than four: each holds copies of the
@@ -75,15 +103,21 @@ class EngineThread(
     // On the engine's own thread, which then has kotl's script library set up and the evaluator warm for the first file.
     override val warming: Evaluations = object : Evaluations {
         override fun <T : Any> run(work: () -> T, done: (Result<T>) -> Unit) {
-            CompletableFuture.supplyAsync({ ended(work) }, engine).thenAccept { result -> deliver { done(result) } }
+            handingOff { CompletableFuture.supplyAsync({ ended(work) }, engine) }.whenComplete { result, _ ->
+                try {
+                    result?.let { deliver { done(it) } }
+                } finally {
+                    handedBack()
+                }
+            }
         }
     }
 
     // The threads behind everything else live as long as the app, idle between pieces: each lets go of what a piece
     // kept for the asks after it, where a collision search's last pieces were held through the buggy's rest, 20 MB.
-    override fun <T : Any> runBehind(work: () -> T, done: (T) -> Unit) = handed(forgetting(work), done, behind)
+    override fun <T : Any> runBehind(work: () -> T, done: (T) -> Unit) = handed(forgetting(work), done, behind, isBehind = true)
 
-    override fun <T : Any> runOpeningBehind(work: () -> T, done: (T) -> Unit) = handed(forgetting(work), done, opening)
+    override fun <T : Any> runOpeningBehind(work: () -> T, done: (T) -> Unit) = handed(forgetting(work), done, opening, isBehind = true)
 
     private fun <T : Any> forgetting(work: () -> T): () -> T = {
         try {
@@ -93,20 +127,25 @@ class EngineThread(
         }
     }
 
-    private fun <T : Any> handed(work: () -> T, done: (T) -> Unit, on: Executor) {
-        CompletableFuture.supplyAsync(work, on).whenComplete { value, failure ->
-            deliver {
-                if (failure != null) throw failure.cause ?: failure
-                done(value)
+    private fun <T : Any> handed(work: () -> T, done: (T) -> Unit, on: Executor, isBehind: Boolean = false) {
+        handingOff(isBehind) { CompletableFuture.supplyAsync(work, on) }.whenComplete { value, failure ->
+            try {
+                deliver {
+                    if (failure != null) throw failure.cause ?: failure
+                    done(value)
+                }
+            } finally {
+                handedBack(isBehind)
             }
         }
     }
 
     private fun <T : Any> start(work: () -> T, done: (Result<T>) -> Unit, apart: Boolean, latest: AtomicLong) {
         val ticket = latest.incrementAndGet()
-        val result = CompletableFuture.supplyAsync({ if (latest.get() == ticket) ended(work) else null }, engine)
+        val result = handingOff { CompletableFuture.supplyAsync({ if (latest.get() == ticket) ended(work) else null }, engine) }
         // Done already only where the engine runs work as it is given it, as a test's does.
         if (!apart && result.isDone && !result.isCompletedExceptionally) {
+            handedBack()
             result.join()?.let(done)
             return
         }
@@ -114,12 +153,16 @@ class EngineThread(
         // that was under way when superseded is handed over still, newer than what is shown: a drag's result follows it.
         val stands = { apart || latest.get() == ticket }
         result.whenComplete { value, failure ->
-            if (stands() && (value != null || failure != null)) {
-                deliver {
-                    // What is no exception, as memory running out, is the UI thread's to raise.
-                    if (failure != null) throw failure.cause ?: failure
-                    if (stands()) value?.let(done)
+            try {
+                if (stands() && (value != null || failure != null)) {
+                    deliver {
+                        // What is no exception, as memory running out, is the UI thread's to raise.
+                        if (failure != null) throw failure.cause ?: failure
+                        if (stands()) value?.let(done)
+                    }
                 }
+            } finally {
+                handedBack()
             }
         }
     }

@@ -7,8 +7,8 @@ import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Part
 import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
-import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -26,7 +26,7 @@ class RowsListedAgainTest {
         }
         val assemblies = (1..2).map { Assembly(AssemblyId("A$it"), "Assembly $it", null, place = it) }
         val engineRuns = Executors.newSingleThreadExecutor()
-        val handed = ConcurrentLinkedQueue<() -> Unit>()
+        val handed = LinkedBlockingQueue<() -> Unit>()
         val engines = EngineThread(deliver = { handed.add(it) }, engine = engineRuns)
         val session = Session(
             Document(parts = parts, nextPart = 5, assemblies = assemblies, nextAssembly = 3),
@@ -34,7 +34,7 @@ class RowsListedAgainTest {
             null,
             engines,
         )
-        val settle = { while (session.evaluating || handed.isNotEmpty()) handed.poll()?.invoke() ?: Thread.sleep(1) }
+        val settle = { while (session.evaluating || handed.isNotEmpty()) handed.take()() }
         settle()
         session.view.enterPart(PartId("P1"))
         settle()

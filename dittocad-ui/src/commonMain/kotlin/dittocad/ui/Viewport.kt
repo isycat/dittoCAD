@@ -95,7 +95,6 @@ import dittocad.viewport.inPart
 import dittocad.viewport.lockedAbout
 import dittocad.viewport.standingAlong
 import dittocad.viewport.standingAt
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
@@ -137,10 +136,10 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         val picking = remember(shown) { lastPicks.pickingOf(shown) }
         val pickables = remember(shown) { lastPicks.pickablesOf(shown) }
         // What the pointer looks things up in, made off the window's thread as the scene arrives.
-        LaunchedEffect(pickables) { withContext(Dispatchers.Default) { pickables.warm() } }
-        LaunchedEffect(picking) { withContext(Dispatchers.Default) { picking.warm { isActive } } }
+        LaunchedEffect(pickables) { withContext(offWindow) { pickables.warm() } }
+        LaunchedEffect(picking) { withContext(offWindow) { picking.warm { isActive } } }
         val snaps = remember(shown) { lastPicks.snapsOf(shown) }
-        LaunchedEffect(snaps) { withContext(Dispatchers.Default) { snaps.warm { isActive } } }
+        LaunchedEffect(snaps) { withContext(offWindow) { snaps.warm { isActive } } }
         // What the pointer is on, by the one pick a click makes there: lit as the click would pick it.
         val pointerOn = session.view.hovering
         // What the list under a held press points at is lit as the pointer on the model lights it.
@@ -410,6 +409,14 @@ private fun SizesAndHandles(
         // All a value box on the model takes live is one edit; Escape takes it all back, leaving nothing to undo.
         opened = session.typed::begin,
         closed = session.typed::end,
+        still = session.view.turning == null,
+        // A value just made opens in the inspector where its size has nowhere to stand on the model.
+        unplaced = {
+            // Let go on the model first: that lets go of what was just made too, which opens again in the inspector.
+            val opening = session.view.opening
+            session.view.editingSize = null
+            opening?.takeIf { it.onModel == true }?.let { session.view.opening = it.copy(onModel = false) }
+        },
     )
     session.view.reaching?.let { waiting ->
         // Ctrl taken or let go, or the view moved, with the pointer still: where a click would go is found again.

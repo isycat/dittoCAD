@@ -35,6 +35,8 @@ internal class OrbitLog(
     private val waitMillis: Long = 400L,
     private val apartMillis: Long = 1_000L,
     private val most: Long = MOST_BYTES,
+    /** The clock lines are kept apart by, in nanoseconds: the system's, or a test's own. */
+    private val clock: () -> Long = System::nanoTime,
 ) : OrbitStartLog {
     private val file: File = folder.resolve(ORBITS).also { Files.createDirectories(folder) }.toFile()
     private val before: Path = folder.resolve(ORBITS_BEFORE)
@@ -54,10 +56,6 @@ internal class OrbitLog(
     // On the log's thread: when the last line was written, and how many drags went unlogged since.
     private var lastLine = Long.MIN_VALUE / 2
     private var unlogged = 0
-
-    /** How many lines have been written, for a test to read. */
-    @Volatile var written = 0
-        private set
 
     override fun pressed() {
         pressedAt = System.nanoTime()
@@ -93,7 +91,7 @@ internal class OrbitLog(
         val (orbit, at, behind) = Triple(start.orbit, start.at, start.behind)
         val (press, left, moved) = start.nanos
         val gc = start.gc
-        val now = System.nanoTime()
+        val now = clock()
         if (now - lastLine < apartMillis * NANOS_IN_MILLI) {
             unlogged++
             return
@@ -109,8 +107,15 @@ internal class OrbitLog(
         runCatching {
             if (file.exists() && file.length() > most) Files.move(file.toPath(), before, StandardCopyOption.REPLACE_EXISTING)
             file.appendText(text + System.lineSeparator())
-            written++
         }
+    }
+
+    /**
+     * Waits until every line asked for so far has been written or counted as unlogged: a flush queued as long after now
+     * as a line waits for its frame, so it runs after every line already asked for.
+     */
+    internal fun awaitWritten() {
+        writer.schedule({}, waitMillis, TimeUnit.MILLISECONDS).get()
     }
 
     /** How many garbage collections there have been, and how long they took in all, in milliseconds. */

@@ -8,16 +8,15 @@ import dittocad.model.document.ProfileDefinition
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * Owner report 516: a part imported from another document stays linked to it, is refreshed from afar, is not editable
@@ -115,8 +114,8 @@ class DocumentImportUiTest {
         return session.document.parts.last().id
     }
 
-    /** Waits, with no bound but the test's own, until [done] holds, the window's work going on meanwhile. */
-    private suspend fun until(done: () -> Boolean) = withTimeout(WAIT) {
+    /** Lets the window's work on this thread go on until [done] holds: everything here runs on the test's one thread. */
+    private suspend fun until(done: () -> Boolean) {
         while (!done()) yield()
     }
 
@@ -133,11 +132,10 @@ class DocumentImportUiTest {
         val serving = launch { partFiles.serve() }
         val watching = launch { partFiles.watchImports() }
         files.stored["bracket.dittocad"] = bracket("25 mm")
-        // Said until the watch has started to listen.
-        until {
-            files.written.tryEmit("bracket.dittocad")
-            session.document.part(id).features.size == 1 && depthOf(id) == 25.0
-        }
+        // Said once the watch listens.
+        files.written.subscriptionCount.first { it > 0 }
+        files.written.emit("bracket.dittocad")
+        until { session.document.part(id).features.size == 1 && depthOf(id) == 25.0 }
         watching.cancel()
         serving.cancel()
     }
@@ -242,6 +240,5 @@ class DocumentImportUiTest {
     private companion object {
         const val WRITES = 8
         const val STAMP = "2026-01-01T00:00:00Z"
-        val WAIT = 60.seconds
     }
 }

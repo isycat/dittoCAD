@@ -39,10 +39,8 @@ internal fun UiRun.ballOneFace(): String {
         session.view.camera = session.view.camera.turnedTo(StandardView.ISOMETRIC.direction)
         session.view.frame()
     }
-    val until = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(TURN_SECONDS)
-    while (!drawn(pictured("the frame of the ball"))) {
-        if (System.nanoTime() > until) fail("$name: the ball is not drawn within ${TURN_SECONDS}s")
-        Thread.sleep(FRAME_MILLIS)
+    if (!settles("the ball drawn") { drawn(pictured("the frame of the ball")) }) {
+        fail("$name: the ball is not drawn, and the window has nothing left to do")
     }
     val bounds = modelViewBounds()
     val places = step("places on the ball in view") {

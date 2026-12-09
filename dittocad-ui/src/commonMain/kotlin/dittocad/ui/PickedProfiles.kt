@@ -15,6 +15,8 @@ import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.levelFor
 import dittocad.model.evaluation.linkTo
 import dittocad.viewport.FaceKey
+import kotlin.math.abs
+import kotlin.math.sign
 
 /**
  * Profiles picked together, however each was picked: sketches whole and regions of them, from the elements panel or on
@@ -130,5 +132,22 @@ internal fun Session.sweepProfiles(picked: PickedProfiles, sweep: Sweep) {
         view.pickingCurves = CurvePicking(ids.first(), ids.drop(1), madeAt = historyLength)
         return
     }
-    madeWhole(ids, from)
+    // One made opens as anything made does, its value open to type over, seen so it shows; several are made whole.
+    val one = ids.singleOrNull() ?: return madeWhole(ids, from)
+    made(one, from)
+    picked.sketches.singleOrNull()?.first?.let(::turnOffSquare)
 }
+
+/**
+ * Looked at square on, as a sketch is drawn, what is swept from [sketch] would show as its outline, its depth and the
+ * handle that drags it pointing at the eye: the view turns three-quarters about the sketch, on the side it was seen from.
+ */
+internal fun Session.turnOffSquare(sketch: FeatureId) {
+    evaluation.sketches[sketch]?.frame?.let { frame ->
+        val towards = view.camera.facing dot frame.z
+        if (abs(towards) > SQUARE_ON) view.turning = frame.x - frame.y + frame.z * sign(towards)
+    }
+}
+
+// A view this nearly along a sketch's normal looks at it square on.
+private const val SQUARE_ON = 0.97

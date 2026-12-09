@@ -54,7 +54,7 @@ internal fun UiRun.spaceSketch(): String {
     if (linked != free) {
         fail("$name: the points at ${drawn().points} (clicked at $top and $side) are not each linked to their face: $linked")
     }
-    if (!settles("fully defined said", INSPECTOR_WAIT_SECONDS) { DEFINED in inspectorTexts() }) {
+    if (!settles("fully defined said") { DEFINED in inspectorTexts() }) {
         fail("$name: the sketch's inspector says ${inspectorTexts()}, not $DEFINED")
     }
     return "a line drawn in 3D clicked from a box's top to a side, its two free points each linked to its face; $DEFINED"

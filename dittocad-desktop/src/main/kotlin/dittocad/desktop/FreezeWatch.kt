@@ -41,6 +41,8 @@ internal class FreezeWatch(
     private val sampleAfter: Long = 100L,
     private val sampleEvery: Long = 5L,
     private val sampledFrom: Long = 250L,
+    /** Told each time the window's thread answers a note, a freeze is written, and a hold's samples are: a test waits on it. */
+    private val heard: (Heard) -> Unit = {},
 ) : AutoCloseable {
     private val file: File = folder.resolve(FREEZES).also {
         Files.createDirectories(folder)
@@ -87,6 +89,7 @@ internal class FreezeWatch(
             }
             if (handed.isFailure) return
             waitedOut(start)
+            heard(Heard.ANSWERED)
             sleep(askEvery)
         }
     }
@@ -119,6 +122,7 @@ internal class FreezeWatch(
         }
         if (held >= sampledFrom && samples.count > 0) {
             append(samples.told("=== ${Instant.now()} window thread held $held ms; collector ${collected() - gcAtAsk} ms of it"))
+            heard(Heard.SAMPLED)
         }
     }
 
@@ -150,6 +154,7 @@ internal class FreezeWatch(
         }
         append(text)
         told++
+        heard(Heard.TOLD)
         System.err.println("${Instant.now()} window thread held $held ms: every thread's stack written to ${file.path}")
     }
 
@@ -168,6 +173,9 @@ internal class FreezeWatch(
         const val CLOSING = 1_000L
     }
 }
+
+/** What a [FreezeWatch] has done: a note answered, a freeze's stacks written, a hold's samples written. */
+internal enum class Heard { ANSWERED, TOLD, SAMPLED }
 
 /** Where a held window thread's stack was found, sample by sample: by each of our methods, and by the frame it stood in. */
 private class HeldSamples {

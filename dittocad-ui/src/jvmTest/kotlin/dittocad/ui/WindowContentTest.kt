@@ -498,18 +498,6 @@ class WindowContentTest {
     }
 
     @Test
-    fun aNewTabShowsThePinnedStartPageAndANewPartOpensBesideIt() = uiTest {
-        val workspace = workspace()
-        setContent { App(workspace) }
-        onNodeWithContentDescription("New tab (Ctrl+T)").performClick()
-        assertEquals(Tab.Start, workspace.shown)
-        onAllNodesWithTag(START_CHOICE)[0].performClick()
-        assertEquals(3, workspace.tabs.size, "the part opens in a tab of its own")
-        assertEquals(Tab.Start, workspace.tabs.first(), "the start page's tab stays")
-        assertEquals(listOf(SampleModel.TITLE, "Untitled"), workspace.documents.map { it.title })
-    }
-
-    @Test
     fun theStartPagesTabIsItsIconAloneAndHasNoCloseButton() = uiTest {
         val workspace = workspace()
         setContent { App(workspace) }

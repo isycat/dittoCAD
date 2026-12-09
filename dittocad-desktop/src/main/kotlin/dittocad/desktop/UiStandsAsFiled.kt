@@ -23,9 +23,6 @@ internal const val STANDS_AS_FILED = "stands-as-filed"
 /** How far, in millimetres, a corner of a drawn box may lie from the file's. */
 private const val FILED_NEAR = 1e-6
 
-/** How long the opened file may take to draw every solid it has. */
-private const val ALL_DRAWN_SECONDS = 300L
-
 /** The file's solids read side by side, as the app reads them. */
 private object SideBySide : Tasks {
     override fun <T> all(work: List<() -> T>): List<T> = work.parallelStream().map { it() }.toList()
@@ -41,7 +38,7 @@ private object SideBySide : Tasks {
  * knowing nothing of how the first part is turned (AssemblyStandsAsFiledTest checks the same on a made-up file).
  */
 internal fun UiRun.standsAsFiled(session: Session): String {
-    val filed = step("reading the file's solids", ALL_DRAWN_SECONDS) {
+    val filed = step("reading the file's solids") {
         StepImport.read(fileText(File(file).readBytes()), tasks = SideBySide).map { it.body.bounds }
     }
     val inPart = step("reading the view") { session.view.inPart }
@@ -55,7 +52,7 @@ internal fun UiRun.standsAsFiled(session: Session): String {
         return session.view.drawing.scene.bodies.filterNot { colliding(it.id) }
             .map { drawn -> drawn.body.transformed(drawn.placement?.let(frame::after) ?: frame).bounds }
     }
-    if (!settles("every solid of the file drawn", ALL_DRAWN_SECONDS) { drawn().size >= filed.size }) {
+    if (!settles("every solid of the file drawn") { drawn().size >= filed.size }) {
         fail("$name: ${step("counting") { drawn().size }} bodies drawn of the file's ${filed.size}")
     }
     val boxes = step("reading the drawn bodies") { drawn() }

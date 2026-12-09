@@ -2,7 +2,7 @@ package dittocad.ui
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.runComposeUiTest
+import dittocad.revision.BUILD_REVISION
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -11,7 +11,7 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class BuildRevisionTest {
     @Test
-    fun theStartPageShowsTheRevisionThisBuildIsMadeFrom() = runComposeUiTest {
+    fun theStartPageShowsTheRevisionThisBuildIsMadeFrom() = uiTestV1 {
         setContent { App(Workspace()) }
         val shown = onAllNodesWithTag(BUILD_REVISION_TAG).fetchSemanticsNodes().size
         assertEquals(if (BUILD_REVISION.isEmpty()) 0 else 1, shown)

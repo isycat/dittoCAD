@@ -26,9 +26,6 @@ import dittocad.viewport.InPart
 import dittocad.viewport.MeshPlacing
 import kotlin.math.abs
 
-/** The longest a bar or a command may take to show what it made. */
-private const val SHOW_SECONDS = 30L
-
 /** How near to parallel, as one less the cosine, a pattern's row must be to the edge picked for it. */
 private const val PARALLEL = 1e-6
 
@@ -57,7 +54,7 @@ internal fun UiRun.sketchBar(session: Session): String {
     step("opening a new sketch") { session.newSketch() }
     val wanted = listOf(Sweep.EXTRUDE, Sweep.CUT, Sweep.REVOLVE, Sweep.SWEEP).map { it.title }
     var shown = emptyList<Pair<String, Boolean>>()
-    val all = settles("the sketch's bar", SHOW_SECONDS) {
+    val all = settles("the sketch's bar") {
         shown = buttonsUnder(SKETCH_BAR)
         wanted.all { title -> shown.any { it.first.startsWith(title) } }
     }

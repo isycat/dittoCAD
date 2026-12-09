@@ -158,15 +158,21 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
   touches `pointerInput`, `onPointerEvent`, `awaitPointerEvent`, a gesture detector or a raw move, and PointerRateWorkTest
   drives the same motion at 500 Hz and 40 kHz and requires the same work, compositions included. A new way of following
   the pointer joins that test's motion in the same commit.
-- The exe installs only when every step of `--ui-check` and `--window-check` passes, so a new or changed step lands on
-  dev only after it has passed on the PC: `powershell -File tools\deploy\deploy-exe.ps1 -Config <settings.psd1>` with
-  no `PortableDir` in the settings builds your worktree as it stands, runs every check and stops (`CHECKS OK` or
-  `CHECK FAILED`). Sessions without the PC's GPU write headless tests instead of check steps.
+- The exe installs once the GPU and MCP checks and the packed exe's own window check pass, within minutes of a push;
+  every other check runs after the install, and a failure there puts back the last exe that passed them all. A new or
+  changed check step lands on dev only after it has passed on the PC:
+  `powershell -File tools\deploy\deploy-exe.ps1 -Config <settings.psd1>` with no `PortableDir` in the settings
+  builds your worktree as it stands, runs every check and stops (`CHECKS OK` or `CHECK FAILED`). Sessions without the
+  PC's GPU write headless tests instead of check steps.
 
 ## Build
 
 - Versions, libraries and components come from card-studio (Compose apps: Kotlin, Compose, Material 3, compose-lib)
   and moonshine (engine) unless a measurement says otherwise, and the plan records that measurement.
+- Every build in the tree (dittoCAD and each included build: compose-lib, kotl, kool) sets
+  `kotlin.internal.collectFUSMetrics=false` in its own gradle.properties: otherwise Kotlin's plugin ends each build by
+  sorting every statistics file in the Gradle home, minutes once they gather. Nothing that changes with each commit is
+  compiled into a large module or read while the build is configured (the revision lives in `dittocad-revision`).
 - Gradle provisions everything; nothing comes from PATH. Tools it downloads go in the build's folder (`build/tools`),
   not the machine's Gradle home.
 - Nothing in the build uses Node, npm, Yarn or a bundler. The Wasm tests run in V8, Chrome's JavaScript engine, on its

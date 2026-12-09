@@ -98,14 +98,14 @@ class SlicersTest {
         assertTrue(send.inMenu(workspace), "in the right-click menu of a part")
         assertFalse(send.onBar(workspace), "not on the bar")
         assertTrue(workspace.runCommand(Commands.SEND_TO_SLICER))
-        waitUntil(timeoutMillis = HANDED_OFF) { launcher.sent.size == 1 }
+        settleUntil("the mesh sent to the slicer") { launcher.sent.size == 1 }
         val (mesh, form, slicer) = launcher.sent.single()
         assertEquals(part.name, mesh.name)
         assertEquals(MeshForm.THREE_MF, form)
         assertEquals("Bambu Studio", slicer.name)
         session.view.select(Selection.Empty)
         assertTrue(workspace.runCommand(Commands.SEND_TO_SLICER))
-        waitUntil(timeoutMillis = HANDED_OFF) { launcher.sent.size == 2 }
+        settleUntil("the second mesh sent") { launcher.sent.size == 2 }
         assertEquals(SampleModel.TITLE, launcher.sent.last().first.name, "the whole document")
     }
 
@@ -118,13 +118,13 @@ class SlicersTest {
         val workspace = Workspace(session, documentFiles = NoFiles, slicerLauncher = launcher)
         setContent { App(workspace) }
         assertTrue(workspace.runCommand(Commands.SEND_TO_SLICER))
-        waitUntil(timeoutMillis = HANDED_OFF) { workspace.files?.meshing != null }
+        settleUntil("meshing said") { workspace.files?.meshing != null }
         onNode(hasTestTag(OPENING_BAR)).assertExists()
         onNode(hasText("Meshing for Bambu Studio")).assertExists()
-        waitUntil(timeoutMillis = HANDED_OFF) { launcher.sent.size == 1 }
+        settleUntil("the mesh sent to the slicer") { launcher.sent.size == 1 }
         workspace.runCommand(Commands.SEND_TO_SLICER)
         held.complete(Unit)
-        waitUntil(timeoutMillis = HANDED_OFF) { workspace.files?.meshing == null }
+        settleUntil("meshing ended") { workspace.files?.meshing == null }
         waitForIdle()
         onNode(hasTestTag(OPENING_BAR)).assertDoesNotExist()
         assertEquals(1, launcher.sent.size, "asked again while meshing, sent once")
@@ -165,7 +165,7 @@ class SlicersTest {
         assertTrue(session.rests > rests, "come to rest once meshed ahead, what the meshing read let go")
         assertTrue(ahead.madeNow > 0 && ahead.byBody.isNotEmpty(), "meshed ahead")
         assertTrue(workspace.runCommand(Commands.SEND_TO_SLICER))
-        waitUntil(timeoutMillis = HANDED_OFF) { launcher.sent.size == 1 }
+        settleUntil("the mesh sent to the slicer") { launcher.sent.size == 1 }
         waitForIdle()
         assertEquals(0, session.printMeshes.madeNow, "Print meshed none")
         assertEquals(ahead.byBody.keys, session.printMeshes.byBody.keys)
@@ -192,7 +192,7 @@ class SlicersTest {
             assertTrue(ahead.byBody.isNotEmpty() && !ahead.held, "meshed ahead, each on the shelf")
             assertEquals(ahead.byBody.size, shelf.files.size, "a file for each")
             assertTrue(workspace.runCommand(Commands.SEND_TO_SLICER))
-            waitUntil(timeoutMillis = HANDED_OFF) { launcher.sent.size == 1 }
+            settleUntil("the mesh sent to the slicer") { launcher.sent.size == 1 }
             waitForIdle()
             assertEquals(0, session.printMeshes.madeNow, "Print meshed none")
             assertTrue(launcher.sent.single().first.bytes.isNotEmpty(), "and wrote the file")

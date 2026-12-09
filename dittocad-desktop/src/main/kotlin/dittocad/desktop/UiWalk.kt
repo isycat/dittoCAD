@@ -55,13 +55,8 @@ internal fun UiRun.flowsWalk(session: Session): String {
         "inspector: a part picked shows its material" to { inspects(session, row) },
         "model: a click picks what the pointer lit before it: a part whole by its face, an edge or a vertex by itself" to
             { modelPicks(session) },
-        "tree: an assembly's row carried up a row reorders it, and onto another assembly nests it" to {
-            treeCarries(session, ASSEMBLY_ROW)
-        },
-        "tree: a part's row carried up a row reorders it, and onto an assembly puts it in" to { treeCarries(session, PART_ROW) },
-        // Last: taking a part away and back may move the rows found at the start.
-        "keys: Delete on a part picked takes it away, and Ctrl+Z puts it back" to { deletesAndUndoes(session) },
-        // In a document of its own.
+        // In a document of its own: the file opened need not hold two assemblies, nor two parts to take one away.
+        "keys (made for it): Delete on a part picked takes it away, and Ctrl+Z puts it back" to { deletesAndUndoesBuilt() },
         "tree (made for it): an assembly's row carried up a row reorders it, onto another assembly nests it" to
             { treeCarriesBuilt(ASSEMBLY_ROW) },
         "tree (made for it): a part's row carried up a row reorders it, onto an assembly puts it in" to { treeCarriesBuilt(PART_ROW) },
@@ -81,7 +76,9 @@ internal fun UiRun.flowsWalk(session: Session): String {
     }
     val warned = step("finding the warnings") { nodesTagged(WARNINGS).isNotEmpty() }
     println("WALK warnings | ${if (warned) "shown" else "none shown"}")
-    return "walked ${flows.size} flows, ${gaps.size} gaps${gaps.joinToString("") { "; $it" }}"
+    // A flow that does not go as it should fails the walk: a gap found is never a pass.
+    if (gaps.isNotEmpty()) fail("$name: walked ${flows.size} flows, ${gaps.size} gaps${gaps.joinToString("") { "; $it" }}")
+    return "walked ${flows.size} flows, no gaps"
 }
 
 private fun UiRun.rowPicks(session: Session, row: Rect): String? {
@@ -182,11 +179,11 @@ private fun UiRun.framesAll(session: Session): String? {
     step("turning the view off the model") { session.view.camera = camera.turnedTo(camera.facing.let { -it }) }
     val turned = session.view.camera
     key(KeyEvent.VK_F, 'f', "F")
-    repeat(SETTLE_FRAMES) { frame("the view framing") }
+    idle("the view framing")
     return if (session.view.camera != turned) null else "F left the view as it was"
 }
 
-private fun UiRun.deletesAndUndoes(session: Session): String? {
+internal fun UiRun.deletesAndUndoes(session: Session): String? {
     // Found again: a part clicked on the model brings its row into view, which scrolls the list.
     // A row in view whole, never one half under the list's top as it scrolls.
     val row =
@@ -264,7 +261,7 @@ private fun UiRun.isolates(session: Session, row: Rect): String? {
 
 private fun UiRun.inspects(session: Session, row: Rect): String? {
     pickRow(session, row)
-    repeat(SETTLE_FRAMES) { frame("the inspector") }
+    idle("the inspector")
     val texts = step("reading the window") { textsUnder(APP_ROOT) }
     return if (session.view.selection is Selection.Part && MATERIAL !in texts) "the inspector lacks $MATERIAL" else null
 }
@@ -298,7 +295,6 @@ private fun litAs(session: Session, hovering: Pick?): Selection = when (hovering
     else -> Selection.Empty
 }
 
-private const val SETTLE_FRAMES = 10
 private const val WHOLE_ROW = 30f
 private const val CLICKS = 8
 private const val WALKED = "Walked"

@@ -5,7 +5,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** The orbit log writes a line a drag in its format, at most one every so often, and starts its file afresh past a size. */
+/**
+ * The orbit log writes a line a drag in its format, at most one every so often, and starts its file afresh past a size.
+ * Waits on the log's own writing, never on a clock.
+ */
 class OrbitLogTest {
     private fun lines(log: OrbitLog, folder: java.nio.file.Path, drags: Int): List<String> {
         repeat(drags) {
@@ -13,9 +16,7 @@ class OrbitLogTest {
             log.leftDeadZone()
             log.moved(orbit = it % 2 == 0, behind = "collisions")
         }
-        val until = System.nanoTime() + LIMIT_NANOS
-        while (log.written < 1 && System.nanoTime() < until) Thread.sleep(WAIT_MILLIS)
-        Thread.sleep(WAIT_MILLIS)
+        log.awaitWritten()
         return Files.readAllLines(folder.resolve(ORBITS))
     }
 
@@ -40,7 +41,8 @@ class OrbitLogTest {
     fun dragsCloseTogetherAreCountedOnTheNextLineNotEachWritten() {
         val folder = Files.createTempDirectory("orbit-log")
         try {
-            val log = OrbitLog(folder, { null }, waitMillis = 0, apartMillis = 60_000)
+            // A clock that stands still: every drag comes within the time lines are kept apart by, however slow the machine.
+            val log = OrbitLog(folder, { null }, waitMillis = 0, apartMillis = APART, clock = { 0L })
             assertEquals(1, lines(log, folder, DRAGS).size, "one line for $DRAGS drags close together")
         } finally {
             folder.toFile().deleteRecursively()
@@ -63,7 +65,6 @@ class OrbitLogTest {
     private companion object {
         const val DRAGS = 20
         const val SMALL = 100L
-        const val WAIT_MILLIS = 50L
-        const val LIMIT_NANOS = 5_000_000_000L
+        const val APART = 1_000L
     }
 }

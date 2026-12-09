@@ -2,11 +2,9 @@ package dittocad.ui
 
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 
 /**
  * A choice kept returns at once, its file written on a thread of its own, never the caller's: a file opened wrote the
@@ -29,7 +27,7 @@ class FilePreferencesTest {
             preferences["files.recent"] = "a.step"
             preferences["theme"] = "dark"
             assertEquals("dark", preferences["theme"], "kept at once")
-            assertTrue(writing.await(WAIT_SECONDS, TimeUnit.SECONDS), "written on its own thread")
+            writing.await()
             assertFalse(Files.exists(file), "not written on the caller's thread, whose set returned while the write is held")
             held.countDown()
             val again = FilePreferences(file)
@@ -41,9 +39,5 @@ class FilePreferencesTest {
             FilePreferences.settle()
             folder.toFile().deleteRecursively()
         }
-    }
-
-    private companion object {
-        const val WAIT_SECONDS = 10L
     }
 }

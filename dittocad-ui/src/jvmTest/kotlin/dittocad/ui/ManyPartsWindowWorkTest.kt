@@ -15,8 +15,8 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.viewport.Camera
 import dittocad.viewport.FaceKey
 import java.lang.management.ManagementFactory
-import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -82,10 +82,10 @@ class ManyPartsWindowWorkTest {
     private fun steps(parts: Int): Costs {
         val document = documentOf(parts)
         val engineRuns = Executors.newSingleThreadExecutor()
-        val handed = ConcurrentLinkedQueue<() -> Unit>()
+        val handed = LinkedBlockingQueue<() -> Unit>()
         val engines = EngineThread(deliver = { handed.add(it) }, engine = engineRuns)
         val session = Session(document, "blocks", null, engines)
-        val settle = { while (session.evaluating || handed.isNotEmpty()) handed.poll()?.invoke() ?: Thread.sleep(1) }
+        val settle = { while (session.evaluating || handed.isNotEmpty()) handed.take()() }
         settle()
         session.view.enterPart(document.parts.first().id)
         settle()

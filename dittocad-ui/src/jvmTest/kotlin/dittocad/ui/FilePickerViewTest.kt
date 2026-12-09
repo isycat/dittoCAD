@@ -58,7 +58,7 @@ class FilePickerViewTest {
             pressKey(Key.S)
             keyUp(Key.AltLeft)
         }
-        waitUntil(timeoutMillis = 10_000) { answer().isCompleted }
+        settleUntil("the picker answered") { answer().isCompleted }
         assertEquals(root.resolve("parts/plate.step"), answer().await())
     }
 
@@ -78,7 +78,7 @@ class FilePickerViewTest {
             scene.press(AwtKey.VK_ENTER, 0, '\n')
         }
         val parts = root.resolve("parts")
-        waitUntil("the typed location opening", 10_000) { picker.asking?.browser?.let { it.folder == parts && !it.loading } == true }
+        settleUntil("the typed location opening") { picker.asking?.browser?.let { it.folder == parts && !it.loading } == true }
         assertEquals("plate.step", picker.asking?.browser?.name, "the name kept as it was")
         runOnUiThread {
             scene.press(AwtKey.VK_N, InputEvent.ALT_DOWN_MASK)
@@ -118,7 +118,7 @@ class FilePickerViewTest {
                 }
             }
         }
-        waitUntil(timeoutMillis = 10_000) { picker.showing && picker.asking?.browser?.entries?.isNotEmpty() == true }
+        settleUntil("the picker showing its folder") { picker.showing && picker.asking?.browser?.entries?.isNotEmpty() == true }
         waitForIdle()
         return picker to { checkNotNull(answer) }
     }

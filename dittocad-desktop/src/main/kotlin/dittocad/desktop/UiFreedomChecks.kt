@@ -36,7 +36,7 @@ internal fun UiRun.sketchFreedom(): String {
         session to sketch
     }
     settled(session, "the sketch made").takeIf { it.isNotEmpty() }?.let { fail("$name: ${it.joinToString("; ")}") }
-    if (!settles("the freedom said", INSPECTOR_WAIT_SECONDS) {
+    if (!settles("the freedom said") {
             said() == FOUR_FREE
         }
     ) {

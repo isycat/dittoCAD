@@ -42,7 +42,7 @@ internal fun UiRun.collisionWarning(): String {
         session.view.camera = session.view.camera.turnedTo(StandardView.ISOMETRIC.direction)
         session.view.frame()
     }
-    if (!settles("the warning sign", SIGN_SECONDS) { nodesTagged(WARNINGS).isNotEmpty() }) {
+    if (!settles("the warning sign") { nodesTagged(WARNINGS).isNotEmpty() }) {
         fail("$name: two parts overlapping show no warning sign")
     }
     clickAt(step("the warning sign") { nodesTagged(WARNINGS).first().boundsInRoot }.center, "the warning sign")
@@ -56,12 +56,12 @@ internal fun UiRun.collisionWarning(): String {
         fail("$name: the overlap's row picked ${session.view.selection}, not both parts")
     }
     step("the block picked") { session.view.select(Selection.Part(BLOCK_ID)) }
-    if (!settles("the block's $SKIP_OVERLAP_CHECK", INSPECTOR_WAIT_SECONDS) { nodesTagged(SKIP_OVERLAP_CHECK).isNotEmpty() }) {
+    if (!settles("the block's $SKIP_OVERLAP_CHECK") { nodesTagged(SKIP_OVERLAP_CHECK).isNotEmpty() }) {
         fail("$name: the block picked has no $SKIP_OVERLAP_CHECK")
     }
     val switch = shownInInspector(SKIP_OVERLAP_CHECK) ?: fail("$name: $SKIP_OVERLAP_CHECK cannot be scrolled into view")
     clickAt(switch.center, SKIP_OVERLAP_CHECK)
-    if (!settles("the sign gone", SIGN_SECONDS) { nodesTagged(WARNINGS).isEmpty() }) {
+    if (!settles("the sign gone") { nodesTagged(WARNINGS).isEmpty() }) {
         fail("$name: with $SKIP_OVERLAP_CHECK on the block, the warning sign still shows")
     }
     return "two overlapping parts showed the warning sign; its row named $base and $BLOCK and picked both; " +
@@ -70,7 +70,6 @@ internal fun UiRun.collisionWarning(): String {
 
 private const val BLOCK = "Block"
 private val BLOCK_ID = PartId("P2")
-private const val SIGN_SECONDS = 60L
 
 /** The edits that need the engine running behind the window, as the app has it: the collision search runs only there. */
 internal val BEHIND_EDITS = setOf(ASSEMBLY_REPORTS, COLLISION_WARNING_CHECK)

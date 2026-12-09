@@ -56,9 +56,6 @@ internal const val CONSTRUCTION_POINT_CHECK = "construction-point-click"
 /** The inspector panel's tag: every node it shows is under it. */
 internal val INSPECTOR_PANEL = "$PANEL:${Panel.INSPECTOR.title}"
 
-/** How long the inspector may take to show what a pick shows. */
-internal const val INSPECTOR_WAIT_SECONDS = 30L
-
 /** The texts the inspector shows, top to bottom. */
 internal fun UiRun.inspectorTexts(): List<String> = step("reading the inspector") {
     nodesTagged(INSPECTOR_PANEL).flatMap { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }
@@ -96,7 +93,7 @@ internal fun UiRun.inspectorOrder(): String {
     )
     val wrong = picks.mapNotNull { (what, pick) ->
         step("picking $what") { session.view.select(pick) }
-        val read = settles("$what's readings", INSPECTOR_WAIT_SECONDS) { nodesTagged(READING).isNotEmpty() }
+        val read = settles("$what's readings") { nodesTagged(READING).isNotEmpty() }
         if (!read && pick is Selection.Faces) return@mapNotNull "$what shows nothing it measures"
         val order = step("the inspector's rows, in order") {
             buildList { nodesTagged(INSPECTOR_PANEL).firstOrNull()?.let { walk(it, this) } }
@@ -172,7 +169,7 @@ internal fun UiRun.typedLive(): String {
     val (session, box) = boxDocument()
     step("picking the box") { session.view.select(Selection.Feature(box.creator)) }
     val field = "$NUMBER_FIELD:Distance"
-    if (!settles("the box's Distance", INSPECTOR_WAIT_SECONDS) { nodesTagged(field).isNotEmpty() }) fail("$name: the box shows no Distance")
+    if (!settles("the box's Distance") { nodesTagged(field).isNotEmpty() }) fail("$name: the box shows no Distance")
     val history = step("the undo steps") { session.undoSteps.size }
     fun distance() = step("the box's distance") { (session.part.feature(box.creator).definition as ExtrudeFeature).distance }
     val before = distance()

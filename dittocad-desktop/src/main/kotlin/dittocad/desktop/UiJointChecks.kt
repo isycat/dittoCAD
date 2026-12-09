@@ -188,7 +188,7 @@ internal fun UiRun.jointOffer(): String {
     val to = pixelOf(session, Vec3(HOLE_X, HOLE_Y, PIN_TOP)) ?: fail("$name: the hole is out of view")
     clickAt(from, "the pin, let go by the hole", dragTo = to)
     settled(session, "the pin let go")
-    if (!settles("Make joint asked", INSPECTOR_WAIT_SECONDS) { nodesTagged(JOINT_QUESTION).isNotEmpty() }) {
+    if (!settles("Make joint asked") { nodesTagged(JOINT_QUESTION).isNotEmpty() }) {
         fail("$name: the pin let go on the plate asked nothing; it stands at ${pinAxis(session)}")
     }
     val offered = step("the joint offered") { session.view.jointOffer?.holds } ?: fail("$name: Make joint asked with no joint offered")
@@ -205,7 +205,7 @@ internal fun UiRun.jointOffer(): String {
 /** The last value box [field] of the inspector clicked, [typed] typed and Enter. */
 internal fun UiRun.typeInto(field: String, typed: String) {
     val tag = "$NUMBER_FIELD:$field"
-    if (!settles("the inspector's $field", INSPECTOR_WAIT_SECONDS) {
+    if (!settles("the inspector's $field") {
             nodesTagged(tag).isNotEmpty()
         }
     ) {
@@ -229,7 +229,7 @@ internal fun UiRun.pinJoint(): String {
     step("picking the pin") { session.view.select(Selection.Part(PIN)) }
     // Said by the mark beside its name, and its tooltip.
     fun said() = nodesTagged(FREEDOM_MARK).flatMap { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
-    if (!settles("the pin's freedom said", INSPECTOR_WAIT_SECONDS) { FREEDOM in said() }) {
+    if (!settles("the pin's freedom said") { FREEDOM in said() }) {
         fail("$name: the pin picked does not say \"$FREEDOM\": ${step("its mark") { said() }}")
     }
     val slid = slidUp(session) { axis() }
@@ -297,7 +297,7 @@ internal fun UiRun.hinge(): String {
 
 /** The inspector's option or button showing [text] clicked, the inspector scrolled down until it shows it. */
 internal fun UiRun.clickInInspector(text: String) {
-    if (!settles("the inspector's $text", INSPECTOR_WAIT_SECONDS) { boundsOfText(INSPECTOR_PANEL, text) != null }) {
+    if (!settles("the inspector's $text") { boundsOfText(INSPECTOR_PANEL, text) != null }) {
         fail("$name: the inspector shows no $text")
     }
     repeat(SCROLLS) {

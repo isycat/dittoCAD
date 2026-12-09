@@ -2,7 +2,6 @@ package dittocad.kernel.geometry
 
 import dittocad.kernel.Alone
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -27,8 +26,8 @@ class AtRestSweepsJvmTest {
         val held = List(threads) { ArrayList<Kept>() }
         val before = AtRest.sweptOver
         val pool = Executors.newFixedThreadPool(threads)
-        held.forEach { kept ->
-            pool.execute {
+        held.map { kept ->
+            pool.submit {
                 repeat(EACH) { at ->
                     val one = Kept()
                     // Every other one is held to the end, the rest let go at once, as a read's own come and go.
@@ -36,9 +35,8 @@ class AtRestSweepsJvmTest {
                     AtRest.list(one)
                 }
             }
-        }
+        }.forEach { it.get() }
         pool.shutdown()
-        assertTrue(pool.awaitTermination(1, TimeUnit.MINUTES), "every thread listed all it had")
         val listed = threads * EACH
         val looks = AtRest.sweptOver - before
         println("$threads threads listed $listed; the sweeps looked $looks times")

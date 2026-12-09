@@ -174,17 +174,16 @@ fun main(args: Array<String>) {
         // Where the window was left last time, or centred the first time.
         val state = rememberWindowStateIn(kept.resolve("window"), DpSize(1440.dp, 900.dp))
         CaughtWindow(workspace, state, icon, close, keys, recovery) {
-            // The window's own background shows wherever nothing is drawn yet: all of it until the first frame, and the
-            // model's place, which the interface leaves clear, until the GPU's first. Dark, as the app is, before it shows.
-            window.background = java.awt.Color(DittoColorScheme.background.toArgb())
-            window.contentPane.background = window.background
+            // The window's own background, dark as the app is, shows wherever nothing is drawn yet.
+            window.background = java.awt.Color(DittoColorScheme.background.toArgb()).also { window.contentPane.background = it }
             SideEffect { frame = window }
             val titleBar = rememberTitleBarWindow(state, close, background = DittoColorScheme.background)
             LaunchedEffect(Unit) { WindowsTitleBar.setDarkMode(window, enabled = true) }
-            Opened(workspace, drawing, card, warm, warmed)
-            // The pointer's moves are handed on as each frame of the window is drawn.
+            // After the title bar, whose caption comes off as the window opens, ahead of the interface's turn.
+            val placed = rememberAtOpeningPlace(window, state)
+            Opened(workspace, drawing, card, warm, warmed, laidOut = placed)
             LaunchedEffect(Unit) { PointerPace.installed?.handOnFrames() }
-            App(workspace, titleBar, icon, quit = ::exitApplication)
+            if (placed) App(workspace, titleBar, icon, quit = ::exitApplication)
         }
     }
 }
@@ -248,10 +247,10 @@ private fun warmUpAndOpen(launch: Launch, workspace: Workspace, engine: EngineTh
 }
 
 /**
- * As the window comes to show, the GPU makes ready all a model's first picture and first turns need, while the start page
- * covers the model's place (or while a file named at launch opens); once its first frame has drawn, the opening [card] closes, and
- * the interface a first pick composes is warmed a frame at a time ([warmUp], an [InterfaceWarmUp]) until a file opens,
- * its model evaluated on the engine's thread: from launch where [warmUp] was made then, else from the first composition.
+ * As the window comes to show, the GPU makes ready all a model's first picture and first turns need, and the interface a
+ * first pick composes is warmed a frame at a time ([warmUp], an [InterfaceWarmUp]) until a file opens, its model
+ * evaluated on the engine's thread: from launch where [warmUp] was made then, else from the first composition. Once the
+ * interface is [laidOut] and its first frame has drawn, the opening [card] closes.
  */
 @Composable
 internal fun Opened(
@@ -260,7 +259,16 @@ internal fun Opened(
     card: OpeningCard?,
     warmUp: InterfaceWarmUp? = null,
     warmed: () -> Unit = {},
+    laidOut: Boolean = true,
 ) {
+    // The interface's first frame has drawn by the time the second one starts.
+    if (laidOut) {
+        LaunchedEffect(Unit) {
+            withFrameNanos { }
+            withFrameNanos { }
+            card?.close()
+        }
+    }
     LaunchedEffect(Unit) {
         // The warm-up's model is evaluated on the engine's thread from now, where it was not from launch.
         val warm = warmUp ?: InterfaceWarmUp(workspace.evaluations.warming)
@@ -273,7 +281,6 @@ internal fun Opened(
         // The window's own device holds the driver set up from here: the one made ahead goes.
         Direct3DStart.release()
         withFrameNanos { }
-        card?.close()
         // And what the window composes for a first pick, a frame of it between the window's own, until a file opens.
         val opened = workspace.documents.size
         warm.run(stop = { workspace.documents.size != opened || workspace.files?.opening == true }) { withFrameNanos { } }

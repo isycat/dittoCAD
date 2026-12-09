@@ -8,14 +8,13 @@ import dittocad.model.document.PartId
 import dittocad.model.exchange.StepDocuments
 import jdk.jfr.Recording
 import jdk.jfr.consumer.RecordingFile
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.File
 import java.lang.management.ManagementFactory
 import java.nio.file.Files
 import java.nio.file.Path
 import java.text.Normalizer
 import java.time.Instant
-import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.LinkedBlockingQueue
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -30,8 +29,9 @@ import kotlin.test.assertTrue
  */
 @OptIn(ExperimentalTestApi::class)
 @Alone
+@ClickProbe
 class PartClickWhileOpeningTest {
-    private val handed = ConcurrentLinkedQueue<() -> Unit>()
+    private val handed = LinkedBlockingQueue<() -> Unit>()
     private val engine = EngineThread(deliver = { handed.add(it) })
 
     @AfterTest
@@ -39,10 +39,8 @@ class PartClickWhileOpeningTest {
 
     @Test
     fun aPartPickedWhileALargeFileOpensCostsTheWindowLittle() {
-        val path = System.getProperty("dittocad.assemblyFile")
-        val name = System.getProperty("dittocad.clickPart")
-        assumeTrue(!path.isNullOrBlank() && !name.isNullOrBlank(), "no file or part given")
-        val file = File(path)
+        val file = File(checkNotNull(System.getProperty("dittocad.assemblyFile")) { "no file given: -PassemblyFile=<file>" })
+        val name = checkNotNull(System.getProperty("dittocad.clickPart")) { "no part given: -PclickPart=<name>" }
         val document = StepDocuments.read(fileText(file.readBytes()), file.name).document
         val threads = ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
         val report = StringBuilder()
@@ -58,10 +56,9 @@ class PartClickWhileOpeningTest {
             val names = session.document.parts.map { "part ${it.name}" } + session.document.assemblies.map { "assembly ${it.name}" }
             File("build/part-click-names.txt").writeText(names.joinToString("\n"))
             val picked = pickedNamed(session.document, name)
-            assumeTrue(
-                picked != null,
-                "nothing named $name among ${names.size} parts and assemblies of ${file.name}: build/part-click-names.txt",
-            )
+            check(picked != null) {
+                "nothing named $name among ${names.size} parts and assemblies of ${file.name}: build/part-click-names.txt"
+            }
             val (selection, parts) = checkNotNull(picked)
             // When each frame began and ended, to find the work of the costliest among what the recording sampled.
             val spans = mutableListOf<Pair<Instant, Instant>>()
@@ -84,9 +81,10 @@ class PartClickWhileOpeningTest {
             }
             val firstOpening = spans.size
             val opening = mutableListOf<Long>()
-            val start = System.nanoTime()
             var quiet = 0
-            while (quiet < QUIET_FRAMES && System.nanoTime() - start < LIMIT_NANOS) {
+            while (quiet < QUIET_FRAMES) {
+                // While the file evaluates, a frame once the engine hands something over, never spun waiting for it.
+                if (handed.isEmpty() && session.evaluating) handed.take().invoke()
                 opening += frame()
                 quiet = if (handed.isEmpty() && session.scene.faces.isNotEmpty()) quiet + 1 else 0
             }
@@ -232,7 +230,6 @@ class PartClickWhileOpeningTest {
         val INSTANCE = Regex(":\\d+$")
         const val QUIET_FRAMES = 30
         const val AFTER_FRAMES = 5
-        const val LIMIT_NANOS = 600_000_000_000L
 
         // What one pick may cost the window, all it sets going on that thread included.
         const val PICK_BUDGET = 16_000_000L

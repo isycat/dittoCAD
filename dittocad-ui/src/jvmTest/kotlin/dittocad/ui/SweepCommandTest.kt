@@ -1,5 +1,10 @@
 package dittocad.ui
 
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.geometry.Line
 import dittocad.model.document.BodyId
@@ -30,6 +35,7 @@ import kotlin.test.assertTrue
  * along the one that starts on the profile's plane, or with none the path picked next; a path that cannot carry it is told
  * by name.
  */
+@OptIn(ExperimentalTestApi::class)
 class SweepCommandTest {
     private val square = SketchDefinition(
         SketchPlane.XZ,
@@ -130,5 +136,68 @@ class SweepCommandTest {
         session.pickEdge(made, assertNotNull(edgeReferenceOf(upright)), adding = false)
         assertIs<FeatureOutcome.Done>(session.evaluation.outcomes[made])
         assertEquals(40.0 * 30 * 20, MassProperties.of(session.evaluation.solids.getValue(BodyId(made.value))).volume, 1e-6)
+    }
+
+    /**
+     * With the engine on its own thread, as in the app: Sweep on a profile with a path opens as a tool, and one Escape
+     * takes it back, nothing of it left.
+     */
+    @Test
+    fun escapeTakesBackASweepJustMadeWhileTheEngineWorksAside() = uiTest {
+        val (withProfile, profile) = Part().adding("profile", SketchFeature(square))
+        EngineThread().use { engine ->
+            val session = Session(withProfile.adding("path", SketchFeature(path(0.0))).first, "sweep", evaluations = engine)
+            val workspace = Workspace(session)
+            setContent { App(workspace) }
+            settleUntil("the sketches made") { !session.evaluating }
+            session.view.select(Selection.Feature(profile))
+            assertTrue(workspace.runCommand(SketchCommands.SWEEP), "Sweep runs")
+            settleUntil("the sweep made") { !session.evaluating }
+            val swept = assertNotNull(session.part.features.lastOrNull { it.definition is SweepFeature }).id
+            assertEquals(swept, session.view.operation, "open as a tool")
+            settleUntil("its value taking the keyboard") { workspace.keysOwned }
+            onRoot().performKeyInput { pressKey(Key.Escape) }
+            settleUntil("the sweep taken back") { !session.evaluating }
+            assertTrue(swept !in session.part.featurePlaces, "Escape takes it back")
+        }
+    }
+
+    /** Its value opened in the inspector, where the model does not show it, one Escape there takes the sweep back too. */
+    @Test
+    fun escapeInTheInspectorTakesBackASweepJustMade() = uiTest {
+        val (withProfile, profile) = Part().adding("profile", SketchFeature(square))
+        val session = Session(withProfile.adding("path", SketchFeature(path(0.0))).first, "sweep")
+        val workspace = Workspace(session)
+        setContent { App(workspace) }
+        session.view.select(Selection.Feature(profile))
+        assertTrue(workspace.runCommand(SketchCommands.SWEEP), "Sweep runs")
+        val swept = assertNotNull(session.part.features.lastOrNull { it.definition is SweepFeature }).id
+        session.view.opening = Opening(swept, SizeField.PORTION, onModel = false)
+        settleUntil("its value taking the keyboard in the inspector") { workspace.keysOwned }
+        onRoot().performKeyInput { pressKey(Key.Escape) }
+        waitForIdle()
+        assertTrue(swept !in session.part.featurePlaces, "Escape takes it back")
+    }
+
+    /** In a new document of a workspace whose engine works aside, as the app's: one Escape takes back a sweep just made. */
+    @Test
+    fun escapeTakesBackASweepInANewDocumentWhileTheEngineWorksAside() = uiTest {
+        EngineThread().use { engine ->
+            val workspace = Workspace(evaluations = engine)
+            setContent { App(workspace) }
+            workspace.newDocument()
+            val session = assertNotNull(workspace.front)
+            val (withProfile, profile) = session.part.adding("profile", SketchFeature(square))
+            session.change(withProfile.adding("path", SketchFeature(path(0.0))).first)
+            settleUntil("the sketches made") { !session.evaluating }
+            session.view.select(Selection.Feature(profile))
+            assertTrue(workspace.runCommand(SketchCommands.SWEEP), "Sweep runs")
+            settleUntil("the sweep made") { !session.evaluating }
+            val swept = assertNotNull(session.part.features.lastOrNull { it.definition is SweepFeature }).id
+            settleUntil("its value taking the keyboard") { workspace.keysOwned }
+            onRoot().performKeyInput { pressKey(Key.Escape) }
+            settleUntil("the sweep taken back") { !session.evaluating }
+            assertTrue(swept !in session.part.featurePlaces, "Escape takes it back")
+        }
     }
 }

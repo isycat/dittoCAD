@@ -17,14 +17,12 @@ import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.ImageInfo
 import org.jetbrains.skia.Surface
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 private const val WIDTH = 240
 private const val HEIGHT = 160
-private const val WAIT_SECONDS = 60L
 
 /**
  * One document's model is never shown in another's place (report 387: the tab of a file just opened drew the model of the
@@ -89,7 +87,7 @@ class OtherOwnersFrameTest {
             },
             "pixels of the first view's frame drawn for the second's",
         )
-        assertTrue(made.await(WAIT_SECONDS, TimeUnit.SECONDS), "the second view's frame is made")
+        made.await()
         assertTrue(drawnPixels { view.drawMade(it, other) { } } > 0, "the second view's own frame is drawn once it is made")
     }
 }

@@ -43,12 +43,6 @@ internal const val ASSEMBLY_REPORTS = "assembly-reports"
 internal const val SUPPRESS_SEVERAL = "suppress-several"
 internal const val DELETE_SEVERAL = "delete-several"
 
-/** How long the collision search of an assembly may take to show its first warnings. */
-private const val WARNINGS_SECONDS = 300L
-
-/** How long the inspector may take to show what a pick shows. */
-private const val INSPECTOR_SECONDS = 30L
-
 /**
  * `assembly-reports`: on an assembly with collisions, instances and assemblies (the RC buggy), the window as reports
  * 618–625 and 639 left it, each read from what the window shows: the warning sign and its list's rows (618, 619); a
@@ -62,12 +56,12 @@ internal fun UiRun.assemblyReports(session: Session): String {
         session.view.enterPart(null)
         session.view.select(Selection.Empty)
     }
-    if (!settles("the warning sign", WARNINGS_SECONDS) { nodesTagged(WARNINGS).isNotEmpty() }) {
-        fail("$name: no warning sign within ${WARNINGS_SECONDS}s, though its parts collide")
+    if (!settles("the warning sign") { nodesTagged(WARNINGS).isNotEmpty() }) {
+        fail("$name: no warning sign, though its parts collide and the window has nothing left to do")
     }
     val sign = step("the warning sign") { nodesTagged(WARNINGS).first().boundsInRoot }
     clickAt(sign.center, "the warning sign")
-    if (!settles("the warnings' rows", INSPECTOR_SECONDS) { nodesTagged(WARNING_ROW).isNotEmpty() }) {
+    if (!settles("the warnings' rows") { nodesTagged(WARNING_ROW).isNotEmpty() }) {
         fail("$name: the warning sign opened no rows")
     }
     // Each row once: the nodes under a row are listed with it.
@@ -76,8 +70,8 @@ internal fun UiRun.assemblyReports(session: Session): String {
     }
     clickAt(sign.center, "the warning sign again, to close its list")
     // What follows reads the window once nothing works behind it: the search for collisions ending, not the clock, says so.
-    if (!settles("the search for collisions ends", WARNINGS_SECONDS) { !session.workingBehind() }) {
-        fail("$name: the search for collisions did not end within ${WARNINGS_SECONDS}s")
+    if (!settles("the search for collisions ends") { !session.workingBehind() }) {
+        fail("$name: the search for collisions did not end")
     }
     val parts = step("the document's parts") { session.document.parts }
     val own = parts.first { it.link == null }
@@ -87,7 +81,7 @@ internal fun UiRun.assemblyReports(session: Session): String {
     }
     val two = parts.filter { it.link == null }.take(2).map { Selection.Part(it.id) }
     step("picking two parts") { session.view.select(Selection.Rows(two)) }
-    val linked = settles("the two parts as links", INSPECTOR_SECONDS) {
+    val linked = settles("the two parts as links") {
         nodesTagged(PICK_LINK).size >= 2 && nodesTagged(SKIP_OVERLAP_CHECK).isNotEmpty()
     }
     if (!linked) {
@@ -106,10 +100,10 @@ internal fun UiRun.assemblyReports(session: Session): String {
         "$OVERLAP_THRESHOLD beside a part; Ctrl and a face picked ${both.joinToString(" and ")} whole"
 }
 
-/** [picked] picked: the window shows a node tagged [tag] within [INSPECTOR_SECONDS]. */
+/** [picked] picked: the window shows a node tagged [tag]. */
 private fun UiRun.shows(session: Session, picked: Selection, what: String, tag: String) {
     step("picking $what") { session.view.select(picked) }
-    if (!settles("$what's $tag", INSPECTOR_SECONDS) { nodesTagged(tag).isNotEmpty() }) fail("$name: $what picked shows no $tag")
+    if (!settles("$what's $tag") { nodesTagged(tag).isNotEmpty() }) fail("$name: $what picked shows no $tag")
 }
 
 /** A part picked whole, then a face of another part with Ctrl, as the view takes a Ctrl-click: both parts picked whole (report 625). */

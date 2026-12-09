@@ -17,14 +17,12 @@ import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.ImageInfo
 import org.jetbrains.skia.Surface
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 private const val WIDE = 240
 private const val HIGH = 160
-private const val MADE_SECONDS = 60L
 
 /**
  * The window draws the frame made last while the one it asks for is made off its thread, and says which it drew: a
@@ -61,7 +59,7 @@ class StandingInTest {
         val made = CountDownLatch(1)
         drawn { view.drawMade(it, edited) { made.countDown() } }
         assertTrue(view.standingIn, "the frame before the edit's stands in for it while it is made")
-        assertTrue(made.await(MADE_SECONDS, TimeUnit.SECONDS), "the edit's frame is made")
+        made.await()
         drawn { view.drawMade(it, edited) { } }
         assertFalse(view.standingIn, "once made, the edit's own frame is drawn")
     }

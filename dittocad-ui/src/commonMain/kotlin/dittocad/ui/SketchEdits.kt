@@ -26,8 +26,6 @@ import dittocad.model.evaluation.laidOutView
 import dittocad.model.evaluation.levelFor
 import dittocad.model.evaluation.planeAmong
 import dittocad.model.evaluation.planeOf
-import kotlin.math.abs
-import kotlin.math.sign
 
 /**
  * Makes a sketch on the flat [face], or on the construction plane [on], or with neither on [plane] through [origin], in
@@ -160,12 +158,7 @@ fun Session.sweepSketch(sketch: FeatureId, sweep: Sweep) {
         return
     }
     made(id)
-    // Looked at square on, as a sketch is drawn, what it sweeps would show as its outline, its depth and the handle
-    // that drags it pointing at the eye: the view turns three-quarters about the sketch, on the side it was seen from.
-    evaluation.sketches[sketch]?.frame?.let { frame ->
-        val towards = view.camera.facing dot frame.z
-        if (abs(towards) > SQUARE_ON) view.turning = frame.x - frame.y + frame.z * sign(towards)
-    }
+    turnOffSquare(sketch)
 }
 
 /**
@@ -246,9 +239,6 @@ fun startingAngle(radians: Double): String = Units.written.angle(radians)
 // one formatter.
 // It starts at 0, making nothing until dragged or typed, with no failure (owner, 2026-11-20).
 internal const val DEPTH = "0 mm"
-
-// A view this nearly along a sketch's normal looks at it square on.
-private const val SQUARE_ON = 0.97
 
 /**
  * Everything joined to [start] in [sketch]: the curves that share points with it, or that coincidences join to it, on

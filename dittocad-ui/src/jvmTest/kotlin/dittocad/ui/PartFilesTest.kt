@@ -11,10 +11,8 @@ import dittocad.model.exchange.MeshFiles
 import dittocad.model.exchange.MeshForm
 import dittocad.model.exchange.MeshSettings
 import dittocad.model.exchange.SketchDxf
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -210,7 +208,7 @@ class PartFilesTest {
         files.stored["base.dittocad"] = DocumentFormat.encode(Document.of(SampleModel.document()))
         partFiles.openDropped(listOf("lid.dittocad", "notes.txt", "base.dittocad"))
         val serving = launch { partFiles.serve() }
-        withTimeout(DROP_TIME) { while (workspace.documents.size < 3) delay(10) }
+        while (workspace.documents.size < 3) yield()
         serving.cancel()
         assertEquals(listOf(SampleModel.TITLE, "lid", "base"), workspace.documents.map { it.title })
         assertEquals(null, partFiles.failure, "the text file passed over, not refused")
@@ -385,5 +383,3 @@ class PartFilesTest {
         assertEquals("bracket.stepx", checkNotNull(workspace.front).place)
     }
 }
-
-private const val DROP_TIME = 30_000L

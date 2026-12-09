@@ -9,8 +9,8 @@ import dittocad.model.document.PartPlace
 import dittocad.model.document.ProfileDefinition
 import dittocad.viewport.FaceKey
 import java.lang.management.ManagementFactory
-import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -32,7 +32,7 @@ class ManyPartsEditTest {
         val places = blocks.mapIndexed { i, part -> PartPlace(part.id, listOf(i % ROW * 30.0, i / ROW * 30.0, 0.0)) }
         var engineThread: Thread? = null
         val engineRuns = Executors.newSingleThreadExecutor { work -> Thread(work, "engine").also { engineThread = it } }
-        val handed = ConcurrentLinkedQueue<() -> Unit>()
+        val handed = LinkedBlockingQueue<() -> Unit>()
         val engines = EngineThread(deliver = { handed.add(it) }, engine = engineRuns)
         val session = Session(
             Document(parts = blocks, nextPart = parts + 1, places = places),
@@ -40,7 +40,7 @@ class ManyPartsEditTest {
             null,
             engines,
         )
-        val settle = { while (session.evaluating || handed.isNotEmpty()) handed.poll()?.invoke() ?: Thread.sleep(1) }
+        val settle = { while (session.evaluating || handed.isNotEmpty()) handed.take()() }
         settle()
         session.view.enterPart(blocks.first().id)
         settle()

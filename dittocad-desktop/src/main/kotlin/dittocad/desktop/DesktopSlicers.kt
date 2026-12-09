@@ -2,6 +2,7 @@ package dittocad.desktop
 
 import dittocad.model.exchange.MeshFile
 import dittocad.model.exchange.MeshForm
+import dittocad.ui.OffWindow
 import dittocad.ui.SentFile
 import dittocad.ui.Slicer
 import dittocad.ui.SlicerLaunch
@@ -11,6 +12,9 @@ import kotlinx.coroutines.withContext
 import java.awt.Desktop
 import java.io.File
 import java.net.URI
+
+/** Where a mesh is written for a slicer: off the window's thread, counted as work it handed off ([OffWindow]). */
+private val writing = OffWindow.counted(Dispatchers.IO)
 
 /**
  * How the desktop hands a mesh to a slicer: written to [sent], the user's `.dittocad/slicer`, in place of the file sent
@@ -24,6 +28,11 @@ class DesktopSlicers(
     private val sent: File = File(System.getProperty("user.home"), ".dittocad${File.separator}slicer"),
     private val path: String = System.getenv("PATH").orEmpty(),
 ) : SlicerLauncher {
+    /** The program started last to open a file sent, as a check waits for its own slicer to end; null before any. */
+    @Volatile
+    var started: Process? = null
+        private set
+
     override val builtIns: List<Slicer> get() = when {
         system.startsWith("Windows") -> listOf(
             Slicer("Bambu Studio", """"C:\Program Files\Bambu Studio\bambu-studio.exe" "${'$'}file""""),
@@ -52,7 +61,7 @@ class DesktopSlicers(
         return resolved(program) != null
     }
 
-    override suspend fun send(file: MeshFile, form: MeshForm, slicer: Slicer) = withContext(Dispatchers.IO) {
+    override suspend fun send(file: MeshFile, form: MeshForm, slicer: Slicer) = withContext(writing) {
         sent.listFiles()?.forEach { it.deleteRecursively() }
         check(sent.mkdirs() || sent.isDirectory) { "the directory $sent could not be made" }
         // A file of the same name a slicer still holds open is not written over: the new one takes a number.
@@ -73,6 +82,7 @@ class DesktopSlicers(
                     .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                     .redirectError(ProcessBuilder.Redirect.DISCARD)
                     .start()
+                    .also { started = it }
             }
         }
         Unit

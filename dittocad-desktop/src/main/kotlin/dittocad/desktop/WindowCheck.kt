@@ -14,6 +14,7 @@ import androidx.compose.ui.window.LocalWindowExceptionHandlerFactory
 import androidx.compose.ui.window.WindowExceptionHandler
 import androidx.compose.ui.window.WindowExceptionHandlerFactory
 import androidx.compose.ui.window.application
+import dittocad.render.Happenings
 import dittocad.render.gpuAheadTimes
 import dittocad.render.wgpuLibraryDiffers
 import dittocad.ui.APP_NAME
@@ -44,7 +45,6 @@ import java.awt.event.MouseEvent
 import java.io.File
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import javax.imageio.ImageIO
 import kotlin.concurrent.thread
 
@@ -76,13 +76,6 @@ internal fun checkWindow(title: String) = ComposeWindow().apply {
     contentPane.background = background
 }
 
-/** How long the window's thread may take to answer after any step before the app counts as frozen. */
-private const val ANSWER_SECONDS = 5L
-
-private const val OPEN_LIMIT_SECONDS = 120L
-private const val SHOW_LIMIT_SECONDS = 30L
-private const val PAUSE_MILLIS = 50L
-
 /** The share of a screenshot's middle the model must cover, in coloured pixels, as the UI check asks of its pictures. */
 private const val SCREENSHOT_COVERED = 0.01
 
@@ -99,10 +92,9 @@ private const val ORBIT_Y = 3
 // The orbit's steps sent with its press, at once: 34 pixels, past the touch slop at any scale the window is shown at.
 private const val ORBIT_SLOP_STEPS = 4
 
-/** How many times the window changes size in the resizing step, in bursts of [RESIZE_BURST] with no pause within one. */
+/** How many times the window changes size in the resizing step, in bursts of [RESIZE_BURST] with no wait within one. */
 private const val RESIZES = 600
 private const val RESIZE_BURST = 4
-private const val RESIZE_PAUSE_MILLIS = 3L
 
 /** The sizes the window is taken through, in window units: a pixel or two apart, far apart, and as small as it goes. */
 private val RESIZE_SIZES = listOf(
@@ -116,7 +108,7 @@ private val RESIZE_SIZES = listOf(
  * folder; it is driven by mouse events posted inside the app, never by the system's pointer. For each file in turn: it
  * opens and the GPU presents its model; the window's own pixels, as a bug report takes them, show the model; a click
  * picks a face; hovering and an orbit drag are each answered by the
- * window's thread within [ANSWER_SECONDS] and the orbit presents new frames; the start page and back present the model
+ * window's thread and the orbit presents new frames; the start page and back present the model
  * again; the window then changes size [RESIZES] times without waiting for a frame, as one dragged by its edge quickly
  * does, after which the model is presented again and the GPU has refused nothing. Ends 0 where every step passed, 1
  * naming the file and the step that failed.
@@ -124,9 +116,10 @@ private val RESIZE_SIZES = listOf(
 @OptIn(ExperimentalComposeUiApi::class)
 fun windowCheck(files: List<String>, edits: List<String> = emptyList()): Nothing {
     require(files.isNotEmpty() || edits.isNotEmpty()) { "--window-check needs a file to open" }
+    // The pace the app puts on the pointer's events, as the exe does; every event it hands on counts as something
+    // happening for the check's waits.
+    val pace = WindowWaits.install("Window check")
     var awtWindow: java.awt.Window? = null
-    // The pace the app puts on the pointer's events, as the exe does.
-    val pace = PointerPace.install()
     val surface = surfaceDrawing({ awtWindow }, java.awt.Color(DittoColorScheme.background.toArgb()))
     // Its own folder for the run: gone when it ends however it ends, and the folders of runs killed earlier with it.
     val run = RunFolder("dittocad-window-check")
@@ -138,10 +131,10 @@ fun windowCheck(files: List<String>, edits: List<String> = emptyList()): Nothing
     var layer: SkiaLayer? = null
     // Anything that fails anywhere while the check runs fails it: in the app it would be said and take back what the
     // user was doing.
-    val faults = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
     Thread.setDefaultUncaughtExceptionHandler { _, fault ->
         faults += fault
         fault.printStackTrace()
+        Happenings.happened()
     }
     // A failure made in the window's composition once the files are checked: the documents must be written and reopen.
     val recovery = Recovery(kept.resolve("recovery"))
@@ -150,7 +143,8 @@ fun windowCheck(files: List<String>, edits: List<String> = emptyList()): Nothing
     val relaunched = java.util.concurrent.atomic.AtomicReference<java.nio.file.Path?>(null)
     thread(name = "window check", isDaemon = true) {
         val outcome = runCatching {
-            val shown = waitFor("the window", SHOW_LIMIT_SECONDS) { layer }
+            val shown = waitFor("the window") { layer }
+            WindowWaits.watch(checkNotNull(awtWindow), pace)
             if (edits.isNotEmpty()) windowEdits(workspace, desktopFiles, edits, checkNotNull(awtWindow))
             files.forEach { file ->
                 WindowRun(workspace, shown, File(file), surface, { awtWindow }, pace).check()
@@ -230,10 +224,10 @@ private fun recovered(
     relaunched: java.util.concurrent.atomic.AtomicReference<java.nio.file.Path?>,
 ) {
     val titles = workspace.documents.map { it.title }
-    EventQueue.invokeAndWait { failing.value = true }
-    val manifest = waitFor("the documents written after a failure in the window's composition", SHOW_LIMIT_SECONDS) { relaunched.get() }
+    WindowWaits.onWindow { failing.value = true }
+    val manifest = waitFor("the documents written after a failure in the window's composition") { relaunched.get() }
     val reopened = Workspace(null, FilePreferences(kept.resolve("reopened.properties")), DesktopFiles(), EvaluateNow, null, null)
-    EventQueue.invokeAndWait { Recovery.restore(reopened, manifest, EvaluateNow) }
+    WindowWaits.onWindow { Recovery.restore(reopened, manifest, EvaluateNow) }
     val again = reopened.documents.map { it.title }
     if (again != titles) stop("after a failure in the window's composition the documents reopened as $again, not $titles")
     println("Window check: a failure in the window's composition wrote ${titles.size} documents and reopened them: $again")
@@ -253,25 +247,21 @@ private fun checkWorkspace(kept: Path, surface: ModelDrawing, files: DesktopFile
 /** Makes each of [edits] in [window], as [WINDOW_EDITS] names them, in place of the check's own steps. */
 private fun windowEdits(workspace: Workspace, files: DesktopFiles, edits: List<String>, window: java.awt.Window) {
     edits.firstOrNull { it !in WINDOW_EDITS }?.let { stop("unknown --ui-edit $it") }
-    val target = waitFor("the component the window hears keys on", SHOW_LIMIT_SECONDS) { keyTarget(window) }
-    val onWindow = { action: () -> Unit -> EventQueue.invokeAndWait(action) }
-    val waitUntil = { what: String, done: () -> Boolean ->
-        waitFor(what, OPEN_LIMIT_SECONDS) {
-            var now = false
-            EventQueue.invokeAndWait { now = done() }
-            now.takeIf { it }
-        }
+    val target = waitFor("the component the window hears keys on") { keyTarget(window) }
+    val onWindow = { action: () -> Unit -> WindowWaits.onWindow(action) }
+    val awaitUntil = { what: String, done: () -> Boolean ->
+        waitFor(what) { WindowWaits.onWindow(done).takeIf { it } }
         Unit
     }
     edits.forEach { edit ->
         when (edit) {
-            FILLET_ENTER -> filletEnter(workspace, target, onWindow, waitUntil) { stop("$edit: $it") }
-            MENU_ESCAPE -> menuEscape(workspace, window, onWindow, waitUntil) { stop("$edit: $it") }
-            BUG_REPORT -> bugReport(workspace, target, onWindow, waitUntil) { stop("$edit: $it") }
-            OWNER_LOOK -> ownerLook(workspace, window, onWindow, waitUntil) { stop("$edit: $it") }
-            REPORT_MARKUP -> reportMarkup(workspace, window, target, WindowSteps(onWindow, waitUntil) { stop("$edit: $it") })
+            FILLET_ENTER -> filletEnter(workspace, target, onWindow, awaitUntil) { stop("$edit: $it") }
+            MENU_ESCAPE -> menuEscape(workspace, window, onWindow, awaitUntil) { stop("$edit: $it") }
+            BUG_REPORT -> bugReport(workspace, target, onWindow, awaitUntil) { stop("$edit: $it") }
+            OWNER_LOOK -> ownerLook(workspace, window, onWindow, awaitUntil) { stop("$edit: $it") }
+            REPORT_MARKUP -> reportMarkup(workspace, window, target, WindowSteps(onWindow, awaitUntil) { stop("$edit: $it") })
             FILE_PICKERS -> {
-                val steps = WindowSteps(onWindow, waitUntil) { stop("$edit: $it") }
+                val steps = WindowSteps(onWindow, awaitUntil) { stop("$edit: $it") }
                 filePickers(PickerWindow(workspace, files.picker, target, { pictureOf(window) }, steps))
             }
         }
@@ -280,7 +270,7 @@ private fun windowEdits(workspace: Workspace, files: DesktopFiles, edits: List<S
 
 private class WindowCheckFailed(message: String) : Exception(message)
 
-/** Closes [window] on the window's thread and waits for it, up to [CLOSE_LIMIT_SECONDS] where that thread is held. */
+/** Closes [window] on the window's thread and waits for it. */
 private fun closeAndWait(window: java.awt.Window?) {
     window ?: return
     val closed = CountDownLatch(1)
@@ -288,7 +278,7 @@ private fun closeAndWait(window: java.awt.Window?) {
         runCatching { window.dispose() }
         closed.countDown()
     }
-    closed.await(CLOSE_LIMIT_SECONDS, TimeUnit.SECONDS)
+    closed.await()
 }
 
 private fun stop(message: String): Nothing = throw WindowCheckFailed(message)
@@ -299,14 +289,16 @@ internal fun findLayer(component: Component): SkiaLayer? = when (component) {
     else -> null
 }
 
-/** Waits for [value]; where it does not come, the failure says what came and, after it, [standing]: where things stood. */
-private fun <T : Any> waitFor(what: String, seconds: Long, standing: () -> String = { "" }, value: () -> T?): T {
-    val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds)
-    while (System.nanoTime() < until) {
-        value()?.let { return it }
-        Thread.sleep(PAUSE_MILLIS)
-    }
-    stop("$what did not come within ${seconds}s" + standing().takeIf { it.isNotEmpty() }?.let { ". $it" }.orEmpty())
+/** What failed anywhere while the check ran: in the app it would be said and take back what the user was doing. */
+private val faults = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
+
+/**
+ * Waits for [value], looked at again each time something happens; where things stand ([standing]) said if it hangs.
+ * Something failing anywhere meanwhile fails the check at once: what is waited for may never come after it.
+ */
+private fun <T : Any> waitFor(what: String, standing: () -> String = { "" }, value: () -> T?): T = WindowWaits.waitFor(what, standing) {
+    faults.peek()?.let { stop("$what: something failed while it was waited for: $it") }
+    value()
 }
 
 private class WindowRun(
@@ -325,7 +317,7 @@ private class WindowRun(
         val asked = System.nanoTime()
         workspace.opened = { println("Window check: $it") }
         workspace.files?.request(FileRequest.OpenAt(file.absolutePath)) ?: stop("the desktop opens no files")
-        val session = waitFor("$name to open", OPEN_LIMIT_SECONDS) { workspace.front?.takeIf { it.title == file.nameWithoutExtension } }
+        val session = waitFor("$name to open") { workspace.front?.takeIf { it.title == file.nameWithoutExtension } }
         answers("opening $name")
         presents("$name's model on the window's surface (the viewport stays blank)")
         println("Window check: $name's model was presented ${(System.nanoTime() - asked) / NANOS_PER_MILLI} ms after it was asked to open")
@@ -345,10 +337,11 @@ private class WindowRun(
         println("Window check: $name: the warm-up compiled ${surface.warmUpCompiled ?: "nothing yet"}")
         // The exe's wgpu library must be the one its kool reads: built from the repository's own patches.
         wgpuLibraryDiffers()?.let { stop("wgpu's library is not the repository's: $it") }
-        // Measuring only: holds the check still once the model is shown, so live memory can be read at rest.
-        System.getProperty("dittocad.check.restHold")?.toLongOrNull()?.let { Thread.sleep(TimeUnit.SECONDS.toMillis(it)) }
         val at = clickFace(session)
-        pointerRateCheck(layer, session, at, pace)?.let { stop("$name: $it") }
+        // The deploy's AOT training runs this check to load and profile what a user's first minutes run, and leaves the
+        // pointer's rate out: its motions are made with nothing at work behind the window, so it waits out the
+        // collision search first, which held the RC buggy's training for over a minute and trains nothing.
+        if (System.getProperty(POINTER_RATE_PROPERTY) != "off") pointerRateCheck(layer, session, at, pace)?.let { stop("$name: $it") }
         hover(at)
         orbit(session, at)
         // Once frames of the model, not only of its opening, have been presented: an orbit presents several.
@@ -415,11 +408,11 @@ private class WindowRun(
         println("Window check: $name: an edge picked and its inspector drawn")
     }
 
-    /** The GPU presents a frame more than it had within [SHOW_LIMIT_SECONDS]. */
+    /** The GPU presents a frame more than it had. */
     private fun presents(what: String) {
         val before = presented()
         onWindowThread { layer.needRedraw() }
-        waitFor(what, SHOW_LIMIT_SECONDS, ::presenting) { presented().takeIf { it > before } }
+        waitFor(what, ::presenting) { presented().takeIf { it > before } }
     }
 
     /**
@@ -436,11 +429,13 @@ private class WindowRun(
             }
         }.map { (i, j) -> cx + i * CLICK_GRID to cy + j * CLICK_GRID }
         for (at in tries) {
+            // A click picks what the pointer lit: the move is handed on and what it lights found before the press.
             mouse(MouseEvent.MOUSE_MOVED, at, 0)
+            WindowWaits.still("pointing at $at on $name")
             mouse(MouseEvent.MOUSE_PRESSED, at, InputEvent.BUTTON1_DOWN_MASK)
             mouse(MouseEvent.MOUSE_RELEASED, at, 0)
             mouse(MouseEvent.MOUSE_CLICKED, at, 0)
-            answers("a click at $at on $name")
+            WindowWaits.still("a click at $at on $name")
             if (onWindowThread { session.view.selection }.let { it is Selection.Faces || it is Selection.Part }) return at
         }
         stop("$name: no click near the viewport's middle picked a face or its part (last: ${onWindowThread { session.view.selection }})")
@@ -463,7 +458,7 @@ private class WindowRun(
         onWindowThread { session.view.select(Selection.Empty) }
         val from = (0..CLICK_RINGS).map { at.first + it * CLICK_GRID to at.second + it * CLICK_GRID }.firstOrNull { point ->
             mouse(MouseEvent.MOUSE_MOVED, point, 0)
-            answers("pointing at $point on $name")
+            WindowWaits.still("pointing at $point on $name")
             onWindowThread { session.view.overHandle } == null
         } ?: stop("$name: a handle under every place tried to turn the view from, near $at")
         val before = presented()
@@ -494,7 +489,7 @@ private class WindowRun(
                     "what stands at $from, topmost last: ${onWindowThread { whatIsAt(window(), from) }}",
             )
         }
-        waitFor("$name's orbit to present new frames", SHOW_LIMIT_SECONDS, ::presenting) { presented().takeIf { it > before } }
+        waitFor("$name's orbit to present new frames", ::presenting) { presented().takeIf { it > before } }
     }
 
     /** Where presenting stands: how often the viewport drew the model, what Compose renders with, and the surface. */
@@ -516,7 +511,7 @@ private class WindowRun(
         repeat(RESIZES) { step ->
             val (width, height) = RESIZE_SIZES[step % RESIZE_SIZES.size]
             frame.setSize(width, height)
-            if (step % RESIZE_BURST == RESIZE_BURST - 1) Thread.sleep(RESIZE_PAUSE_MILLIS)
+            if (step % RESIZE_BURST == RESIZE_BURST - 1) answers("$name's window changing size, burst ${step / RESIZE_BURST + 1}")
         }
         frame.setSize(WINDOW_WIDTH, WINDOW_HEIGHT)
         answers("$name's window changing size $RESIZES times")
@@ -539,29 +534,10 @@ private class WindowRun(
         orbit(session, at)
     }
 
-    /** The window's thread answers within [ANSWER_SECONDS]: else the app is frozen. */
-    private fun answers(after: String) {
-        val answered = CountDownLatch(1)
-        EventQueue.invokeLater { answered.countDown() }
-        if (!answered.await(
-                ANSWER_SECONDS,
-                TimeUnit.SECONDS,
-            )
-        ) {
-            stop("the window did not answer within ${ANSWER_SECONDS}s after $after (frozen)")
-        }
-    }
+    /** The window's thread runs everything it was given before now: one that never does is frozen ([HangGuard]). */
+    private fun answers(after: String) = HangGuard.waitingFor({ "the window to answer after $after" }) { WindowWaits.onWindow { } }
 
-    private fun <T> onWindowThread(action: () -> T): T? {
-        var result: T? = null
-        val done = CountDownLatch(1)
-        EventQueue.invokeLater {
-            result = action()
-            done.countDown()
-        }
-        if (!done.await(ANSWER_SECONDS, TimeUnit.SECONDS)) stop("the window did not answer within ${ANSWER_SECONDS}s (frozen)")
-        return result
-    }
+    private fun <T> onWindowThread(action: () -> T): T? = WindowWaits.onWindow(action)
 
     /** A mouse event posted inside the app, at [at] in the window's own units, to the component Compose listens on. */
     private fun mouse(id: Int, at: Pair<Int, Int>, modifiers: Int, pause: Boolean = true) {
@@ -570,13 +546,15 @@ private class WindowRun(
             val button = if (id == MouseEvent.MOUSE_MOVED || id == MouseEvent.MOUSE_DRAGGED) MouseEvent.NOBUTTON else MouseEvent.BUTTON1
             target.dispatchEvent(MouseEvent(target, id, System.currentTimeMillis(), modifiers, at.first, at.second, 1, false, button))
         }
-        if (pause) Thread.sleep(PAUSE_MILLIS)
+        if (pause) answers("a mouse event at $at")
     }
 }
 
 // The system property naming the folder the window check saves its pictures in.
-private const val CLOSE_LIMIT_SECONDS = 10L
 internal const val PICTURES_PROPERTY = "dittocad.windowCheck.pictures"
+
+/** `-Ddittocad.windowCheck.pointerRate=off` leaves the pointer rate check out of a window check (the AOT training). */
+internal const val POINTER_RATE_PROPERTY = "dittocad.windowCheck.pointerRate"
 
 /**
  * What the interface shows at [at], in the window's own units: every piece whose bounds hold it, outermost first, each

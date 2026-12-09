@@ -1,9 +1,7 @@
 package dittocad.ui
 
 import dittocad.render.Offscreen
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.File
-import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
 /**
@@ -17,13 +15,16 @@ private val adapterFound: Boolean by lazy {
         .redirectErrorStream(true)
         .redirectOutput(ProcessBuilder.Redirect.DISCARD)
         .start()
-    val ended = probe.waitFor(PROBE_SECONDS, TimeUnit.SECONDS)
-    if (!ended) probe.destroyForcibly()
-    ended && probe.exitValue() == 0
+    probe.waitFor() == 0
 }
 
-/** Skips the test calling it, saying why, on a machine with no GPU adapter; GPU tests run wherever one is. */
-internal fun assumeGpu() = assumeTrue(adapterFound) { "no GPU adapter on this machine: WebGPU found none to draw with" }
+/**
+ * Fails the test calling it, saying why, on a machine with no GPU adapter: a test that draws is never skipped. A machine
+ * with no GPU takes the software one (in a container, `apt-get install -y mesa-vulkan-drivers`).
+ */
+internal fun requireGpu() = check(adapterFound) {
+    "no GPU adapter on this machine: WebGPU found none to draw with; install one (apt-get install -y mesa-vulkan-drivers)"
+}
 
 /** Makes kool's off-screen context and ends at once: with 0 where it could, otherwise not. */
 object GpuProbe {
@@ -34,6 +35,5 @@ object GpuProbe {
     }
 }
 
-// Where the native libraries the context loads are found; how long the probe may take, in seconds.
+// Where the native libraries the context loads are found.
 private val LIBRARY_PROPERTIES = listOf("java.library.path", "org.lwjgl.system.SharedLibraryExtractPath")
-private const val PROBE_SECONDS = 60L

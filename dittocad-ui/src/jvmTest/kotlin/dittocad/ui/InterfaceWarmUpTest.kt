@@ -34,10 +34,11 @@ class InterfaceWarmUpTest {
                     }
                 }
             }
-            // What the warm-up's scene posted to the window's thread runs there after it, on a closed scene.
-            java.awt.EventQueue.invokeAndWait { }
-            Thread.sleep(POSTED_MILLIS)
-            java.awt.EventQueue.invokeAndWait { }
+            // What the warm-up's scene posted to the window's thread runs there after it, on a closed scene: run until the
+            // window's thread has nothing left, what it runs posting more included.
+            val events = java.awt.Toolkit.getDefaultToolkit().systemEventQueue
+            var posted = true
+            while (posted) java.awt.EventQueue.invokeAndWait { posted = events.peekEvent() != null }
             assertTrue(frames > 0, "it drew frames")
             assertTrue(failures.isEmpty(), "failed: ${failures.map { it.message }}")
             var stopped = 0
@@ -163,7 +164,6 @@ class InterfaceWarmUpTest {
 
         // Without the warm-up it loaded 427 (2026-11-18), with it 12.
         const val MOST = 40L
-        const val POSTED_MILLIS = 300L
         const val WAITED = 3
 
         // As many tabs shown in turn as code run that often is compiled for.

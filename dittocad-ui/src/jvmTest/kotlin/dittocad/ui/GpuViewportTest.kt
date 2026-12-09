@@ -10,7 +10,6 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import dittocad.render.ReadbackImage
 import kotlin.test.Test
@@ -27,11 +26,11 @@ import kotlin.test.assertTrue
 class GpuViewportTest {
     @Test
     fun theGpuDrawsTheModel() {
-        assumeGpu()
+        requireGpu()
         drawsTheModel()
     }
 
-    private fun drawsTheModel() = runComposeUiTest {
+    private fun drawsTheModel() = uiTest {
         val session = Session(SampleModel.document(), SampleModel.TITLE)
         val gpu = ReadbackImage()
         // Drawn on the test's thread, so each frame shows the model at once.

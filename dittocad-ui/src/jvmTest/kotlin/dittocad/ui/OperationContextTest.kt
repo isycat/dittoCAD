@@ -1,12 +1,21 @@
 package dittocad.ui
 
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerButtons
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.unit.Density
 import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
 import kotlin.test.Test
@@ -94,24 +103,39 @@ class OperationContextTest {
         onNodeWithTag(EDITING_PATH).assertDoesNotExist()
     }
 
+    /**
+     * The window's frames and the clicks' own times given by hand: the second click comes [SECOND_CLICK_MS] after the
+     * first by its own time, but is handled [BUSY_MS] of the window's frames later, as on a slow machine. What counts is
+     * the clicks' own times, never when they were handled.
+     */
     @Test
-    fun aDoubleClickOnACutsRowOpensItsContextEvenWhenTheFirstClickKeepsTheAppBusy() = uiTest {
-        setContent { App(workspace) }
-        val row = onNode(hasTestTag(VOLUME_ROW) and hasText("slots", substring = true))
-        // The clock moves only by the frames asked for, so the clicks' own times stay as close as a user made them.
-        mainClock.autoAdvance = false
-        row.performMouseInput { click() }
-        mainClock.advanceTimeByFrame()
-        assertEquals(Selection.Feature(slots), bracket.view.selection)
-        // What the first click picked is shown before the second click is handled, as a slow browser does.
-        Thread.sleep(BUSY_MS)
-        row.performMouseInput {
-            advanceEventTime(SECOND_CLICK_MS)
-            click()
+    @OptIn(InternalComposeUiApi::class)
+    fun aDoubleClickOnACutsRowOpensItsContextEvenWhenTheFirstClickKeepsTheAppBusy() {
+        val scene = ImageComposeScene(WIDTH, HEIGHT, Density(1f)) { App(workspace) }
+        try {
+            var time = 0L
+            val frame = {
+                time += FRAME_NANOS
+                scene.render(time)
+            }
+            frame()
+            val row = scene.semanticsOwners.flatMap { nodesUnder(it.rootSemanticsNode) }.single { node ->
+                node.config.getOrNull(SemanticsProperties.TestTag) == VOLUME_ROW &&
+                    node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { "slots" in it.text }
+            }.boundsInRoot.center
+            val firstAt = time / NANOS_PER_MILLI
+            scene.click(row, firstAt)
+            frame()
+            assertEquals(Selection.Feature(slots), bracket.view.selection)
+            // What the first click picked is shown before the second click is handled, as a slow browser does.
+            repeat((BUSY_MS * NANOS_PER_MILLI / FRAME_NANOS).toInt()) { frame() }
+            scene.click(row, firstAt + SECOND_CLICK_MS)
+            frame()
+            assertEquals(slots, bracket.view.operation, "the two clicks came close together, however late the second was handled")
+            assertEquals(Selection.Feature(slots), bracket.view.selection, "what opened is selected (report 327)")
+        } finally {
+            scene.close()
         }
-        mainClock.advanceTimeByFrame()
-        assertEquals(slots, bracket.view.operation, "the two clicks came close together, however late the second was handled")
-        assertEquals(Selection.Feature(slots), bracket.view.selection, "what opened is selected (report 327)")
     }
 
     @Test
@@ -127,5 +151,24 @@ class OperationContextTest {
     private companion object {
         const val BUSY_MS = 600L
         const val SECOND_CLICK_MS = 80L
+        const val WIDTH = 1440
+        const val HEIGHT = 900
+        const val FRAME_NANOS = 16_000_000L
+        const val NANOS_PER_MILLI = 1_000_000L
     }
+}
+
+private fun nodesUnder(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::nodesUnder)
+
+/** A primary click at [at], pressed and let go at [timeMillis], the click's own time. */
+@OptIn(InternalComposeUiApi::class)
+private fun ImageComposeScene.click(at: Offset, timeMillis: Long) {
+    sendPointerEvent(
+        PointerEventType.Press,
+        at,
+        timeMillis = timeMillis,
+        buttons = PointerButtons(isPrimaryPressed = true),
+        button = PointerButton.Primary,
+    )
+    sendPointerEvent(PointerEventType.Release, at, timeMillis = timeMillis, buttons = PointerButtons(), button = PointerButton.Primary)
 }

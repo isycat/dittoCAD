@@ -65,6 +65,8 @@ Shout out to [SolidCraft](https://github.com/tangency-labs/solidcraft); that's [
 | `dittocad-constraints` | Assembly relations, the placement solver, freedoms, conflicts, dragging |
 | `dittocad-viewport` | Camera, the CPU reference renderer, picking, the selection's sizes drawn on the model |
 | `dittocad-render` | The model drawn on the GPU with kool (WebGPU, through wgpu on the desktop): faces, edges, sheets, the grid and hidden faces, meshes uploaded once per body, highlights as per-face state; read back into the window on the desktop |
+| `dittocad-revision` | The commit a build is made from, written for each build apart from the code that shows it, so a new commit compiles only this |
+| `dittocad-strings` | Every word the interface shows, compiled from `dittocad-ui/src/fluent/strings`, apart from the interface so that each compiles without the other |
 | `dittocad-ui` | The interface, the same on every platform: compose-lib's title bar and palette, the theme, the panes, the viewport |
 | `dittocad-desktop` | The desktop app around it: the window, the opening card, the icons, the exe |
 | `dittocad-web` | The browser app around it: the page, served as the Kotlin compiler writes it |

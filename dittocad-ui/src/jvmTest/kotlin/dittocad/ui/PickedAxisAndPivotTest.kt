@@ -1,7 +1,6 @@
 package dittocad.ui
 
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.runComposeUiTest
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BodyId
 import dittocad.model.document.FeatureId
@@ -44,7 +43,7 @@ class PickedAxisAndPivotTest {
     /** The face's rings drawn about the edge picked, frame after frame, as the window draws them. */
     @OptIn(ExperimentalTestApi::class)
     @Test
-    fun theRingAboutAnEdgePickedIsDrawn() = runComposeUiTest {
+    fun theRingAboutAnEdgePickedIsDrawn() = uiTestV1 {
         setContent { App(workspace) }
         waitForIdle()
         val top = sample.scene.faces.first { it.body == "F1" && it.face.name.value == "F1.top" }

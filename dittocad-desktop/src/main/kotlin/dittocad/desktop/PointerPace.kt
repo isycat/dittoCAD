@@ -24,7 +24,12 @@ import java.util.concurrent.TimeUnit
  * the frames drawn, beat against them, so one frame took two moves and the next none, and a steady drag turned the view
  * in uneven steps (owner, 2026-11-26). The timer is kept only for a window that draws no frames, two frames late.
  */
-internal class PointerPace(private val frameNanos: Long, private val post: (Runnable) -> Unit = EventQueue::invokeLater) : EventQueue() {
+internal class PointerPace(
+    private val frameNanos: Long,
+    private val post: (Runnable) -> Unit = EventQueue::invokeLater,
+    /** Told of each event the window's thread has run, after it: what a check of the window waits on. */
+    private val dispatched: (AWTEvent) -> Unit = {},
+) : EventQueue() {
     private var heldMove: MouseEvent? = null
     private var heldWheel: MouseWheelEvent? = null
     private val handing = HandOn(frameNanos)
@@ -45,7 +50,18 @@ internal class PointerPace(private val frameNanos: Long, private val post: (Runn
     /** The frames a second the pointer's events are handed on at most: the fastest screen's. */
     val perSecond: Long get() = NANOS_PER_SECOND / frameNanos
 
+    /** Whether a pointer move or a wheel turn is kept, not yet handed on. Read on the window's thread. */
+    val holding: Boolean get() = heldMove != null || heldWheel != null
+
     public override fun dispatchEvent(event: AWTEvent) {
+        try {
+            paced(event)
+        } finally {
+            dispatched(event)
+        }
+    }
+
+    private fun paced(event: AWTEvent) {
         when {
             event is MouseWheelEvent -> keep(event)
             event is MouseEvent && (event.id == MouseEvent.MOUSE_MOVED || event.id == MouseEvent.MOUSE_DRAGGED) -> keep(event)
@@ -119,12 +135,13 @@ internal class PointerPace(private val frameNanos: Long, private val post: (Runn
     companion object {
         /**
          * Puts a pace on the window's pointer events from here on, at a frame of the fastest screen (60 a second where
-         * none says); the pace put.
+         * none says), [dispatched] told of each event run; the pace put.
          */
-        fun install(): PointerPace = PointerPace(NANOS_PER_SECOND / fastestScreen()).also {
-            Toolkit.getDefaultToolkit().systemEventQueue.push(it)
-            installed = it
-        }
+        fun install(dispatched: (AWTEvent) -> Unit = {}): PointerPace =
+            PointerPace(NANOS_PER_SECOND / fastestScreen(), dispatched = dispatched).also {
+                Toolkit.getDefaultToolkit().systemEventQueue.push(it)
+                installed = it
+            }
 
         /** The pace put, once it is: what a check counts. */
         @Volatile
@@ -157,16 +174,19 @@ private fun added(first: MouseWheelEvent, then: MouseWheelEvent) = MouseWheelEve
 
 /**
  * When a pointer move kept is handed on: at once after the pointer rested a frame or more, else with the next frame
- * drawn; a window that draws none hands it on two frames late. The pointer rests by the times its events were made,
- * never by when the window's thread came free for them: a thread behind a flood of events comes free between frames, and
- * handing on then gave smoke-model's portable check 794 hand-ons in 359 frames (2026-11-30). The window's thread alone
- * asks it.
+ * drawn; a window that draws none hands it on two frames late. The pointer rests where both the times its events were
+ * made and the times they reached the window's thread are a frame apart. Judged by when the thread came free alone, a
+ * thread behind a flood of events comes free between frames, and handing on then gave smoke-model's portable check 794
+ * hand-ons in 359 frames (2026-11-30). Judged by when the events were made alone, their clock counts whole ticks of the
+ * system's, about 16 ms on Windows, so each tick looked like a rest in the middle of a steady drag and handed on between
+ * frames (the exe's window check, 899 hand-ons against a limit of 724, 2026-12-09). The window's thread alone asks it.
  */
 internal class HandOn(private val frameNanos: Long) {
     enum class At { NOW, FRAME, WAITING }
 
     private var last = Long.MIN_VALUE / 2
     private var lastCame = Long.MIN_VALUE / 2
+    private var lastKept = Long.MIN_VALUE / 2
     private var waiting = false
     private var drawn = 0L
     private var drawnWhenKept = 0L
@@ -176,8 +196,9 @@ internal class HandOn(private val frameNanos: Long) {
      * already.
      */
     fun kept(now: Long, came: Long): At {
-        val rested = came - lastCame >= frameNanos
+        val rested = came - lastCame >= frameNanos && now - lastKept >= frameNanos
         lastCame = came
+        lastKept = now
         return when {
             waiting -> At.WAITING
             rested && now - last >= frameNanos -> At.NOW

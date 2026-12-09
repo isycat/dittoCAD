@@ -25,18 +25,8 @@ import java.awt.event.KeyEvent
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-import java.util.concurrent.TimeUnit
 
 internal const val LIVE_IMPORTS = "live-imports"
-
-/** How long a file written may take to be read again into the parts imported from it. */
-private const val WATCH_SECONDS = 30L
-
-/** How long a file may take to be imported, opened or read again. */
-private const val IMPORT_SECONDS = 120L
-
-/** How long to wait between frames while the run's model is drawn again. */
-private const val REDRAW_MILLIS = 16L
 
 private const val STAMP = "2026-01-01T00:00:00Z"
 private const val FIRST_DEPTH = 10
@@ -68,21 +58,21 @@ internal fun UiRun.liveImports(): String {
     offered()
 
     val bracket = imported(files, host, source)
-    if (!settles("the bracket drawn", IMPORT_SECONDS) { deep(host, bracket, FIRST_DEPTH) }) {
+    if (!settles("the bracket drawn") { deep(host, bracket, FIRST_DEPTH) }) {
         fail("$name: the bracket imported is not ${FIRST_DEPTH}mm deep: ${measured(host, bracket)}")
     }
-    source.written(DocumentFormat.encode(block("Bracket", WRITTEN_DEPTH)))
-    if (!settles("the bracket refreshed from its file written", WATCH_SECONDS) { deep(host, bracket, WRITTEN_DEPTH) }) {
+    writtenWatched(source, DocumentFormat.encode(block("Bracket", WRITTEN_DEPTH)))
+    if (!settles("the bracket refreshed from its file written") { deep(host, bracket, WRITTEN_DEPTH) }) {
         fail("$name: the bracket's file written to ${WRITTEN_DEPTH}mm left it ${measured(host, bracket)}mm deep")
     }
 
     val plateFile = File(folder, "plate.step").also { it.written(plateStep(PLATE_DEPTH)) }
     val plate = imported(files, host, plateFile)
-    if (!settles("the plate drawn", IMPORT_SECONDS) { deep(host, plate, PLATE_DEPTH) }) {
+    if (!settles("the plate drawn") { deep(host, plate, PLATE_DEPTH) }) {
         fail("$name: the STEP plate imported is not ${PLATE_DEPTH}mm deep: ${measured(host, plate)}")
     }
-    plateFile.written(plateStep(PLATE_WRITTEN_DEPTH))
-    val plateRefreshed = settles("the plate refreshed from its STEP file written", WATCH_SECONDS) {
+    writtenWatched(plateFile, plateStep(PLATE_WRITTEN_DEPTH))
+    val plateRefreshed = settles("the plate refreshed from its STEP file written") {
         deep(host, plate, PLATE_WRITTEN_DEPTH)
     }
     if (!plateRefreshed) fail("$name: the plate's STEP file written to ${PLATE_WRITTEN_DEPTH}mm left it ${measured(host, plate)}mm deep")
@@ -90,13 +80,13 @@ internal fun UiRun.liveImports(): String {
     val opened = movedAndOpened(files, host, folder, source)
     val moved = File(File(folder, "moved"), source.name)
     moved.written(DocumentFormat.encode(block("Bracket", FOUND_DEPTH)))
-    step("finding the file where it went", IMPORT_SECONDS) {
+    step("finding the file where it went") {
         runBlocking { files.perform(FileRequest.FindImport(opened, source.absolutePath, moved.absolutePath)) }
         files.failure?.let { fail("$name: the file found could not be read: $it") }
     }
     val found = step("the bracket's link") { opened.document.part(bracket).from?.file to files.unreadable.keys }
     if (found.first != moved.absolutePath || found.second.isNotEmpty()) fail("$name: found, the bracket links $found")
-    if (!settles("the bracket read where it went", IMPORT_SECONDS) { deep(opened, bracket, FOUND_DEPTH) }) {
+    if (!settles("the bracket read where it went") { deep(opened, bracket, FOUND_DEPTH) }) {
         fail("$name: the bracket found where it went is ${measured(opened, bracket)}mm deep, not $FOUND_DEPTH")
     }
 
@@ -136,7 +126,7 @@ private fun UiRun.offered() {
 /** [file] imported into [host] as the plus's Import from file… imports the one picked; the part made. */
 private fun UiRun.imported(files: PartFiles, host: Session, file: File): PartId {
     val count = step("counting the imports") { host.document.parts.count { it.from != null } }
-    step("importing ${file.name}", IMPORT_SECONDS) {
+    step("importing ${file.name}") {
         runBlocking { files.perform(FileRequest.ImportDocument(host, file.absolutePath)) }
         files.failure?.let { fail("$name: ${file.name} was not imported: $it") }
     }
@@ -157,13 +147,13 @@ private fun UiRun.movedAndOpened(files: PartFiles, host: Session, folder: File, 
         File(folder, "moved").mkdirs()
         Files.move(source.toPath(), File(File(folder, "moved"), source.name).toPath())
     }
-    step("opening the document again", IMPORT_SECONDS) {
+    step("opening the document again") {
         runBlocking { files.perform(FileRequest.OpenAt(saved.absolutePath)) }
         files.failure?.let { fail("$name: the document saved did not open: $it") }
     }
     val opened = step("the document opened") { workspace.documents.firstOrNull { it.place == saved.absolutePath } }
         ?: fail("$name: the document saved opened no tab")
-    if (!settles("the bracket's file said to be gone", IMPORT_SECONDS) { source.absolutePath in files.unreadable }) {
+    if (!settles("the bracket's file said to be gone") { source.absolutePath in files.unreadable }) {
         fail("$name: the bracket's file moved away is not said to be unreadable: ${step("what is") { files.unreadable }}")
     }
     val bracket = step("the bracket") { opened.document.parts.first { it.from?.file == source.absolutePath }.id }
@@ -205,15 +195,24 @@ private fun File.written(text: String) {
     Files.move(writing.toPath(), toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
 }
 
+/**
+ * [file] written with [text] once the window watches it, and the system's word that it was written heard: what the
+ * window does then is its own work, which [settles] waits on.
+ */
+private fun UiRun.writtenWatched(file: File, text: String) {
+    val heard = desktopFiles.watch.heardOf(file)
+    desktopFiles.watch.awaitWatched(file)
+    file.written(text)
+    desktopFiles.watch.awaitHeard(file, heard)
+}
+
 /** Every tab opened since [before] closed, and the run's model in front and drawn again. */
 private fun UiRun.backToTheRunsModel(before: dittocad.ui.Tab) {
     step("closing the documents opened") {
         workspace.documents.map { dittocad.ui.Tab.Part(it) }.filter { it != before }.forEach(workspace::close)
         workspace.show(before)
     }
-    val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(IMPORT_SECONDS)
-    while (!drawn(pictured("the run's model drawn in front again"))) {
-        if (System.nanoTime() > until) fail("$name: the run's model is not drawn again once the documents opened are closed")
-        Thread.sleep(REDRAW_MILLIS)
+    if (!settles("the run's model drawn in front again") { drawn(pictured("the run's model drawn in front again")) }) {
+        fail("$name: the run's model is not drawn again once the documents opened are closed")
     }
 }

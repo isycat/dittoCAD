@@ -23,15 +23,15 @@ internal fun UiRun.deleteLinked(session: Session): String {
             session.view.select(picked)
             session.view.pointing = picked
         }
-        repeat(DRAWN_FRAMES) { frame("the frame with $what picked") }
+        idle("the window with $what picked")
         if (!step("Delete on $what") { workspace.runCommand(Commands.DELETE) }) fail("$name: Delete did not run on $what")
         step("deleting what builds on it too, where asked") { session.question()?.answers?.firstOrNull { it.default }?.give() }
         settled(session, "$what deleted")
-        repeat(DRAWN_FRAMES) { frame("the frame after deleting $what") }
+        idle("the window after deleting $what")
         failure()?.let { fail("$name: deleting $what: $it") }
         step("undoing the delete of $what") { session.undo() }
         settled(session, "the delete of $what undone")
-        repeat(DRAWN_FRAMES) { frame("the frame after undoing the delete of $what") }
+        idle("the window after undoing the delete of $what")
         failure()?.let { fail("$name: undoing the delete of $what: $it") }
         if (step("the document after undo") { session.document } != document) fail("$name: undo did not bring $what back whole")
         what
@@ -64,6 +64,3 @@ private fun linkedCases(document: Document): List<Pair<String, Selection>> {
         },
     )
 }
-
-// Frames drawn after each step, as the window draws them, for its drawing to read what the step left.
-private const val DRAWN_FRAMES = 4

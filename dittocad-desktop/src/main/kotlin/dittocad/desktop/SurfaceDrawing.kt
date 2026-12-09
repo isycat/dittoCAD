@@ -78,6 +78,9 @@ internal val ModelSurface.warmed: Boolean get() = (this as? WindowSurface)?.warm
 /** How many frames the GPU has presented on the window's surface: what --window-check counts. */
 internal val ModelSurface.presented: Int get() = (this as? WindowSurface)?.presents ?: 0
 
+/** Whether the GPU is presenting a frame on the window's surface, or has one due. */
+internal val ModelSurface.presenting: Boolean get() = (this as? WindowSurface)?.view?.presenting == true
+
 /**
  * How many frames the window's surface gave nothing to draw into, as it does while the window changes size, and how
  * many times the GPU refused something asked of it, with what it refused last: what --window-check's resizing counts.
@@ -204,10 +207,7 @@ private class WindowSurface(private val window: () -> Window?) : ModelSurface {
                 val shown = window() ?: return@onGloballyPositioned
                 val found = holeIn(shown) ?: return@onGloballyPositioned
                 val pane = found.parent ?: return@onGloballyPositioned
-                // Compose's root is its panel's corner: the panel's place in the window, summed from its parents, which
-                // asks the screen nothing.
-                val (x, y) = generateSequence<java.awt.Component>(pane) { it.parent }.takeWhile { it !is Window }
-                    .fold(0 to 0) { (x, y), part -> x + part.x to y + part.y }
+                val (x, y) = inClientArea(pane, shown.insets)
                 place = Rectangle(
                     (x * density + bounds.left).roundToInt(),
                     (y * density + bounds.top).roundToInt(),
@@ -225,6 +225,16 @@ private class WindowSurface(private val window: () -> Window?) : ModelSurface {
         )
     }
 }
+
+/**
+ * Where [pane]'s corner is in its window's client area, in points: its place summed from its parents, which asks the
+ * screen nothing, less the window's [insets]. The window's surface, where the model is drawn, is its client area, and the
+ * window's own place for its parents starts at its frame: the root pane sits at the frame's insets, which are the
+ * frame's sides, and its top as well when maximised.
+ */
+internal fun inClientArea(pane: java.awt.Component, insets: java.awt.Insets): Pair<Int, Int> =
+    generateSequence(pane) { it.parent }.takeWhile { it !is Window }
+        .fold(-insets.left to -insets.top) { (x, y), part -> x + part.x to y + part.y }
 
 /**
  * The see-through panel over the model's place: where Swing paints it, it has painted the window's background under it

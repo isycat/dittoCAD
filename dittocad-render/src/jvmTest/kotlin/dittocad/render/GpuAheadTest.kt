@@ -1,7 +1,6 @@
 package dittocad.render
 
 import java.io.File
-import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -21,17 +20,15 @@ class GpuAheadTest {
             AheadThenOffscreen::class.java.name,
         ).redirectErrorStream(true).start()
         val said = process.inputStream.bufferedReader().readText()
-        process.waitFor(2, TimeUnit.MINUTES)
-        assertEquals(0, process.exitValue(), "the context was not made after wgpu was started ahead:\n$said")
+        assertEquals(0, process.waitFor(), "the context was not made after wgpu was started ahead:\n$said")
     }
 }
 
-/** Starts wgpu ahead and waits for it, then makes the off-screen context, as the app does with its window's. */
+/** Starts wgpu ahead, then makes the off-screen context, which takes what was started ahead once it is made, as the app does with its window's. */
 object AheadThenOffscreen {
     @JvmStatic
     fun main(args: Array<String>) {
         startGpuAhead()
-        while (gpuAheadTimes().second == 0L) Thread.onSpinWait()
         Offscreen.start()
         Runtime.getRuntime().halt(0)
     }

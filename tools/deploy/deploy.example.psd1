@@ -31,4 +31,9 @@
     # @{ File = '<assembly step file>'; Edits = @('assembly-reports', 'delete-linked') }
     # @{ File = '<assembly step file>'; Edits = @('stands-as-filed') }
     UiEdits    = @()
+    # Optional: how many checks run at once after the install (3 unless set).
+    CheckParallel = 3
+    # Optional: keep the worktree's Gradle daemon warm between deploys; it quits by itself after gradle.properties'
+    # idle time. Without it each build starts and stops a daemon of its own.
+    GradleDaemon = $false
 }

@@ -44,14 +44,13 @@ internal fun UiRun.sendToSlicer(): String {
             workspace.meshExporting.settings.copy(detail = MeshDetail.CUSTOM, longestSide = "5 mm", unit = MeshUnit.INCH),
         )
     }
+    val before = slicers.started
     step("Send to slicer") { if (!workspace.runCommand(Commands.SEND_TO_SLICER)) fail("$name: Send to slicer does not run on a part") }
     // From the frame it is asked in, the window says it is meshing, until the file is sent (UX-44).
     frame("the frame Send to slicer is asked in")
     val meshing = step("what the window says") { textsByLayer.values.flatten().firstOrNull { it.startsWith(MESHING) } }
     if (meshing == null && !(copy.isFile && copy.length() > 0)) fail("$name: Send to slicer asked, the window says nothing of meshing")
-    if (!settles("the mesh sent", SENT_SECONDS) { copy.isFile && copy.length() > 0 }) {
-        fail("$name: the slicer was given no file within ${SENT_SECONDS}s (${workspace.notices.of(workspace.shown)?.text})")
-    }
+    received(copy, before)
     val triangles = sentBox(copy, part.name)
     received.deleteRecursively()
     val said = meshing?.let { "said \"$it\" as it was asked and " } ?: "had sent it by the frame it was asked in and "
@@ -76,11 +75,26 @@ internal fun UiRun.sendPicked(): File? {
         slicers.choose(slicer)
         workspace.meshExporting.change(workspace.meshExporting.settings.copy(unit = MeshUnit.MILLIMETRE))
     }
+    val before = slicers.started
     if (!step("Send to slicer") { workspace.runCommand(Commands.SEND_TO_SLICER) }) return null
-    if (!settles("the mesh sent", SENT_SECONDS) { copy.isFile && copy.length() > 0 }) {
-        fail("$name: the slicer was given no file within ${SENT_SECONDS}s (${workspace.notices.of(workspace.shown)?.text})")
-    }
+    received(copy, before)
     return copy
+}
+
+/**
+ * Waits for the check's slicer, started after [before], to end, and fails unless it was given a file it copied to
+ * [copy]: the window hands the file over and goes on, as a slicer stays open, so its end is waited for, never a time.
+ */
+private fun UiRun.received(copy: File, before: Process?) {
+    val notice = { workspace.notices.of(workspace.shown)?.text }
+    if (!settles("the slicer started") {
+            slicers.started !== before
+        }
+    ) {
+        fail("$name: the slicer was never started, and the window has nothing left to do (${notice()})")
+    }
+    HangGuard.waitingFor({ "the check's slicer to end" }) { checkNotNull(slicers.started).waitFor() }
+    if (!(copy.isFile && copy.length() > 0)) fail("$name: the slicer was given no file (${notice()})")
 }
 
 /** Export mesh on [part] picked whole opens the export dialog for it, offering the mesh forms alone; closed again. */
@@ -109,6 +123,5 @@ private fun UiRun.sentBox(copy: File, part: String): Int {
     return triangles
 }
 
-private const val SENT_SECONDS = 60L
 private const val PLAIN_BOX = 12
 private const val MESHING = "Meshing"

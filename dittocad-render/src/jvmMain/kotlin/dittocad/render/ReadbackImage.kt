@@ -62,6 +62,29 @@ class ReadbackImage {
     /** Whether a frame is being drawn off the calling thread; guarded by this. */
     private var drawing = false
 
+    /** What failed last as a frame [drawMade] asked for was made, where one did. */
+    @Volatile
+    var failure: Throwable? = null
+        private set
+
+    /** How many frames [drawMade] has had made off the calling thread since this was made. */
+    @Volatile
+    var made = 0
+        private set
+
+    /** Whether a frame [drawMade] asked for is being made off the calling thread, or waits to be. */
+    val busy: Boolean get() = synchronized(this) { drawing }
+
+    /**
+     * Waits until no frame [drawMade] asked for is being made or waits to be: each made, its [ready] called. Never
+     * called on the thread frames are made on.
+     */
+    fun awaitMade() {
+        synchronized(this) {
+            while (drawing) (this as Object).wait()
+        }
+    }
+
     /**
      * Whether the image [drawMade] drew last was another frame's standing in for the one asked, or nothing where none
      * could: the frame asked is still being made. What is drawn is that frame's own once this is false.
@@ -98,19 +121,33 @@ class ReadbackImage {
         image?.let { canvas.drawImage(it, 0f, 0f) }
     }
 
-    /** Makes the frames waiting, the last asked for each time, until none waits. */
+    /**
+     * Makes the frames waiting, the last asked for each time, until none waits. Where making one fails, that is kept
+     * ([failure]), the frames still waiting are made at the next ask, and what failed is the thread's to report.
+     */
     private fun makeWaiting() {
-        while (true) {
-            val (frame, ready) = synchronized(this) {
-                waiting.also { waiting = null } ?: run {
-                    drawing = false
-                    return
+        var ended = false
+        try {
+            while (true) {
+                val (frame, ready) = synchronized(this) {
+                    waiting.also { waiting = null } ?: run {
+                        ended = true
+                        drawing = false
+                        (this as Object).notifyAll()
+                        return
+                    }
                 }
-            }
-            try {
-                imageOf(frame)
-            } finally {
+                val image = runCatching { imageOf(frame) }
+                image.exceptionOrNull()?.let { failure = it } ?: made++
                 ready()
+                image.getOrThrow()
+            }
+        } finally {
+            if (!ended) {
+                synchronized(this) {
+                    drawing = false
+                    (this as Object).notifyAll()
+                }
             }
         }
     }

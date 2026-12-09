@@ -1,7 +1,6 @@
 package dittocad.ui
 
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.runComposeUiTest
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Document
@@ -38,7 +37,7 @@ class ElementCarriesRotationTest {
     }
 
     @Test
-    fun anElementMovedCarriesItsFacesRotation() = runComposeUiTest {
+    fun anElementMovedCarriesItsFacesRotation() = uiTestV1 {
         setContent { App(workspace) }
         waitForIdle()
         runOnIdle { session.view.select(Selection.Faces(listOf(top()))) }

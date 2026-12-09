@@ -15,6 +15,9 @@ import dittocad.ui.open
 /** The last format in which a feature acting on a composite's joined solid could be saved inside the composite. */
 private const val BEFORE_AFTER_COMPOSITES = 127
 
+/** The line of a file written that names its format's version. */
+private val VERSION_LINE = Regex("""(?m)^(\s*"?version"?\s*:\s*)\d+""")
+
 /**
  * A file from before format 128 opened: an L of a floor and a wall in a composite, a fillet where they meet and a chamfer
  * where the floor's end meets the wall, both saved inside the composite, where those edges are not there yet. Opened,
@@ -41,8 +44,9 @@ internal fun UiRun.compositeOldFile(): String? {
                 BlendFeature(listOf(EdgeReference(FaceReference("F1.side3"), FaceReference("F2.side2"))), "1 mm", BlendShape.CHAMFER),
                 element = tray,
             ).first
-        val text = DocumentFormat.encode(Document.of(part))
-            .replace("\"version\": ${Document.VERSION}", "\"version\": $BEFORE_AFTER_COMPOSITES")
+        val current = DocumentFormat.encode(Document.of(part))
+        val text = VERSION_LINE.replaceFirst(current, "$1$BEFORE_AFTER_COMPOSITES")
+        if (text == current) fail("$name: the file written names no version to make old")
         Session(DocumentFormat.decode(text), "old composite").also { workspace.open(it) }
     }
     settled(session, "the old file opened")
