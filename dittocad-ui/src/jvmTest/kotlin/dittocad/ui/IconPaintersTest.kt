@@ -36,7 +36,9 @@ class IconPaintersTest {
         session.view.enterPart(null)
         val painters = IconPainters()
         setContent {
-            androidx.compose.runtime.CompositionLocalProvider(LocalIconPainters provides painters) { App(Workspace(session)) }
+            androidx.compose.runtime.CompositionLocalProvider(LocalIconPainters provides painters) {
+                DittoScreen(androidx.compose.runtime.remember { Workspace(session) })
+            }
         }
         waitForIdle()
         val first = painters.count

@@ -144,7 +144,7 @@ class TypedSizesTest {
     @Test
     fun theKeysTypeTheSizeAndEnterPlacesIt() = uiTest {
         started("L", Vec2(50.0, 10.0))
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         onRoot().performKeyInput {
             pressKey(Key.Four)

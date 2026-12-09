@@ -26,7 +26,7 @@ class ExtentTest {
     fun theThroughHoleRunWithoutEndDownwardCutsWhatItsDistanceCut() = uiTest {
         val session = Session(SampleModel.document(), SampleModel.TITLE)
         val before = session.evaluation.solids.mapValues { MassProperties.of(it.value).volume }
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         onAllNodesWithTag(VOLUME_ROW)[2].performClick()
         onNodeWithText("Infinite").performClick()
         onNodeWithText("Against").performClick()
@@ -44,7 +44,7 @@ class ExtentTest {
     fun aConstructionPlaneIsWhatTheHoleCanRunUpTo() = uiTest {
         val session = Session(SampleModel.document(), SampleModel.TITLE)
         val workspace = Workspace(session)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         session.add("plane", ConstructionFeature(Datum.Plane()))
         val plane = session.part.features.last()
         assertEquals(ConstructionFeature(Datum.Plane()), plane.definition, "a plane through the origin, parallel to XY")

@@ -26,7 +26,7 @@ class TabFieldsTest {
     fun tabAndShiftTabMoveBetweenTheInspectorsFields() = uiTest {
         val sample = Session(SampleModel.document(), SampleModel.TITLE)
         sample.view.select(Selection.Part(sample.active))
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         val numbers = SemanticsMatcher("a number field") { node ->
             node.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("$NUMBER_FIELD:") == true
         }

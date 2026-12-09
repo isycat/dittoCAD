@@ -23,7 +23,7 @@ class PartGrabTest {
     @Test
     fun pressedAndDraggedInTheViewThePartMoves() = uiTest {
         session.view.camera = session.view.camera.turnedTo(Vec3(0.3, -1.0, 1.0).normalized())
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         val view = onNodeWithContentDescription("model view")
         val size = view.fetchSemanticsNode().size
@@ -48,7 +48,7 @@ class PartGrabTest {
     fun aClickOnAPartPickedMakesNothingAnew() = uiTest {
         // A press let go where it went down is a click: no drag begins, so the drawing and what the pointer looks things
         // up in stay as they are (the RC buggy's clicks took up to 108 ms, each making them twice).
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         session.view.select(Selection.Part(right))
         waitForIdle()
         val view = onNodeWithContentDescription("model view")
@@ -68,7 +68,7 @@ class PartGrabTest {
 
     @Test
     fun aDragOnAPartNotPickedOrbitsTheViewAndMovesNothing() = uiTest {
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         val view = onNodeWithContentDescription("model view")
         val size = view.fetchSemanticsNode().size

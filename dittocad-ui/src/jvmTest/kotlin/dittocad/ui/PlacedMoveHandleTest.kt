@@ -95,7 +95,7 @@ class PlacedMoveHandleTest {
         sample.makeElementOf(plate)
         val element = (sample.view.selection as Selection.Element).id
         val before = boundsOf(plate)
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         dragX(HandleName.LOCATION[0])
         val x = boundsOf(plate).minX - before.minX

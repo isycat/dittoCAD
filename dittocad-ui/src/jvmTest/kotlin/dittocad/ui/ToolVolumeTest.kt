@@ -96,7 +96,7 @@ class ToolVolumeTest {
         assertEquals("Cylindrical face of through hole", describe(sample, sample.view.selection))
         assertEquals(hole, featureOf(sample.view.selection))
         assertNotNull(handlesShown(sample), "the handle that moves the wall")
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         onNodeWithTag("$NUMBER_FIELD:Radius").performTextReplacement("5")
         onNodeWithTag("$NUMBER_FIELD:Radius").performKeyInput { pressKey(Key.Enter) }
         waitForIdle()

@@ -45,7 +45,7 @@ class UnlinkChoiceTest {
         val element = session.part.elements.single().id
         val choices = session.linkChoices(element)
         assertEquals(listOf("block: follows plane top", "image: follows plane top", "image: reflects block"), choices.map { it.label })
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         assertTrue(workspace.runKeys("Ctrl+Alt+G"), "Unlink's key")
         waitForIdle()
@@ -64,7 +64,7 @@ class UnlinkChoiceTest {
     @Test
     fun theButtonOpensTheListAndAllLinksCutsEvery() = uiTest {
         val (workspace, session) = twoLinks()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         onNodeWithTag(UNLINK_BUTTON).performClick()
         waitForIdle()

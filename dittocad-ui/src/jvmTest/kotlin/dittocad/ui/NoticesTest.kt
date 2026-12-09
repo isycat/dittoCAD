@@ -15,7 +15,7 @@ class NoticesTest {
     fun aNoticeFloatsInItsOwnTabOnlyMovesNothingAndGoesWithItsTab() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         val part = workspace.shown
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         val view = onNodeWithContentDescription("model view").fetchSemanticsNode().boundsInRoot
         workspace.notices.notify(workspace.shown, Notice("The document in the file was set aside", failed = false))
         waitForIdle()

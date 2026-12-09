@@ -21,7 +21,7 @@ class ClickWaysTest {
         val (part, box) = Part().adding("box", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm"))
         val session = Session(part, "box")
         val workspace = Workspace(session)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         repeat(3) { mainClock.advanceTimeByFrame() }
         waitForIdle()
         val body = session.evaluation.solids.values.single()

@@ -28,6 +28,9 @@ dependencies {
     implementation(project(":dittocad-ui"))
     // The model drawn by the GPU, through kool on WebGPU.
     implementation(project(":dittocad-render"))
+    // kool's shared pictures, handed to the host's interface as its own ([SharedDrawing]).
+    implementation("de.fabmax.kool:kool-core:0.20.0-SNAPSHOT")
+    implementation("com.isycat:toolkit-lwjgl:${libs.versions.editor.module.host.get()}")
     implementation(libs.kotlinx.coroutines.swing)
     // The registry, to tell whether this dittoCAD opens its files on a double click; compose-lib writes it with the same.
     implementation(libs.jna.platform)

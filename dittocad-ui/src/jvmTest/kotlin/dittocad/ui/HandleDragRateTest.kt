@@ -27,7 +27,7 @@ class HandleDragRateTest {
                 .maxBy { face -> face.face.edges.maxOf { it.startVertex.position.z } }
             session.view.select(Selection.Faces(listOf(top())))
             val handle = checkNotNull(handlesShown(session)).second.single()
-            setContent { App(Workspace(session)) }
+            Workspace(session).let { made -> setContent { DittoScreen(made) } }
             waitForIdle()
             val grip = onNode(hasTestTag("$DRAG_HANDLE:${handle.name}"))
             grip.performMouseInput {

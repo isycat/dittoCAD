@@ -53,7 +53,7 @@ class BlendHalvesTest {
     @Test
     fun theFilletForksIntoTwoLinkedHalvesUnderItsRow() = uiTest {
         val session = session()
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         onAllNodes(hasTestTag(HALF_ROW)).assertCountEquals(2)
         onAllNodes(hasTestTag(HALF_LINKED)).assertCountEquals(2)
@@ -73,7 +73,7 @@ class BlendHalvesTest {
         val session = session()
         session.unlinkHalf(session.half(0))
         session.view.select(session.facesOf(session.half(0)))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         fun typeOnHandle(value: String) {
             onNode(hasTestTag("$DRAG_HANDLE:${HandleName.RADIUS}")).performMouseInput {

@@ -18,7 +18,7 @@ class OrbitSubPixelTest {
 
     @Test
     fun aQuarterPixelTurnsTheViewAQuarterPixelsWorth() = uiTest {
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         val view = onNodeWithContentDescription("model view")
         view.performMouseInput {
             moveTo(Offset(width * 0.05f, height * 0.9f))

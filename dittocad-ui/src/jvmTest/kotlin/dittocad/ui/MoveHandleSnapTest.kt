@@ -56,7 +56,7 @@ class MoveHandleSnapTest {
     /** Clicks the hole's X arrow, then [corner]. */
     private fun ComposeUiTest.bringXTo(corner: Vec3) {
         sample.view.select(Selection.Feature(hole))
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         onNodeWithTag("$DRAG_HANDLE:${HandleName.ORIGIN[0]}").performMouseInput { click(center) }
         waitForIdle()
         assertEquals(HandleName.ORIGIN[0], sample.view.reaching?.handle?.name, "the arrow waits")
@@ -88,7 +88,7 @@ class MoveHandleSnapTest {
     @Test
     fun theOriginPointDraggedOntoACornerGoesThereInAllThreeAxesAsOneEdit() = uiTest {
         sample.view.select(Selection.Feature(hole))
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         onNodeWithTag("$DRAG_HANDLE:${HandleName.ORIGIN_POINT}").assertExists()
         val (from, corner) = pixel(Vec3(70.0, 20.0, 30.0)) to pixel(Vec3(0.0, 0.0, 20.0))
         view().performMouseInput {
@@ -107,7 +107,7 @@ class MoveHandleSnapTest {
     fun aRightClickWhileDraggingTakesTheDragBackAndLeavesTheTool() = uiTest {
         // Checked in the exe: a right click while the left button still held the move left it open, moved.
         sample.view.select(Selection.Feature(hole))
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         val (before, steps) = originOf() to sample.historyLength
         val (from, corner) = pixel(Vec3(70.0, 20.0, 30.0)) to pixel(Vec3(0.0, 0.0, 20.0))
         view().performMouseInput {
@@ -127,7 +127,7 @@ class MoveHandleSnapTest {
     @Test
     fun aClickOnTheOriginPointThenOnACornerBringsItThere() = uiTest {
         sample.view.select(Selection.Feature(hole))
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         onNodeWithTag("$DRAG_HANDLE:${HandleName.ORIGIN_POINT}").performMouseInput { click(center) }
         waitForIdle()
         assertEquals(3, sample.view.reaching?.together?.size, "all three arrows wait")

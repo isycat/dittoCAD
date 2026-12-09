@@ -20,7 +20,7 @@ class SelectAllTest {
     fun ctrlAOnThePartPicksEveryRowAtTheLevelEdited() = uiTest {
         val workspace = Workspace(Session(BracketModel.document(), BracketModel.TITLE))
         val bracket = checkNotNull(workspace.front)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         onNodeWithTag(APP_ROOT).performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.A) } }
         waitForIdle()
         assertEquals(Selection.Rows(bracket.listed(null)), bracket.view.selection)

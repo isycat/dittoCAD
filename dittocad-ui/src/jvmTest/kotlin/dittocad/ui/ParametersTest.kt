@@ -26,7 +26,7 @@ class ParametersTest {
 
     @Test
     fun plusOpensANameAndAValueAndABareNumberIsAMillimetreLength() = uiTest {
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         onNodeWithTag(NEW_PARAMETER_NAME).assertDoesNotExist()
         onNodeWithContentDescription("Add parameter").performClick()
         onNodeWithTag(NEW_PARAMETER_NAME).assertIsFocused()
@@ -44,7 +44,7 @@ class ParametersTest {
 
     @Test
     fun theUnitChipMakesABareNumberAnAngleOrAPlainNumber() = uiTest {
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         onNodeWithContentDescription("Add parameter").performClick()
         onNodeWithTag(NEW_PARAMETER_NAME).performTextInput("tilt")
         onNodeWithTag(UNIT_CHIP).performClick()
@@ -62,7 +62,7 @@ class ParametersTest {
 
     @Test
     fun aNameTakesOnlyWhatANameMayHoldAndOneAlreadyTakenIsRefused() = uiTest {
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         val before = session.part.parameters
         onNodeWithContentDescription("Add parameter").performClick()
         onNodeWithTag(NEW_PARAMETER_NAME).performTextInput("2 wall width!")
@@ -80,7 +80,7 @@ class ParametersTest {
 
     @Test
     fun aNewRowLeftWithNothingInItGoesAway() = uiTest {
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         onNodeWithContentDescription("Add parameter").performClick()
         onNodeWithTag(NEW_PARAMETER_NAME).assertIsFocused()
         onNodeWithTag("$NUMBER_FIELD:thickness").performClick()
@@ -90,7 +90,7 @@ class ParametersTest {
 
     @Test
     fun aParameterIsEditedInItsRowKeepsItsDimensionAndIsRemovedFromTheButtonUnderThePointer() = uiTest {
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         onNodeWithTag("$NUMBER_FIELD:thickness").performTextReplacement("25")
         onNodeWithTag("$NUMBER_FIELD:thickness").performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
@@ -105,7 +105,7 @@ class ParametersTest {
     @Test
     fun aParameterIsResolvedToTheNumberItIsExactlyFromTheButtonUnderThePointer() = uiTest {
         session.setParameter("third", "1 in / 3")
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         onNodeWithText("= 8.4667 mm").assertExists()
         onNodeWithTag("$PARAMETER_ROW:thickness").performMouseInput { moveTo(center) }
         onNodeWithContentDescription("Remove thickness").assertExists()
@@ -121,7 +121,7 @@ class ParametersTest {
     @Test
     fun ctrlEnterOnAParametersNameInAValueGoesToThatParameter() = uiTest {
         session.view.select(Selection.Feature(dittocad.model.document.FeatureId("F3")))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         onNodeWithTag("$NUMBER_FIELD:Radius").performClick()
         onNodeWithTag("$NUMBER_FIELD:Radius").performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Enter) } }
         waitForIdle()
@@ -136,7 +136,7 @@ class ParametersTest {
         assertEquals(androidx.compose.ui.text.TextRange(0, 4), valueRange("hole"))
         assertEquals(androidx.compose.ui.text.TextRange(0, 2), valueRange("60%"), "a percent sign is a unit")
         assertEquals(androidx.compose.ui.text.TextRange(1, 7), valueRange("#7673c6"), "and a colour's hash")
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         onNodeWithTag("$NUMBER_FIELD:thickness").performClick()
         waitForIdle()
         val field = onNodeWithTag("$NUMBER_FIELD:thickness").fetchSemanticsNode().config
@@ -150,7 +150,7 @@ class ParametersTest {
     @Test
     fun aParametersNameSelectedInAValueOffersAGoButtonToIt() = uiTest {
         session.view.select(Selection.Feature(dittocad.model.document.FeatureId("F3")))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         onNodeWithTag("$NUMBER_FIELD:Radius").performClick()
         waitForIdle()
         // "hole" is all the field holds and it is selected on focus: the Go button shows.
@@ -165,7 +165,7 @@ class ParametersTest {
         assertEquals("70", bare("70 mm"))
         assertEquals("thickness", bare("thickness"))
         session.view.select(Selection.Feature(dittocad.model.document.FeatureId("F3")))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         onNodeWithTag("$XYZ_FIELD:$LOCATION_ROW:x").performTextReplacement("72")
         onNodeWithTag("$XYZ_FIELD:$LOCATION_ROW:x").performKeyInput { pressKey(Key.Enter) }
         waitForIdle()

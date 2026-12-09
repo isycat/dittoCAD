@@ -7,6 +7,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.unit.dp
+import com.isycat.editormodule.extension.PanelSide
+import com.isycat.editormodule.host.OverPlace
 import dittocad.model.document.FeatureId
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -20,19 +22,10 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class PanelStacksTest {
     @Test
-    fun aPanelAtTheBottomIsKeptAsSuch() {
-        val place = PanelPlace(Side.RIGHT, collapsed = false, width = 320.dp, bottom = true)
-        assertEquals("right:bottom,open,320", place.written())
-        assertEquals(place, PanelPlace.read(place.written()))
-        assertEquals(PanelPlace(Side.RIGHT, collapsed = false, width = 320.dp), PanelPlace.read("right,open,320"), "the top, as before")
-        assertNull(PanelPlace.read("right:middle,open,320"), "no other stack")
-    }
-
-    @Test
     fun aPanelCarriedToAnEdgesLowerHalfDocksInTheStackAtItsBottom() = uiTest {
         val preferences = RunPreferences()
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         val title = onNodeWithTag("$PANEL_TITLE:${Panel.ELEMENTS.title}")
         val view = onNodeWithContentDescription("model view").getBoundsInRoot()
         title.performMouseInput {
@@ -42,7 +35,7 @@ class PanelStacksTest {
             release()
         }
         waitForIdle()
-        assertEquals(PanelPlace(Side.RIGHT, collapsed = false, width = 272.dp, bottom = true), workspace.panels[Panel.ELEMENTS])
+        assertEquals(OverPlace(PanelSide.RIGHT, collapsed = false, width = 272.dp, bottom = true), workspace.panels[Panel.ELEMENTS])
         val panel = onNodeWithTag("$PANEL:${Panel.ELEMENTS.title}").getBoundsInRoot()
         assertTrue(panel.bottom > view.bottom - 120.dp, "against the bottom: ${panel.bottom} in ${view.bottom}")
         assertEquals(workspace.panels[Panel.ELEMENTS], Workspace(checkNotNull(workspace.front), preferences).panels[Panel.ELEMENTS], "kept")
@@ -62,7 +55,7 @@ class PanelStacksTest {
         val preferences = RunPreferences()
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences)
         val session = checkNotNull(workspace.front)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         val inspector = onNodeWithTag("$PANEL:${Panel.INSPECTOR.title}")
         inspector.assertDoesNotExist()
         session.view.select(Selection.Feature(FeatureId("F1")))
@@ -74,11 +67,11 @@ class PanelStacksTest {
         session.view.select(Selection.Empty)
         waitForIdle()
         inspector.assertDoesNotExist()
-        workspace.panels.inspectorAlways(true)
+        workspace.places.inspectorAlways(true)
         waitForIdle()
         inspector.assertExists()
-        assertTrue(Workspace(session, preferences).panels.inspectorAlways, "kept")
-        workspace.panels.reset()
-        assertTrue(workspace.panels.inspectorAlways, "a setting, not part of the layout")
+        assertTrue(Workspace(session, preferences).places.inspectorAlways, "kept")
+        workspace.resetLayout()
+        assertTrue(workspace.places.inspectorAlways, "a setting, not part of the layout")
     }
 }

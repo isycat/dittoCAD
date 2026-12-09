@@ -54,7 +54,7 @@ class RevolveCommandTest {
         )
         assertEquals("revolve", kindOf(session.part.features.last()))
         assertEquals(emptyList(), session.evaluation.problems, "a cylinder, turned about its own side")
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         onNode(inInspector("Angle")).performTextReplacement("90")
         onNode(inInspector("Angle")).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()

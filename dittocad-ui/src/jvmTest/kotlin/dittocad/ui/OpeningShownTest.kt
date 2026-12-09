@@ -24,7 +24,7 @@ class OpeningShownTest {
     @Test
     fun aDocumentBeingMadeShowsItsNameAndStageUntilItsModelIsMade() = uiTest {
         val session = Session(SampleModel.document(), SampleModel.TITLE, evaluations = slow)
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         onNodeWithTag(OPENING_BAR).assertExists()
         assertTrue(

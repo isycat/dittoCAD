@@ -57,7 +57,7 @@ class TwoFacesPickedTest {
     fun nothingIsWrittenOnTheModelForWhichPickMoves() = uiTest {
         val session = Session(blocks(), "two")
         session.pickBothTops()
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         onAllNodes(hasText("Moves") or hasText("Stays")).assertCountEquals(0)
         val handle = SemanticsMatcher("a drag handle") {
@@ -73,7 +73,7 @@ class TwoFacesPickedTest {
             .adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "t")).first
         val session = Session(part, "locked")
         session.view.select(session.top("F1"))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         onAllNodes(hasContentDescription(LOCKED_SAYS, substring = true)).assertCountEquals(1)
     }

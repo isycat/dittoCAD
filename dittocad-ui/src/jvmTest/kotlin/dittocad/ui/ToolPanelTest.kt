@@ -99,7 +99,7 @@ class ToolPanelTest {
         val fresh = ToolPanelTest()
         fresh.open(kind)
         uiTest {
-            setContent { App(fresh.workspace) }
+            setContent { DittoScreen(fresh.workspace) }
             waitForIdle()
             onNodeWithTag(TOOL_PANEL).assertIsDisplayed()
             val apply = onNodeWithText(APPLY)
@@ -236,7 +236,7 @@ class ToolPanelTest {
             fresh.sample.view.select(Selection.Body(plate))
             fresh.sample.openMove(handle)
             uiTest {
-                setContent { App(fresh.workspace) }
+                setContent { DittoScreen(fresh.workspace) }
                 waitForIdle()
                 own.keys.forEach { onNodeWithTag("$MODE_TAG:${it.title}").assertIsDisplayed() }
                 assertEquals(0, onAllNodesWithTag("$MODE_TAG:${ToolHandle.SCALE.title}").fetchSemanticsNodes().size, "no Scale mode")
@@ -257,7 +257,7 @@ class ToolPanelTest {
         sample.openMove(ToolHandle.SCALE)
         assertEquals(ToolHandle.SCALE, sample.view.tool?.handle)
         uiTest {
-            setContent { App(workspace) }
+            setContent { DittoScreen(workspace) }
             waitForIdle()
             ToolHandle.entries.forEach {
                 assertEquals(0, onAllNodesWithTag("$MODE_TAG:${it.title}").fetchSemanticsNodes().size, "no ${it.title} mode")
@@ -279,7 +279,7 @@ class ToolPanelTest {
         val tool = assertNotNull(sample.view.tool)
         tool.waitingFor = Waiting.POINTS
         uiTest {
-            setContent { App(workspace) }
+            setContent { DittoScreen(workspace) }
             waitForIdle()
             onNodeWithTag("$MODE_TAG:${ToolHandle.ROTATE.title}").performClick()
             waitForIdle()

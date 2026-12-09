@@ -45,7 +45,7 @@ class PartsTest {
         val workspace = sample()
         workspace.newDocument()
         val session = checkNotNull(workspace.front)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         assertEquals(listOf("Part 1"), session.document.parts.map { it.name })
         assertTrue(session.view.inPart, "it is being edited from the start")
         assertEquals(listOf("Part 1"), texts(PART_ROW))
@@ -59,7 +59,7 @@ class PartsTest {
     fun anAddedPartOpensEmptyWithItsStartListAndTheOtherPartsAreOutOfReach() = uiTest {
         val workspace = sample()
         val session = checkNotNull(workspace.front)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         onNodeWithContentDescription(ADD).performClick()
         waitForIdle()
         onNodeWithText(ADD_PART_TITLE).performClick()
@@ -84,7 +84,7 @@ class PartsTest {
     fun aPartIsSelectedWholeInThePanelAndOnTheModelAndShowsItsOwnInspector() = uiTest {
         val workspace = sample()
         val session = checkNotNull(workspace.front)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         onNodeWithTag(PART_ROW).performClick()
         assertEquals(Selection.Part(first), session.view.selection, "a click on its row selects it")
         onNode(hasText("Part 1") and hasAnyAncestor(hasTestTag("$PANEL_TITLE:${Panel.INSPECTOR.title}"))).assertExists()

@@ -35,7 +35,7 @@ class DatumVisibilityTest {
     @Test
     fun aPlaneHidesAndShowsFromItsRowAndFromTheHideCommand() = uiTest {
         val deck = place("deck")
-        setContent { App(Workspace(bracket)) }
+        Workspace(bracket).let { made -> setContent { DittoScreen(made) } }
         assertTrue(shown(deck))
         // Its row's eye, as any element's.
         onNode(hasContentDescription("Hide") and inRowOf("deck"), useUnmergedTree = true).performClick()

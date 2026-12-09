@@ -166,7 +166,7 @@ class SketchWaysTest {
     @Test
     fun theCircleButtonsHoldMenuTakesTheOtherWays() = uiTest {
         part.newSketch()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         val circle = SketchCommands.toolCommand(SketchTool.CIRCLE)
         onNodeWithContentDescription(SketchTool.CIRCLE.title + keysOf(workspace, circle)).performTouchInput { longClick() }

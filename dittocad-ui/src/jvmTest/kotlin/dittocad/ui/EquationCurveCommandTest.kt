@@ -52,7 +52,7 @@ class EquationCurveCommandTest {
     fun itsFormulaIsWrittenOverInTheInspector() = uiTest {
         part.newSketch()
         assertTrue(workspace.runCommand(SketchCommands.EQUATION_CURVE))
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         onNode(hasTestTag("$NUMBER_FIELD:y")).performTextReplacement("x * x / 40 mm")
         onNode(hasTestTag("$NUMBER_FIELD:y")).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()

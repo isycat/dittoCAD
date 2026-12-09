@@ -21,7 +21,7 @@ class SizeDragWorkTest {
     fun aChamferDraggedComposesItsOwnFieldsAndSizesAlone() = uiTest {
         val (part, _) = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("20 mm", "20 mm"), "10 mm"))
         val session = Session(part, "block")
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         settle()
         session.view.select(session.scene.faces.first())
         settle()

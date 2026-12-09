@@ -54,7 +54,7 @@ class PeekUnderToolTest {
         val session = Session(part, "blend")
         session.view.camera = session.view.camera.turnedTo(Vec3(1.0, -1.0, 1.0).normalized())
         session.view.enter(null, round)
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         fun rounds() = session.view.shown.faces.count { makerOf(it) == round }
         assertTrue(rounds() > 0, "the blend's result is drawn")
@@ -81,7 +81,7 @@ class PeekUnderToolTest {
         )
         val session = Session(part, "blend")
         val workspace = Workspace(session)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         assertEquals("Ctrl", workspace.keymap.keysFor(Commands.PEEK))
         onRoot().performKeyInput { keyDown(Key.CtrlLeft) }

@@ -48,7 +48,7 @@ class PartClickWhileOpeningTest {
             val session = Session(document, file.nameWithoutExtension, null, engine)
             session.view.enterPart(null)
             // Made once, outside the composition: made within it, each composition of the whole app made it again.
-            Workspace(session).let { workspace -> setContent { App(workspace) } }.also { waitForIdle() }
+            Workspace(session).let { workspace -> setContent { DittoScreen(workspace) } }.also { waitForIdle() }
             // The window's threads, the test's own and AWT's, found once: found by every stack at each count, that was counted.
             val windowIds = (listOf(Thread.currentThread().threadId()) + windowThreads()).toLongArray()
             val allocated = { threads.getThreadAllocatedBytes(windowIds).filter { it > 0 }.sum() }

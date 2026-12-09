@@ -30,7 +30,7 @@ class ShortcutsTest {
     @Test
     fun aCancelledClickOnACardLeavesNothingForCtrlSpaceToPress() = uiTest {
         val workspace = Workspace()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         // Pressed on the sample's card, moved off it and let go: no click, and nothing keeps the keyboard.
         onNode(hasText("Sample model")).performMouseInput {
@@ -50,7 +50,7 @@ class ShortcutsTest {
     fun ctrlSpaceOpensThePaletteAfterARowOrAButtonWasClicked() = uiTest {
         val session = Session(BracketModel.document(), BracketModel.TITLE)
         val workspace = Workspace(session)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         onNode(hasTestTag(VOLUME_ROW) and hasText("plate")).performClick()
         waitForIdle()
@@ -63,7 +63,7 @@ class ShortcutsTest {
     fun ctrlTabGoesToTheTabUsedBeforeAndCtrlAltLeftBackThroughSelections() = uiTest {
         val session = Session(BracketModel.document(), BracketModel.TITLE)
         val workspace = Workspace(session)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         workspace.openStart()
         waitForIdle()

@@ -29,7 +29,7 @@ class CommandAccessTest {
     @Test
     fun aCommandRunFromThePaletteIsListedFirstNextTimeEvenInANewRun() = uiTest {
         val workspace = workspace()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         workspace.paletteOpen = true
         waitForIdle()
         val place = { paletteCommands(workspace).indexOfFirst { it.id == Commands.FRAME_ALL } }
@@ -56,7 +56,7 @@ class CommandAccessTest {
     fun aQuickListMadeInTheSettingsOpensThePaletteOnItsCommandsAloneFromItsKeys() = uiTest {
         val workspace = workspace()
         workspace.openSettings()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         onNodeWithText("Quicklists").performClick()
         onNodeWithTag(ADD_QUICK_LIST).performClick()
         onNodeWithTag("$QUICK_LIST_NAME:1").performTextReplacement("Views")
@@ -69,6 +69,7 @@ class CommandAccessTest {
         assertEquals(workspace.quickLists.lists, workspace().quickLists.lists, "kept for the next run")
         workspace.keymap.keymap.copy("Mine")
         workspace.keymap.bind(QuickLists.commandOf(1), "Ctrl+Q")
+        workspace.closeSettings()
         workspace.show(workspace.tabs.first { it is Tab.Part })
         waitForIdle()
         onNodeWithTag(APP_ROOT).performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Q) } }

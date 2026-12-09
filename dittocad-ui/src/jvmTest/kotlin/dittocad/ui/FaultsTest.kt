@@ -32,7 +32,7 @@ class FaultsTest {
     fun aHoleGrownPastTheBlocksEdgeFrameByFrameNeverFails() = uiTest {
         val sample = Session(SampleModel.document(), SampleModel.TITLE)
         val workspace = Workspace(sample)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         // The hole picked, so its failures open their cards beside their markers as it grows past the block's side.
         sample.view.select(Selection.Feature(sample.part.features.single { it.name == "through hole" }.id))

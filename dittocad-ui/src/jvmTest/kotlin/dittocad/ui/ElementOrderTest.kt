@@ -56,7 +56,7 @@ class ElementOrderTest {
     @Test
     fun aVolumeDraggedAboveAnotherAppliesBeforeItAndUndoNamesTheReorder() = uiTest {
         val sample = Session(SampleModel.document(), SampleModel.TITLE)
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         val names = { sample.listed(null).map { item -> sample.part.features.single { it.id == (item as Selection.Feature).id }.name } }
         assertEquals(listOf("plate", "block", "through hole"), names())
         carry(row(VOLUME_ROW, "through hole"), row(VOLUME_ROW, "block"), top = true)
@@ -73,7 +73,7 @@ class ElementOrderTest {
     @Test
     fun aVolumeDraggedOutOfAnElementBetweenTheRowsAfterItGoesToThatLevelAndTheEmptiedElementStays() = uiTest {
         val bracket = Session(BracketModel.document(), BracketModel.TITLE)
-        setContent { App(Workspace(bracket)) }
+        Workspace(bracket).let { made -> setContent { DittoScreen(made) } }
         onNodeWithContentDescription("Unfold").performClick()
         carry(row(VOLUME_ROW, "bore"), row(VOLUME_ROW, "slots"), top = false)
         assertNull(bracket.part.feature(FeatureId("F3")).element, "the bore is the part's own now")
@@ -89,7 +89,7 @@ class ElementOrderTest {
     @Test
     fun anElementHasAPriorityAsAVolumeDoesSetByDraggingItsRowAndNoInspectorFieldShowsIt() = uiTest {
         val bracket = Session(BracketModel.document(), BracketModel.TITLE)
-        setContent { App(Workspace(bracket)) }
+        Workspace(bracket).let { made -> setContent { DittoScreen(made) } }
         assertEquals(Selection.Element(boss), bracket.listed(null).first(), "taken in first, as ever")
         bracket.view.select(Selection.Element(boss))
         waitForIdle()
@@ -109,7 +109,7 @@ class ElementOrderTest {
     fun aNewElementIsNumberedFoldedSelectedAndNamedInPlace() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         val sample = checkNotNull(workspace.front)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         assertTrue(workspace.runCommand(Commands.NEW_ELEMENT))
         waitForIdle()
         val made = sample.part.elements.single()
@@ -129,7 +129,7 @@ class ElementOrderTest {
     fun f2OrASlowSecondClickRenamesARowInPlaceAndEscapeKeepsTheName() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         val sample = checkNotNull(workspace.front)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         sample.view.select(Selection.Feature(FeatureId("F1")))
         waitForIdle()
         assertTrue(workspace.runKeys("F2"))
@@ -152,7 +152,7 @@ class ElementOrderTest {
     @Test
     fun aNameFieldSelectsWhatItHoldsWhenFocusedSoTypingReplacesIt() = uiTest {
         val sample = Session(SampleModel.document(), SampleModel.TITLE)
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         sample.view.select(Selection.Feature(FeatureId("F1")))
         waitForIdle()
         val name = onNode(hasSetTextAction() and hasText("plate") and hasAnyAncestor(hasTestTag("$PANEL:${Panel.INSPECTOR.title}")))
@@ -166,7 +166,7 @@ class ElementOrderTest {
     @Test
     fun replacingANameInTheFieldStillWorks() = uiTest {
         val sample = Session(SampleModel.document(), SampleModel.TITLE)
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         sample.view.select(Selection.Feature(FeatureId("F2")))
         waitForIdle()
         val name = onNode(hasSetTextAction() and hasText("block") and hasAnyAncestor(hasTestTag("$PANEL:${Panel.INSPECTOR.title}")))
@@ -179,7 +179,7 @@ class ElementOrderTest {
     fun everyRowHasItsHideButtonFromTheMomentItIsMadeAndTheHideKeyLeavesTheSelectionAlike() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         val sample = checkNotNull(workspace.front)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         assertTrue(workspace.runCommand(Commands.NEW_ELEMENT))
         waitForIdle()
         onNodeWithTag(ROW_RENAME).performKeyInput { pressKey(Key.Escape) }

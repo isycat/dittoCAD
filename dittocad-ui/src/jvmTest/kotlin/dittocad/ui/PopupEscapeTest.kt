@@ -16,7 +16,7 @@ class PopupEscapeTest {
     @Test
     fun escapeOnTheWindowClosesTheCommandsPaletteAndThenTheQuestionUnderIt() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         workspace.quitting = true
         waitForIdle()
         workspace.paletteOpen = true

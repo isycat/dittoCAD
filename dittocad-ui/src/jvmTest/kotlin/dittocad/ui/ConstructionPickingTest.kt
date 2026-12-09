@@ -56,7 +56,7 @@ class ConstructionPickingTest {
             val session = checkNotNull(workspace.front)
             var picked: Selection? = null
             uiTest {
-                setContent { App(workspace) }
+                setContent { DittoScreen(workspace) }
                 waitForIdle()
                 val pixel = pixelOf(session, at)
                 onNodeWithContentDescription("model view").performMouseInput { click(pixel) }
@@ -77,7 +77,7 @@ class ConstructionPickingTest {
             val session = checkNotNull(workspace.front)
             var listed: List<Pick> = emptyList()
             uiTest {
-                setContent { App(workspace) }
+                setContent { DittoScreen(workspace) }
                 waitForIdle()
                 val pixel = pixelOf(session, at)
                 val view = onNodeWithContentDescription("model view")
@@ -103,7 +103,7 @@ class ConstructionPickingTest {
         val session = checkNotNull(workspace.front)
         var changed = 0
         uiTest {
-            setContent { App(workspace) }
+            setContent { DittoScreen(workspace) }
             waitForIdle()
             val pixel = pixelOf(session, at)
             val drawn = onNodeWithContentDescription("model view").captureToImage().toPixelMap()

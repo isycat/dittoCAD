@@ -57,7 +57,6 @@ words-selection-feature = Markera funktion | Markera överordnad | Gå till funk
 words-selection-previous = Bakåt | Markeringshistorik
 words-selection-next = Framåt | Markeringshistorik
 words-selection-clear = Avmarkera | Markera ingenting
-words-view-command-palette = Sök | Hitta kommando | Snabbåtgärder
 words-view-isometric = Isometrisk vy | Hemvy
 words-sketch-extrude = Pad | Pålägg | Dra | Extrudera urskärning
 words-sketch-cut = Extruderad urskärning | Ficka | Skär extrudering

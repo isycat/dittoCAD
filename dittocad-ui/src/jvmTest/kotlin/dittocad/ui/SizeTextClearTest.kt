@@ -55,7 +55,7 @@ class SizeTextClearTest {
     @Test
     fun aValueThatFollowsAParameterIsMarkedLinkedAndAPlainOneIsNot() = uiTest {
         val sample = Session(SampleModel.document(), SampleModel.TITLE)
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         sample.view.select(Selection.Feature(FeatureId("F1")))
         waitForIdle()
         val distance = "$DRIVEN_SIZE:${SizeField.DISTANCE.label}"

@@ -37,14 +37,14 @@ class IdleWorkTest {
     @Test
     fun aPickedFaceAtRestDoesNothing() = uiTest {
         session.view.select(session.scene.faces.first { it.face.name.value == "F1.top" })
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         assertAtRest("a face picked")
     }
 
     @Test
     fun aFeatureOpenInItsContextAtRestDoesNothing() = uiTest {
         session.view.select(Selection.Feature(FeatureId("F1")))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         Workspace(session).runKeys("Enter")
         assertAtRest("the extrusion open")

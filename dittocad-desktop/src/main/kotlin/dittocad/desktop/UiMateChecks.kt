@@ -30,7 +30,7 @@ internal fun UiRun.mateDistance(): String {
     }
     if (abs(gap()) > CLOSE) fail("$name: mated, the pin's end stands ${gap()} mm off the plate's top")
     step("the document's inspector, nothing picked") {
-        workspace.panels.inspectorAlways(true)
+        workspace.places.inspectorAlways(true)
         session.view.select(Selection.Empty)
     }
     clickInInspector("Distance")

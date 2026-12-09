@@ -98,7 +98,6 @@ class ReportContext(
             is Tab.Part -> "Document ${tab.session.title}"
             is Tab.Drawing -> Language.spoken.drawing()
             Tab.Start -> Language.spoken.startPage()
-            Tab.Settings -> Language.spoken.settings()
             is Tab.Reading -> "Reading ${tab.name}"
         }
 

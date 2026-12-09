@@ -63,7 +63,7 @@ class CodeSizesTest {
     fun aSizeOfACodeVolumesFaceIsEditedOnTheModelAndWritesTheScriptsNumber() = uiTest {
         // The panels folded, so no size on the model stands under one whatever the window's size.
         Panel.entries.forEach { workspace.panels[it] = workspace.panels[it].copy(collapsed = true) }
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         sample.view.select(Pick.OnFace(face(Vec3.Z, Vec3(90.0, 20.0, 20.0))))
         // In the middle of the view, clear of the panels.
         sample.view.frameSelection()
@@ -81,7 +81,7 @@ class CodeSizesTest {
 
     @Test
     fun aSelectedCodeVolumeShowsEachOfItsNumbersOnceToEdit() = uiTest {
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         sample.view.select(Selection.Feature(block))
         waitForIdle()
         onNodeWithTag("$DRIVEN_SIZE:size").assertExists()

@@ -28,7 +28,7 @@ class PanelWorkTest {
         )
         val session = Session(part, "two apart")
         session.view.select(session.scene.faces.first { makerOf(it.face.name) == first })
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         repeat(3) { mainClock.advanceTimeByFrame() }
         waitForIdle()
         assertTrue(PanelWork.inspector > 0, "the first's face is shown")
@@ -56,7 +56,7 @@ class PanelWorkTest {
         }
         val session = Session(part, "blocks")
         session.view.select(session.scene.faces.first { makerOf(it.face.name) == blocks[2] && it.face.name.value.endsWith("top") })
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         repeat(3) { mainClock.advanceTimeByFrame() }
         waitForIdle()
         PanelWork.by.clear()
@@ -83,7 +83,7 @@ class PanelWorkTest {
         }
         val session = Session(part, "blocks")
         session.view.select(session.scene.faces.first { makerOf(it.face.name) == blocks[2] && it.face.name.value.endsWith("top") })
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         repeat(3) { mainClock.advanceTimeByFrame() }
         waitForIdle()
         // One edit first, so that undoing has words to say, as it has during most drags.
@@ -122,7 +122,7 @@ class PanelWorkTest {
         val session = Session(part, "blocks")
         val workspace = Workspace(session)
         session.view.select(Selection.Feature(blocks[2]))
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         repeat(3) { mainClock.advanceTimeByFrame() }
         waitForIdle()
         onNodeWithTag(SELECTION_ACTIONS).assertExists()
@@ -157,7 +157,7 @@ class PanelWorkTest {
 
     private fun turningTheViewComposesNothingOf(volumes: Int) = uiTest {
         val (session, workspace) = blocks(volumes)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         settle()
         val camera = session.view.camera
         PanelWork.by.clear()
@@ -176,7 +176,7 @@ class PanelWorkTest {
     private fun turningWithAFacePicked(volumes: Int) = uiTest {
         val (session, workspace) = blocks(volumes)
         session.view.select(session.scene.faces.first())
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         settle()
         val camera = session.view.camera
         PanelWork.by.clear()
@@ -198,7 +198,7 @@ class PanelWorkTest {
     private fun hoveringFacesOf(volumes: Int) = uiTest {
         val (session, workspace) = blocks(volumes)
         session.view.select(session.scene.faces.first())
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         settle()
         val faces = session.scene.faces.take(STEPS)
         PanelWork.by.clear()

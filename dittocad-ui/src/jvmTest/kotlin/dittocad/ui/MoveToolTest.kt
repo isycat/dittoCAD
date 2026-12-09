@@ -75,7 +75,7 @@ class MoveToolTest {
         val features = sample.part.features.map { it.id }
         sample.view.select(Selection.Body(plate))
         sample.openMove(ToolHandle.MOVE)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         dragRight(HandleName.LOCATION[0])
         val x = boundsOf(plate).minX - before.minX
         assertTrue(x > 0.0, "dragged to the right, it moves along X: $x")

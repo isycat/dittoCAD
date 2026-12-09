@@ -45,7 +45,7 @@ class FaceDragInspectorTest {
 
     @Test
     fun thePlatesWidthStaysItsNumberInEveryFrameOfADragOfItsTop() = uiTest {
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         settle()
         val top = session.scene.faces.filter { it.body == "F1" && it.face.surface is Plane }
             .maxBy { (it.face.surface as Plane).frame.origin.z }

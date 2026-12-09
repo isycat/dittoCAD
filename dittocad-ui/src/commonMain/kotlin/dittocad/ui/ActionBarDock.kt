@@ -76,10 +76,10 @@ fun DockedActionBar(workspace: Workspace, session: Session) {
     SideEffect { PanelWork.seen("DockedActionBar") }
     // The model answers a pick in the frame it is made; the bar follows in the next.
     if (!aFrameLater { actionBarShows(workspace, session) }) return
-    val place = workspace.panels.bar
-    val carrying = rememberAnchorCarrying(Docked.BAR, place, workspace.panels.cube) { anchor, atEdge ->
-        workspace.panels.bar = anchor
-        atEdge?.let { workspace.panels.cubeAtEdge = !it }
+    val place = workspace.places.bar
+    val carrying = rememberAnchorCarrying(Docked.BAR, place, workspace.places.cube) { anchor, atEdge ->
+        workspace.places.bar = anchor
+        atEdge?.let { workspace.places.cubeAtEdge = !it }
     }
     val sketch = session.view.sketch.feature
     Column(carrying.modifier.testTag(ACTION_BAR), horizontalAlignment = Alignment.CenterHorizontally) {

@@ -56,7 +56,7 @@ class MaterialFieldTest {
     fun aVolumesBaseColourIsChosenOverItsFilesAndTakenBack() = uiTest {
         assertEquals(Rgb(200, 30, 40), drawn(), "drawn in the file's colour")
         session.view.select(Selection.Body(body))
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         onNodeWithContentDescription("Material ${red.hex}").performClick()
         waitForIdle()
@@ -88,7 +88,7 @@ class MaterialFieldTest {
     @Test
     fun thePopupOpensBesideThePanelWhichDoesNotMoveAndSetsEachOfTheMaterial() = uiTest {
         session.view.select(Selection.Body(body))
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         val panel = onNodeWithTag("$PANEL:Inspector").getBoundsInRoot()
         onNodeWithContentDescription("Material ${red.hex}").performClick()
@@ -129,7 +129,7 @@ class MaterialFieldTest {
     @Test
     fun eachValueIsTypedAsEveryValueIsItsUnitLeftAlone() = uiTest {
         session.view.select(Selection.Body(body))
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         onNodeWithContentDescription("Material ${red.hex}").performClick()
         waitForIdle()

@@ -26,7 +26,7 @@ class ViewSettingsTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences)
         val view = checkNotNull(workspace.front).view
         workspace.openSettings()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
 
         onNodeWithTag(PROJECTION_SETTING).performScrollTo().performClick()
         onNodeWithText("Orthographic").performClick()
@@ -62,7 +62,7 @@ class ViewSettingsTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences)
         val view = checkNotNull(workspace.front).view
         assertEquals(BLACK_LEVEL, view.blackLevel, "the default at first")
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         assertTrue(workspace.runCommand(ViewCommands.BLACK_LEVEL), "the command, as Ctrl+Space finds it")
         waitForIdle()
 

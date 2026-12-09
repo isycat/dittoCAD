@@ -22,8 +22,6 @@ sealed interface Tab {
 
     /** The start page: always open, pinned first, and never closed. */
     data object Start : Tab
-
-    data object Settings : Tab
 }
 
 /** The question whether the .step [name] opens as the document it carries or as STEP, answered through [answer]. */
@@ -76,6 +74,10 @@ class Workspace(
     bugReports: BugReportPlace? = null,
     /** How the platform starts slicers with a mesh, where it can. */
     slicerLauncher: SlicerLauncher? = null,
+    /** The host's keymap, where dittoCAD runs on the editor module host: its keys bound there ([CadKeys]). */
+    hostKeymap: toolkit.appshell.keys.Keymap<com.isycat.editormodule.Command>? = null,
+    /** The host's panels over the viewport, where dittoCAD runs on the editor module host: where the person left them. */
+    hostPanels: com.isycat.editormodule.host.OverPanels? = null,
 ) {
     /** The language the interface speaks from the start, as chosen in the settings: made before anything reads a word. */
     val language = LanguageChoice(preferences)
@@ -101,6 +103,9 @@ class Workspace(
     /** The quick list the palette is open on, by its number, its commands alone listed; null for every command. */
     var paletteList: Int? by mutableStateOf(null)
 
+    /** What the host's quick search would find, which the palette finds too while it is open on every command; none where null. */
+    var hostFound: (() -> List<toolkit.ui.SearchResult>)? = null
+
     /** The menus, palettes and questions open over the window. */
     val popups = OpenPopups()
 
@@ -122,11 +127,17 @@ class Workspace(
      */
     var keysAway: Boolean by mutableStateOf(false)
 
+    /**
+     * Whether what dittoCAD draws over the editor module host's window, its palette or a dialog, has the keyboard: a
+     * document's own keyboard home then leaves it there ([DittoKeyed]).
+     */
+    var keysInLayer: Boolean by mutableStateOf(false)
+
     /** The commands run, by any key, button or menu, the last [RUN_KEPT]: what a test of the keys reads. */
     val commandsRun: MutableList<String> = ArrayDeque()
 
     /** Whether keys go to what has the keyboard before the keymap: a text field, or anything else away from the window. */
-    val keysOwned: Boolean get() = typing || keysAway
+    val keysOwned: Boolean get() = typing || keysAway || keysInLayer
 
     /** Whether keys are being recorded for a binding in Settings, Keys: then every key, Ctrl+Space too, is the recorder's. */
     var recordingKeys: Boolean by mutableStateOf(false)
@@ -158,7 +169,7 @@ class Workspace(
     /** Told how long each file took to open, once its model is handed to the window: the platform keeps the record. */
     var opened: (OpenTime) -> Unit = {}
 
-    val keymap = CadKeys(preferences)
+    val keymap = hostKeymap?.let(::CadKeys) ?: CadKeys(preferences)
 
     /** The commands last run from the palette, listed first there. */
     val recentCommands = RecentCommands(preferences)
@@ -172,7 +183,11 @@ class Workspace(
     /** The materials the user saved, shared by every document. */
     val materials = MaterialLibrary(preferences)
 
-    val panels = PanelPlaces(preferences)
+    /** dittoCAD's panels over the viewport, as the host keeps them, or as dittoCAD keeps them where no host does. */
+    val panels = hostPanels ?: dittoPanels(preferences)
+
+    /** Where the view cube and the action bar stand, and the settings of what stands over the viewport. */
+    val places = ViewPlaces(preferences)
     val viewing = Viewing(preferences)
     val motionSettings = MotionSettings(preferences)
     val modelling = Modelling(preferences)
@@ -262,20 +277,36 @@ class Workspace(
         return true
     }
 
-    /** Shows [tab], where it is open, or in a new tab beside the one in front. */
-    fun open(tab: Tab) = if (tab in tabs) shown = tab else place(tab)
+    /**
+     * Shows [tab], where it is open, or in a new tab beside the one in front; its document in the host's too, unless the
+     * host showed it and told this ([told] false).
+     */
+    fun open(tab: Tab, told: Boolean = true) {
+        if (tab in tabs) shown = tab else place(tab)
+        if (told) host?.show(tab)
+    }
 
-    /** Shows the start page, whose tab is always open. */
+    /**
+     * The editor module host's documents, where dittoCAD runs on it: a part's or drawing's tab is a document of the
+     * host's, shown and closed there ([HostTabs]), and the one in front there is the one in front here.
+     */
+    var host: HostTabs? = null
+
+    /** Shows the start page, whose tab is always open: the host's start, where dittoCAD runs on it. */
     fun openStart() {
         shown = Tab.Start
+        host?.show(Tab.Start)
     }
 
     /** Shows the settings, in their tab if it is open, or a tab of their own, searched for [searching] where given. */
-    fun openSettings(searching: String? = null) {
-        if (Tab.Settings !in tabs) tabs = tabs + Tab.Settings
-        shown = Tab.Settings
+    fun openSettings(searching: String? = null, page: String? = null) {
         settingsSearched = searching
+        val asked = page ?: SettingsSection.GENERAL.id.takeIf { searching != null }
+        host?.openPreferences(asked) ?: run { settingsWaiting = SettingsAsked(asked) }
     }
+
+    /** The settings asked for before the host's window showed, which open as it does. */
+    internal var settingsWaiting: SettingsAsked? = null
 
     /** What the settings are asked to be searched for as they show, until they take it. */
     var settingsSearched: String? by mutableStateOf(null)
@@ -285,10 +316,14 @@ class Workspace(
         if (tab is Tab.Part && tab.session.dirty) closing = tab else close(tab)
     }
 
-    /** Closes [tab]; the tab after it comes to front, or the one before when it was last. The start page never closes. */
-    fun close(tab: Tab) {
+    /**
+     * Closes [tab]; the tab after it comes to front, or the one before when it was last. The start page never closes. Its
+     * document closes in the host too, unless the host closed it and told this ([told] false).
+     */
+    fun close(tab: Tab, told: Boolean = true) {
         val index = tabs.indexOf(tab)
         if (index < 0 || tab == Tab.Start) return
+        if (told) host?.close(tab)
         // A document's drawings close with it: they are its drawings, not files of their own.
         val going = setOf(tab) + if (tab is Tab.Part) tabs.filter { it is Tab.Drawing && it.session == tab.session } else emptyList()
         val rest = tabs - going
@@ -302,8 +337,11 @@ class Workspace(
         if (shown in going) shown = rest[index.coerceAtMost(rest.lastIndex)]
     }
 
+    /** Brings open [tab] forward, in the host's window too where dittoCAD runs on it. */
     fun show(tab: Tab) {
-        if (tab in tabs) shown = tab
+        if (tab !in tabs) return
+        shown = tab
+        host?.show(tab)
     }
 
     /** Opens a tab for file [name] while it is read, in front: the tab its document takes the place of ([replace]). */
@@ -321,6 +359,7 @@ class Workspace(
         place(tab)
         tabs = tabs.filter { it != tab }.toMutableList().apply { set(at, tab) }
         shown = if (front) tab else before
+        if (front) host?.show(tab)
     }
 
     /** Moves the tab at [from] to [to], as dragging it along the title bar does; the start page stays first. */
@@ -339,6 +378,27 @@ class Workspace(
         tabs = tabs + tab
         shown = tab
     }
+}
+
+/** Where a part's and a drawing's tabs are documents of the editor module host's ([Workspace.host]). */
+interface HostTabs {
+    /** Shows [tab]'s document in front, opening it in the host where it is not yet. */
+    fun show(tab: Tab)
+
+    /** Closes [tab]'s document in the host. */
+    fun close(tab: Tab)
+
+    /** Opens the host's quick search, which is dittoCAD's palette ([dittoProgram]). */
+    fun quickSearch()
+
+    /** Runs the window's own command [pressed] is bound to, as quick search; false where it binds none. */
+    fun runWindowKey(pressed: toolkit.appshell.keys.KeyChord): Boolean
+
+    /** Opens the host's Preferences at the page [page] names, by its id; at the first where null. */
+    fun openPreferences(page: String?)
+
+    /** Puts the host's Preferences away. */
+    fun closePreferences()
 }
 
 /**
@@ -385,3 +445,23 @@ fun Workspace.newDocument() {
 }
 
 private val UNTITLED: String get() = Language.spoken.untitled()
+
+/** Opens the palette on every command, finding what the host's quick search would ([found]) besides. */
+fun Workspace.openPalette(found: () -> List<toolkit.ui.SearchResult>) {
+    hostFound = found
+    paletteList = null
+    paletteOpen = true
+}
+
+/** Opens quick search, which is the palette: through the host, so it finds what the host's would too. */
+fun Workspace.searchEverything() {
+    host?.quickSearch() ?: openPalette { emptyList() }
+}
+
+/** The settings asked for, at the page [page] names; the first where null. */
+internal class SettingsAsked(val page: String?)
+
+/** Puts the settings away, as their close button does. */
+fun Workspace.closeSettings() {
+    host?.closePreferences()
+}

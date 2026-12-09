@@ -33,7 +33,7 @@ class RowEndsTest {
 
     @Test
     fun everyRowEndsInTheSameColumn() = uiTest {
-        setContent { App(Workspace(bracket)) }
+        Workspace(bracket).let { made -> setContent { DittoScreen(made) } }
         val ends = onAllNodes(hasTestTag(ROW_END), useUnmergedTree = true).fetchSemanticsNodes()
         assertTrue(ends.size >= 3, "a part, volumes and a plane: ${ends.size} rows")
         assertEquals(1, ends.map { it.boundsInRoot.right }.distinct().size, "one column: ${ends.map { it.boundsInRoot }}")
@@ -46,7 +46,7 @@ class RowEndsTest {
         val faces = listOf(FaceReference("F1.top"), FaceReference("F2.top"))
         val bracket = Session(BracketModel.document(), BracketModel.TITLE).part
         val session = Session(bracket.adding("gone", FaceDeleteFeature(faces)).first, "gone")
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         val edit = hasAnyAncestor(hasTestTag(VOLUME_ROW) and hasAnyDescendant(hasText("gone")))
         onAllNodes(hasContentDescription("Hide") and edit, useUnmergedTree = true).fetchSemanticsNodes().let {
             assertTrue(it.isEmpty(), "no eye that can never be used (report 473)")

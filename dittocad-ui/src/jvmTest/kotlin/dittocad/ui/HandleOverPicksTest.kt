@@ -88,7 +88,9 @@ class HandleOverPicksTest {
     @Test
     fun aHandleLeavesTheModelUnderItItsDoubleClickAndItsContextsPicks() = uiTest {
         var content by mutableStateOf<Session?>(null)
-        setContent { content?.let { App(Workspace(it)) } }
+        setContent {
+            content?.let { androidx.compose.runtime.key(it) { DittoScreen(androidx.compose.runtime.remember { Workspace(it) }) } }
+        }
         for (kind in kinds) {
             val (part, feature) = Part().adding("block", block).first.adding(kind.name, kind.definition)
             val session = Session(part, kind.name)

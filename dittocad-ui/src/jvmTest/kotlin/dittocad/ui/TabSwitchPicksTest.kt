@@ -17,7 +17,7 @@ class TabSwitchPicksTest {
     @Test
     fun showingThePartAgainMakesNoPickingStructures() = uiTest {
         val workspace = Workspace(sample)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         val made = sample.view.picks.made
         assertTrue(made > 0, "the scene shown has its picking structures")

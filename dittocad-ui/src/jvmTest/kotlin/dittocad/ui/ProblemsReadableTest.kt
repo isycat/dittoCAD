@@ -51,7 +51,7 @@ class ProblemsReadableTest {
     fun theStatusLinesCountOpensTheListOfProblemsEachItsCard() = uiTest {
         val session = session()
         session.view.select(Selection.Empty)
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         onNode(hasTestTag(STATUS_PROBLEMS), useUnmergedTree = true).performClick()
         waitForIdle()
@@ -65,7 +65,7 @@ class ProblemsReadableTest {
     fun clickingAProblemInTheListPicksTheFeatureThatFailed() = uiTest {
         val session = session()
         session.view.select(Selection.Empty)
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         onNode(hasTestTag(STATUS_PROBLEMS), useUnmergedTree = true).performClick()
         waitForIdle()
@@ -79,7 +79,7 @@ class ProblemsReadableTest {
     fun theFeaturesInspectorHasTheProblemAtItsFoot() = uiTest {
         val session = session()
         session.view.select(Selection.Feature(plane))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         onNode(hasText(PROBLEMS)).assertExists()
         val inCard = hasAnyAncestor(hasTestTag(FAILURE_CARD))

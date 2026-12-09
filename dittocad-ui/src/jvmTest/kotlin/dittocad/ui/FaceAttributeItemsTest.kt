@@ -34,7 +34,7 @@ class FaceAttributeItemsTest {
     fun aFacesRotationAndLocationAreItemsEachDeletedOnItsOwn() = uiTest {
         assertTrue(session.evaluation.problems.isEmpty(), "${session.evaluation.problems}")
         session.view.select(Selection.Feature(FeatureId("F1")))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         onAllNodes(hasText("Rotation of", substring = true), useUnmergedTree = true).fetchSemanticsNodes().let {
             assertTrue(it.isNotEmpty(), "the rotation is an item")

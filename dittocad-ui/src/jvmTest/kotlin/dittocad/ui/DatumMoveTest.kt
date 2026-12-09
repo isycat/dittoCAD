@@ -77,7 +77,7 @@ class DatumMoveTest {
     @Test
     fun theMoveHandlesOriginPointLiesInTheModelAsItsArrowsDo() = uiTest {
         sample.view.select(Selection.Feature(FeatureId("F3")))
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         val size = onNodeWithContentDescription("model view").fetchSemanticsNode().size
         val arrows = assertNotNull(handlesShown(sample)).second.filter { it.gizmoAxis != null }
         val seen = Seen(sample.view.camera, size.width, size.height)
@@ -109,7 +109,7 @@ class DatumMoveTest {
         // The panels folded, so the point picked stands under none whatever the window's size.
         val workspace = Workspace(sample)
         Panel.entries.forEach { workspace.panels[it] = workspace.panels[it].copy(collapsed = true) }
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         val reach = DatumReach.of(sample)
         val plane = assertIs<DatumGeometry.Plane>(sample.evaluation.datums[deck])

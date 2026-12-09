@@ -55,7 +55,7 @@ class RegionInspectorTest {
         val regions = regionsOf(part.evaluation.sketches.getValue(sketch))
         val holed = regions.single { it.profile.holes.isNotEmpty() }
         part.view.sketch.picked = listOf(SketchItem.Region(holed.name))
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         fun shows(text: String) = onNode(hasText(text) and hasAnyAncestor(hasTestTag(REGIONS_SECTION))).assertExists(text)
         shows("Region")

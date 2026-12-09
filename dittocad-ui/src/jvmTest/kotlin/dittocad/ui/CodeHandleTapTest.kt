@@ -40,7 +40,7 @@ class CodeHandleTapTest {
         fun height() = top().face.edges.maxOf { it.startVertex.position.z }
         session.view.select(Selection.Faces(listOf(top())))
         val handle = checkNotNull(handlesShown(session)).second.single()
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         onNode(hasTestTag("$DRAG_HANDLE:${handle.name}")).performMouseInput {
             moveTo(center)
@@ -76,7 +76,7 @@ class CodeHandleTapTest {
             .maxBy { face -> face.face.edges.maxOf { it.startVertex.position.z } }
         session.view.select(Selection.Faces(listOf(top())))
         val handle = checkNotNull(handlesShown(session)).second.single()
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         onNode(hasTestTag("$DRAG_HANDLE:${handle.name}")).performMouseInput {
             moveTo(center)

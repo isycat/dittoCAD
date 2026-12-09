@@ -76,7 +76,7 @@ class CuttingPlaneCommandTest {
         assertNear(30.0 * 20.0 * 10.0, volume(session, inFront), "and in front of it")
         assertEquals("block behind", bodyName(session, behind.value))
 
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         onNodeWithText("block in front").assertExists()
         assertEquals(2, onAllNodesWithTag(PIECE_ROW).fetchSemanticsNodes().size, "a row for each piece")
         // The inspector keeps one side: what goes on from here.
@@ -114,7 +114,7 @@ class CuttingPlaneCommandTest {
         session.change(pulled)
         assertNear(30.0 * 20.0 * 15.0, volume(session, inFront), "the piece in front pulled higher, alone")
         assertNear(10.0 * 20.0 * 10.0, volume(session, behind), "the piece behind as it was")
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         val rows = onAllNodesWithTag(VOLUME_ROW).fetchSemanticsNodes().size + onAllNodesWithTag(PIECE_ROW).fetchSemanticsNodes().size
         assertEquals(5, rows, "block, plane, its two pieces, and the pull under its piece")
         onNodeWithText(session.part.feature(pull).name).assertExists()
@@ -136,7 +136,7 @@ class CuttingPlaneCommandTest {
         val session = Session(part, "base")
         val tops = (1..2).map { pieceId(FeatureId("F4"), BodyId("F1"), Side.IN_FRONT, it) }
         assertEquals(emptyList(), session.evaluation.problems)
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         onNodeWithText("base in front").performClick()
         waitForIdle()
         assertEquals(Selection.Bodies(tops), session.view.selection, "the side's row stands for all its pieces")
@@ -177,7 +177,7 @@ class CuttingPlaneCommandTest {
         val pieces = (1..2).map { pieceId(FeatureId("F2"), BodyId("F1"), null, it) }
         assertEquals(pieces.toSet(), session.evaluation.bodies.keys, "one volume per piece")
         session.view.select(Selection.Feature(FeatureId("F2")))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         onNodeWithText("bar 1").assertExists()
         onNodeWithText("bar 2").assertExists()
         // The switch may sit under what floats over the window's foot in the test's small window: its click is asked of it.

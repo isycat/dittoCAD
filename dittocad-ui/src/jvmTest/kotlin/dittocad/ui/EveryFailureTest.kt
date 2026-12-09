@@ -137,7 +137,7 @@ class EveryFailureTest {
         inside.change(checkNotNull(inside.part.movingInto(Selection.Feature(FeatureId("F1")), group)))
         inside.change(checkNotNull(inside.part.movingInto(Selection.Feature(FeatureId("F3")), group)))
         inside.view.select(Selection.Empty)
-        setContent { App(Workspace(inside)) }
+        Workspace(inside).let { made -> setContent { DittoScreen(made) } }
         val why = "failing: radius 'roundness': 'roundness' is not defined"
         assertEquals(why, inside.rowProblem(group))
         onNode(hasTestTag(ELEMENT_ROW) and hasText(why)).assertExists()
@@ -148,7 +148,7 @@ class EveryFailureTest {
     fun aFailedFaceEditShowsOnItsOwnRowAndAProblemThatNamesNoPlaceHasAMarker() = uiTest {
         val moved = session("a face moved through its block")
         moved.view.select(Selection.Empty)
-        setContent { App(Workspace(moved)) }
+        Workspace(moved).let { made -> setContent { DittoScreen(made) } }
         // A face edit has its own row (report 659), and its problem is its own, not its volume's.
         onNode(hasTestTag(VOLUME_ROW) and hasText("failing", substring = true)).assertExists()
         onNode(hasTestTag(VOLUME_ROW) and hasText("block") and hasText("failing:", substring = true)).assertDoesNotExist()
@@ -162,7 +162,7 @@ class EveryFailureTest {
         val failure = listed.failures().single()
         assertEquals("a volume it is set to act on is no longer there", failure.why)
         assertTrue(listed.evaluation.problems.single().let { it.at.isEmpty() && it.faces.isEmpty() }, "the problem names no place")
-        setContent { App(Workspace(listed)) }
+        Workspace(listed).let { made -> setContent { DittoScreen(made) } }
         onAllNodesWithTag(FAILURE_MARKER).assertCountEquals(1)
     }
 

@@ -43,7 +43,7 @@ class PickGarbageTest {
 
     private fun picking(session: Session, what: String, warmUp: Int, picks: Int, budget: Long) = uiTest {
         val workspace = Workspace(session)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         repeat(3) { mainClock.advanceTimeByFrame() }
         waitForIdle()
         val faces = session.scene.faces

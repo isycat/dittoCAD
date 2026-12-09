@@ -100,7 +100,7 @@ class EdgeChainTest {
         val top = sample.boxFace(Vec3.Z)
         var selected: Selection? = null
         uiTest {
-            setContent { App(workspace) }
+            setContent { DittoScreen(workspace) }
             waitForIdle()
             val view = onNodeWithContentDescription("model view")
             val size = view.fetchSemanticsNode().size

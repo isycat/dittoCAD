@@ -105,7 +105,7 @@ class FileTypesOfferTest {
     fun theBarAsksUnderTheTitleBarAndItsButtonTakesThem() = uiTest {
         val system = System()
         val workspace = Workspace(Session(Part(), "plate"), fileOpeners = system)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         settleUntil("the file types offer asking") { workspace.fileTypes.asking }
         onNode(hasTestTag(FILE_TYPES_BAR)).assertExists()
@@ -123,7 +123,7 @@ class FileTypesOfferTest {
     fun theBarsDontAskAgainPutsTheOfferAwayForGood() = uiTest {
         val preferences = RunPreferences()
         val workspace = Workspace(Session(Part(), "plate"), fileOpeners = System(), preferences = preferences)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         settleUntil("the file types offer asking") { workspace.fileTypes.asking }
         onNode(hasText("Don't ask again")).performClick()

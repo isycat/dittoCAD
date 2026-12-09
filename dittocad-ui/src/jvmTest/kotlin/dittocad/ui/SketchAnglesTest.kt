@@ -96,7 +96,7 @@ class SketchAnglesTest {
         assertTrue(workspace.runCommand(SketchCommands.constraintCommand(ConstraintKind.DIMENSION)))
         val angle = shown().map { it.shown }.single { it.annotation is Annotation.Angle }
         val label = angle.label
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         assertEquals("Angle", label, "named by what it holds")
         onNodeWithTag("$DRIVEN_SIZE:${angle.key}").performClick()
         onModel(label).performTextReplacement("30 deg")

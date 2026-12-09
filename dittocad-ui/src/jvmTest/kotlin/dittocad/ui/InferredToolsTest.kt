@@ -264,7 +264,7 @@ class InferredToolsTest {
     @Test
     fun keysOnTheWindowChooseTheWayAndEnterMakesIt() = uiTest {
         view.select(Selection.Empty)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         val window = onNodeWithTag(APP_ROOT)
         window.performKeyInput { pressKey(Key.L) }
         waitForIdle()
@@ -283,7 +283,7 @@ class InferredToolsTest {
     @Test
     fun theWayFieldListsEveryWayAndAutomatic() = uiTest {
         view.select(Selection.Empty)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         workspace.runCommand(Commands.ADD_POINT)
         waitForIdle()
         onNodeWithTag(CONSTRUCT_WAY).performClick()

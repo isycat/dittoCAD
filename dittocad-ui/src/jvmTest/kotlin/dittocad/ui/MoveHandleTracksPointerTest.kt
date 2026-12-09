@@ -47,7 +47,7 @@ class MoveHandleTracksPointerTest {
         sample.view.camera = sample.view.camera.copy(projection = Projection.PERSPECTIVE).turnedTo(from)
         sample.view.select(Selection.Body(plate))
         sample.openMove(ToolHandle.MOVE)
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
     }
 

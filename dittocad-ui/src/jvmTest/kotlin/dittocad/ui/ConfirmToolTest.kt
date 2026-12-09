@@ -50,7 +50,7 @@ class ConfirmToolTest {
     @Test
     fun enterAloneConfirmsTheChamferAndLeavesIt() = uiTest {
         chamferTheTop()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         onRoot().performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
@@ -61,7 +61,7 @@ class ConfirmToolTest {
     @Test
     fun enterAfterTypingItsSizeTakesItAndConfirms() = uiTest {
         chamferTheTop()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         val size = hasTestTag("$NUMBER_FIELD:Distance") and !hasAnyAncestor(hasTestTag(SIZE_EDITOR))
         onNode(size).performTextReplacement("1.5")
@@ -77,7 +77,7 @@ class ConfirmToolTest {
     @Test
     fun turningMovingAndZoomingTheViewLeaveTheFieldTypedInWithTheKeyboard() = uiTest {
         chamferTheTop()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         val size = hasTestTag("$NUMBER_FIELD:Distance") and !hasAnyAncestor(hasTestTag(SIZE_EDITOR))
         onNode(size).performClick()

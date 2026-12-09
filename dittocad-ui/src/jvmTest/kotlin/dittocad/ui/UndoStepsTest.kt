@@ -5,7 +5,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import com.isycat.compose.ui.TitleBarTags
+import com.isycat.editormodule.frame.UNDO_STEPS_TAG
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -70,13 +70,13 @@ class UndoStepsTest {
         val start = session.document
         session.setParameter("hole", "6 mm")
         session.setParameter("thickness", "30 mm")
-        setContent { App(workspace) }
-        onNodeWithContentDescription("Undo Set thickness to 30 mm (Ctrl+Z)").assertExists()
-        onNodeWithTag(TitleBarTags.UNDO_STEPS).performClick()
+        setContent { DittoScreen(workspace) }
+        onNodeWithContentDescription("Undo Set thickness to 30 mm", substring = true).assertExists()
+        onNodeWithTag(UNDO_STEPS_TAG).performClick()
         onNodeWithText("Set hole to 6 mm").assertExists()
-        onNodeWithTag("${TitleBarTags.UNDO_STEPS}:1").performClick()
+        onNodeWithTag("$UNDO_STEPS_TAG:1").performClick()
         waitForIdle()
         assertEquals(start, session.document, "the second step back undoes both")
-        onNodeWithContentDescription("Redo Set hole to 6 mm (Ctrl+Y)").assertExists()
+        onNodeWithContentDescription("Redo Set hole to 6 mm", substring = true).assertExists()
     }
 }

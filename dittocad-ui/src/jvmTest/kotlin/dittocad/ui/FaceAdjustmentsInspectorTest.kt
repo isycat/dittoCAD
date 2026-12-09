@@ -50,7 +50,7 @@ class FaceAdjustmentsInspectorTest {
     fun theAdjustmentsStandUnderAHeadingEachCardLinkingItsFace() = uiTest {
         val session = Session(adjusted, "block")
         session.view.select(Selection.Feature(FeatureId("F1")))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         onNode(hasText(FACE_ADJUSTMENTS) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).assertExists()
         assertEquals(2, onAllNodes(hasTestTag(INSPECTOR_ITEM), useUnmergedTree = true).fetchSemanticsNodes().size)
@@ -64,7 +64,7 @@ class FaceAdjustmentsInspectorTest {
     fun aPickedFaceShowsItsAdjustments() = uiTest {
         val session = Session(adjusted, "block")
         session.view.select(Selection.Faces(listOf(assertNotNull(session.faceKeyOf(top, null)))))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         onNode(hasText(FACE_ADJUSTMENTS), useUnmergedTree = true).assertExists()
         onAllNodes(hasText(ROTATION_OF), useUnmergedTree = true).fetchSemanticsNodes().let { assertEquals(1, it.size) }
@@ -75,7 +75,7 @@ class FaceAdjustmentsInspectorTest {
     fun aFaceNotAdjustedShowsNone() = uiTest {
         val session = Session(adjusted, "block")
         session.view.select(Selection.Faces(listOf(session.face(Vec3(0.0, 0.0, -1.0)))))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         onNode(hasText(FACE_ADJUSTMENTS), useUnmergedTree = true).assertDoesNotExist()
     }
@@ -93,7 +93,7 @@ class FaceAdjustmentsInspectorTest {
         val session = Session(block, "block")
         val workspace = Workspace(session)
         session.view.select(session.face(Vec3.Z))
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         val before = session.document
         assertTrue(workspace.runKeys("Enter"))

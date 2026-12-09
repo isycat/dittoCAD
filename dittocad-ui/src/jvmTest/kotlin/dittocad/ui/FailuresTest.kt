@@ -30,7 +30,7 @@ class FailuresTest {
         assertTrue("leaves nothing of the volume" in problem.message, problem.message)
         assertTrue(problem.at.isNotEmpty(), "an edge of them, for the marker")
         assertEquals(2, sample.evaluation.bodies.size, "the plate and the block are evaluated as before")
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         val markers = onAllNodesWithTag(FAILURE_MARKER)
         markers.assertCountEquals(1)
         markers[0].performSemanticsAction(SemanticsActions.OnClick)
@@ -52,7 +52,7 @@ class FailuresTest {
         val sample = Session(SampleModel.document(), SampleModel.TITLE)
         val edges = listOf("F1.side0", "F1.side3").map { EdgeReference(FaceReference(it), FaceReference("F1.top")) }
         sample.change(sample.part.adding("round over", BlendFeature(edges, "300 mm")).first)
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         val before = sample.failuresWorkedOut
         // Picking about the model, as a user looks it over: the failure stays what it was, and is not worked out again.

@@ -23,19 +23,20 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import com.isycat.editormodule.extension.PanelSide
 
 /** Where something small stands over the viewport, the view cube or the action bar: a corner, or the middle of its top or bottom edge. */
-enum class Anchor(val top: Boolean, val side: Side?, val alignment: Alignment) {
-    TOP_LEFT(true, Side.LEFT, Alignment.TopStart),
+enum class Anchor(val top: Boolean, val side: PanelSide?, val alignment: Alignment) {
+    TOP_LEFT(true, PanelSide.LEFT, Alignment.TopStart),
     TOP_CENTRE(true, null, Alignment.TopCenter),
-    TOP_RIGHT(true, Side.RIGHT, Alignment.TopEnd),
-    BOTTOM_LEFT(false, Side.LEFT, Alignment.BottomStart),
+    TOP_RIGHT(true, PanelSide.RIGHT, Alignment.TopEnd),
+    BOTTOM_LEFT(false, PanelSide.LEFT, Alignment.BottomStart),
     BOTTOM_CENTRE(false, null, Alignment.BottomCenter),
-    BOTTOM_RIGHT(false, Side.RIGHT, Alignment.BottomEnd),
+    BOTTOM_RIGHT(false, PanelSide.RIGHT, Alignment.BottomEnd),
     ;
 
     /** Whether it stands at [side]'s edge, at its top where [top] is true, else at its bottom. */
-    fun at(side: Side?, top: Boolean): Boolean = this.side == side && this.top == top
+    fun at(side: PanelSide?, top: Boolean): Boolean = this.side == side && this.top == top
 
     companion object {
         /**
@@ -47,8 +48,8 @@ enum class Anchor(val top: Boolean, val side: Side?, val alignment: Alignment) {
             val travel = (width - across).coerceAtLeast(1f)
             val along = x - across / 2
             val side = when {
-                along < travel / THIRDS -> Side.LEFT
-                along > travel * (THIRDS - 1) / THIRDS -> Side.RIGHT
+                along < travel / THIRDS -> PanelSide.LEFT
+                along > travel * (THIRDS - 1) / THIRDS -> PanelSide.RIGHT
                 else -> null
             }
             return entries.first { it.side == side && it.top == y < height / 2 }
@@ -60,7 +61,7 @@ enum class Anchor(val top: Boolean, val side: Side?, val alignment: Alignment) {
  * While the view cube or the action bar is carried from the edge [from], where it would stand if let go now, and how big
  * it is; [inset] from the edge where it would stand inside the other one there.
  */
-class AnchorSlot(val anchor: Anchor, val size: DpSize, val from: Side?, val inset: Dp = 0.dp)
+class AnchorSlot(val anchor: Anchor, val size: DpSize, val from: PanelSide?, val inset: Dp = 0.dp)
 
 /** What is docked at an anchor, the view cube or the action bar, by the key it stands over the viewport by. */
 enum class Docked { CUBE, BAR }
@@ -140,7 +141,7 @@ fun AnchorSlotShown() {
  * place nearest where it was let go, which shows while it is carried; a click turns the view as ever.
  */
 @Composable
-fun PlacedViewCube(session: Session, places: PanelPlaces) {
+fun PlacedViewCube(session: Session, places: ViewPlaces) {
     val carrying = rememberAnchorCarrying(Docked.CUBE, places.cube, places.bar) { anchor, atEdge ->
         places.cube = anchor
         atEdge?.let { places.cubeAtEdge = it }

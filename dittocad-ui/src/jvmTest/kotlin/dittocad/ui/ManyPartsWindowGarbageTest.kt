@@ -41,7 +41,7 @@ class ManyPartsWindowGarbageTest {
             val places = blocks.mapIndexed { i, part -> PartPlace(part.id, listOf(i % ROW * 30.0, i / ROW * 30.0, 0.0)) }
             val session = Session(Document(parts = blocks, nextPart = parts + 1, places = places, assemblies = groups + held), "blocks")
             val workspace = Workspace(session)
-            setContent { App(workspace) }
+            setContent { DittoScreen(workspace) }
             settle()
             session.view.enterPart(blocks.first().id)
             settle()

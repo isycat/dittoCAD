@@ -56,7 +56,7 @@ class MovingIntoElementsTest {
 
     @Test
     fun aVolumesRowCarriedOntoAnElementsRowGoesIntoItAndOntoThePartsRowBackOut() = uiTest {
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         val slotsRow = onNode(hasTestTag(VOLUME_ROW) and hasText("slots", substring = true))
         carry(slotsRow, onNode(hasTestTag(ELEMENT_ROW) and hasText("boss", substring = true)))
         assertEquals(boss, bracket.part.feature(slots).element, "the slots are the boss's now")
@@ -68,7 +68,7 @@ class MovingIntoElementsTest {
 
     @Test
     fun aRowLetGoWhereNothingTakesItStaysAndAShortPullIsAClick() = uiTest {
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         val before = bracket.part
         val slotsRow = onNode(hasTestTag(VOLUME_ROW) and hasText("slots", substring = true))
         // Onto its own row's place, a volume of the part already: nothing moves.
@@ -86,7 +86,7 @@ class MovingIntoElementsTest {
 
     @Test
     fun whatIsInAnElementStandsRightOfItAndWhatComesAfterItLinesUpWithIt() = uiTest {
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         onNodeWithContentDescription("Unfold").performClick()
         fun left(text: String) = onAllNodesWithText(text, useUnmergedTree = true).onFirst().fetchSemanticsNode().boundsInRoot.left
         assertTrue(left("disc") > left("boss"), "the boss's disc stands right of the boss")
@@ -98,7 +98,7 @@ class MovingIntoElementsTest {
     @Test
     fun noRowMovesWhenTheListGainsAnElementOrAnElementComesToHoldSomething() = uiTest {
         val sample = Session(SampleModel.document(), SampleModel.TITLE)
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         fun left(tag: String, text: String) =
             onNode(hasText(text) and hasAnyAncestor(hasTestTag(tag)), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.left
         val rows = listOf(PART_ROW to "Part 1", VOLUME_ROW to "plate", VOLUME_ROW to "block", VOLUME_ROW to "through hole")

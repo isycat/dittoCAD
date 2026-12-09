@@ -26,7 +26,7 @@ class PanelClearanceTest {
     @Test
     fun aSizeNeverStandsUnderAPanel() = uiTest {
         sample.view.select(Selection.Feature(FeatureId("F1")))
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         val framed = sample.view.camera
         // Nearer and nearer, the plate's sizes reach out under the panels at the viewport's sides.
         val under = ZOOMS.map { zoom ->

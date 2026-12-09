@@ -84,7 +84,7 @@ class TypedKeysTest {
     fun everyKeyTypedInThePaletteIsThePalettesAndCtrlSpaceAndEscapeStillWork() = uiTest {
         val session = Session(BracketModel.document(), BracketModel.TITLE)
         val workspace = Workspace(session)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         ctrl(Key.Spacebar)
         assertTrue(workspace.paletteOpen, "Ctrl+Space opens the palette")
@@ -112,24 +112,24 @@ class TypedKeysTest {
     fun theSettingsHideTheTitleBarCommandBoxAndCtrlSpaceStillOpensThePalette() = uiTest {
         val preferences = RunPreferences()
         val workspace = Workspace(Session(BracketModel.document(), BracketModel.TITLE), preferences)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
-        onNode(hasText("Commands")).assertExists()
-        workspace.panels.commandBox(false)
+        onNode(hasText("Search", substring = true)).assertExists()
+        workspace.places.commandBox(false)
         waitForIdle()
-        onNode(hasText("Commands")).assertDoesNotExist()
+        onNode(hasText("Search", substring = true)).assertDoesNotExist()
         ctrl(Key.Spacebar)
         assertTrue(workspace.paletteOpen, "Ctrl+Space still opens the palette")
-        assertFalse(Workspace(Session(BracketModel.document(), BracketModel.TITLE), preferences).panels.commandBox, "kept")
-        workspace.panels.reset()
-        assertFalse(workspace.panels.commandBox, "a setting, not part of the layout")
+        assertFalse(Workspace(Session(BracketModel.document(), BracketModel.TITLE), preferences).places.commandBox, "kept")
+        workspace.resetLayout()
+        assertFalse(workspace.places.commandBox, "a setting, not part of the layout")
     }
 
     @Test
     fun everyKeyTypedInARenameIsTheFieldsAndChangesNothingElse() = uiTest {
         val session = Session(BracketModel.document(), BracketModel.TITLE)
         val workspace = Workspace(session)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         val element = session.part.elements.first()
         session.view.select(Selection.Element(element.id))
@@ -149,7 +149,7 @@ class TypedKeysTest {
     @Test
     fun escapeClosesThePaletteEmptyTypedInOrWithAResultLit() = uiTest {
         val workspace = Workspace(Session(BracketModel.document(), BracketModel.TITLE))
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         listOf<ComposeUiTest.() -> Unit>(
             {},

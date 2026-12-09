@@ -268,7 +268,7 @@ class ConstraintBothOrdersTest {
     @Test
     fun theBarsButtonWithNothingPickedIsOfferedAndWaitsLitWithItsNameHeadsUp() = uiTest {
         val drawing = Drawing()
-        setContent { App(drawing.workspace) }
+        setContent { DittoScreen(drawing.workspace) }
         onNodeWithContentDescription("Parallel").assertIsEnabled().performClick()
         waitForIdle()
         assertEquals(ConstraintKind.PARALLEL, drawing.mode.arming)

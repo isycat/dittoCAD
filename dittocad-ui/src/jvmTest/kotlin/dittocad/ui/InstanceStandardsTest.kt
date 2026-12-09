@@ -92,7 +92,7 @@ class InstanceStandardsTest {
         val session = checkNotNull(workspace.front)
         val boss = session.part.elements.single()
         session.view.select(Selection.Element(boss.id))
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         onNodeWithTag("$COMBINE_CHILDREN_TAG:${boss.id.value}").performClick()
         waitForIdle()
@@ -110,7 +110,7 @@ class InstanceStandardsTest {
         val boss = session.part.elements.single()
         assertEquals(2, session.evaluation.bodies.size, "the plate and the boss, each its own")
         session.view.select(Selection.Element(boss.id))
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         onNode(
             hasContentDescription(Makes.ADD.label) and hasClickAction() and

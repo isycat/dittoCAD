@@ -49,7 +49,7 @@ class RowsGarbageTest {
         val session = Session(document, "parts")
         session.view.enterPart(null)
         val workspace = Workspace(session)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         // Each pick in the next assembly along, somewhere else in it.
         val jump = { index: Int ->

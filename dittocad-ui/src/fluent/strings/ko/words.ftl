@@ -57,7 +57,6 @@ words-selection-feature = 피처 선택 | 상위 선택 | 피처로 이동
 words-selection-previous = 뒤로 | 선택 기록
 words-selection-next = 앞으로 | 선택 기록
 words-selection-clear = 선택 해제 | 선택 안 함
-words-view-command-palette = 검색 | 명령 찾기 | 빠른 작업
 words-view-isometric = 등각 뷰 | 홈 뷰
 words-sketch-extrude = 패드 | 보스 | 당기기 | 돌출 컷
 words-sketch-cut = 돌출 컷 | 포켓 | 컷 돌출

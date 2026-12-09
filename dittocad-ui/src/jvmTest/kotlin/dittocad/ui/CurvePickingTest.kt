@@ -93,7 +93,7 @@ class CurvePickingTest {
     @Test
     fun anySketchsCurvesArePickedInTheViewForTheSweepsPath() = uiTest {
         session.view.select(Selection.Feature(sweep))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         // The path's one select field lists the pick on the model last.
         onNodeWithTag("$SELECT_FIELD:Path").performClick()

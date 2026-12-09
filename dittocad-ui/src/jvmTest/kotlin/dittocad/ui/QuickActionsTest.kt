@@ -28,7 +28,7 @@ class QuickActionsTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences)
         workspace.quickLists.add("Mine")
         workspace.quickActions.add(Commands.FRAME_ALL)
-        setContent { DittoTheme { SettingsPage(workspace) } }
+        setContent { DittoTheme { PreferencesPages(workspace) } }
         onNodeWithText(QUICK_ACTIONS).performClick()
         onNodeWithTag(QUICK_ACTION_ADD).performTextInput("Mine")
         waitForIdle()
@@ -43,7 +43,7 @@ class QuickActionsTest {
         workspace.quickLists.add("Mine")
         workspace.quickActions.add(Commands.FRAME_ALL)
         workspace.quickActions.add(QuickLists.commandOf(1))
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         workspace.paletteOpen = true
         waitForIdle()
         assertEquals(2, (0..9).sumOf { onAllNodesWithTag("$QUICK_NUMBER:$it", useUnmergedTree = true).fetchSemanticsNodes().size })

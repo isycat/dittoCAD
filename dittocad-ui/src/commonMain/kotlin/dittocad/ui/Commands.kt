@@ -185,7 +185,6 @@ object Commands {
     const val PASTE = "edit.paste"
     const val SUPPRESS_FEATURE = "feature.suppress"
     const val UNSUPPRESS_FEATURES = "feature.unsuppress"
-    const val PALETTE = "view.command-palette"
     const val FRAME_ALL = "view.frame-all"
 
     /** Held, draws the volumes a tool open acts on as they were before it, to pick what it took away (report 648). */
@@ -372,10 +371,6 @@ object Commands {
             Icons.Outlined.Layers,
             available = { it.front?.view?.peekable == true },
         ) { it.session.view.peeking = !it.session.view.peeking },
-        Command(PALETTE, Language.spoken.commandPalette(), VIEW, Icons.Outlined.Search) {
-            it.paletteOpen = !it.paletteOpen || it.paletteList != null
-            it.paletteList = null
-        },
         Command(
             PREVIOUS,
             Language.spoken.previousSelection(),
@@ -785,10 +780,10 @@ object Commands {
      */
     val MENU: List<List<String>> = listOf(
         // Files alone: Undo and Redo are on the title bar, a tab is opened by its +, parts and drawings are added where
-        // the model is (owner, 2026-12-02).
-        listOf(NEW_DOCUMENT, OPEN, SAVE, SAVE_AS, ProjectCommands.SAVE_AS_PROJECT, EXPORT, SEND_TO_SLICER, CLOSE_TAB),
+        // the model is (owner, 2026-12-02). New, Open, Save, Save as and Close are the host's menu's own, above these.
+        listOf(ProjectCommands.SAVE_AS_PROJECT, EXPORT, SEND_TO_SLICER),
         listOf(IMPORT_DOCUMENT, REFRESH_IMPORTS, SketchCommands.IMPORT_DXF),
-        listOf(PALETTE, SETTINGS, ReportCommands.REPORT_BUG),
+        listOf(SETTINGS, ReportCommands.REPORT_BUG),
     )
 }
 

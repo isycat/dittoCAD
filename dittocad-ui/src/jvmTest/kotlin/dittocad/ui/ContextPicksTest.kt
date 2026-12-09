@@ -47,7 +47,7 @@ class ContextPicksTest {
         // Seen from +x, -y and above: the top, the side at y = 0 and the side at x = 40 face the eye.
         session.view.camera = session.view.camera.turnedTo(Vec3(1.0, -1.0, 1.0).normalized())
         session.view.enter(null, feature)
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
     }
 
@@ -108,7 +108,7 @@ class ContextPicksTest {
         session.blend(Blended(listOf(EdgeKey(shown.id, edge, setOf(bottom.name, side.name)))), BlendShape.FILLET)
         val fillet = (session.view.selection as Selection.Feature).id
         session.view.camera = session.view.camera.turnedTo(Vec3(1.0, -1.0, 1.0).normalized())
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         click(session, 20.0, 0.0, 20.0)
         assertEquals(2, session.blend(fillet).edges.size, "the edge clicked is added to it: ${session.blend(fillet).edges}")

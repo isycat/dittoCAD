@@ -57,7 +57,6 @@ words-selection-feature = Feature wählen | Übergeordnetes wählen | Zum Featur
 words-selection-previous = Zurück | Auswahlverlauf
 words-selection-next = Vor | Auswahlverlauf
 words-selection-clear = Auswahl aufheben | Nichts auswählen
-words-view-command-palette = Suchen | Befehl finden | Schnellaktionen
 words-view-isometric = Isoansicht | Startansicht
 words-sketch-extrude = Pad | Aufsatz | Ziehen | Ausschnitt extrudieren
 words-sketch-cut = Extrusionsschnitt | Tasche | Schnitt extrudieren

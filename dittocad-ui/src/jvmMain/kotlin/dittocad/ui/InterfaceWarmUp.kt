@@ -4,6 +4,7 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.unit.Density
 import dittocad.model.evaluation.makerOf
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.swing.Swing
 
 /** The size the warm-up composes the window at, in pixels: the app's first window size. */
 private const val WARM_WIDTH = 1440
@@ -70,8 +71,11 @@ internal fun warmInterfaceNow() {
 /** The warm-up's scene and the picks it frames in turn, a frame each [next]. */
 private class WarmUp(private val session: Session) : AutoCloseable {
     private val workspace = Workspace(session)
-    private val scene = ImageComposeScene(WARM_WIDTH, WARM_HEIGHT, Density(1f), coroutineContext = Dispatchers.Unconfined) {
-        App(workspace)
+
+    // Its work posted to the window's thread, where it is drawn: a state another thread reads (the edit warm-up's) sends
+    // its notices from that thread, and run where they came, they read the scene's layout off the window's thread.
+    private val scene = ImageComposeScene(WARM_WIDTH, WARM_HEIGHT, Density(1f), coroutineContext = Dispatchers.Swing) {
+        DittoScreen(workspace)
     }
 
     // A face of each feature: a face its maker sizes, and one no size of its maker moves, which a pick shows the handle
@@ -143,7 +147,7 @@ private class WarmUp(private val session: Session) : AutoCloseable {
                 step % 2 == 0 -> workspace.open(Tab.Start)
                 else -> {
                     workspace.open(Tab.Part(session))
-                    scene.setContent { App(workspace) }
+                    scene.setContent { DittoScreen(workspace) }
                 }
             }
         }

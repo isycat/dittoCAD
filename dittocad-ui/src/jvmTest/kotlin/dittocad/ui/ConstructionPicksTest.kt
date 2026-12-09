@@ -275,7 +275,7 @@ class ConstructionPicksTest {
         val top = sample.scene.faces.first { it.body == "F1" && it.face.name.value.startsWith("F1.top") }
         sample.view.select(Selection.Feature(pin))
         sample.view.pickingFace = pin
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         onNodeWithContentDescription("model view").performMouseInput {
             val at = sample.view.camera.project(Vec3(20.0, 20.0, 20.0), width, height)!!.pixel
             click(Offset(at.x.toFloat(), at.y.toFloat()))

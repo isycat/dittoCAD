@@ -39,7 +39,7 @@ class RowRangeTest {
     @Test
     fun shiftPicksTheDrawnRangeFromTheAnchorAndCtrlTogglesOne() = uiTest {
         val bracket = Session(BracketModel.document(), BracketModel.TITLE)
-        setContent { App(Workspace(bracket)) }
+        Workspace(bracket).let { made -> setContent { DittoScreen(made) } }
         // Folded, the boss's disc and bore are not drawn, so not in the range.
         click(ELEMENT_ROW, "boss")
         click(VOLUME_ROW, "slots", listOf(Key.ShiftLeft))

@@ -86,7 +86,7 @@ class FaceDragUndoTest {
     /** Report 576. A face dragged up can be dragged back down. */
     @Test
     fun aFaceDraggedUpDragsBackDown() = uiTest {
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         val before = shownTop()
         drag()
@@ -100,7 +100,7 @@ class FaceDragUndoTest {
 
     @Test
     fun ctrlZTakesADraggedFaceBackInTheView() = uiTest {
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         val before = shownTop()
         drag()
@@ -133,7 +133,7 @@ class FaceDragUndoTest {
      */
     @Test
     fun ctrlZWhileThePulledHandleWaitsUndoesThePull() = uiTest {
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         val before = shownTop()
         drag()
@@ -152,7 +152,7 @@ class FaceDragUndoTest {
     /** A face dragged up drags back down: a drag on the waiting handle drags it. */
     @Test
     fun theWaitingHandleStillDrags() = uiTest {
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         drag()
         val pulled = shownTop()
@@ -167,7 +167,7 @@ class FaceDragUndoTest {
      */
     @Test
     fun ctrlZDuringADragTakesItBackAndLeavesNoStep() = uiTest {
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         drag()
         val pulled = shownTop()

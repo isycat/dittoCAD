@@ -50,7 +50,7 @@ class BlendCommandTest {
         assertEquals(Selection.Feature(blend.id), session.view.selection, "selected, for its size to be set")
         assertEquals(emptyList(), session.evaluation.problems)
         assertEquals("fillet", kindOf(blend))
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         onNode(inInspector("Radius")).performTextReplacement("3")
         onNode(inInspector("Radius")).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()

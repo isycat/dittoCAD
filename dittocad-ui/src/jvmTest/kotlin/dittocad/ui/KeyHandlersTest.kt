@@ -54,8 +54,10 @@ class KeyHandlersTest {
     }
 
     private val allowed = mapOf(
-        // The window's dispatcher: shortcuts before what has the keyboard, then the keymap; a menu's letters.
-        "ui/App.kt" to 3,
+        // The keyboard's home: shortcuts before what has the keyboard, then the keymap.
+        "ui/DittoFrame.kt" to 2,
+        // A menu's letters.
+        "ui/App.kt" to 1,
         // Fields' Enter, Escape and the undo keys, the one path every value field takes.
         "ui/ValueKeys.kt" to 1,
         // Dialogs' and popups' keys, read from the keymap.
@@ -72,8 +74,8 @@ class KeyHandlersTest {
         // The file picker: its keys come before the field in it that has the keyboard, read from the keymap; a field keeps
         // only the keys it types and edits with.
         "ui/FilePickerView.kt" to 1,
-        // The desktop window hands its keys to the app's dispatcher.
-        "desktop/Main.kt" to 3,
+        // The host's window, drawn for a check: the keys nothing in it took go on to the host, as its window hands them on.
+        "ui/DittoScreen.kt" to 1,
     )
 
     @Test

@@ -98,7 +98,7 @@ class LeadingValueTest {
     @Test
     fun aFilletOpensItsRadiusOnTheModelSelectedTypingReplacesItAndOneUndoTakesBoth() = uiTest {
         Panel.entries.forEach { workspace.panels[it] = workspace.panels[it].copy(collapsed = true) }
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         val before = session.document
         pickTopEdge()
         workspace.runCommand(Commands.FILLET)
@@ -115,7 +115,7 @@ class LeadingValueTest {
     @Test
     fun enterInTheRadiusAFilletOpensWithKeepsItAndClosesItsTool() = uiTest {
         Panel.entries.forEach { workspace.panels[it] = workspace.panels[it].copy(collapsed = true) }
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         pickTopEdge()
         workspace.runCommand(Commands.FILLET)
         waitForIdle()
@@ -130,7 +130,7 @@ class LeadingValueTest {
     fun oneEscapeInTheRadiusTheFilletOpensWithTakesTheFilletBackAndLeavesIt() = uiTest {
         // Escape discards and exits (owner): not the field first and the fillet on a second press.
         Panel.entries.forEach { workspace.panels[it] = workspace.panels[it].copy(collapsed = true) }
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         val before = session.document
         val steps = session.historyLength
         pickTopEdge()
@@ -145,7 +145,7 @@ class LeadingValueTest {
 
     @Test
     fun whereTheModelDoesNotShowItTheInspectorOpensIt() = uiTest {
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         val before = session.document
         session.shell(emptyList(), listOf(BodyId("F1")))
         val shell = session.part.features.last().id

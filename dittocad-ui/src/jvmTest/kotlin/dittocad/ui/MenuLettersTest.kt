@@ -2,8 +2,10 @@ package dittocad.ui
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.MouseButton
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -12,6 +14,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.pressKey
+import com.isycat.editormodule.frame.HOST_MENU_TAG
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -44,7 +47,7 @@ class MenuLettersTest {
     fun aLetterPressedWhileTheRightButtonsMenuIsOpenRunsItsRow() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         val session = checkNotNull(workspace.front)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         val rows = menuGroups(workspace).flatten()
         val titles = rows.map { it.lookIn(workspace).title }
@@ -64,26 +67,37 @@ class MenuLettersTest {
     fun aLetterPressedWhileTheTitleBarsMenuIsOpenRunsItsRow() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         val session = checkNotNull(workspace.front)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
-        val titles = Commands.MENU.flatten().map { id -> workspace.commands.first { it.id == id }.lookIn(workspace).title }
-        val letters = mnemonicsOf(titles)
-        val row = Commands.MENU.flatten().indexOf(Commands.NEW_DOCUMENT)
-        val letter = titles[row][checkNotNull(letters[row])].uppercaseChar()
-        onNodeWithContentDescription("Menu").performClick()
+        onNodeWithContentDescription("The menu", substring = true).performClick()
         waitForIdle()
-        val before = workspace.documents.size
-        onNodeWithText(titles[row]).performKeyInput { pressKey(Key(java.awt.event.KeyEvent.getExtendedKeyCodeForChar(letter.code))) }
+        // The rows as the menu shows them, in order, and the letters it gives them.
+        val rows = onAllNodes(
+            SemanticsMatcher("a row of the menu") {
+                it.config.getOrElseNullable(SemanticsProperties.TestTag) { null }?.startsWith("$HOST_MENU_TAG:") ==
+                    true
+            },
+        )
+            .fetchSemanticsNodes().sortedBy { it.config[SemanticsProperties.TestTag].substringAfter(':').toInt() }
+            .map { it.config[SemanticsProperties.Text].first().text }
+        val letters = toolkit.ui.menuLetters(rows)
+        assertEquals(letters, mnemonicsOf(rows), "the host's menu gives the letters dittoCAD's menus give")
+        val row = rows.indexOfFirst { it.startsWith("New") }.also { check(it >= 0) { "no New in $rows" } }
+        val letter = rows[row][checkNotNull(letters[row])].uppercaseChar()
+        onNodeWithTag("$HOST_MENU_TAG:$row").performKeyInput {
+            pressKey(Key(java.awt.event.KeyEvent.getExtendedKeyCodeForChar(letter.code)))
+        }
         waitForIdle()
-        onNodeWithText(titles[row]).assertDoesNotExist()
-        assertEquals(before + 1, workspace.documents.size, "$letter ran ${titles[row]}")
+        onNodeWithTag("$HOST_MENU_TAG:$row").assertDoesNotExist()
+        // New shows the start, where a new part or drawing begins.
+        assertEquals(Tab.Start, workspace.shown, "$letter ran New")
         assertTrue(session in workspace.documents)
     }
 
     @Test
     fun aDialogsAnswerIsGivenByItsUnderlinedLetter() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         workspace.quitting = true
         waitForIdle()
         // "Quit without saving" takes Q, "Cancel" C: C cancels, as a click on it does.

@@ -27,7 +27,7 @@ class PointerRateWorkTest {
             // Made apart from the content, as the app makes it: made within, it reads the camera, and every turn of the
             // view made the window again, the test's own work.
             val workspace = Workspace(session)
-            setContent { App(workspace) }
+            setContent { DittoScreen(workspace) }
             waitForIdle()
             val view = onNodeWithContentDescription("model view")
             val size = view.fetchSemanticsNode().size

@@ -100,7 +100,7 @@ class CloneChangesNothingTest {
         filleting(wall("F1"))
         session.view.select(Selection.Feature(hole))
         session.cloneForEach()
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         assertTrue(onAllNodesWithContentDescription(instanceCaption(session.part.feature(hole).name)).fetchSemanticsNodes().isNotEmpty())
     }

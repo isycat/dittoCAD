@@ -65,7 +65,7 @@ class VisibilityTest {
         )
         val part = Part().adding("plate", plate).first.adding("slot", slot).first.addingElement("element 1").first
         val session = Session(part, "plate")
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         val buttons = onAllNodesWithContentDescription("Hide")
         // The part, the plate, the slot that cut it, and the element with nothing in it yet.
         assertEquals(4, buttons.fetchSemanticsNodes().size, "a hide button on every row")

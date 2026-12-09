@@ -88,7 +88,7 @@ class HoldToolsTest {
         sketching.newSketch()
         val border = DittoColorScheme.outlineVariant
         val icon = DittoColorScheme.onSurface
-        setContent { App(drawing) }
+        setContent { DittoScreen(drawing) }
         val button = onNodeWithContentDescription(circleButton()).fetchSemanticsNode().boundsInRoot
         val marks = onAllNodesWithTag(HOLD_MARK, useUnmergedTree = true)
         val mark = marks.fetchSemanticsNodes().map { it.boundsInRoot }.single { button.overlaps(it) }
@@ -107,7 +107,7 @@ class HoldToolsTest {
     @Test
     fun aClickOnTheMarksCornerOpensTheMenuAndDrawsNothing() = uiTest {
         sketching.newSketch()
-        setContent { App(drawing) }
+        setContent { DittoScreen(drawing) }
         val button = onNodeWithContentDescription(circleButton()).fetchSemanticsNode().boundsInRoot
         val corners = onAllNodesWithTag(HOLD_MARK_AREA, useUnmergedTree = true)
         val index = corners.fetchSemanticsNodes().indexOfFirst { button.overlaps(it.boundsInRoot) }
@@ -120,7 +120,7 @@ class HoldToolsTest {
     @Test
     fun aConstructionToolWithNothingPickedHasItsMarkAndAHeldPressOpensItsMenu() = uiTest {
         sample.view.select(Selection.Empty)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         assertTrue(onAllNodesWithTag(HOLD_MARK).fetchSemanticsNodes().size >= HoldTools.ALL.size, "each construction tool shows its mark")
         val plane = workspace.commands.first { it.id == Commands.ADD_PLANE }
         val before = sample.part.features.size
@@ -133,7 +133,7 @@ class HoldToolsTest {
 
     @Test
     fun theMenuListsEveryWayAndTheToolAndEscapeClosesIt() = uiTest {
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         val bottom = corners.filter { it.position.z == 0.0 }.take(3)
         sample.view.select(Selection.Vertices(bottom.map { VertexKey("F1", it, emptySet()) }))
         workspace.holdMenus.open(HoldTools.PLANE, workspace)

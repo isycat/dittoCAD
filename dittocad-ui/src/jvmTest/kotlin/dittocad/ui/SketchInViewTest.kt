@@ -64,7 +64,7 @@ class SketchInViewTest {
     @Test
     fun twoCirclesAreMadeTouchingInTheViewAndARightClickEndsTheTool() = uiTest {
         circles()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         button("Touching")
         assertEquals(ConstraintKind.TANGENT, mode.arming)
@@ -80,7 +80,7 @@ class SketchInViewTest {
     @Test
     fun aClickOnNothingEndsAWaitingConstraintInTheView() = uiTest {
         circles()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         button("On the curve")
         clickAt(-50.0, -50.0)
@@ -90,7 +90,7 @@ class SketchInViewTest {
     @Test
     fun theOffsetButtonThenAClickOnACircleDrawsItAgainAlongside() = uiTest {
         circles()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         button("Offset")
         assertEquals(SketchTool.OFFSET, mode.tool)
@@ -109,7 +109,7 @@ class SketchInViewTest {
     @Test
     fun aDoubleClickOnNothingFinishesTheSketch() = uiTest {
         circles()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         val at = pixel(-60.0, -60.0)
         view().performMouseInput { moveTo(at) }

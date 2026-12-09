@@ -46,7 +46,7 @@ class RotateAboutClickedLineTest {
     @Test
     fun rThenAnEdgeClickedThenANumberTypedRotatesAboutTheEdge() = uiTest {
         sample.view.select(Selection.Body(plate))
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         assertEquals(true, workspace.runKeys("R"))
         waitForIdle()
@@ -75,7 +75,7 @@ class RotateAboutClickedLineTest {
     @Test
     fun aDigitTypedAfterThePauseThatTakesTheFirstLiveIsKept() = uiTest {
         sample.view.select(Selection.Body(plate))
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         assertEquals(true, workspace.runKeys("R"))
         waitForIdle()

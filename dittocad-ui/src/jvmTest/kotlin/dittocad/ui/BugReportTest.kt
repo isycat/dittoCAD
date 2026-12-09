@@ -92,7 +92,7 @@ class BugReportTest {
     @Test
     fun aReportKeepsTheCropTheDescriptionTheDocumentAndThisRunsErrors() = uiTest {
         val workspace = workspace()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         assertTrue(workspace.runKeys("F12"))
         waitForIdle()
         assertTrue(workspace.reporting?.draft != null)
@@ -138,7 +138,7 @@ class BugReportTest {
     @Test
     fun theButtonsKeepTheirSizeInAShortWindow() = uiTest {
         val workspace = workspace { Result.success(ImageBitmap(1900, 2000)) }
-        setContent { Box(Modifier.size(1000.dp, 520.dp)) { App(workspace) } }
+        setContent { Box(Modifier.size(1000.dp, 520.dp)) { DittoScreen(workspace) } }
         assertTrue(workspace.runKeys("F12"))
         waitForIdle()
         onNode(hasTestTag(BUG_REPORT_DESCRIPTION)).performTextInput((1..12).joinToString("\n") { "line $it of what went wrong" })
@@ -152,7 +152,7 @@ class BugReportTest {
     @Test
     fun escapeClosesTheDialogAndSavesNothing() = uiTest {
         val workspace = workspace()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         assertTrue(workspace.runCommand(ReportCommands.REPORT_BUG))
         waitForIdle()
         assertTrue(workspace.reporting?.draft != null)
@@ -173,7 +173,7 @@ class BugReportTest {
             shownAsTaken = onRoot().captureToImage()
             Result.success(screenshot)
         }
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         val before = onRoot().captureToImage()
         assertTrue(workspace.runCommand(ReportCommands.REPORT_BUG))
@@ -197,7 +197,7 @@ class BugReportTest {
     @Test
     fun aWindowThatCannotBeTakenStillFilesTheReportAndSaysWhy() = uiTest {
         val workspace = workspace { Result.failure(IllegalStateException("the window is not open")) }
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         assertTrue(workspace.runCommand(ReportCommands.REPORT_BUG))
         waitForIdle()
         assertTrue(workspace.reporting?.draft != null)

@@ -140,13 +140,15 @@ class SelectionStepsTest {
     }
 
     @Test
-    fun theMouseSideButtonsStepAnywhereInTheWindow() = uiTest {
+    fun theMouseSideButtonsStepAnywhereInTheWindowTheTabBarToo() = uiTest {
         val (a, b) = faces.take(2)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         sample.view.select(a)
         sample.view.select(b)
         waitForIdle()
         onNodeWithTag(APP_ROOT).performMouseInput {
+            // In the document, under the host's tabs.
+            moveTo(center)
             press(MouseButton(BACK_BUTTON))
             release(MouseButton(BACK_BUTTON))
         }
@@ -158,9 +160,20 @@ class SelectionStepsTest {
         }
         waitForIdle()
         assertEquals(Selection.Faces(listOf(b)), sample.view.selection)
+        onNodeWithTag(APP_ROOT).performMouseInput {
+            // Over the host's tab bar, above the document.
+            moveTo(androidx.compose.ui.geometry.Offset(width / 2f, -HOST_BAR_MIDDLE))
+            press(MouseButton(BACK_BUTTON))
+            release(MouseButton(BACK_BUTTON))
+        }
+        waitForIdle()
+        assertEquals(Selection.Faces(listOf(a)), sample.view.selection, "the back button steps over the tab bar too")
     }
 
     private companion object {
+        // How far above the document the middle of the host's tab bar is, in pixels.
+        const val HOST_BAR_MIDDLE = 20f
+
         // The buttons' numbers as the platform gives them: back, then forward.
         const val BACK_BUTTON = 3
         const val FORWARD_BUTTON = 4

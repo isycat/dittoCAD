@@ -77,7 +77,7 @@ class ImportedSolidTest {
     fun aPulledFaceOfASolidAddsNoRow() = uiTest {
         dragTopUp()
         val workspace = Workspace(session)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         onAllNodesWithText("extension").assertCountEquals(0)
     }

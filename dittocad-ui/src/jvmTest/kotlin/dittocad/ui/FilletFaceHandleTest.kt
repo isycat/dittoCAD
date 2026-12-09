@@ -63,7 +63,7 @@ class FilletFaceHandleTest {
     fun aTapOnAFilletsHandleOpensItsRadiusAndTheValueTypedSetsIt() = uiTest {
         val session = session()
         session.view.select(Selection.Faces(listOf(session.filletFaces().first())))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         onAllNodes(hasTestTag("$DRIVEN_SIZE:$FACE_RADIUS")).assertCountEquals(0)
         onAllNodes(hasTestTag("$DRAG_HANDLE:${HandleName.FACE_MOVE}")).assertCountEquals(0)

@@ -48,7 +48,7 @@ class ExportDialogTest {
 
     @Test
     fun theDialogWritesTheFormChosenAndOffersDxfOnlyWithASketch() = uiTest {
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         assertTrue(workspace.runCommand(Commands.EXPORT))
         waitForIdle()
         onNode(hasTestTag(EXPORT_DIALOG)).assertExists()
@@ -72,7 +72,7 @@ class ExportDialogTest {
      */
     @Test
     fun aStepExportCarriesTheDocumentOnlyWhenAsked() = uiTest {
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         assertTrue(workspace.runCommand(Commands.EXPORT))
         waitForIdle()
         onNode(hasTestTag(EXPORT_FORM + ExportForm.STEP.name)).performClick()

@@ -226,7 +226,7 @@ class DrawingTabTest {
 
     @Test
     fun theDrawingsTabShowsItsSheetAndExportsPdfDxfAndSvg() = uiTest {
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         newDrawing()
         waitForIdle()
         onNode(hasTestTag(DRAWING_SHEET)).assertExists()
@@ -245,7 +245,7 @@ class DrawingTabTest {
 
     @Test
     fun theTitleBlockIsWrittenInTheDrawingPanelAsOneEdit() = uiTest {
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         val id = newDrawing()
         waitForIdle()
         onNode(hasTestTag("$TITLE_FIELD:Number")).performTextReplacement("WB-0042")
@@ -263,7 +263,7 @@ class DrawingTabTest {
     fun theDrawingsTabDrawsItsSheetAndPanels() {
         val id = newDrawing()
         session.addDimension(id, session.document.drawing(id).views.first().id, aDistance(id))
-        val scene = ImageComposeScene(TAB_WIDTH, TAB_HEIGHT, Density(1f)) { App(workspace) }
+        val scene = ImageComposeScene(TAB_WIDTH, TAB_HEIGHT, Density(1f)) { DittoScreen(workspace) }
         try {
             scene.render()
             val image = scene.render(SETTLE_NANOS)

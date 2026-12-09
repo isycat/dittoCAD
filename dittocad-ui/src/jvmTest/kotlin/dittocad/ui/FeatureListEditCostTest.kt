@@ -98,7 +98,7 @@ class FeatureListEditCostTest {
     fun theListAndTheInspectorComposeOnlyTheRowsAnEditChanges() = uiTest {
         val session = Session(part(), "plates")
         session.view.select(Selection.Feature(session.id("plate 0")))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         repeat(3) { mainClock.advanceTimeByFrame() }
         waitForIdle()
         // Each edit, and how many volume rows it composes again: those whose words it changed, never every row in view. A

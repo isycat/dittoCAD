@@ -15,7 +15,7 @@ class OpaqueQuestionTest {
     @Test
     fun theQuitQuestionIsDrawnInItsOwnOpaqueColour() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         workspace.quitting = true
         waitForIdle()
         val card = onNodeWithTag(CONFIRMATION).captureToImage().toPixelMap()

@@ -57,7 +57,6 @@ words-selection-feature = Select feature | Select parent | Go to feature
 words-selection-previous = Back | Selection history
 words-selection-next = Forward | Selection history
 words-selection-clear = Deselect | Select none
-words-view-command-palette = Search | Find command | Quick actions
 words-view-isometric = Iso view | Home view
 words-sketch-extrude = Pad | Boss | Pull | Extrude cut
 words-sketch-cut = Extrude cut | Pocket | Cut extrude

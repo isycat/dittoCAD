@@ -81,7 +81,7 @@ class SketchFixesTest {
     @Test
     fun theListOfWhatCanMoveDimensionsOnePoint() = uiTest {
         line(Vec2(10.0, 10.0), Vec2(40.0, 30.0))
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         onNodeWithTag(SKETCH_FREEDOM).performClick()
         waitForIdle()
@@ -100,7 +100,7 @@ class SketchFixesTest {
         part.editSketch(sketch) { it.constrained(SketchConstraint.HorizontalDistance(a, b, "30 mm")) }
         part.editSketch(sketch) { it.constrained(SketchConstraint.HorizontalDistance(a, b, "20 mm")) }
         assertTrue(solved().conflicting.isNotEmpty(), "two widths cannot both hold")
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         assertTrue(freedomText(solved()).startsWith("Over-constrained"))
         onNodeWithTag(SKETCH_FREEDOM).performClick()

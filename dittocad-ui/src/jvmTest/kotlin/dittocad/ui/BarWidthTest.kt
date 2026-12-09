@@ -18,7 +18,7 @@ class BarWidthTest {
     fun aSketchsBarInANarrowWindowKeepsToItAndScrollsToWhatIsBeyond() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         val session = checkNotNull(workspace.front)
-        setContent { Box(Modifier.size(NARROW.dp, TALL.dp)) { App(workspace) } }
+        setContent { Box(Modifier.size(NARROW.dp, TALL.dp)) { DittoScreen(workspace) } }
         session.newSketch()
         waitForIdle()
         val bar = onNodeWithTag(SKETCH_BAR).fetchSemanticsNode().boundsInRoot

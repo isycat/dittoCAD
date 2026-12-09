@@ -45,7 +45,7 @@ class FailureReportTest {
 
     @Test
     fun anEditThatMakesAFeatureFailIsKeptWithTheDocumentsBeforeAndAfterIt() = uiTest {
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         assertEquals(emptyList(), session.evaluation.problems)
         val before = session.document
@@ -80,7 +80,7 @@ class FailureReportTest {
         session.changeDocument(
             withCap.updatingPart(cap) { it.adding("cap", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "5 mm")).first },
         )
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         assertEquals(PartId("P1"), session.document.parts.first().id)
         val failing = session.document.updatingPart(cap) { part ->
@@ -105,7 +105,7 @@ class FailureReportTest {
                 Result.failure<ImageBitmap>(IllegalStateException("no window in a test"))
             },
         )
-        setContent { App(opened) }
+        setContent { DittoScreen(opened) }
         waitForIdle()
         assertTrue(failing.evaluation.problems.isNotEmpty())
         assertFalse(folder.exists())

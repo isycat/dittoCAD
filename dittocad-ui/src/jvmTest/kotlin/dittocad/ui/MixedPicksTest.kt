@@ -123,7 +123,7 @@ class MixedPicksTest {
 
     @Test
     fun aFaceAndAVertexPickedOnTheModelShowTheDistanceInTheInspector() = uiTest {
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         val model = onNodeWithContentDescription("model view")
         fun at(camera: Camera, point: Vec3, width: Int, height: Int) =
             camera.project(point, width, height)!!.pixel.let { Offset(it.x.toFloat(), it.y.toFloat()) }
@@ -145,7 +145,7 @@ class MixedPicksTest {
 
     @Test
     fun ctrlAddsAPickOnTheModelAsShiftDoesAndTakesItOutAgain() = uiTest {
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         val model = onNodeWithContentDescription("model view")
         fun at(point: Vec3, width: Int, height: Int) =
             sample.view.camera.project(point, width, height)!!.pixel.let { Offset(it.x.toFloat(), it.y.toFloat()) }

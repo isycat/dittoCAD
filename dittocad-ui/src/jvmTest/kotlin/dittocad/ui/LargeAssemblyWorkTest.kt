@@ -107,7 +107,7 @@ class LargeAssemblyWorkTest {
             val opened = opening(counter, { session }) {
                 session = Session(document, title, null, engine, read = read)
                 session.view.enterPart(null)
-                Workspace(session).let { workspace -> setContent { App(workspace) } }.also { waitForIdle() }
+                Workspace(session).let { workspace -> setContent { DittoScreen(workspace) } }.also { waitForIdle() }
             }
             val phases = if (openingOnly) {
                 listOf(opened)

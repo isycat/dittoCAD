@@ -51,7 +51,7 @@ class CommandWordsTest {
     @Test
     fun aKeywordTypedInThePaletteRunsItsCommand() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences = RunPreferences())
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         workspace.paletteOpen = true
         waitForIdle()
         onNodeWithTag(COMMAND_PALETTE_FIELD).performTextInput("zoom to fit")

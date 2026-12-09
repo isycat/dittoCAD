@@ -42,7 +42,7 @@ class LongListTest {
     fun onlyTheRowsInViewAreComposedAndAnEditOutOfViewComposesNone() = uiTest {
         val (session, ids) = blocks()
         PanelWork.by.clear()
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         val inView = onAllNodesWithTag(VOLUME_ROW).fetchSemanticsNodes().size
         assertTrue(inView in 1 until COUNT / 2, "$inView of $COUNT rows are there")
@@ -73,7 +73,7 @@ class LongListTest {
     @Test
     fun theArrowKeysAndAShiftClickGoByRowsOutOfViewAndTheRowSteppedToIsBroughtIntoView() = uiTest {
         val (session, ids) = blocks()
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         fun row(index: Int) = onNode(hasTestTag(VOLUME_ROW) and hasText("block $index"))
         row(COUNT - 1).assertDoesNotExist()
@@ -97,7 +97,7 @@ class LongListTest {
     @Test
     fun aRowToRenameOutOfViewIsBroughtIntoViewToRenameIn() = uiTest {
         val (session, ids) = blocks()
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         onNodeWithTag(ROW_RENAME).assertDoesNotExist()
         session.view.renaming = Selection.Feature(ids.last())
@@ -108,7 +108,7 @@ class LongListTest {
     @Test
     fun theListStaysWhereItIsScrolledToWhenRowsAboveTheOnePickedChange() = uiTest {
         val (session, ids) = blocks()
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         session.view.select(Selection.Feature(ids[COUNT / 2]))
         waitForIdle()
         onNode(hasTestTag(VOLUME_ROW) and hasText("block ${COUNT / 2}")).assertIsDisplayed()

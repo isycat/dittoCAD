@@ -28,7 +28,7 @@ class ProfileRowTest {
         val (part, extrusion) = withSketch.adding("swept", ExtrudeFeature(ProfileDefinition.Sketched(sketch), "10 mm"))
         val session = Session(part, "profile")
         session.view.select(Selection.Feature(extrusion))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         onAllNodes(hasText("Profile")).assertCountEquals(1)
         onAllNodes(hasText("Edit the sketch")).assertCountEquals(0)

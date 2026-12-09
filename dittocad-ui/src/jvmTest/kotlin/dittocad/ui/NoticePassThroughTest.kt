@@ -19,7 +19,7 @@ class NoticePassThroughTest {
     fun aDragBegunOnANoticeTurnsTheViewUnderIt() = uiTest {
         val session = Session(SampleModel.document(), SampleModel.TITLE)
         val workspace = Workspace(session)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         val blends = (1..83).map { "blend $it of the file, between faces ${it * 7} and ${it * 7 + 1}" }
         val long = "Not made as Fillets: " + blends.joinToString(", ")
         workspace.notices.notify(workspace.shown, Notice(long, failed = false))

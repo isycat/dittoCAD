@@ -176,7 +176,7 @@ class DependencyDragTest {
     @Test
     fun theHeldPlaceShowsWhyWhileCarriedAndLettingGoThereChangesNothing() = uiTest {
         val session = session()
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         val steps = session.undoSteps.size
         val priorities = session.part.features.map { it.priority }
         carry("Fillet", "block") {
@@ -192,7 +192,7 @@ class DependencyDragTest {
     fun anElementsRowDoesNotTakeInWhatCouldNotReachWhatItBuildsOnAndSaysWhy() = uiTest {
         val session = session()
         session.change(session.part.addingElement("group").first)
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         val steps = session.undoSteps.size
         carry("Fillet", "group", ELEMENT_ROW, MIDDLE) {
             onNodeWithTag(ROW_HELD).assertTextEquals("\"Fillet\" builds on \"block\", which it could not reach from there")

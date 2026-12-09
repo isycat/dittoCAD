@@ -107,7 +107,7 @@ class GroupCostTest {
     fun aGroupMovedInTheWindowWithAFacePickedFailsNothingAndMeshesNothing() = uiTest {
         // Evaluated on the window's thread as it is asked, as a test does it, so each evaluation is the next's previous.
         val session = Session(pair, "pair", null, EvaluateNow)
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         session.view.select(session.scene.faces.first())
         repeat(3) { mainClock.advanceTimeByFrame() }
@@ -149,7 +149,7 @@ class GroupCostTest {
         val session = Session(opened, "stand")
         costOf(session) { part -> part.copy(elements = part.elements.map { it.copy(origin = listOf("5 mm", "0 mm", "0 mm")) }) }
         val before = Triple(session.filesRead, session.bodiesMeshed, session.featuresComputed)
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         val view = onNodeWithContentDescription("model view")
         val centre = view.fetchSemanticsNode().size.let { Offset(it.width / 2f, it.height / 2f) }

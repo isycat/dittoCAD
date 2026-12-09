@@ -66,7 +66,7 @@ class MaterialLibraryTest {
         val body = BodyId.of(session.part.features.single().id)
         workspace.materials.save("Gold", gold)
         session.view.select(Selection.Body(body))
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         onNodeWithContentDescription("Material ${red.hex}").performClick()
         waitForIdle()
@@ -151,7 +151,7 @@ class MaterialLibraryTest {
         assertEquals(100, workspace.materials.saved.size, "no limit")
         assertEquals(100, workspace.commands.count { it.id.startsWith("material.saved.") }, "each has its command")
         session.view.select(Selection.Body(BodyId.of(session.part.features.single().id)))
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         onNodeWithContentDescription("Material ${red.hex}").performClick()
         waitForIdle()

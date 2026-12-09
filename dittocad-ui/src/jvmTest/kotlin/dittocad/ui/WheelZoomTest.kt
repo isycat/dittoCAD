@@ -17,7 +17,7 @@ class WheelZoomTest {
     @Test
     fun aNotchZoomsTheViewOneStep() = uiTest {
         val session = Session(SampleModel.document(), SampleModel.TITLE)
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         val before = session.view.camera
         onNodeWithContentDescription("model view").performMouseInput {
             moveTo(center)
@@ -37,7 +37,7 @@ class WheelZoomTest {
     @Test
     fun aNotchChangesTheCameraOnce() = uiTest {
         val session = Session(SampleModel.document(), SampleModel.TITLE)
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         onNodeWithContentDescription("model view").performMouseInput { moveTo(center) }
         waitForIdle()
         val before = session.view.cameraChanges

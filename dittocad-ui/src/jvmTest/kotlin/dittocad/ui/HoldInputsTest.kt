@@ -29,7 +29,7 @@ class HoldInputsTest {
     fun aKeyIsHeldAtTheHoldTimeChosenAndTheChoiceIsKept() = uiTest {
         part.newSketch()
         workspace.holdTime.choose(HoldTimes.SHORTEST)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         val window = onNodeWithTag(APP_ROOT)
         window.performKeyInput { keyDown(Key.C) }
         mainClock.advanceTimeBy(HoldTimes.SHORTEST.millis + STEP)
@@ -48,7 +48,7 @@ class HoldInputsTest {
     @Test
     fun aRightClickOnAToolWithAHoldMenuOpensIt() = uiTest {
         part.newSketch()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         val circle = SketchCommands.toolCommand(SketchTool.CIRCLE)
         onNodeWithContentDescription(SketchTool.CIRCLE.title + keysOf(workspace, circle))
             .performMouseInput { click(center, MouseButton.Secondary) }

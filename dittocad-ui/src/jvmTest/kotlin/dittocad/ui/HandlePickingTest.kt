@@ -104,7 +104,7 @@ class HandlePickingTest {
         // The view menu's handle setting is for sizes; the move handle is not one of them (owner report 305).
         val frames = Frames()
         sample.view.select(Selection.Feature(hole))
-        setContent { App(Workspace(sample, modelDrawing = frames.drawing)) }
+        Workspace(sample, modelDrawing = frames.drawing).let { made -> setContent { DittoScreen(made) } }
         view().performMouseInput { moveTo(Offset(5f, 5f)) }
         listOf(HandleShow.ALWAYS, HandleShow.NEAR, HandleShow.OFF).forEach { show ->
             sample.view.handleShow = show
@@ -120,7 +120,7 @@ class HandlePickingTest {
     fun theSizeHandlesStillFollowTheHandleSetting() = uiTest {
         // Only the move handle always shows (report 305): a volume's sizes far from the pointer show only when always.
         sample.view.select(Selection.Feature(plate))
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         val size = faceHandles().first()
         val tip = onFaceArrow(size, FACE_HEAD)
         view().performMouseInput { moveTo(Offset(5f, 5f)) }
@@ -137,7 +137,7 @@ class HandlePickingTest {
     @Test
     fun aPressAnywhereOnAnArrowTakesItBeforeWhateverIsThereItsHeadIncluded() = uiTest {
         sample.view.select(Selection.Feature(hole))
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         val head = onArrow(0, HEAD)
         view().performMouseInput { click(head) }
         waitForIdle()
@@ -149,7 +149,7 @@ class HandlePickingTest {
     fun theHandleUnderThePointerLightsWholeTheMoveHandlesAndAFacesAlike() = uiTest {
         val frames = Frames()
         sample.view.select(Selection.Feature(hole))
-        setContent { App(Workspace(sample, modelDrawing = frames.drawing)) }
+        Workspace(sample, modelDrawing = frames.drawing).let { made -> setContent { DittoScreen(made) } }
         // Near the pointer, as the view menu has it by default (report 138).
         view().performMouseInput { moveTo(onArrow(1, 0.1)) }
         waitForIdle()
@@ -172,7 +172,7 @@ class HandlePickingTest {
     fun whileOneHandleIsDraggedTheOthersStayAsTheyWere() = uiTest {
         sample.view.handleShow = HandleShow.NEAR
         sample.view.select(Selection.Feature(plate))
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         val handles = faceHandles()
         val (held, far) = handles.flatMap { a -> handles.map { b -> a to b } }
             .maxBy { (a, b) -> (onFaceArrow(a, 0f) - onFaceArrow(b, 0f)).getDistance() }
@@ -195,7 +195,7 @@ class HandlePickingTest {
     fun aHandleDeadUnderThePointerShows() = uiTest {
         sample.view.handleShow = HandleShow.NEAR
         sample.view.select(Selection.Feature(plate))
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         val handle = faceHandles().first()
         view().performMouseInput { moveTo(onFaceArrow(handle, SHAFT)) }
         waitForIdle()
@@ -207,7 +207,7 @@ class HandlePickingTest {
     @Test
     fun aSquareOfTheMoveHandleMovesTheOriginInItsPlaneAsOneEdit() = uiTest {
         sample.view.select(Selection.Feature(hole))
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         onNodeWithTag("$DRAG_HANDLE:${HandleName.MOVE_IN[2]}").performMouseInput {
             moveTo(center)
             press()
@@ -227,7 +227,7 @@ class HandlePickingTest {
     fun aSquareSeenEdgeOnIsPutAway() = uiTest {
         sample.view.select(Selection.Feature(hole))
         sample.view.camera = sample.view.camera.turnedTo(StandardView.FRONT.direction)
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         onNodeWithTag("$DRAG_HANDLE:${HandleName.MOVE_IN[1]}").assertExists()
         onNodeWithTag("$DRAG_HANDLE:${HandleName.MOVE_IN[0]}").assertDoesNotExist()
         onNodeWithTag("$DRAG_HANDLE:${HandleName.MOVE_IN[2]}").assertDoesNotExist()

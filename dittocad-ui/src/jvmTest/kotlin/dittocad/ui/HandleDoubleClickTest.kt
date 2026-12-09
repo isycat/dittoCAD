@@ -44,7 +44,7 @@ class HandleDoubleClickTest {
 
     @Test
     fun aHandleTheFirstClickBringsUnderThePointerLeavesTheSecondToTheDoubleClick() = uiTest {
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         sample.view.select(top)
         waitForIdle()
         val at = onTopArrow(NEAR_FOOT)

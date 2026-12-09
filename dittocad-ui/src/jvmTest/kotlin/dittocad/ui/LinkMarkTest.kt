@@ -23,7 +23,7 @@ class LinkMarkTest {
         val part = withSketch
             .adding("swept", ExtrudeFeature(ProfileDefinition.Sketched(sketch), "10 mm")).first
             .adding("plain", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")).first
-        setContent { App(Workspace(Session(part, "links"))) }
+        Workspace(Session(part, "links")).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         onAllNodes(hasTestTag(LINK_MARK), useUnmergedTree = true).assertCountEquals(1)
     }

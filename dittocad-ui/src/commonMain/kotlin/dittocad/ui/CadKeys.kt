@@ -16,13 +16,21 @@ import toolkit.appshell.keys.Keymap
  * scopes ([KeyScope], report 366). The user's schemes and changes are the host keymap's file, kept in [preferences] under
  * `keymap`, read and written as every program of the host reads and writes its keymap.
  */
-class CadKeys(private val preferences: Preferences = RunPreferences()) {
+class CadKeys(
     /** The host's keymap the keys are bound in: its schemes, and the chords of each key ([declarations]). */
-    val keymap: Keymap<KeyCommand> = Keymap(
-        emptyList(),
-        { preferences[FILE] },
-        { preferences[FILE] = it },
-        scopes = KeyScope.entries.map { it.host },
+    val keymap: Keymap<com.isycat.editormodule.Command>,
+) {
+    /**
+     * A keymap of its own, kept in [preferences], where dittoCAD's workspace is made before the host's window, as a test
+     * makes it: the host's commands and dittoCAD's, which the host's window then keys by too ([HostSettings]'s madeKeymap).
+     */
+    constructor(preferences: Preferences = RunPreferences()) : this(
+        Keymap(
+            com.isycat.editormodule.Command.STANDARD,
+            { preferences[FILE] },
+            { preferences[FILE] = it },
+            scopes = (com.isycat.editormodule.host.EditorProgram.SCOPES + KeyScope.entries.map { it.host }).distinct(),
+        ),
     )
 
     private var made by mutableStateOf<Pair<List<Command>, Declared>?>(null)
@@ -126,7 +134,6 @@ class CadKeys(private val preferences: Preferences = RunPreferences()) {
             Commands.COPY to "Ctrl+C",
             Commands.PASTE to "Ctrl+V",
             PASTE_AS_COPY to "Ctrl+Shift+V",
-            Commands.PALETTE to "Ctrl+Space",
             Commands.PEEK to "Ctrl",
             Commands.FRAME_ALL to "F",
             Commands.FRAME_SELECTION to "Shift+F",

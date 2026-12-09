@@ -73,7 +73,7 @@ class LockTest {
         val (session, workspace) = session()
         val outer = session.part.elements.first { it.name == "outer" }.id
         session.change(session.part.copy(elements = session.part.elements.map { if (it.id == outer) it.copy(locked = true) else it }))
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         onNodeWithTag(LOCK_MARK, useUnmergedTree = true).assertExists()
         session.view.select(Selection.Element(outer))
         assertTrue(workspace.runKeys("Ctrl+L"))

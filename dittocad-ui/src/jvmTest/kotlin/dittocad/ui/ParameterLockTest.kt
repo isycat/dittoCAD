@@ -94,7 +94,7 @@ class ParameterLockTest {
     fun aClickOnTheLockInTheInspectorOpensIt() = uiTest {
         val session = Session(block(), "click")
         session.view.select(Selection.Part(session.active))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         val lock = onNodeWithTag("$PARAMETER_LOCK:t", useUnmergedTree = true)
         lock.performMouseInput { click(center) }
         waitForIdle()

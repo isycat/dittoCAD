@@ -25,7 +25,7 @@ class StandardKeysTest {
     fun theStandardKeysActOnWhatIsSelected() = uiTest {
         val workspace = Workspace(Session(BracketModel.document(), BracketModel.TITLE))
         val bracket = checkNotNull(workspace.front)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         val window = onNodeWithTag(APP_ROOT)
         fun press(key: Key) {
             window.performKeyInput { pressKey(key) }

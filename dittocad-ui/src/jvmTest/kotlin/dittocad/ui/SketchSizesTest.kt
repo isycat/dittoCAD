@@ -100,7 +100,7 @@ class SketchSizesTest {
         workspace.runKeys("Escape")
         val length = shown().single()
         assertEquals("50", length.annotation.text)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         onNodeWithTag("$DRIVEN_SIZE:${length.key}").performClick()
         onNodeWithTag(SIZE_EDITOR).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
@@ -118,7 +118,7 @@ class SketchSizesTest {
         pointer().click(pixel(40.0, 30.0), adding = false)
         workspace.runKeys("Escape")
         val length = shown().single()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         onNodeWithTag("$DRIVEN_SIZE:${length.key}").performMouseInput { click(center) }
         waitForIdle()
         onNodeWithTag(SIZE_EDITOR).assertExists("a real click, not only a click through the semantics, opens it")
@@ -132,7 +132,7 @@ class SketchSizesTest {
         pointer().click(pixel(30.0, 20.0), adding = false)
         val (width, height) = shown()
         assertEquals(listOf("30", "20"), listOf(width, height).map { it.annotation.text })
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         onNodeWithTag("$DRIVEN_SIZE:${height.key}").performMouseInput { click(center) }
         waitForIdle()
         onAllNodes(hasTestTag(SIZE_EDITOR)).assertCountEquals(1)
@@ -172,7 +172,7 @@ class SketchSizesTest {
     @Test
     fun aDimensionsRightButtonPicksItAndItsMenuDeletesIt() = uiTest {
         dimensionedLine()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         onNodeWithTag("$DRIVEN_SIZE:Size 1").performMouseInput { click(center, MouseButton.Secondary) }
         waitForIdle()
@@ -186,7 +186,7 @@ class SketchSizesTest {
     @Test
     fun aDimensionClickedIsPickedAndDeleteTakesItOutWithItsValueOpen() = uiTest {
         dimensionedLine()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         onNodeWithTag("$DRIVEN_SIZE:Size 1").performClick()
         waitForIdle()

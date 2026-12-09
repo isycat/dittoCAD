@@ -33,7 +33,7 @@ class SelectedPicksTest {
     private fun ComposeUiTest.shown(session: Session, feature: FeatureId) {
         session.view.camera = session.view.camera.turnedTo(Vec3(1.0, -1.0, 1.0).normalized())
         session.view.select(Selection.Feature(feature))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
     }
 

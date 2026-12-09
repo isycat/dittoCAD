@@ -99,7 +99,7 @@ class ReportMarkupTest {
     @Test
     fun aMarkDrawnInTheDialogIsFiledDrawnIntoTheScreenshot() = uiTest {
         val workspace = workspace()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         assertTrue(workspace.runKeys("F12"))
         waitForIdle()
         val reporting = assertNotNull(workspace.reporting)
@@ -135,7 +135,7 @@ class ReportMarkupTest {
     @Test
     fun aTextIsTypedWhereClickedAndEnterEndsIt() = uiTest {
         val workspace = workspace()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         assertTrue(workspace.runKeys("F12"))
         waitForIdle()
         val markup = assertNotNull(workspace.reporting?.draft?.markup)
@@ -154,7 +154,7 @@ class ReportMarkupTest {
     @Test
     fun aRedactedReportKeepsNoUnmarkedPicture() = uiTest {
         val workspace = workspace()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         assertTrue(workspace.runKeys("F12"))
         waitForIdle()
         val markup = assertNotNull(workspace.reporting?.draft?.markup)

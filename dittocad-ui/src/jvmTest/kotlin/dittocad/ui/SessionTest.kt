@@ -82,8 +82,7 @@ class SessionTest {
     fun keysRunWhateverTheKeymapBindsThemTo() {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         val session = checkNotNull(workspace.front)
-        assertTrue(workspace.runKeys("Ctrl+Space"))
-        assertTrue(workspace.paletteOpen)
+        assertTrue(!workspace.runKeys("Ctrl+Space"), "Ctrl+Space is the host's quick search, which is the palette, not a key of dittoCAD's")
         selectHoleWall(session)
         assertTrue(workspace.runKeys("Escape"))
         assertEquals(Selection.Empty, session.view.selection)
@@ -93,8 +92,7 @@ class SessionTest {
         workspace.keymap.keymap.copy("Mine")
         workspace.keymap.bind("view.frame-all", "Ctrl+Space")
         session.view.camera = session.view.camera.orbited(1.0, 0.2)
-        workspace.runKeys("Ctrl+Space")
-        assertTrue(workspace.paletteOpen, "Ctrl+Space no longer toggles the palette once rebound")
+        assertTrue(workspace.runKeys("Ctrl+Space"), "bound to Frame all, it frames the model")
         // Framed on the model, projecting and coming face-on as the view settings say.
         assertEquals(
             dittocad.viewport.Camera.framing(
@@ -142,10 +140,10 @@ class SessionTest {
         workspace.move(1, 0)
         workspace.move(0, 2)
         assertEquals(Tab.Start, workspace.tabs.first(), "nothing moves in front of the start page, nor it from first")
-        assertTrue(workspace.runKeys("Ctrl+,"))
-        assertEquals(Tab.Settings, workspace.shown)
-        assertTrue(workspace.runKeys("Ctrl+,"))
-        assertEquals(1, workspace.tabs.count { it == Tab.Settings }, "the settings open once")
+        val tabs = workspace.tabs
+        assertTrue(workspace.runKeys("Ctrl+,"), "Ctrl+, opens the settings")
+        assertEquals(tabs, workspace.tabs, "in the host's Preferences, not a tab")
+        workspace.show(Tab.Start)
         assertTrue(!workspace.runKeys("F"), "a part's commands wait for a part in front")
         workspace.tabs.toList().forEach(workspace::close)
         assertEquals(listOf<Tab>(Tab.Start), workspace.tabs, "closing every tab leaves the start page")

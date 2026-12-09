@@ -1,6 +1,5 @@
 package dittocad.desktop
 
-import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.semantics.SemanticsNode
@@ -13,6 +12,7 @@ import dittocad.ui.MarkupTool
 import dittocad.ui.Workspace
 import dittocad.ui.change
 import dittocad.ui.newDocument
+import toolkit.ui.host.SceneWindow
 import java.awt.Component
 import java.awt.EventQueue
 import java.awt.Window
@@ -43,8 +43,8 @@ internal fun reportMarkup(workspace: Workspace, window: Window, target: Componen
     key(target, onWindow, KeyEvent.VK_F12)
     awaitUntil("the bug report open with its picture") { reporting.draft?.markup != null }
     val markup = checkNotNull(reporting.draft?.markup)
-    val layer = findLayer(window) ?: stop("the window has no Skia layer")
-    val scale = (window as? ComposeWindow)?.graphicsConfiguration?.defaultTransform?.scaleX ?: 1.0
+    val layer = inputCanvas(window) ?: stop("the window has no canvas")
+    val scale = window.graphicsConfiguration?.defaultTransform?.scaleX ?: 1.0
     var picture: Rect? = null
     awaitUntil("the picture laid out") {
         picture = boundsOf(window) { it.tag == BUG_REPORT_SCREENSHOT }
@@ -68,7 +68,7 @@ internal fun reportMarkup(workspace: Workspace, window: Window, target: Componen
     WindowWaits.shown(workspace.modelDrawing as? dittocad.ui.ModelSurface)
     val saved = File(System.getProperty(PICTURES_PROPERTY) ?: System.getProperty("java.io.tmpdir")).also { it.mkdirs() }
         .resolve("report-markup.png")
-    pictureOf(window).getOrNull()?.let { ImageIO.write(it.toAwtImage(), "png", saved) }
+    windowPicture(window).getOrNull()?.let { ImageIO.write(it.toAwtImage(), "png", saved) }
     repeat(ESCAPES) { if (reporting.draft != null) key(target, onWindow, KeyEvent.VK_ESCAPE) }
     awaitUntil("Escape closing the report") { reporting.draft == null && !reporting.busy }
     println(
@@ -96,14 +96,14 @@ private fun boundsOf(window: Window, it: (SemanticsNode) -> Boolean): Rect? {
             if (it(node)) found = node.boundsInWindow
             node.children.forEach(::visit)
         }
-        (window as? ComposeWindow)?.semanticsOwners?.forEach { visit(it.unmergedRootSemanticsNode) }
+        SceneWindow.of(window)?.semanticsOwners?.forEach { visit(it.unmergedRootSemanticsNode) }
     }
     if (EventQueue.isDispatchThread()) read() else EventQueue.invokeAndWait(read)
     return found
 }
 
 /** A click at the middle of [bounds], in the window's pixels, posted to the component Compose listens on. */
-private fun click(layer: org.jetbrains.skiko.SkiaLayer, bounds: Rect, scale: Double) {
+private fun click(layer: java.awt.Component, bounds: Rect, scale: Double) {
     val at = point(bounds, scale, 0.5f to 0.5f)
     mouse(layer, MouseEvent.MOUSE_MOVED, at)
     mouse(layer, MouseEvent.MOUSE_PRESSED, at, InputEvent.BUTTON1_DOWN_MASK)
@@ -111,7 +111,7 @@ private fun click(layer: org.jetbrains.skiko.SkiaLayer, bounds: Rect, scale: Dou
 }
 
 /** A press at [from] in [bounds], as shares of its width and height, dragged in steps to [to] and let go. */
-private fun drag(layer: org.jetbrains.skiko.SkiaLayer, bounds: Rect, scale: Double, from: Pair<Float, Float>, to: Pair<Float, Float>) {
+private fun drag(layer: java.awt.Component, bounds: Rect, scale: Double, from: Pair<Float, Float>, to: Pair<Float, Float>) {
     val start = point(bounds, scale, from)
     mouse(layer, MouseEvent.MOUSE_MOVED, start)
     mouse(layer, MouseEvent.MOUSE_PRESSED, start, InputEvent.BUTTON1_DOWN_MASK)
@@ -126,9 +126,9 @@ private fun drag(layer: org.jetbrains.skiko.SkiaLayer, bounds: Rect, scale: Doub
 private fun point(bounds: Rect, scale: Double, share: Pair<Float, Float>): Pair<Int, Int> =
     ((bounds.left + bounds.width * share.first) / scale).toInt() to ((bounds.top + bounds.height * share.second) / scale).toInt()
 
-private fun mouse(layer: org.jetbrains.skiko.SkiaLayer, id: Int, at: Pair<Int, Int>, modifiers: Int = 0) {
+private fun mouse(layer: java.awt.Component, id: Int, at: Pair<Int, Int>, modifiers: Int = 0) {
     EventQueue.invokeLater {
-        val target = layer.canvas
+        val target = layer
         val button = if (id == MouseEvent.MOUSE_PRESSED || id == MouseEvent.MOUSE_RELEASED) MouseEvent.BUTTON1 else MouseEvent.NOBUTTON
         target.dispatchEvent(MouseEvent(target, id, System.currentTimeMillis(), modifiers, at.first, at.second, 1, false, button))
     }

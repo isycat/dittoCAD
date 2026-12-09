@@ -42,7 +42,7 @@ class OrbitStartLogTest {
         uiTest {
             val session = Session(SampleModel.document(), SampleModel.TITLE)
             val workspace = Workspace(session)
-            setContent { App(workspace) }
+            setContent { DittoScreen(workspace) }
             waitForIdle()
             val view = onNodeWithContentDescription("model view")
             val size = view.fetchSemanticsNode().size

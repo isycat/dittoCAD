@@ -106,7 +106,7 @@ class ToolFocusTest {
         val ringSketch = session.part.features.last().id
         session.change(session.part.adding("section", SketchFeature(square(-2.0, -2.0))).first)
         val section = session.part.features.last().id
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         val made = kinds(pathSketch, ringSketch, section)
         made.forEach { (definition, typed) ->

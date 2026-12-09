@@ -71,7 +71,7 @@ class SketchPointDrawingTest {
     fun theSketchBarShowsTheLineOnlyWhileTwoPointsArePicked() {
         picking(Vec2(0.0, 0.0), Vec2(30.0, 10.0))
         uiTest {
-            setContent { App(workspace) }
+            setContent { DittoScreen(workspace) }
             waitForIdle()
             assertEquals(1, onAllNodes(hasContentDescription(PointDrawing.LINE.title, substring = true)).fetchSemanticsNodes().size)
             part.view.sketch.pick(null, adding = false)

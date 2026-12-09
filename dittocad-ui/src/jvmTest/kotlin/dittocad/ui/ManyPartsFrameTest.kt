@@ -48,7 +48,7 @@ class ManyPartsFrameTest {
             }
             settle { session.scene.faces.isEmpty() }
             val workspace = Workspace(session)
-            setContent { App(workspace) }
+            setContent { DittoScreen(workspace) }
             waitForIdle()
             session.view.enterPart(blocks.first().id)
             take()

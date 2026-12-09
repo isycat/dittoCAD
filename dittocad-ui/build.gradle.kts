@@ -39,6 +39,8 @@ kotlin {
             implementation(libs.jna.platform)
             // The host's LWJGL libraries at kool's LWJGL version.
             implementation(project.dependencies.platform(libs.lwjgl.bom))
+            // The interface warm-up's scene posts its work to the window's thread.
+            implementation(libs.kotlinx.coroutines.swing)
         }
         // Tests check solids where they stand and meshes where they are drawn ([InPart], [MeshPlacing]).
         jvmTest.languageSettings {

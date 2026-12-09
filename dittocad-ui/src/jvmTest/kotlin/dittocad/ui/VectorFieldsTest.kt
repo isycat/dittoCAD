@@ -43,7 +43,7 @@ class VectorFieldsTest {
     fun aDraftsNeutralPointIsOneRowOfThree() = uiTest {
         val draft = added(DraftFeature(listOf(FaceReference("F1.side0"))))
         session.view.select(Selection.Feature(draft))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         onNodeWithTag("$XYZ_FIELD:Through:z").performTextReplacement("5")
         onNodeWithTag("$XYZ_FIELD:Through:z").performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
@@ -54,7 +54,7 @@ class VectorFieldsTest {
     fun aPatternsCentreIsOneRowOfThree() = uiTest {
         val pattern = added(PatternFeature(plate, Placement.Around()))
         session.view.select(Selection.Feature(pattern))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         onNodeWithTag("$XYZ_FIELD:Through:x").performTextReplacement("thickness")
         onNodeWithTag("$XYZ_FIELD:Through:x").performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
@@ -65,7 +65,7 @@ class VectorFieldsTest {
     fun aSketchsLocationIsOneRowOfThree() = uiTest {
         val sketch = added(SketchFeature(dittocad.model.document.SketchDefinition()))
         session.view.select(Selection.Feature(sketch))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         onNodeWithTag("$XYZ_FIELD:$LOCATION_ROW:y").performTextReplacement("7")
         onNodeWithTag("$XYZ_FIELD:$LOCATION_ROW:y").performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
@@ -76,7 +76,7 @@ class VectorFieldsTest {
     fun ctrlEnterOnAParametersNameInAFoldedValueGoesToIt() = uiTest {
         val pattern = added(PatternFeature(plate, Placement.Around(origin = listOf("hole", "0 mm", "0 mm"))))
         session.view.select(Selection.Feature(pattern))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         onNodeWithTag("$XYZ_FIELD:Through:x").performClick()
         onNodeWithTag("$XYZ_FIELD:Through:x").performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Enter) } }
         waitForIdle()
@@ -88,7 +88,7 @@ class VectorFieldsTest {
     fun withCtrlHeldAParametersNameUnderThePointerInAFoldedValueLightsUp() = uiTest {
         val pattern = added(PatternFeature(plate, Placement.Around(origin = listOf("hole", "0 mm", "0 mm"))))
         session.view.select(Selection.Feature(pattern))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         val field = onNodeWithTag("$XYZ_FIELD:Through:x")
         val box = field.fetchSemanticsNode().boundsInRoot
         fun shot() = onRoot().captureToImage().toPixelMap().let { pixels ->

@@ -39,17 +39,19 @@ val LocalWindowDrag = staticCompositionLocalOf<WindowDrag?> { null }
 
 /**
  * Follows every drag in what this modifies into [drag]: before what is dragged sees the pointer, so a drag that something
- * takes for its own is followed too. A press becomes a drag once it moves past the touch slop.
+ * takes for its own is followed too. A press becomes a drag once it moves past the touch slop. What this modifies stands
+ * at [origin] in the window, where the lists it scrolls are measured.
  */
 @Composable
-fun Modifier.followsDrags(drag: WindowDrag): Modifier = pointerSteps(drag, PointerEventPass.Initial) { step ->
-    when (step.kind) {
-        StepKind.DRAGGED -> drag.at = step.position
-        StepKind.MOVE -> if (step.pressed && drag.at != null) drag.at = step.position
-        StepKind.RELEASE -> if (!step.pressed) drag.at = null
-        else -> Unit
+fun Modifier.followsDrags(drag: WindowDrag, origin: () -> Offset = { Offset.Zero }): Modifier =
+    pointerSteps(drag, PointerEventPass.Initial) { step ->
+        when (step.kind) {
+            StepKind.DRAGGED -> drag.at = origin() + step.position
+            StepKind.MOVE -> if (step.pressed && drag.at != null) drag.at = origin() + step.position
+            StepKind.RELEASE -> if (!step.pressed) drag.at = null
+            else -> Unit
+        }
     }
-}
 
 /**
  * Scrolls [state] while a drag ([LocalWindowDrag]) is held over either end of what this modifies, along [orientation]:

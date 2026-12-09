@@ -44,7 +44,7 @@ class PickedAxisAndPivotTest {
     @OptIn(ExperimentalTestApi::class)
     @Test
     fun theRingAboutAnEdgePickedIsDrawn() = uiTestV1 {
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         val top = sample.scene.faces.first { it.body == "F1" && it.face.name.value == "F1.top" }
         runOnIdle { sample.view.select(Selection.Faces(listOf(top))) }

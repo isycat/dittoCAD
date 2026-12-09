@@ -18,7 +18,7 @@ class TooltipTest {
     @Test
     fun anOperationsPillIsNamedWithThePointerAtItsCornerFarFromItsIcon() = uiTest {
         val session = Session(SampleModel.document(), SampleModel.TITLE)
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         session.view.select(Selection.Feature(FeatureId("F3")))
         waitForIdle()
         onNode(hasText("Cut")).assertDoesNotExist()

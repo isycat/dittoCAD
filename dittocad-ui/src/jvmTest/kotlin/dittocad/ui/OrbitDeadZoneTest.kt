@@ -35,7 +35,7 @@ class OrbitDeadZoneTest {
 
     @Test
     fun theViewTurnsOnceThePointerGoesAsFarAsAClickMayWander() = uiTest {
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         val before = sample.view.camera.yaw
         pressInCorner()
         // Pixel by pixel, as a slow hand drags.
@@ -47,7 +47,7 @@ class OrbitDeadZoneTest {
 
     @Test
     fun theTurnStartsFromNothingAtTheEndOfTheDeadZone() = uiTest {
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         val before = sample.view.camera.yaw
         pressInCorner()
         var went = 0
@@ -86,7 +86,7 @@ class OrbitDeadZoneTest {
     }
 
     private fun ComposeUiTest.quickDrag(events: Int, move: androidx.compose.ui.test.MouseInjectionScope.() -> Unit) {
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         val before = sample.view.camera.yaw
         pressInCorner()
         onNodeWithContentDescription("model view").performMouseInput { repeat(events) { move() } }

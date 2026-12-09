@@ -78,7 +78,7 @@ class SketchPointPicksTest {
 
     @Test
     fun aClickOnAPointOfASelectedSketchPicksItAndCtrlAddsAnother() = uiTest {
-        setContent { App(Workspace(session, modelDrawing = testModelDrawing())) }
+        Workspace(session, modelDrawing = testModelDrawing()).let { made -> setContent { DittoScreen(made) } }
         session.view.select(Selection.Feature(sketch))
         waitForIdle()
         val model = onNodeWithContentDescription("model view")

@@ -34,7 +34,7 @@ class GroupCommandsTest {
     fun rowsPickedWithCtrlGroupIntoANewElementAsOneUndo() = uiTest {
         val bracket = Session(BracketModel.document(), BracketModel.TITLE)
         val workspace = Workspace(bracket)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         val before = bounds(bracket)
         row(VOLUME_ROW, "plate").performClick()
         row(ELEMENT_ROW, "boss").performMultiModalInput {

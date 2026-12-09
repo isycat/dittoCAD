@@ -59,7 +59,7 @@ class FilletEnterTest {
         val edge = Blends.edgesBetween(session.evaluation.solids.getValue(block), top, side).first()
         session.view.select(Selection.Edges(listOf(EdgeKey(block.value, edge, setOf(top, side)))))
         val workspace = Workspace(session)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         return session to workspace
     }

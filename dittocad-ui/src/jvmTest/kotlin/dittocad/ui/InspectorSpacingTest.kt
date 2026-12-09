@@ -17,7 +17,7 @@ class InspectorSpacingTest {
     fun rowsOfChoicesAndRowsOfFieldsStandEvenlyDownThePanel() = uiTest {
         val session = Session(SampleModel.document(), SampleModel.TITLE)
         session.view.select(Selection.Feature(session.part.features.first { it.definition is ExtrudeFeature }.id))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         // Choices, then fields, then a choice, then a field: every step between them alike.
         val middles = listOf("Type", "Profile", "Width", "Height", "Extent")

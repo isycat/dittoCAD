@@ -74,12 +74,6 @@ private const val STALL_NANOS = 40_000_000L
 private const val STALLS_TOLD = 3
 private const val MOST_STALLS_TOLD = 8
 
-/** How many of a phase's late frames have their anatomy told. */
-private const val ANATOMIES_TOLD = 16
-
-/** A frame over this, a refresh at 60 Hz, has its anatomy told. */
-private const val ANATOMY_NANOS = 16_700_000L
-
 private const val NANOS_IN_SECOND = 1_000_000_000L
 private const val NANOS_IN_MILLI = 1e6
 
@@ -126,8 +120,6 @@ internal suspend fun orbitCheck(
 ) {
     surfaceNow = surface
     watch = StallWatch.asked()
-    // Where the watch is not asked for, each slow frame is told by what the window's thread did in it, nothing sampled.
-    anatomy = if (watch == null) findLayer(window)?.let(::FrameAnatomy) else null
     // The refresh the model's frames are measured against: the screen's nearest the window, off-screen as it is.
     refreshPeriod = window.graphicsConfiguration.device.displayMode.refreshRate.takeIf { it > 0 }?.let { NANOS_IN_SECOND / it } ?: 0L
     val limit = seconds * NANOS_IN_SECOND
@@ -156,7 +148,7 @@ internal suspend fun orbitCheck(
         window.setBounds(window.x, bottom - size.height, size.width, size.height)
         paced("turning, $name (${window.width} x ${window.height})", limit, turn)
     }
-    val target = checkNotNull(findLayer(window)) { "the window has no layer to point at" }.canvas
+    val target = checkNotNull(java.awt.EventQueue.isDispatchThread().let { inputCanvas(window) }) { "the window has no canvas to point at" }
     val beforeZooming = session.view.camera
     paced("zooming", limit) { frame ->
         val factor = if (frame / ZOOM_FRAMES % 2 == 0) ZOOM_FACTOR else ZOOM_FACTOR.pow(-1)
@@ -175,11 +167,6 @@ internal suspend fun orbitCheck(
     // Untouched, as a person leaves a file open: what the app keeps of the memory it took once nothing works.
     paced("at rest", REST_NANOS) {}
     watch?.close()
-    anatomy?.let {
-        println("orbit check, who asked Swing to paint:")
-        println(it.askersSaid())
-    }
-    anatomy?.close()
 }
 
 /**
@@ -400,12 +387,9 @@ private suspend fun paced(name: String, each: (Int) -> Unit = {}, more: () -> Bo
     var worst = 0L to java.time.LocalTime.now()
     var told = 0
     var slowestTold = 0L
-    var cpuLast = threads.currentThreadCpuTime
-    var anatomyTold = 0
     while (more()) {
         withFrameNanos { each(took.size) }
         val now = System.nanoTime()
-        val cpu = threads.currentThreadCpuTime
         took += now - last
         if (now - last > worst.first) worst = now - last to java.time.LocalTime.now()
         // The first few slow frames, and after them each slower than any told: the worst of a phase is always told.
@@ -415,11 +399,6 @@ private suspend fun paced(name: String, each: (Int) -> Unit = {}, more: () -> Bo
             slowestTold = maxOf(slowestTold, now - last)
             watch?.tell(name, last, now)
         }
-        if (now - last > ANATOMY_NANOS && anatomyTold < ANATOMIES_TOLD) {
-            anatomy?.let { println("orbit check, $name, a frame of ${it.said(last, now, cpu - cpuLast)}") }
-            anatomyTold++
-        }
-        cpuLast = cpu
         last = now
     }
     if (took.isEmpty()) return 0
@@ -530,9 +509,6 @@ private var refreshPeriod = 0L
 
 // Where the threads stood in slow frames, where asked for (-Ddittocad.stallWatch=true).
 private var watch: StallWatch? = null
-
-// What the window's thread did in slow frames, where the watch is not asked for.
-private var anatomy: FrameAnatomy? = null
 
 // The model surface's counts as the check runs: none where the model is not drawn on a surface of its own.
 private var surfaceNow: () -> SurfaceCounts = { SurfaceCounts(0, 0) }

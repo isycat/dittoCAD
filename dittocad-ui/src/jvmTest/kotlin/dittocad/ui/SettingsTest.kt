@@ -25,11 +25,11 @@ class SettingsTest {
     fun settingsHaveARailOfSectionsGeneralFirstThenShortcuts() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         workspace.openSettings()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         onNodeWithTag(ORTHO_LOCK).assertExists()
         onNodeWithTag(OFFER_VALUES).assertExists()
         onAllNodesWithTag(KEY_ROW).assertCountEquals(0)
-        onNodeWithText("Shortcuts").performClick()
+        onNodeWithText("Keyboard").performClick()
         val keys = SemanticsMatcher("a command's keys on the host's keys page") {
             it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("keys ${CadKeys.CONTEXT.id}/") == true
         }
@@ -45,7 +45,7 @@ class SettingsTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences)
         val session = checkNotNull(workspace.front)
         workspace.openSettings()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         assertTrue(!session.view.camera.orthoWhenFaceOn, "off at first")
         onNodeWithTag(ORTHO_LOCK).performClick()
         assertTrue(session.view.camera.orthoWhenFaceOn, "the switch turns it on for the parts open")

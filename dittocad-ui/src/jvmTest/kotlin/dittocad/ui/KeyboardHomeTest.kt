@@ -21,12 +21,12 @@ class KeyboardHomeTest {
     fun aKeyPressedAsAFieldWithTheKeyboardGoesReachesTheKeymap() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences = RunPreferences())
         workspace.openSettings()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         onNodeWithTag(SETTINGS_SEARCH).assertIsFocused()
         val open = workspace.documents.size
         mainClock.autoAdvance = false
-        workspace.close(Tab.Settings)
+        workspace.closeSettings()
         mainClock.advanceTimeByFrame()
         onNodeWithTag(APP_ROOT).performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.N) } }
         assertEquals(open + 1, workspace.documents.size, "Ctrl+N pressed the frame the search went made a document")

@@ -96,7 +96,7 @@ class MoveHandleTest {
     @Test
     fun aSelectedVolumeShowsTheMoveHandleAndADragMovesItsOriginAsOneEdit() = uiTest {
         sample.view.select(Selection.Feature(hole))
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         onNodeWithTag("$DRAG_HANDLE:${HandleName.ORIGIN[1]}").assertExists()
         onNodeWithTag("$DRAG_HANDLE:${HandleName.ORIGIN[2]}").assertExists()
         onNodeWithTag("$DRAG_HANDLE:${HandleName.ORIGIN[0]}").performMouseInput {
@@ -116,7 +116,7 @@ class MoveHandleTest {
     @Test
     fun aClickOnAnArrowWaitsForATargetAndOpensItsCoordinateForTyping() = uiTest {
         sample.view.select(Selection.Feature(hole))
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         onNodeWithTag("$DRAG_HANDLE:${HandleName.ORIGIN[1]}").performMouseInput { click(center) }
         waitForIdle()
         assertEquals(HandleName.ORIGIN[1], sample.view.reaching?.handle?.name, "it waits for a target")

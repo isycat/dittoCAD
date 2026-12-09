@@ -133,7 +133,7 @@ internal fun UiRun.pinStops(): String {
         fail("$name: Add stops made ${session.document.joints.map { it.holds }}")
     }
     step("the document's inspector, nothing picked") {
-        workspace.panels.inspectorAlways(true)
+        workspace.places.inspectorAlways(true)
         session.view.select(Selection.Empty)
     }
     listOf("From" to "-20", "To" to "5").forEach { (field, typed) -> typeInto(field, typed) }
@@ -267,7 +267,7 @@ private fun onHoleAxis(at: Vec3): Boolean = ((at - Vec3(HOLE_X, HOLE_Y, 0.0)) cr
 internal fun UiRun.hinge(): String {
     val session = pinJoined()
     step("the document's inspector, nothing picked") {
-        workspace.panels.inspectorAlways(true)
+        workspace.places.inspectorAlways(true)
         session.view.select(Selection.Empty)
     }
     clickInInspector("Hinge")

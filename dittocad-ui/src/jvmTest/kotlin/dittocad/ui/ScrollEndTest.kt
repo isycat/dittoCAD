@@ -50,7 +50,7 @@ class ScrollEndTest {
         val many = (1..30).fold(workspace.front!!.part) { part, n -> part.withParameter("length$n", "$n mm") }
         workspace.front!!.change(many)
         workspace.front!!.let { it.view.select(Selection.Part(it.active)) }
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         val panel = onNodeWithTag("$PANEL:Inspector").getBoundsInRoot()
         val arrow = onNodeWithContentDescription("Scroll down").getBoundsInRoot()

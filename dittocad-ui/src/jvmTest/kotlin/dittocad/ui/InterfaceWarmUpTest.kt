@@ -99,7 +99,7 @@ class InterfaceWarmUpTest {
     fun aFirstFacePickedAfterTheWarmUpLoadsNextToNoClasses() {
         warmInterfaceNow()
         val session = Session(BracketModel.document(), BracketModel.TITLE)
-        val scene = ImageComposeScene(WIDTH, HEIGHT, Density(1f)) { App(Workspace(session)) }
+        val scene = ImageComposeScene(WIDTH, HEIGHT, Density(1f)) { DittoScreen(androidx.compose.runtime.remember { Workspace(session) }) }
         try {
             var time = 0L
             fun frames() = repeat(FRAMES) {
@@ -126,7 +126,7 @@ class InterfaceWarmUpTest {
     fun aFirstChamferMadeAndEditedAfterTheWarmUpLoadsNextToNoClasses() {
         warmInterfaceNow()
         val session = Session(BracketModel.document(), BracketModel.TITLE)
-        val scene = ImageComposeScene(WIDTH, HEIGHT, Density(1f)) { App(Workspace(session)) }
+        val scene = ImageComposeScene(WIDTH, HEIGHT, Density(1f)) { DittoScreen(androidx.compose.runtime.remember { Workspace(session) }) }
         try {
             var time = 0L
             fun frames() = repeat(FRAMES) {

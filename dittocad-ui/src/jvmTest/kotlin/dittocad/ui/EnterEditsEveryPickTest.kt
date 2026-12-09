@@ -84,7 +84,7 @@ class EnterEditsEveryPickTest {
         fun distance(id: FeatureId) = (session.part.feature(id).definition as ExtrudeFeature).distance
         session.view.select(Selection.Rows(features.map(Selection::Feature)))
         val workspace = Workspace(session)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         assertTrue(editable(session), "Edit is offered for several rows")
         val steps = session.historyLength

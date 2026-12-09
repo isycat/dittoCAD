@@ -18,7 +18,7 @@ class PartPickedCostTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         val session = checkNotNull(workspace.front)
         session.view.enterPart(null)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         val before = session.view.highlighted.bodiesMade
         session.view.select(Selection.Part(PartId("P1")))

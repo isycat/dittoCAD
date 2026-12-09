@@ -74,7 +74,7 @@ class RegionPicksTest {
     fun clicksInsideASelectedSketchsRegionsPickThemAndExtrudeTakesThem() = uiTest {
         val (left, right) = regionAt(15.0, 10.0) to regionAt(55.0, 10.0)
         assertTrue(left != right, "two regions")
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         part.view.select(Selection.Feature(sketch))
         waitForIdle()
         val model = onNodeWithContentDescription("model view")
@@ -139,7 +139,7 @@ class RegionPicksTest {
     @Test
     fun ctrlClickingAPickedProfileTakesItOutAndTheLastLeavesTheSketchSelected() = uiTest {
         val left = regionAt(15.0, 10.0)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         part.view.select(Selection.Regions(sketch, listOf(left)))
         waitForIdle()
         onNodeWithContentDescription("model view").performMultiModalInput {

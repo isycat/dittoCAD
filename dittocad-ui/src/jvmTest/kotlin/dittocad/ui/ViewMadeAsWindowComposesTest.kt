@@ -20,7 +20,7 @@ class ViewMadeAsWindowComposesTest {
         val part = Part().adding("plain", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")).first
         var made = 0
         mainClock.autoAdvance = false
-        setContent { App(Workspace(Session(part, "once").also { made++ })) }
+        Workspace(Session(part, "once").also { made++ }).let { made -> setContent { DittoScreen(made) } }
         repeat(FRAMES) { mainClock.advanceTimeByFrame() }
         assertEquals(1, made, "the window's content is composed once, not each frame")
     }

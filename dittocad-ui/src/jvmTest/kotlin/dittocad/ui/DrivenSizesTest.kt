@@ -190,7 +190,7 @@ class DrivenSizesTest {
     @Test
     fun aSizeEditedOnTheModelIsOneUndo() = uiTest {
         val workspace = Workspace(sample)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         sample.view.select(Selection.Feature(FeatureId("F1")))
         val before = sample.part
         onNodeWithTag("$DRIVEN_SIZE:Distance").performClick()
@@ -206,7 +206,7 @@ class DrivenSizesTest {
     @Test
     fun aSizeIsEditedOnTheModelAndKeepsItsExpressionAsTyped() = uiTest {
         val workspace = Workspace(sample)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         sample.view.select(Selection.Feature(FeatureId("F1")))
         onNodeWithTag("$DRIVEN_SIZE:Distance").performClick()
         onModel("Distance").performTextReplacement("30 deg")

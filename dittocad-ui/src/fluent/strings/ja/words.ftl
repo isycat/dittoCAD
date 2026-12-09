@@ -57,7 +57,6 @@ words-selection-feature = フィーチャを選択 | 親を選択 | フィーチ
 words-selection-previous = 戻る | 選択履歴
 words-selection-next = 進む | 選択履歴
 words-selection-clear = 選択解除 | 何も選択しない
-words-view-command-palette = 検索 | コマンドを探す | クイックアクション
 words-view-isometric = アイソメ図 | ホームビュー
 words-sketch-extrude = パッド | ボス | 引く | 押し出しカット
 words-sketch-cut = 押し出しカット | ポケット | カット押し出し

@@ -1,29 +1,54 @@
 package dittocad.web
 
-import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.window.ComposeViewport
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
 import com.isycat.compose.web.focusCanvasOnPress
-import dittocad.ui.App
+import com.isycat.editormodule.Command
+import com.isycat.editormodule.frame.runBrowserEditor
+import com.isycat.editormodule.host.HostSettings
 import dittocad.ui.BrowserDocumentFiles
+import dittocad.ui.DittoCadModule
 import dittocad.ui.FileRequest
 import dittocad.ui.LoadLink
 import dittocad.ui.Session
 import dittocad.ui.StoragePreferences
 import dittocad.ui.UndeliveredKeys
 import dittocad.ui.Workspace
+import dittocad.ui.dittoPanels
+import dittocad.ui.dittoProgram
 import kotlinx.browser.document
 import kotlinx.browser.window
 import org.w3c.dom.events.KeyboardEvent
 import org.w3c.dom.events.MouseEvent
+import toolkit.files.Preferences
 
-/** The browser app: the same interface as the desktop's, filling the page. */
-@OptIn(ExperimentalComposeUiApi::class, ExperimentalWasmJsInterop::class)
+/** The browser app on the editor module host, as on the desktop: its tabs, menu, keys and Preferences the host's, filling the page. */
+@OptIn(ExperimentalWasmJsInterop::class)
 fun main() {
+    lateinit var workspace: Workspace
+    val program = dittoProgram("dittocad") { workspace }
+    // The keys the host binds are the ones dittoCAD runs: one keymap, the host's, kept in the page's storage.
+    val settings =
+        HostSettings(
+            Preferences.shared(),
+            Command.STANDARD,
+            program.keyScopes,
+            program.mainView,
+            overPanels = dittoPanels(Preferences.shared()),
+        )
     // The model is drawn by the GPU on a canvas of its own; a browser without WebGPU is told so where the model would be.
     val surface = if (hasWebGpu() && NO_WEBGPU !in window.location.search) WebSurface() else NoWebGpu()
     // The GPU's pipelines are made while the start page shows, before a model is opened.
     (surface as? WebSurface)?.warmUp()
-    val workspace = Workspace(null, StoragePreferences(), BrowserDocumentFiles(), modelDrawing = surface, motion = WebHidMotion.input())
+    workspace = Workspace(
+        null,
+        StoragePreferences(),
+        BrowserDocumentFiles(),
+        modelDrawing = surface,
+        motion = WebHidMotion.input(),
+        hostKeymap = settings.keymap,
+        hostPanels = settings.overPanels,
+    )
     // Leaving the page asks first, as the browser does, when a part has changes not saved.
     window.addEventListener("beforeunload") { event -> if (workspace.documents.any(Session::dirty)) event.preventDefault() }
     // The mouse's back and forward buttons step through what was picked in the app; the page stays where it is.
@@ -47,7 +72,7 @@ fun main() {
     window.addEventListener("hashchange") { loadFromHash() }
     // A click that moves the page's focus onto the app, after typing in a field, counts as any other.
     focusCanvasOnPress()
-    ComposeViewport(checkNotNull(document.body) { "The page has no body" }) { App(workspace) }
+    runBrowserEditor(program, listOf(DittoCadModule(workspace)), settings)
 }
 
 /** [key] as the keymap writes it where it is Alt with a letter or digit, Shift or not; null for any other press. */

@@ -70,7 +70,7 @@ class AssemblyParametersUiTest {
         session.setParameter(scope, "h", "12 mm")
         session.view.enterPart(null)
         session.view.select(Selection.Assembly(group))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         onNodeWithTag("$PARAMETER_ROW:h", useUnmergedTree = true).assertExists()
         onNodeWithTag("$PARAMETER_ROW:d", useUnmergedTree = true).assertExists()
         onNodeWithTag(ADD_PARAMETER, useUnmergedTree = true).assertExists()

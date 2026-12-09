@@ -25,7 +25,7 @@ class SettingsSearchTest {
     @Test
     fun whatIsTypedShowsTheSettingsItFindsOnEveryPage() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
-        setContent { DittoTheme { SettingsPage(workspace) } }
+        setContent { DittoTheme { PreferencesPages(workspace) } }
         waitForIdle()
         onNodeWithTag(SETTINGS_SEARCH).assertIsFocused()
         onNodeWithText("Grid").assertExists()
@@ -47,7 +47,7 @@ class SettingsSearchTest {
     @Test
     fun aSettingIsFoundByItsHeadingAndByOtherWordsForIt() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
-        setContent { DittoTheme { SettingsPage(workspace) } }
+        setContent { DittoTheme { PreferencesPages(workspace) } }
         onNodeWithTag(SETTINGS_SEARCH).performTextInput("antialiasing")
         waitForIdle()
         onNodeWithText(SMOOTHING_TITLE).assertExists()
@@ -64,7 +64,7 @@ class SettingsSearchTest {
     @Test
     fun aValueBoxShowsOnlyWhereTheSearchFindsIt() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
-        setContent { DittoTheme { SettingsPage(workspace) } }
+        setContent { DittoTheme { PreferencesPages(workspace) } }
         onNodeWithTag(SETTINGS_SEARCH).performTextInput("check for overlaps")
         waitForIdle()
         onAllNodesWithTag("$NUMBER_FIELD:Within").assertCountEquals(0)
@@ -79,7 +79,7 @@ class SettingsSearchTest {
     @Test
     fun theQuickActionsFoundShowAmongTheOtherSettings() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
-        setContent { DittoTheme { SettingsPage(workspace) } }
+        setContent { DittoTheme { PreferencesPages(workspace) } }
         onNodeWithTag(SETTINGS_SEARCH).performTextInput("a")
         waitForIdle()
         onNodeWithTag(QUICK_ACTION_ADD).assertExists()

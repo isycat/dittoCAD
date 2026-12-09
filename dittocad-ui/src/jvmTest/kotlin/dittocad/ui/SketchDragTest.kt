@@ -33,7 +33,7 @@ class SketchDragTest {
     @Test
     fun aDragOnACirclesEdgeChangesItsRadiusAndNeverTheView() = uiTest {
         opened()
-        setContent { App(Workspace(part)) }
+        Workspace(part).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         val before = part.view.camera
         onNodeWithContentDescription("model view").performMouseInput {
@@ -56,7 +56,7 @@ class SketchDragTest {
         opened()
         val circle = sketchOf(part, sketch)!!.curves.single()
         part.editSketch(sketch) { it.constrained(SketchConstraint.Radius(circle.id, "20 mm")) }
-        setContent { App(Workspace(part)) }
+        Workspace(part).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         val before = part.view.camera
         onNodeWithContentDescription("model view").performMouseInput {

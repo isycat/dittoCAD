@@ -23,7 +23,7 @@ internal fun UiRun.labelsWhole(): String {
     val (session, _) = boxDocument()
     // With nothing picked, the inspector shows only where the settings keep it for nothing picked too, as here.
     step("the document looked at whole, nothing picked, the inspector kept") {
-        workspace.panels.inspectorAlways(true)
+        workspace.places.inspectorAlways(true)
         session.view.enterPart(null)
         session.view.select(Selection.Empty)
     }

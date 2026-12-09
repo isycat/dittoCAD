@@ -23,7 +23,7 @@ class PointerRateTest {
     @Test
     fun aHandleDraggedByAThousandHertzMouseEditsAtMostOnceAFrame() = uiTest {
         sample.view.select(Selection.Feature(hole))
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         onNodeWithTag("$DRAG_HANDLE:${HandleName.ORIGIN[0]}").performMouseInput {
             moveTo(center)
             press()
@@ -39,7 +39,7 @@ class PointerRateTest {
 
     @Test
     fun hoveringByAThousandHertzMouseLooksUnderThePointerAtMostOnceAFrame() = uiTest {
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         onNodeWithContentDescription("model view").performMouseInput {
             moveTo(center)
             repeat(EVENTS) { moveBy(Offset(if (it % 2 == 0) 1f else -1f, 0.5f - (it % 3) * 0.25f), delayMillis = 1) }
@@ -51,7 +51,7 @@ class PointerRateTest {
 
     @Test
     fun theViewTurnedByAThousandHertzMouseTurnsAtMostOnceAFrame() = uiTest {
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         onNodeWithContentDescription("model view").performMouseInput {
             // From the corner, off the model, so the press turns the view rather than taking a face.
             moveTo(Offset(width * 0.05f, height * 0.9f))

@@ -3,7 +3,7 @@ package dittocad.desktop
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.unit.Density
 import dittocad.kernel.math.Vec3
-import dittocad.ui.App
+import dittocad.ui.DittoScreen
 import dittocad.ui.frame
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
@@ -18,7 +18,7 @@ import java.io.File
 internal fun UiRun.shots(): String {
     val folder = File(System.getenv(SHOTS_FOLDER) ?: System.getProperty("java.io.tmpdir")).apply { mkdirs() }
     val big = step("a scene at twice the density") {
-        ImageComposeScene(SHOT_WIDTH, SHOT_HEIGHT, Density(2f)) { App(workspace, PictureWindow, rememberAppIcon()) }
+        ImageComposeScene(SHOT_WIDTH, SHOT_HEIGHT, Density(2f)) { DittoScreen(workspace) }
     }
     var time = 0L
     val shots = listOf(

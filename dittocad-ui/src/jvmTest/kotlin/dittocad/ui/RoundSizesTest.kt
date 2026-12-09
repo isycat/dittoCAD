@@ -17,7 +17,7 @@ class RoundSizesTest {
     @Test
     fun aPickedHolesRadiusShowsAndOpensToType() = uiTest {
         sample.view.select(sample.scene.faces.first { it.face.surface is Cylinder })
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         onNodeWithTag("$DRIVEN_SIZE:${SizeField.RADIUS.label}").performClick()
         waitForIdle()

@@ -29,7 +29,7 @@ class DrivenOnEveryPickTest {
         val ends = listOf(upright.edge.startVertex.position, upright.edge.endVertex.position)
         val corners = pickables.vertices.keys.filter { it.vertex.position in ends && it.body == "F1" }.distinctBy { it.vertex.position }
         val side = sample.scene.faces.first { face: FaceKey -> face.body == "F1" && face.face.edges.any { it == upright.edge } }
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         val shown = {
             waitForIdle()
             onAllNodes(SemanticsMatcher("any node") { true }, useUnmergedTree = true).fetchSemanticsNodes().flatMap { node ->

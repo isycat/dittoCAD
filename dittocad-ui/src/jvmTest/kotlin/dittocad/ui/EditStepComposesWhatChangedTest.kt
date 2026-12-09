@@ -83,7 +83,7 @@ class EditStepComposesWhatChangedTest {
             val session = Session(Document(parts = blocks, nextPart = PARTS + 1, places = places), "blocks")
             val workspace = Workspace(session)
             Composer.setTracer(tracer)
-            setContent { App(workspace) }
+            setContent { DittoScreen(workspace) }
             settle()
             session.view.enterPart(blocks.first().id)
             settle()

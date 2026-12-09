@@ -42,7 +42,7 @@ class TypedControlsTest {
     fun aTruthIsASwitchAnEnumAChoiceAndAWholeNumberTakesNoFraction() = uiTest {
         val (session, id) = session()
         session.view.select(Selection.Feature(id))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         assertEquals(
             listOf("size", "count", "rounded", "style", "finish"),
             session.controls(id).map { it.id.value },

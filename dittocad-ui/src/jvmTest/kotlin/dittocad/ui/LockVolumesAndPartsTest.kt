@@ -78,7 +78,7 @@ class LockVolumesAndPartsTest {
     fun aRowStandsTheSameSizePickedOrNotAndCtrlLLocksIt() = uiTest {
         val (session, workspace) = session()
         val id = session.part.features.single().id
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         val row = { onNodeWithTag(VOLUME_ROW).fetchSemanticsNode().boundsInRoot }
         val unpicked = row()

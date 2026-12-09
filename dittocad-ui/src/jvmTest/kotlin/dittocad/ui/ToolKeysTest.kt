@@ -149,7 +149,7 @@ class ToolKeysTest {
     @Test
     fun keysPressedOnTheWindowTapAndHold() = uiTest {
         part.newSketch()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         val window = onNodeWithTag(APP_ROOT)
         window.performKeyInput { keyDown(Key.C) }
         mainClock.advanceTimeBy(LONG_PRESS)

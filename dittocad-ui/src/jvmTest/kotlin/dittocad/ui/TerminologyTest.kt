@@ -38,7 +38,7 @@ class TerminologyTest {
     fun nothingTheWindowShowsForAnySelectionUsesANeverWord() = uiTest {
         val workspace = Workspace(Session(BracketModel.document(), BracketModel.TITLE))
         val session = checkNotNull(workspace.front)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         val face = session.scene.faces.first()
         val selections = listOf(Selection.Empty, Selection.Faces(listOf(face)), Selection.Body(BodyId(face.body))) +
             session.part.features.map { Selection.Feature(it.id) } + session.part.elements.map { Selection.Element(it.id) } +

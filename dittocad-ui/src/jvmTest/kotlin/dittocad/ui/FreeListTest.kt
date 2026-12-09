@@ -48,7 +48,7 @@ class FreeListTest {
         pointer().click(pixel(40.0, 30.0), adding = false)
         workspace.runKeys("Escape")
         val free = freeItems(part, part.evaluation.sketches.getValue(sketch))
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         onNodeWithTag(SKETCH_FREEDOM).performClick()
         waitForIdle()
@@ -73,7 +73,7 @@ class FreeListTest {
         pointer().click(pixel(10.0, 10.0), adding = false)
         pointer().click(pixel(40.0, 30.0), adding = false)
         workspace.runKeys("Escape")
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         fun onBar(words: String) = onAllNodes(hasContentDescription(words, substring = true) and hasAnyAncestor(hasTestTag(SKETCH_BAR)))
             .fetchSemanticsNodes().isNotEmpty()

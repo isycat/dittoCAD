@@ -18,7 +18,7 @@ class DuplicateTest {
     fun ctrlDDuplicatesAnElementWithAllItHoldsAsOneUndoStep() = uiTest {
         val workspace = Workspace(Session(BracketModel.document(), BracketModel.TITLE))
         val bracket = checkNotNull(workspace.front)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         val boss = bracket.part.elements.single()
         val before = bracket.part
         bracket.view.select(Selection.Element(boss.id))

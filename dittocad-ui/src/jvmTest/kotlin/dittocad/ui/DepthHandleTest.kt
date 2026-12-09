@@ -66,7 +66,7 @@ class DepthHandleTest {
     @Test
     fun theDepthHandleAndTheInspectorSetTheSameDepth() = uiTest {
         val made = extruded()
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         val depth = handlesShown(session)!!.second.first { sizeLabelOf(it) == SizeField.DISTANCE.label }
         session.dragTo(made.id, checkNotNull(depth.drag(depth.length + 5)))
         waitForIdle()

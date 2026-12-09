@@ -158,7 +158,7 @@ class HandlesTest {
     fun holdingCtrlWhileAHandleWaitsShowsThePlanesAndAClickBringsTheFaceToOne() = uiTest {
         sample.view.select(Selection.Feature(plate))
         sample.view.camera = sample.view.camera.turnedTo(StandardView.FRONT.direction)
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         onNodeWithTag("$DRAG_HANDLE:${HandleName.DISTANCE}").performMouseInput { click(center) }
         waitForIdle()
         val waiting = assertNotNull(sample.view.reaching, "a plain click on a handle waits for a target")
@@ -194,7 +194,7 @@ class HandlesTest {
     @Test
     fun draggingTheDistanceShowsItFromThePressAndIsOneEditThatUndoesAtOnce() = uiTest {
         sample.view.select(Selection.Feature(hole))
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         val grip = onNodeWithTag("$DRAG_HANDLE:$holeDepth")
         grip.performMouseInput {
             moveTo(center)
@@ -216,7 +216,7 @@ class HandlesTest {
     @Test
     fun aDragBroughtBackToThePressIsExactlyWhereItBeganAndTheHeadsUpShowsTheChangeSigned() = uiTest {
         sample.view.select(Selection.Feature(hole))
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         val grip = onNodeWithTag("$DRAG_HANDLE:$holeDepth")
         grip.performMouseInput {
             moveTo(center)
@@ -258,13 +258,19 @@ class HandlesTest {
         // Parallel, so a millimetre is as many pixels wherever the face goes.
         sample.view.camera = sample.view.camera.copy(projection = dittocad.viewport.Projection.ORTHOGRAPHIC)
         sample.view.select(Selection.Feature(hole))
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         fun millimetres() = Regex("-?[0-9.]+").find(distanceOf(hole))!!.value.toDouble()
         fun drag() {
+            // Along the arrow, a whole number of millimetres as the view shows them now: as far from the half millimetre,
+            // where the snap would round the other way, as can be.
+            val handle = assertNotNull(handlesShown(sample)).second.single { it.name == holeDepth }
+            val size = onNodeWithContentDescription("model view").fetchSemanticsNode().size
+            val screen = assertNotNull(onScreen(handle, sample.view.camera, size.width, size.height))
+            val step = screen.along * (TRAVEL_MILLIMETRES * screen.pixelsPerMillimetre / TRAVEL_STEPS)
             onNodeWithTag("$DRAG_HANDLE:$holeDepth").performMouseInput {
                 moveTo(center)
                 press()
-                repeat(6) { moveBy(Offset(0f, 10f), delayMillis = 16) }
+                repeat(TRAVEL_STEPS) { moveBy(step, delayMillis = 16) }
                 release()
             }
             waitForIdle()
@@ -281,7 +287,7 @@ class HandlesTest {
     fun aPressThatBarelyMovesChangesNothingAndPicksTheHandleForTheNextClick() = uiTest {
         sample.view.select(Selection.Feature(hole))
         val workspace = Workspace(sample)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         onNodeWithTag("$DRAG_HANDLE:$holeDepth").performMouseInput {
             moveTo(center)
             press()
@@ -303,7 +309,7 @@ class HandlesTest {
     @Test
     fun aHandleClickedOnAPickedFaceOpensItsSizeAndTypingEndsTheWait() = uiTest {
         sample.view.select(sample.scene.faces.first { it.body == "F1" && it.face.name.value == "F1.top" })
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         onNodeWithTag("$DRAG_HANDLE:${HandleName.DISTANCE}").performMouseInput {
             moveTo(center)
@@ -353,7 +359,7 @@ class HandlesTest {
     @Test
     fun aFeatureShowsTheHandleOfEachSizeThatFacesTheViewer() = uiTest {
         sample.view.select(Selection.Feature(hole))
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         // Seen from above, the cut's top, where it starts, faces the viewer; its bottom does not.
         onNodeWithTag("$DRAG_HANDLE:${HandleName.START}").assertExists()
         onNodeWithTag("$DRAG_HANDLE:${HandleName.DISTANCE}").assertDoesNotExist()
@@ -363,7 +369,7 @@ class HandlesTest {
     @Test
     fun aPressHeldStillAndLetGoChangesNothingAndPicksNothing() = uiTest {
         sample.view.select(Selection.Feature(hole))
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         onNodeWithTag("$DRAG_HANDLE:$holeDepth").performMouseInput {
             moveTo(center)
             press()
@@ -378,7 +384,7 @@ class HandlesTest {
     @Test
     fun aCodeVolumesFlatFaceHasAHandleMovingItAndNoHandleThatCannotDrag() = uiTest {
         sample.view.select(sample.scene.faces.first { makerOf(it.face.name) == FeatureId("F2") && it.face.surface is Plane })
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         val shown = assertNotNull(handlesShown(sample), "the code volume's flat face moves (report 4b)").second
         assertTrue(shown.all { it.drags }, "a handle that cannot drag is never shown (report 65)")
@@ -405,9 +411,13 @@ class HandlesTest {
     @Test
     fun aSelectedFaceShowsItsOwnSizesToEditByAClick() = uiTest {
         sample.view.select(sample.scene.faces.first { it.body == "F1" && it.face.name.value.startsWith("F1.top") })
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         onNodeWithTag("$DRIVEN_SIZE:${SizeField.WIDTH.label}").assertExists()
         onNodeWithTag("$DRIVEN_SIZE:${SizeField.HEIGHT.label}").assertExists()
         onNodeWithTag("$DRIVEN_SIZE:${SizeField.DISTANCE.label}").assertDoesNotExist()
     }
 }
+
+/** How far each drag in [HandlesTest.aSecondDragMovesAsFarAsTheFirstForTheSameTravel] goes, and in how many moves. */
+private const val TRAVEL_MILLIMETRES = 14f
+private const val TRAVEL_STEPS = 6

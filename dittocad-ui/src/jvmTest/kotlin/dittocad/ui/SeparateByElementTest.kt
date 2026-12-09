@@ -79,7 +79,7 @@ class SeparateByElementTest {
     @Test
     fun eachNewFilletIsShownInTheListItsElementOpened() = uiTest {
         val session = session()
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         session.view.select(Selection.Feature(session.part.features.last().id))
         session.separateByElement()
         waitForIdle()

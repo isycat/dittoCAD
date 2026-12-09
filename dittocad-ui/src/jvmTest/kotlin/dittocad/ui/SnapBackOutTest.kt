@@ -36,7 +36,7 @@ class SnapBackOutTest {
 
     /** The block moved 30 mm along -X in the move tool, then its X arrow tapped: it waits for a click on the model. */
     private fun ComposeUiTest.movedThenTapped() {
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         session.view.select(Selection.Feature(FeatureId("F1")))
         assertTrue(workspace.runCommand(MoveCommands.MOVE))

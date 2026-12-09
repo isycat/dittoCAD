@@ -16,8 +16,8 @@ import dittocad.ui.Workspace
 import dittocad.ui.change
 import dittocad.ui.newDocument
 import dittocad.viewport.InPart
+import toolkit.ui.QUICK_SEARCH_FIELD_TAG
 import java.awt.Component
-import java.awt.Container
 import java.awt.event.FocusEvent
 import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
@@ -32,18 +32,6 @@ internal const val BUG_REPORT = "bug-report"
 internal val WINDOW_EDITS = setOf(FILLET_ENTER, MENU_ESCAPE, BUG_REPORT, REPORT_MARKUP, FILE_PICKERS, OWNER_LOOK)
 
 /**
- * The component of [window] the interface hears keys on, as the system hands them over where the window has the
- * keyboard: the one Compose listens to keys on.
- */
-internal fun keyTarget(window: Component): Component? = when {
-    window.keyListeners.any { it.javaClass.name.startsWith(COMPOSE_SCENE) } -> window
-    window is Container -> window.components.firstNotNullOfOrNull(::keyTarget)
-    else -> null
-}
-
-private const val COMPOSE_SCENE = "androidx.compose.ui.scene"
-
-/**
  * `fillet-enter` (owner report: Fillet, then Enter, left the radius box open in the exe): in a new document's box, a
  * top edge picked and Fillet run as its button runs it; once the fillet is evaluated and its radius open, Enter is
  * pressed as the system hands a key over, pressed, typed and let go, to the component the window hears keys on. The
@@ -53,7 +41,7 @@ internal fun filletEnter(
     workspace: Workspace,
     target: Component,
     onWindow: (() -> Unit) -> Unit,
-    awaitUntil: (String, () -> Boolean) -> Unit,
+    waitUntil: (String, () -> Boolean) -> Unit,
     stop: (String) -> Nothing,
 ) {
     var session: Session? = null
@@ -64,7 +52,7 @@ internal fun filletEnter(
         session = made
     }
     val box = checkNotNull(session)
-    awaitUntil("the box evaluated") { !box.evaluating && box.evaluation.bodies.isNotEmpty() }
+    waitUntil("the box evaluated") { !box.evaluating && box.evaluation.bodies.isNotEmpty() }
     var picked = false
     onWindow {
         val edge = Pickables(box.view.shown).edges.firstOrNull { it.key.edge.curve is Line && it.faces.size == 2 }
@@ -74,7 +62,7 @@ internal fun filletEnter(
     if (!picked) stop("no straight edge of the box to fillet, or Fillet did not run")
     // The window has the keyboard in the exe; here it is told so inside the app, never by the system.
     onWindow { target.dispatchEvent(FocusEvent(target, FocusEvent.FOCUS_GAINED)) }
-    awaitUntil("the fillet evaluated and its radius open with the keyboard") {
+    waitUntil("the fillet evaluated and its radius open with the keyboard") {
         !box.evaluating && box.view.opening?.onModel != null && workspace.typing
     }
     println("Window check: $FILLET_ENTER: before Enter ${state(workspace, box)}")
@@ -89,7 +77,7 @@ internal fun filletEnter(
     onWindow {
         target.dispatchEvent(KeyEvent(target, KeyEvent.KEY_RELEASED, System.currentTimeMillis(), 0, KeyEvent.VK_ENTER, '\n'))
     }
-    awaitUntil("the fillet evaluated after Enter") { !box.evaluating }
+    waitUntil("the fillet evaluated after Enter") { !box.evaluating }
     var after = ""
     var open = true
     onWindow {
@@ -115,11 +103,11 @@ internal fun menuEscape(
     workspace: Workspace,
     window: Component,
     onWindow: (() -> Unit) -> Unit,
-    awaitUntil: (String, () -> Boolean) -> Unit,
+    waitUntil: (String, () -> Boolean) -> Unit,
     stop: (String) -> Nothing,
 ) {
-    val target = keyTarget(window) ?: stop("the window hears no keys")
-    val canvas = findLayer(window)?.canvas ?: stop("the window has no canvas")
+    val target = (window as? java.awt.Window)?.let(::inputCanvas) ?: stop("the window hears no keys")
+    val canvas = target
     var session: Session? = null
     onWindow {
         workspace.newDocument()
@@ -128,10 +116,9 @@ internal fun menuEscape(
         session = made
     }
     val box = checkNotNull(session)
-    awaitUntil("the box evaluated") { !box.evaluating && box.evaluation.bodies.isNotEmpty() }
+    waitUntil("the box evaluated") { !box.evaluating && box.evaluation.bodies.isNotEmpty() }
     onWindow { target.dispatchEvent(FocusEvent(target, FocusEvent.FOCUS_GAINED)) }
     val (x, y) = canvas.width / 2 to canvas.height / 2
-    WindowWaits.still("the box shown")
     listOf(
         Triple(MouseEvent.MOUSE_MOVED, 0, MouseEvent.NOBUTTON),
         Triple(MouseEvent.MOUSE_PRESSED, InputEvent.BUTTON3_DOWN_MASK, MouseEvent.BUTTON3),
@@ -142,17 +129,27 @@ internal fun menuEscape(
             canvas.dispatchEvent(MouseEvent(canvas, id, System.currentTimeMillis(), modifiers, x, y, 1, popup, button))
         }
     }
-    awaitUntil("the right button's menu open") { workspace.popups.open > 0 }
+    waitUntil("the right button's menu open") { workspace.popups.open > 0 }
     println("Window check: $MENU_ESCAPE: a right click opened ${workspace.popups.open} menu")
     press(target, onWindow, KeyEvent.VK_ESCAPE, KeyEvent.CHAR_UNDEFINED)
-    awaitUntil("Escape closing the right button's menu") { workspace.popups.open == 0 }
+    var closed = false
+    repeat(CLOSE_TRIES) { if (!closed) onWindow { closed = workspace.popups.open == 0 }.also { Thread.sleep(TRY_MILLIS) } }
+    if (!closed) stop("Escape left the right button's menu open")
     println("Window check: $MENU_ESCAPE: Escape closed the menu")
     press(target, onWindow, KeyEvent.VK_SPACE, ' ', InputEvent.CTRL_DOWN_MASK)
-    awaitUntil("Ctrl+Space opening the palette after the menu closed (where it never comes, the window lost the keys)") {
-        workspace.paletteOpen
+    var palette = false
+    // The host's quick search, which Ctrl+Space opens over every program on it, lists dittoCAD's commands.
+    val shown = SwingUtilities.getWindowAncestor(canvas)
+    repeat(CLOSE_TRIES) {
+        if (!palette) {
+            onWindow {
+                palette = workspace.paletteOpen || showsTagged(shown, QUICK_SEARCH_FIELD_TAG)
+            }.also { Thread.sleep(TRY_MILLIS) }
+        }
     }
+    if (!palette) stop("after the menu closed, Ctrl+Space opened no quick search: the window lost the keys")
     press(target, onWindow, KeyEvent.VK_ESCAPE, KeyEvent.CHAR_UNDEFINED)
-    println("Window check: $MENU_ESCAPE: after it, Ctrl+Space opened the palette")
+    println("Window check: $MENU_ESCAPE: after it, Ctrl+Space opened the quick search")
 }
 
 /**
@@ -164,7 +161,7 @@ internal fun bugReport(
     workspace: Workspace,
     target: Component,
     onWindow: (() -> Unit) -> Unit,
-    awaitUntil: (String, () -> Boolean) -> Unit,
+    waitUntil: (String, () -> Boolean) -> Unit,
     stop: (String) -> Nothing,
 ) {
     val reporting = workspace.reporting ?: stop("the window keeps no bug reports")
@@ -178,33 +175,51 @@ internal fun bugReport(
     val box = checkNotNull(session)
     val surface = workspace.modelDrawing as? ModelSurface
     val framesBefore = surface?.presented ?: 0
-    awaitUntil("the box evaluated") { !box.evaluating && box.evaluation.bodies.isNotEmpty() }
+    waitUntil("the box evaluated") { !box.evaluating && box.evaluation.bodies.isNotEmpty() }
     // The box drawn: a frame presented since it was made, so the window's middle is read with the box in it.
-    surface?.let { drawn -> awaitUntil("a frame of the box presented") { drawn.presented > framesBefore } }
+    surface?.let { drawn -> waitUntil("a frame of the box presented") { drawn.presented > framesBefore } }
     onWindow { target.dispatchEvent(FocusEvent(target, FocusEvent.FOCUS_GAINED)) }
     // Report 1. The window's middle is as light
     // as F12 takes it and once Escape has closed the dialog as before.
     val window = SwingUtilities.getWindowAncestor(target)
     // Read as the report reads it, the model's own picture over the viewport: Windows' picture of a window off the
     // screen at times misses the GPU's surface and shows the empty viewport, light, where the report showed the box.
-    val picture = { pictureOf(window) { surface?.picture() } }
-    WindowWaits.shown(surface)
-    val before = picture().getOrNull()?.let(::middleLight)
+    val picture = { windowPicture(window) }
+    Thread.sleep(SETTLE_MILLIS)
+    val before = steadyLight(picture)
     press(target, onWindow, KeyEvent.VK_F12, KeyEvent.CHAR_UNDEFINED)
-    awaitUntil("the bug report's dialog open") { reporting.draft != null }
+    waitUntil("the bug report's dialog open") { reporting.draft != null }
     val taken = reporting.draft?.screenshot?.let(::middleLight)
-    awaitUntil("its description taking the keys") { workspace.keysOwned }
+    waitUntil("its description taking the keys") { workspace.keysOwned }
     println("Window check: $BUG_REPORT: F12 opened the dialog with the description taking the keys")
     press(target, onWindow, KeyEvent.VK_ESCAPE, KeyEvent.CHAR_UNDEFINED)
-    awaitUntil("Escape closing the bug report's dialog") { reporting.draft == null }
+    var closed = false
+    repeat(CLOSE_TRIES) { if (!closed) onWindow { closed = reporting.draft == null }.also { Thread.sleep(TRY_MILLIS) } }
+    if (!closed) stop("Escape left the bug report's dialog open")
     if (reporting.busy) stop("Escape left a report being written")
-    WindowWaits.shown(surface)
+    Thread.sleep(SETTLE_MILLIS)
     val after = picture().getOrNull()?.let(::middleLight)
     if (before != null) {
         taken?.let { if (it < before * LIGHT_KEPT) stop("$BUG_REPORT: the window darkened as F12 took it ($before to $it)") }
         after?.let { if (it < before * LIGHT_KEPT) stop("$BUG_REPORT: the window stayed darker after the dialog closed ($before to $it)") }
     }
     println("Window check: $BUG_REPORT: Escape closed it; the window's middle as light before, as taken and after: $before, $taken, $after")
+}
+
+/**
+ * How light the window's middle is once two of its [picture]s a moment apart agree. Read from Windows' picture alone
+ * it was at times of the empty viewport, 236 or 39 where the box drawn reads 22 (on the PC under load, 2026-11-26 and
+ * 2026-11-30): Windows' picture of a window off the screen can miss the GPU's surface. Null where it gives no picture.
+ */
+private fun steadyLight(picture: () -> Result<ImageBitmap>): Double? {
+    var last = picture().getOrNull()?.let(::middleLight) ?: return null
+    repeat(STEADY_TRIES) {
+        Thread.sleep(STEADY_MILLIS)
+        val now = picture().getOrNull()?.let(::middleLight) ?: return last
+        if (kotlin.math.abs(now - last) <= STEADY_LIGHT) return now
+        last = now
+    }
+    return last
 }
 
 /** How light the middle half of [image] is, on average, from 0 (black) to 255 (white). */
@@ -218,6 +233,10 @@ private fun middleLight(image: ImageBitmap): Double {
     return light.toDouble() / CHANNELS / pixels.size.coerceAtLeast(1)
 }
 
+private const val SETTLE_MILLIS = 500L
+private const val STEADY_TRIES = 20
+private const val STEADY_MILLIS = 150L
+private const val STEADY_LIGHT = 1.0
 private const val CHANNEL = 0xff
 private const val RED_SHIFT = 16
 private const val GREEN_SHIFT = 8
@@ -230,8 +249,6 @@ private const val LIGHT_KEPT = 0.97
 
 /** [code] pressed, typed where it types [char], and let go, with [modifiers], as the system hands a key to [target]. */
 private fun press(target: Component, onWindow: (() -> Unit) -> Unit, code: Int, char: Char, modifiers: Int = 0) {
-    // As a person presses a key on what they see: once the window has done all it was asked and drawn it.
-    WindowWaits.still("the window before ${KeyEvent.getKeyText(code)}")
     onWindow {
         val at = System.currentTimeMillis()
         target.dispatchEvent(KeyEvent(target, KeyEvent.KEY_PRESSED, at, modifiers, code, char))
@@ -241,3 +258,6 @@ private fun press(target: Component, onWindow: (() -> Unit) -> Unit, code: Int, 
     }
     onWindow { target.dispatchEvent(KeyEvent(target, KeyEvent.KEY_RELEASED, System.currentTimeMillis(), modifiers, code, char)) }
 }
+
+private const val CLOSE_TRIES = 50
+private const val TRY_MILLIS = 100L

@@ -93,7 +93,7 @@ class OperationContextTest {
 
     @Test
     fun thePathNamesTheCut() = uiTest {
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         bracket.view.enter(boss, bore)
         waitForIdle()
         onNodeWithTag(EDITING_PATH).assertExists()
@@ -111,7 +111,7 @@ class OperationContextTest {
     @Test
     @OptIn(InternalComposeUiApi::class)
     fun aDoubleClickOnACutsRowOpensItsContextEvenWhenTheFirstClickKeepsTheAppBusy() {
-        val scene = ImageComposeScene(WIDTH, HEIGHT, Density(1f)) { App(workspace) }
+        val scene = ImageComposeScene(WIDTH, HEIGHT, Density(1f)) { DittoScreen(workspace) }
         try {
             var time = 0L
             val frame = {
@@ -140,7 +140,7 @@ class OperationContextTest {
 
     @Test
     fun aDoubleClickOnAnExtrusionsRowOpensItsContextAsACutsDoes() = uiTest {
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         val row = onNode(hasTestTag(VOLUME_ROW) and hasText("plate", substring = true))
         row.performMouseInput { doubleClick() }
         waitForIdle()

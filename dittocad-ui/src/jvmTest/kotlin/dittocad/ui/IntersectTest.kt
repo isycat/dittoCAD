@@ -29,7 +29,7 @@ class IntersectTest {
     @Test
     fun theThroughHoleMadeAnIntersectionLeavesEachBodyTheHalfOfTheCylinderInsideIt() = uiTest {
         val session = Session(SampleModel.document(), SampleModel.TITLE)
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         onAllNodesWithTag(VOLUME_ROW)[2].performClick()
         onNode(hasContentDescription("Intersect") and !hasTestTag(VOLUME_ROW)).performClick()
         waitForIdle()
@@ -48,7 +48,7 @@ class IntersectTest {
     @Test
     fun aCodeFeatureTakesTheSameMakesChoiceAsAnExtrusion() = uiTest {
         val session = Session(SampleModel.document(), SampleModel.TITLE)
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         onAllNodesWithTag(VOLUME_ROW)[1].performClick()
         onNode(hasContentDescription("Cut") and !hasTestTag(VOLUME_ROW) and !isButton).performClick()
         waitForIdle()

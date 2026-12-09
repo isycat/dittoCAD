@@ -223,7 +223,7 @@ class VolumeSizesTest {
     @Test
     fun aRevolvesAngleIsEditedOnTheModel() = uiTest {
         val quarter = turned("90 deg")
-        setContent { App(Workspace(quarter)) }
+        Workspace(quarter).let { made -> setContent { DittoScreen(made) } }
         quarter.view.select(Selection.Feature(swept))
         onNodeWithTag("$DRIVEN_SIZE:${SizeField.ANGLE.label}").performClick()
         onModel(SizeField.ANGLE.label).performTextReplacement("120")
@@ -234,7 +234,7 @@ class VolumeSizesTest {
 
     @Test
     fun aSketchedExtrusionsDistanceIsEditedOnTheModel() = uiTest {
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         session.view.select(Selection.Feature(swept))
         onNodeWithTag("$DRIVEN_SIZE:${SizeField.DISTANCE.label}").performClick()
         onModel(SizeField.DISTANCE.label).performTextReplacement("20")

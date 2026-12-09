@@ -16,6 +16,7 @@ import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
@@ -39,6 +40,9 @@ import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.COMMAND_PALETTE_FIELD
+import com.isycat.editormodule.extension.PanelSide
+import com.isycat.editormodule.frame.PREFERENCES_LAYER
+import com.isycat.editormodule.host.OverPlace
 import dittocad.model.document.ElementId
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
@@ -64,7 +68,7 @@ class WindowContentTest {
     @Test
     fun theElementsPanelShowsWhatThePartIsComposedOfAndOpensAnElementInPlace() = uiTest {
         val bracket = Session(BracketModel.document(), BracketModel.TITLE)
-        setContent { App(Workspace(bracket)) }
+        Workspace(bracket).let { made -> setContent { DittoScreen(made) } }
         assertEquals(listOf("boss"), texts(ELEMENT_ROW))
         assertEquals(listOf("plate extrude", "slots extrude"), texts(VOLUME_ROW), "the boss stands folded")
         onNodeWithContentDescription("Unfold").performClick()
@@ -83,7 +87,7 @@ class WindowContentTest {
     fun eachLevelOfTheEditingPathIsMarkedAsWhatItIsSoRepeatedNamesReadApart() = uiTest {
         // The document titled as its element is named, as an imported part's levels often are (owner report 302).
         val bracket = Session(BracketModel.document(), "boss")
-        setContent { App(Workspace(bracket)) }
+        Workspace(bracket).let { made -> setContent { DittoScreen(made) } }
         bracket.view.enter(ElementId("E1"))
         waitForIdle()
         val marked = SemanticsMatcher("marked with its level") { node ->
@@ -100,7 +104,7 @@ class WindowContentTest {
         val session = checkNotNull(shown.front)
         val (added, sub) = session.document.addingAssembly("Sub")
         session.changeDocument(added.addingPart("Held").let { (two, part) -> two.movingPart(part, sub) })
-        setContent { App(shown) }
+        setContent { DittoScreen(shown) }
         waitForIdle()
         val held = { onAllNodes(hasText("Held") and hasAnyAncestor(hasTestTag(ELEMENTS_LIST))).fetchSemanticsNodes().size }
         assertEquals(1, held(), "an assembly stands open")
@@ -115,7 +119,7 @@ class WindowContentTest {
     @Test
     fun aPlusOnTheElementsHeaderAddsAPartOrAnAssemblyAndNeitherIsInTheMenu() = uiTest {
         val shown = workspace()
-        setContent { App(shown) }
+        setContent { DittoScreen(shown) }
         onNode(hasContentDescription(ADD) and hasAnyAncestor(hasTestTag("$PANEL:Elements"))).performClick()
         waitForIdle()
         onNodeWithText(ADD_PART_TITLE).assertExists()
@@ -127,7 +131,7 @@ class WindowContentTest {
         assertEquals(listOf(ASSEMBLY), front.document.assemblies.map { it.name }, "an assembly of the document, not an element")
         onNode(hasTestTag(ASSEMBLY_ROW)).assertExists()
         onNode(hasContentDescription("New drawing") and hasAnyAncestor(hasTestTag("$PANEL:Elements"))).assertDoesNotExist()
-        onNodeWithContentDescription("Menu").performClick()
+        onNodeWithContentDescription(HOST_MENU, substring = true).performClick()
         waitForIdle()
         // The hamburger holds files and the app alone (owner, 2026-12-02).
         onNodeWithText("Add part").assertDoesNotExist()
@@ -137,7 +141,7 @@ class WindowContentTest {
     @Test
     fun theEditingPathDoesNotRepeatTheDocumentsNameItsTabShows() = uiTest {
         val bracket = Session(BracketModel.document(), "bracket file")
-        setContent { App(Workspace(bracket)) }
+        Workspace(bracket).let { made -> setContent { DittoScreen(made) } }
         bracket.view.enter(ElementId("E1"))
         waitForIdle()
         onNode(hasText("bracket file") and hasAnyAncestor(hasTestTag(EDITING_PATH))).assertDoesNotExist()
@@ -150,7 +154,7 @@ class WindowContentTest {
     fun thePartsNameIsShownOnceOnItsTabAndThePanelsAreTitledByWhatTheyShow() = uiTest {
         val workspace = workspace()
         workspace.front!!.let { it.view.select(Selection.Part(it.active)) }
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         onAllNodesWithText(SampleModel.TITLE).assertCountEquals(1)
         onNode(hasText("Elements") and hasAnyAncestor(hasTestTag("$PANEL:Elements"))).assertExists()
         onNode(hasText("Part 1") and hasAnyAncestor(hasTestTag("$PANEL_TITLE:Inspector"))).assertExists()
@@ -162,7 +166,7 @@ class WindowContentTest {
         val many = (1..30).fold(workspace.front!!.part) { part, n -> part.withParameter("length$n", "$n mm") }
         workspace.front!!.change(many)
         workspace.front!!.let { it.view.select(Selection.Part(it.active)) }
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         onAllNodesWithContentDescription("Scroll up").assertCountEquals(0)
         onNodeWithContentDescription("Scroll down").performClick()
         waitForIdle()
@@ -171,7 +175,7 @@ class WindowContentTest {
 
     @Test
     fun theStatusLineSaysTheEvaluationTime() = uiTest {
-        setContent { App(workspace()) }
+        setContent { DittoScreen(workspace()) }
         onNodeWithTag(STATUS_LINE).assertExists()
         onNodeWithText("Evaluated in", substring = true).assertExists()
     }
@@ -180,7 +184,7 @@ class WindowContentTest {
     fun theStatusEndsBeforeTheActionBarHoweverWideTheBarGrowsInANarrowWindow() = uiTest {
         val workspace = workspace()
         val session = checkNotNull(workspace.front)
-        setContent { Box(Modifier.size(NARROW_WIDTH, NARROW_HEIGHT)) { App(workspace) } }
+        setContent { Box(Modifier.size(NARROW_WIDTH, NARROW_HEIGHT)) { DittoScreen(workspace) } }
         // A face picked: the bar holds what can be made and all the face's actions, and the status names the face.
         session.view.select(session.scene.faces.first { it.body == "F1" })
         waitForIdle()
@@ -192,7 +196,7 @@ class WindowContentTest {
     @Test
     fun selectingACutShowsItsDefinitionAndASwitchForEachVolumeItCuts() = uiTest {
         val workspace = workspace()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         onAllNodesWithTag(VOLUME_ROW)[2].performClick()
         assertEquals(Selection.Feature(FeatureId("F3")), workspace.front?.view?.selection)
         onNodeWithTag("$ACTS_ON:F1").assertIsOn()
@@ -205,7 +209,7 @@ class WindowContentTest {
     fun theNumberFieldChecksAsItIsTypedAndTakesTheDefinitionOnlyOnEnter() = uiTest {
         val workspace = workspace()
         val session = checkNotNull(workspace.front)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         session.view.select(Selection.Feature(FeatureId("F3")))
         val radius = onNodeWithTag("$NUMBER_FIELD:Radius")
         radius.performTextReplacement("hole +")
@@ -234,7 +238,7 @@ class WindowContentTest {
     fun keysBoundWithoutAModifierLeaveTypingAlone() = uiTest {
         val workspace = workspace()
         val session = checkNotNull(workspace.front)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         session.view.select(Selection.Feature(FeatureId("F3")))
         onNodeWithTag("$NUMBER_FIELD:Distance").performClick()
         onNodeWithTag("$NUMBER_FIELD:Distance").performKeyInput { pressKey(Key.H) }
@@ -249,7 +253,7 @@ class WindowContentTest {
     fun aPanelsTitleBarFoldsItOnAClickAndCarriesItOnADragToFloatOrDockAndWhereItIsIsKept() = uiTest {
         val preferences = RunPreferences()
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         val title = onNodeWithTag("$PANEL_TITLE:${Panel.ELEMENTS.title}")
         title.performClick()
         assertEquals("left,collapsed,272", preferences["panel.elements"], "a click on the title bar folds it")
@@ -280,7 +284,7 @@ class WindowContentTest {
             release()
         }
         waitForIdle()
-        assertEquals(PanelPlace(Side.RIGHT, collapsed = false, width = 272.dp), workspace.panels[Panel.ELEMENTS])
+        assertEquals(OverPlace(PanelSide.RIGHT, collapsed = false, width = 272.dp), workspace.panels[Panel.ELEMENTS])
         assertEquals(workspace.panels[Panel.ELEMENTS], Workspace(checkNotNull(workspace.front), preferences).panels[Panel.ELEMENTS], "kept")
         onAllNodesWithContentDescription("Move to the left").assertCountEquals(0)
     }
@@ -288,25 +292,17 @@ class WindowContentTest {
     @Test
     fun panelsKeepTheOrderTheyAreDockedIn() {
         val preferences = RunPreferences()
-        val places = PanelPlaces(preferences)
-        assertEquals(Panel.entries, places.order)
-        places.move(Panel.INSPECTOR, Panel.ELEMENTS)
-        assertEquals(listOf(Panel.INSPECTOR, Panel.ELEMENTS), places.order)
-        assertEquals(listOf(Panel.INSPECTOR, Panel.ELEMENTS), PanelPlaces(preferences).order, "kept")
-    }
-
-    @Test
-    fun aFloatingPanelsPlaceIsKeptAsItsEdgeStateWidthAndWhere() {
-        val place = PanelPlace(Side.LEFT, collapsed = false, width = 272.dp, at = DpOffset(480.dp, 120.dp))
-        assertEquals("left,open,272,480,120", place.written())
-        assertEquals(place, PanelPlace.read(place.written()))
-        assertEquals(null, PanelPlace.read("left,open,272,480"), "half a place is no place")
+        val places = dittoPanels(preferences)
+        assertEquals(Panel.entries, places.order.map(Panel::of))
+        places.move(Panel.INSPECTOR.over, Panel.ELEMENTS.over)
+        assertEquals(listOf(Panel.INSPECTOR, Panel.ELEMENTS), places.order.map(Panel::of))
+        assertEquals(listOf(Panel.INSPECTOR, Panel.ELEMENTS), dittoPanels(preferences).order.map(Panel::of), "kept")
     }
 
     @Test
     fun anEmptyPartOffersWhatToStartWithUntilDismissedOrStarted() = uiTest {
         val workspace = workspace()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         onNodeWithTag(START_LIST).assertDoesNotExist()
         workspace.newDocument()
         waitForIdle()
@@ -325,7 +321,7 @@ class WindowContentTest {
     fun aPressHeldStillListsEveryFaceUnderItToPickOneThroughTheOthers() = uiTest {
         val workspace = workspace()
         val session = checkNotNull(workspace.front)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         val view = onNodeWithContentDescription("model view")
         val size = view.fetchSemanticsNode().size
         // Over the plate's top, which the bottom lies under.
@@ -353,7 +349,7 @@ class WindowContentTest {
     fun aPressHeldStillOnAnEdgeListsItsEdgeAndVerticesAndFacesEachNamedApart() = uiTest {
         val workspace = workspace()
         val session = checkNotNull(workspace.front)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         val view = onNodeWithContentDescription("model view")
         val size = view.fetchSemanticsNode().size
         // On the middle of the plate's top front edge (owner report 286).
@@ -390,7 +386,7 @@ class WindowContentTest {
         val workspace = workspace()
         val session = checkNotNull(workspace.front)
         session.view.select(session.scene.faces.first { it.body == "F1" && it.face.name.value.startsWith("F1.top") })
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         onAllNodes(androidx.compose.ui.test.hasSetTextAction() and hasText("plate")).assertCountEquals(0)
         onNodeWithTag(MADE_BY).performClick()
         waitForIdle()
@@ -403,7 +399,7 @@ class WindowContentTest {
         val session = checkNotNull(workspace.front)
         val plate = dittocad.model.document.FeatureId("F1")
         session.view.select(Selection.Feature(plate))
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         onNodeWithText("Infinite").performClick()
         waitForIdle()
         val cut = session.part.feature(plate).definition as dittocad.model.document.ExtrudeFeature
@@ -416,7 +412,7 @@ class WindowContentTest {
         val preferences = RunPreferences()
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences)
         val session = checkNotNull(workspace.front)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         assertEquals(Projection.PERSPECTIVE_WITH_ORTHO_FACES, session.view.camera.projection, "the default")
         onNodeWithTag(VIEW_MENU).performClick()
         onNodeWithText("Orthographic").assertExists()
@@ -455,10 +451,11 @@ class WindowContentTest {
     }
 
     @Test
-    fun theTitleBarSearchOpensThePaletteWithItsFieldFocusedAndEscapeClosesIt() = uiTest {
+    fun thePaletteOpensWithItsFieldFocusedAndEscapeClosesIt() = uiTest {
         val workspace = workspace()
-        setContent { App(workspace) }
-        onNodeWithText("Commands").performClick()
+        setContent { DittoScreen(workspace) }
+        workspace.searchEverything()
+        waitForIdle()
         assertTrue(workspace.paletteOpen)
         onNodeWithTag(COMMAND_PALETTE_FIELD).assertIsFocused()
         onNodeWithText("Ctrl+T").assertExists()
@@ -470,10 +467,26 @@ class WindowContentTest {
         assertTrue(!workspace.paletteOpen, "Escape closes the palette")
     }
 
+    /** One quick search: the host's search box opens the palette, which finds what the host's own would find too. */
+    @Test
+    fun theHostsSearchIsThePaletteAndFindsTheHostsCommands() = uiTest {
+        val workspace = workspace()
+        setContent { DittoScreen(workspace) }
+        onNodeWithText("Search").performClick()
+        waitForIdle()
+        assertTrue(workspace.paletteOpen, "the search box opens the palette")
+        onNodeWithTag(COMMAND_PALETTE_FIELD).assertIsFocused()
+        onNodeWithTag(COMMAND_PALETTE_FIELD).performTextInput("Preferences")
+        onAllNodesWithText("Preferences", useUnmergedTree = true).filterToOne(hasSetTextAction().not()).assertExists()
+        onNodeWithTag(COMMAND_PALETTE_FIELD).performKeyInput { pressKey(Key.Escape) }
+        waitForIdle()
+        assertTrue(!workspace.paletteOpen)
+    }
+
     @Test
     fun aCommandRunFromThePaletteActsOnThePartInFront() = uiTest {
         val workspace = workspace()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         workspace.paletteOpen = true
         onNodeWithTag(COMMAND_PALETTE_FIELD).performTextInput("new document")
         onNodeWithTag(COMMAND_PALETTE_FIELD).performKeyInput { pressKey(Key.Enter) }
@@ -485,7 +498,7 @@ class WindowContentTest {
     @Test
     fun theStartCardIsGoneWhileANewSketchStartedFromItWaitsForItsPlane() = uiTest {
         val workspace = workspace()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         workspace.newDocument()
         waitForIdle()
         onNode(hasText("New sketch") and hasAnyAncestor(hasTestTag(START_LIST))).performClick()
@@ -499,15 +512,29 @@ class WindowContentTest {
     }
 
     @Test
-    fun theStartPagesTabIsItsIconAloneAndHasNoCloseButton() = uiTest {
+    fun theHostsStartShowsTheStartPageAndANewPartOpensBesideIt() = uiTest {
         val workspace = workspace()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
+        onNodeWithContentDescription("$START_TITLE:", substring = true).performClick()
+        waitForIdle()
+        assertEquals(Tab.Start, workspace.shown)
+        onAllNodesWithTag(START_CHOICE)[0].performClick()
+        assertEquals(3, workspace.tabs.size, "the part opens in a tab of its own")
+        assertEquals(Tab.Start, workspace.tabs.first(), "the start page's tab stays")
+        assertEquals(listOf(SampleModel.TITLE, "Untitled"), workspace.documents.map { it.title })
+    }
+
+    @Test
+    fun theStartIsTheHostsIconAloneAndHasNoCloseButton() = uiTest {
+        val workspace = workspace()
+        setContent { DittoScreen(workspace) }
         workspace.openStart()
         waitForIdle()
-        val tab = onNode(hasContentDescription(START_TITLE) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
-        tab.assertExists()
+        assertTrue(onAllNodesWithTag(START_CHOICE).fetchSemanticsNodes().isNotEmpty(), "the start page shows")
+        val start = onNodeWithContentDescription("$START_TITLE:", substring = true)
+        start.assertExists()
         onNodeWithContentDescription("Close $START_TITLE").assertDoesNotExist()
-        assertTrue(tab.fetchSemanticsNode().boundsInRoot.width <= with(density) { 64.dp.toPx() }, "icon-sized")
+        assertTrue(start.fetchSemanticsNode().boundsInRoot.width <= with(density) { 64.dp.toPx() }, "icon-sized")
         assertFalse(workspace.runCommand(Commands.CLOSE_TAB), "Close tab does not run on it")
         assertEquals(Tab.Start, workspace.tabs.first(), "Ctrl+W leaves it")
     }
@@ -515,10 +542,10 @@ class WindowContentTest {
     @Test
     fun keysAreReboundOnTheHostsKeysPageByPressingThemAnyKeysAmongThem() = uiTest {
         val workspace = workspace()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         workspace.openSettings()
         waitForIdle()
-        onNodeWithText("Shortcuts").performClick()
+        onNodeWithText("Keyboard").performClick()
         waitForIdle()
         val frameAll = "${CadKeys.CONTEXT.id}/${Commands.FRAME_ALL}"
         onNodeWithTag("keys $frameAll F", useUnmergedTree = true).performScrollTo().performClick()
@@ -532,14 +559,17 @@ class WindowContentTest {
         waitForIdle()
         assertEquals("Ctrl+T", workspace.keymap.keysFor(Commands.FRAME_ALL))
         assertEquals(null, workspace.keymap.keysFor(Commands.NEW_TAB), "taken from New tab, which the page says")
-        assertEquals(Tab.Settings, workspace.shown, "and no new tab opened")
+        assertTrue(
+            onAllNodesWithTag(PREFERENCES_LAYER).fetchSemanticsNodes().isNotEmpty(),
+            "and the keys page is still open, no new tab opened",
+        )
     }
 
     @Test
     fun closingAPartWithChangesAsksWhatBecomesOfThemFirst() = uiTest {
         val workspace = workspace()
         val session = checkNotNull(workspace.front)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         session.setParameter("hole", "6 mm")
         assertTrue(workspace.runCommand(Commands.CLOSE_TAB))
         waitForIdle()
@@ -556,7 +586,7 @@ class WindowContentTest {
     fun thePaletteFindsThePartsFeaturesAndLeavesAnElementToSelectOneOutsideIt() = uiTest {
         val bracket = Session(BracketModel.document(), BracketModel.TITLE)
         val workspace = Workspace(bracket)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         bracket.view.enter(ElementId("E1"))
         workspace.paletteOpen = true
         onNodeWithTag(COMMAND_PALETTE_FIELD).performTextInput("slots")
@@ -570,7 +600,7 @@ class WindowContentTest {
     fun keysReachTheKeymapBeforeAnythingIsFocusedAndAfterAFieldIsLeft() = uiTest {
         val workspace = workspace()
         val session = checkNotNull(workspace.front)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         onNodeWithTag(APP_ROOT).assertIsFocused()
         onNodeWithTag(APP_ROOT).performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Spacebar) } }
         waitForIdle()
@@ -591,7 +621,7 @@ class WindowContentTest {
     fun keysReachTheKeymapAfterThePaletteClosesAndARowIsClicked() = uiTest {
         val workspace = workspace()
         val session = checkNotNull(workspace.front)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         workspace.paletteOpen = true
         waitForIdle()
         onNodeWithTag(COMMAND_PALETTE_FIELD).performKeyInput { pressKey(Key.Escape) }
@@ -622,14 +652,19 @@ class WindowContentTest {
     }
 
     @Test
-    fun theMenuListsTheCommandsWithTheirKeys() = uiTest {
-        setContent { App(workspace()) }
-        onNodeWithContentDescription("Menu").performClick()
-        onNodeWithText("New document").assertExists()
-        onNodeWithText("Ctrl+N").assertExists()
-        onNodeWithText("Close tab").assertExists()
+    fun theMenuListsTheCommandsWithTheirKeysEachOnce() = uiTest {
+        setContent { DittoScreen(workspace()) }
+        onNodeWithContentDescription(HOST_MENU, substring = true).performClick()
+        onNodeWithText("Export…").assertExists()
+        onNodeWithText("Ctrl+P").assertExists()
+        // The host's New, Open, Save and Close stand for dittoCAD's own: none of them twice.
+        onNodeWithText("New document").assertDoesNotExist()
+        onNodeWithText("Close tab").assertDoesNotExist()
     }
 }
+
+/** What the host's menu button is described as, first. */
+private const val HOST_MENU = "The menu"
 
 // A window narrower than the tests' own, where the bar is widest against the status.
 private val NARROW_WIDTH = 700.dp

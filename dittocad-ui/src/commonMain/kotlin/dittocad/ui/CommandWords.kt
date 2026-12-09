@@ -76,7 +76,6 @@ private val WORDS: Map<String, (Strings) -> String> = mapOf(
     "selection.previous" to { it.wordsSelectionPrevious() },
     "selection.next" to { it.wordsSelectionNext() },
     "selection.clear" to { it.wordsSelectionClear() },
-    "view.command-palette" to { it.wordsViewCommandPalette() },
     "view.isometric" to { it.wordsViewIsometric() },
     "sketch.extrude" to { it.wordsSketchExtrude() },
     "sketch.cut" to { it.wordsSketchCut() },

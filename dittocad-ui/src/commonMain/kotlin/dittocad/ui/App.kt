@@ -34,12 +34,10 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
@@ -51,7 +49,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -60,42 +57,29 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isAltPressed
-import androidx.compose.ui.input.key.isCtrlPressed
-import androidx.compose.ui.input.key.isMetaPressed
-import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.PointerButton
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import com.isycat.compose.components.CommandPalette
-import com.isycat.compose.components.DialogAnswer
-import com.isycat.compose.components.PaletteItem
-import com.isycat.compose.components.SlimDialog
 import com.isycat.compose.ui.TitleBarWindow
+import com.isycat.editormodule.extension.PanelSide
+import com.isycat.editormodule.frame.OverPanelColumn
+import com.isycat.editormodule.frame.OverPanelsFloating
+import com.isycat.editormodule.host.OverPanel
 import dittocad.model.document.ElementId
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.assembly
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import kotlin.time.Duration
 
@@ -107,272 +91,6 @@ val LocalHome = staticCompositionLocalOf<FocusRequester?> { null }
 
 /** Marks the status line, and the selection's actions beside it. */
 const val STATUS_LINE = "status-line"
-
-/**
- * The window's content, the same on every platform: the title bar (the window's own on the desktop, given [window], with
- * the app's [icon]), then what the tab in front shows: a part, its viewport filling the window with the panels floating
- * over it, a start page or the settings. [quit] ends the app once the user has said what becomes of changes not saved.
- */
-@Composable
-fun App(workspace: Workspace, window: TitleBarWindow? = null, icon: Painter? = null, quit: () -> Unit = {}) {
-    // Every hold, a key's, a button's or a press on the model's, reads the long-press time chosen (owner report 626).
-    val platform = LocalViewConfiguration.current
-    val heldFor = remember(platform, workspace.holdTime.chosen) { HeldFor(platform, workspace.holdTime.chosen.millis) }
-    // One painter for each icon, however many places in the window draw it.
-    val painters = LocalIconPainters.current ?: remember { IconPainters() }
-    CompositionLocalProvider(LocalViewConfiguration provides heldFor, LocalIconPainters provides painters) {
-        WindowContent(workspace, window, icon, quit)
-    }
-}
-
-@Composable
-private fun WindowContent(workspace: Workspace, window: TitleBarWindow?, icon: Painter?, quit: () -> Unit) {
-    val typing = remember(workspace) { { focused: Boolean -> workspace.typing = focused } }
-    val typingPlace = remember { TypingPlace() }
-    // Where the keyboard rests when no field has it, so keys reach the keymap from the start and after any field.
-    val home = remember { FocusRequester() }
-    workspace.files?.let { files ->
-        LaunchedEffect(files) {
-            launch { files.watchImports() }
-            files.serve()
-        }
-    }
-    workspace.reporting?.let { reporting ->
-        LaunchedEffect(reporting) { reporting.serve { workspace.notices.notify(workspace.shown, it) } }
-    }
-    // A tool's key still down at the long-press time is a hold (docs/ux-standards.md §2).
-    val pressing = workspace.heldKeys.held
-    val longPress = LocalViewConfiguration.current.longPressTimeoutMillis
-    LaunchedEffect(pressing) {
-        pressing?.let {
-            delay(longPress)
-            workspace.heldKeys.recognise(workspace, it)
-        }
-    }
-    // The code theme is made once, as the window opens, and again only when another is chosen.
-    LaunchedEffect(workspace.codeThemes) { workspace.codeThemes.load() }
-    LaunchedEffect(workspace.fileTypes) { workspace.fileTypes.look() }
-    // Keys the platform delivers no key event for go to the keymap as any other keys do.
-    DisposableEffect(workspace) {
-        val stop = UndeliveredKeys.take(workspace::runKeys)
-        onDispose { stop() }
-    }
-    // Made again only when the device or the user's choices change: everything below reads it.
-    val flight = workspace.motionSettings.flight
-    val motion = remember(workspace.motion, flight) { workspace.motion?.let { Motion(it, flight) } }
-    // Every drag in the window is followed, so a list scrolls while one is held at its end (scrollsWhileDragging).
-    val drag = remember { WindowDrag() }
-    DittoTheme {
-        CompositionLocalProvider(
-            LocalWindowDrag provides drag,
-            LocalTyping provides typing,
-            LocalTypingPlace provides typingPlace,
-            LocalHome provides home,
-            LocalCodeTheme provides workspace.codeThemes.theme,
-            LocalModelDrawing provides workspace.modelDrawing,
-            LocalMotion provides motion,
-            LocalPopups provides workspace.popups,
-            LocalKeys provides workspace.keymap::keysFor,
-            LocalRecordingKeys provides { workspace.recordingKeys = it },
-            LocalConfirmTool provides { workspace.front?.takeIf { it.toolOpen }?.applyTool() },
-            LocalMaterials provides workspace.materials,
-            LocalHistoryKeys provides remember(workspace) { historyKeysOf(workspace) },
-            LocalReportFault provides workspace.reporting?.let { reporting -> { reporting.start(workspace) } },
-        ) {
-            // Whatever held the keyboard and went, as a closed palette or menu or a value box on a tab left does, leaves it
-            // home at once, never with nothing: a key pressed before the next frame reaches the keymap all the same.
-            val keys = Modifier.onFocusChanged {
-                workspace.keysAway = it.hasFocus && !it.isFocused
-                if (!it.hasFocus) home.requestFocus()
-            }.focusRequester(home).focusable()
-                .onPreviewKeyEvent { shortcut(workspace, it) }
-                .onKeyEvent { handleKey(workspace, it) }
-            val sideButtons = Modifier.stepOnSideButtons(workspace).confirmOnPressOff(typingPlace, home)
-                .keyboardStaysHome(workspace, home)
-            // Files dropped anywhere on the window, the start page and the title bar too, open each in a tab; the open file
-            // picker takes them instead.
-            val drops = workspace.files?.takeIf { !workspace.picking }?.let { files -> Modifier.fileDrops(files::openDropped) } ?: Modifier
-            Surface(
-                Modifier.fillMaxSize().testTag(APP_ROOT).then(keys).then(sideButtons).then(drops).followsDrags(drag),
-                color = MaterialTheme.colorScheme.background,
-            ) {
-                Box {
-                    Column(Modifier.fillMaxSize()) {
-                        DittoTitleBar(workspace, window, icon)
-                        FileTypesBar(workspace.fileTypes)
-                        // The part last shown stays composed while another tab shows, laid out and drawn only once it
-                        // shows again: coming back to it from the start page composed and laid its whole screen out
-                        // anew, a frame of 18 to 30 ms on the RC buggy (PERF-18). A closed part's tab goes with it.
-                        val tab = workspace.shown
-                        val kept = remember { KeptPart() }
-                        kept.tab = (tab as? Tab.Part ?: kept.tab)?.takeIf { it in workspace.tabs }
-                        ShownOrKept(tab is Tab.Part, Modifier.weight(1f).fillMaxWidth()) {
-                            Column(Modifier.fillMaxSize()) {
-                                kept.tab?.let { part -> key(part.session) { KeptPartScreen(workspace, part.session, tab == part) } }
-                            }
-                            Column(Modifier.fillMaxSize()) {
-                                when (tab) {
-                                    is Tab.Part -> Unit
-                                    is Tab.Drawing -> key(tab) { DrawingScreen(workspace, tab, Modifier.weight(1f)) }
-                                    Tab.Start -> StartPage(workspace, Modifier.weight(1f))
-                                    Tab.Settings -> SettingsPage(workspace, Modifier.weight(1f))
-                                    // An empty view while the file is read, the opening's bar over it.
-                                    is Tab.Reading -> Box(Modifier.weight(1f).fillMaxWidth())
-                                }
-                            }
-                        }
-                    }
-                    OpeningBar(workspace, Modifier.align(Alignment.Center))
-                    // A part's tab shows its notice over its model, clear of what stands at its foot; the others here.
-                    val shown = workspace.shown
-                    if (shown !is Tab.Part) NoticeBanner(workspace, shown, Modifier.align(Alignment.BottomCenter).padding(NOTICE_MARGIN))
-                    if (workspace.paletteOpen) Palette(workspace)
-                    workspace.exporting?.let { exporting -> ExportDialog(workspace, exporting) }
-                    workspace.reporting?.let { reporting ->
-                        reporting.draft?.let { BugReportDialog(reporting, it, workspace::runMarkupKeys) }
-                    }
-                    workspace.stepOpenings.asking?.let { StepOpeningDialog(it) }
-                    workspace.closing?.let { tab -> ClosingDialog(workspace, tab) }
-                    if (workspace.quitting) QuittingDialog(workspace, quit)
-                    // Over everything else: what is asked of the files waits on it.
-                    workspace.FilePickerShown()
-                }
-            }
-        }
-    }
-}
-
-/**
- * A click on anything but a text field leaves the keyboard with the window, whatever was clicked or where the press was
- * let go (report 585): no button, row or card keeps it to take the
- * next keys, so a click cancelled by moving off a card leaves nothing to press. Tab still moves the keyboard between them.
- */
-private fun Modifier.keyboardStaysHome(workspace: Workspace, home: FocusRequester): Modifier {
-    // The other button opens a menu, which takes the keyboard for its own letters: its press is left to it.
-    var primary = false
-    return pointerPresses(workspace, PointerEventPass.Final) { step ->
-        when (step.kind) {
-            StepKind.PRESS -> primary = step.buttons.isPrimaryPressed
-            // A drag is no click: what has the keyboard keeps it (owner report 644).
-            StepKind.DRAGGED -> primary = false
-            StepKind.RELEASE -> if (primary && !workspace.typing) home.requestFocus()
-            else -> Unit
-        }
-    }
-}
-
-/**
- * A key held with Ctrl, Alt or Cmd reaches the keymap before whatever has the keyboard (owner report 585), so no button,
- * row, card or panel that holds it can swallow a shortcut: Ctrl+Space, Ctrl+Tab, Ctrl+Alt+Left, Ctrl+Z. A text field keeps
- * its own Ctrl keys (copy, paste, select all) but Ctrl+Space and Ctrl+Tab. Space or Enter held with any of them never
- * presses the button, row or card that has the keyboard: a shortcut is never a click.
- */
-internal fun shortcut(workspace: Workspace, event: KeyEvent): Boolean {
-    if (workspace.recordingKeys) return false
-    if (!(event.isCtrlPressed || event.isAltPressed || event.isMetaPressed)) return false
-    // While a field or anything else has the keyboard, its keys are its own: only the chords no field uses go past it
-    // (report 640).
-    val ran = (!workspace.keysOwned || passesFields(event)) && handleKey(workspace, event)
-    return ran || (!workspace.keysOwned && (event.key == Key.Spacebar || event.key == Key.Enter || event.key == Key.NumPadEnter))
-}
-
-/**
- * Whether [event] is one of the few chords no text field uses, which reach the keymap whatever has the keyboard:
- * Ctrl+Space, Ctrl+Tab and Ctrl+Shift+Tab. Ctrl+Alt is AltGr on many layouts, typing a character, so it never is.
- */
-internal fun passesFields(event: KeyEvent): Boolean = event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed &&
-    ((event.key == Key.Spacebar && !event.isShiftPressed) || event.key == Key.Tab)
-
-/**
- * A press that starts off the text field that has the keyboard and leaves it there once it is done confirms the field,
- * as Enter would, by taking the keyboard [home] (owner report 279); the press does what it does all the same, so a click
- * on another row picks it. A press into another field takes the keyboard there itself, so it is left to do so.
- */
-private fun Modifier.confirmOnPressOff(place: TypingPlace, home: FocusRequester): Modifier {
-    var held: Any? = null
-    return pointerPresses(place, PointerEventPass.Final) { step ->
-        when (step.kind) {
-            StepKind.PRESS -> held = place.owner?.takeIf { place.off(step.position) }
-            // A drag, as one turning or moving the view, is no click: the field keeps the keyboard (owner report 644).
-            StepKind.DRAGGED -> held = null
-            StepKind.RELEASE -> {
-                if (held != null && place.owner === held) home.requestFocus()
-                held = null
-            }
-            else -> Unit
-        }
-    }
-}
-
-/**
- * The mouse's back and forward buttons, pressed anywhere in the window, step back and forward through where the user has
- * been, as the keys bound to the same commands do; nothing under the pointer sees the press. While a dialog or the file
- * picker is open they are its own: the picker goes back and forward through its folders, and nothing behind it moves.
- */
-private fun Modifier.stepOnSideButtons(workspace: Workspace): Modifier = pointerPresses(workspace, PointerEventPass.Initial) { step ->
-    if (step.kind != StepKind.PRESS) return@pointerPresses
-    val back = when (step.button) {
-        PointerButton.Back -> true
-        PointerButton.Forward -> false
-        else -> return@pointerPresses
-    }
-    if (workspace.popups.modal) workspace.popups.step(back) else workspace.runCommand(if (back) Commands.PREVIOUS else Commands.NEXT)
-    step.consume()
-}
-
-/**
- * Runs the command a key press is bound to, and says whether one ran. While a text field has the keyboard, only keys
- * with Ctrl or Alt reach the keymap, so typing never runs a command.
- */
-fun handleKey(workspace: Workspace, event: KeyEvent): Boolean {
-    // A dialog or the file picker open takes every key: nothing behind it runs (owner, 2026-12-02).
-    if (workspace.popups.modal) return modalKey(workspace, event)
-    // Ctrl held while a handle waits shows the planes through the origin, to reach one.
-    val ctrl = event.key == Key.CtrlLeft || event.key == Key.CtrlRight
-    if (ctrl) workspace.front?.view?.reaching?.planes = event.type == KeyEventType.KeyDown
-    // A key held for what acts while it is held, as Ctrl to look under the tool open (report 648).
-    if (workspace.holdKey(event)) return true
-    return when (event.type) {
-        KeyEventType.KeyDown -> keyDown(workspace, event)
-        // A tool's key let go ends what its hold began, or acts as its tap (docs/ux-standards.md §2).
-        KeyEventType.KeyUp -> keyName(event.key)?.let { workspace.heldKeys.up(workspace, it) } == true
-        else -> false
-    }
-}
-
-/**
- * A key reaching the window while a dialog or the file picker is open: Escape closes the newest popup, any other key
- * goes to the newest popup alone. A key it does not take does nothing: the keymap, tools, holds and questions behind it
- * never see it, and keys the platform handles itself, as Tab between a dialog's fields, are left to it.
- */
-private fun modalKey(workspace: Workspace, event: KeyEvent): Boolean {
-    if (event.type != KeyEventType.KeyDown) return false
-    if (event.key == Key.Escape && !workspace.typing) return workspace.popups.closeNewest()
-    return keysOf(event)?.let(workspace.popups::keys) == true
-}
-
-/**
- * A key pressed: Escape closes the newest popup first (report 328), an open menu takes its rows' letters, then an open
- * hold menu's keys run its rows, a heads-up question's keys answer it, a construction tool's way letters choose its way,
- * then the keymap runs, as [handleKey] says.
- */
-private fun keyDown(workspace: Workspace, event: KeyEvent): Boolean {
-    if (event.key == Key.Escape && workspace.popups.closeNewest()) return true
-    // A menu open over the window takes its rows' letters first.
-    if (keysOf(event)?.let(workspace.popups::keys) == true) return true
-    // What has the keyboard keeps every key it did not take but the chords no field uses (owner report 640).
-    // Escape still reaches the keymap from what is no text field, as a menu or a button the keyboard was tabbed to.
-    val escapes = event.key == Key.Escape && !workspace.typing
-    if (workspace.keysOwned && !passesFields(event) && !escapes) return false
-    // A size typed while a sketch tool draws takes the keys it types first; a heads-up question's letters come next.
-    return workspace.front?.let { typedSize(it, event) } == true ||
-        keysOf(event)?.let { workspace.keysTaken(it, keyName(event.key)) } == true
-}
-
-/** The part last shown, kept composed while another tab shows: see [ShownOrKept]. */
-private class KeptPart {
-    var tab: Tab.Part? = null
-}
 
 /**
  * The kept part's screen, [shown] or not: left for another tab, it gives up the keyboard, which goes home as it went
@@ -391,18 +109,6 @@ internal fun ColumnScope.KeptPartScreen(workspace: Workspace, session: Session, 
         },
     ) { PartScreen(workspace, session, shown) }
 }
-
-/**
- * The kept part's screen, first, and the screen of the tab shown otherwise, second: only the one showing is measured,
- * placed and drawn. Unplaced, the part's screen takes no pointer, draws nothing, and its viewport asks nothing of the
- * GPU, while what it composed waits for its return.
- */
-@Composable
-private fun ShownOrKept(partShown: Boolean, modifier: Modifier, content: @Composable () -> Unit) =
-    Layout(content, modifier) { screens, constraints ->
-        val shown = screens.getOrNull(if (partShown) 0 else 1)?.measure(constraints)
-        layout(constraints.maxWidth, constraints.maxHeight) { shown?.place(0, 0) }
-    }
 
 /**
  * A part as it is worked on: the viewport under everything, the selection's actions beside the selection, the panels
@@ -470,24 +176,24 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
         // A double click climbs one level: to what the click is on belongs to, whole, then into it (owner report 292).
         Viewport(session, menu = menu, opens = { pick, before -> climb(session, pick, before) }, modifier = Modifier.fillMaxSize())
         StartList(workspace, session, Modifier.align(Alignment.Center))
-        val (cube, bar) = workspace.panels.cube to workspace.panels.bar
+        val (cube, bar) = workspace.places.cube to workspace.places.bar
         // How wide what stands at the bottom's middle is, so the status at the left's foot ends before it.
         var footMiddle by remember { mutableStateOf(0.dp) }
         val density = LocalDensity.current
         val wide = maxWidth
         // What stands at an edge's end: the view cube and the action bar, the one the user put there at the edge.
-        val cubeFirst = workspace.panels.cubeAtEdge
-        val anchored = @Composable { side: Side?, top: Boolean ->
+        val cubeFirst = workspace.places.cubeAtEdge
+        val anchored = @Composable { side: PanelSide?, top: Boolean ->
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(PANEL_GAP)) {
                 val cubeHere = cube.at(side, top)
-                if (cubeHere && cubeFirst == top) PlacedViewCube(session, workspace.panels)
+                if (cubeHere && cubeFirst == top) PlacedViewCube(session, workspace.places)
                 if (bar.at(side, top)) DockedActionBar(workspace, session)
-                if (cubeHere && cubeFirst != top) PlacedViewCube(session, workspace.panels)
+                if (cubeHere && cubeFirst != top) PlacedViewCube(session, workspace.places)
             }
         }
         // The inspector stands down with nothing selected, unless the settings keep it (owner report 324) or a tool is
         // open, which opens it where it was folded: an open tool always shows its panel.
-        val shows = { panel: Panel -> panel != Panel.INSPECTOR || inspectorShows(workspace, session) }
+        val shows = { panel: OverPanel -> panel != Panel.INSPECTOR.over || inspectorShows(workspace, session) }
         val toolOpen = watched(session) { session.openTool() != null }
         LaunchedEffect(toolOpen) { if (toolOpen) workspace.panels.unfold(Panel.INSPECTOR) }
         // What is to take the keys in the inspector is shown, as an open tool's panel is.
@@ -495,12 +201,13 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
         LaunchedEffect(focusing) { if (focusing) workspace.panels.unfold(Panel.INSPECTOR) }
         Row(Modifier.fillMaxSize().padding(PANEL_GAP)) {
             // A panel, the view cube or the action bar carried out of a column is drawn over the other column.
-            val carried = area.moving?.let { workspace.panels[it].side } ?: area.anchorSlot?.from
-            Side.entries.forEach { side ->
-                if (side == Side.RIGHT) Spacer(Modifier.weight(1f))
-                PanelColumn(
+            val carried = workspace.panels.moving?.let { workspace.panels[it].side } ?: area.anchorSlot?.from
+            PANEL_EDGES.forEach { side ->
+                if (side == PanelSide.RIGHT) Spacer(Modifier.weight(1f))
+                OverPanelColumn(
                     side,
                     workspace.panels,
+                    PANEL_GAP,
                     Modifier.zIndex(if (carried == side) 1f else 0f),
                     shows = shows,
                     top = { anchored(side, true) },
@@ -510,14 +217,14 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
                             anchored(side, false)
                             // Standing over the model, so what is written on it keeps clear of them as of the panels.
                             val standing = standingOver(area, "foot:$side") { true }
-                            if (side == Side.LEFT) {
+                            if (side == PanelSide.LEFT) {
                                 FloatingStatus(session, standing.widthIn(max = ((wide - footMiddle) / 2 - PANEL_GAP).coerceAtLeast(0.dp)))
                             } else {
                                 ViewMenu(workspace, standing)
                             }
                         }
                     },
-                ) { panel -> PanelFor(panel, workspace, session) }
+                ) { panel -> PanelFor(Panel.of(panel), workspace, session) }
             }
         }
         listOf(true, false).forEach { top ->
@@ -528,12 +235,16 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
         }
         AnchorSlotShown()
         // How tall what stands at an edge's end is there: the view cube and the action bar where they stand there.
-        val anchoredAt = { side: Side?, top: Boolean ->
+        val anchoredAt = { side: PanelSide?, top: Boolean ->
             (if (cube.at(side, top)) CUBE_SIZE + PANEL_GAP else 0.dp) +
                 (if (bar.at(side, top) && actionBarShows(workspace, session)) ACTION_BAR_HEIGHT + PANEL_GAP else 0.dp) +
                 (if (side != null && !top) FLOATING_STATUS + PANEL_GAP else 0.dp)
         }
-        FloatingPanels(workspace.panels, maxWidth, maxHeight, anchoredAt, shows) { panel -> PanelFor(panel, workspace, session) }
+        OverPanelsFloating(workspace.panels, maxWidth, maxHeight, PANEL_GAP, HEADER, {
+            area.origin.y
+        }, dockPreview(), anchoredAt, shows) { panel ->
+            PanelFor(Panel.of(panel), workspace, session)
+        }
         // What stands at the top's middle stands under the view cube and the action bar where they are there.
         val top = Modifier.align(Alignment.TopCenter).padding(top = PANEL_GAP + anchoredAt(null, true))
         EditingPath(session, workspace.keymap.keysFor(Commands.BACK), top)
@@ -713,7 +424,7 @@ private fun Crumb(icon: ImageVector, level: String, text: String, current: Boole
 
 /** Whether the inspector shows: something is selected, or the settings keep it for nothing selected too. */
 fun inspectorShows(workspace: Workspace, session: Session): Boolean =
-    session.view.selection != Selection.Empty || workspace.panels.inspectorAlways || session.openTool() != null ||
+    session.view.selection != Selection.Empty || workspace.places.inspectorAlways || session.openTool() != null ||
         session.view.parametersShown
 
 /** Marks where editing in place is, at the top of the viewport. */
@@ -966,132 +677,8 @@ private val VOID_CREATE = listOf(
     Commands.NEW_ELEMENT,
 )
 
-/** Asks what becomes of a part's changes before its tab closes: saved first, lost, or the tab kept open. */
-@Composable
-private fun ClosingDialog(workspace: Workspace, tab: Tab.Part) {
-    val files = workspace.files
-    val answers = listOf(
-        DialogAnswer(Language.spoken.donTSave()) { workspace.close(tab) },
-        DialogAnswer(Language.spoken.cancel()) { workspace.closing = null },
-    ) + listOfNotNull(
-        files?.let {
-            DialogAnswer(Language.spoken.save(), primary = true) {
-                workspace.closing = null
-                it.request(FileRequest.Save(tab.session, ask = false, thenClose = true))
-            }
-        },
-    )
-    Confirmation(
-        Language.spoken.unsavedChanges(),
-        Language.spoken.saveTheChangesTo(tab.session.title),
-        Language.spoken.yourChangesAreLostIfYou(),
-        answers,
-    ) {
-        workspace.closing = null
-    }
-}
-
-/** Asks whether a .step that carries a dittoCAD document opens as the document or as STEP (owner report 299). */
-@Composable
-private fun StepOpeningDialog(opening: StepOpening) {
-    val answers = listOf(
-        DialogAnswer(Language.spoken.openAsStep()) { opening.answer.complete(false) },
-        DialogAnswer(Language.spoken.openTheDocument(), primary = true) { opening.answer.complete(true) },
-    )
-    Confirmation(
-        Language.spoken.openStep(),
-        Language.spoken.carriesADittocadDocument(opening.name),
-        Language.spoken.openTheDocumentToEditIt(),
-        answers,
-    ) { opening.answer.complete(null) }
-}
-
-/** Asks before the window closes on parts with changes not saved. */
-@Composable
-private fun QuittingDialog(workspace: Workspace, quit: () -> Unit) {
-    val unsaved = workspace.documents.filter { it.dirty }.joinToString { it.title }
-    val answers = listOf(
-        DialogAnswer(Language.spoken.quitWithoutSaving(), onClick = quit),
-        DialogAnswer(Language.spoken.cancel(), primary = true) { workspace.quitting = false },
-    )
-    Confirmation(
-        Language.spoken.unsavedChanges(),
-        Language.spoken.quitWithChangesNotSaved(),
-        Language.spoken.changesToAreLostIfYou(unsaved),
-        answers,
-    ) {
-        workspace.quitting = false
-    }
-}
-
-/**
- * The app's one dialog (owner report 271): compose-lib's slim one, opaque, as a question over the whole window is; only
- * what floats over the model is see-through (owner report 332).
- */
-@Composable
-private fun Confirmation(title: String, question: String, detail: String, answers: List<DialogAnswer>, close: () -> Unit) {
-    ModalSurface(close)
-    // Every answer has a key: its underlined letter, from its label as shown (docs/ux-standards.md §4).
-    val letters = mnemonicsOf(answers.map { it.label })
-    SlimDialog(
-        title,
-        question,
-        detail,
-        answers.mapIndexed { i, answer ->
-            answer.copy(letterAt = letters[i])
-        },
-        close,
-        Modifier.testTag(CONFIRMATION),
-    )
-}
-
 /** Marks the questions asked over the window. */
 const val CONFIRMATION = "confirmation"
-
-/**
- * The commands that can run where the window is now, and only those (owner, 2026-11-18): the selection's actions first,
- * then those run from it last, each with its menu, icon and keys.
- */
-@Composable
-private fun Palette(workspace: Workspace) {
-    val list = workspace.paletteList?.let(workspace.quickLists::at)
-    val listed = list?.commands?.mapNotNull { id -> workspace.commandsById[id]?.takeIf { it.available(workspace) } }
-        ?: paletteCommands(workspace)
-    val item = { command: Command ->
-        val look = command.lookIn(workspace)
-        PaletteItem(
-            command.listed(look.title),
-            detail = command.category,
-            icon = look.icon,
-            shortcut = keysReaching(workspace, command.id),
-            keywords = command.keywords,
-            enabled = command.available(workspace),
-        ) {
-            workspace.recentCommands.ran(command.id)
-            workspace.runCommand(command.id)
-        }
-    }
-    val items = listed.map(item)
-    // The quick actions stand first while nothing is typed, numbered; one that cannot run here stands greyed, keeping its number.
-    val quick = if (list == null) {
-        workspace.quickActions.commands.mapNotNull { id -> workspace.commandsById[id] }.map(item)
-    } else {
-        emptyList()
-    }
-    val found = if (list == null) workspace.front?.let(::partItems).orEmpty() else emptyList()
-    val close = {
-        workspace.paletteOpen = false
-        workspace.paletteList = null
-    }
-    ClosesOnEscape(close)
-    CommandPalette(
-        items + found,
-        onDismiss = close,
-        placeholder =
-        list?.let { "Search ${it.name}" } ?: Language.spoken.searchCommandsElementsAndParameters(),
-        quick = quick,
-    )
-}
 
 /**
  * What the palette lists where [workspace] is now: each command that can run, the selection's actions first; a way that
@@ -1103,61 +690,8 @@ internal fun paletteCommands(workspace: Workspace): List<Command> {
     return forSelection + workspace.recentCommands.first(rest) { it.id }
 }
 
-/**
- * What of [session]'s part the palette finds by name: its elements and features, which it selects, leaving an element
- * open in place when what is chosen is outside it, and its parameters, which it shows in the part's inspector.
- */
-private fun partItems(session: Session): List<PaletteItem> {
-    val part = session.part
-    val view = session.view
-    fun reach(element: ElementId?) {
-        val open = view.editing
-        if (open != null && (element == null || element !in part.within(open))) view.enter(null)
-    }
-    val elements = part.elements.map { element ->
-        PaletteItem(
-            element.name,
-            detail = Language.spoken.element(),
-            kind = Language.spoken.element(),
-            icon = Icons.Outlined.Category,
-            verb = "selects",
-        ) {
-            reach(element.id)
-            view.select(Selection.Element(element.id))
-        }
-    }
-    val features = part.features.map { feature ->
-        val inside = feature.element?.let { " in ${part.element(it).name}" }.orEmpty()
-        PaletteItem(
-            feature.name,
-            detail = kindOf(feature) + inside,
-            kind = Language.spoken.feature(),
-            icon = iconOf(feature),
-            verb = "selects",
-        ) {
-            reach(feature.element)
-            view.select(Selection.Feature(feature.id))
-        }
-    }
-    val values = session.evaluation.parameters.inScope
-    val parameters = part.parameters.map { parameter ->
-        val value = values[parameter.name]?.let { " = $it" }.orEmpty()
-        PaletteItem(
-            parameter.name,
-            detail = parameter.expression + value,
-            kind = Language.spoken.parameter(),
-            icon = Icons.Outlined.Tune,
-            verb = "shows",
-        ) {
-            view.enter(null)
-        }
-    }
-    return elements + features + parameters
-}
-
 /** How tall the floating status stands. */
 internal val FLOATING_STATUS = 36.dp
-private val NOTICE_MARGIN = 16.dp
 private val STATUS_WIDTH = 420.dp
 
 // Where the heads-up readout sits: at the top of the viewport, under the bar there.
@@ -1166,10 +700,5 @@ private val STATUS_DOT = 8.dp
 private val STATUS_SPINNER = 10.dp
 private val PATH_ARROW = 18.dp
 
-/** Undo and Redo by the keys the keymap binds them to, from a field too (report 576). */
-private fun historyKeysOf(workspace: Workspace) = HistoryKeys(
-    takes = { keys -> workspace.keymap.commandFor(keys, workspace.keyScopes()) in HISTORY_COMMANDS },
-    runs = { keys -> workspace.runKeys(keys) },
-)
-
-private val HISTORY_COMMANDS = setOf(Commands.UNDO, Commands.REDO)
+/** How far a notice stands from the edge of what it is over. */
+internal val NOTICE_MARGIN = 16.dp

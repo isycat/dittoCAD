@@ -11,6 +11,7 @@ import dittocad.ui.SETTINGS_SEARCH
 import dittocad.ui.Tab
 import dittocad.ui.available
 import dittocad.ui.change
+import dittocad.ui.closeSettings
 import dittocad.ui.runKeys
 import java.awt.event.KeyEvent
 
@@ -47,7 +48,7 @@ internal fun UiRun.searchAndQuickActions(): String {
     }
     // Back on the model, where Frame all can run: on the settings it stands greyed, as nothing can frame there.
     step("back on the model, Frame all a quick action, the palette opened") {
-        workspace.close(Tab.Settings)
+        workspace.closeSettings()
         workspace.tabs.firstOrNull { it is Tab.Part && it.session == session }?.let(workspace::show)
         workspace.quickActions.add(Commands.FRAME_ALL)
         workspace.paletteOpen = true

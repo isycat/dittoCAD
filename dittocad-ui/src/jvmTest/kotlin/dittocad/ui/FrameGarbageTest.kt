@@ -33,7 +33,7 @@ class FrameGarbageTest {
         val session = blocks()
         if (picked) session.view.select(session.scene.faces.first())
         val workspace = Workspace(session)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         settle()
         val camera = session.view.camera
         var step = 0
@@ -76,7 +76,7 @@ class FrameGarbageTest {
     fun turningTheViewWithAVolumePickedWorksOutItsVolumeOnce() = uiTest {
         val session = blocks()
         session.view.select(Selection.Body(session.evaluation.bodies.keys.first()))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         settle()
         val camera = session.view.camera
         val before = NetVolumeWork.times
@@ -92,7 +92,7 @@ class FrameGarbageTest {
     fun hoveringTheModelAllocatesLittleAFrame() = uiTest {
         val session = blocks()
         val workspace = Workspace(session)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         settle()
         val view = onNodeWithContentDescription("model view")
         val size = view.fetchSemanticsNode().size
@@ -109,7 +109,8 @@ class FrameGarbageTest {
             }
             waitForIdle()
         }
-        sweep(WARM_UP)
+        // Warmed longer than a turn: the hover's path, through the host's window and dittoCAD's, is compiled later by the JIT.
+        sweep(HOVER_WARM_UP)
         val looked = session.view.hoverPicks
         val start = allocated()
         sweep(FRAMES)
@@ -153,6 +154,7 @@ class FrameGarbageTest {
         const val ORBIT = 0.01
         const val SWEEP = 40
         const val WARM_UP = 500
+        const val HOVER_WARM_UP = 1500
         const val FRAMES = 300
         const val FRAME_MILLIS = 16L
 

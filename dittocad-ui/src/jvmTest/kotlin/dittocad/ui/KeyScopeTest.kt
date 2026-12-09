@@ -71,8 +71,8 @@ class KeyScopeTest {
     @Test
     fun eachKeyRowShowsItsScopesAsTogglesItsOwnFirstAndOneAlwaysOn() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
-        setContent { DittoTheme { SettingsPage(workspace) } }
-        onNodeWithText(SettingsSection.KEYBINDINGS.title).performClick()
+        setContent { DittoScreen(workspace) }
+        workspace.openSettings(page = KEYBOARD_PAGE)
         waitForIdle()
         val frameAll = "${CadKeys.CONTEXT.id}/${Commands.FRAME_ALL}"
         val toggles = onAllNodes(hasTestTagStarting("scope $frameAll "), useUnmergedTree = true).fetchSemanticsNodes()

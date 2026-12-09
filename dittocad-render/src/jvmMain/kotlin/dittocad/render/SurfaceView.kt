@@ -5,7 +5,6 @@ import de.fabmax.kool.createContext
 import de.fabmax.kool.pipeline.BufferedImageData2d
 import de.fabmax.kool.pipeline.backend.wgpu.RenderBackendWgpu4k
 import de.fabmax.kool.pipeline.backend.wgpu.WgpuAhead
-import de.fabmax.kool.platform.swing.SwingWindowSubsystem
 import de.fabmax.kool.util.Uint8Buffer
 import dittocad.viewport.ModelFrame
 import dittocad.viewport.Scene
@@ -15,18 +14,14 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.awt.Component
-import java.awt.Container
-import java.awt.Frame
 import java.awt.Rectangle
-import java.awt.event.HierarchyEvent
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import javax.swing.JComponent
-import javax.swing.RootPaneContainer
 
 /**
- * The [ModelView] drawn straight onto [surface]'s own native surface: a window's, or a canvas's. The GPU presents each
+ * The [ModelView] drawn straight onto [target]: a window's or a canvas's own native surface, or pictures the interface's
+ * own graphics API shows ([FrameTarget.Shared]). On a native surface the GPU presents each
  * frame there itself, in step with the screen: nothing is read back, and the window's own thread draws nothing of the
  * model. A frame is presented for each change of what is shown ([FrameDriver]), on a thread of its own.
  *
@@ -36,7 +31,9 @@ import javax.swing.RootPaneContainer
  * The one kool context of the JVM is made here, on the surface, for the warm-up or the first frame shown, whichever
  * comes first while the surface is showing. A JVM that shows its model this way does not use [Offscreen].
  */
-class SurfaceView(private val surface: Component) {
+class SurfaceView(private val target: FrameTarget) {
+    constructor(surface: Component) : this(FrameTarget.OnComponent(surface))
+
     private val watch = SlowFrames { driver.waitingSince to frames }
 
     /** The thread frames are made on, once it is. */
@@ -51,7 +48,6 @@ class SurfaceView(private val surface: Component) {
             }
         }
     }
-    private val window = SwingWindowSubsystem(providedCanvas = surface, makeFocusable = false)
 
     // Held while a frame is drawn: the surface's native window is not let go while a frame is drawn on it.
     private val drawing = Mutex()
@@ -60,33 +56,18 @@ class SurfaceView(private val surface: Component) {
     @Volatile private var gone = false
 
     init {
-        // Told before the native window goes, as a window let go tells each of its components first: a frame drawn as
-        // it went, as the warm-up still was when a check closed its window, configured a surface whose window was gone
-        // and wgpu's panic ended the process ("Invalid surface", window-edit-fillet-enter, 2026-11-26).
-        ((surface as? RootPaneContainer)?.layeredPane ?: surface as? Container)?.add(Going())
-        // The warm-up asked for before the surface showed is drawn as it comes to show, not with the first model frame.
-        surface.addHierarchyListener { event ->
-            if (event.changeFlags and HierarchyEvent.SHOWING_CHANGED.toLong() != 0L && surface.isShowing) thread.execute(::warmIfPending)
-        }
-    }
-
-    /** A component of no size, never shown, whose being let go says the surface's native window goes next. */
-    private inner class Going : JComponent() {
-        init {
-            isVisible = false
-        }
-
-        override fun removeNotify() {
+        target.watch(
             // The frame being drawn, if any, ends first: a frame draws without the window's thread, so it ends.
-            runBlocking { drawing.withLock { gone = true } }
-            super.removeNotify()
-        }
+            going = { runBlocking { drawing.withLock { gone = true } } },
+            // The warm-up asked for before the surface showed is drawn as it comes to show, not with the first model frame.
+            shown = { thread.execute(::warmIfPending) },
+        )
     }
 
     /** Draws a frame on the surface; false, drawing nothing, once its native window is going or gone. */
     private suspend fun render(): Boolean = drawing.withLock {
-        if (gone || !surface.isDisplayable) return@withLock false
-        window.renderFrame()
+        if (gone || !target.displayable) return@withLock false
+        target.renderFrame()
         true
     }
 
@@ -115,6 +96,9 @@ class SurfaceView(private val surface: Component) {
     private var sized: Pair<Int, Int>? = null
     private val driver = FrameDriver<Shown>(thread::execute, { a, b -> a.at == b.at && FrameKey(a.frame) == FrameKey(b.frame) }, ::present)
     private val stats = FrameStats.of("surface")
+
+    /** Called on the frames' thread after each frame presented: a shared picture's interface draws it then. */
+    @Volatile var presented: () -> Unit = {}
 
     /** How many frames have been presented, and how many changes of what is shown were asked for. */
     val presents: Int get() = driver.presents
@@ -229,8 +213,7 @@ class SurfaceView(private val surface: Component) {
     }
 
     /** Whether the surface shows, with a size, its window not minimized: whether anything can be presented on it. */
-    private fun showing() = !gone && surface.isShowing && surface.width > 0 && surface.height > 0 &&
-        (surface as? Frame)?.let { it.extendedState and Frame.ICONIFIED != 0 } != true
+    private fun showing() = !gone && target.showing()
 
     /** Draws the warm-up where it is due ([WarmUpDue]) and the surface shows; else leaves it until it shows. */
     private fun warmIfPending() {
@@ -310,7 +293,7 @@ class SurfaceView(private val surface: Component) {
      */
     val standing: String
         get() = "${driver.standing}; ${watch.standing()}; " +
-            "showing ${surface.isShowing} at ${surface.width}x${surface.height}, $tries tries left, warm-up behind it $warmed; " +
+            "${target.describe()}, $tries tries left, warm-up behind it $warmed; " +
             "last frame presented ${backend?.isLastFramePresented}, $skipped skipped, $refusals refused (last: $lastRefusal), " +
             "surface $asked"
 
@@ -375,6 +358,7 @@ class SurfaceView(private val surface: Component) {
             tellWaits()
             backend?.isLastFramePresented != false
         }.also { if (!it) return false }
+        presented()
         stats?.count(driver.changeInterval)
         // A state presented again, as the window was moved or a present was refused, was not given anew: it is timed from
         // when it was begun again, not from when the window first gave it, which counted a still view as a late frame.
@@ -415,20 +399,14 @@ class SurfaceView(private val surface: Component) {
     }
 
     /** The surface in its pixels: what lies inside a window's borders, at the scale of its screen. */
-    private fun pixels(): Rectangle {
-        val insets = (surface as? java.awt.Window)?.insets
-        val scale = surface.graphicsConfiguration?.defaultTransform
-        val width = (surface.width - (insets?.let { it.left + it.right } ?: 0)) * (scale?.scaleX ?: 1.0)
-        val height = (surface.height - (insets?.let { it.top + it.bottom } ?: 0)) * (scale?.scaleY ?: 1.0)
-        return Rectangle(0, 0, Math.round(width).toInt(), Math.round(height).toInt())
-    }
+    private fun pixels(): Rectangle = target.pixels()
 
     private suspend fun start(): ModelView {
         contextAskedAt = System.nanoTime()
         val context = createContext(
             KoolConfigJvm(
                 renderBackend = RenderBackendWgpu4k,
-                windowSubsystem = window,
+                windowSubsystem = target.subsystem,
                 useOpenGlFallback = false,
                 asyncSceneUpdate = false,
                 // One sample per pixel: no anti-aliasing.

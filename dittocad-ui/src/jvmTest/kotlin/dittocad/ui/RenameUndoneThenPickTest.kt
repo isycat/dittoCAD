@@ -33,7 +33,7 @@ class RenameUndoneThenPickTest {
             view.enterPart(null)
         }
         val workspace = Workspace(session)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         val rows = onAllNodes(hasTestTag(PART_ROW))
         val p1 = session.document.parts.first().id
@@ -80,7 +80,7 @@ class RenameUndoneThenPickTest {
     fun anotherRowPickedWhileANameIsTypedEndsItTakingNothingUntyped() = uiTest {
         val session = twoParts()
         val workspace = Workspace(session)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         val (p1, p2) = session.document.parts.map { it.id }
         session.view.select(Selection.Part(p1))
         session.view.renaming = Selection.Part(p1)
@@ -95,7 +95,7 @@ class RenameUndoneThenPickTest {
     @Test
     fun aNameFieldStartsFromTheNameAsItIsNowAndTakesOnlyWhatWasTyped() = uiTest {
         val session = twoParts()
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         val p1 = session.document.parts.first().id
         session.view.select(Selection.Part(p1))
         session.view.renaming = Selection.Part(p1)

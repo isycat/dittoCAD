@@ -96,7 +96,7 @@ class EdgesAndVerticesTest {
     fun severalEdgesSayTheirCountOnceAndHowLongTheyAreTogether() = uiTest {
         // Checked in the exe: a chain of 4 edges said only "4 edges", twice.
         sample.view.select(Selection.Edges(listOf(topFront, topLeft, topBack)))
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         // Once, as the title, with the volume they are of linked (owner, 2026-11-24).
         onAllNodesWithText("3 edges of ").assertCountEquals(1)
@@ -163,7 +163,7 @@ class EdgesAndVerticesTest {
 
     @Test
     fun anEdgeClickedOnTheModelIsPickedAndShiftAddsAnotherForTheAngle() = uiTest {
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         val model = onNodeWithContentDescription("model view")
         fun at(camera: Camera, point: Vec3, width: Int, height: Int) =
             camera.project(point, width, height)!!.pixel.let { Offset(it.x.toFloat(), it.y.toFloat() + 2f) }

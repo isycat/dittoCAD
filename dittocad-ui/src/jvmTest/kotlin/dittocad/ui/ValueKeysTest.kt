@@ -46,7 +46,7 @@ class ValueKeysTest {
     @Test
     fun aNumberFieldInTheInspectorTakesOnEnterAndPutsBackOnEscape() = uiTest {
         sample.view.select(Selection.Part(sample.active))
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         val field = onNodeWithTag("$NUMBER_FIELD:thickness")
         field.performTextReplacement("25")
         field.press(Key.Escape)
@@ -62,7 +62,7 @@ class ValueKeysTest {
     @Test
     fun enterTakesTheValueAndLeavesTheField() = uiTest {
         sample.view.select(Selection.Part(sample.active))
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         val field = onNodeWithTag("$NUMBER_FIELD:thickness")
         field.performTextReplacement("25 mm")
         field.assertIsFocused()
@@ -80,7 +80,7 @@ class ValueKeysTest {
     @Test
     fun aLongerValueSetFromElsewhereIsShownWhole() = uiTest {
         sample.view.select(Selection.Part(sample.active))
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         val field = onNodeWithTag("$NUMBER_FIELD:thickness")
         field.performClick()
         field.assertIsFocused()
@@ -96,7 +96,7 @@ class ValueKeysTest {
 
     @Test
     fun theSizeEditorOnTheModelTakesOnEnterAndClosesWithNothingTakenOnEscape() = uiTest {
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         sample.view.select(Selection.Feature(plate))
         val before = sample.part
         onNodeWithTag("$DRIVEN_SIZE:Distance").performClick()
@@ -116,7 +116,7 @@ class ValueKeysTest {
 
     @Test
     fun aNameFieldTakesOnEnterAndPutsBackOnEscape() = uiTest {
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         sample.view.select(Selection.Feature(plate))
         waitForIdle()
         val inspector = hasAnyAncestor(hasTestTag("$PANEL:${Panel.INSPECTOR.title}"))
@@ -132,7 +132,7 @@ class ValueKeysTest {
     @Test
     fun aNewParametersRowAddsOnEnterAndIsGivenUpOnEscape() = uiTest {
         sample.view.select(Selection.Part(sample.active))
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         val before = sample.part.parameters
         onNodeWithContentDescription("Add parameter").performClick()
         onNodeWithTag(NEW_PARAMETER_NAME).performTextInput("width")
@@ -146,7 +146,7 @@ class ValueKeysTest {
     fun aFoldedPointsValueTakesOnEnterAndPutsBackOnEscape() = uiTest {
         val hole = FeatureId("F3")
         sample.view.select(Selection.Feature(hole))
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         val origin = { (sample.part.feature(hole).definition as ExtrudeFeature).origin.first() }
         val before = origin()
         val x = onNodeWithTag("$XYZ_FIELD:$LOCATION_ROW:x")
@@ -163,7 +163,7 @@ class ValueKeysTest {
     @Test
     fun aRowRenamedInPlaceTakesOnEnterAndKeepsItsNameOnEscape() = uiTest {
         val workspace = Workspace(sample)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         sample.view.select(Selection.Feature(plate))
         waitForIdle()
         workspace.runKeys("F2")

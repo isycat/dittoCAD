@@ -130,7 +130,7 @@ class CutThroughTwoTest {
         val session = blocks()
         val cut = session.cutAcross()
         session.view.select(Selection.Feature(cut))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         onNodeWithTag("$ACTS_ON:${left.value}").assertIsOn()
         onNodeWithTag("$ACTS_ON:${right.value}").assertIsOn()
         onNodeWithTag("$ACTS_ON:${far.value}").assertDoesNotExist()
@@ -160,7 +160,7 @@ class CutThroughTwoTest {
         // Carried to end on the right block's face: into the left block, touching the right one.
         session.dragTo(cut, listOf(Change(Target.Origin(0), "30 mm")))
         session.view.select(Selection.Feature(cut))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         onNodeWithTag("$ACTS_ON_WHY:${left.value}").assertTextEquals("Overlaps")
         onNodeWithTag("$ACTS_ON_WHY:${right.value}").assertTextEquals("Only touches")
         onNodeWithTag("$ACTS_ON:${right.value}").assertIsOff()

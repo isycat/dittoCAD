@@ -34,7 +34,7 @@ class LabelsWholeTest {
     @Test
     fun noLabelOfTheSettingsIsCutShort() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
-        setContent { DittoTheme { Column(Modifier.width(SETTINGS)) { SettingsPage(workspace) } } }
+        setContent { DittoTheme { Column(Modifier.width(SETTINGS)) { PreferencesPages(workspace) } } }
         SettingsSection.entries.forEach { section ->
             onAllNodesWithText(section.title)[0].performClick()
             waitForIdle()
@@ -66,10 +66,10 @@ class LabelsWholeTest {
         // As the exe check labels-whole finds them: under the inspector's panel, kept for nothing picked by its setting.
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         val session = checkNotNull(workspace.front)
-        workspace.panels.inspectorAlways(true)
+        workspace.places.inspectorAlways(true)
         session.view.enterPart(null)
         session.view.select(Selection.Empty)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         onNode(
             hasTestTag("$NUMBER_FIELD:$OVERLAP_THRESHOLD") and hasAnyAncestor(hasTestTag("${dittocad.ui.PANEL}:${Panel.INSPECTOR.title}")),
@@ -101,7 +101,7 @@ class LabelsWholeTest {
     @Test
     fun everyValueOfTheSettingsIsAsWideAsItNeedsAndItsLabelKeepsOneLine() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
-        setContent { DittoTheme { Column(Modifier.width(SETTINGS)) { SettingsPage(workspace) } } }
+        setContent { DittoTheme { Column(Modifier.width(SETTINGS)) { PreferencesPages(workspace) } } }
         SettingsSection.entries.forEach { section ->
             onAllNodesWithText(section.title)[0].performClick()
             waitForIdle()

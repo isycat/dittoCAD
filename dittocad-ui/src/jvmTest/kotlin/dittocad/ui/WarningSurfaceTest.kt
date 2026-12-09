@@ -58,7 +58,7 @@ class WarningSurfaceTest {
     @Test
     fun theSignCountsItsWarningsAndIsNotShownWithNone() = uiTest {
         val session = session()
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         onNodeWithTag(WARNINGS).assertTextEquals("1")
         session.setOverlapThreshold("2.6 mm")
@@ -79,7 +79,7 @@ class WarningSurfaceTest {
     @Test
     fun eachWarningRowIsAsTallAsItsLines() = uiTest {
         val session = session()
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         onNodeWithTag(WARNINGS).performClick()
         waitForIdle()
@@ -105,7 +105,7 @@ class WarningSurfaceTest {
     fun partsPickedAreListedAsLinksThatPickThem() = uiTest {
         val session = session()
         session.showCollision(session.collisions().single())
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         assertEquals("2 parts", inspectorTitle(session, session.view.selection))
         val links = onAllNodesWithTag(PICK_LINK)
@@ -120,7 +120,7 @@ class WarningSurfaceTest {
     fun thePartsFreedomIsAMarkAndTheDocumentsSectionHoldsOnlyItsOwn() = uiTest {
         val session = session()
         session.view.select(Selection.Part(p2))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         assertEquals(1, onAllNodesWithTag(FREEDOM_MARK).fetchSemanticsNodes().size)
         assertEquals(0, onAllNodesWithText("Moves").fetchSemanticsNodes().size)

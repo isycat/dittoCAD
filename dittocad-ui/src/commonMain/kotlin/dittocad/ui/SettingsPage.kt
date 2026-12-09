@@ -62,6 +62,7 @@ import com.isycat.compose.ui.AppLayout
 import com.isycat.compose.ui.AppTabItem
 import com.isycat.compose.ui.TabPlacement
 import kotlinx.coroutines.launch
+import toolkit.appshell.PreferencesPage
 
 /** Marks each command's row among the keys a settings search finds. */
 const val KEY_ROW = "key-row"
@@ -72,67 +73,40 @@ val MCP_LABEL: String get() = Language.spoken.letAiAssistantsUseDittocadMcp()
 val MCP_CAPTION: String get() =
     Language.spoken.offUnlessYouTurnItOn()
 
-/** The settings' pages, each a tab on the rail at the settings' left. */
-enum class SettingsSection(private val titleSaid: () -> String, val icon: ImageVector) {
-    GENERAL({ Language.spoken.general() }, Icons.Outlined.Tune),
-    KEYBINDINGS({ Language.spoken.shortcuts() }, Icons.Outlined.Keyboard),
-    QUICK_LISTS({ Language.spoken.quicklists() }, Icons.AutoMirrored.Outlined.PlaylistPlay),
-    QUICK_ACTIONS({ dittocad.ui.QUICK_ACTIONS }, Icons.Outlined.Bolt),
+/**
+ * dittoCAD's own pages of the host's Preferences, each named by its [id]: General, with a search through every page's
+ * settings; Quicklists; Quick actions. The keys are on the host's Keyboard page ([KEYBOARD_PAGE]).
+ */
+enum class SettingsSection(
+    val id: String,
+    private val titleSaid: () -> String,
+    private val holdsSaid: () -> String,
+    val icon: ImageVector,
+) {
+    GENERAL("general", { Language.spoken.general() }, { Language.spoken.generalPageHolds() }, Icons.Outlined.Tune),
+    QUICK_LISTS("quicklists", {
+        Language.spoken.quicklists()
+    }, { Language.spoken.quicklistsPageHolds() }, Icons.AutoMirrored.Outlined.PlaylistPlay),
+    QUICK_ACTIONS("quick-actions", { dittocad.ui.QUICK_ACTIONS }, { Language.spoken.quickActionsPageHolds() }, Icons.Outlined.Bolt),
     ;
 
     /** The words, in the language spoken now. */
     val title: String get() = titleSaid()
 
-    companion object {
-        /** The pages this platform has: the keys' only where the host's keys page runs ([HAS_KEYS_PAGE]). */
-        val shown: List<SettingsSection> get() = entries.filter { it != KEYBINDINGS || HAS_KEYS_PAGE }
-    }
+    /** What the page holds, as its tab's tip says. */
+    val holds: String get() = holdsSaid()
 }
 
-/**
- * The settings, in a tab of their own, a page for each major section down a rail at their left: General, how views and
- * code volumes work and the panels' places, which can be put back; and Shortcuts, every command and the keys that
- * run it, changed by pressing new ones, with a collision with another command's keys shown as it is made.
- */
-@Composable
-fun SettingsPage(workspace: Workspace, modifier: Modifier = Modifier) {
-    var section by remember { mutableStateOf(SettingsSection.GENERAL) }
-    var query by remember { mutableStateOf("") }
-    // Opened to find one setting, as a command for it does: searched for it.
-    LaunchedEffect(workspace.settingsSearched) {
-        workspace.settingsSearched?.let {
-            query = it
-            workspace.settingsSearched = null
-        }
-    }
-    AppLayout(
-        tabs = SettingsSection.shown.map { AppTabItem(it.title) { Icon(it.icon, null) } },
-        selectedTabIndex = SettingsSection.shown.indexOf(section),
-        onTabSelected = {
-            section = SettingsSection.shown[it]
-            query = ""
-        },
-        modifier = modifier.testTag(SETTINGS_PAGE),
-        accentColor = MaterialTheme.colorScheme.primary,
-        tabContainerColor = MaterialTheme.colorScheme.background,
-        tabPlacement = TabPlacement.Side,
-    ) {
-        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.widthIn(max = PAGE_WIDTH).fillMaxWidth().padding(start = 32.dp, end = 32.dp, top = 20.dp)) {
-                SettingsSearchBox(query) { query = it }
-            }
-            // Searching, every page's settings the search finds, under their pages' and headings' names.
-            if (query.isNotBlank()) {
-                CompositionLocalProvider(LocalSettingsQuery provides query) {
-                    SettingsFound(workspace, query) {
-                        section = SettingsSection.KEYBINDINGS
-                        query = ""
-                    }
-                }
-            } else {
+/** The host's Keyboard page, by its id, where every command's keys are changed. */
+const val KEYBOARD_PAGE = "keyboard"
+
+/** dittoCAD's pages of the host's Preferences ([SettingsSection]), each in dittoCAD's look. */
+fun dittoPreferencesPages(workspace: Workspace): List<PreferencesPage> = SettingsSection.entries.map { section ->
+    PreferencesPage(section.title, section.icon, section.holds, section.id) { modifier ->
+        DittoLocals(workspace) {
+            Box(modifier.fillMaxSize().testTag(SETTINGS_PAGE)) {
                 when (section) {
-                    SettingsSection.GENERAL -> SettingsColumn { GeneralGroups(workspace) }
-                    SettingsSection.KEYBINDINGS -> KeysPage(workspace, Modifier.widthIn(max = PAGE_WIDTH).fillMaxSize())
+                    SettingsSection.GENERAL -> GeneralPage(workspace)
                     SettingsSection.QUICK_LISTS -> QuickListSettings(workspace)
                     SettingsSection.QUICK_ACTIONS -> QuickActionSettings(workspace)
                 }
@@ -141,12 +115,40 @@ fun SettingsPage(workspace: Workspace, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * The general settings, under a search through every page's settings: what it finds shows in place of the page, under
+ * the pages' and headings' names, a command's keys a click from the Keyboard page.
+ */
+@Composable
+private fun GeneralPage(workspace: Workspace) {
+    var query by remember { mutableStateOf("") }
+    // Opened to find one setting, as a command for it does: searched for it.
+    LaunchedEffect(workspace.settingsSearched) {
+        workspace.settingsSearched?.let {
+            query = it
+            workspace.settingsSearched = null
+        }
+    }
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.widthIn(max = PAGE_WIDTH).fillMaxWidth().padding(start = 32.dp, end = 32.dp, top = 20.dp)) {
+            SettingsSearchBox(query) { query = it }
+        }
+        if (query.isNotBlank()) {
+            CompositionLocalProvider(LocalSettingsQuery provides query) {
+                SettingsFound(workspace, query) { workspace.openSettings(page = KEYBOARD_PAGE) }
+            }
+        } else {
+            SettingsColumn { GeneralGroups(workspace) }
+        }
+    }
+}
+
 /** Every setting [query] finds, on whatever page it is: the general ones, then the commands' keys, then the quicklists. */
 @Composable
 private fun SettingsFound(workspace: Workspace, query: String, openKeys: () -> Unit) = SettingsColumn {
     GeneralGroups(workspace)
-    val found = if (HAS_KEYS_PAGE) workspace.commands.filter { keysFound(workspace, it, query) } else emptyList()
-    if (found.isNotEmpty()) SettingsGroup(SettingsSection.KEYBINDINGS.title) { FoundKeys(workspace, found, openKeys) }
+    val found = workspace.commands.filter { keysFound(workspace, it, query) }
+    if (found.isNotEmpty()) SettingsGroup(Language.spoken.shortcuts()) { FoundKeys(workspace, found, openKeys) }
     SettingsGroup(SettingsSection.QUICK_LISTS.title) { QuickListsFound(workspace) }
     // The quick actions are found by the page's name, or by a command among them.
     val actions = workspace.quickActions.commands.mapNotNull { id ->
@@ -214,12 +216,12 @@ private fun GeneralGroups(workspace: Workspace) {
     SettingsGroup(Language.spoken.panels()) {
         SwitchRow(
             Language.spoken.inspectorWithNothingSelected(),
-            workspace.panels.inspectorAlways,
+            workspace.places.inspectorAlways,
             INSPECTOR_ALWAYS_SWITCH,
-            workspace.panels::inspectorAlways,
+            workspace.places::inspectorAlways,
         )
-        SwitchRow(Language.spoken.commandBoxInTheTitleBar(), workspace.panels.commandBox, COMMAND_BOX_SWITCH, workspace.panels::commandBox)
-        SettingRow(Language.spoken.panelLayout()) { OutlinedButton(onClick = workspace.panels::reset) { Text(Language.spoken.reset()) } }
+        SwitchRow(Language.spoken.commandBoxInTheTitleBar(), workspace.places.commandBox, COMMAND_BOX_SWITCH, workspace.places::commandBox)
+        SettingRow(Language.spoken.panelLayout()) { OutlinedButton(onClick = workspace::resetLayout) { Text(Language.spoken.reset()) } }
     }
 }
 

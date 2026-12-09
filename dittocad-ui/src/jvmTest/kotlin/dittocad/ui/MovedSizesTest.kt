@@ -47,7 +47,7 @@ class MovedSizesTest {
     @Test
     fun aSizesTextIsDraggedOnTheModel() = uiTest {
         val workspace = Workspace(sample)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         sample.view.select(Selection.Feature(plate))
         waitForIdle()
         onNodeWithTag("$DRIVEN_SIZE:Distance").performTouchInput {

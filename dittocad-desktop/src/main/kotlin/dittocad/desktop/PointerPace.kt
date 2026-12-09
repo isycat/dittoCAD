@@ -63,6 +63,8 @@ internal class PointerPace(
 
     private fun paced(event: AWTEvent) {
         when {
+            // A turn nothing hears, as Windows hands the window round the interface one it already had: on as it came.
+            event is MouseWheelEvent && !heard(event) -> super.dispatchEvent(event)
             event is MouseWheelEvent -> keep(event)
             event is MouseEvent && (event.id == MouseEvent.MOUSE_MOVED || event.id == MouseEvent.MOUSE_DRAGGED) -> keep(event)
             event is MouseEvent -> {
@@ -119,6 +121,10 @@ internal class PointerPace(
     private fun handLate(now: Long) {
         if (handing.late(now)) handKept().also { handing.handed(now) }
     }
+
+    /** Whether anything hears [event]'s turn: its component, or one round it, listens for the wheel. */
+    private fun heard(event: MouseWheelEvent): Boolean =
+        generateSequence(event.component) { it.parent }.any { it.mouseWheelListeners.isNotEmpty() }
 
     /** Hands on what is kept, the move before the wheel, as they came. */
     private fun handKept() {

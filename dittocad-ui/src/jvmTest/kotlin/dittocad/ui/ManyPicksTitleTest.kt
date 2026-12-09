@@ -39,7 +39,7 @@ class ManyPicksTitleTest {
     @Test
     fun severalFacesOfOneVolumeLinkItInTheTitle() = uiTest {
         session.view.select(Selection.Faces(session.view.shown.faces.filter { it.body == "F1" }.take(3)))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         onNodeWithText("3 faces of ").assertExists()
         onNodeWithText("3 faces on 1 volume").assertDoesNotExist()
@@ -51,7 +51,7 @@ class ManyPicksTitleTest {
     @Test
     fun severalEdgesOfOneVolumeLinkItInTheTitle() = uiTest {
         session.view.select(Selection.Edges(listOf(edge("F1.side0"), edge("F1.side1"), edge("F1.side2"))))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         onNodeWithText("3 edges of ").assertExists()
         onNodeWithTag(MADE_BY).assertTextEquals("block")
@@ -60,7 +60,7 @@ class ManyPicksTitleTest {
     @Test
     fun oneEdgeLinksItsVolumeInTheTitleAsAFaceDoes() = uiTest {
         session.view.select(Selection.Edges(listOf(edge("F1.side0"))))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         onNodeWithTag(MADE_BY).assertTextEquals("block").performClick()
         waitForIdle()

@@ -73,7 +73,7 @@ class TapToTypeTest {
     @Test
     fun aTapOnARoundFacesHandleOpensItsRadiusToType() = uiTest {
         session.view.select(Selection.Faces(listOf(side())))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         tapHandle()
         type("45")
@@ -87,7 +87,7 @@ class TapToTypeTest {
     @Test
     fun aClickOnARoundFacesRadiusOpensItToType() = uiTest {
         session.view.select(Selection.Faces(listOf(side())))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         onNodeWithTag("$DRIVEN_SIZE:${HandleName.FACE_MOVE}").performClick()
         waitForIdle()
@@ -98,7 +98,7 @@ class TapToTypeTest {
     @Test
     fun aTapOnAFlatFacesHandleOpensTheDistanceToMoveIt() = uiTest {
         session.view.select(Selection.Faces(listOf(top())))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         tapHandle(HandleName.DISTANCE)
         type("5")

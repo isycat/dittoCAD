@@ -27,7 +27,7 @@ class VisibleTextTest {
     fun theWindowShowsNoFloatingPointArtifact() = uiTest {
         val sample = Session(SampleModel.document(), SampleModel.TITLE)
         selectHoleWall(sample)
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         val shown = {
             waitForIdle()
             onAllNodes(SemanticsMatcher("any node") { true }, useUnmergedTree = true).fetchSemanticsNodes().flatMap { node ->

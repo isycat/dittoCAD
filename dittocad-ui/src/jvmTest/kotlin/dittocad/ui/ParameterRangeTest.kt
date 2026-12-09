@@ -88,7 +88,7 @@ class ParameterRangeTest {
     @Test
     fun aClickOnTheNameOpensItsMinAndMaxAndADragAcrossItsBoxSetsIt() = uiTest {
         val session = Session(block(), "range").also { it.view.select(Selection.Part(it.active)) }
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         onNodeWithTag("$PARAMETER_RANGE:t").assertDoesNotExist()
         onNodeWithTag("$PARAMETER_NAME:t").performMouseInput { click(center) }
         waitForIdle()

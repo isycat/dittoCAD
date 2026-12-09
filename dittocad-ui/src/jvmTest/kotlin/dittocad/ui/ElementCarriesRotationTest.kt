@@ -38,7 +38,7 @@ class ElementCarriesRotationTest {
 
     @Test
     fun anElementMovedCarriesItsFacesRotation() = uiTestV1 {
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         runOnIdle { session.view.select(Selection.Faces(listOf(top()))) }
         runOnIdle { assertTrue(workspace.runKeys("R")) }

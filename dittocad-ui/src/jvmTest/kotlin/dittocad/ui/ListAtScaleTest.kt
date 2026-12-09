@@ -41,7 +41,7 @@ class ListAtScaleTest {
 
     private fun uiTestOfBlocks(test: androidx.compose.ui.test.ComposeUiTest.(Session, List<FeatureId>, ElementId) -> Unit) = uiTest {
         val (session, ids, element) = blocks()
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         repeat(3) { mainClock.advanceTimeByFrame() }
         waitForIdle()
         test(session, ids, element)

@@ -30,9 +30,9 @@ import dittocad.model.document.SketchCurve
 import dittocad.model.evaluation.lifted
 import dittocad.render.Offscreen
 import dittocad.render.ReadbackImage
-import dittocad.ui.App
 import dittocad.ui.ConstraintKind
 import dittocad.ui.DesktopFiles
+import dittocad.ui.DittoScreen
 import dittocad.ui.EngineThread
 import dittocad.ui.EvaluateNow
 import dittocad.ui.FileRequest
@@ -270,7 +270,7 @@ internal class UiRun(
             val parts = checkNotNull(workspace.files) { "The desktop opens files" }
             runBlocking { parts.perform(FileRequest.OpenAt(File(file).absolutePath)) }
             parts.failure?.let { fail("$name did not open: $it") }
-            scene = ImageComposeScene(UI_WIDTH, UI_HEIGHT, Density(1f), frameTime) { App(workspace, PictureWindow, rememberAppIcon()) }
+            scene = ImageComposeScene(UI_WIDTH, UI_HEIGHT, Density(1f), frameTime) { DittoScreen(workspace) }
         }
         val shown = shows("the model's first frame")
         println("UI check: $name showed its model ${(System.nanoTime() - asked) / NANOS_PER_MILLI} ms after it was asked to open")

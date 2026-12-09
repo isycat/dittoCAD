@@ -36,6 +36,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.isycat.compose.components.HoverTooltip
+import com.isycat.editormodule.extension.PanelSide
+import com.isycat.editormodule.frame.OverPanelColumn
+import com.isycat.editormodule.frame.OverPanelsFloating
+import com.isycat.editormodule.host.OverPanel
 import dittocad.code.units.Dimension
 import dittocad.drawing.DrawingEvaluator
 import dittocad.drawing.DrawingProblem
@@ -92,25 +96,26 @@ fun DrawingScreen(workspace: Workspace, tab: Tab.Drawing, modifier: Modifier = M
         ) {
             // The sheet fits between the panels docked at either side.
             val density = LocalDensity.current
-            val clear = Side.entries.map { side ->
-                val docked = Panel.entries.filter { places[it].side == side && places[it].at == null }.maxOfOrNull { places[it].width }
+            val clear = PANEL_EDGES.map { side ->
+                val docked = places.panels.filter { places[it].side == side && places[it].at == null }.maxOfOrNull { places[it].width }
                 with(density) { docked?.let { (it + PANEL_GAP * 2).toPx() } ?: 0f }
             }.let { (left, right) -> left to right }
             SideEffect { editor.framing.clear = clear }
             SheetCanvas(picture, editor.framing, editor, Modifier.fillMaxSize())
             // The part screen's two panels, where the user put them: the drawing and its views where the elements
             // stand, and what is picked, with the dimensions, where the inspector does.
-            val panel = @Composable { scope: ColumnScope, which: Panel ->
-                with(scope) { DrawingPanel(which, workspace, tab, editor, drawing) }
+            val panel = @Composable { scope: ColumnScope, which: OverPanel ->
+                with(scope) { DrawingPanel(Panel.of(which), workspace, tab, editor, drawing) }
             }
             Row(Modifier.fillMaxSize().padding(PANEL_GAP)) {
-                Side.entries.forEach { side ->
-                    if (side == Side.RIGHT) Spacer(Modifier.weight(1f))
-                    PanelColumn(
+                PANEL_EDGES.forEach { side ->
+                    if (side == PanelSide.RIGHT) Spacer(Modifier.weight(1f))
+                    OverPanelColumn(
                         side,
                         places,
+                        PANEL_GAP,
                         Modifier.zIndex(
-                            if (area.moving?.let { places[it].side } ==
+                            if (places.moving?.let { places[it].side } ==
                                 side
                             ) {
                                 1f
@@ -121,7 +126,9 @@ fun DrawingScreen(workspace: Workspace, tab: Tab.Drawing, modifier: Modifier = M
                     ) { panel(this, it) }
                 }
             }
-            FloatingPanels(places, maxWidth, maxHeight, { _, _ -> 0.dp }) { panel(this, it) }
+            OverPanelsFloating(places, maxWidth, maxHeight, PANEL_GAP, HEADER, {
+                area.origin.y
+            }, dockPreview(), { _, _ -> 0.dp }) { panel(this, it) }
             Column(
                 Modifier.align(Alignment.TopCenter).padding(PANEL_GAP),
                 horizontalAlignment = Alignment.CenterHorizontally,

@@ -21,7 +21,7 @@ class InheritedMarkTest {
         session.instancePart(source)
         val instance = session.document.parts.single { it.id != source }.id
         session.view.select(Selection.Part(instance))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         // Beside its name, the link to its source; beside Skip overlap check, the mark of where that is set.
         assertEquals(2, onAllNodesWithTag(INHERITED_MARK).fetchSemanticsNodes().size, "a mark beside Skip overlap check too")

@@ -27,7 +27,7 @@ class SizeUndoTest {
 
     @Test
     fun aSizeTypedOnTheModelAndEnteredIsUndoneByOneUndo() = uiTest {
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         sample.view.select(Selection.Feature(FeatureId("F1")))
         val before = sample.part
         onNodeWithTag("$DRIVEN_SIZE:Distance").performClick()

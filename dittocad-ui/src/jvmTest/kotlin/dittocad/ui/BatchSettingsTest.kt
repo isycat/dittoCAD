@@ -54,7 +54,7 @@ class BatchSettingsTest {
         val session = session()
         session.ignoreOverlaps(ids[0], true)
         session.view.select(Selection.Rows(ids.map(Selection::Part)))
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         assertEquals(
             1,

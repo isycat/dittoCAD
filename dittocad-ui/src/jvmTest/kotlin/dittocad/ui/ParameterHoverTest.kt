@@ -17,7 +17,7 @@ class ParameterHoverTest {
     @Test
     fun aParametersValueBoxKeepsItsSizeAsThePointerComesOverIt() = uiTest {
         val session = Session(SampleModel.document(), SampleModel.TITLE).also { it.view.select(Selection.Part(it.active)) }
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         val field = onNodeWithTag("$NUMBER_FIELD:thickness")
         val away = field.getBoundsInRoot()

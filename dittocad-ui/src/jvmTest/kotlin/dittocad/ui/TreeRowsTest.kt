@@ -76,7 +76,7 @@ class TreeRowsTest {
     @Test
     fun rowsOfOneLevelStandAlikeAndEveryRowHasTheSameLead() = uiTest {
         val session = session()
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         val top = listOf(row(PART_ROW, "bracket"), row(PART_ROW, "41 - Ressort"), row(ASSEMBLY_ROW, "Blocage vertical"))
         // The owner's case: a part beside an assembly, both at the document's level, their icons in one column.
@@ -139,7 +139,7 @@ class TreeRowsTest {
     @Test
     fun everyKindOfRowIsPickedTogglesAndOpensItsMenuAlike() = uiTest {
         val session = session()
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         val spring = Selection.Part(session.document.parts.single { it.name == "41 - Ressort" }.id)
         val sub = Selection.Assembly(session.document.assemblies.single().id)
@@ -171,7 +171,7 @@ class TreeRowsTest {
     @Test
     fun partsAndAssembliesAreCarriedToReorderAndNestLikeEveryOtherRow() = uiTest {
         val session = session()
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         val spring = Member.OfPart(session.document.parts.single { it.name == "41 - Ressort" }.id)
         val sub = session.document.assemblies.single().id
@@ -189,7 +189,7 @@ class TreeRowsTest {
     @Test
     fun aPieceCarriedSaysWhyItStaysWhereTheCutMadeIt() = uiTest {
         val session = session()
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         val before = session.document
         val piece = onAllNodes(hasTestTag(PIECE_ROW))[0]
@@ -233,7 +233,7 @@ class TreeRowsTest {
     @Test
     fun aPartsArrowOpensItAndItsSolidHasARowOfItsOwn() = uiTest {
         val session = session()
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         onNode(hasTestTag(ROW_FOLD) and hasAnyAncestor(row(PART_ROW, "41 - Ressort")), useUnmergedTree = true).performClick()
         waitForIdle()
@@ -246,7 +246,7 @@ class TreeRowsTest {
     @Test
     fun foldingAnyRowChangesNothingElse() = uiTest {
         val session = session()
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         session.view.select(Selection.Feature(FeatureId("F1")))
         waitForIdle()
@@ -285,7 +285,7 @@ class TreeRowsTest {
     @Test
     fun aClickSoonAfterAFoldArrowPicksTheRowWithoutOpeningIt() = uiTest {
         val session = session()
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         val boss = row(ELEMENT_ROW, "boss")
         onNode(hasTestTag(ROW_FOLD) and hasAnyAncestor(boss), useUnmergedTree = true).performClick()

@@ -1,41 +1,19 @@
 package dittocad.desktop
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
-import androidx.compose.ui.awt.ComposeWindow
-import androidx.compose.ui.awt.SwingWindow
-import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.DpSize
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.ApplicationScope
-import androidx.compose.ui.window.FrameWindowScope
-import androidx.compose.ui.window.LocalWindowExceptionHandlerFactory
 import androidx.compose.ui.window.Window
-import androidx.compose.ui.window.WindowExceptionHandler
-import androidx.compose.ui.window.WindowExceptionHandlerFactory
-import androidx.compose.ui.window.WindowState
-import androidx.compose.ui.window.application
 import com.isycat.compose.startup.OpeningCard
-import com.isycat.compose.ui.TitleBarWindow
-import com.isycat.compose.ui.WindowsTitleBar
-import com.isycat.compose.ui.rememberTitleBarWindow
-import com.isycat.compose.ui.rememberWindowStateIn
 import dittocad.render.ReadbackImage
 import dittocad.render.SurfaceAsked
 import dittocad.render.startGpuAhead
-import dittocad.ui.APP_NAME
-import dittocad.ui.App
 import dittocad.ui.DesktopFiles
 import dittocad.ui.DittoColorScheme
+import dittocad.ui.DittoScreen
 import dittocad.ui.DrawingCommands
 import dittocad.ui.EditWarmUp
 import dittocad.ui.EngineThread
@@ -48,18 +26,16 @@ import dittocad.ui.ModelSurface
 import dittocad.ui.OrbitStarts
 import dittocad.ui.PrintShelf
 import dittocad.ui.ReportFolders
-import dittocad.ui.Session
 import dittocad.ui.Workspace
 import dittocad.ui.caught
-import dittocad.ui.handleKey
 import dittocad.ui.selectHoleWall
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.EncodedImageFormat
+import toolkit.ui.host.AppWindowScope
 import java.awt.AWTEvent
 import java.awt.Toolkit
 import java.awt.event.ContainerEvent
 import java.io.File
-import java.nio.file.Files
 import java.nio.file.Path
 import java.util.jar.JarFile
 import javax.imageio.ImageIO
@@ -113,7 +89,7 @@ private fun runCheck(launch: Launch) {
  * screen ([Launch]).
  */
 fun main(args: Array<String>) {
-    val launch = Launch.of(args).also { neverCollectOnASchedule() }
+    val launch = launched(args)
     startHome(launch)
     // The driver is set up for Direct3D while the app starts, not by the window's first frame on the window's thread.
     Direct3DStart.start()
@@ -129,95 +105,51 @@ fun main(args: Array<String>) {
     FreezeWatch(kept)
     // The pointer's moves and wheel turns reach the interface once a frame, whatever the mouse's polling rate.
     PointerPace.install()
-    val timings = kept.resolve("opening-timings")
     // The run of a check shows nothing on the screen: no opening card, and its window far off it.
-    val card = if (launch.orbitCheck == null) OpeningCard.show(dittoCard(), cardIcon(), OPENING_STEPS, timings) else null
-    // The window file dialogs are modal to, once it is open.
-    var frame: java.awt.Window? = null
-    val preferences = FilePreferences(kept.resolve("preferences.properties"))
+    val card = if (launch.unseen) null else OpeningCard.show(dittoCard(), cardIcon(), OPENING_STEPS, kept.resolve(OPENING_TIMINGS))
     val engine = EngineThread()
-    val drawing = if (launch.gpuReadback) gpuDrawing() else surfaceDrawing({ frame }, java.awt.Color(DittoColorScheme.background.toArgb()))
+    // The model drawn into pictures the host's interface shows, on the same GPU; or read back into the interface.
+    val drawing = if (launch.gpuReadback) gpuDrawing() else sharedDrawing()
     logOrbitStarts(launch, kept, drawing)
-    val workspace = desktopWorkspace(preferences, DesktopFiles(), engine, drawing, reportsIn(kept, drawing) { frame })
+    val program = DittoProgram(offScreen = launch.checking)
+    val window = HostedWindow()
+    val workspace =
+        desktopWorkspace(FilePreferences(kept.resolve("preferences.properties")), engine, drawing, reportsIn(kept, window), program)
     warmEditsOnceOpen(launch, workspace, OpenTimes(kept.resolve("open-times")))
     launch.recover?.let { Recovery.restore(workspace, Path.of(it), engine) }
     val recovery = Recovery(kept.resolve("recovery"))
     val (warm, warmed) = warmUpAndOpen(launch, workspace, engine)
     card?.step(OPENING_WINDOW)
-    application {
-        val icon = rememberAppIcon()
-        // Closing the window asks first when a part has changes not saved.
-        val close = { if (workspace.documents.none(Session::dirty)) exitApplication() else workspace.quitting = true }
-        // Keys nothing in the window took, should the keyboard rest outside its content, still reach the keymap.
-        val keys = { event: KeyEvent -> handleKey(workspace, event) }
-        val seconds = launch.orbitCheck
-        if (seconds != null) {
-            // The check's window is never seen: a tool window with no button on the taskbar, never focused, far off every
-            // screen (or where dittocad.checkAt=x,y puts it, off every screen too, just past the edge of the screen it is
-            // paced by: windows are paced by the screen nearest them).
-            SwingWindow(onKeyEvent = keys, create = { checkWindow("$APP_NAME orbit check") }, dispose = ComposeWindow::dispose) {
-                SideEffect { frame = window }
-                Opened(workspace, drawing, card = null, warm, warmed)
-                LaunchedEffect(Unit) {
-                    // The window closes however the check ends: one that failed never stays on the screen.
-                    try {
-                        orbitCheck(workspace, seconds, window, surfaceCounts(drawing)) { (drawing as? ModelSurface)?.warmed ?: true }
-                    } finally {
-                        exitApplication()
-                    }
-                }
-                LaunchedEffect(Unit) { PointerPace.installed?.handOnFrames() }
-                App(workspace, PictureWindow, icon, quit = ::exitApplication)
-            }
-            return@application
-        }
-        // Where the window was left last time, or centred the first time.
-        val state = rememberWindowStateIn(kept.resolve("window"), DpSize(1440.dp, 900.dp))
-        CaughtWindow(workspace, state, icon, close, keys, recovery) {
-            // The window's own background, dark as the app is, shows wherever nothing is drawn yet.
-            window.background = java.awt.Color(DittoColorScheme.background.toArgb()).also { window.contentPane.background = it }
-            SideEffect { frame = window }
-            val titleBar = rememberTitleBarWindow(state, close, background = DittoColorScheme.background)
-            LaunchedEffect(Unit) { WindowsTitleBar.setDarkMode(window, enabled = true) }
-            // After the title bar, whose caption comes off as the window opens, ahead of the interface's turn.
-            val placed = rememberAtOpeningPlace(window, state)
-            Opened(workspace, drawing, card, warm, warmed, laidOut = placed)
-            LaunchedEffect(Unit) { PointerPace.installed?.handOnFrames() }
-            if (placed) App(workspace, titleBar, icon, quit = ::exitApplication)
-        }
+    // A failure in the window's composition ends the window for good: the documents are written and the app started
+    // again on them ([Recovery]). The host tells one in its main window's content as any other thread's fault.
+    val failed = { fault: Throwable ->
+        workspace.caught(fault)
+        if (fault.inComposition() && recovery.recover(workspace, fault, ::relaunch)) exitProcess(0)
+    }
+    runOnHost(program, workspace, window, hostArgs(launch), failed, failed) {
+        Opened(workspace, drawing, card, warm, warmed)
+        launch.hostCheck?.let { seconds -> LaunchedEffect(Unit) { hostCheck(workspace, drawing, seconds) } }
+        launch.orbitCheck?.let { seconds -> OrbitCheck(workspace, drawing, seconds) }
     }
 }
 
-/**
- * The app's window, where a fault never shows as a bare dialog nor closes it: it is logged, what was under way is taken
- * back, and the tab says so (report 593); one that fails the window's composition reopens the app ([Recovery]). Faults on
- * other threads go the same way.
- */
-@OptIn(ExperimentalComposeUiApi::class)
+/** The host's own arguments for [launch]: a check runs where nobody sees it, and a timed one quits by itself. */
+private fun hostArgs(launch: Launch): List<String> = when {
+    launch.hostCheck != null -> listOf(OFF_SCREEN_RUN, "--timed", "--quit-after", "${launch.hostCheck}")
+    launch.orbitCheck != null -> listOf(OFF_SCREEN_RUN)
+    else -> emptyList()
+}
+
+/** The host's argument for a run where nobody sees it and it takes no input: on Windows a desktop of its own. */
+internal const val OFF_SCREEN_RUN = "--off-screen"
+
+/** `--orbit-check <seconds>`: the frames the view presents as it turns, in the host's window off every screen; ends the process. */
 @Composable
-private fun ApplicationScope.CaughtWindow(
-    workspace: Workspace,
-    state: WindowState,
-    icon: Painter?,
-    onCloseRequest: () -> Unit,
-    onKeyEvent: (KeyEvent) -> Boolean,
-    recovery: Recovery,
-    content: @Composable FrameWindowScope.() -> Unit,
-) {
-    val faults = remember(workspace) {
-        Thread.setDefaultUncaughtExceptionHandler { _, fault -> workspace.caught(fault) }
-        WindowExceptionHandlerFactory {
-            WindowExceptionHandler { fault ->
-                workspace.caught(fault)
-                // A failure in the window's composition stops the window for good: the documents are written and the
-                // app started again on them ([Recovery]).
-                if (fault.inComposition() && recovery.recover(workspace, fault, ::relaunch)) exitProcess(0)
-            }
-        }
-    }
-    CompositionLocalProvider(LocalWindowExceptionHandlerFactory provides faults) {
-        Window(onCloseRequest = onCloseRequest, title = APP_NAME, icon = icon, state = state, onKeyEvent = onKeyEvent, content = content)
-    }
+private fun AppWindowScope.OrbitCheck(workspace: Workspace, drawing: ModelDrawing, seconds: Int) = LaunchedEffect(Unit) {
+    val passed = runCatching {
+        orbitCheck(workspace, seconds, window, surfaceCounts(drawing)) { (drawing as? ModelSurface)?.warmed ?: true }
+    }.onFailure { System.err.println("orbit check failed: $it") }.isSuccess
+    exitProcess(if (passed) 0 else 1)
 }
 
 /**
@@ -247,10 +179,10 @@ private fun warmUpAndOpen(launch: Launch, workspace: Workspace, engine: EngineTh
 }
 
 /**
- * As the window comes to show, the GPU makes ready all a model's first picture and first turns need, and the interface a
- * first pick composes is warmed a frame at a time ([warmUp], an [InterfaceWarmUp]) until a file opens, its model
- * evaluated on the engine's thread: from launch where [warmUp] was made then, else from the first composition. Once the
- * interface is [laidOut] and its first frame has drawn, the opening [card] closes.
+ * As the window comes to show, the GPU makes ready all a model's first picture and first turns need, while the start page
+ * covers the model's place (or while a file named at launch opens); once its first frame has drawn, the opening [card] closes, and
+ * the interface a first pick composes is warmed a frame at a time ([warmUp], an [InterfaceWarmUp]) until a file opens,
+ * its model evaluated on the engine's thread: from launch where [warmUp] was made then, else from the first composition.
  */
 @Composable
 internal fun Opened(
@@ -259,16 +191,7 @@ internal fun Opened(
     card: OpeningCard?,
     warmUp: InterfaceWarmUp? = null,
     warmed: () -> Unit = {},
-    laidOut: Boolean = true,
 ) {
-    // The interface's first frame has drawn by the time the second one starts.
-    if (laidOut) {
-        LaunchedEffect(Unit) {
-            withFrameNanos { }
-            withFrameNanos { }
-            card?.close()
-        }
-    }
     LaunchedEffect(Unit) {
         // The warm-up's model is evaluated on the engine's thread from now, where it was not from launch.
         val warm = warmUp ?: InterfaceWarmUp(workspace.evaluations.warming)
@@ -281,6 +204,7 @@ internal fun Opened(
         // The window's own device holds the driver set up from here: the one made ahead goes.
         Direct3DStart.release()
         withFrameNanos { }
+        card?.close()
         // And what the window composes for a first pick, a frame of it between the window's own, until a file opens.
         val opened = workspace.documents.size
         warm.run(stop = { workspace.documents.size != opened || workspace.files?.opening == true }) { withFrameNanos { } }
@@ -316,7 +240,7 @@ fun openedWorkspace(files: List<String>): Workspace {
 
 /** Renders the app's content off-screen at [width] by [height] pixels into a PNG file. */
 fun writeSnapshot(workspace: Workspace, file: File, width: Int = 1440, height: Int = 900) {
-    val scene = ImageComposeScene(width, height, Density(1f)) { App(workspace, PictureWindow, rememberAppIcon()) }
+    val scene = ImageComposeScene(width, height, Density(1f)) { DittoScreen(workspace) }
     try {
         scene.render()
         val image = scene.render(SETTLE_NANOS)
@@ -329,28 +253,17 @@ fun writeSnapshot(workspace: Workspace, file: File, width: Int = 1440, height: I
 
 private const val SETTLE_NANOS = 100_000_000L
 
-/** The window a snapshot is a picture of: its title bar is drawn as the window's own, and its buttons are never pressed. */
-internal object PictureWindow : TitleBarWindow {
-    override val isMaximized = false
-
-    override fun minimize() = Unit
-
-    override fun toggleMaximized() = Unit
-
-    override fun close() = Unit
-}
-
 /** The window's workspace with what this machine offers it, serving MCP clients where the user turned that on. */
 private fun desktopWorkspace(
     preferences: FilePreferences,
-    files: DesktopFiles,
     engine: EngineThread,
     drawing: ModelDrawing,
     reports: ReportFolders,
+    program: DittoProgram,
 ) = Workspace(
     null,
     preferences,
-    files,
+    DesktopFiles(),
     engine,
     WindowsFileOpeners.here(),
     drawing,
@@ -358,6 +271,8 @@ private fun desktopWorkspace(
     McpServer(),
     reports,
     DesktopSlicers(),
+    hostKeymap = program.settings.keymap,
+    hostPanels = program.settings.overPanels,
 ).also { it.mcp.resume() }
 
 /**
@@ -368,8 +283,29 @@ private fun logOrbitStarts(launch: Launch, kept: Path, drawing: ModelDrawing) {
     if (!launch.checking) OrbitStarts.log = OrbitLog(kept, times = { (drawing as? ModelSurface)?.presentTimes })
 }
 
+/**
+ * What dittoCAD was started with ([Launch]), the toolkit told it is dittoCAD (what it keeps for the person in ~/.dittocad,
+ * its taskbar button its own). A check on the editor module host runs where nobody sees it and it takes no input: on
+ * Windows a desktop of its own, where it starts again with all it was asked.
+ */
+private fun launched(args: Array<String>): Launch {
+    toolkit.files.Product.start(PROGRAM_ID, COMPANY)
+    val launch = Launch.of(args).also { neverCollectOnASchedule() }
+    if (launch.hostCheck != null || launch.orbitCheck != null || launch.windowCheck) {
+        toolkit.ui.host.PrivateDesktop.startThere(args)?.let { exitProcess(it) }
+    }
+    return launch
+}
+
+/** The file the opening card keeps how long each step of the opening took in, in the app's own folder. */
+private const val OPENING_TIMINGS = "opening-timings"
+
+/** Whether the run shows nothing on the screen, not even the opening card: a check of a window off every screen. */
+private val Launch.unseen: Boolean get() = orbitCheck != null || hostCheck != null
+
 /** Whether the app runs one of its checks, not for a person. */
-internal val Launch.checking: Boolean get() = orbitCheck != null || windowCheck || uiCheck != null || mcpCheck || uiEdits.isNotEmpty()
+internal val Launch.checking: Boolean get() = orbitCheck != null || windowCheck || uiCheck != null || mcpCheck || uiEdits.isNotEmpty() ||
+    hostCheck != null
 
 /**
  * The folder the app keeps its errors, freezes, preferences, timings and reports in: the user's own `.dittocad`, except
@@ -383,10 +319,8 @@ internal fun appHome(
 ): Path = if (checking) checkHome(userHome, process) else Path.of(userHome, ".dittocad")
 
 /** Bug reports kept in [kept], beside the error log, unless the user chose elsewhere, of what [window] shows. */
-internal fun reportsIn(kept: Path, drawing: ModelDrawing, window: () -> java.awt.Window?) =
-    ReportFolders(kept.resolve(REPORTS).toString(), runningBuild(), kept.resolve(LOG)) {
-        pictureOf(window()) { (drawing as? ModelSurface)?.picture() }
-    }
+internal fun reportsIn(kept: Path, window: HostedWindow) =
+    ReportFolders(kept.resolve(REPORTS).toString(), runningBuild(), kept.resolve(LOG), take = window::picture)
 
 /** The folder, beside the error log, bug reports go in unless the user chose another. */
 internal const val REPORTS = "reports"

@@ -89,7 +89,7 @@ class SlicersTest {
         val launcher = Launcher()
         val session = Session(SampleModel.document(), SampleModel.TITLE)
         val workspace = Workspace(session, documentFiles = NoFiles, slicerLauncher = launcher)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         session.addPart()
         session.view.enterPart(null)
         val part = session.document.parts.first()
@@ -116,7 +116,7 @@ class SlicersTest {
         val launcher = Launcher(held = held)
         val session = Session(SampleModel.document(), SampleModel.TITLE)
         val workspace = Workspace(session, documentFiles = NoFiles, slicerLauncher = launcher)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         assertTrue(workspace.runCommand(Commands.SEND_TO_SLICER))
         settleUntil("meshing said") { workspace.files?.meshing != null }
         onNode(hasTestTag(OPENING_BAR)).assertExists()
@@ -157,7 +157,7 @@ class SlicersTest {
         val launcher = Launcher()
         val session = Session(SampleModel.document(), SampleModel.TITLE, evaluations = held)
         val workspace = Workspace(session, documentFiles = NoFiles, slicerLauncher = launcher)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         session.addPart()
         val rests = session.rests
         held.runBehind()
@@ -185,7 +185,7 @@ class SlicersTest {
             val launcher = Launcher()
             val session = Session(SampleModel.document(), SampleModel.TITLE, evaluations = held)
             val workspace = Workspace(session, documentFiles = NoFiles, slicerLauncher = launcher)
-            setContent { App(workspace) }
+            setContent { DittoScreen(workspace) }
             session.addPart()
             held.runBehind()
             val ahead = session.printMeshes
@@ -207,7 +207,7 @@ class SlicersTest {
     fun exportMeshOfPartsPickedOffersTheMeshFormsAlone() = uiTest {
         val session = Session(SampleModel.document(), SampleModel.TITLE)
         val workspace = Workspace(session, documentFiles = NoFiles)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         session.addPart()
         session.view.enterPart(null)
         session.view.select(Selection.Rows(session.document.parts.map { Selection.Part(it.id) }))

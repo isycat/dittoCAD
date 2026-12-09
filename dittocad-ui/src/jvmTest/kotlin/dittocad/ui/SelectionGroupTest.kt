@@ -118,7 +118,7 @@ class SelectionGroupTest {
     fun theNameIsEditedWhereItShows() = uiTest {
         view.select(Selection.Vertices(listOf(corner(0))))
         workspace.runKeys("Ctrl+7")
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         onNodeWithTag(GROUP_NAME).assertExists()
         onNodeWithText("Group 7").assertExists()
         onNodeWithContentDescription(RENAME_GROUP).performClick()

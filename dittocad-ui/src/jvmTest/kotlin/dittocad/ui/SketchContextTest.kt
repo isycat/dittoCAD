@@ -17,7 +17,7 @@ class SketchContextTest {
         val part = Session(Part(), "bracket")
         part.newSketch()
         val name = part.part.features.single().name
-        setContent { App(Workspace(part)) }
+        Workspace(part).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         onNode(hasText(name) and hasAnyAncestor(hasTestTag(EDITING_PATH))).assertExists("the sketch is in the path")
         onNode(hasText(part.part.name) and hasAnyAncestor(hasTestTag(EDITING_PATH))).performClick()

@@ -57,7 +57,7 @@ class FailingToolStaysTest {
     fun aRadiusTooLargeKeepsTheToolOpenAndASmallerOneTypedNextIsMade() = uiTest {
         filletTheTopEdge()
         val fillet = session.part.features.last()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         typeRadius("300")
         assertEquals("300 mm", (session.part.feature(fillet.id).definition as BlendFeature).size, "the radius typed is kept")
@@ -72,7 +72,7 @@ class FailingToolStaysTest {
     /** A fillet that fails as it is made still has its radius take the keyboard: what is typed next is the radius. */
     @Test
     fun aFilletThatFailsAsMadeHasItsRadiusTakeTheKeyboard() = uiTest {
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         val edge = EdgeReference(FaceReference("F1.side0"), FaceReference("F1.top"))
         val fillet = session.add("Fillet", BlendFeature(listOf(edge), "300 mm"))
@@ -91,7 +91,7 @@ class FailingToolStaysTest {
     fun escapeTakesAFailingFilletAwayAsIfNeverMade() = uiTest {
         val before = session.document
         filletTheTopEdge()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         typeRadius("300")
         onRoot().performKeyInput { pressKey(Key.Escape) }

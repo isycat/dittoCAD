@@ -63,7 +63,7 @@ class RenameTest {
     fun renamingAVolumeInAFoldedElementOpensItsRowWithTheNameSelected() = uiTest {
         val workspace = Workspace(Session(BracketModel.document(), BracketModel.TITLE))
         val session = checkNotNull(workspace.front)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         row("bore").assertDoesNotExist()
         session.view.select(Selection.Feature(FeatureId("F3")))
         assertTrue(workspace.runCommand(Commands.RENAME))
@@ -81,7 +81,7 @@ class RenameTest {
     fun aValueTypedInTheInspectorIsTakenByAClickOnTheModel() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         val session = checkNotNull(workspace.front)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         session.view.select(Selection.Feature(FeatureId("F3")))
         waitForIdle()
         onNodeWithTag("$NUMBER_FIELD:Radius").performClick()
@@ -97,7 +97,7 @@ class RenameTest {
     fun aParametersNameHasRenameOnItsMenuAndEverythingThatReadsItFollows() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         val session = checkNotNull(workspace.front)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         session.view.select(Selection.Part(session.active))
         waitForIdle()
         onNodeWithTag("$PARAMETER_NAME:thickness").performMouseInput { click(center, MouseButton.Secondary) }
@@ -116,7 +116,7 @@ class RenameTest {
     fun aDoubleClickOnAParametersNameRenamesItInPlaceRefusingANameItCannotTake() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         val session = checkNotNull(workspace.front)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         session.view.select(Selection.Part(session.active))
         waitForIdle()
         val scope = ParameterScope.OfPart(session.active)

@@ -96,7 +96,7 @@ class RoundPicksTest {
 
     @Test
     fun aHeldPressWaitingForAPlaceSnapsToTheCentreChosenAndTheLinkFollowsTheRound() = uiTest {
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         sample.view.select(Selection.Feature(post))
         val (feature, handles) = assertNotNull(handlesShown(sample))
@@ -123,7 +123,7 @@ class RoundPicksTest {
      */
     @Test
     fun aHeldPressWaitingForAPlaceOnAFlatFaceSnapsToTheRowChosen() = uiTest {
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         sample.view.select(Selection.Feature(post))
         val (feature, handles) = assertNotNull(handlesShown(sample))

@@ -31,7 +31,7 @@ class InspectorLabelsTest {
         val session = checkNotNull(workspace.front)
         val boss = session.part.elements.single()
         session.view.select(Selection.Element(boss.id))
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         onNodeWithText(elementCaption(session.part.name)).assertExists()
         onAllNodesWithText("In the part").assertCountEquals(0)
@@ -68,7 +68,7 @@ class InspectorLabelsTest {
         val instance = session.part.elements.single { it.link != null }
         session.view.renaming = null
         session.view.select(Selection.Element(instance.id))
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         onNodeWithText(elementCaption(session.part.name)).assertExists()
         // An icon with a tooltip, never a sentence (owner report 621).
@@ -89,7 +89,7 @@ class InspectorLabelsTest {
         val (part, pattern) = start.part.adding("repeat", PatternFeature(source, Placement.Along(Axis.X), across = Across()))
         val workspace = Workspace(Session(part, "rows"))
         checkNotNull(workspace.front).view.select(Selection.Feature(pattern))
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         onNodeWithText("Rows").assertExists()
         onNodeWithText("Rows along").assertExists()
@@ -107,7 +107,7 @@ class InspectorLabelsTest {
         }
         val workspace = Workspace(Session(BracketModel.document(), BracketModel.TITLE), mcpHost = host)
         workspace.runKeys("Ctrl+,")
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         onNodeWithText(MCP_LABEL).assertExists()
         onNodeWithText(MCP_CAPTION).assertExists()

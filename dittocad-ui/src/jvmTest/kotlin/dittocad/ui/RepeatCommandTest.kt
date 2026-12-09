@@ -71,7 +71,7 @@ class RepeatCommandTest {
         assertEquals("pattern", kindOf(pattern))
         assertEquals("pattern", pattern.name, "named in lowercase, as every feature is")
 
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         onNodeWithText("Around").performClick()
         waitForIdle()
         assertIs<Placement.Around>((session.part.features.last().definition as PatternFeature).placement)
@@ -125,7 +125,7 @@ class RepeatCommandTest {
         val inside = Workspace(sketched)
         sketched.view.select(Selection.Body(BodyId("F1")))
         assertTrue(inside.runCommand(Commands.PATTERN))
-        setContent { App(inside) }
+        setContent { DittoScreen(inside) }
         onNodeWithText("Path").performClick()
         waitForIdle()
         val placement = (sketched.part.features.last().definition as PatternFeature).placement
@@ -187,7 +187,7 @@ class RepeatCommandTest {
         assertNear(-10.0, bounds("F2").minX, "reflected in the YZ plane")
         assertEquals("mirror", kindOf(mirror))
 
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         // The plane's one select field lists a pick on the model last.
         onNodeWithTag("$SELECT_FIELD:In").performClick()
         waitForIdle()

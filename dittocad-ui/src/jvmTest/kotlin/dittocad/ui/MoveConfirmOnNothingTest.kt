@@ -47,7 +47,7 @@ class MoveConfirmOnNothingTest {
 
     @Test
     fun aClickOnNothingConfirmsTheMoveToolOpenedWithM() = uiTest {
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         session.view.select(Selection.Feature(FeatureId("F1")))
         assertTrue(workspace.runCommand(MoveCommands.MOVE))
@@ -56,7 +56,7 @@ class MoveConfirmOnNothingTest {
 
     @Test
     fun aClickOnNothingConfirmsAMoveByTheHandleDraggedStraightAway() = uiTest {
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         session.view.select(Selection.Feature(FeatureId("F1")))
         session.openOriginMove()
@@ -69,7 +69,7 @@ class MoveConfirmOnNothingTest {
         session.view.select(Selection.Faces(listOf(FaceKey("F1", top))))
         assertTrue(workspace.runCommand(Commands.CHAMFER))
         assertTrue(session.openTool() is OpenTool.Operation, "the chamfer open in its context")
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         session.view.select(Selection.Feature(FeatureId("F1")))
         session.openOriginMove()

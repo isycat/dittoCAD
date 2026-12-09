@@ -6,19 +6,21 @@ import kotlin.test.assertTrue
 
 /**
  * The menu behind the hamburger holds files and the app alone (owner, 2026-12-02; docs/ux-standards.md): nothing the
- * title bar has already, nothing that models, and on the start tab nothing that needs a document.
+ * title bar or the host's own menu has already, nothing that models, and on the start tab nothing that needs a document.
  */
 class AppMenuTest {
     private fun titles(workspace: Workspace) = appMenuGroups(workspace).flatten().map { it.lookIn(workspace).title }
 
     @Test
-    fun withADocumentItListsItsFilesCommandsAndNothingTheTitleBarOrTheModelHas() {
+    fun withADocumentItListsItsFilesCommandsAndNothingTheTitleBarTheHostsMenuOrTheModelHas() {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         val shown = titles(workspace)
-        listOf("Save", "Save as…", "Save as project…", "Export…", PRINT_TITLE, "Close tab").forEach {
+        listOf("Save as project…", "Export…", PRINT_TITLE).forEach {
             assertTrue(it in shown, "$it is listed: $shown")
         }
-        val gone = setOf(Commands.UNDO, Commands.REDO, Commands.NEW_TAB, Commands.ADD_PART, DrawingCommands.NEW_DRAWING)
+        // New, Open, Save, Save as and Close are the host's menu's own.
+        val host = setOf(Commands.NEW_DOCUMENT, Commands.OPEN, Commands.SAVE, Commands.SAVE_AS, Commands.CLOSE_TAB)
+        val gone = host + setOf(Commands.UNDO, Commands.REDO, Commands.NEW_TAB, Commands.ADD_PART, DrawingCommands.NEW_DRAWING)
         assertEquals(emptyList(), appMenuGroups(workspace).flatten().map { it.id }.filter { it in gone }, "none of these")
     }
 

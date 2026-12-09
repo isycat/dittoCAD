@@ -8,7 +8,7 @@ import dittocad.ui.Commands
 import dittocad.ui.KEY_ROW
 import dittocad.ui.SETTINGS_PAGE
 import dittocad.ui.SETTINGS_SEARCH
-import dittocad.ui.Tab
+import dittocad.ui.closeSettings
 import java.awt.event.KeyEvent
 
 internal const val REBIND_KEY_CHECK = "rebind-key"
@@ -56,7 +56,7 @@ internal fun UiRun.rebindKey(): String {
     if (!settles("Add box bound to J") { workspace.keymap.keysFor(Commands.ADD_BOX) == "J" }) {
         fail("$name: Add box's keys are ${workspace.keymap.keysFor(Commands.ADD_BOX)} in ${workspace.keymap.keymap.scheme}, not J")
     }
-    step("back on the model") { workspace.close(Tab.Settings) }
+    step("back on the model") { workspace.closeSettings() }
     val volumes = step("counting the volumes") { session.part.features.size }
     key(KeyEvent.VK_J, 'j', "J on the model")
     if (!settles("a box added by J") { session.part.features.size == volumes + 1 }) fail("$name: J on the model added nothing")

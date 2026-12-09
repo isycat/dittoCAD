@@ -220,3 +220,6 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
   it can share, as dittoCAD already patches it), measured by frames presented and work counted. If that fails, the host
   gains an additive way for a program to draw its window's own surface under a see-through interface. The probes stay
   local until the owner approves a host release.
+  Measured the same day on the RTX 4080, kool's frames of 1920 x 1080 into an OpenGL context: 0.74 ms a frame shared
+  against 3.05 ms read back and uploaded, no bytes through the CPU, the same pixels. The shared pictures are taken; the
+  fallback is not needed. Still to check: that wgpu and the interface pick the same GPU where a machine has two.

@@ -46,7 +46,7 @@ class FacePullsEditTheirAdjustmentTest {
     fun anImportedFacePulledAgainKeepsOneLocation() = uiTest {
         val box = StepSolid("box", Solids.box(Vec3(40.0, 30.0, 20.0), "box").orThrow())
         val session = Session(StepDocuments.read(StepExport.write("box", listOf(box), "2026-11-18T00:00:00"), "box.step").document, "box")
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         pull(session, Vec3.Z, "5")
         pull(session, Vec3.Z, "8")
@@ -60,7 +60,7 @@ class FacePullsEditTheirAdjustmentTest {
     @Test
     fun aMadeFacePulledAgainSetsItsMakersSize() = uiTest {
         val session = Session(Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm")).first, "block")
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         pull(session, Vec3.X, "3")
         pull(session, Vec3.X, "4")

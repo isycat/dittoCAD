@@ -128,7 +128,7 @@ class SnapLinkTest {
     /** docs/ux-standards.md §4: a heads-up question is answered by its answers' underlined letters, and Escape says No. */
     @Test
     fun theQuestionIsAnsweredByItsLettersAndEscapeSaysNo() = uiTest {
-        setContent { App(Workspace(sample)) }
+        Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         snapTheHoleToTheCorner()
         onNodeWithTag(APP_ROOT).performKeyInput { pressKey(Key.Escape) }
         waitForIdle()
@@ -167,7 +167,7 @@ class SnapLinkTest {
     fun anArrowSnappedToACornerAsksAndAlwaysKeepsItThereAndInTheSettings() = uiTest {
         sample.view.select(Selection.Feature(hole))
         val workspace = Workspace(sample)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         onNodeWithTag("$DRAG_HANDLE:${HandleName.ORIGIN[0]}").performMouseInput { click(center) }
         waitForIdle()
         val corner = pixel(Vec3(0.0, 0.0, 20.0))
@@ -200,7 +200,7 @@ class SnapLinkTest {
         sample.view.select(Selection.Feature(hole))
         val workspace = Workspace(sample)
         workspace.modelling.choose(SnapLinking.ALWAYS)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         val (from, corner) = pixel(Vec3(70.0, 20.0, 30.0)) to pixel(Vec3(0.0, 0.0, 20.0))
         view().performMouseInput {
             moveTo(from)

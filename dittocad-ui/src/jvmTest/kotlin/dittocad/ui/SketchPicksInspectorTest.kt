@@ -56,7 +56,7 @@ class SketchPicksInspectorTest {
         rectangle()
         val line = drawn().curves.filterIsInstance<SketchCurve.Line>().first()
         part.view.sketch.picked = listOf(SketchItem.Curve(line.id))
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         onNode(hasTestTag(PICKED_ITEM), useUnmergedTree = true).assertExists()
         onNode(hasTestTag("$NUMBER_FIELD:Length") and hasAnyAncestor(hasTestTag(PICKED_ITEM)), useUnmergedTree = true).assertExists()
@@ -81,7 +81,7 @@ class SketchPicksInspectorTest {
     fun theSketchItselfShowsItsOwnControlsOnlyWithNothingPicked() = uiTest {
         rectangle()
         part.view.sketch.picked = emptyList()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         onNode(hasContentDescription(SUPPRESS)).assertExists()
         onNode(hasTestTag(PICKED_ITEM), useUnmergedTree = true).assertDoesNotExist()
@@ -93,7 +93,7 @@ class SketchPicksInspectorTest {
         rectangle()
         val region = regionsOf(part.evaluation.sketches.getValue(sketch)).single()
         part.view.sketch.picked = listOf(SketchItem.Region(region.name))
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         waitForIdle()
         onNode(hasTestTag(REGIONS_SECTION), useUnmergedTree = true).assertExists()
         onNode(hasContentDescription(SUPPRESS)).assertDoesNotExist()

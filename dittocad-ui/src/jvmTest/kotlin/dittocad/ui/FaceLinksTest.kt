@@ -115,7 +115,7 @@ class FaceLinksTest {
 
     @Test
     fun aFaceClickedInTheViewIsExtrudedFromTheActionBarTheRightButtonsMenuOrE() = uiTest {
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         val model = onNodeWithContentDescription("model view")
         fun pickTop(button: MouseButton = MouseButton.Primary) {
             model.performMouseInput {

@@ -57,7 +57,6 @@ words-selection-feature = 选择特征 | 选择父级 | 转到特征
 words-selection-previous = 后退 | 选择历史
 words-selection-next = 前进 | 选择历史
 words-selection-clear = 取消选择 | 不选
-words-view-command-palette = 搜索 | 查找命令 | 快速操作
 words-view-isometric = 等轴视图 | 主视图
 words-sketch-extrude = 凸台 | 拉伸凸台 | 拉 | 拉伸切除
 words-sketch-cut = 拉伸切除 | 凹槽 | 切除拉伸

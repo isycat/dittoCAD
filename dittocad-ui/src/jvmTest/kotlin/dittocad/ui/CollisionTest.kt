@@ -129,7 +129,7 @@ class CollisionTest {
     @Test
     fun noBooleanRunsOnTheInterfaceThread() = uiTest {
         val before = Booleans.runs
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         val view = onNodeWithContentDescription("model view")
         val centre = view.fetchSemanticsNode().size.let { Offset(it.width / 2f, it.height / 2f) }

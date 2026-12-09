@@ -24,7 +24,7 @@ class MotionTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), motion = input)
         val view = checkNotNull(workspace.front).view
         mainClock.autoAdvance = false
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         mainClock.advanceTimeBy(FRAMES)
         val before = view.camera
 
@@ -53,7 +53,7 @@ class MotionTest {
         val input = MotionInput(MotionConnecting.Automatic)
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences, motion = input)
         workspace.openSettings()
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         onNodeWithTag(MOTION_DEVICE).performScrollTo().assertTextEquals("None")
         input.connected("SpaceMouse Wireless")
         waitForIdle()

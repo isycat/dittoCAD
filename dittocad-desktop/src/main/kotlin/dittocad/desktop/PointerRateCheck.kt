@@ -6,7 +6,6 @@ import dittocad.ui.composedSoFar
 import dittocad.ui.pointerWork
 import dittocad.ui.shownFromBehind
 import dittocad.ui.workingBehind
-import org.jetbrains.skiko.SkiaLayer
 import java.awt.EventQueue
 import java.awt.Toolkit
 import java.awt.event.InputEvent
@@ -21,21 +20,26 @@ import java.awt.event.MouseWheelEvent
  * the slower mouse may land a little under the screen's rate, never the faster over it. Each event is posted to the window's queue as it comes, as the system
  * posts a mouse's, through the [pace] the app puts on them. Null where it holds; else what grew with the rate.
  */
-internal fun pointerRateCheck(layer: SkiaLayer, session: Session, middle: Pair<Int, Int>, pace: PointerPace): String? {
+internal fun pointerRateCheck(target: java.awt.Component, session: Session, middle: Pair<Int, Int>, pace: PointerPace): String? {
     val camera = onWindow { session.view.camera }
     // Once first, uncounted, so neither is the first the app makes cold.
-    motion(layer, session, middle, BASE_RATE, pace)
-    // Both made while nothing comes from behind: a collision found, or an evaluation done, during one motion and not the
-    // other recomposed the interface for it, and Support Wabeco's faster motion counted 13% more compositions than its
-    // slower as the collision search went on (2026-11-19). What works behind is let finish first.
-    WindowWaits.waitFor("the work behind the window to finish") { Unit.takeIf { !WindowWaits.onWindow { session.workingBehind() } } }
-    val shown = onWindow { session.shownFromBehind() }
-    val slow = motion(layer, session, middle, BASE_RATE, pace)
-    val fast = motion(layer, session, middle, BASE_RATE * FASTER, pace)
-    val came = onWindow { session.cameFromBehind(shown) }
-    if (came.isNotEmpty()) {
-        return "something came from behind the window during the motions, though nothing worked behind it: ${came.joinToString()}"
-    }
+    motion(target, session, middle, BASE_RATE, pace)
+    // Both made while nothing came from behind: a collision found, or an evaluation done, during one motion and not the other
+    // recomposed the interface for it, and Support Wabeco's faster motion counted 13% more compositions than its slower
+    // as the collision search went on (2026-11-19). Made again where something came, as the search may run for minutes.
+    // What works behind let finish first, as far as it does in [SETTLE_MOST]: a search that goes on longer still leaves
+    // pairs quiet between its collisions.
+    val settling = System.nanoTime()
+    while (onWindow { session.workingBehind() } && System.nanoTime() - settling < SETTLE_MOST) Thread.sleep(LOOK_MILLIS)
+    var came = emptyList<String>()
+    val (slow, fast) = (1..QUIET_TRIES).firstNotNullOfOrNull {
+        val shown = onWindow { session.shownFromBehind() }
+        val slow = motion(target, session, middle, BASE_RATE, pace)
+        val fast = motion(target, session, middle, BASE_RATE * FASTER, pace)
+        came = onWindow { session.cameFromBehind(shown) }
+        (slow to fast).takeIf { came.isEmpty() }
+    } ?: return "something came from behind the window during each of $QUIET_TRIES pairs of motions, the last: " +
+        came.joinToString() + (if (onWindow { session.workingBehind() }) "; still at work behind" else "")
     // The view as it was, for the steps after.
     onWindow { session.view.camera = camera }
     println("Window check: pointer rate, $BASE_RATE Hz: ${slow.work}, ${slow.handed} of ${slow.came} pointer events handed on")
@@ -85,14 +89,13 @@ private fun framesChanged(slow: Motion, fast: Motion, causes: List<String>): Dou
 internal class Motion(val work: Map<String, Long>, val came: Long, val handed: Long, val composed: Map<String, Int>)
 
 /** The motion, [rate] events a second: what work it did, and how many pointer events [pace] handed on of those that came. */
-private fun motion(layer: SkiaLayer, session: Session, middle: Pair<Int, Int>, rate: Int, pace: PointerPace): Motion {
+private fun motion(target: java.awt.Component, session: Session, middle: Pair<Int, Int>, rate: Int, pace: PointerPace): Motion {
     val before = onWindow { session.pointerWork() }
     val composedBefore = onWindow { composedSoFar() }
     val (came, handed) = pace.came to pace.handed
     val queue = Toolkit.getDefaultToolkit().systemEventQueue
     fun send(event: MouseEvent) = queue.postEvent(event)
     val (x0, y0) = middle
-    val target = layer.canvas
     fun mouse(id: Int, x: Int, y: Int, modifiers: Int, button: Int) =
         MouseEvent(target, id, System.currentTimeMillis(), modifiers, x, y, 1, false, button)
     // Hovering across the model, then panning back across it with the right button held, each over a second.
@@ -121,8 +124,8 @@ private fun motion(layer: SkiaLayer, session: Session, middle: Pair<Int, Int>, r
             ),
         )
     }
-    // Every event handed on run, and what it asked of the window done, before counting.
-    WindowWaits.still()
+    // Every frame asked for drawn before counting.
+    Thread.sleep(SETTLE_MILLIS)
     val after = onWindow { session.pointerWork() }
     val composed = onWindow { composedSoFar() }.mapValues { (name, count) -> count - (composedBefore[name] ?: 0) }.filterValues { it > 0 }
     return Motion(after.mapValues { (kind, count) -> count - (before[kind] ?: 0L) }, pace.came - came, pace.handed - handed, composed)
@@ -149,6 +152,10 @@ private const val BASE_RATE = 500
 private const val FASTER = 80
 private const val NOTCHES = 4.0
 private const val SWEEP = 150
+private const val SETTLE_MILLIS = 300L
+private const val QUIET_TRIES = 6
+private const val SETTLE_MOST = 180_000_000_000L
+private const val LOOK_MILLIS = 100L
 
 // The faster motion may land a frame or two differently; more than that is work that grew with the events.
 private const val SLACK = 1.1

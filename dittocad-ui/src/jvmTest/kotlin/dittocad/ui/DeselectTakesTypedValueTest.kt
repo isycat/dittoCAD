@@ -56,7 +56,7 @@ class DeselectTakesTypedValueTest {
 
     @Test
     fun clickingOffOntoEmptySpaceTakesWhatWasTyped() = uiTest {
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         openTopAndType("5")
         clickOff()
@@ -70,7 +70,7 @@ class DeselectTakesTypedValueTest {
 
     @Test
     fun pickingNothingTakesWhatWasTyped() = uiTest {
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         openTopAndType("5")
         session.view.select(Selection.Empty)
@@ -81,7 +81,7 @@ class DeselectTakesTypedValueTest {
 
     @Test
     fun escapePutsTheModelBack() = uiTest {
-        setContent { App(Workspace(session)) }
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         val before = session.document
         openTopAndType("5")
