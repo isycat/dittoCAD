@@ -1,6 +1,7 @@
 package dittocad.desktop
 
 import kotlin.math.abs
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -27,15 +28,15 @@ class HandOnTest {
                 pointer++
                 if (pace.kept(nextReport, nextReport) == HandOn.At.NOW) {
                     handedTo = pointer
-                    pace.handed(nextReport)
+                    pace.spent()
                 }
                 nextReport += REPORT
             } else {
                 val before = handedTo
-                pace.drawn()
+                pace.drawn(frameAt)
                 if (pace.frame()) {
                     handedTo = pointer
-                    pace.handed(frameAt)
+                    pace.spent()
                 }
                 steps += (handedTo - before) to (frameAt - lastFrame)
                 lastFrame = frameAt
@@ -58,11 +59,11 @@ class HandOnTest {
         val until = FRAME * FRAMES
         var frameAt = FRAME
         while (now < until) {
-            if (pace.kept(now, now) == HandOn.At.NOW) handed++.also { pace.handed(now) }
+            if (pace.kept(now, now) == HandOn.At.NOW) handed++.also { pace.spent() }
             now += FAST_REPORT
             if (now >= frameAt) {
-                pace.drawn()
-                if (pace.frame()) handed++.also { pace.handed(frameAt) }
+                pace.drawn(frameAt)
+                if (pace.frame()) handed++.also { pace.spent() }
                 frameAt += FRAME
             }
         }
@@ -82,12 +83,12 @@ class HandOnTest {
         var now = 0L
         var frameAt = SLOW_FRAME
         while (now < FLOOD) {
-            if (pace.kept(now, now - now % TICK) == HandOn.At.NOW) handed++.also { pace.handed(now) }
+            if (pace.kept(now, now - now % TICK) == HandOn.At.NOW) handed++.also { pace.spent() }
             now += FLOOD_REPORT
             if (now >= frameAt) {
                 frames++
-                pace.drawn()
-                if (pace.frame()) handed++.also { pace.handed(frameAt) }
+                pace.drawn(frameAt)
+                if (pace.frame()) handed++.also { pace.spent() }
                 frameAt += SLOW_FRAME
             }
         }
@@ -96,8 +97,7 @@ class HandOnTest {
 
     /**
      * The window's thread behind a flood of events (smoke-model's portable check, 2026-11-30: 794 hand-ons in 359 frames
-     * drawn): what is kept goes with the frames the window draws, never between them as its thread comes free, nor again
-     * from the timer kept for a window that draws none.
+     * drawn): what is kept goes with the frames the window draws, never between them as its thread comes free.
      */
     @Test
     fun aFloodedWindowHandsOnOnlyWithTheFramesItDraws() {
@@ -107,13 +107,178 @@ class HandOnTest {
     }
 
     /**
+     * A window drawing far slower than its screen, as one off every screen or behind a flood of events draws, while a
+     * fast mouse moves: what is kept goes with its frames alone (smoke-model's window check, 205 hand-ons in 119 frames, 2026-12-10).
+     */
+    @Test
+    fun aWindowDrawingSlowerThanItsScreenHandsOnOnlyWithItsFrames() {
+        val pace = HandOn(SCREEN)
+        // The window has drawn at its own pace before the mouse moves, as the check's has since it opened.
+        (WARM_FRAMES downTo 1).forEach { pace.drawn(-it * WINDOW_FRAME) }
+        var handed = 0
+        var frames = 0
+        var now = 0L
+        var frameAt = WINDOW_FRAME
+        while (now < FLOOD) {
+            when (pace.kept(now, now)) {
+                HandOn.At.NOW -> handed++.also { pace.spent() }
+                HandOn.At.FRAME, HandOn.At.WAITING -> Unit
+            }
+            now += FLOOD_REPORT
+            if (now >= frameAt) {
+                frames++
+                pace.drawn(frameAt)
+                if (pace.frame()) handed++.also { pace.spent() }
+                frameAt += WINDOW_FRAME + (frames % 3) * JITTER
+            }
+        }
+        assertTrue(handed <= frames + 1, "$handed hand-ons in $frames frames drawn")
+    }
+
+    /**
+     * The same window's thread now and then busy for a few ms between two events of the flood, their stamps on a clock
+     * that ticks every 16 ms: a gap of a few ms is no rest, and nothing goes between its frames (smoke-model's window
+     * check, 67 hand-ons at once in 81 frames, 2026-12-10).
+     */
+    @Test
+    fun aBusyThreadBetweenTwoEventsOfAFloodIsNoRest() {
+        val pace = HandOn(SCREEN)
+        (WARM_FRAMES downTo 1).forEach { pace.drawn(-it * WINDOW_FRAME) }
+        var handed = 0
+        var frames = 0
+        var now = 0L
+        var frameAt = WINDOW_FRAME
+        while (now < FLOOD) {
+            when (pace.kept(now, now - now % TICK)) {
+                HandOn.At.NOW -> handed++.also { pace.spent() }
+                HandOn.At.FRAME, HandOn.At.WAITING -> Unit
+            }
+            now += if (now / FLOOD_REPORT % BUSY_EVERY == 0L) BUSY else FLOOD_REPORT
+            if (now >= frameAt) {
+                frames++
+                pace.drawn(frameAt)
+                if (pace.frame()) handed++.also { pace.spent() }
+                frameAt += WINDOW_FRAME
+            }
+        }
+        assertTrue(handed <= frames + 1, "$handed hand-ons in $frames frames drawn")
+    }
+
+    /**
+     * A press, which is never held back, takes what is kept with it between two frames; the frame after takes none of
+     * its own, and what came after the press goes with the frame after that (Support Wabeco's window check, a press's or
+     * a rest's hand-on on top of a frame's, 204 hand-ons in 199 frames, 2026-12-10).
+     */
+    @Test
+    fun aHandOnBeforeAPressIsTheFramesOwn() {
+        val pace = HandOn(SCREEN)
+        (WARM_FRAMES downTo 1).forEach { pace.drawn(-it * WINDOW_FRAME) }
+        var handed = 0
+        var frames = 0
+        var now = 0L
+        var frameAt = WINDOW_FRAME
+        var pressAt = PRESS_EVERY / 2
+        while (now < FLOOD) {
+            when (pace.kept(now, now)) {
+                HandOn.At.NOW -> handed++.also { pace.spent() }
+                HandOn.At.FRAME, HandOn.At.WAITING -> Unit
+            }
+            now += FLOOD_REPORT
+            if (now >= pressAt) {
+                // What is kept goes before the press, as the press itself does.
+                if (pace.waiting) handed++.also { pace.spent() }
+                pressAt += PRESS_EVERY
+            }
+            if (now >= frameAt) {
+                frames++
+                pace.drawn(frameAt)
+                if (pace.frame()) handed++.also { pace.spent() }
+                frameAt += WINDOW_FRAME
+            }
+        }
+        assertTrue(handed <= frames + 1, "$handed hand-ons in $frames frames drawn")
+    }
+
+    /**
+     * Every order the window's thread may take things in, on a heavy model's long, uneven frames: moves in bursts with
+     * rests between, the frame's hand-on run some ms after the frame as a task of its own, and presses and releases
+     * anywhere. Whatever went first, the hand-ons are at most one for each frame drawn, one more, and the presses and
+     * releases that sent what was kept ahead of its frame (Support Wabeco's window check, 186 hand-ons in 173 frames
+     * drawn for what was kept, 2 of them before a press, 2026-12-10).
+     */
+    @Test
+    fun anyOrderHandsOnAtMostOnceAFrameDrawn() {
+        repeat(ORDERS) { seed ->
+            val window = AnyOrder(Random(seed), HandOn(SCREEN))
+            window.run()
+            assertTrue(
+                window.handed <= window.frames + 1 + window.forced,
+                "order $seed: ${window.handed} hand-ons in ${window.frames} frames drawn, ${window.forced} before a press",
+            )
+        }
+    }
+
+    /** A window's thread taking moves, frames, their hand-ons and presses in the order [random] gives. */
+    private class AnyOrder(private val random: Random, private val pace: HandOn) {
+        var handed = 0
+        var forced = 0
+        var frames = 0
+        private var now = 0L
+        private var asked = false
+        private var frameAt = Long.MAX_VALUE
+        private var handAt = Long.MAX_VALUE
+
+        fun run() {
+            while (now < FLOOD) {
+                now += if (random.nextInt(BURST) == 0) random.nextLong(SCREEN, 4 * WINDOW_FRAME) else FLOOD_REPORT
+                if (now >= frameAt) drawn()
+                if (now >= handAt) handFrame()
+                if (random.nextInt(PRESS_ODDS) == 0 && pace.waiting) hand().also { forced++ }
+                when (pace.kept(now, now - now % TICK)) {
+                    HandOn.At.NOW -> hand()
+                    HandOn.At.FRAME -> ask()
+                    HandOn.At.WAITING -> Unit
+                }
+            }
+        }
+
+        private fun drawn() {
+            frames++
+            asked = false
+            frameAt = Long.MAX_VALUE
+            pace.drawn(now)
+            handAt = now + random.nextLong(0, HAND_GAP)
+        }
+
+        private fun handFrame() {
+            handAt = Long.MAX_VALUE
+            if (pace.frame()) {
+                hand()
+            } else if (pace.waiting || !pace.given) {
+                ask()
+            }
+        }
+
+        // Every hand-on asks for a frame, which gives it back.
+        private fun hand() {
+            handed++
+            pace.spent()
+            ask()
+        }
+
+        private fun ask() {
+            if (!asked) frameAt = now + HEAVY_FRAMES[random.nextInt(HEAVY_FRAMES.size)]
+            asked = true
+        }
+    }
+
+    /**
      * One window thread taking its queue in order: events made every [FLOOD_REPORT] for [FLOOD], each costing it
      * [EVENT]; a frame at each of the screen's, drawn when something waits for one; what a frame hands on posted behind
-     * it; and the late timer's tasks.
+     * it.
      */
     private class FloodedWindow(private val pace: HandOn) {
         private val queue = ArrayDeque<Item>()
-        private val timers = ArrayList<Long>()
         private var now = 0L
         private var nextEvent = 0L
         private var nextFrame = SCREEN
@@ -128,14 +293,13 @@ class HandOnTest {
         /** What came while the thread was busy joins its queue in the order it came; false once nothing more will. */
         private fun arrive(): Boolean {
             while (true) {
-                val due = listOfNotNull(nextEvent.takeIf { it < FLOOD }, nextFrame, timers.minOrNull()).min()
-                val nothingMore = nextEvent >= FLOOD && timers.isEmpty()
+                val due = listOfNotNull(nextEvent.takeIf { it < FLOOD }, nextFrame).min()
+                val nothingMore = nextEvent >= FLOOD
                 if (due > now && (queue.isNotEmpty() || nothingMore)) return queue.isNotEmpty()
                 now = maxOf(now, due)
                 when (due) {
                     nextEvent -> queue.addLast(Item.Event(nextEvent)).also { nextEvent += FLOOD_REPORT }
-                    nextFrame -> queue.addLast(Item.Frame).also { nextFrame += SCREEN }
-                    else -> queue.addLast(Item.Late).also { timers.remove(due) }
+                    else -> queue.addLast(Item.Frame).also { nextFrame += SCREEN }
                 }
             }
         }
@@ -147,29 +311,29 @@ class HandOnTest {
                     now += RENDER
                     frames++
                     waitingForFrame = false
-                    pace.drawn()
+                    pace.drawn(now)
                     queue.addLast(Item.Handing)
                 }
-                Item.Handing -> if (pace.frame()) hand()
-                Item.Late -> if (pace.late(now)) hand()
+                Item.Handing -> if (pace.frame()) {
+                    hand()
+                } else if (pace.waiting) {
+                    waitingForFrame = true
+                }
             }
         }
 
         private fun kept(came: Long) {
             now += EVENT
             when (pace.kept(now, came)) {
-                HandOn.At.NOW -> hand()
-                HandOn.At.FRAME -> {
-                    waitingForFrame = true
-                    timers += now + 2 * SCREEN
-                }
+                HandOn.At.NOW -> hand().also { waitingForFrame = true }
+                HandOn.At.FRAME -> waitingForFrame = true
                 HandOn.At.WAITING -> Unit
             }
         }
 
         private fun hand() {
             handed++
-            pace.handed(now)
+            pace.spent()
             now += DISPATCH
         }
     }
@@ -180,8 +344,6 @@ class HandOnTest {
         object Frame : Item
 
         object Handing : Item
-
-        object Late : Item
     }
 
     private companion object {
@@ -198,6 +360,26 @@ class HandOnTest {
         const val RENDER = 2_000_000L
         const val DISPATCH = 3_000_000L
         const val FLOOD = 1_000_000_000L
+
+        // A window drawing about 34 frames a second on that 240 Hz screen.
+        const val WINDOW_FRAME = 29_000_000L
+        const val WARM_FRAMES = 10L
+
+        // The thread busy 6 ms between two events, every 400 of them.
+        const val BUSY = 6_000_000L
+        const val BUSY_EVERY = 400L
+
+        // A press, and so a hand-on before it, every 100 ms.
+        const val PRESS_EVERY = 100_000_000L
+
+        // A heavy model's frames, long and uneven, in ns; and the frame's hand-on run 3 ms after it, as a task of its own.
+        val HEAVY_FRAMES = longArrayOf(16_000_000, 40_000_000, 120_000_000, 25_000_000, 180_000_000, 60_000_000, 90_000_000, 30_000_000)
+        const val HAND_GAP = 3_000_000L
+
+        // 500 orders; a rest every 2000 events or so; a press or release every 20000.
+        const val ORDERS = 500
+        const val BURST = 2_000
+        const val PRESS_ODDS = 20_000
 
         // The system clock's tick on Windows; a window drawing slower than its screen, 100 frames a second.
         const val TICK = 15_625_000L

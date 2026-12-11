@@ -272,9 +272,38 @@ data class Pipe(
     }
 
     override fun signedDistance(p: Vec3): Double = if (!varies) {
-        p.distanceTo(spine.point(spine.parameter(p))) - radius
+        p.distanceTo(centreFor(p)) - radius
     } else {
         nearestBall(p).let { p.distanceTo(spine.point(it)) - radiusAt(it) }
+    }
+
+    /**
+     * The centre of the ball nearest [p]: its spine's nearest point, or past the end of an open traced spine, that end
+     * carried straight on along its tangent to [p]'s plane square to it. Out there the pipe runs on as the cylinder its
+     * end's circle sweeps, as its normals there say ([normal] at the end's circle), the way a B-spline runs on along its
+     * slope past its side: the ball about the end alone would give each point a distance its normal does not follow.
+     */
+    internal fun centreFor(p: Vec3): Vec3 {
+        val t = spine.parameter(p)
+        val end = spine.point(t)
+        return pastEnd(t)?.let { way -> end + way * maxOf((p - end) dot way, 0.0) } ?: end
+    }
+
+    /** How far [p] lies past the end of an open traced spine, along its tangent there: nothing elsewhere. */
+    internal fun pastSpine(p: Vec3): Double = if (varies) {
+        0.0
+    } else {
+        val t = spine.parameter(p)
+        pastEnd(t)?.let { maxOf((p - spine.point(t)) dot it, 0.0) } ?: 0.0
+    }
+
+    /** The unit tangent out of an open traced spine at [t], where [t] is one of its ends: null elsewhere. */
+    private fun pastEnd(t: Double): Vec3? = (spine as? IntersectionCurve)?.takeIf { it.period == null }?.let { curve ->
+        when (t) {
+            0.0 -> -curve.derivative(t).normalized()
+            curve.trace.lengths.last() -> curve.derivative(t).normalized()
+            else -> null
+        }
     }
 
     override fun uRate(uv: Vec2, tangent: Vec3): Double {
@@ -446,6 +475,15 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
         super.extremes(axes, from, to)
     }
 
+    /** Of its extremes over a stretch, those that may reach past every point of it found yet ([ContactReach]). */
+    override fun outermost(axes: List<Vec3>, from: Double, to: Double): List<Double> = if (from < to) {
+        val reach = ContactReach(::point, tangentsMeasured(), ::chordTurn)
+        val pieces = pieces(from to to)
+        axes.flatMap { reach.along(it, pieces) }.filter { it > from && it < to }
+    } else {
+        super.outermost(axes, from, to)
+    }
+
     /**
      * The parameters between [from] and [to] where a plane of [normal], [offset] its signed distance, may be crossed:
      * the ends of each stretch that reaches near the plane and where the contact turns back along [normal] within it.
@@ -527,9 +565,21 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
      * comes to filling the hollow; one over a ridge is shrunk, to nothing where the ridge is as sharp as the ball.
      */
     internal fun pieces(over: Pair<Double, Double>? = null): List<Triple<Double, Double, Double>> =
-        bounded.firstOrNull { it.first == over }?.second ?: boundedPieces(over).also { found ->
+        bounded.firstOrNull { it.first == over }?.second ?: over?.let(::keptOver) ?: boundedPieces(over).also { found ->
             bounded = (listOf(over to found) + bounded).take(PIECES_KEPT)
         }
+
+    /**
+     * The pieces of a kept stretch holding all of [over], cut to it: a piece's bend bounds its every part, so a box of a
+     * part of an edge reads its edge's pieces and bounds none anew.
+     */
+    private fun keptOver(over: Pair<Double, Double>): List<Triple<Double, Double, Double>>? {
+        val (from, to) = over
+        val kept = bounded.firstOrNull { (span, _) -> span != null && span.first <= from && to <= span.second } ?: return null
+        return kept.second.filter { it.second > from && it.first < to }.map { (low, high, bend) ->
+            Triple(maxOf(low, from), minOf(high, to), bend)
+        }
+    }
 
     // The pieces of the last few stretches asked: an edge's own stretch is asked again by every scan across its face.
     @Volatile

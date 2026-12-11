@@ -22,6 +22,7 @@ import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.evaluation.makerOf
+import dittocad.viewport.Picking
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -48,6 +49,16 @@ class HandlesTest {
     )
 
     private fun distanceOf(feature: FeatureId) = (sample.part.feature(feature).definition as ExtrudeFeature).distance
+
+    @Test
+    fun aFaceHandleOnAFaceTheEyeCannotSeeIsLeftOut() {
+        val aim = Aim(sample.view.shown, Picking(sample.view.shown), sample.view.camera, 1600 to 1000, 8f)
+        val all = handles()
+        val seen = aim.inSight(all, 34f).map { it.name }
+        assertTrue(HandleName.DISTANCE in seen, "the plate's top is seen: $seen")
+        assertTrue(HandleName.START !in seen, "its underside is hidden by the plate itself: $seen")
+        assertTrue(seen.size < all.size)
+    }
 
     @Test
     fun everyFaceOfARectangleExtrusionHasAHandle() {

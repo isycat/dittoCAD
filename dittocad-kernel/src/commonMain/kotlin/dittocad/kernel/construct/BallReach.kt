@@ -6,6 +6,7 @@ import dittocad.kernel.geometry.gradient
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.facesCalledAny
 import kotlin.math.abs
 import kotlin.math.sign
 
@@ -48,7 +49,7 @@ internal object BallReach {
             round.face != ball.name && body.facesCalled(round.face).any { it.edges.any(ball.edges::contains) }
         }
         val names = beside.flatMap { it.sides.first + it.sides.second }.toSet()
-        val faces = body.faces.filter { it.name in names }
+        val faces = body.facesCalledAny(names)
         val off = { face: Face -> abs(abs(face.surface.signedDistance(sphere.frame.origin)) - sphere.radius) > sphere.radius * OFF }
         return faces.takeIf { it.size >= CORNER && it.none(off) }
     }

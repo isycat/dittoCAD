@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.test.Test
@@ -23,8 +24,8 @@ import kotlin.test.assertTrue
 
 /**
  * A number too long for its value box never vanishes or is cut off (owner, 2026-11-20: the point tool's x, y and z
- * boxes showed empty): it is drawn smaller to fit, else rounded with "…" until it takes the keyboard, and the box keeps
- * its width whatever it holds.
+ * boxes showed empty), nor is drawn smaller than any other (owner, 2026-12-09): it is rounded to the document's places,
+ * then with "…", until it takes the keyboard, and the box keeps its width whatever it holds.
  */
 @OptIn(ExperimentalTestApi::class)
 class ValueFitTest {
@@ -51,7 +52,7 @@ class ValueFitTest {
             waitForIdle()
             check(value)
         }
-        // Typed in, it is whole, smaller, the rest of it scrolled to; let go, it fits again.
+        // Typed in, it is whole, the rest of it scrolled to; let go, it fits again.
         box("x").performClick()
         waitForIdle()
         values = listOf("-34.64101615137755 mm", "12.5 mm", "10 mm")
@@ -59,7 +60,10 @@ class ValueFitTest {
         assertTrue(inked(empty.getValue("x"), box("x").captureToImage().toPixelMap()).size > INK)
     }
 
-    /** The shared value field itself: what it lays out never runs wider than the room its box leaves the text. */
+    /**
+     * The shared value field itself, as narrow as a value's box goes: what it lays out never runs wider than the room its
+     * box leaves the text.
+     */
     @Test
     fun theValueFieldLaysItsTextOutWithinItsBox() = uiTest {
         var value by mutableStateOf(TextFieldValue(""))
@@ -72,7 +76,7 @@ class ValueFitTest {
             }
         }
         val room = with(density) { (BOX - FIELD_INSET * 2).roundToPx() }
-        LONG.forEach { written ->
+        (LONG - HUGE + "-98765432.87654").forEach { written ->
             value = TextFieldValue(written)
             waitForIdle()
             val width = checkNotNull(laid).let { it.getLineRight(0) - it.getLineLeft(0) }
@@ -80,11 +84,40 @@ class ValueFitTest {
         }
     }
 
+    /** Every value's box draws its text at the one size values have, however long the value (owner, 2026-12-09). */
     @Test
-    fun aPlainNumberIsRoundedFewerAndFewerDecimalsMarkedAsCutShort() {
-        assertEquals(listOf("-17.32…", "-17.3…", "-17…"), shortenings("-17.320").toList())
-        assertEquals("34.6…mm", shortenings("34.64101615137755mm").toList()[12])
-        assertEquals(listOf("123456789…", "1.235E+8…", "1.23E+8…", "1.2E+8…", "1E+8…"), shortenings("123456789.0").toList().takeLast(5))
+    fun everyValueIsDrawnAtOneSize() = uiTest {
+        var value by mutableStateOf(TextFieldValue(""))
+        val sizes = mutableSetOf<TextUnit>()
+        var wanted: TextUnit? = null
+        setContent {
+            DittoTheme {
+                wanted = FieldLook().ofValue().style().fontSize
+                Box(Modifier.width(BOX)) {
+                    Field(value, { value = it }, Modifier.fillMaxWidth(), FieldLook().ofValue(), onTextLayout = {
+                        sizes += it.layoutInput.style.fontSize
+                    })
+                }
+            }
+        }
+        LONG.forEach { written ->
+            value = TextFieldValue(written)
+            waitForIdle()
+        }
+        assertEquals(setOf(checkNotNull(wanted)), sizes, "the sizes values were drawn at")
+    }
+
+    @Test
+    fun aPlainNumberIsRoundedToTheDocumentsPlacesThenFewerMarkedAsCutShort() {
+        assertEquals(listOf("-17.3", "-17…"), shortenings("-17.320", 1).toList())
+        assertEquals(listOf("80.1235°", "80.123…°", "80.12…°", "80.1…°", "80…°"), shortenings("80.123456°", 4).toList())
+        assertEquals("80.1235 deg", shortenings("80.123456 deg", 4).first())
+        assertEquals("-9.1", shortenings("-9.100004", 4).first(), "its noughts dropped as the app drops them")
+        assertEquals(listOf("-17…"), shortenings("-17.3", 4).toList(), "a number within the document's places is marked where it is cut")
+        assertEquals("34.6…mm", shortenings("34.64101615137755mm", 4).toList()[3])
+        assertEquals("35…", shortenings("34.64101615137755 mm", 4).last(), "a length in the length unit goes without it last")
+        assertEquals("80…°", shortenings("80.123456°", 4).last(), "an angle keeps its sign")
+        assertEquals(listOf("123456789…", "1.235E+8…", "1.23E+8…", "1.2E+8…", "1E+8…"), shortenings("123456789.0", 1).toList().takeLast(5))
         assertEquals(emptyList(), shortenings("width * 2").toList(), "an expression is never rounded")
     }
 
@@ -107,7 +140,7 @@ class ValueFitTest {
             val rounded = (decimals - 1 downTo 0).map { value.setScale(it, java.math.RoundingMode.HALF_UP).toPlainString() }
             val long = value.abs() >= java.math.BigDecimal.TEN.pow(4)
             val figures = if (long) (4 downTo 1).map { value.round(java.math.MathContext(it)).toString() } else emptyList()
-            assertEquals((rounded + figures).map { "$it…" }, shortenings(whole).toList(), whole)
+            assertEquals((rounded + figures).map { "$it…" }, shortenings(whole, decimals).toList(), whole)
         }
     }
 
@@ -123,11 +156,14 @@ class ValueFitTest {
         const val SEED = 11
         const val CASES = 2000
         val PANEL = 300.dp
-        val BOX = 68.dp
+        val BOX = VALUE_LEAST
         val AXES = listOf("x", "y", "z")
-        val LONG = listOf("1", "-1234.5678", "34.64101615137755 mm", "-17.320508075688775", "123456789.123", "-98765432109.87654")
+        const val HUGE = "-98765432109.87654"
+        val LONG = listOf("1", "-1234.5678", "34.64101615137755 mm", "-17.320508075688775", "123456789.123", HUGE)
         const val ALIKE = 0.3f
-        const val INK = 4
+
+        // More columns than a stray edge: a "1" in the theme's font inks four.
+        const val INK = 2
         const val EDGE = 2
     }
 }

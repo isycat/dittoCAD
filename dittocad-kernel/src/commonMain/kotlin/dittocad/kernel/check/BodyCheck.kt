@@ -411,6 +411,15 @@ object BodyCheck {
     private fun handedOut(body: Body, tasks: Tasks, kept: Kept): List<Alone> =
         tasks.all(body.faces.filterNot { it in kept.faces }.map { face -> { face.alone } })
 
+    /** The [faces] of a solid but [fresh]: told whether it holds one of them by [fresh] alone, walked only if asked to. */
+    private class AllBut(private val faces: List<Face>, private val fresh: Set<Face>) : AbstractSet<Face>() {
+        override val size: Int get() = faces.size - fresh.size
+
+        override fun contains(element: Face): Boolean = element !in fresh
+
+        override fun iterator(): Iterator<Face> = faces.asSequence().filter { it !in fresh }.iterator()
+    }
+
     /**
      * What a solid made from others, [before], kept of them as it was: the very [faces] of one of them, whose own check finds of the
      * new solid what it found of that one, so nothing new; and whether each of its shells [faces the same way] as the
@@ -418,6 +427,7 @@ object BodyCheck {
      * holding a face as it was, turned as it was, faces out where the shell that face came from did. A shell is asked
      * so where the solid it came from has as many shells, as voids in it stay voids.
      */
+
     private class Kept(val before: List<Body>, val faces: Set<Face>, val facesTheSameWay: Boolean) {
         /**
          * The faces of [body] whose edges may cross where those of the face it came from did not: each but those kept
@@ -433,8 +443,13 @@ object BodyCheck {
 
         companion object {
             fun of(result: Body, operands: List<Body>): Kept {
+                if (operands.isEmpty()) return Kept(operands, emptySet(), facesTheSameWay = false)
+                return carried(result, operands) ?: found(result, operands)
+            }
+
+            // What [result] kept, found by looking for each of its faces among those of [operands].
+            private fun found(result: Body, operands: List<Body>): Kept {
                 val nothing = Kept(operands, emptySet(), facesTheSameWay = false)
-                if (operands.isEmpty()) return nothing
                 // A face made again on the same surface, the same way round, with the same loops, is the face as it was.
                 // Faces and edges are each equal to themselves alone: a face is looked for among those of its first edge.
                 val whole = HashMap<Face, Body>()
@@ -462,6 +477,28 @@ object BodyCheck {
                     shell.firstNotNullOfOrNull { sources[it] }?.let { it.shells.size == result.shells.size } == true
                 }
                 return Kept(operands, sources.keys, sameWay)
+            }
+
+            /**
+             * What [result] kept of the one solid it was made from, where it was made by changing a few of that solid's
+             * faces ([Body.Descent]): every face but those made, and of those, each made again just as a face it
+             * replaced was, found among the faces of its first edge. The rest of the solid is not gone over.
+             */
+            private fun carried(result: Body, operands: List<Body>): Kept? {
+                val operand = operands.singleOrNull() ?: return null
+                val descent = result.descent?.takeIf { it.from === operand.answers } ?: return null
+                val added = descent.added ?: return null
+                val across = operand.facesOf
+                val fresh = added.filterTo(HashSet()) { face ->
+                    val first = face.loops.firstOrNull()?.coedges?.firstOrNull()?.edge
+                    first == null || across[first].orEmpty().none { old ->
+                        old === face || (old.surface === face.surface && old.forward == face.forward && old.loops == face.loops)
+                    }
+                }
+                val faces = AllBut(result.faces, fresh)
+                if (faces.isEmpty()) return Kept(operands, emptySet(), facesTheSameWay = false)
+                val sameWay = operand.shells.size == result.shells.size && result.shells.all { shell -> shell.any { it !in fresh } }
+                return Kept(operands, faces, sameWay)
             }
         }
     }

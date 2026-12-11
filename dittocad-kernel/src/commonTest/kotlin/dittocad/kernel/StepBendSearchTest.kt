@@ -48,8 +48,13 @@ class StepBendSearchTest {
         val tried = TracingWork.stepLengths - lengths
         val searched = TracingWork.bendSearches - searches
         assertEquals(2, (met as SurfaceIntersection.Curves).curves.size, "two loops")
-        // The rest of the walk, each step's curvature and the seeds, searches for the bend about as many times again as
-        // lengths are tried: with each length searched for as well, 3974 searches over 1656 lengths.
-        assertTrue(tried > 0 && searched < 2 * tried, "$searched searches for the bend over $tried lengths of a step tried")
+        // The rest of the walk, each step's curvature and the seeds, searches for the bend 1994 times: with each length
+        // searched for as well, 3974 times over the 1656 lengths tried then. Each step now tries a length or two, from
+        // twice the step before, 382 in all, and the searches are the same 1994: a length tried searches for none.
+        assertTrue(tried > 0 && searched <= SEARCHES, "$searched searches for the bend over $tried lengths of a step tried")
+    }
+
+    private companion object {
+        const val SEARCHES = 2_000
     }
 }

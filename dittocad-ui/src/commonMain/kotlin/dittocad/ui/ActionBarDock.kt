@@ -13,7 +13,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DragIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -109,10 +108,7 @@ private fun RowScope.PartActions(workspace: Workspace, session: Session) {
     if (actions.isEmpty()) return
     SideEffect { PanelWork.actions++ }
     if (making) {
-        VerticalDivider(
-            Modifier.height(DIVIDER).padding(horizontal = 4.dp),
-            color = MaterialTheme.colorScheme.outlineVariant,
-        )
+        UprightRule()
     }
     Row(Modifier.testTag(SELECTION_ACTIONS), verticalAlignment = Alignment.CenterVertically) {
         actions.forEach { offer ->
@@ -200,4 +196,3 @@ val ACTION_BAR_HEIGHT = 48.dp
 private val MOVE: String get() = Language.spoken.move()
 private val GRIP_WIDTH = 20.dp
 private val GRIP_ICON = 20.dp
-private val DIVIDER = 28.dp

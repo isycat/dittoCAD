@@ -652,7 +652,7 @@ private fun kahn(needs: Map<OrderStep, Set<OrderStep>>, precedence: Comparator<O
 }
 
 /** A binary heap: the least item by [comparator] taken first, each push and pop costing the logarithm of its size. */
-private class Heap<T>(private val comparator: Comparator<T>) {
+internal class Heap<T>(private val comparator: Comparator<T>) {
     private val items = ArrayList<T>()
 
     fun isNotEmpty(): Boolean = items.isNotEmpty()

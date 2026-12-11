@@ -84,6 +84,9 @@ enum class FileForm(
         val OPENED: List<String> =
             entries.filter { it.opens }.flatMap { listOfNotNull(it.extension, STP.takeIf { _ -> it == STEP }) }
 
+        /** The extensions a whole document is saved with, its own first: .dittocad, .stepx, and STEP's two spellings. */
+        val SAVED_AS_EXTENSIONS: List<String> = listOf(PART, STEPX, STEP).map { it.extension } + STP
+
         /** The form a file named [name] is in, by its extension; a part's when it has none dittoCAD knows. */
         fun of(name: String): FileForm = name.substringAfterLast('.', "").lowercase().let { extension ->
             if (extension == STP) STEP else entries.firstOrNull { it.extension == extension } ?: PART
@@ -443,8 +446,8 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         }
     }
 
-    /** Whether the file at [place] is a project's own file or a piece of one, which is saved back as part of its project. */
-    internal fun inProject(place: String?): Boolean = place != null && (place in projects || place in pieces)
+    /** The files that are a project's own or a piece of one, each saved back as part of its project. */
+    internal val inProjects: Set<String> get() = projects + pieces.keys
 
     /**
      * Saves [session] where it came from, as Save does, a project or a piece of one too, and returns once it is written:
@@ -534,15 +537,15 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
      * [document] as a STEP file, evaluated afresh away from the window, so the file is the document as it now stands; what
      * the file leaves out is said, never left to be found later.
      */
-    private suspend fun stepOf(document: Document, title: String, embed: Boolean): String = try {
-        writeStep(document, title, Clock.System.now().toString(), embed).also { written ->
-            if (written.losses.isNotEmpty()) {
-                workspace.notices.notify(workspace.shown, Notice("$title: " + written.losses.joinToString("; "), failed = false))
+    private suspend fun stepOf(document: Document, title: String, embed: Boolean): String =
+        stepWritten(document, title, embed).also { (_, losses) ->
+            if (losses.isNotEmpty()) {
+                workspace.notices.notify(
+                    workspace.shown,
+                    Notice("$title: " + losses.joinToString("; "), failed = false),
+                )
             }
-        }.text
-    } catch (unwritable: StepException) {
-        throw FileFailure("$title could not be written as STEP: ${unwritable.message}", unwritable)
-    }
+        }.first
 
     /** [document]'s volumes, of [parts] or of every part, meshed in [form] as [settings] say, evaluated afresh away from the window. */
     private suspend fun meshOf(
@@ -790,6 +793,25 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
 
     private suspend fun read(file: OpenedFile, asked: TimeSource.Monotonic.ValueTimeMark, reading: Tab.Reading) {
         openingName = file.name
+        val (document, place, notice, solids) = documentRead(file) ?: return
+        // The new tab shows how its making and meshing go from here.
+        opening = false
+        openingName = null
+        val session = sessionOf(document, place, file.name, OpenStart(file.name, asked, asked.elapsedNow(), workspace.opened), solids)
+        workspace.replace(reading, Tab.Part(session))
+        readOn(session)
+        // How the file was read is the new tab's to tell, and nothing went wrong.
+        notice?.let { workspace.notices.notify(Tab.Part(session), Notice(it, failed = false)) }
+        (place ?: file.place)?.let(::remember)
+    }
+
+    /**
+     * What [file] holds, read as Open reads it in whatever form it is: its document, the place it is saved back to (none
+     * where only its geometry is read, or it is imported), what the reading has to tell, and the solids a STEP file's
+     * reading read. A .step carrying a document asks whether it opens as that document unless [asking] is false, which
+     * opens it so; null where the user cancels.
+     */
+    private suspend fun documentRead(file: OpenedFile, asking: Boolean = true): DocumentRead? {
         var notice: String? = null
         // The solids a STEP file's reading read, for the tab's evaluations to take rather than read again.
         var solids: Evaluator? = null
@@ -813,8 +835,8 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
             FileForm.STEP, FileForm.STEPX -> {
                 var opened = readStep(file)
                 // A .step that carries a document, as one renamed from .stepx to publish it, opens as either (report 299).
-                if (file.form == FileForm.STEP && opened.embedded) {
-                    val asDocument = workspace.stepOpenings.ask(file.name) ?: return
+                if (file.form == FileForm.STEP && opened.embedded && asking) {
+                    val asDocument = workspace.stepOpenings.ask(file.name) ?: return null
                     if (!asDocument) opened = readStep(file, asDocument = false)
                 }
                 notice = opened.notice
@@ -823,26 +845,28 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
                 opened.document to file.place?.takeIf { opened.embedded }
             }
         }
-        // The new tab shows how its making and meshing go from here.
-        opening = false
-        openingName = null
-        val session = sessionOf(document, place, file.name, OpenStart(file.name, asked, asked.elapsedNow(), workspace.opened), solids)
-        workspace.replace(reading, Tab.Part(session))
-        readOn(session)
-        // How the file was read is the new tab's to tell, and nothing went wrong.
-        notice?.let { workspace.notices.notify(Tab.Part(session), Notice(it, failed = false)) }
-        (place ?: file.place)?.let(::remember)
+        return DocumentRead(document, place, notice, solids)
     }
 
+    /** The document a crash copy [file] keeps, in the form it was kept in ([documentBytes]). */
+    internal suspend fun keptDocument(file: OpenedFile): Document = checkNotNull(documentRead(file, asking = false)).document
+
+    /** A file's document as read ([documentRead]). */
+    private data class DocumentRead(val document: Document, val place: String?, val notice: String?, val solids: Evaluator?)
+
     /**
-     * The dittoCAD document [file] holds, a project's or a piece of one too, as a session not yet shown, read as Open reads
-     * it: what the editor module host opens as a document ([DocumentType]).
+     * The document [file] holds, in any form dittoCAD opens, a project's or a piece of one too, as a session not yet shown,
+     * read as Open reads it: what the editor module host opens as a document ([DocumentType]); null where the user cancels.
+     * A crash copy ([kept]) is dittoCAD's own and is read as the document it carries, never asked about.
      */
-    internal suspend fun sessionOf(file: OpenedFile): Session {
+    internal suspend fun sessionOf(file: OpenedFile, kept: Boolean = false): Session? {
         val asked = TimeSource.Monotonic.markNow()
-        val (document, place) = documentOf(file)
-        return sessionOf(document, place, file.name, OpenStart(file.name, asked, asked.elapsedNow(), workspace.opened), solids = null)
-            .also { (place ?: file.place)?.let(::remember) }
+        val (document, place, notice, solids) = documentRead(file, asking = !kept) ?: return null
+        return sessionOf(document, place, file.name, OpenStart(file.name, asked, asked.elapsedNow(), workspace.opened), solids)
+            .also { session ->
+                notice?.let { workspace.notices.notify(Tab.Part(session), Notice(it, failed = false)) }
+                if (!kept) (place ?: file.place)?.let(::remember)
+            }
     }
 
     private fun sessionOf(document: Document, place: String?, name: String, opening: OpenStart, solids: Evaluator?): Session =
@@ -878,7 +902,8 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
     /** What a file at [place] is called on its tab while it is read: its name, without its folder or extension. */
     private fun nameOfPlace(place: String): String = place.substringAfterLast('/').substringAfterLast('\\').substringBeforeLast('.')
 
-    private fun remember(place: String, keep: Boolean = true) {
+    /** Notes [place] among the files used lately, as opening or saving it does; [keep] false takes it off. */
+    internal fun remember(place: String, keep: Boolean = true) {
         recent = ((if (keep) listOf(place) else emptyList()) + recent.filterNot { it == place }).take(RECENT_FILES)
         preferences[RECENT] = recent.joinToString("\n").ifEmpty { null }
     }
@@ -887,4 +912,21 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         const val RECENT = "files.recent"
         const val RECENT_FILES = 10
     }
+}
+
+/** [document], called [title], as STEP text, carrying the document where [embed]; with what STEP leaves out of the geometry. */
+private suspend fun stepWritten(document: Document, title: String, embed: Boolean): Pair<String, List<String>> = try {
+    writeStep(document, title, Clock.System.now().toString(), embed).let { it.text to it.losses }
+} catch (unwritable: StepException) {
+    throw FileFailure("$title could not be written as STEP: ${unwritable.message}", unwritable)
+}
+
+/**
+ * [document], called [title], as a file in [form] that holds it whole, as the editor module host's Save, Save as and crash
+ * copies write it: a .dittocad, or STEP carrying the document; with what STEP leaves out of the geometry.
+ */
+internal suspend fun documentBytes(document: Document, title: String, form: FileForm): Pair<ByteArray, List<String>> = when (form) {
+    FileForm.PART -> DocumentFormat.encode(document).encodeToByteArray() to emptyList()
+    FileForm.STEP, FileForm.STEPX -> stepWritten(document, title, embed = true).let { (text, losses) -> text.encodeToByteArray() to losses }
+    else -> throw FileFailure("a document is saved as ${SAVED_AS.joinToString { ".${it.extension}" }}, never .${form.extension}")
 }

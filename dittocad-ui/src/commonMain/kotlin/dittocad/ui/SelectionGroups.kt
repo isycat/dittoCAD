@@ -6,12 +6,29 @@ import androidx.compose.material.icons.outlined.Filter1
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dittocad.model.document.ElementId
+import dittocad.model.document.FeatureId
 import dittocad.model.document.PartId
 import dittocad.model.document.SavedGroup
 import dittocad.model.document.SavedPick
 
-/** A selection kept under a number to pick again (docs/ux-standards.md §7), and the name the user gave it, if any. */
-data class SelectionGroup(val picked: Selection, val name: String? = null)
+/**
+ * A selection kept under a number to pick again (docs/ux-standards.md §7), the name the user gave it, if any, and the
+ * edit context it was set in, whose drawing its picks are found in.
+ */
+data class SelectionGroup(val picked: Selection, val name: String? = null, val setIn: EditContext = EditContext.PART)
+
+/**
+ * An edit context: the part, in the element [element] (null for the part itself) with the feature [operation] open in
+ * its own context, if any; or, where [inPart] is false, the document looked at whole. Each draws its own faces, so a
+ * pick is found again only in the context it was made in.
+ */
+data class EditContext(val inPart: Boolean, val element: ElementId?, val operation: FeatureId?) {
+    companion object {
+        /** The part itself, nothing entered in it. */
+        val PART = EditContext(inPart = true, element = null, operation = null)
+    }
+}
 
 /**
  * The selection groups of each part, by number, as an RTS game keeps groups of units, and the group selected now, whose
@@ -39,14 +56,17 @@ class SelectionGroups {
     /** Whether [part] has saved groups still to find in its model. */
     internal fun waiting(part: PartId): Boolean = part in pending
 
-    /** Finds [part]'s saved groups through [found], their picks in its model now; a group none of which is there goes. */
-    internal fun find(part: PartId, found: (List<SavedPick>) -> Selection) {
+    /**
+     * Finds [part]'s saved groups through [found], their picks in its model now as [context] draws it; a group none of
+     * which is there goes.
+     */
+    internal fun find(part: PartId, context: EditContext, found: (List<SavedPick>) -> Selection) {
         val waiting = pending[part] ?: return
         pending = pending - part
         waiting.forEach { group ->
             found(group.picks).takeIf { it != Selection.Empty }?.let {
                 held =
-                    held + (part to (of(part) + (group.number to SelectionGroup(it, group.name))))
+                    held + (part to (of(part) + (group.number to SelectionGroup(it, group.name, context))))
             }
         }
     }
@@ -65,15 +85,27 @@ class SelectionGroups {
         held = if (groups.isEmpty()) held - part else held + (part to groups)
     }
 
-    /** Lets each of [part]'s groups follow an edit as the selection does, through [again]; a group left with nothing goes. */
-    internal fun follow(part: PartId, again: (Selection) -> Selection) {
+    /**
+     * Lets each of [part]'s groups set in [context], the one open, follow an edit as the selection does, through [again];
+     * a group left with nothing goes. A group set in another context is found in what that context draws, which is not
+     * drawn now: it is kept as it is, and follows the next time its context is open.
+     */
+    internal fun follow(part: PartId, context: EditContext, again: (Selection) -> Selection) {
         of(part).forEach { (number, group) ->
+            if (group.setIn != context) return@forEach
             val picked = again(group.picked)
             if (picked !=
                 group.picked
             ) {
                 put(part, number, if (picked == Selection.Empty) null else group.copy(picked = picked), byUser = false)
             }
+        }
+    }
+
+    /** Moves each of [part]'s groups whose context an edit took away ([there] false) to the part itself, to be found in it. */
+    internal fun rehome(part: PartId, there: (EditContext) -> Boolean) {
+        of(part).forEach { (number, group) ->
+            if (!there(group.setIn)) put(part, number, group.copy(setIn = EditContext.PART), byUser = false)
         }
     }
 
@@ -119,7 +151,9 @@ fun Session.groupOf(number: Int): SelectionGroup? = view.groups.of(active)[numbe
 /**
  * Selects group [number], replacing the selection, or with [adding] adding it where the two can be picked together;
  * selecting the group selected already frames the view on it, first entering the lowest edit context that holds all it
- * holds where another is open ([enterContextOf]; owner, 2026-12-02).
+ * holds where another is open ([enterContextOf]; owner, 2026-12-02). A group set in an edit context other than the one
+ * open is selected by entering that context first, its picks found in what it draws ([enterSetContextOf]), and alone:
+ * picks of two contexts are never picked together.
  */
 fun Session.selectGroup(number: Int, adding: Boolean = false) {
     val group = groupOf(number) ?: return
@@ -129,9 +163,10 @@ fun Session.selectGroup(number: Int, adding: Boolean = false) {
             enterContextOf(group.picked)
             view.frameSelection()
         }
-        adding -> view.select(joined(view.selection, group.picked))
+        adding && (group.setIn == view.context || view.operation != null) -> view.select(joined(view.selection, group.picked))
         else -> {
-            view.select(group.picked)
+            enterSetContextOf(number)
+            view.select(groupOf(number)?.picked ?: return)
             groups.chosen = number
         }
     }
@@ -146,7 +181,7 @@ fun Session.setGroup(number: Int) {
         if (groups.chosen == number) groups.chosen = null
         return
     }
-    groups.put(active, number, SelectionGroup(picked, groupOf(number)?.name))
+    groups.put(active, number, SelectionGroup(picked, groupOf(number)?.name, view.context))
     groups.chosen = number
 }
 
@@ -193,8 +228,8 @@ fun Session.saving(): dittocad.model.document.Document = document.copy(groups = 
 /** Finds the selection groups of the part being edited, as the document was saved with them, in its model now. */
 internal fun PartView.findGroups() {
     if (!groups.waiting(session.active)) return
-    val scene = shown
+    val scene = drawing.whole
     if (drawing.every.isEmpty()) return
     val pickables by lazy { Pickables(scene) }
-    groups.find(session.active) { picks -> selectionOf(picks, scene) { pickables } }
+    groups.find(session.active, context) { picks -> selectionOf(picks, scene) { pickables } }
 }

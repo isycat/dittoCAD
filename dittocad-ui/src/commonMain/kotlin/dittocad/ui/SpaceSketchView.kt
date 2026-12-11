@@ -679,7 +679,7 @@ fun SpaceSketchOverlay(session: Session, camera: () -> Camera, width: Int, heigh
             mode.spacePlane != null -> ON_FACE_PLANE
             else -> IN_3D
         }
-        val banner = measurer.measure(said, TextStyle(color = colors.primary, fontSize = LABEL_SIZE))
+        val banner = measurer.measure(labelText(said), TextStyle(color = colors.primary, fontSize = LABEL_SIZE))
         drawOutlinedText(banner, Offset((size.width - banner.size.width) / 2f, BANNER_TOP.toPx()))
         val aim = mode.spaceAim ?: return@Canvas
         val from = mode.chainedFrom?.let { points[it] }
@@ -697,7 +697,7 @@ fun SpaceSketchOverlay(session: Session, camera: () -> Camera, width: Int, heigh
             mode.typed?.let { "$it|" } ?: from?.takeIf { snap != SpaceSnap.Free }?.let { Units.shown.length(it.distanceTo(aim.at)) },
         ).joinToString("  ")
         if (words.isNotEmpty()) {
-            val layout = measurer.measure(words, TextStyle(color = guide, fontSize = LABEL_SIZE))
+            val layout = measurer.measure(labelText(words), TextStyle(color = guide, fontSize = LABEL_SIZE))
             drawOutlinedText(layout, landing + Offset(LABEL_OFF.toPx(), LABEL_OFF.toPx()))
         }
     }

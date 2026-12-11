@@ -39,8 +39,10 @@ import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.construct.SweepPath
 import dittocad.kernel.construct.pieces
+import dittocad.kernel.diagnostics.DroppedException
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.diagnostics.whileStillWanted
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.forgetLately
@@ -55,6 +57,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.EdgeChains
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.facesAnsweringAny
 import dittocad.kernel.topology.keptOrCarried
 import dittocad.kernel.topology.renamed
 import dittocad.kernel.topology.transformed
@@ -471,7 +474,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
     val did = Did()
     private val orders = Orders(did)
     private val steps = Steps()
-    private val skips = Skips(tolerance, steps)
+    private val skips = Skips(tolerance, steps) { ++states }
     private var states = 0
 
     val instructionsBuilt: Int get() = instructions.builds + did.builtAhead
@@ -517,14 +520,17 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             since.edited(part, parameters.mapValues { it.value.key }, chains.orEmpty(), ::referencedNames)
                 ?.let { ahead(part, it, shared, links, superseded) }
         }
+        // The kernel's deep loops ask the request too, so a superseded feature stops within one step of its work.
         return try {
-            // Cuts are held back once: where that does not come to what the order makes, every step goes in its place.
-            try {
-                evaluated(run(passing), scope, ready, change)
-            } catch (expected: OutOfPlace) {
-                evaluated(run(false), scope, ready, change)
+            whileStillWanted({ !superseded() }) {
+                // Cuts are held back once: where that does not come to what the order makes, every step goes in its place.
+                try {
+                    evaluated(run(passing), scope, ready, change)
+                } catch (expected: OutOfPlace) {
+                    evaluated(run(false), scope, ready, change)
+                }
             }
-        } catch (expected: Superseded) {
+        } catch (expected: DroppedException) {
             upkeep.keepAlso(consulted)
             instructions.stopRun()
             null
@@ -595,18 +601,40 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val ordered = orders.of(run.part, null, run::faceMakersOf, edited) { run.solver.shapesReadOf(it.id) }
         linksOrdered = run.links
         val resumed = carried?.takeIf { it.standsFor(run, ordered, begun) }
+        // Else the features edited since the last evaluation that went through every step, with what reads them, alone.
+        wholeTaken(run, ordered, begun, resumed)?.let { return it }
         val ledger = resumed?.ledger(Lineage(steps)) ?: Ledger(Lineage(steps)).also { ledger ->
             carried = null
             ledger.outcomes.putAll(begun.outcomes)
             ledger.problems += begun.problems
             ledger.used += begun.used
+            // Gone through from the first step, what each step sees is noted for the edits to come.
+            ledger.later = Later()
         }
         resumed?.restore(run)
         // A step edited may be edited again: what was made before it is carried on for that, where nothing else changed.
         val carrying = if (resumed == null && change is Change.One && carries(run, change.feature, lender != null)) change.feature else null
         val going = skips.going(resumed, ordered)
-        ledger.scope(null, run, top = Top(ordered, resumed?.at ?: 0, carrying, begun, going?.let { it::edited }))
-        return going?.ended(ledger, run) ?: ledger
+        val from = resumed?.at ?: 0
+        ledger.scope(null, run, top = Top(ordered, from, carrying, begun, going?.let { it::edited }))
+        return going?.ended(ledger, run, { taken, feature -> taken.again(feature, run) }) {
+            ledger.scope(null, run, top = Top(ordered, from + 1, null, begun))
+        } ?: ledger.also { if (resumed == null) skips.keepWhole(run, ordered, begun, it) }
+    }
+
+    /**
+     * The scope's ledger of [run] taken from the last evaluation that went through every step ([Skips.fromWhole]); null
+     * where not, or where one is [resumed] instead.
+     */
+    private fun wholeTaken(run: Run, ordered: ScopeOrder, begun: Begun, resumed: Carried?): Ledger? = if (resumed !=
+        null
+    ) {
+        null
+    } else {
+        skips.fromWhole(run, ordered, begun, lender != null) { taken, feature -> taken.again(feature, run) }?.also {
+            carried =
+                null
+        }
     }
 
     /**
@@ -729,7 +757,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
     }
 
     /** Raised before a feature applies when the evaluation's request has been superseded. */
-    private class Superseded : RuntimeException("the evaluation was superseded")
+    private class Superseded : DroppedException("the evaluation was superseded")
 
     /** Raised where cuts held back while a drag goes on do not come to what the order makes ([Waiting]). */
     private class OutOfPlace : RuntimeException("a cut held back does not lie clear of those let past it")
@@ -1173,27 +1201,23 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                     val made = run.solver.includedAmong(run.part.element(step.element), run.part, waiting::settle to bodies::laidOutView) {
                         elementResult(step.element, run, outsideFor(step.element, run, outside))
                     } ?: continue
-                    with(compositeActs) { taking(step, made, run) }
-                    later?.tookIn()
+                    takingIn(step, made, run)
                 }
                 is OrderStep.Apply -> applying(step, run, waiting, ordered)
             }
-            if (top != null && takesUpAfter(top, index, waiting)) break
+            if (top != null && takesUpAfter(top, index, waiting.idle)) break
         }
         run.solver.ending(element)
         waiting.settle()
         element?.let { addingAll(run.part.element(it), run.part, tolerance) }
     }
 
-    /** Whether the step at [index], the edited one of [top], applied, the steps after it are taken as they stand ([Skips.Going]). */
-    private fun Ledger.takesUpAfter(top: Top, index: Int, waiting: Waiting) =
-        index == top.from && waiting.idle && top.edited?.invoke(this) == true
-
-    /** Records each step of [ordered] that is part of a loop as failed, saying why. */
-    private fun Ledger.loopsOf(ordered: ScopeOrder, run: Run) = ordered.cyclic.forEach { id ->
-        val problem = ordered.loopProblem(run.part, id, run::faceMakersOf)
-        outcomes[id] = FeatureOutcome.Failed(problem)
-        problems += problem
+    /** Element [step] [made] taken into this scope, and noted with what it read and touched where later steps are noted. */
+    private fun Ledger.takingIn(step: OrderStep.Include, made: Model, run: Run) {
+        // One whose features link to faces around it read the volumes those lie on, as they were before it.
+        val linked = if (later != null) linkedAround(step.element, run) else emptyList()
+        val (seen, touched) = with(compositeActs) { taking(step, made, run) }
+        later?.tookIn(step.element, linked + seen, touched)
     }
 
     /** The part's own scope, gone through as [top] says, reached [step], at [index]: what it made so far is carried where that is the step carried. */
@@ -1202,6 +1226,17 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         if (step is OrderStep.Apply && step.feature == top.carrying && waiting.idle) {
             carried = Carried(run, top, index, step.feature, this)
         }
+    }
+
+    /**
+     * [id], a step after the one edited last that reads what that step changed, applied anew where the steps after that
+     * one are taken up ([Skips.Going]), as the links that hold it put it, or left out.
+     */
+    private fun Ledger.again(id: FeatureId, run: Run) {
+        did.stepsTaken++
+        // A construction is placed as it applies in its turn ([applying]), so it is gone through, never taken up.
+        run.solver.solvedAmong(run.feature(id), bodies.laidOutView())?.takeIf { it.definition !is ConstructionFeature }
+            ?.let { after(it, run, Outside.NONE) }
     }
 
     /** Applies the feature of [step] in its turn ([Waiting.inTurn]), as the links that hold it put it, or leaves it out. */
@@ -1319,23 +1354,23 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
     private inner class CompositeActs {
         /**
          * What element [step] [made] taken into this scope: its volumes, or where it acts with its volume, what that
-         * does to the volumes there.
+         * does to the volumes there. What it saw of the volumes there, and the volumes it touched.
          */
-        fun Ledger.taking(step: OrderStep.Include, made: Model, run: Run) {
+        fun Ledger.taking(step: OrderStep.Include, made: Model, run: Run): Pair<List<Seen>, Set<BodyId>> {
             val operation = run.part.element(step.element).operation
-            if (operation == Operation.NewBody || made.bodies.isEmpty() || !acting(step, made, operation, run)) {
-                include(step.element, made)
-                left(step, made.leads, { made.bodies.keys }) { ++states }
-            }
+            if (operation != Operation.NewBody && made.bodies.isNotEmpty()) acting(step, made, operation, run)?.let { return it }
+            include(step.element, made)
+            left(step, made.leads, { made.bodies.keys }) { ++states }
+            return emptyList<Seen>() to made.bodies.keys
         }
 
         /**
          * Composite element [step] acting with the one volume all it [made] adds up to, by [operation], on the volumes of this
          * scope its targets pick, as a feature acts with its own (owner, 2026-11-25): its result taken from the cache when
-         * what it made is as it was and what it saw of the volumes holds. False where it adds to none, so its volumes stay
-         * volumes of their own, as a feature's volume that adds to none is.
+         * what it made is as it was and what it saw of the volumes holds: what it saw and the volumes it touched. Null where
+         * it adds to none, so its volumes stay volumes of their own, as a feature's volume that adds to none is.
          */
-        private fun Ledger.acting(step: OrderStep.Include, made: Model, operation: Operation, run: Run): Boolean {
+        private fun Ledger.acting(step: OrderStep.Include, made: Model, operation: Operation, run: Run): Pair<List<Seen>, Set<BodyId>>? {
             val element = step.element
             val given = "acts $element|$operation|" + made.bodies.keys.sorted().joinToString(",") { "$it=${made.identities[it]}" }
             run.checkWanted()
@@ -1358,10 +1393,11 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             run.consulted += result.key
             used += result.key
             val done = result.made.outcome as? FeatureOutcome.Done
-            if (done != null && done.created.isNotEmpty()) return false
+            if (done != null && done.created.isNotEmpty()) return null
             actedWith(element, made, result.made, "${result.key.hashCode()}")
-            left(step, result.leads, { result.made.bodies.keys + result.made.removed + made.bodies.keys }) { ++states }
-            return true
+            val touched = result.made.bodies.keys + result.made.removed + made.bodies.keys
+            left(step, result.leads, { touched }) { ++states }
+            return result.seen to touched
         }
     }
 
@@ -1469,7 +1505,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         record(feature.id, result.made.among(bodies.keys, feature), "${result.key.hashCode()}")
         run.solver.madeAmong(feature, bodies.laidOutView(), result.made.bodies.keys)
         left(OrderStep.Apply(feature.id), result.leads, { result.made.bodies.keys + result.made.removed }) { ++states }
-        later?.saw(result.seen, result.made.bodies.keys, result.made.removed)
+        later?.saw(feature.id, result.seen, result.made)
         used += result.key
         givens[feature.id] = given
         met[feature.id] = result.seen.makersMet()
@@ -2313,20 +2349,6 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         )
     }
 
-    /** [path] for the portion of its length [typed] comes to: more than nothing and at most the whole of it. */
-    private fun portioned(path: SweepPath, typed: String, parameters: Map<String, Quantity>): SweepPath {
-        val portion = measured(typed, "portion", Dimension.NONE, parameters)
-        if (portion <= 0.0 || portion > 1.0) {
-            throw FeatureFailure(
-                Problem(
-                    "the portion '$typed' carries it ${if (portion <= 0.0) "no way" else "past the path's end"}",
-                    remedy = "carry it along more than nothing and at most the whole path, 1",
-                ),
-            )
-        }
-        return path.upTo(portion)
-    }
-
     /** [profiles] drawn in [frame] carried along [path], one solid of them all. */
     private fun sweptAlong(name: String, profiles: List<Profile>, frame: Frame, path: SweepPath): Body =
         united(name, profiles) { profile, named -> Solids.sweep(profile, frame, path, named, tolerance) }
@@ -2345,11 +2367,6 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
 
     /** Each region's solid as the last sweep of each extrusion made it. */
     val sweeps = Sweeps(tolerance)
-
-    private fun <T> kernel(outcome: Outcome<T>): T = when (outcome) {
-        is Outcome.Done -> outcome.value
-        is Outcome.Failed -> throw FeatureFailure(problemOf(outcome.failure))
-    }
 
     /**
      * The solids of the STEP file the feature holds, each a new volume, its faces named under the feature, put where the
@@ -2405,7 +2422,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             throw FeatureFailure(NOTHING_TO_HOLLOW)
         }
         val results = chosen.mapValues { (_, volume) ->
-            fromKernel(Shells.shell(volume.solid, thickness, opened(volume.solid), name, tolerance))
+            kernel(Shells.shell(volume.solid, thickness, opened(volume.solid), name, tolerance))
         }
         return modifiedVolumes(results.standingAs(chosen))
     }
@@ -2428,14 +2445,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         // direction is, so a mirror image tapers as its source does, mirrored.
         val results = drafting.mapValues { (_, volume) ->
             val plane = volume.standingPlane(neutral)
-            fromKernel(Shells.draft(volume.solid, drafted(volume.solid), angle, plane, tolerance))
+            kernel(Shells.draft(volume.solid, drafted(volume.solid), angle, plane, tolerance))
         }
         return modifiedVolumes(results.standingAs(drafting))
-    }
-
-    private fun <T> fromKernel(outcome: Outcome<T>): T = when (outcome) {
-        is Outcome.Done -> outcome.value
-        is Outcome.Failed -> throw FeatureFailure(problemOf(outcome.failure))
     }
 
     /**
@@ -2459,7 +2471,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
     private fun problemOf(thrown: Throwable): Problem = when (thrown) {
         is FeatureFailure -> thrown.problem
         is SketchSetupFailure -> thrown.problem
-        is Superseded, !is Exception -> throw thrown
+        is DroppedException, !is Exception -> throw thrown
         else -> Problem.ofFault(thrown)
     }
 
@@ -2495,6 +2507,26 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             return if (whole < 0) Expression.Negation(written) else written
         }
     }
+}
+
+/** What [outcome] made, or its failure thrown as a feature's problem. */
+private fun <T> kernel(outcome: Outcome<T>): T = when (outcome) {
+    is Outcome.Done -> outcome.value
+    is Outcome.Failed -> throw FeatureFailure(problemOf(outcome.failure))
+}
+
+/** [path] for the portion of its length [typed] comes to: more than nothing and at most the whole of it. */
+private fun portioned(path: SweepPath, typed: String, parameters: Map<String, Quantity>): SweepPath {
+    val portion = measured(typed, "portion", Dimension.NONE, parameters)
+    if (portion <= 0.0 || portion > 1.0) {
+        throw FeatureFailure(
+            Problem(
+                "the portion '$typed' carries it ${if (portion <= 0.0) "no way" else "past the path's end"}",
+                remedy = "carry it along more than nothing and at most the whole path, 1",
+            ),
+        )
+    }
+    return path.upTo(portion)
 }
 
 /** What the kernel's [failure] says, as a feature's problem. */
@@ -2966,16 +2998,58 @@ private class Carried(run: PartEvaluator.Run, top: Top, val at: Int, val edited:
  * What went through the steps after the one edited last of a part's own scope, kept so that the next evaluation that
  * edits that step again may take those steps as they stand ([Through]).
  */
-private class Skips(private val tolerance: Tolerance, private val steps: Steps) {
+private class Skips(private val tolerance: Tolerance, private val steps: Steps, private val fresh: () -> Int) {
     /**
      * The evaluation that went on last from what was carried before the step edited last, through every step after it:
      * what a later one taking up the same step takes as it stands where nothing after that step reads it ([Through]).
      */
     private var through: Through? = null
 
-    /** Forgets what went through the steps after the one edited last: what those steps left is not all of the part's. */
+    /** The last evaluation that went through every step from the first, and what each saw ([Whole]). */
+    private var whole: Whole? = null
+
+    /** Forgets what went through the steps: what those steps left is not all of the part's. */
     fun forget() {
         through = null
+        whole = null
+    }
+
+    /**
+     * Keeps what [ledger], gone through from the first step of [ordered], made and what its steps saw, for edits to come:
+     * where every step applied in its place, as a drag's edited step applied after the rest is not, and links solved
+     * nothing, none putting a feature otherwise than it is written or ending the run to place one anew.
+     */
+    fun keepWhole(run: PartEvaluator.Run, ordered: ScopeOrder, begun: Begun, ledger: Ledger) {
+        whole = ledger.later?.takeIf { ledger.inOrder && run.solving.inert }?.let { Whole(run, ordered, begun, ledger, it) }
+        ledger.later = null
+    }
+
+    /**
+     * The scope's ledger of [run] taken from the last evaluation that went through every step ([Whole]), where the part
+     * is that one's but for features edited in place: each applied anew by [again] as in its turn, with every later step
+     * that reads what one changed, the rest as they stand. Null where it cannot be, the run given nothing.
+     */
+    fun fromWhole(run: PartEvaluator.Run, ordered: ScopeOrder, begun: Begun, lent: Boolean, again: (Ledger, FeatureId) -> Unit): Ledger? {
+        val whole = whole ?: return null
+        // None edited since, as an edit put back, takes it all as it stands.
+        val edited = whole.editedIn(run, ordered, begun, lent) ?: return null
+        // What the run placed before, as it was, for the steps gone through from the first where these cannot be taken up.
+        val placed = LinkedHashMap(run.datums) to HashMap(run.made)
+        whole.restore(run)
+        // How its volumes stand to an earlier state is not carried: each step taken up is held as in its own turn, and
+        // the volumes the whole run changed since its first step are as many as there are.
+        val taken = Ledger(Lineage(steps), whole.ledger, lineageKnown = false).apply { wroteIn(emptySet(), fresh) }
+        val holding = holdingIn(taken, whole.ledger, tolerance)
+        if (whole.later.takeUpEdited(edited, HashSet(), whole::neededBy, holding, againIn(taken, again))) {
+            taken.lineage.held()
+            through = null
+            return taken
+        }
+        run.datums.clear()
+        run.datums.putAll(placed.first)
+        run.made.clear()
+        run.made.putAll(placed.second)
+        return null
     }
 
     /**
@@ -2988,48 +3062,53 @@ private class Skips(private val tolerance: Tolerance, private val steps: Steps) 
 
     /**
      * An evaluation going on from [carried] ([Carried]), and what went through the steps after it from there before,
-     * [before]: once the edited step has applied, the steps after it are taken from [before] where none of them reads
-     * what that step wrote; else gone through, and what they saw noted for the next.
+     * [before]: once the edited step has applied, the steps after it are taken from [before], those alone that read
+     * what that step wrote, in turn, applied anew ([Later.takeUp]); else gone through, and what they saw noted for the next.
      */
     inner class Going(private val carried: Carried, private val before: Through?, private val ordered: ScopeOrder) {
         private var writes: Writes? = null
         private var skipped = false
 
-        /** The edited step has applied to [ledger]: true where the steps after it are taken as they stand. */
+        /** The edited step has applied to [ledger]: true where the steps after it are taken up from [before]. */
         fun edited(ledger: Ledger): Boolean {
             val wrote = ledger.writes()
-            skipped = before != null && wrote.problems == 0 && wrote == before.writes && !before.dependedOn &&
-                before.later.leaves(ledger.bodiesWritten(), ledger.bodies, ledger.identities, tolerance.linear)
-            if (!skipped) {
-                writes = wrote
-                ledger.later = Later()
-            }
+            writes = wrote
+            skipped = before != null && wrote.problems == 0 && wrote == before.writes
+            if (!skipped) ledger.later = Later()
             return skipped
         }
 
-        /** The scope's ledger once its steps are gone through or taken as they stand, [run] given what they placed. */
-        fun ended(ledger: Ledger, run: PartEvaluator.Run): Ledger {
+        /**
+         * The scope's ledger once its steps are gone through or taken up, [run] given what they placed: a step taken up
+         * is applied anew by [again] into the ledger given, and where they cannot be taken up, [goOn] goes through them
+         * after the edited one in [ledger].
+         */
+        fun ended(ledger: Ledger, run: PartEvaluator.Run, again: (Ledger, FeatureId) -> Unit, goOn: () -> Unit): Ledger {
             val before = before
             if (skipped && before != null) {
                 run.datums.putAll(before.placed.first)
                 run.made.putAll(before.placed.second)
-                return Ledger(Lineage(steps), before.ledger).also(ledger::replayOnto)
+                val written = ledger.bodiesWritten()
+                val taken = Ledger(Lineage(steps), before.ledger).also(ledger::replayOnto).apply { wroteIn(written, fresh) }
+                val takenUp = before.later.takeUp(
+                    HashSet(written),
+                    carried.edited,
+                    before::neededBy,
+                    holdingIn(taken, before.ledger, tolerance),
+                    againIn(taken, again),
+                )
+                if (takenUp) return taken
+                run.datums.clear()
+                run.made.clear()
+                carried.restore(run)
+                ledger.later = Later()
+                goOn()
             }
             val wrote = writes
             val later = ledger.later
             through = if (wrote != null && later != null) {
-                val edited = OrderStep.Apply(carried.edited)
                 val after = ordered.steps.subList(minOf(carried.at + 1, ordered.steps.size), ordered.steps.size)
-                Through(
-                    carried,
-                    ledger,
-                    later,
-                    wrote,
-                    after.any {
-                        edited in ordered.needs[it].orEmpty()
-                    },
-                    LinkedHashMap(run.datums) to HashMap(run.made),
-                )
+                Through(carried, ledger, later, wrote, ordered.neededBy(after), LinkedHashMap(run.datums) to HashMap(run.made))
             } else {
                 null
             }
@@ -3039,21 +3118,125 @@ private class Skips(private val tolerance: Tolerance, private val steps: Steps) 
     }
 }
 
+/** What still holds, for a step taken up into [taken] from [before], of what it saw then ([Later.takeUp]). */
+private fun holdingIn(taken: Ledger, before: Ledger, tolerance: Tolerance) = object : StillHolds {
+    override fun holds(seen: Seen, changed: Set<BodyId>) = seen.holdsBeside(taken.bodies, taken.identities, tolerance.linear, changed)
+
+    override fun box(measured: List<Seen.Measured>, changed: Set<BodyId>) = measuredInTurn(measured, changed, before, taken)
+}
+
+/**
+ * A step taken up applied anew by [again] into [taken] as in its turn: held against the volumes changed since alone,
+ * measuring the box given; what it saw and made, as one step noted alone.
+ */
+private fun againIn(taken: Ledger, again: (Ledger, FeatureId) -> Unit): (FeatureId, Set<BodyId>, Aabb?) -> LaterStep? =
+    { feature, changed, box ->
+        taken.later = Later()
+        taken.measuring = box
+        taken.lineage.asInTurnOf(OrderStep.Apply(feature), changed) { again(taken, feature) }
+        taken.measuring = null
+        taken.later?.only().also { taken.later = null }
+    }
+
+/**
+ * An evaluation that went through every step of a part's own scope from the first ([PartEvaluator.applied]): the part,
+ * its values, links, order and beginning as they were, the scope's [ledger] as the steps left it, what each step saw and
+ * touched ([later]), the steps the order puts after each feature, and what the run placed. A later evaluation of the part
+ * as it was but for features edited in place, the steps before each reading it only by what it makes, takes it all as
+ * it stands with the edited steps and those that read what they changed applied anew ([Later.takeUpEdited]): the first
+ * edit of a step costs what the next does.
+ */
+private class Whole(
+    run: PartEvaluator.Run,
+    private val order: ScopeOrder,
+    private val begun: Begun,
+    val ledger: Ledger,
+    val later: Later,
+) {
+    private val part = run.part
+    private val parameters = run.parameters
+    private val links = run.links
+    private val needing = order.neededBy(order.steps)
+    private val datums = LinkedHashMap(run.datums)
+    private val made = HashMap(run.made)
+
+    /** The later steps the order puts after [feature]. */
+    fun neededBy(feature: FeatureId): List<FeatureId> = needing[feature].orEmpty()
+
+    /**
+     * The features of [run]'s part edited in place since, where it is otherwise the part this went through, ordered as
+     * [ordered], begun as [begun], each one whose steps before read it only by what it makes ([carries]); null where not.
+     */
+    fun editedIn(run: PartEvaluator.Run, ordered: ScopeOrder, begun: Begun, lent: Boolean): List<FeatureId>? {
+        val ordering = ordered === order && begun == this.begun && run.solving.inert
+        if (!ordering || run.parameters != parameters || run.links != links) return null
+        // However many are edited, each step is taken up at most once: never more than going through every step.
+        return editedSince(part, run.part)?.takeIf { edited -> edited.all { carries(run, it, lent) } }
+    }
+
+    /** [run] given what the steps placed and made, as they did when this was kept. */
+    fun restore(run: PartEvaluator.Run) {
+        run.datums.putAll(datums)
+        run.made.putAll(made)
+    }
+}
+
+/**
+ * The features [now] changed of [was] in their places, nothing else changed, compared by place, the very same one first;
+ * null where anything else changed.
+ */
+private fun editedSince(was: Part, now: Part): List<FeatureId>? {
+    if (was === now) return emptyList()
+    if (was.features.size != now.features.size || was.copy(features = now.features) != now) return null
+    val edited = ArrayList<FeatureId>()
+    for (place in now.features.indices) {
+        val before = was.features[place]
+        val after = now.features[place]
+        if (before === after || before == after) continue
+        if (before.id != after.id) return null
+        edited += after.id
+    }
+    return edited
+}
+
 /**
  * An evaluation that went on from [carried] through every step after the edited one: its scope's [ledger] as the steps
- * left it, what those steps saw ([later]), what the edited step wrote ([writes]), whether a later step reads that step
- * by what it is ([dependedOn]: a pattern of it, a sketch on its faces), and the construction datums and elements the
- * run placed ([placed]). A later evaluation going on from the same [carried] whose edited step writes the same keys,
- * read by no later step, takes it all as it stands with that step's writes put in place ([Ledger.replayOnto]).
+ * left it, what those steps saw ([later]), what the edited step wrote ([writes]), the later steps that the order puts
+ * after each feature by what it is, as a pattern of it or a sketch on its faces ([neededBy]), and the construction
+ * datums and elements the run placed ([placed]). A later evaluation going on from the same [carried] whose edited step
+ * writes the same keys takes it all as it stands with that step's writes put in place ([Ledger.replayOnto]), and the
+ * later steps that read them applied anew ([Later.takeUp]).
  */
 private class Through(
     val carried: Carried,
     val ledger: Ledger,
     val later: Later,
     val writes: Writes,
-    val dependedOn: Boolean,
+    private val needing: Map<FeatureId, List<FeatureId>>,
     val placed: Pair<Map<FeatureId, DatumGeometry>, Map<ElementId, Model>>,
-)
+) {
+    /** The later steps the order puts after [feature]. */
+    fun neededBy(feature: FeatureId): List<FeatureId> = needing[feature].orEmpty()
+}
+
+/** Whether the step at [index], the edited one of [top], applied in order ([idle]), the steps after it are taken as they stand ([Skips.Going]). */
+private fun Ledger.takesUpAfter(top: Top, index: Int, idle: Boolean) = index == top.from && idle && top.edited?.invoke(this) == true
+
+/** Records each step of [ordered] that is part of a loop as failed, saying why. */
+private fun Ledger.loopsOf(ordered: ScopeOrder, run: PartEvaluator.Run) = ordered.cyclic.forEach { id ->
+    val problem = ordered.loopProblem(run.part, id, run::faceMakersOf)
+    outcomes[id] = FeatureOutcome.Failed(problem)
+    problems += problem
+}
+
+/** By feature, the steps of [after] the order puts after it. */
+private fun ScopeOrder.neededBy(after: List<OrderStep>): Map<FeatureId, List<FeatureId>> {
+    val neededBy = HashMap<FeatureId, MutableList<FeatureId>>()
+    after.filterIsInstance<OrderStep.Apply>().forEach { step ->
+        needs[step].orEmpty().filterIsInstance<OrderStep.Apply>().forEach { neededBy.getOrPut(it.feature, ::ArrayList) += step.feature }
+    }
+    return neededBy
+}
 
 /**
  * Whether what is made before [feature], one feature of [run]'s part edited, may be carried on: it is a step of the
@@ -3311,7 +3494,7 @@ private data class Model(
  * never copied. One begun [from] what another had recorded up to a step ([kept]) keeps that apart and records only what
  * comes after ([CarriedMap]).
  */
-private class Ledger(private val lineage: Lineage, from: Ledger? = null, copying: Boolean = false) {
+private class Ledger(val lineage: Lineage, from: Ledger? = null, copying: Boolean = false, lineageKnown: Boolean = true) {
     val bodies: MutableMap<BodyId, Volume> = from.carried(copying) { it.bodies }
     val identities: MutableMap<BodyId, String> = from.carried(copying) { it.identities }
     val outcomes: MutableMap<FeatureId, FeatureOutcome> = from.carried(copying) { it.outcomes }
@@ -3360,14 +3543,14 @@ private class Ledger(private val lineage: Lineage, from: Ledger? = null, copying
     /** The cache identity of what feature [id] did, which a pattern of it keys its own result with. */
     fun resultOf(id: FeatureId): String? = results[id]
 
-    /** The bodies so far for a feature's computation to read, noting what it reads of them. */
-    fun watching(linear: Double) = Watched(bodies, identities, linear, around, joins)
-
     /** The box of volumes that are not here and lie about these all the same: those of a part's other chains ([Ahead]). */
     var around: Aabb? = null
 
     var reach = Reach()
         private set
+
+    /** The box a step taken up again measures, all the volumes as they stood in its turn ([Later.takeUp]); none where it is not one. */
+    var measuring: Aabb? = null
 
     /**
      * The one of [results] that holds of the bodies so far: one last applied to them as they are, which holds as it did;
@@ -3378,9 +3561,11 @@ private class Ledger(private val lineage: Lineage, from: Ledger? = null, copying
         results.firstOrNull { it.leads.from(state) } ?: results.firstOrNull { result ->
             val beside = lineage.besideFor(result.leads.source)
             if (beside == null) checked()
-            result.seen.all { seen ->
+            // Taken up as in its turn, a result held elsewhere is held again by what it read by name alone, each looked up.
+            val passed = beside == null && lineage.inTurn && result.seen.any { it !is Seen.Is && it !is Seen.Measured }
+            !passed && result.seen.all { seen ->
                 when {
-                    seen is Seen.Measured -> seen.holdsIn(listOfNotNull(reach.box { bodies.values }, around).reduceOrNull(Aabb::union))
+                    seen is Seen.Measured -> seen.holdsIn(allBox())
                     beside != null -> seen.holdsBeside(bodies, identities, linear, beside)
                     else -> seen.holds(bodies, identities, linear)
                 }
@@ -3396,7 +3581,11 @@ private class Ledger(private val lineage: Lineage, from: Ledger? = null, copying
             inOrder = from.inOrder
             reach = from.reach.copy()
             state = from.state
-            if (!copying) lineage.take(from.lineage)
+            if (!copying && lineageKnown) {
+                lineage.take(from.lineage)
+            } else if (!copying) {
+                lineage.pinned()
+            }
         }
     }
 
@@ -3405,9 +3594,23 @@ private class Ledger(private val lineage: Lineage, from: Ledger? = null, copying
      * apart from every other by a [fresh] number.
      */
     fun left(step: OrderStep, leads: Leads, touched: () -> Set<BodyId>, fresh: () -> Int) {
+        if (lineage.inTurn) {
+            state = lineage.appliedInTurn(leads, state, touched, fresh)
+            return
+        }
         val from = state
         state = leads.on(state, fresh)
         lineage.applied(step, leads, from, state, touched)
+    }
+
+    /**
+     * The volumes [written] were put in as another evaluation made them ([replayOnto]): a state told apart from every
+     * other by a [fresh] number, those volumes changed since the state before.
+     */
+    fun wroteIn(written: Set<BodyId>, fresh: () -> Int) {
+        val from = state
+        state = fresh()
+        lineage.wroteIn(written, from, state)
     }
 
     /** What feature [feature] did, its bodies identified by the cache key [key] they came from. */
@@ -3485,6 +3688,57 @@ private class Ledger(private val lineage: Lineage, from: Ledger? = null, copying
         acted = acted,
     )
 }
+
+/** The bodies so far for a feature's computation to read, noting what it reads of them. */
+private fun Ledger.watching(linear: Double) = Watched(bodies, identities, linear, around, joins) { allBox() }
+
+/**
+ * A box all the volumes lie in in the turn of a step that [measured] the box they lay in then, where it measures as it
+ * did: of the volumes [changed] since, each as it stood then in [before] and stands now in [now], the rest as they were.
+ * The box now lies between the box then with those now added and the box their sides reach, a side reached only by one
+ * changed stood back to those now; null where those two measure otherwise, so how far they reach is not told.
+ */
+private fun measuredInTurn(measured: List<Seen.Measured>, changed: Set<BodyId>, before: Ledger, now: Ledger): Aabb? {
+    val then = measured.first().box ?: return null
+    val made = changed.mapNotNull { now.bodies[it]?.bounds }.reduceOrNull(Aabb::union)
+    val gone = changed.mapNotNull { before.bodies[it]?.bounds }
+    val most = made?.let(then::union) ?: then
+
+    // A side's least reach now: as it was, where no volume changed reached it, with those now; else those now alone.
+    fun side(was: Double, low: Boolean, of: (Aabb) -> Double): Double? {
+        val now = made?.let(of)
+        return when {
+            gone.any { if (low) of(it) <= was else of(it) >= was } -> now
+            now == null -> was
+            low -> minOf(was, now)
+            else -> maxOf(was, now)
+        }
+    }
+    val sides = listOf(
+        side(then.minX, true, Aabb::minX),
+        side(then.minY, true, Aabb::minY),
+        side(then.minZ, true, Aabb::minZ),
+        side(then.maxX, false, Aabb::maxX),
+        side(then.maxY, false, Aabb::maxY),
+        side(then.maxZ, false, Aabb::maxZ),
+    )
+    val least = sides.takeIf { null !in it }?.requireNoNulls()?.let { Aabb(it[0], it[1], it[2], it[3], it[4], it[5]) }
+    return most.takeIf { least != null && measured.all { it.holdsIn(most) && it.holdsIn(least) } }
+}
+
+/**
+ * The volumes of this scope that features within [element] link to faces of, each as it is now: what the element's own
+ * result reads around it ([Run.reachingOut]); none where it reaches out to none.
+ */
+private fun Ledger.linkedAround(element: ElementId, run: PartEvaluator.Run): List<Seen> {
+    if (element !in run.reachingOut) return emptyList()
+    val inside = run.part.within(element)
+    return run.part.features.filter { it.element in inside }.flatMap(run::linksRead).map { it.body }.distinct()
+        .filter { it in bodies }.map { Seen.Is(it, identities[it]) }
+}
+
+/** The box all the volumes so far lie in, with those [Ledger.around]: or the one a step taken up again measures. */
+private fun Ledger.allBox(): Aabb? = measuring ?: listOfNotNull(reach.box { bodies.values }, around).reduceOrNull(Aabb::union)
 
 /** The map [of] this ledger reads, copied where [copying], else carried on from it; a map of its own where there is no ledger. */
 private fun <K, V : Any> Ledger?.carried(copying: Boolean, of: (Ledger) -> Map<K, V>): MutableMap<K, V> = when {

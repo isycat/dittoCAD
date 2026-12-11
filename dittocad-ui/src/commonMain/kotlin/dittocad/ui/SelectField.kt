@@ -12,11 +12,9 @@ import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,7 +69,7 @@ fun <T> SelectField(label: String, options: List<T>, chosen: T?, named: (T) -> S
                     }
                 }
                 pick?.let { onModel ->
-                    if (options.isNotEmpty()) HorizontalDivider()
+                    if (options.isNotEmpty()) Rule(Modifier.padding(vertical = 4.dp))
                     DropdownMenuItem(
                         text = { Text(onModel.title, style = MaterialTheme.typography.bodyMedium) },
                         leadingIcon = { Icon(Icons.Outlined.AdsClick, null, Modifier.size(ARROW)) },

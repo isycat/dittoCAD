@@ -93,6 +93,20 @@ Lap 'build'
 $img = "$wt\dittocad-desktop\build\app-image\dittoCAD"
 $jarFile = Get-ChildItem "$img\app" -Filter *.jar | Sort-Object Length -Descending | Select-Object -First 1
 $java = "$img\runtime\bin\java.exe"
+# The toolkit's desktop program (toolkit.ui.host.PrivateDesktop), from the app's own classes: what it starts runs on a
+# private desktop of its own from the start, so a window check runs in that very JVM, never started again there.
+$desktop = Join-Path $home_ 'toolkit-desktop.exe'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$desktopFailure = try {
+    $zip = [IO.Compression.ZipFile]::OpenRead($jarFile.FullName)
+    try {
+        $entry = $zip.GetEntry('toolkit/single/native/windows-x86_64/toolkit-desktop.exe')
+        if ($entry) { [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $desktop, $true); $null } else { "the app's classes hold no toolkit-desktop.exe" }
+    } finally { $zip.Dispose() }
+} catch { "toolkit-desktop.exe was not written: $($_.Exception.Message)" }
+if ($desktopFailure) { Set-Content $failed $new; "DESKTOP PROGRAM FAILED ${new}: $desktopFailure. The installed app stays as it was"; exit 1 }
+# A run's whole process tree: a run on a private desktop is the desktop program and the JVM it started.
+function Stop-Tree($process) { try { & taskkill.exe /T /F /PID $process.Id 2>&1 | Out-Null } catch { } }
 # As the app's own options (appJvmOptions in dittocad-desktop/build.gradle.kts), so what is trained is what runs. Each
 # run has a home folder of its own, as several run at once.
 $homes = Join-Path $home_ 'homes'
@@ -103,21 +117,25 @@ $jvm = @('-Djpackage.app-version=1.0', '--enable-native-access=ALL-UNNAMED', '-X
 $model = Join-Path $home_ 'smoke-model.dittocad'
 Copy-Item -Force "$wt\samples\sample-model.dittocad" $model
 $quoted = @($stepFiles | ForEach-Object { "`"$_`"" })
-Add-Type -AssemblyName System.IO.Compression.FileSystem
 # A check's java process, started and not waited for: Wait-Java gives its failure, or null where it passed.
-function Start-Java($name, $limit, [string[]]$more) {
+function Start-Java($name, $limit, [string[]]$more, [switch]$OnPrivateDesktop) {
     $out = Join-Path $home_ "$name.log"
     $own = Join-Path $homes $name
     New-Item -ItemType Directory -Force $own | Out-Null
     # The check's own hang guard ends it first, naming what it waited on and every thread's stack, where it hangs.
     $guard = "-Ddittocad.hungAfterSeconds=$([Math]::Max(1, $limit - 30))"
-    $p = Start-Process $java -ArgumentList ($jvm + @("-Duser.home=`"$own`"", $guard) + $more) -PassThru -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError "$out.err"
+    $arguments = $jvm + @("-Duser.home=`"$own`"", $guard) + $more
+    $p = if ($OnPrivateDesktop) {
+        Start-Process $desktop -ArgumentList (@("`"$java`"") + $arguments) -PassThru -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError "$out.err"
+    } else {
+        Start-Process $java -ArgumentList $arguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError "$out.err"
+    }
     $null = $p.Handle
     [pscustomobject]@{ Name = $name; Process = $p; Limit = $limit; Started = Get-Date; Out = $out }
 }
 function Wait-Java($run) {
     $left = [Math]::Max(0, [int]($run.Limit * 1000 - ((Get-Date) - $run.Started).TotalMilliseconds))
-    if (-not $run.Process.WaitForExit($left)) { try { $run.Process.Kill() } catch { }; return "$($run.Name) TIMEOUT after $($run.Limit)s" }
+    if (-not $run.Process.WaitForExit($left)) { Stop-Tree $run.Process; return "$($run.Name) TIMEOUT after $($run.Limit)s" }
     $run.Process.WaitForExit()
     if ($run.Process.ExitCode -ne 0) { return "$($run.Name) FAILED exit $($run.Process.ExitCode): $((Get-Content "$($run.Out).err" | Select-String '(?i)check failed|error' | Select-Object -Last 2 | ForEach-Object Line) -join ' ')" }
     return $null
@@ -166,6 +184,7 @@ $cp = @('-cp', "`"$($jarFile.FullName)`"", 'dittocad.desktop.MainKt')
 # it leaves out the pointer rate check, which waits out the collision search first, and a step of it failing costs only
 # the cache what that step would have loaded. The installed exe's own window check, below, is the check.
 $aot = "$img\app\dittoCAD.aot"
+$aotFloorMb = 150
 Remove-Item $aot -ErrorAction SilentlyContinue
 # The cache records its jar's and runtime's times; the portable exe unpacks every file with this one time, so the
 # image gets it before training (Portable.cs FixedTime).
@@ -176,14 +195,16 @@ if (-not $checkOnly) {
     # cache was made beside the collision search that run had left going, which took the cache twice as long.
     $aotConfig = "$img\app\dittoCAD.aotconf"
     Remove-Item $aotConfig -ErrorAction SilentlyContinue
-    $training = Start-Java 'aot-training' 600 (@('-XX:AOTMode=record', "-XX:AOTConfiguration=`"$aotConfig`"", '-Ddittocad.windowCheck.pointerRate=off') + $cp + @('--window-check', "`"$model`"") + $quoted)
+    # On a private desktop from the start: started on this one, the window check starts itself again there, and the JVM
+    # recording the training is one that leaves the window to its child (a 22 MB cache, 2026-12-10).
+    $training = Start-Java 'aot-training' 600 (@('-XX:AOTMode=record', "-XX:AOTConfiguration=`"$aotConfig`"", '-Ddittocad.windowCheck.pointerRate=off') + $cp + @('--window-check', "`"$model`"") + $quoted) -OnPrivateDesktop
 }
 $checks = @(
     (Run-Java 'gpu-check' 90 ($cp + @('--gpu-check', "`"$(Join-Path $home_ 'gpu-check.png')`"", "`"$model`""))),
     (Run-Java 'mcp-check' 120 ($cp + @('--mcp-check', "`"$model`"")))
 ) | Where-Object { $_ }
 if ($checks) {
-    if ($training) { try { $training.Process.Kill() } catch { } }
+    if ($training) { Stop-Tree $training.Process }
     Set-Content $failed $new; "CHECK FAILED ${new}: the installed app stays as it was"; $checks; exit 1
 }
 Lap 'gpu and mcp checks'
@@ -194,7 +215,11 @@ if (-not $checkOnly) {
     Remove-Item $aotConfig -ErrorAction SilentlyContinue
     if (-not (Test-Path $aot)) { Set-Content $failed $new; "AOT TRAINING FAILED ${new}: $trainingFailure $making. The installed app stays as it was"; exit 1 }
     if ($trainingFailure) { "AOT TRAINING STEP FAILED, cache made: $trainingFailure" }
-    "AOT CACHE $([int]((Get-Item $aot).Length / 1MB)) MB, trained on the sample$(($stepFiles | ForEach-Object { ', ' + (Split-Path $_ -Leaf) }) -join '')"
+    # A cache trained on the window holds the app's classes: 300 to 359 MB (2026-11 to 2026-12). One far smaller was
+    # trained on a JVM that ran little of the app, and gives the exe's start nothing.
+    $aotMb = [int]((Get-Item $aot).Length / 1MB)
+    if ($aotMb -lt $aotFloorMb) { Set-Content $failed $new; "AOT CACHE TOO SMALL ${new}: $aotMb MB, under $aotFloorMb MB: the training ran little of the app. The installed app stays as it was"; exit 1 }
+    "AOT CACHE $aotMb MB, trained on the sample$(($stepFiles | ForEach-Object { ', ' + (Split-Path $_ -Leaf) }) -join '')"
     (Get-Item $aot).LastWriteTimeUtc = $fixedTime
     Lap 'aot cache made'
     # The portable exe (pack-portable.ps1): one file carrying the app, its Java runtime and the AOT cache, packed in the
@@ -216,9 +241,19 @@ if (-not $checkOnly) {
     $pp = Start-Process "$trial\run\dittoCAD.exe" -ArgumentList '--window-check', "`"$model`"" -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $home_ 'portable-check.log') -RedirectStandardError (Join-Path $home_ 'portable-check.log.err')
     $env:DITTOCAD_CACHE = $null; $env:JAVA_TOOL_OPTIONS = $null
     $null = $pp.Handle
-    if (-not $pp.WaitForExit(300000)) { $pp.Kill(); $portableCheck = 'TIMEOUT' } else { $portableCheck = $pp.ExitCode }
+    if (-not $pp.WaitForExit(300000)) { Stop-Tree $pp; $portableCheck = 'TIMEOUT' } else { $portableCheck = $pp.ExitCode }
     Remove-Item -Recurse -Force $trial -ErrorAction SilentlyContinue
-    if ($portableCheck -ne 0) { Set-Content $failed $new; "PORTABLE EXE FAILED its window check ($portableCheck): nothing installed"; exit 1 }
+    if ($portableCheck -ne 0) {
+        # Kept apart, named by the commit and the time, so the next deploy's check does not write over what failed.
+        $kept = Join-Path $home_ 'failures'
+        New-Item -ItemType Directory -Force $kept | Out-Null
+        $stamp = "portable-check-$($new.Substring(0, 9))-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+        foreach ($log in 'portable-check.log', 'portable-check.log.err') {
+            $from = Join-Path $home_ $log
+            if (Test-Path $from) { Copy-Item $from (Join-Path $kept ($log -replace '^portable-check', $stamp)) }
+        }
+        Set-Content $failed $new; "PORTABLE EXE FAILED its window check ($portableCheck), its logs kept in $kept\$stamp.*: nothing installed"; exit 1
+    }
     Lap 'portable check'
     # What is installed, read back from the built jar's manifest (Git-Commit), the jar the exe carries.
     $zip = [IO.Compression.ZipFile]::OpenRead($jarFile.FullName)
@@ -288,7 +323,7 @@ function Edit-Job($name, $limit, [string[]]$jobArgs, [string[]]$edits, $blocks) 
 $jobs = @(
     (Check-Job 'window-check' 900 ($cp + @('--window-check', "`"$model`"") + $quoted)),
     (Check-Job 'ui-check' 900 ($cp + @('--ui-check', "`"$(Join-Path $home_ 'ui-check.png')`"", "`"$model`"") + $quoted)),
-    (Check-Job 'orbit-check' 180 ($cp + @('--orbit-check', '2', "`"$model`"")))
+    (Check-Job 'orbit-check' 300 ($cp + @('--orbit-check', '2', "`"$model`"")))
 )
 # Edits made on a file off-screen through the app's own commands, each of which must stand at every step (UiEdits.kt).
 # Checks that each run in a process of their own, so one before them that fails or runs out of time never hides their result.

@@ -23,6 +23,7 @@ import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.facesCalledAny
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.reachable
@@ -102,7 +103,7 @@ class CrossingGroup internal constructor(val opening: List<Face>, val faces: Lis
 internal fun crossingGroups(body: Body, replaced: Set<FaceName>, beside: Set<FaceName>, work: WedgeWork? = null): List<CrossingGroup> {
     val neighbours = facesOfEdges(body)
     val apart = replaced + beside
-    val opening = body.faces.filter { it.name in replaced }.flatMap { face ->
+    val opening = body.facesCalledAny(replaced).flatMap { face ->
         acrossOf(face, neighbours).filter { (coedge, other) -> other.name !in apart && meetingOf(face, coedge, other) == Meeting.OUTSIDE }
             .map { it.second }
     }.distinct()
@@ -153,7 +154,7 @@ internal fun keptLessCrossings(
     work: WedgeWork = WedgeWork(),
 ): List<Body> {
     val left = lessCrossings(wedge, crossingGroups(body, replaced, beside, work), tolerance, work)
-    return lumpsOn(left, body.faces.filter { it.name in replaced }, tolerance)
+    return lumpsOn(left, body.facesCalledAny(replaced), tolerance)
 }
 
 /** The lumps of [solid] that hold or lie on a point of one of [covered]. */

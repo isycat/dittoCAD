@@ -19,6 +19,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.facesCalledAny
 import dittocad.kernel.topology.interiorPoints
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -211,7 +212,7 @@ private class Decomposing(
      * chamfer ring a hexagon's corners leave do: one turn of a cutter makes them all.
      */
     private fun groupsOf(over: Set<FaceName>): List<List<Face>> {
-        val faces = body.faces.filter { it.name in over }
+        val faces = body.facesCalledAny(over)
         val besides = faces.flatMap { face -> face.edges.map { it to face } }.groupBy({ it.first }, { it.second })
         val near = tolerance.copy(linear = linear, angular = angular)
         val alike = { face: Face ->

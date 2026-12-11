@@ -19,7 +19,8 @@ import kotlin.test.assertEquals
 class KeyboardHomeTest {
     @Test
     fun aKeyPressedAsAFieldWithTheKeyboardGoesReachesTheKeymap() = uiTest {
-        val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences = RunPreferences())
+        // With the files a desktop gives it, as New makes a part where the platform keeps parts as files.
+        val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), RunPreferences(), DesktopFiles())
         workspace.openSettings()
         setContent { DittoScreen(workspace) }
         waitForIdle()

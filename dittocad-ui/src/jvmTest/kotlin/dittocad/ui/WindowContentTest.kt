@@ -41,7 +41,6 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.COMMAND_PALETTE_FIELD
 import com.isycat.editormodule.extension.PanelSide
-import com.isycat.editormodule.frame.PREFERENCES_LAYER
 import com.isycat.editormodule.host.OverPlace
 import dittocad.model.document.ElementId
 import dittocad.model.document.ExtrudeFeature
@@ -202,7 +201,7 @@ class WindowContentTest {
         onNodeWithTag("$ACTS_ON:F1").assertIsOn()
         onNodeWithTag("$ACTS_ON:F2/block").assertIsOn()
         onNodeWithTag("$NUMBER_FIELD:Radius").assertTextContains("hole", substring = true)
-        onNodeWithTag("$NUMBER_FIELD:Radius").assertTextContains("= 8 mm", substring = true)
+        onNodeWithTag("$NUMBER_FIELD:Radius").assertTextContains(drawn("= 8 mm"), substring = true)
     }
 
     @Test
@@ -216,11 +215,11 @@ class WindowContentTest {
         onNodeWithText("hole +").assertExists()
         assertEquals("hole", circle(session).radius, "nothing is taken while it does not check")
         radius.performTextReplacement("10")
-        radius.assertTextContains("= 10 mm", substring = true)
+        radius.assertTextContains(drawn("= 10 mm"), substring = true)
         radius.performTextReplacement("90 deg")
         onNodeWithText("this is an angle; a length is wanted").assertExists()
         radius.performTextReplacement("hole / 2 + 1 mm")
-        radius.assertTextContains("= 5 mm", substring = true)
+        radius.assertTextContains(drawn("= 5 mm"), substring = true)
         radius.performKeyInput { pressKey(Key.Escape) }
         waitForIdle()
         assertEquals("hole", circle(session).radius, "Escape puts the definition back")
@@ -549,18 +548,24 @@ class WindowContentTest {
         waitForIdle()
         val frameAll = "${CadKeys.CONTEXT.id}/${Commands.FRAME_ALL}"
         onNodeWithTag("keys $frameAll F", useUnmergedTree = true).performScrollTo().performClick()
-        onNodeWithText("Press the keys…").performKeyInput { pressKey(Key.G) }
+        onNodeWithText("Press the keys…").performKeyInput {
+            pressKey(Key.G)
+            pressKey(Key.Enter)
+        }
         waitForIdle()
         assertEquals("G", workspace.keymap.keysFor(Commands.FRAME_ALL))
         assertTrue(!workspace.keymap.keymap.shipped, "Standard is shipped: the change is made in a copy of the person's own")
         // Keys the window runs commands from are recorded too, as nothing else hears them while the page has the keyboard.
         onNodeWithTag("keys $frameAll G", useUnmergedTree = true).performClick()
-        onNodeWithText("Press the keys…").performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.T) } }
+        onNodeWithText("Press the keys…").performKeyInput {
+            withKeyDown(Key.CtrlLeft) { pressKey(Key.T) }
+            pressKey(Key.Enter)
+        }
         waitForIdle()
         assertEquals("Ctrl+T", workspace.keymap.keysFor(Commands.FRAME_ALL))
         assertEquals(null, workspace.keymap.keysFor(Commands.NEW_TAB), "taken from New tab, which the page says")
         assertTrue(
-            onAllNodesWithTag(PREFERENCES_LAYER).fetchSemanticsNodes().isNotEmpty(),
+            onAllNodesWithTag("keys $frameAll Ctrl+T", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty(),
             "and the keys page is still open, no new tab opened",
         )
     }

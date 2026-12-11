@@ -46,7 +46,7 @@ enum class KeyScope(
         get() = if (id == "EVERYWHERE") {
             toolkit.appshell.keys.KeyScope.EVERYWHERE
         } else {
-            toolkit.appshell.keys.KeyScope(hostId, title, title.replaceFirstChar(Char::lowercase), icon)
+            toolkit.appshell.keys.ShownKeyScope(hostId, title, title.replaceFirstChar(Char::lowercase), icon)
         }
 
     private val hostId: String get() = id ?: "dittocad.${name.lowercase().replace('_', '-')}"

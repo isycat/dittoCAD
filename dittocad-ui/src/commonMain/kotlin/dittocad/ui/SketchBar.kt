@@ -24,9 +24,7 @@ import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -134,8 +132,7 @@ private val SWEEP_BUTTONS = listOf(
 )
 
 @Composable
-private fun Divider() =
-    VerticalDivider(Modifier.height(DIVIDER).padding(horizontal = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
+private fun Divider() = UprightRule()
 
 /** Adds [constraint] to sketch [feature], from what was picked, which it then lets go; a conflict it makes is asked about. */
 fun Session.constrain(feature: FeatureId, constraint: SketchConstraint) {
@@ -172,5 +169,3 @@ fun Session.constrainArmed(feature: FeatureId): Boolean {
     constrain(feature, made)
     return true
 }
-
-private val DIVIDER = 28.dp

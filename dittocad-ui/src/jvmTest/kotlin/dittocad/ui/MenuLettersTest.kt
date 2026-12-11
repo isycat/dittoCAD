@@ -65,7 +65,8 @@ class MenuLettersTest {
 
     @Test
     fun aLetterPressedWhileTheTitleBarsMenuIsOpenRunsItsRow() = uiTest {
-        val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
+        // With the files a desktop gives it, as New makes a part where the platform keeps parts as files.
+        val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), RunPreferences(), DesktopFiles())
         val session = checkNotNull(workspace.front)
         setContent { DittoScreen(workspace) }
         waitForIdle()
@@ -81,29 +82,37 @@ class MenuLettersTest {
             .fetchSemanticsNodes().sortedBy { it.config[SemanticsProperties.TestTag].substringAfter(':').toInt() }
             .map { it.config[SemanticsProperties.Text].first().text }
         val letters = toolkit.ui.menuLetters(rows)
+        // The host's own file commands and Preferences, and dittoCAD's beside them, each once.
+        listOf("New file", "Open…", "Save", "Save as…", "Close", "Export…", "Preferences…").forEach {
+            assertEquals(1, rows.count { row -> row == it }, "$it once in $rows")
+        }
+        assertTrue(rows.indexOf("Close") < rows.indexOf("Export…"), "dittoCAD's after the host's files: $rows")
+        assertTrue("Settings" !in rows, "the host's Preferences are dittoCAD's settings: $rows")
         assertEquals(letters, mnemonicsOf(rows), "the host's menu gives the letters dittoCAD's menus give")
         val row = rows.indexOfFirst { it.startsWith("New") }.also { check(it >= 0) { "no New in $rows" } }
         val letter = rows[row][checkNotNull(letters[row])].uppercaseChar()
+        val before = workspace.documents.size
         onNodeWithTag("$HOST_MENU_TAG:$row").performKeyInput {
             pressKey(Key(java.awt.event.KeyEvent.getExtendedKeyCodeForChar(letter.code)))
         }
         waitForIdle()
         onNodeWithTag("$HOST_MENU_TAG:$row").assertDoesNotExist()
-        // New shows the start, where a new part or drawing begins.
-        assertEquals(Tab.Start, workspace.shown, "$letter ran New")
+        // New makes a new part, in front.
+        assertEquals(before + 1, workspace.documents.size, "$letter ran New")
         assertTrue(session in workspace.documents)
+        assertEquals<Tab>(Tab.Part(workspace.documents.last()), workspace.shown)
     }
 
     @Test
     fun aDialogsAnswerIsGivenByItsUnderlinedLetter() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         setContent { DittoScreen(workspace) }
-        workspace.quitting = true
+        workspace.closing = Tab.Part(checkNotNull(workspace.front))
         waitForIdle()
-        // "Quit without saving" takes Q, "Cancel" C: C cancels, as a click on it does.
+        // "Don't save" takes D, "Cancel" C: C cancels, as a click on it does.
         onNodeWithTag(CONFIRMATION).performKeyInput { pressKey(Key.C) }
         waitForIdle()
-        assertFalse(workspace.quitting, "C gave Cancel")
+        assertEquals(null, workspace.closing, "C gave Cancel")
         onNodeWithTag(CONFIRMATION).assertDoesNotExist()
     }
 }

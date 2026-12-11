@@ -443,6 +443,11 @@ number, kept for each part with the document: saved with it, and found again by 
   (GroupContextTest). A number whose group holds nothing does nothing.
 - A group holds its picks by reference, as the selection does: they follow edits, and a pick whose face or element is
   gone drops out of the group; a group left with nothing goes.
+- A group belongs to the edit context it was set in, and its picks are found in what that context draws, hidden
+  bodies included. Changing context, stepping back and forward, or hiding never changes a group: it follows edits
+  while its context is open, and catches up the next time it is. Selecting it from another context enters its own
+  first, and adds it alone, as picks of two contexts are never picked together. A group whose context is deleted
+  becomes the part's (GroupSurvivesContextTest).
 - While a group is selected, its name shows in the heads-up place as editable text with a pencil
   ([§6](#6-editable-text-in-place)): "Group 3" until it is renamed. Picking anything else ends it. A blank name gives
   back "Group 3". The user is never asked to name a group.
@@ -451,7 +456,7 @@ number, kept for each part with the document: saved with it, and found again by 
 - The standard views are on the number pad: Num 1 front (Ctrl+Num 1 back), Num 3 right (Ctrl+Num 3 left), Num 7 top
   (Ctrl+Num 7 bottom), Num 0 isometric.
 
-Held by SelectionGroupTest and GroupContextTest.
+Held by SelectionGroupTest, GroupContextTest and GroupSurvivesContextTest.
 
 ## 8. Confirm, cancel, back out
 
@@ -1003,12 +1008,30 @@ row, and its number is set against the box's right side, so the values of a pane
 buttons, as Decimals, stands at the end the same way. `LabelsWholeTest` checks the document's overlap threshold and
 decimals.
 
+**A value is drawn one way, everywhere** (owner, 2026-12-09). Every value, in a box, in a sentence, in the status
+line or on the model, is drawn by one piece, `valueText`: an angle in degrees with the degree sign against its number,
+90°, never "90 deg"; any other unit at 0.8 of its number's size, a narrow no-break space before it, so 10 mm reads as one
+thing and never as a number and a word. The app's own `Text` draws every text through it, a value's box through
+`UnitStyling` (each character where it was typed, so the caret keeps its place), and the labels on the model through it
+too; ValueTextTest fails a file that draws text past them. A box shows an angle it holds with the degree sign and
+takes both as typed; what is kept stays as typed, and a value left untouched is never taken anew for being shown
+otherwise. Every value's box draws its text at one size: a number too long for its box is never drawn smaller, it is
+shown rounded to the document's places, as the rest of the app shows it, and only past those, fewer places marked "…",
+the whole of it back as the box takes the keyboard (ValueFitTest). A name longer than its box reads from its start
+(InspectorLooksTest).
+
 **A value's box is as wide as its value, everywhere**. A value's box never fills
 its row and never stretches to its widest: it is as wide as what it holds needs, never narrower than `VALUE_LEAST` (room
 for a usual value and its unit) nor wider than `VALUE_MOST`. It is sized as it stood when it took the keyboard and does
 not resize while it is typed in, pointed at or selected. Every typed value, in the inspector, the settings and a box on
 the model, is laid out by one row (`ValueRow`): its label on one line, then its box at the row's end; no row sizes its
 box itself (`ValueRowsShareOneLayoutTest`). A box on the model is as wide as its label and value need, nothing more.
+
+**A click on a value lands on the value** (2026-12-10). Buttons inside a value's box, as a parameter's Remove, lock and
+Resolve, stand at its end, and the value's own room is never narrower than the room they take (`FieldLook.endWidth`),
+so the middle of the box, where a person clicks, is always on the value, however short it is. A click there never
+removes, locks or resolves anything (`InspectorLooksTest`, the `parameter-hover` window check). The buttons are never
+squashed to make room, and none is moved under the value.
 
 **A value is typed in its own kind** (owner, 2026-11-24). A value's box writes and reads the kind of number it sets: an
 angle in degrees (°), a length in the length unit, a count or a scale as a plain number. A handle's box takes its kind
@@ -1149,8 +1172,9 @@ has a test:
 - **A panel's header adds only to what the panel lists**. Beside its title, a panel's header has only the one plus that adds to what it
   lists: the elements panel's plus offers Add part and Add assembly (an element holding what is put in it, at the top of the part). New drawing is on its key and in the palette.
 - **The hamburger holds files and the app** (owner, 2026-12-02, replacing her 2026-11-16 placement of New drawing and
-  Add part there): New document, Open, Save, Save as, Save as project…, Export, Print, Close tab; the imports;
-  the palette, Settings and Report a bug. Nothing that is on the title bar already (Undo, Redo, the new tab's +), and
+  Add part there): the host's own New, Open, Save, Save as and Close, then dittoCAD's under its name: Save as
+  project…, Export, Print; the imports; Report a bug; then the host's Preferences. Quick search is on the title bar. Nothing that is on
+  the title bar already (Undo, Redo, the Start tab), and
   nothing that models (a solid, construction geometry, a sketch, an element, a part, a drawing, Delete, a view
   command): those are on the toolbar, in hold menus, beside the selection, on their keys and in the palette (owner
   report 657). With no document in front, as on the start tab, it lists only what runs there: Save, Export, Print and
@@ -1163,7 +1187,13 @@ has a test:
   (ImportedSolidTest, FaceAttributeItemsTest).
 - **A section heading reads as one** (report 672). Every heading in a panel (`Heading`) is bold, in the accent, larger
   than any label, field or item title under it, with a rule above it, so where a section starts is plain wherever it
-  stands.
+  stands. A heading's buttons (Parameters' +) go in its `actions`: on its words' line, centred on them, at its end,
+  and the rule runs the panel's whole width above both; a heading is as tall with buttons or without (owner,
+  2026-12-09; InspectorLooksTest).
+- **Every divider is one of two rules** (owner, 2026-12-09). A line across a panel or a menu is `Rule`, as wide as
+  what holds it; a line between a bar's groups of buttons is `UprightRule`, as tall as a bar's button, or as tall as the panes it
+  parts. Both are one
+  pixel of the outline colour; no file draws a divider of its own (ValueTextTest).
 - **Picks name what they belong to** (owner, 2026-11-24). One face, edge or vertex picked, or several on one volume, is
   titled by what it is or how many, then "of" what it belongs to, a link that selects it ("3 edges of block"); never
   "on 1 volume", never with no owner. A face picked shows its face adjustments too, each card's title linking its face.
@@ -1241,9 +1271,9 @@ Three places offer commands, each only what applies where it is (owner, 2026-11-
   interaction, Keep pieces together, Open its document) (owner, 2026-11-18), and files written of what is picked
   (Send to slicer, Export mesh…, for parts and assemblies, one or several, or the document with nothing picked).
 - **The right-click menu** holds the bar's actions and all of those, for what was clicked.
-- **The palette** (`Ctrl+Space`) lists every command that can run now and no other: nothing greyed out. On the home tab
-  that is the window's own commands (New tab, New document, Open, Settings), never Add part, Undo, Save or
-  Export.
+- **The palette** (`Ctrl+Space`, the host's quick search) lists every command that can run now and no other: nothing
+  greyed out. On the start tab that is the window's own commands (New document, Open, Settings), never Add part, Undo,
+  Save or Export.
 - **Keys only**: Move up and Move down (Alt+Up, Alt+Down) are on neither the bar nor the menu; the palette has them
   while they can run.
 - **Whole volumes** are not offered Fillet or Chamfer beside them; edges and faces are. Rounding every edge of a

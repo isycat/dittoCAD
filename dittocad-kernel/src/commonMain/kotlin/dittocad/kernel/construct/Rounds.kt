@@ -40,6 +40,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.facesCalledAny
 import dittocad.kernel.topology.over
 import kotlin.concurrent.Volatile
 import kotlin.math.abs
@@ -349,7 +350,7 @@ object Rounds {
             val chain = all.filter { it.face in round.chain || it.face == round.face }
             val names = chain.flatMapTo(HashSet()) { it.chain + it.face }
             val rails = chain.flatMapTo(HashSet()) { it.rails }
-            val across = body.faces.filter { it.name in names }.flatMap { piece -> piece.edges.filter { it !in rails } }
+            val across = body.facesCalledAny(names).flatMap { piece -> piece.edges.filter { it !in rails } }
                 .flatMap { users[it].orEmpty() }
             names.none { it in held || it in heldSides } &&
                 (
@@ -374,7 +375,7 @@ object Rounds {
         val (rounds, chainOf) = chains
         val rails = chain.flatMapTo(HashSet()) { it.rails }
         val neighbours = { face: Face -> face.edges.flatMap { users[it].orEmpty() }.filter { it !== face } }
-        return body.faces.filter { it.name in names }.flatMap { piece -> piece.edges.filter { it !in rails } }
+        return body.facesCalledAny(names).flatMap { piece -> piece.edges.filter { it !in rails } }
             .flatMap { users[it].orEmpty() }.distinct()
             .filter { end ->
                 val beside = neighbours(end)
@@ -411,7 +412,7 @@ object Rounds {
         val closed = outcomeOf { Resurfacing(wider, Unrounding(closing + ends, rails), tolerance).result() }
         // A ball a file wrote as a patch, where fillets that come off meet one that stays, is no fillet's to take: a
         // wedge filled beside it would leave it standing, and is not cut to find that out.
-        val ended = body.faces.filter { it.name in closing }.flatMap { it.edges }.toSet().let { edges ->
+        val ended = body.facesCalledAny(closing).flatMap { it.edges }.toSet().let { edges ->
             body.faces.filter { it.name !in closing && it.surface.splineBase != null && it.edges.any(edges::contains) }
                 .any { BallAnew.sphereOf(it) != null }
         }

@@ -12,6 +12,7 @@ import dittocad.kernel.geometry.offset
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.facesCalledAny
 import dittocad.kernel.topology.over
 import dittocad.numbers.Message
 import kotlin.concurrent.Volatile
@@ -87,7 +88,7 @@ internal object ChamferChains {
         val sides = chain.stretches.flatMap { stretch -> stretch.first.flatMap { a -> stretch.second.map { b -> a to b } } }.distinct()
         val edges = sides.flatMap { (a, b) -> Blends.edgesBetween(chain.sharp, a, b) }.distinct()
         val made = Blends.chamfer(chain.sharp, edges, size, CUT, tolerance).orFail()
-        val stretches = chain.body.faces.filter { it.name in chain.names }
+        val stretches = chain.body.facesCalledAny(chain.names)
         val named = made.faces.map { new ->
             if (!new.name.value.startsWith(CUT)) return@map new
             val was = stretches.firstOrNull { lies(new, it, distance, fine) } ?: fail(

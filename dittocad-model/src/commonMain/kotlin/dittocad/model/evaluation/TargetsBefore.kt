@@ -18,10 +18,11 @@ data class TargetsBefore(private val before: Map<FeatureId, List<BodyId>> = empt
      */
     fun after(previousPart: Part, previous: Evaluation, part: Part, now: Evaluation): TargetsBefore {
         if (now === previous) return this
-        // Read once per feature, unsorted: each step of a drag asks this. Where no volumes were joined, a feature whose
-        // outcome is the very one it was, neither replaced nor added, acts on what it did: of an evaluation that went on
-        // from a later step, or took the steps after the edited one as they stood, only the steps it made anew are read.
-        val shared = now.outcomes.leadSharedWith(previous.outcomes)?.takeIf { now.joins.isEmpty() && previous.joins.isEmpty() }
+        // Read once per feature, unsorted: each step of a drag asks this. Where the volumes joined are those joined
+        // before, a feature whose outcome is the very one it was, neither replaced nor added, acts on what it did: of an
+        // evaluation that went on from a later step, or took the steps after the edited one as they stood, only the steps
+        // it made anew are read.
+        val shared = now.outcomes.leadSharedWith(previous.outcomes)?.takeIf { now.joins == previous.joins }
         val changed = (shared?.let { it.replaced + it.after.keys } ?: now.outcomes.keys).filter { feature ->
             now.seen(now.targetsOf(feature)?.targets.orEmpty(), previous) !=
                 now.seen(previous.targetsOf(feature)?.targets.orEmpty(), previous)

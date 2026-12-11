@@ -182,6 +182,9 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
 
 ## Git
 
+- dittoCAD's agents work on dittoCAD, and on the libraries every program shares: the editor module host and
+  compose-lib. They never change dittoCODE, moonshine or ditto3D, nor push or publish from them; work those need is
+  handed to their own agents.
 - Work lands on `dev`, one commit per verified piece of work, each building and passing its tests. A commit holds a
   whole change: corrections and extensions fold into the change they belong to.
 - Conventional Commits, imperative, subject under about 60 characters.
@@ -208,6 +211,13 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
   A compose-lib change dittoCAD needs goes on compose-lib's long-lived `dittocad` branch, with a PR to its `main`
   kept open for upstreaming; dittoCAD never points at a PR's own branch. After a rebase, run
   `git submodule update` before `git add -A`, or the old pointer is staged back.
+- **The backlog is kept with the work, never minutes behind.** Every push that starts, finishes or changes the status of
+  work updates `docs/backlog.md` in the same commit (status, the commit that did it, a line on what is left); work that
+  is not a task yet gets one first. Every new report gets its task and its line in `docs/report-index.md` the moment it
+  is filed. Work outside git (comparison runs, probes, reviews) has its task too, updated when it reports.
+  `tools/backlog/check.py` (run by `tools/check-submodules.sh`) fails a push whose work commits leave
+  `docs/backlog.md` untouched, a report with no existing task, and a stale `docs/backlog.html` (`python3
+  tools/backlog/page.py` rebuilds it).
 - Merge work branches into `dev`, and push `dev` and work branches, without asking once their commits pass: fetch
   first, fast-forward only, never force. `main` changes only when the owner asks.
 - Once a branch's work is on `dev` (merged, cherry-picked or squashed), the thread that made it deletes that branch on

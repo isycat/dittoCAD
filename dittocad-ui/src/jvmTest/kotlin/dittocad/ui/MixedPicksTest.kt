@@ -140,7 +140,7 @@ class MixedPicksTest {
         onNodeWithText("1 face, 1 vertex of ", substring = true).assertExists()
         onNodeWithText("Distance").assertExists()
         assertTrue(Units.shown.length(20.0).startsWith("20"))
-        onNodeWithText(Units.shown.length(20.0)).assertExists()
+        onNodeWithText(drawn(Units.shown.length(20.0))).assertExists()
     }
 
     @Test

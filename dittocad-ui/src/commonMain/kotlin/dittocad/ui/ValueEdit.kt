@@ -1,7 +1,5 @@
 package dittocad.ui
 
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -11,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -20,14 +19,13 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
 import kotlinx.coroutines.delay
 
 /**
@@ -37,7 +35,9 @@ import kotlinx.coroutines.delay
  */
 @Stable
 internal class ValueEdit(private val definition: String, private val shown: String, private val takesUnchanged: Boolean) {
-    var value by mutableStateOf(TextFieldValue(shown))
+    // Its caret at its end: a text box lays a short text out as wide as ten letters and shows the part its caret is in,
+    // so a value at its end with the caret at its start stood out of sight.
+    var value by mutableStateOf(atEnd(shown))
     var focused by mutableStateOf(false)
     var check: (String) -> FieldCheck = { FieldCheck.Invalid("") }
     var onCommit: (String) -> Unit = {}
@@ -70,11 +70,12 @@ internal class ValueEdit(private val definition: String, private val shown: Stri
     fun preview() {
         // A measured size is not a dimension yet: taking it makes one, or a new move, which the box then no longer is.
         if (takesUnchanged) return
-        val now = (check(value.text) as? FieldCheck.Valid)?.takeIf { focused } ?: return
+        val now = taking()?.takeIf { focused } ?: return
         if (now.definition == taken) return
         // Typed back to what it was before anything was taken live: what was taken is put back whole, as Escape does,
         // the model as it stood; a box whose definition stays as it opened, as a handle's, came back from nothing else.
-        if (now.definition == (before ?: definition)) {
+        // Read as shown, so "90°" typed back over "90 deg" is the same value back, nothing taken.
+        if (degreeSigned(now.definition) == degreeSigned(before ?: definition)) {
             if (live) restore()
             return
         }
@@ -88,11 +89,18 @@ internal class ValueEdit(private val definition: String, private val shown: Stri
     val result: FieldCheck get() = check(value.text)
 
     /**
+     * What is typed as it would be taken, where it checks: the [definition] itself while the box holds what it was shown
+     * as, so a value shown otherwise than kept ("90°" for "90 deg") is never taken anew for being left untouched.
+     */
+    private fun taking(): FieldCheck.Valid? =
+        if (value.text == shown) FieldCheck.Valid(null, definition) else check(value.text) as? FieldCheck.Valid
+
+    /**
      * Takes what is typed where it checks, checked again now: Escape may have put the definition back since the last
      * composition. Only Enter, [entered], takes the definition unchanged; leaving the field never does.
      */
     fun commit(entered: Boolean) {
-        val now = check(value.text) as? FieldCheck.Valid ?: return
+        val now = taking() ?: return
         // Taken for good: shown as the definition writes it, and Escape no longer puts anything back.
         if (live && now.definition == definition) value = value.copy(text = shown, selection = TextRange(shown.length))
         live = false
@@ -114,7 +122,7 @@ internal class ValueEdit(private val definition: String, private val shown: Stri
     /** Puts back the definition as it stood before typing began, taken live or not. */
     fun putBack() {
         restore()
-        value = TextFieldValue(shown)
+        value = atEnd(shown)
     }
 
     /** The model as it stood before anything typed was taken live, what is typed left as it is. */
@@ -150,6 +158,9 @@ internal class ValueEdit(private val definition: String, private val shown: Stri
     }
 }
 
+/** [text] with the caret after it. */
+private fun atEnd(text: String) = TextFieldValue(text, TextRange(text.length))
+
 /** A [ValueEdit] of [definition], shown as [shown], kept until either changes. */
 @Composable
 internal fun rememberValueEdit(
@@ -160,7 +171,10 @@ internal fun rememberValueEdit(
     takesUnchanged: Boolean = false,
 ): ValueEdit {
     val last = remember { arrayOfNulls<ValueEdit>(1) }
-    return remember(definition, shown) { ValueEdit(definition, shown, takesUnchanged).apply { last[0]?.let(::goOnFrom) } }.also {
+    // What it goes on from is read once, as it is made: the edit it replaces changing later composes nothing again.
+    return remember(definition, shown) {
+        ValueEdit(definition, shown, takesUnchanged).apply { Snapshot.withoutReadObservation { last[0]?.let(::goOnFrom) } }
+    }.also {
         last[0] = it
         it.check = check
         it.onCommit = onCommit
@@ -256,14 +270,17 @@ internal fun ValueBox(edit: ValueEdit, modifier: Modifier, look: FieldLook) {
  */
 @Composable
 private fun Modifier.valueWidth(focused: Boolean, value: Any): Modifier {
-    val density = LocalDensity.current
-    var settled by remember(value) { mutableStateOf<Dp?>(null) }
-    // Read only while it holds the width: a box not typed in, measured anew as each step of a drag sets its value, is
-    // not composed again for it.
-    val held = if (focused) settled else null
+    var settled by remember(value) { mutableStateOf<Int?>(null) }
+    // Read in its layout alone: a box measured anew, as each step of an edit sets its value, is laid out again and never
+    // composed again for it, typed in or not.
     return widthIn(min = VALUE_LEAST, max = VALUE_MOST)
-        .then(if (held != null) Modifier.width(held) else Modifier.width(IntrinsicSize.Max))
-        .onSizeChanged { if (!focused || settled == null) settled = with(density) { it.width.toDp() } }
+        .layout { measurable, constraints ->
+            val wanted = settled.takeIf { focused } ?: measurable.maxIntrinsicWidth(constraints.maxHeight)
+            val width = wanted.coerceIn(constraints.minWidth, constraints.maxWidth)
+            val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
+            layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+        }
+        .onSizeChanged { if (!focused || settled == null) settled = it.width }
 }
 
 // How far into the box [box] its text [text] begins.

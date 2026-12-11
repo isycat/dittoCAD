@@ -148,7 +148,7 @@ class SweepCommandTest {
         EngineThread().use { engine ->
             val session = Session(withProfile.adding("path", SketchFeature(path(0.0))).first, "sweep", evaluations = engine)
             val workspace = Workspace(session)
-            setContent { App(workspace) }
+            setContent { DittoScreen(workspace) }
             settleUntil("the sketches made") { !session.evaluating }
             session.view.select(Selection.Feature(profile))
             assertTrue(workspace.runCommand(SketchCommands.SWEEP), "Sweep runs")
@@ -168,7 +168,7 @@ class SweepCommandTest {
         val (withProfile, profile) = Part().adding("profile", SketchFeature(square))
         val session = Session(withProfile.adding("path", SketchFeature(path(0.0))).first, "sweep")
         val workspace = Workspace(session)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         session.view.select(Selection.Feature(profile))
         assertTrue(workspace.runCommand(SketchCommands.SWEEP), "Sweep runs")
         val swept = assertNotNull(session.part.features.lastOrNull { it.definition is SweepFeature }).id
@@ -184,7 +184,7 @@ class SweepCommandTest {
     fun escapeTakesBackASweepInANewDocumentWhileTheEngineWorksAside() = uiTest {
         EngineThread().use { engine ->
             val workspace = Workspace(evaluations = engine)
-            setContent { App(workspace) }
+            setContent { DittoScreen(workspace) }
             workspace.newDocument()
             val session = assertNotNull(workspace.front)
             val (withProfile, profile) = session.part.adding("profile", SketchFeature(square))

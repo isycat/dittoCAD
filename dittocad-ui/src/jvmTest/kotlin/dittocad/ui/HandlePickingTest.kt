@@ -16,6 +16,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.viewport.Picking
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.test.Test
@@ -86,7 +87,17 @@ class HandlePickingTest {
 
     private fun originOf(id: FeatureId) = (sample.part.feature(id).definition as ExtrudeFeature).origin
 
-    private fun faceHandles() = assertNotNull(handlesShown(sample)).second.filter { it.gizmoAxis == null }
+    /**
+     * The face handles the view shows: with a volume or feature selected, those on faces the eye sees (BR-27); the plate's
+     * width face against the block is not one of them.
+     */
+    private fun ComposeUiTest.faceHandles(): List<Handle> {
+        val all = assertNotNull(handlesShown(sample)).second.filter { it.gizmoAxis == null }
+        if (sample.view.selection is Selection.Faces) return all
+        val size = size()
+        val aim = Aim(sample.view.shown, Picking(sample.view.shown), sample.view.camera, size.width to size.height, 0f)
+        return aim.inSight(all, with(density) { FACE_ARROW.toPx() })
+    }
 
     /** The move handle each frame gives the model view to draw, as the GPU draws it in the model ([gizmoOf]). */
     private class Frames {
@@ -172,6 +183,8 @@ class HandlePickingTest {
     fun whileOneHandleIsDraggedTheOthersStayAsTheyWere() = uiTest {
         sample.view.handleShow = HandleShow.NEAR
         sample.view.select(Selection.Feature(plate))
+        // From the front left corner, where the plate's start of width and start of height are both seen, far apart.
+        sample.view.camera = sample.view.camera.turnedTo(CubeView(-1, -1, 1).direction)
         Workspace(sample).let { made -> setContent { DittoScreen(made) } }
         val handles = faceHandles()
         val (held, far) = handles.flatMap { a -> handles.map { b -> a to b } }

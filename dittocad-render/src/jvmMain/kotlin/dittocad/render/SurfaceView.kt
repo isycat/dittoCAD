@@ -2,20 +2,16 @@ package dittocad.render
 
 import de.fabmax.kool.KoolConfigJvm
 import de.fabmax.kool.createContext
-import de.fabmax.kool.pipeline.BufferedImageData2d
 import de.fabmax.kool.pipeline.backend.wgpu.RenderBackendWgpu4k
 import de.fabmax.kool.pipeline.backend.wgpu.WgpuAhead
-import de.fabmax.kool.util.Uint8Buffer
 import dittocad.viewport.ModelFrame
 import dittocad.viewport.Scene
 import dittocad.viewport.Smoothing
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.awt.Component
 import java.awt.Rectangle
-import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -245,45 +241,6 @@ class SurfaceView(private val target: FrameTarget) {
     @Volatile var warmUpCompiled: String? = null
         private set
 
-    /** Where on the surface the model was drawn last, in its pixels. */
-    @Volatile
-    private var placed: Rectangle? = null
-
-    /**
-     * The model as it was last drawn, read back from the GPU, and where on the surface it is, in the surface's pixels:
-     * what a bug report's screenshot shows of the model. A picture of the window taken by the platform may miss the
-     * GPU's surface, as Windows' does of a window off the screen or behind others (2026-11-16: "0.0% of its middle
-     * coloured"); this never does. Null where nothing is drawn yet, or the GPU gave nothing back within a few frames.
-     */
-    fun picture(): SurfacePicture? = runCatching {
-        // Only the readback is the frames' thread's: its pixels are made into colours on the asking thread.
-        thread.submit(Callable { runBlocking { readBack() } }).get(PICTURE_SECONDS, TimeUnit.SECONDS)?.let { (at, image) ->
-            val bytes = image.data as Uint8Buffer
-            val pixels = IntArray(image.width * image.height) { i ->
-                val r = bytes[i * 4].toInt() and BYTE
-                val g = bytes[i * 4 + 1].toInt() and BYTE
-                val b = bytes[i * 4 + 2].toInt() and BYTE
-                (r shl 16) or (g shl 8) or b
-            }
-            SurfacePicture(at, image.width, image.height, pixels)
-        }
-    }.getOrNull()
-
-    /** The model's picture read back on the frames' thread, and where on the surface it is. */
-    private suspend fun readBack(): Pair<Rectangle, BufferedImageData2d>? {
-        val model = view ?: return null
-        val at = placed ?: return null
-        val read = model.readPicture()
-        repeat(PICTURE_FRAMES) {
-            if (!read.isCompleted) {
-                render()
-                if (!read.isCompleted) delay(PICTURE_WAIT_MILLIS)
-            }
-        }
-        val image = read.takeIf { it.isCompleted }?.getCompleted() as? BufferedImageData2d
-        return if (image?.data is Uint8Buffer) at to image else null
-    }
-
     /** Presents the frame shown last again: the surface lost what it showed, or has only now come to be. */
     fun again() = driver.again()
 
@@ -336,7 +293,6 @@ class SurfaceView(private val target: FrameTarget) {
                 render()
             }
             model.show(joins.pass(shown.frame, model::toJoin).also { drawnScene = it.scene })
-            placed = within
             // kool takes a new size with the frame after the one it first sees it in, as [Offscreen.render] allows for:
             // that frame is drawn and not kept. The size in pixels: a window moved to a screen of another scale keeps
             // its size in points, and its surface takes the new one only with the next frame.
@@ -435,12 +391,6 @@ class SurfaceView(private val target: FrameTarget) {
         /** The most corners and triangles a frame works out into batches on the frames' thread: a few milliseconds' work. */
         const val JOINED_ON_FRAMES_THREAD = 100_000L
         const val AGAIN_MILLIS = 25L
-
-        /** How long a screenshot waits for the model's picture, and how many frames it draws for it at most. */
-        const val PICTURE_SECONDS = 3L
-        const val PICTURE_FRAMES = 10
-        const val PICTURE_WAIT_MILLIS = 10L
-        const val BYTE = 0xFF
 
         /** An ask for a texture that takes longer than this is told of: several frames went by while it waited. */
         const val SLOW_ASK_MILLIS = 100L
@@ -644,12 +594,6 @@ class FrameStats private constructor(private val name: String) {
         fun of(name: String): FrameStats? = if (System.getProperty("dittocad.frameStats") == "true") FrameStats(name) else null
     }
 }
-
-/**
- * The model's picture read back from the GPU: [width] by [height] pixels as 0xRRGGBB, from the top left, to be shown in
- * [at] on the surface, which a smoothed picture is larger than.
- */
-class SurfacePicture(val at: Rectangle, val width: Int, val height: Int, val pixels: IntArray)
 
 /**
  * Has wgpu's library loaded, its instance made and the machine's adapters found on a thread of their own, as the app

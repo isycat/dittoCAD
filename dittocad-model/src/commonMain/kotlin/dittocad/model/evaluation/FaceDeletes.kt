@@ -5,6 +5,7 @@ import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.facesAnsweringAny
 import dittocad.model.document.BodyId
 import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.Part
@@ -22,7 +23,7 @@ internal fun Part.deletedFaces(
 ): Map<BodyId, Body> {
     val names = definition.faces.map { FaceName(it.value) }.toSet()
     val deleting = bodies.filterKeys { definition.body == null || it == definition.body }.mapValues { (_, body) ->
-        body.faces.filter { face -> face.name in names || face.origins.any { it in names } }.map { it.name }.toSet()
+        body.facesAnsweringAny(names).mapTo(HashSet()) { it.name }
     }.filterValues { it.isNotEmpty() }
     if (deleting.isEmpty()) {
         refuse(

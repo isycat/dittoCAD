@@ -57,7 +57,7 @@ class RegionInspectorTest {
         part.view.sketch.picked = listOf(SketchItem.Region(holed.name))
         setContent { DittoScreen(workspace) }
         waitForIdle()
-        fun shows(text: String) = onNode(hasText(text) and hasAnyAncestor(hasTestTag(REGIONS_SECTION))).assertExists(text)
+        fun shows(text: String) = onNode(hasText(drawn(text)) and hasAnyAncestor(hasTestTag(REGIONS_SECTION))).assertExists(text)
         shows("Region")
         // Drawn by clicks, its sizes are where the pointer fell, to four places: near 30 by 20 and 4, not exactly.
         val measured = measuresOf(listOf(holed))

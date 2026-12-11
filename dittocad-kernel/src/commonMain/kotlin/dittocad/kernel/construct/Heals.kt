@@ -11,6 +11,7 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.facesCalledAny
 import dittocad.kernel.topology.over
 
 /**
@@ -101,7 +102,7 @@ object Heals {
         val cut = CutRuns.ofStrip(body, faces, tolerance) ?: return null
         // What is left of the strip closes along its sides; the ends the cut left close with it, as the strip's ends do.
         val beside = cut.body.facesOf
-        val rails = cut.body.faces.filter { it.name in faces && it.name in cut.closing }.flatMapTo(HashSet()) { piece ->
+        val rails = cut.body.facesCalledAny(faces).filter { it.name in cut.closing }.flatMapTo(HashSet()) { piece ->
             piece.edges.filter { edge -> beside.getValue(edge).any { it.name !in cut.closing } }
         }
         val made = if (cut.closing.isEmpty()) {

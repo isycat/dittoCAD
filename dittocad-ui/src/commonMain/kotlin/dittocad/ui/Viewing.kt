@@ -15,10 +15,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -304,7 +302,7 @@ fun ViewMenu(workspace: Workspace, modifier: Modifier = Modifier) {
             }
             // What the view orbits about, here as in Settings, View: report 499 took it out and the owner wants it back
             // (2026-11-19). The other preferences kept between runs are in Settings alone.
-            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+            Rule(Modifier.padding(vertical = 4.dp))
             Caption(ORBIT_TITLE, Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
             ORBITS.forEach { (about, title) ->
                 Choice(title, workspace.viewing.orbitAbout == about, "$ORBIT_CHOICE:${about.name}") {
@@ -312,7 +310,7 @@ fun ViewMenu(workspace: Workspace, modifier: Modifier = Modifier) {
                     open = false
                 }
             }
-            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+            Rule(Modifier.padding(vertical = 4.dp))
             Choice(Language.spoken.grid(), workspace.viewing.grid, GRID_CHOICE) {
                 workspace.viewing.showGrid(!workspace.viewing.grid, workspace.documents)
                 open = false

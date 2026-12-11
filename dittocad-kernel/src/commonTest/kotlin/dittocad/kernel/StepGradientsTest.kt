@@ -49,11 +49,12 @@ class StepGradientsTest {
         val tried = TracingWork.stepLengths - lengths
         val taken = TracingWork.gradients - gradients
         assertEquals(2, (met as SurfaceIntersection.Curves).curves.size, "two loops")
-        // Taken anew at each asking: 17232 gradients over 2760 lengths; once a point, 3571.
-        assertTrue(tried > 0 && taken < BOUND * tried, "$taken gradients taken over $tried lengths of a step tried")
+        // Taken anew at each asking: 17232 gradients over 2760 lengths; once a point, 3675, the same now each step tries a
+        // length or two from twice the step before, 568 in all.
+        assertTrue(tried > 0 && taken <= GRADIENTS, "$taken gradients taken over $tried lengths of a step tried")
     }
 
     private companion object {
-        const val BOUND = 2
+        const val GRADIENTS = 3_700
     }
 }

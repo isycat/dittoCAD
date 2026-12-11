@@ -25,7 +25,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -72,8 +71,7 @@ fun ParametersSection(session: Session, scope: ParameterScope = ParameterScope.O
     var adding by remember(scope) { mutableStateOf(false) }
     val naming = remember { FocusRequester() }
     val ofDocument = scope == ParameterScope.OfDocument
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Heading(if (ofDocument) Language.spoken.documentParameters() else Language.spoken.parameters(), Modifier.weight(1f))
+    Heading(if (ofDocument) Language.spoken.documentParameters() else Language.spoken.parameters()) {
         Box(Modifier.testTag(if (ofDocument) ADD_DOCUMENT_PARAMETER else ADD_PARAMETER)) {
             PanelButton(Icons.Outlined.Add, if (ofDocument) Language.spoken.addDocumentParameter() else Language.spoken.addParameter()) {
                 if (adding) naming.requestFocus() else adding = true
@@ -120,6 +118,8 @@ private fun ParameterRow(
             Modifier.focusRequester(focus),
             name = { place -> ParameterName(session, scope, parameter, place, { ranged = !ranged }) { renameProblem = it } },
             slider = session.parameterSlider(scope, parameter, values),
+            // Remove and the lock, and Resolve where it is worked out: the value never has less room than they take.
+            actionWidth = IN_FIELD_ROOM * (if (isNumber(parameter.expression)) 2 else 3),
             action = {
                 // Their room is kept while they are hidden, so the field never changes size as the pointer comes and goes.
                 if (!isNumber(parameter.expression)) {
@@ -318,6 +318,9 @@ const val UNIT_CHIP = "unit-chip"
 
 private val CHIP_HEIGHT = 22.dp
 private val IN_FIELD = 20.dp
+
+// What each button in a field takes, with the gap before it.
+private val IN_FIELD_ROOM = IN_FIELD + 4.dp
 private val IN_FIELD_ICON = 14.dp
 
 // A parameter's lock, larger than the field's other buttons, in the same room.

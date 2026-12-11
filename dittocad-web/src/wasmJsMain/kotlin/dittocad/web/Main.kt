@@ -3,9 +3,7 @@ package dittocad.web
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import com.isycat.compose.web.focusCanvasOnPress
-import com.isycat.editormodule.Command
 import com.isycat.editormodule.frame.runBrowserEditor
-import com.isycat.editormodule.host.HostSettings
 import dittocad.ui.BrowserDocumentFiles
 import dittocad.ui.DittoCadModule
 import dittocad.ui.FileRequest
@@ -14,7 +12,7 @@ import dittocad.ui.Session
 import dittocad.ui.StoragePreferences
 import dittocad.ui.UndeliveredKeys
 import dittocad.ui.Workspace
-import dittocad.ui.dittoPanels
+import dittocad.ui.dittoHostSettings
 import dittocad.ui.dittoProgram
 import kotlinx.browser.document
 import kotlinx.browser.window
@@ -28,14 +26,7 @@ fun main() {
     lateinit var workspace: Workspace
     val program = dittoProgram("dittocad") { workspace }
     // The keys the host binds are the ones dittoCAD runs: one keymap, the host's, kept in the page's storage.
-    val settings =
-        HostSettings(
-            Preferences.shared(),
-            Command.STANDARD,
-            program.keyScopes,
-            program.mainView,
-            overPanels = dittoPanels(Preferences.shared()),
-        )
+    val settings = dittoHostSettings(Preferences.shared(), program)
     // The model is drawn by the GPU on a canvas of its own; a browser without WebGPU is told so where the model would be.
     val surface = if (hasWebGpu() && NO_WEBGPU !in window.location.search) WebSurface() else NoWebGpu()
     // The GPU's pipelines are made while the start page shows, before a model is opened.

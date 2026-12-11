@@ -15,7 +15,6 @@ import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -482,7 +481,7 @@ fun halo(colour: Color): Shadow = Shadow(colour, Offset.Zero, HALO)
 
 /** How sizes are drawn: the colour of their lines and arrows, and their text, in the same colour, measured by [measurer]. */
 private class Style(val line: Color, val text: TextStyle, val measurer: TextMeasurer, val outline: Float = 0f) {
-    fun size(label: String): IntSize = measurer.measure(label, text).size
+    fun size(label: String): IntSize = measurer.measure(labelText(label), text).size
 
     /** This style's outline: its text stroked in black, [width] pixels wide each side, drawn first under it. */
     fun outlined(width: Float) = Style(Color.Black, text, measurer, width)
@@ -847,7 +846,7 @@ private fun DrawScope.drawAnnotation(
 
 /** A size's [text] where [place] puts it. */
 private fun DrawScope.drawLabel(text: String, place: LabelPlace, style: Style) {
-    val layout = style.measurer.measure(text, style.text)
+    val layout = style.measurer.measure(labelText(text), style.text)
     val printed = place.printed
     // The outline's pass strokes the letters in black, as wide each side as the outline; the shadow is drawn with it.
     val drawn = { at: Offset ->

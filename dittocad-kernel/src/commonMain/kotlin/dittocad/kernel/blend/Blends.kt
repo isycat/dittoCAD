@@ -39,6 +39,9 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.carriedBody
+import dittocad.kernel.topology.facesAnsweringAny
+import dittocad.kernel.topology.facesCalledAny
 import dittocad.kernel.topology.over
 import dittocad.numbers.Message
 import dittocad.numbers.Rational
@@ -142,8 +145,12 @@ object Blends {
             }?.takeIf { it.smaller }
         }.ifEmpty { return null }
         val sides = picked.map { edge -> body.facesOn(edge).map(Face::name) }
+        val strips = smaller.mapTo(HashSet()) { it.strip.name }
+        val sharp = Rounds.sharpAround(body, strips, tolerance)
+        // Where no round beside the strips comes off, the fillets made on what is left would come here again without end.
+        if ((sharp as? Outcome.Done)?.value?.chains?.isEmpty() == true) return null
         // The fillets beside each strip come off, the smaller one among them, and go back once these are made.
-        return Rounds.around(body, smaller.mapTo(HashSet()) { it.strip.name }, tolerance) { bare ->
+        return Rounds.around(body, strips, tolerance, sharp) { bare ->
             fillet(bare, sides.flatMap { (a, b) -> edgesBetween(bare, a, b) }.distinct(), radius, name, tolerance)
         }.orFail()
     }
@@ -742,12 +749,14 @@ private class BlendBuild(
             }
         }
         // A face whose whole boundary closes to an apex is gone, and so is a ring a ball rolls over.
-        val faces = body.faces.filter { face -> face !in buried }.filter { face ->
-            !touched(face) ||
-                face.loops.any { loop -> loop.coedges.any { !touchesAtApex(it.edge, face) } }
+        // Each face made anew is kept with what it was made as, so the body made carries the lookups of this one.
+        val replaced = LinkedHashMap<Face, List<Face>>()
+        val faces = body.faces.flatMap { face ->
+            val gone = face in buried || (touched(face) && face.loops.none { loop -> loop.coedges.any { !touchesAtApex(it.edge, face) } })
+            (if (gone) emptyList() else rebuilt(face).filter { it.loops.isNotEmpty() }).also { now ->
+                if (now.singleOrNull() !== face) replaced[face] = now
+            }
         }
-            .flatMap(::rebuilt)
-            .filter { it.loops.isNotEmpty() }
         val flat = body.faces.filter { it.surface is Plane && touched(it) }.mapTo(HashSet()) { it.name }
         val closed =
             rims.values.filter { it.edge.isClosed }.map(Rim::face) + balls.values.filter { it.edge.isClosed }.map(RollingBall::band) +
@@ -761,8 +770,9 @@ private class BlendBuild(
         val overRims = overRolls.values.map { sweptFace(it.edge, it.first, it.second, checkNotNull(overs).surfaceOf(it), false) }
         val swept = named(straight + round + rolled + conical + chamfered + canals + overRims + closed)
         // Blends that meet across a face leave it no room: what each made where they meet is made one.
+        val appended = swept + joints.values.flatMap(Joint::corners)
         val blended = MetAcross(
-            Body(faces + swept + joints.values.flatMap(Joint::corners)),
+            carriedBody(body, faces + appended, replaced, appended),
             swept.mapTo(HashSet()) {
                 it.name
             },
@@ -770,7 +780,7 @@ private class BlendBuild(
         ).result()
         // A flat face the blends changed is whole once what met across it is one: one left with contacts that run on
         // into its boundary elsewhere has no room for the blend.
-        blended.faces.filter { it.name in flat && it.surface is Plane }.forEach(::requireSimple)
+        blended.facesCalledAny(flat).filter { it.surface is Plane }.forEach(::requireSimple)
         val findings = foundOn(blended)
         if (findings.isNotEmpty()) {
             // Each fault said once, however many places have it: where, by the points and faces given with it.

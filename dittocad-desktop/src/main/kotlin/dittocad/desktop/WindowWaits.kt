@@ -3,13 +3,10 @@ package dittocad.desktop
 import dittocad.render.Happenings
 import dittocad.ui.ModelSurface
 import dittocad.ui.OffWindow
-import org.jetbrains.skia.Canvas
-import org.jetbrains.skiko.SkiaLayer
-import org.jetbrains.skiko.SkikoRenderDelegate
+import toolkit.ui.host.SceneWindow
 import java.awt.AWTEvent
 import java.awt.Toolkit
 import java.awt.event.InvocationEvent
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * How a check of a real window waits: for what it waits on to come, looked at again each time something happens (an
@@ -31,9 +28,12 @@ internal object WindowWaits {
         if (event !is Look) Happenings.happened()
     }
 
+    /** How many frames the watched window's interface has drawn so far: none where no window is watched. */
+    fun framesDrawn(): Long = watched.get()?.second?.drawnSoFar ?: 0L
+
     /** Watches [window], shown, its pointer events paced by [pace]: [still] and [shown] wait on its frames too. */
     fun watch(window: java.awt.Window, pace: PointerPace) {
-        watched.set(pace to onWindow { findLayer(window)?.let(::InterfaceFrames) })
+        watched.set(pace to onWindow { SceneWindow.of(window)?.let(::InterfaceFrames) })
     }
 
     /** A check's own look at the window, run on its thread: never a happening, or each look would wake the next. */
@@ -70,7 +70,7 @@ internal object WindowWaits {
                 OffWindow.awaitQuiet()
                 val busy = onWindow { Toolkit.getDefaultToolkit().systemEventQueue.peekEvent() != null || pace?.holding == true }
                 if (!busy && OffWindow.quiet) break
-                // A move the pace holds is handed on by the next frame, or by its timer: either is a happening.
+                // A move the pace holds is handed on by a frame drawn: a happening.
                 val seen = Happenings.count
                 if (onWindow { pace?.holding == true }) Happenings.awaitAfter(seen) else onWindow { }
             }
@@ -89,32 +89,20 @@ internal object WindowWaits {
 }
 
 /**
- * Counts the frames Compose draws a window's interface in, from its [layer], so a picture waits for one drawn after what
- * it shows: the interface's own picture is the frame it drew last, which may be from before the step.
+ * The frames the host's [scene] draws a window's interface in, so a picture waits for one drawn after what it shows: a
+ * still window draws none, and the interface's own picture is the frame it drew last, which may be from before the step.
  */
-internal class InterfaceFrames(private val layer: SkiaLayer) {
-    private val count = AtomicInteger()
+internal class InterfaceFrames(private val scene: SceneWindow) {
+    /** How many frames it has drawn: those the host's window presented. */
+    val drawnSoFar: Long get() = scene.frames
 
-    init {
-        val drawing = layer.renderDelegate
-        layer.renderDelegate = object : SkikoRenderDelegate {
-            override fun onRender(canvas: Canvas, width: Int, height: Int, nanoTime: Long) {
-                drawing?.onRender(canvas, width, height, nanoTime)
-                count.incrementAndGet()
-                Happenings.happened()
-            }
-        }
-    }
-
-    /** Waits until the interface has drawn a frame begun after this call, asking it to draw. */
+    /** Waits until the interface has drawn a frame begun after this call, asking it to draw one. */
     fun drawn(what: String) {
-        // A frame being drawn as this is called may have begun before: the one after it is waited for.
-        val before = count.get()
-        WindowWaits.waitFor("$what, the interface drawn") {
-            Unit.takeIf { count.get() >= before + 2 } ?: run {
-                WindowWaits.onWindow { layer.needRedraw() }
-                null
-            }
-        }
+        // The next frame is drawn and read back; its picture is not wanted, only that it was drawn after now.
+        val next = WindowWaits.onWindow { scene.capturePixels() }
+        // Left to the collector, never closed here: another asking for the same frame is handed the same picture.
+        next.whenComplete { _, _ -> Happenings.happened() }
+        WindowWaits.waitFor("$what, the interface drawn") { Unit.takeIf { next.isDone } }
+        next.join()
     }
 }

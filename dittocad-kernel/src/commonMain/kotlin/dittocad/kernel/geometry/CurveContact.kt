@@ -2,6 +2,7 @@ package dittocad.kernel.geometry
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -197,7 +198,9 @@ private fun certifiedRoots(
     val distance = OfNumber { t -> distances.getOrPut(t) { surface.signedDistance(point(t)) } }
     val slope = OfNumber { t -> slopes.getOrPut(t) { surface.gradient(point(t)) dot curve.derivative(t).normalized() } }
     var halved = 0
-    fun span(from: Double, to: Double, curvature: Double): List<Met> {
+
+    // One span: what it holds, or null where it is halved ([halvings]).
+    fun span(from: Double, to: Double, curvature: Double): List<Met>? {
         val (p, q) = point(from) to point(to)
         val (g0, g1) = distance(from) to distance(to)
         val arc = p.distanceTo(q) * ARC_PER_CHORD
@@ -222,16 +225,44 @@ private fun certifiedRoots(
                 "where a ${curve::class.simpleName} meets a ${surface::class.simpleName} is sought over more than $SPANS_MOST spans",
                 listOf(p, q),
             )
-            else -> ((from + to) / 2).let { middle -> span(from, middle, curvature) + span(middle, to, curvature) }
+            else -> null
         }
     }
-    val met = breaks.zipWithNext { from, to -> span(from, to, bendAt((from + to) / 2)) }.flatten()
+
+    val met = breaks.zipWithNext { from, to ->
+        bendAt((from + to) / 2).let { curvature -> halvings(from, to) { a, b -> span(a, b, curvature) } }
+    }
+        .flatten()
     return met.joined().flatMap { run ->
         when (run) {
             is Met.Root -> listOf(run.t)
             is Met.Near -> stretchOf(run, breaks, point, distance, tolerance) ?: contactOf(run, breaks, distance, slope)
         }
     }.fold(emptyList()) { kept, root -> if (kept.isNotEmpty() && root - kept.last() <= 0.0) kept else kept + root }
+}
+
+/**
+ * What [span] holds between [from] and [to], in order along it, each span it gives null for halved and its halves taken
+ * in turn. The halves wait on a list of their own, never the call stack: a span whose arc stops shrinking as it is
+ * halved is halved until its own cap ends it, which no stack holds as calls. Asks before each span whether the work is
+ * still wanted.
+ */
+internal fun <T> halvings(from: Double, to: Double, span: (Double, Double) -> List<T>?): List<T> {
+    val met = ArrayList<T>()
+    val left = ArrayDeque(listOf(from to to))
+    while (left.isNotEmpty()) {
+        stillWanted()
+        val (a, b) = left.removeLast()
+        val held = span(a, b)
+        if (held != null) {
+            met += held
+        } else {
+            val middle = (a + b) / 2
+            left += middle to b
+            left += a to middle
+        }
+    }
+    return met
 }
 
 /**

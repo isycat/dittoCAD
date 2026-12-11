@@ -1,6 +1,7 @@
 package dittocad.kernel.construct
 
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
@@ -16,8 +17,10 @@ import dittocad.kernel.topology.locate
  * where it goes in, or only adds where it comes out. Carried sharp, the face may pass through faces the fillets put back
  * keep it clear of, as a tick mark's flank pushed in past the next mark takes its sharp corner through the chamfer the
  * marks run out on; what is put back there then lies past the body, and is cut back to it, or filled from it. Where
- * nothing put back lies on the wrong side of the body, [made] is as it was, with no Boolean. Null where the cut or fill
- * is not made; [made] as it was where the face is not flat, or not moved along its normal.
+ * nothing put back lies on the wrong side of the body, [made] is as it was, with no Boolean. Fillets put back are made
+ * anew, as much as tens of microns off a file's own fit of them, and so may lie a hair past the body with nothing the
+ * move did: where the cut or fill cannot be made, [made] stands where it is sound, and is null where it is not. [made]
+ * as it was where the face is not flat, or not moved along its normal.
  */
 internal fun heldToBody(made: Body, body: Body, face: FaceName, by: Vec3, tolerance: Tolerance): Body? {
     val moving = body.faceCalled(face)?.takeIf { it.surface is Plane } ?: return made
@@ -26,7 +29,7 @@ internal fun heldToBody(made: Body, body: Body, face: FaceName, by: Vec3, tolera
     val inward = (by dot normal) < 0.0
     if (!pastBody(made, body, inward, tolerance)) return made
     val held = if (inward) Booleans.intersect(made, body, tolerance) else Booleans.union(made, body, tolerance)
-    return held.orNull()?.let { wholeAgain(it, body) }
+    return held.orNull()?.let { wholeAgain(it, body) } ?: made.takeIf { BodyCheck.soundSince(it, listOf(body), tolerance) }
 }
 
 /**

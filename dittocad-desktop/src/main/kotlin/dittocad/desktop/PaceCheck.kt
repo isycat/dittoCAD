@@ -13,6 +13,7 @@ import dittocad.render.PresentTimes
 import dittocad.render.SurfaceAsked
 import dittocad.render.wgpuHeldSaid
 import dittocad.render.wgpuMemorySaid
+import dittocad.ui.OffWindow
 import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.ui.Tab
@@ -23,12 +24,13 @@ import dittocad.ui.update
 import dittocad.ui.workingBehind
 import dittocad.viewport.FaceKey
 import dittocad.viewport.InPart
-import kotlinx.coroutines.delay
 import java.awt.Component
 import java.awt.Frame
 import java.awt.Toolkit
 import java.awt.event.InputEvent
+import java.awt.event.InvocationEvent
 import java.awt.event.MouseEvent
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
@@ -44,12 +46,6 @@ private const val CHAMFER_FIRST = "0.2 mm"
 private const val CHAMFER_SMALLEST = 0.2
 private const val CHAMFER_STEP = 0.05
 private const val CHAMFER_SIZES = 20
-
-/** How long the orbit check waits after its file has opened before it turns the view. */
-private const val SETTLE_MILLIS = 4000L
-
-/** The longest the orbit check waits for its file to open. */
-private const val OPEN_NANOS = 300_000_000_000L
 
 /** How far the orbit check turns the view each window frame, in radians. */
 private const val ORBIT_STEP = 0.01
@@ -83,23 +79,20 @@ private const val LATE_MILLIS = 8.0
 /** The share of the frames the "1% low" is slower than. */
 private const val LOW_SHARE = 0.99
 
-/** Turns started by a drag, the pointer's rest and press before each, how far it is dragged a pixel a millisecond, the move mid-drag compared, and how long after the last move each waits. */
+/** Turns started by a drag, how far it is dragged a pixel at a time at a 1000 Hz mouse's rate, and the move mid-drag compared. */
 private const val ORBIT_STARTS = 6
-private const val REST_MILLIS = 400L
-private const val PRESS_MILLIS = 30L
 private const val DRAG_PIXELS = 60
+private const val MOUSE_RATE = 1000
 private const val MID_PIXEL = 40
-private const val SETTLE_AFTER_MILLIS = 400L
-private const val GIVE_UP_NANOS = 3_000_000_000L
 private const val DEFAULT_REFRESH = 60L
 private const val BYTES_IN_MB = 1L shl 20
 
-/** How long the window is left untouched at the end, past a collection's few seconds of waiting. */
-private const val REST_NANOS = 20_000_000_000L
+/** How many seconds of the screen's refreshes the window is left untouched at the end, past a collection's few seconds of waiting. */
+private const val REST_SECONDS = 20
 
 /**
  * `--orbit-check <seconds> <file>`: measures the pace of the window's frames while the app does what a user does, each
- * for [seconds] seconds, and prints for each how many frames there were, how long the middle one, the slowest 1% and
+ * for as many window frames as the screen refreshes in [seconds] seconds, and prints for each how many frames there were, how long the middle one, the slowest 1% and
  * the slowest of all took, and how many took over [LATE_MILLIS] ms: while the file
  * opens; the view turned with the window as it opened, the size of the screen and put back; the view zoomed; the pointer
  * swept over the model; faces clicked; the tab switched to the start page and back, and a part entered and left, again once nothing works behind the window;
@@ -118,27 +111,25 @@ internal suspend fun orbitCheck(
     surface: () -> SurfaceCounts = { SurfaceCounts(0, 0) },
     warmed: () -> Boolean,
 ) {
+    HangGuard.start("the orbit check")
     surfaceNow = surface
     watch = StallWatch.asked()
     // The refresh the model's frames are measured against: the screen's nearest the window, off-screen as it is.
     refreshPeriod = window.graphicsConfiguration.device.displayMode.refreshRate.takeIf { it > 0 }?.let { NANOS_IN_SECOND / it } ?: 0L
-    val limit = seconds * NANOS_IN_SECOND
+    // Each phase a number of window frames, not a time: on a slow machine it takes longer, and measures as much.
+    val refreshes = window.graphicsConfiguration.device.displayMode.refreshRate.takeIf { it > 0 } ?: DEFAULT_REFRESH.toInt()
+    val limit = seconds * refreshes
     // A large file takes long to open: its frames are measured until it has, and what it evaluates has settled.
-    val opened = System.nanoTime()
-    paced("opening") {
-        (workspace.front == null || workspace.files?.opening == true || workspace.front?.evaluating == true) &&
-            System.nanoTime() - opened < OPEN_NANOS
-    }
+    paced("opening") { workspace.front == null || workspace.files?.opening == true || workspace.front?.evaluating == true }
     // As the app starts on its start page and is warmed up before a file is opened: the file named here opens at once.
-    val warming = System.nanoTime()
-    paced("warming up") { !warmed() && System.nanoTime() - warming < OPEN_NANOS }
+    paced("warming up") { !warmed() }
     val session = checkNotNull(workspace.front) { "--orbit-check needs a file to open" }
     // The screen the window is paced by: the one nearest it, off-screen as it is.
     val output = window.graphicsConfiguration.device
     println("orbit check: the window is at ${window.x}, ${window.y}, by ${output.iDstring}, ${output.displayMode.refreshRate} Hz")
     val turn = { _: Int -> session.view.camera = session.view.camera.orbited(ORBIT_STEP, 0.0) }
     paced("first turn after opening", limit, turn)
-    delay(SETTLE_MILLIS)
+    caughtUp(session)
     // The window stays off every screen: it is made the size of the screen and put back, never maximised onto it.
     val asOpened = window.size
     val screen = window.graphicsConfiguration.bounds.size
@@ -148,7 +139,8 @@ internal suspend fun orbitCheck(
         window.setBounds(window.x, bottom - size.height, size.width, size.height)
         paced("turning, $name (${window.width} x ${window.height})", limit, turn)
     }
-    val target = checkNotNull(java.awt.EventQueue.isDispatchThread().let { inputCanvas(window) }) { "the window has no canvas to point at" }
+    // On the window's thread, as the whole check runs.
+    val target = checkNotNull(inputCanvas(window)) { "the window has no canvas to point at" }
     val beforeZooming = session.view.camera
     paced("zooming", limit) { frame ->
         val factor = if (frame / ZOOM_FRAMES % 2 == 0) ZOOM_FACTOR else ZOOM_FACTOR.pow(-1)
@@ -160,12 +152,11 @@ internal suspend fun orbitCheck(
     session.view.select(Selection.Empty)
     orbitStarts(session, target, "with the work behind the window as it is")
     // Again once nothing works behind the window, so what a start costs is told apart from what that work takes.
-    val settling = System.nanoTime()
-    while (session.workingBehind() && System.nanoTime() - settling < OPEN_NANOS) delay(SETTLE_AFTER_MILLIS)
+    while (session.workingBehind()) withFrameNanos { }
     orbitStarts(session, target, "with nothing at work behind the window")
     switching(workspace, session, limit, ", with nothing at work behind the window")
     // Untouched, as a person leaves a file open: what the app keeps of the memory it took once nothing works.
-    paced("at rest", REST_NANOS) {}
+    paced("at rest", REST_SECONDS * refreshes) {}
     watch?.close()
 }
 
@@ -174,7 +165,7 @@ internal suspend fun orbitCheck(
  * as a person does it while the file's work goes on, and once with nothing at work, where what a switch allocates is
  * the switch's alone.
  */
-private suspend fun switching(workspace: Workspace, session: Session, limit: Long, after: String) {
+private suspend fun switching(workspace: Workspace, session: Session, limit: Int, after: String) {
     val part = workspace.tabs.firstOrNull { it is Tab.Part && it.session === session }
     if (part != null) {
         paced("switching to the start page and back$after", limit) { frame ->
@@ -189,7 +180,7 @@ private suspend fun switching(workspace: Workspace, session: Session, limit: Lon
  * A part of [session]'s document entered and left in turn, as a double click on it and Back do: another part than the
  * one open where a part is open, else the first. Nothing where the document holds no other part to enter.
  */
-private suspend fun enteringAPart(session: Session, limit: Long, after: String) {
+private suspend fun enteringAPart(session: Session, limit: Int, after: String) {
     val view = session.view
     val (inPart, active, assembly) = Triple(view.inPart, session.active, view.assembly)
     val entered = session.document.parts.map { it.id }.firstOrNull { !inPart || it != active } ?: return
@@ -228,7 +219,7 @@ private suspend fun chamferInSomePart(session: Session): FeatureId? {
  * handle is dragged: every frame has something new to show, so a refresh it misses is one the app could not keep up
  * with. Skipped where the picked face has no edge to chamfer.
  */
-private suspend fun chamferCheck(session: Session, limit: Long, turn: (Int) -> Unit) {
+private suspend fun chamferCheck(session: Session, limit: Int, turn: (Int) -> Unit) {
     val chamfer = chamferInSomePart(session)
     if (chamfer == null) {
         println("orbit check: no chamfer, as no part took one on an edge of its first faces")
@@ -249,7 +240,7 @@ private suspend fun chamferCheck(session: Session, limit: Long, turn: (Int) -> U
 }
 
 /** The checks that move the pointer over [target], and the switch of tab. */
-private suspend fun pointerChecks(workspace: Workspace, session: Session, target: Component, limit: Long, turn: (Int) -> Unit) {
+private suspend fun pointerChecks(workspace: Workspace, session: Session, target: Component, limit: Int, turn: (Int) -> Unit) {
     val held = InputEvent.BUTTON1_DOWN_MASK
     val left = MouseEvent.BUTTON1
     val none = MouseEvent.NOBUTTON
@@ -289,7 +280,8 @@ private suspend fun pointerChecks(workspace: Workspace, session: Session, target
 
 /**
  * Turns started by a drag as a hand starts them, through the window's own event queue and so its pointer pace: the
- * pointer rests, is pressed, and moves a pixel a millisecond, as a 1000 Hz mouse reports. For each start it prints how
+ * pointer rests till the window has taken its move, is pressed, and moves a pixel a millisecond, as a 1000 Hz mouse
+ * reports. For each start it prints how
  * long, and how many of the screen's refreshes, from the move that left the dead zone to the window frame that turned
  * the view and to the first frame presented after it; and the same for a move in the middle of the drag, which is what
  * a start should cost.
@@ -323,37 +315,43 @@ private class OrbitStartProbe(private val session: Session, private val target: 
     suspend fun drag(): OrbitDrag {
         val held = InputEvent.BUTTON1_DOWN_MASK
         post(MouseEvent.MOUSE_MOVED, middle.first, 0, MouseEvent.NOBUTTON)
-        delay(REST_MILLIS)
+        caughtUp(session)
         post(MouseEvent.MOUSE_PRESSED, middle.first, held, MouseEvent.BUTTON1)
-        delay(PRESS_MILLIS)
+        caughtUp(session)
         val posted = LongArray(DRAG_PIXELS + 1)
+        // Spaced as the mouse's reports are: that spacing is the input the check makes, not a wait (PointerRateCheck).
         val mover = Thread {
-            for (pixel in 1..DRAG_PIXELS) {
-                posted[pixel] = System.nanoTime()
-                post(MouseEvent.MOUSE_DRAGGED, middle.first + pixel, held, MouseEvent.NOBUTTON)
-                Thread.sleep(1)
+            spaced(DRAG_PIXELS, MOUSE_RATE) { i ->
+                posted[i + 1] = System.nanoTime()
+                post(MouseEvent.MOUSE_DRAGGED, middle.first + i + 1, held, MouseEvent.NOBUTTON)
             }
         }.apply { start() }
         val turned = turnedWhile(posted) { mover.isAlive }
         mover.join()
         post(MouseEvent.MOUSE_RELEASED, middle.first + DRAG_PIXELS, 0, MouseEvent.BUTTON1)
-        delay(SETTLE_AFTER_MILLIS)
+        caughtUp(session)
         return OrbitDrag(posted, turned)
     }
 
-    /** The window frames, polled each frame while [moving], whose camera differs from the frame's before, with the last pixel [posted] by then. */
+    /**
+     * The window frames whose camera differs from the frame's before, with the last pixel [posted] by then: looked at
+     * each frame while [moving], and after until the window has taken every move, so whether it turned is known.
+     */
     private suspend fun turnedWhile(posted: LongArray, moving: () -> Boolean): List<Pair<Long, Int>> {
         var camera = session.view.camera
         val turned = ArrayList<Pair<Long, Int>>()
-        while (moving() || turned.isEmpty()) {
-            withFrameNanos { }
+        val look = {
             val now = System.nanoTime()
             if (session.view.camera != camera) {
                 camera = session.view.camera
                 turned += now to ((1..DRAG_PIXELS).lastOrNull { posted[it] in 1..now } ?: 0)
             }
-            if (posted[1] > 0 && now - posted[1] > GIVE_UP_NANOS) break
         }
+        while (moving()) {
+            withFrameNanos { }
+            look()
+        }
+        caughtUp(session, look)
         return turned
     }
 
@@ -368,10 +366,25 @@ private class OrbitStartProbe(private val session: Session, private val target: 
     private fun ms(nanos: Long) = "%.1f ms (%.1f refreshes)".format(nanos / NANOS_IN_MILLI, nanos.toDouble() / refresh)
 }
 
-/** Window frames for [nanos] nanoseconds, [each] run in every one, their pace printed under [name]; how many there were. */
-private suspend fun paced(name: String, nanos: Long, each: (Int) -> Unit): Int {
-    val start = System.nanoTime()
-    return paced(name, each) { System.nanoTime() - start < nanos }
+/** [frames] window frames, [each] run in every one, their pace printed under [name]; how many there were. */
+private suspend fun paced(name: String, frames: Int, each: (Int) -> Unit): Int {
+    var made = 0
+    return paced(name, each) { made++ < frames }
+}
+
+/**
+ * Window frames, [each] looked at after every one, until the window has caught up: its thread has run every event given
+ * it before this (a marker posted after them has run), the pace holds no pointer move back, nothing it handed off its
+ * thread is left, and nothing of [session] is being evaluated. Never for a time.
+ */
+private suspend fun caughtUp(session: Session, each: () -> Unit = {}) {
+    val ran = AtomicBoolean()
+    Toolkit.getDefaultToolkit().systemEventQueue.postEvent(InvocationEvent(Toolkit.getDefaultToolkit()) { ran.set(true) })
+    do {
+        withFrameNanos { }
+        each()
+        val given = !ran.get() || PointerPace.installed?.holding == true
+    } while (given || !OffWindow.quiet || session.evaluating)
 }
 
 /** Window frames while [more], [each] run in every one, their pace printed under [name]; how many there were. */

@@ -121,6 +121,13 @@ class IntersectionCurve internal constructor(
             near
         } else {
             overBothFrom(near, at, piece)
+                ?: foundSheetsAt(piece.index)?.let { found ->
+                    meeting.projectionOnSheets(
+                        near,
+                        piece.velocity(at),
+                        OnSheets(trace.points[piece.index], found.first, found.second),
+                    )?.point
+                }
                 ?: meeting.projectOnto(near, piece.velocity(at), trace.points[piece.index], startOf(piece.index))
         }
         return point
@@ -167,6 +174,29 @@ class IntersectionCurve internal constructor(
      * pieces; two threads may both find one, the same.
      */
     private val starts: Array<Any?> by lazy { arrayOfNulls(trace.pieces.size) }
+
+    /**
+     * Where no surface is drawn over the other's parameters and either is searched over its spread, as a B-spline or its
+     * offset is: each piece's start's parameters on each such surface, found once, so the piece's points are stepped to
+     * along each surface's sheet from there and its start is not searched for again at every point asked (a fillet's
+     * centre path, where two offset walls meet, asked for every cell that looked for where the fillet meets a face).
+     * Null where the meeting has no such surfaces, or one is drawn over the other. The trace's own kept pairs
+     * ([overBothFrom]) are tried first; these are for traces that kept none.
+     */
+    private fun foundSheetsAt(index: Int): FoundSheets? {
+        if (meeting.drawn != null || !(first.followedOver || second.followedOver)) return null
+        return sheetStarts[index]
+            ?: trace.points[index].let { p -> FoundSheets(first.followedAt(p), second.followedAt(p)) }
+                .also { sheetStarts[index] = it }
+    }
+
+    private fun Surface.followedAt(p: Vec3): Vec2? = takeIf { it.followedOver }?.parameters(p)
+
+    /** A knot's parameters on the first surface and on the second, null on one not searched over its spread. */
+    private class FoundSheets(val first: Vec2?, val second: Vec2?)
+
+    /** [foundSheetsAt] kept for each piece; two threads may both find one, the same. */
+    private val sheetStarts: Array<FoundSheets?> by lazy { arrayOfNulls(trace.pieces.size) }
 
     private fun startOf(index: Int): Vec2? {
         starts[index]?.let { return it as? Vec2 }

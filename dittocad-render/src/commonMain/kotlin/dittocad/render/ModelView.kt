@@ -316,7 +316,8 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
 
     /**
      * Asks the GPU for the model's picture as it was last drawn, before it is shown: what a bug report's screenshot
-     * shows of the model, whatever covers the window or wherever it is. Read back with a frame drawn after this.
+     * shows of the model, whatever covers the window or wherever it is. Read back with the next frame, drawn or not: one
+     * its surface gives no texture for reads the picture as it stands.
      */
     fun readPicture(): CompletableDeferred<ImageData> = CompletableDeferred<ImageData>().also {
         KoolSystem.requireContext().backend.downloadTextureData(picture.picture, it)

@@ -1,5 +1,6 @@
 package dittocad.model.evaluation
 
+import dittocad.kernel.diagnostics.DroppedException
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.BoxTree
@@ -185,6 +186,8 @@ class Collider(
     private fun where(body: Body, point: Vec3): Containment = try {
         Collisions.pointsAsked++
         body.locate(point, Tolerance.DEFAULT)
+    } catch (dropped: DroppedException) {
+        throw dropped
     } catch (_: RuntimeException) {
         Containment.BOUNDARY
     }

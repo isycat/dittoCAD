@@ -9,7 +9,8 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Joining
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * Report 625. Adding to parts picked whole adds parts: what is picked keeps its level.
@@ -53,10 +54,10 @@ class SelectionLevelTest {
     }
 
     @Test
-    fun twoPartsPickedByTheirFacesOfferTheJointOfThoseFaces() {
+    fun twoPartsPickedByTheirFacesOfferNoJointUnasked() {
         session.view.select(faceOf(ids[0]))
         session.view.select(faceOf(ids[1]), adding = true)
-        val offer = assertNotNull(session.view.jointOffer, "the joint the two faces suggest, offered")
-        assertEquals(setOf(ids[0], ids[1]), setOf(offer.a.part, offer.b.part))
+        assertNull(session.view.jointOffer, "picking offers nothing")
+        assertTrue(session.document.joints.isEmpty(), "no joint made unasked")
     }
 }

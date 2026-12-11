@@ -16,12 +16,10 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
@@ -31,22 +29,13 @@ import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import com.isycat.compose.ui.TabbedTitleBar
-import com.isycat.compose.ui.TitleBarDefaults
-import com.isycat.compose.ui.TitleBarSearch
-import com.isycat.compose.ui.TitleBarTab
-import com.isycat.compose.ui.TitleBarUndoRedo
-import com.isycat.compose.ui.TitleBarWindow
-import com.isycat.compose.ui.TitleBarWindowButtons
 
 const val APP_NAME = "dittoCAD"
 
-/** The titles of the start page's and the settings' tabs. */
+/** The title of the start page. */
 val START_TITLE: String get() = Language.spoken.start()
-val SETTINGS_TITLE: String get() = Language.spoken.settings()
 
 /**
  * The groups of rows of dittoCAD's menu: every command in [Commands.MENU]'s groups. With no document in front, as on the

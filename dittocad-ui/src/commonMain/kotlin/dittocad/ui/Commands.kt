@@ -656,7 +656,11 @@ object Commands {
             CREATE,
             Icons.Outlined.Link,
             forSelection = true,
-            available = { it.onPart { session -> session.facesToJoin() != null || session.partsToJoin() != null } },
+            available = {
+                it.onPart { session ->
+                    session.facesToJoin() != null || session.partsToJoin() != null || session.partToJoinTo() != null
+                }
+            },
             inputs = JOIN_INPUTS,
         ) { it.session.join() },
         // The same two faces kept between stops as the parts are dragged: how far one slides or turns from the other.
@@ -780,10 +784,10 @@ object Commands {
      */
     val MENU: List<List<String>> = listOf(
         // Files alone: Undo and Redo are on the title bar, a tab is opened by its +, parts and drawings are added where
-        // the model is (owner, 2026-12-02). New, Open, Save, Save as and Close are the host's menu's own, above these.
+        // the model is (owner, 2026-12-02). New, Open, Save, Save as, Close and Preferences are the host's menu's own.
         listOf(ProjectCommands.SAVE_AS_PROJECT, EXPORT, SEND_TO_SLICER),
         listOf(IMPORT_DOCUMENT, REFRESH_IMPORTS, SketchCommands.IMPORT_DXF),
-        listOf(SETTINGS, ReportCommands.REPORT_BUG),
+        listOf(ReportCommands.REPORT_BUG),
     )
 }
 

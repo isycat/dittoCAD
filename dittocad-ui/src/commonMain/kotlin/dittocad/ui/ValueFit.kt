@@ -8,35 +8,50 @@ import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 
 /**
- * How a value is drawn in the [room] its box leaves it, in pixels: never cut away to nothing (owner, 2026-11-20: a
- * point's x and y showed empty). As it is where it fits; else smaller, down to [MIN_SCALE] of its size; and where even
- * that does not hold it, a plain number not being typed in is shown rounded to the decimals that fit, ending in "…",
- * the whole of it back as the box takes the keyboard. The box keeps its width whatever it holds.
+ * What a value's box shows of [text] in the [room] it leaves it, in pixels, where that is not the text itself; null where
+ * the text fits; one being typed in is never shortened, the rest of it scrolls into view. Every value is drawn in its one [style],
+ * never smaller to fit (owner, 2026-12-09: the inspector's boxes each drew theirs a different size), and never cut away
+ * to nothing (owner, 2026-11-20: a point's x and y showed empty). A plain number too long is shown rounded: to the
+ * document's [places] as the rest of the app shows it, unmarked; to fewer only where those do not fit, marked "…" as
+ * cut short. The whole of it is back as the box takes the keyboard, and the box keeps its width whatever it holds.
  */
-internal class ValueFit(val style: TextStyle, val shown: String?)
-
-internal fun fitValue(text: String, style: TextStyle, room: Int, measurer: TextMeasurer, typing: Boolean): ValueFit {
-    fun width(written: String, at: TextStyle) = measurer.measure(written, at, maxLines = 1, softWrap = false).size.width
-    val full = width(text, style)
-    if (room <= 0 || full <= room) return ValueFit(style, null)
-    val smaller = style.copy(fontSize = style.fontSize * maxOf(MIN_SCALE, room.toFloat() / full))
-    if (typing || width(text, smaller) <= room) return ValueFit(smaller, null)
-    val shortened = shortenings(text).firstOrNull { width(it, smaller) <= room }
-    return ValueFit(smaller, shortened)
+internal fun fitValue(text: String, style: TextStyle, room: Int, measurer: TextMeasurer, places: Int): String? {
+    fun fits(written: String) = measurer.measure(valueText(written), style, maxLines = 1, softWrap = false).size.width <= room
+    if (room <= 0 || fits(text)) return null
+    return shortenings(text, places).firstOrNull(::fits) ?: shortenings(text, places).lastOrNull()
 }
 
 /**
- * [text], a plain number with or without its unit, rounded to fewer and fewer decimals, then, for one too long even
- * whole, to fewer and fewer figures written with its power of ten; each marked as cut short.
+ * [text], a plain number with or without its unit, rounded to the document's [places] where it has more, then to fewer
+ * and fewer decimals, then, for one too long even whole, to fewer and fewer figures written with its power of ten; each
+ * past the document's places marked as cut short. Last come the same without the unit, where it is the unit lengths
+ * are shown in.
  */
-internal fun shortenings(text: String): Sequence<String> {
+internal fun shortenings(text: String, places: Int = 0): Sequence<String> {
     val number = PLAIN_NUMBER.matchEntire(text.trim()) ?: return emptySequence()
     val (whole, unit) = number.groupValues[1] to number.groupValues[2]
     val written = Written.of(whole)
-    val rounded = (written.fraction.length - 1 downTo 0).asSequence().map(written::toDecimals)
+    // As the app shows it, to the document's places, its noughts after the point dropped as the app drops them.
+    val asShown = sequenceOf(
+        written.toDecimals(places).let {
+            if ('.' in
+                it
+            ) {
+                it.trimEnd('0').trimEnd('.')
+            } else {
+                it
+            }
+        } + unit,
+    ).filter { written.fraction.length > places }
+    val rounded = (minOf(places, written.fraction.length) - 1 downTo 0).asSequence().map(written::toDecimals)
     val long = written.integer.length > FIGURES
     val figures = (FIGURES downTo 1).asSequence().takeWhile { long }.map(written::toFigures)
-    return (rounded + figures).map { it + "…" + unit }
+    // Too long even so, a length in the unit lengths are shown in goes without it, as a point's x, y and z always do.
+    val bare = when (unit.trim()) {
+        Units.length.symbol -> asShown.map { it.removeSuffix(unit) } + (rounded + figures).map { "$it…" }
+        else -> emptySequence()
+    }
+    return asShown + (rounded + figures).map { it + "…" + unit } + bare
 }
 
 /**
@@ -106,10 +121,7 @@ internal class ShownShort(private val shown: String) : VisualTransformation {
     override fun hashCode() = shown.hashCode()
 }
 
-/** The least a value is drawn at, of its size, before it is rounded to fit instead. */
-internal const val MIN_SCALE = 0.75f
-
 /** The most figures a number too long even whole is first written with. */
 private const val FIGURES = 4
 
-private val PLAIN_NUMBER = Regex("""(-?\d+(?:\.\d+)?)(\s*[A-Za-z°]*)""")
+private val PLAIN_NUMBER = Regex("""(-?\d+(?:\.\d+)?)(\s*(?:[A-Za-z]+|°)?)""")

@@ -44,7 +44,7 @@ class VisibleTextTest {
         (asSnapshot + withSizes + withControls).forEach { assertEquals(emptyList(), floatingPointArtifacts(it), it) }
         assertTrue("R 8" in asSnapshot && "20" in asSnapshot, "the wall's radius and height are drawn: $asSnapshot")
         assertTrue("thickness = 20" in withSizes && "70" in withSizes, "the plate's sizes are drawn: $withSizes")
-        assertTrue("40 mm" in withControls, "the block's size control shows its value: $withControls")
+        assertTrue(drawn("40 mm") in withControls, "the block's size control shows its value: $withControls")
     }
 
     @Test

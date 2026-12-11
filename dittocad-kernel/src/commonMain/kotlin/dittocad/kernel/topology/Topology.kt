@@ -875,7 +875,7 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
      * A weak hold would keep them all on the web while one task runs: the browser keeps whatever is held weakly alive
      * till its task ends, and the kernel's wasm suite, one task, ran out of memory so.
      */
-    internal class Descent(from: Body, val gone: Set<Face>) {
+    internal class Descent(from: Body, val gone: Set<Face>, val added: Set<Face>? = null) {
         val from: Answers = from.answers
     }
 
@@ -1008,7 +1008,9 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     fun facesBeside(face: Face): Set<Face> = face.edges.flatMapTo(HashSet()) { facesOf[it].orEmpty() }.apply { remove(face) }
 
     /** Each edge with the faces it lies on, gathered once for the solid: a move, its check and its shells each ask. */
-    internal val facesOf: Map<Edge, List<Face>> by tillRest {
+    internal val facesOf: Map<Edge, List<Face>> get() = facesOfHeld.value
+
+    internal val facesOfHeld: TillRest<Map<Edge, List<Face>>> = tillRest {
         LinkedHashMap<Edge, MutableList<Face>>().also { of ->
             faces.forEach { face ->
                 face.edges.forEach {
@@ -1020,7 +1022,9 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     }
 
     /** Each edge with its uses, each by the face whose loop holds it, gathered once for the solid: a blend of it asks. */
-    internal val usesOf: Map<Edge, List<Pair<Face, Coedge>>> by tillRest {
+    internal val usesOf: Map<Edge, List<Pair<Face, Coedge>>> get() = usesOfHeld.value
+
+    internal val usesOfHeld: TillRest<Map<Edge, List<Pair<Face, Coedge>>>> = tillRest {
         LinkedHashMap<Edge, MutableList<Pair<Face, Coedge>>>().also { of ->
             faces.forEach { face ->
                 face.loops.forEach { loop -> loop.coedges.forEach { of.getOrPut(it.edge) { ArrayList(2) } += face to it } }
@@ -1029,7 +1033,9 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     }
 
     /** Each vertex with the faces round it, gathered once for the solid. */
-    internal val facesAt: Map<Vertex, List<Face>> by cached {
+    internal val facesAt: Map<Vertex, List<Face>> get() = facesAtHeld.value
+
+    internal val facesAtHeld: TillRest<Map<Vertex, List<Face>>> = tillRest {
         faces.flatMap { face ->
             face.loops.flatMap { it.coedges }.flatMap { listOf(it.startVertex to face, it.endVertex to face) }
         }.groupBy({ it.first }, { it.second }).mapValues { it.value.distinct() }
@@ -1059,14 +1065,11 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     /** The faces that answer to [name] ([Face.origins]), in the body's order. */
     fun facesAnswering(name: FaceName): List<Face> = answering[name].orEmpty()
 
-    /** The faces that answer to any of [names] ([Face.origins]), each once, in the body's order: looked up, never searched for. */
-    fun facesAnsweringAny(names: Collection<FaceName>): List<Face> {
-        val found = names.flatMap(::facesAnswering).distinct()
-        return if (names.size < 2) found else found.sortedBy { order.getValue(it) }
-    }
+    /** Where each face stands in the body's order, kept so a body made from this one by changing a few faces orders its own. */
+    internal val ranksHeld: TillRest<Ranked> = tillRest { Ranked.of(faces) }
 
-    // Where each face comes in the body.
-    private val order: Map<Face, Int> by tillRest {
+    /** Where each face comes in the body. */
+    internal val order: Map<Face, Int> by tillRest {
         HashMap<Face, Int>(faces.size * 2).also { at -> faces.forEachIndexed { i, face -> at[face] = i } }
     }
 
@@ -1078,10 +1081,14 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
 
     // The faces by their own names and by every name they answer to, each in the body's order: made once for a body,
     // so finding a face by name costs the same in a body of ten faces and of ten thousand.
-    private val called: Map<FaceName, List<Face>> by tillRest { faces.groupBy { it.name } }
+    private val called: Map<FaceName, List<Face>> get() = calledHeld.value
+
+    internal val calledHeld: TillRest<Map<FaceName, List<Face>>> = tillRest { faces.groupBy { it.name } }
     private val ownNamed: Map<FaceName, Face> by cached { faces.asReversed().associateBy { it.name } }
 
-    private val answering: Map<FaceName, List<Face>> by tillRest {
+    private val answering: Map<FaceName, List<Face>> get() = answeringHeld.value
+
+    internal val answeringHeld: TillRest<Map<FaceName, List<Face>>> = tillRest {
         HashMap<FaceName, MutableList<Face>>().also { by ->
             faces.forEach { face -> face.origins.forEach { by.getOrPut(it) { ArrayList() } += face } }
         }

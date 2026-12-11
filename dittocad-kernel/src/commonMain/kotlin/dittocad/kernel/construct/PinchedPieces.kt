@@ -4,6 +4,7 @@ import dittocad.kernel.boolean.coincident
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.facesCalledAny
 import dittocad.kernel.topology.over
 
 /** Pieces of a fillet a face cutting it parted from the rest at a point. */
@@ -19,10 +20,10 @@ internal object PinchedPieces {
         val worked = tolerance.over(body)
         val closing = rounds.flatMapTo(HashSet()) { it.chain + it.face }
         val sides = rounds.flatMapTo(HashSet()) { it.sides.first + it.sides.second }
-        val chain = body.faces.filter { it.name in closing }
+        val chain = body.facesCalledAny(closing)
         val corners = chain.flatMapTo(HashSet()) { face -> face.edges.flatMap { listOf(it.startVertex, it.endVertex) } }
         val chainEdges = chain.flatMapTo(HashSet()) { it.edges }
-        val sideEdges = body.faces.filter { it.name in sides }.flatMapTo(HashSet()) { it.edges }
+        val sideEdges = body.facesCalledAny(sides).flatMapTo(HashSet()) { it.edges }
         return body.faces.filter { piece ->
             piece.name !in closing && piece.edges.none(chainEdges::contains) && piece.edges.any(sideEdges::contains) &&
                 piece.edges.any { it.startVertex in corners || it.endVertex in corners } &&

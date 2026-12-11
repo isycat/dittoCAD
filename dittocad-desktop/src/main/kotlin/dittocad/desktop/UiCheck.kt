@@ -311,14 +311,16 @@ internal class UiRun(
      * Every node the window shows under the node tagged [tag], that one first, to be read within a [step]; with [prefix],
      * every node whose tag begins [tag], each alone.
      */
-    fun nodesTagged(tag: String, prefix: Boolean = false): List<SemanticsNode> =
-        scene.semanticsOwners.flatMap { nodesUnder(it.unmergedRootSemanticsNode) }.let { all ->
-            if (prefix) {
-                all.filter { it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith(tag) == true }
-            } else {
-                all.filter { it.config.getOrNull(SemanticsProperties.TestTag) == tag }.flatMap { nodesUnder(it) }
-            }
+    fun nodesTagged(tag: String, prefix: Boolean = false): List<SemanticsNode> = nodes.let { all ->
+        if (prefix) {
+            all.filter { it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith(tag) == true }
+        } else {
+            all.filter { it.config.getOrNull(SemanticsProperties.TestTag) == tag }.flatMap { nodesUnder(it) }
         }
+    }
+
+    /** Every node the window shows, to be read within a [step]. */
+    val nodes: List<SemanticsNode> get() = scene.semanticsOwners.flatMap { nodesUnder(it.unmergedRootSemanticsNode) }
 
     /** Closes the window's scene. */
     fun close() = step("closing") { scene.close() }

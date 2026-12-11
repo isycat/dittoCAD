@@ -103,10 +103,9 @@ internal data class CoedgeValue(val curve: Curve, val start: Double, val end: Do
 
 /**
  * Boxes holding an edge's pieces, halved as they are asked about: each piece's box is its ends' and the points where
- * its curve is highest or lowest along an axis between them, as the edge's own bounds are.
+ * its curve reaches furthest along an axis between them ([Curve.outermost]), as the edge's own bounds are.
  */
 private class EdgeBounds(private val edge: Edge) {
-    private val extremes = listOf(Vec3.X, Vec3.Y, Vec3.Z).flatMap(edge::extremes).sorted()
     private val pieces = HashMap<Int, Aabb>()
 
     /** How far, at least, every point of the edge lies from [p], up to [upTo]: no more than that is sought. */
@@ -125,13 +124,15 @@ private class EdgeBounds(private val edge: Edge) {
     }
 
     private fun boxOf(index: Int, from: Double, to: Double): Aabb = pieces.getOrPut(index) {
-        val inside = extremes.filter { it > from && it < to }.map(edge.curve::point)
+        val inside = edge.curve.outermost(AXES, from, to).map(edge.curve::point)
         val ends = listOfNotNull(edge.startVertex.position.takeIf { from == edge.start }, edge.endVertex.position.takeIf { to == edge.end })
         Aabb.of(listOf(edge.curve.point(from), edge.curve.point(to)) + inside + ends)
     }
 
     private companion object {
         const val MOST_HALVINGS = 12
+
+        val AXES = listOf(Vec3.X, Vec3.Y, Vec3.Z)
 
         /** How many times smaller than the reach asked a piece's box is to count as coming within it. */
         const val CLOSE = 4.0

@@ -26,4 +26,6 @@ while read -r _ _ sha path; do
 done < <(git ls-tree -r HEAD | awk '$2 == "commit"')
 # A change of the kinds of element names the model rule it complies with.
 tools/check-model-rules.sh || status=1
+# The backlog is kept with the work, and every report has its task.
+python3 tools/backlog/check.py || status=1
 exit $status

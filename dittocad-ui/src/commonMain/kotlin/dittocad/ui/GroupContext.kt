@@ -83,3 +83,25 @@ internal fun Session.enterContextOf(picked: Selection) {
     }
     view.select(picked)
 }
+
+/**
+ * Enters the edit context group [number] was set in where another is open, and finds its picks again in what that
+ * context draws, as edits made while it was not open were not followed. A feature open in its own context is left as it
+ * is: a tool is never ended by a group's key.
+ */
+internal fun Session.enterSetContextOf(number: Int) {
+    val setIn = groupOf(number)?.setIn ?: return
+    if (setIn == view.context || view.operation != null) return
+    view.open(setIn)
+    view.follow()
+}
+
+/** Opens [context] as one step: the document looked at whole, or the part with the element and feature it names entered. */
+internal fun PartView.open(context: EditContext) = steps.taking {
+    if (!context.inPart) {
+        enterPart(null)
+    } else {
+        if (!inPart) enterPart(session.active)
+        enter(context.element, context.operation)
+    }
+}

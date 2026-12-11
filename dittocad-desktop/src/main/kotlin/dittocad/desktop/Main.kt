@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.window.Window
 import com.isycat.compose.startup.OpeningCard
+import com.isycat.editormodule.frame.LocalWindowLaidOut
 import dittocad.render.ReadbackImage
 import dittocad.render.SurfaceAsked
 import dittocad.render.startGpuAhead
@@ -127,18 +128,13 @@ fun main(args: Array<String>) {
         if (fault.inComposition() && recovery.recover(workspace, fault, ::relaunch)) exitProcess(0)
     }
     runOnHost(program, workspace, window, hostArgs(launch), failed, failed) {
-        Opened(workspace, drawing, card, warm, warmed)
-        launch.hostCheck?.let { seconds -> LaunchedEffect(Unit) { hostCheck(workspace, drawing, seconds) } }
+        Opened(workspace, drawing, card, warm, warmed, laidOut = LocalWindowLaidOut.current)
         launch.orbitCheck?.let { seconds -> OrbitCheck(workspace, drawing, seconds) }
     }
 }
 
-/** The host's own arguments for [launch]: a check runs where nobody sees it, and a timed one quits by itself. */
-private fun hostArgs(launch: Launch): List<String> = when {
-    launch.hostCheck != null -> listOf(OFF_SCREEN_RUN, "--timed", "--quit-after", "${launch.hostCheck}")
-    launch.orbitCheck != null -> listOf(OFF_SCREEN_RUN)
-    else -> emptyList()
-}
+/** The host's own arguments for [launch]: a check runs where nobody sees it. */
+private fun hostArgs(launch: Launch): List<String> = if (launch.orbitCheck != null) listOf(OFF_SCREEN_RUN) else emptyList()
 
 /** The host's argument for a run where nobody sees it and it takes no input: on Windows a desktop of its own. */
 internal const val OFF_SCREEN_RUN = "--off-screen"
@@ -179,10 +175,10 @@ private fun warmUpAndOpen(launch: Launch, workspace: Workspace, engine: EngineTh
 }
 
 /**
- * As the window comes to show, the GPU makes ready all a model's first picture and first turns need, while the start page
- * covers the model's place (or while a file named at launch opens); once its first frame has drawn, the opening [card] closes, and
- * the interface a first pick composes is warmed a frame at a time ([warmUp], an [InterfaceWarmUp]) until a file opens,
- * its model evaluated on the engine's thread: from launch where [warmUp] was made then, else from the first composition.
+ * As the window comes to show, the GPU makes ready all a model's first picture and first turns need, and the interface a
+ * first pick composes is warmed a frame at a time ([warmUp], an [InterfaceWarmUp]) until a file opens, its model
+ * evaluated on the engine's thread: from launch where [warmUp] was made then, else from the first composition. Once the
+ * interface is [laidOut] and its first frame has drawn, the opening [card] closes.
  */
 @Composable
 internal fun Opened(
@@ -191,7 +187,16 @@ internal fun Opened(
     card: OpeningCard?,
     warmUp: InterfaceWarmUp? = null,
     warmed: () -> Unit = {},
+    laidOut: Boolean = true,
 ) {
+    // The interface's first frame has drawn by the time the second one starts.
+    if (laidOut) {
+        LaunchedEffect(Unit) {
+            withFrameNanos { }
+            withFrameNanos { }
+            card?.close()
+        }
+    }
     LaunchedEffect(Unit) {
         // The warm-up's model is evaluated on the engine's thread from now, where it was not from launch.
         val warm = warmUp ?: InterfaceWarmUp(workspace.evaluations.warming)
@@ -204,7 +209,6 @@ internal fun Opened(
         // The window's own device holds the driver set up from here: the one made ahead goes.
         Direct3DStart.release()
         withFrameNanos { }
-        card?.close()
         // And what the window composes for a first pick, a frame of it between the window's own, until a file opens.
         val opened = workspace.documents.size
         warm.run(stop = { workspace.documents.size != opened || workspace.files?.opening == true }) { withFrameNanos { } }
@@ -291,7 +295,7 @@ private fun logOrbitStarts(launch: Launch, kept: Path, drawing: ModelDrawing) {
 private fun launched(args: Array<String>): Launch {
     toolkit.files.Product.start(PROGRAM_ID, COMPANY)
     val launch = Launch.of(args).also { neverCollectOnASchedule() }
-    if (launch.hostCheck != null || launch.orbitCheck != null || launch.windowCheck) {
+    if (launch.orbitCheck != null || launch.windowCheck) {
         toolkit.ui.host.PrivateDesktop.startThere(args)?.let { exitProcess(it) }
     }
     return launch
@@ -301,11 +305,10 @@ private fun launched(args: Array<String>): Launch {
 private const val OPENING_TIMINGS = "opening-timings"
 
 /** Whether the run shows nothing on the screen, not even the opening card: a check of a window off every screen. */
-private val Launch.unseen: Boolean get() = orbitCheck != null || hostCheck != null
+private val Launch.unseen: Boolean get() = orbitCheck != null
 
 /** Whether the app runs one of its checks, not for a person. */
-internal val Launch.checking: Boolean get() = orbitCheck != null || windowCheck || uiCheck != null || mcpCheck || uiEdits.isNotEmpty() ||
-    hostCheck != null
+internal val Launch.checking: Boolean get() = orbitCheck != null || windowCheck || uiCheck != null || mcpCheck || uiEdits.isNotEmpty()
 
 /**
  * The folder the app keeps its errors, freezes, preferences, timings and reports in: the user's own `.dittocad`, except

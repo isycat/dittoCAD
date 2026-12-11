@@ -5,6 +5,7 @@ import dittocad.exchange.step.ImportedSolid
 import dittocad.kernel.Tasks
 import dittocad.kernel.construct.Chamfers
 import dittocad.kernel.construct.Rounds
+import dittocad.kernel.diagnostics.DroppedException
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
@@ -121,8 +122,9 @@ internal class Blend(
  * One pass over its faces.
  */
 private fun blendsOf(body: Body, tolerance: Tolerance): Pair<List<Blend>, List<String>> {
-    val rounds = runCatching { Rounds.withSwept(body, tolerance) }
-    val cuts = runCatching { Chamfers.of(body, tolerance) }
+    // Work dropped on the way is no failure to read them: it stays dropped.
+    val rounds = runCatching { Rounds.withSwept(body, tolerance) }.onFailure { if (it is DroppedException) throw it }
+    val cuts = runCatching { Chamfers.of(body, tolerance) }.onFailure { if (it is DroppedException) throw it }
     val fillets = rounds.getOrNull().orEmpty().groupBy { it.chain + it.face }.map { (faces, chain) ->
         Blend(faces, chain.map { it.sides }, BlendShape.FILLET, chain.first().radius)
     }

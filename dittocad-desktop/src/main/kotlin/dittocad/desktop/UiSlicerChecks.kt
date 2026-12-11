@@ -49,7 +49,10 @@ internal fun UiRun.sendToSlicer(): String {
     // From the frame it is asked in, the window says it is meshing, until the file is sent (UX-44).
     frame("the frame Send to slicer is asked in")
     val meshing = step("what the window says") { textsByLayer.values.flatten().firstOrNull { it.startsWith(MESHING) } }
-    if (meshing == null && !(copy.isFile && copy.length() > 0)) fail("$name: Send to slicer asked, the window says nothing of meshing")
+    // Said nothing of only where the meshing is over by then: the file handed to a slicer started since, which may not
+    // have copied it yet.
+    val sent = step("whether a slicer was started") { slicers.started !== before }
+    if (meshing == null && !sent) fail("$name: Send to slicer asked, the window says nothing of meshing")
     received(copy, before)
     val triangles = sentBox(copy, part.name)
     received.deleteRecursively()

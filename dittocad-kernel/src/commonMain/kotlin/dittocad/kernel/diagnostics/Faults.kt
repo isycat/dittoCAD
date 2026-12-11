@@ -29,9 +29,9 @@ internal fun faulted(faces: List<FaceName>, said: String, fault: Throwable): Not
 /** The failure a fault of the kernel's own is: what was being done, [said] of [faces], the fault, and where it stopped. */
 internal fun faultOf(faces: List<FaceName>, said: String, fault: Throwable): Failure = Failure(
     FailureKind.INVALID_RESULT,
-    Message.of("$said: ${fault::class.simpleName}, ${fault.message}"),
+    Message.of("$said: ${nameOf(fault)}, ${fault.message}"),
     faces = faces,
-    trace = fault.stackTraceToString().lineSequence().take(TRACE_LINES).joinToString("\n"),
+    trace = traceOf(fault, TRACE_LINES),
 )
 
 /** What any work of the kernel says where its stack ran out. */

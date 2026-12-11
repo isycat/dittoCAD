@@ -42,12 +42,13 @@ class TimedWaitsRuleTest {
         val SELF = "${TimedWaitsRuleTest::class.simpleName}.kt"
 
         /**
-         * The checks the exe is installed on wait as tests do: the off-screen window's (`--ui-check`, `--ui-edit`) here. The
-         * hang guard alone waits for a time. The pointer-rate check is left out: it spaces the mouse's events over a
-         * second because that spacing is the rate it measures, which is the input it makes, not a wait for an answer.
+         * The checks the exe is installed on wait as tests do: the off-screen window's (`--ui-check`, `--ui-edit`), the real
+         * window's and the orbit check's (`--orbit-check`) here. The hang guard alone waits for a time. The pointer-rate
+         * check is left out: it spaces the mouse's events over a second because that spacing is the rate it measures,
+         * which is the input it makes, not a wait for an answer; the orbit check's drags are spaced by it.
          */
         const val CHECKS = "dittocad-desktop/src/main/kotlin/dittocad/desktop"
-        val CHECK = Regex("""(Ui|Window)\w*\.kt|OwnerLook\.kt|FrameTime\.kt""")
+        val CHECK = Regex("""(Ui|Window)\w*\.kt|OwnerLook\.kt|FrameTime\.kt|PaceCheck\.kt""")
         private const val UNITS =
             """(TimeUnit|NANOSECONDS|MICROSECONDS|MILLISECONDS|SECONDS|MINUTES|HOURS|Duration|\.(nano|micro|milli)?seconds|""" +
                 """\.minutes|\.hours|_MILLIS|_SECONDS|_NANOS|millis|nanos|Millis|Nanos)"""

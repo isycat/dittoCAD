@@ -6,7 +6,6 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -29,7 +28,6 @@ import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Square
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -232,9 +230,7 @@ internal fun MarkupBar(
 
 @Composable
 private fun Divide() {
-    Spacer(Modifier.width(6.dp))
-    VerticalDivider(Modifier.height(18.dp))
-    Spacer(Modifier.width(6.dp))
+    UprightRule()
 }
 
 /** A colour to draw in: a round swatch, ringed while it is the colour in use. */

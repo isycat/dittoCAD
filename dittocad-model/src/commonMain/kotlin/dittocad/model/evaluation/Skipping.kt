@@ -1,52 +1,216 @@
 package dittocad.model.evaluation
 
-import dittocad.kernel.topology.Body
+import dittocad.kernel.math.Aabb
 import dittocad.model.document.BodyId
+import dittocad.model.document.ElementId
+import dittocad.model.document.FeatureId
 
 /**
- * What the steps after the step edited last saw of the volumes and touched, as an evaluation that went through them
- * found ([Through]): told for a change of that step's volumes alone whether any of them reads it. A body read by its
- * cache identity is looked up by its id; what holds of every volume but those met, as a cut's clearance does, is held
- * against the volumes changed; what reads how far all of them reach, and an element taken in, is read again always.
+ * One step after the step edited last, as an evaluation that went through it found it: the result [feature] applied
+ * saw [seen], made the volumes [made] and took away [removed], and was [troubled] where it failed or said a problem.
+ */
+internal class LaterStep(
+    val feature: FeatureId,
+    val seen: List<Seen>,
+    val made: Set<BodyId>,
+    val removed: List<BodyId>,
+    val troubled: Boolean,
+    /** Whether it took an element in, never applied anew alone: it stands, or the steps are gone through. */
+    val takingIn: Boolean = false,
+) {
+    val touched: Set<BodyId> get() = made + removed
+
+    /** Whether [again], this step applied anew, wrote what this did: the same volumes made and taken away, no problem. */
+    fun writesAs(again: LaterStep): Boolean = !again.troubled && again.made == made && again.removed == removed
+}
+
+/**
+ * What the steps after the step edited last saw of the volumes and touched, step by step, as an evaluation that went
+ * through them found ([Through]), with the steps that read or touch each volume and the last that touches it: told for
+ * a change of the edited step's volumes which of them read it, and those alone taken up again ([takeUp]). A body read
+ * by its cache identity is looked up by its id; what holds of every volume but those met, as a cut's clearance does, is
+ * held against the volumes changed; what reads how far all of them reach is held against a box they lie in as they
+ * stand in its turn; an element taken in stands where nothing it read or touched changed.
  */
 internal class Later {
-    private val reading = HashMap<BodyId, MutableList<Seen>>()
-    private val beside = ArrayList<Seen>()
-    private val touched = HashSet<BodyId>()
+    private val steps = ArrayList<LaterStep>()
+    private val byFeature = HashMap<FeatureId, Int>()
+    private val readers = HashMap<BodyId, MutableList<Int>>()
+    private val lastTouching = HashMap<BodyId, Int>()
+    private val beside = ArrayList<Int>()
 
-    // Whether a later step read what no change of one volume can be told apart from: how far all reach, or an element.
-    private var readsAll = false
-
-    /** A later step applied a result that saw [seen] and touched those volumes [made] and [removed]. */
-    fun saw(seen: List<Seen>, made: Set<BodyId>, removed: List<BodyId>) {
-        touched += made
-        touched += removed
-        seen.forEach { each ->
-            when (each) {
-                is Seen.Is -> reading.getOrPut(each.id, ::ArrayList) += each
-                // Which volumes there are is the same where the edit makes and removes the same.
-                is Seen.Ids -> Unit
-                is Seen.Apart, is Seen.Only -> beside += each
-                is Seen.Measured -> readsAll = true
-            }
-        }
-    }
-
-    /** A later step takes an element in, which reads the volumes around it by links. */
-    fun tookIn() {
-        readsAll = true
+    /** A later step applied a result of [feature] that saw [seen] and [made] what it made. */
+    fun saw(feature: FeatureId, seen: List<Seen>, made: Computed) {
+        val troubled = made.outcome is FeatureOutcome.Failed || made.problems.isNotEmpty()
+        byFeature[feature] = noted(LaterStep(feature, seen, made.bodies.keys, made.removed, troubled))
     }
 
     /**
-     * Whether every later step holds as it did where only the volumes named [changed] are other than they were, now
-     * as [bodies] and [identities] have them: none of them touched by a later step, read by one, or reaching where one
-     * looked past them. Boxes are compared within [linear].
+     * A later step took [element] in, seeing [seen] of the volumes there, by its links and as it acted with its volume,
+     * and touching those [touched] names.
      */
-    fun leaves(changed: Set<BodyId>, bodies: Map<BodyId, Volume>, identities: Map<BodyId, String>, linear: Double): Boolean {
-        if (readsAll || changed.any { it in touched }) return false
-        return changed.all { id -> reading[id].orEmpty().all { it.holdsBeside(bodies, identities, linear, changed) } } &&
-            beside.all { it.holdsBeside(bodies, identities, linear, changed) }
+    fun tookIn(element: ElementId, seen: List<Seen>, touched: Set<BodyId>) {
+        noted(LaterStep(FeatureId(element.value), seen, touched, emptyList(), false, takingIn = true))
     }
+
+    // [step] noted after those before it, with the volumes it reads and touches: its place.
+    private fun noted(step: LaterStep): Int {
+        val at = steps.size
+        steps += step
+        step.touched.forEach { id ->
+            reader(id, at)
+            lastTouching[id] = at
+        }
+        // Which volumes there are ([Seen.Ids]) is the same where the edit makes and removes the same.
+        step.seen.forEach { if (it is Seen.Is) reader(it.id, at) }
+        if (step.seen.any { it is Seen.Apart || it is Seen.Only || it is Seen.Measured }) beside += at
+        return at
+    }
+
+    private fun reader(id: BodyId, at: Int) {
+        val of = readers.getOrPut(id, ::ArrayList)
+        if (of.lastOrNull() != at) of += at
+    }
+
+    /** The one step this saw, where it saw exactly one. */
+    fun only(): LaterStep? = steps.singleOrNull()
+
+    /**
+     * Takes up again, in their order, the later steps that a change of the volumes [changed] reaches, and no other: each
+     * that reads or touches a volume changed so far, or [neededBy] the order to come after a step taken up (the edited
+     * one, [edited], first), or that looked past volumes one changed now reaches ([holding] told so), is applied anew by
+     * [again], told the volumes changed so far and the box it measures; what it touches is changed in turn. Every other
+     * step stands as it did. A step that measured the box all the volumes lie in stands only where [holding] finds a box
+     * they lie in in its turn that it measures as it did. False where the steps cannot be taken up so and must be gone
+     * through: a step to take up read what is not as it was in its turn (which volumes there are, how far they reach, a
+     * volume a step after it touches), was troubled, or applied anew writes other volumes than it did.
+     */
+    fun takeUp(
+        changed: MutableSet<BodyId>,
+        edited: FeatureId,
+        neededBy: (FeatureId) -> List<FeatureId>,
+        holding: StillHolds,
+        again: (FeatureId, Set<BodyId>, Aabb?) -> LaterStep?,
+    ): Boolean = TakingUp(changed, neededBy, holding, again).all(edited)
+
+    /**
+     * Takes up again the steps of the features [edited] in place, each applied anew by [again] as in its turn, and in
+     * their order every step that reads or touches what one changed, as [takeUp] does after one edited step: false
+     * where they cannot be taken up so, an edited step reading what is not as it was in its turn or writing other
+     * volumes than it did.
+     */
+    fun takeUpEdited(
+        edited: List<FeatureId>,
+        changed: MutableSet<BodyId>,
+        neededBy: (FeatureId) -> List<FeatureId>,
+        holding: StillHolds,
+        again: (FeatureId, Set<BodyId>, Aabb?) -> LaterStep?,
+    ): Boolean = TakingUp(changed, neededBy, holding, again).allOf(edited)
+
+    /** The steps taken up so far for [Later.takeUp], those waiting in their order, and the volumes [changed] so far. */
+    private inner class TakingUp(
+        private val changed: MutableSet<BodyId>,
+        private val neededBy: (FeatureId) -> List<FeatureId>,
+        private val holding: StillHolds,
+        private val again: (FeatureId, Set<BodyId>, Aabb?) -> LaterStep?,
+    ) {
+        private val pending = Heap<Int>(naturalOrder())
+        private val queued = HashSet<Int>()
+        private val needed = HashSet<Int>()
+
+        fun all(edited: FeatureId): Boolean {
+            wrote(changed, -1)
+            beside.forEach(::queue)
+            return need(edited) && drained()
+        }
+
+        // The steps of [edited] taken up in their turns, with all they reach.
+        fun allOf(edited: List<FeatureId>): Boolean {
+            beside.forEach(::queue)
+            return edited.all { feature ->
+                byFeature[feature]?.also { at ->
+                    needed += at
+                    queue(at)
+                } != null
+            } && drained()
+        }
+
+        // Each step waiting taken up in its order: false where one cannot be.
+        private fun drained(): Boolean {
+            var going = true
+            while (going && pending.isNotEmpty()) going = next(pending.pop())
+            return going
+        }
+
+        // The step at [at] taken up where the change reaches it: false where it cannot be.
+        private fun next(at: Int): Boolean {
+            val step = steps[at]
+            val measured = step.seen.filterIsInstance<Seen.Measured>()
+            val box = if (measured.isEmpty()) null else boxIn(measured, at) ?: return false
+            if (!reaches(step, at)) return true
+            val applied = if (takesUp(step, at, step)) again(step.feature, changed, box) else null
+            val taken = applied != null && step.writesAs(applied) && takesUp(applied, at, step)
+            if (taken) {
+                changed += applied.touched
+                wrote(applied.touched, at)
+            }
+            return taken && need(step.feature)
+        }
+
+        /**
+         * A box all the volumes lie in as they stand in the turn of the step at [at], where what it [measured] of them
+         * comes to what it did then: none where it does not, or the volumes changed are not as they were then before it.
+         */
+        private fun boxIn(measured: List<Seen.Measured>, at: Int): Aabb? =
+            if (changed.all { (lastTouching[it] ?: at) <= at }) holding.box(measured, changed) else null
+
+        // Whether the change reaches [step], at [at]: it is needed, touches a volume changed, or no longer holds what it saw.
+        private fun reaches(step: LaterStep, at: Int): Boolean = at in needed || step.touched.any { it in changed } ||
+            !step.seen.all { it is Seen.Measured || holding.holds(it, changed) }
+
+        private fun queue(at: Int) {
+            if (queued.add(at)) pending.push(at)
+        }
+
+        private fun wrote(ids: Collection<BodyId>, after: Int) = ids.forEach { id -> readers[id]?.forEach { if (it > after) queue(it) } }
+
+        private fun need(of: FeatureId): Boolean = neededBy(of).all { feature ->
+            byFeature[feature]?.also { at ->
+                needed += at
+                queue(at)
+            } != null
+        }
+
+        /**
+         * Whether [step], at [at], applied anew among the volumes as the evaluation's end left them, with those changed
+         * as they are now, makes what it would in its turn, [was] being what it saw then: none of the volumes it read or
+         * touched is touched by a step after it but where changed since, and the volumes there were those of its turn.
+         * What it looked past, as a cut does the volumes clear of it, holds of those after its turn too where it writes
+         * as it did: one that reached into it would have been read, or written. A volume it read and wrote is as it left
+         * it, not as it found it, but where written anew since.
+         */
+        private fun takesUp(step: LaterStep, at: Int, was: LaterStep): Boolean = !step.troubled && !step.takingIn &&
+            step.touched.all { standsFor(it, at) } && step.seen.all { seen ->
+                when (seen) {
+                    is Seen.Is -> standsFor(seen.id, at) && (seen.id !in was.touched || seen.id in changed)
+                    is Seen.Apart, is Seen.Only -> true
+                    is Seen.Ids -> seen in was.seen
+                    is Seen.Measured -> was.seen.any { it is Seen.Measured && it.toString() == seen.toString() }
+                }
+            }
+
+        private fun standsFor(id: BodyId, at: Int) = id in changed || (lastTouching[id] ?: at) <= at
+    }
+}
+
+/**
+ * What still holds, for [Later.takeUp], of what a later step saw: [holds], [seen] beside the volumes changed; [box], a
+ * box all the volumes lie in as they stand in its turn where what it [measured][box] of them comes to what it did then.
+ */
+internal interface StillHolds {
+    fun holds(seen: Seen, changed: Set<BodyId>): Boolean
+
+    fun box(measured: List<Seen.Measured>, changed: Set<BodyId>): Aabb?
 }
 
 /**

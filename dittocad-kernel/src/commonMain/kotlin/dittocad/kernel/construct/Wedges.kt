@@ -25,6 +25,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.facesCalledAny
 import dittocad.kernel.topology.locate
 import kotlin.math.abs
 import kotlin.math.sqrt
@@ -48,7 +49,7 @@ internal object Wedges {
         val made = wedge.fold(body) { made, piece ->
             (if (convex) Booleans.union(made, piece, tolerance) else Booleans.subtract(made, piece, tolerance)).orFail()
         }
-        val left = made.faces.filter { it.name in chain }
+        val left = made.facesCalledAny(chain)
         if (left.isNotEmpty()) unsupported(rounds, "the fillet's faces ${left.joinToString { it.name.value }} were left after filling it")
         val ended = made.faces.map { face -> endOf(face, rounds, byName) ?: face }
         val strays = ended.filter { it.name.value.startsWith(PREFIX) }
@@ -69,7 +70,7 @@ internal object Wedges {
         // Run on past the whole wedge, whose sides stand a radius from the edge, so no end of them lies on one of its faces.
         val bosses = if (convex) crossingBosses(was, rounds, radius * BOSS_REACH, tolerance) else emptyList()
         val wasByName = was.faces.associateBy { it.name }
-        val corners = was.faces.filter { it.name in chain && it.surface is Sphere }.map { ball ->
+        val corners = was.facesCalledAny(chain).filter { it.surface is Sphere }.map { ball ->
             cornerOf(ball, rounds, wasByName, convex).let { faces -> Corner(ball.name, faces, cornerPoint(faces, byName), radius) }
         }
         val holeFaces = if (convex) emptySet() else crossing(was, rounds).filter { (_, hole) -> hole }.mapTo(HashSet()) { it.first.name }
@@ -137,7 +138,7 @@ internal object Wedges {
         // Each piece of the new fillet the holes leave takes the name of the piece of the old one it stands where, as
         // near as any: the holes part the fillet as they parted it before.
         val names = rounds.mapTo(HashSet()) { it.face }
-        val old = was.faces.filter { it.name in names || it.name in PinchedPieces.of(was, rounds, tolerance) }
+        val old = was.facesCalledAny(names + PinchedPieces.of(was, rounds, tolerance))
             .filter { cut.faceOfName(it.name) == null }
         val renamed = nearestOf(cut.faces.filter { it.name !in had && it.name !in names }, old)
         return Body(
@@ -254,7 +255,7 @@ internal object Wedges {
         val named = named(faces, kept, rounds)
         // A piece of a fillet more than the chain's names go round, as one a hole pinched off at a point, takes the name
         // of the piece of the old fillet it stands where.
-        val pinched = PinchedPieces.of(was, rounds, tolerance).let { names -> was.faces.filter { it.name in names } }
+        val pinched = was.facesCalledAny(PinchedPieces.of(was, rounds, tolerance))
         val taken = named.mapTo(HashSet()) { it.name }
         val nearest = nearestOf(named.filter { it.name.value.startsWith(ROUND) }, pinched.filter { it.name !in taken })
         // Any other piece of a fillet a hole parts takes the fillet's name with the first number after it no face bears,
@@ -766,7 +767,7 @@ internal object Wedges {
         val back = rounds.mapTo(HashSet()) { it.face }
         // A face the chain rounds, as a shoulder a fillet runs along, ends a piece of it but crosses none.
         val rounded = rounds.flatMapTo(HashSet()) { it.sides.first + it.sides.second }
-        return body.faces.filter { it.name in chain && (it.name in back || it.surface is Sphere) }.flatMap { face ->
+        return body.facesCalledAny(chain).filter { it.name in back || it.surface is Sphere }.flatMap { face ->
             face.edges.filter { it !in rails }.flatMap { edge -> neighbours[edge].orEmpty().filter { !endsAlong(face, it) } }
         }.filter { it.name !in chain && it.name !in rounded && it.surface !is Plane }.distinct().mapNotNull { face ->
             val axis = axisOf(face) ?: if (strict) {

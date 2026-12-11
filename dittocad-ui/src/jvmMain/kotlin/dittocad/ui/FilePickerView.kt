@@ -45,14 +45,11 @@ import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -151,13 +148,13 @@ fun FilePickerView(picker: FilePicker) {
             Column {
                 TitleRow(now.request.title, picker::cancel)
                 Toolbar(picker, now, focus, keysFor)
-                HorizontalDivider(color = colors.outlineVariant)
+                Rule()
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     Places(now, focus.getValue(PickerArea.PLACES))
-                    VerticalDivider(color = colors.outlineVariant)
+                    UprightRule(Modifier.fillMaxHeight())
                     Rows(now, focus.getValue(PickerArea.LIST), Modifier.weight(1f).fillMaxHeight())
                 }
-                HorizontalDivider(color = colors.outlineVariant)
+                Rule()
                 Foot(picker, now, focus)
             }
         }
@@ -367,7 +364,7 @@ private fun Rows(now: FilePicker.Asking, focus: FocusRequester, modifier: Modifi
             SortHeader(browser, FileSort.MODIFIED, Language.spoken.pickerModified(), Modifier.width(DATE_WIDTH))
             SortHeader(browser, FileSort.SIZE, Language.spoken.pickerSize(), Modifier.width(SIZE_WIDTH), end = true)
         }
-        HorizontalDivider(color = colors.outlineVariant)
+        Rule()
         Box(
             Modifier.weight(1f).fillMaxWidth().pointerPresses(browser) { step ->
                 if (step.kind == StepKind.PRESS && step.buttons.isSecondaryPressed) spaceMenu = step.position

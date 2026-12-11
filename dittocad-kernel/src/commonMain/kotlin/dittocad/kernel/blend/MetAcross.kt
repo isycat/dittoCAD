@@ -12,6 +12,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.facesCalledAny
 import dittocad.kernel.topology.withLoops
 
 /**
@@ -26,7 +27,7 @@ import dittocad.kernel.topology.withLoops
 internal class MetAcross(private val body: Body, private val made: Set<FaceName>, private val tolerance: Tolerance) {
     private val corners: Map<Vertex, Vertex> = run {
         val ends = { faces: List<Face> -> faces.flatMap { face -> face.edges.flatMap { listOf(it.startVertex, it.endVertex) } }.distinct() }
-        val blends = ends(body.faces.filter { it.name in made })
+        val blends = ends(body.facesCalledAny(made))
         // Corners fall in cells a tolerance wide: one within a tolerance of another lies in its cell or a neighbour.
         val cells = HashMap<Triple<Long, Long, Long>, MutableList<Vertex>>()
         val cellOf = { v: Vertex -> v.position.let { Triple(cell(it.x), cell(it.y), cell(it.z)) } }
@@ -44,7 +45,7 @@ internal class MetAcross(private val body: Body, private val made: Set<FaceName>
     private fun cell(value: Double): Long = kotlin.math.floor(value / tolerance.linear).toLong()
 
     /** The edges of the blends' faces: those that can lie along one another where blends meet across a face. */
-    private val blendEdges: List<Edge> = body.faces.filter { it.name in made }.flatMap { it.edges }.distinct()
+    private val blendEdges: List<Edge> = body.facesCalledAny(made).flatMap { it.edges }.distinct()
 
     /** Where [edge]'s curve passes [p], within its span, or null where it does not pass it there. */
     private fun at(edge: Edge, p: Vec3): Double? {

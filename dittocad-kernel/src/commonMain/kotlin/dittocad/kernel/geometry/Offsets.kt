@@ -78,7 +78,7 @@ internal fun Surface.hessian(p: Vec3): Matrix3 = when (this) {
     is Ruled -> distanceHessian(p)
     is SetbackPatch -> notCrossable()
     is BSplineSurface -> pastSides(p, spanU to spanV, periodU != null, ::distanceGradient) ?: distanceHessian(p)
-    is OffsetSurface -> pastSides(p, base.spanU to base.spanV, periodU != null) { at, _ -> normal(parameters(at)) }
+    is OffsetSurface -> pastSides(p, base.spanU to base.spanV, periodU != null) { at, uv -> normal(followed(at, uv)) }
         ?: distanceHessian(p)
 }
 
@@ -167,12 +167,13 @@ private const val CANAL_STEP = 1e-5
  */
 private fun pipeHessian(pipe: Pipe, p: Vec3): Matrix3 {
     val t = pipe.spine.parameter(p)
-    val centre = pipe.spine.point(t)
+    val centre = pipe.centreFor(p)
     val tangent = pipe.spine.derivative(t).normalized()
     val offset = p - centre
     val distance = offset.length
     val unit = offset / distance
-    val slide = 1.0 - (offset dot pipe.spine.curvature(t))
+    // Past an open spine's end the pipe runs on straight ([Pipe.centreFor]), and does not bend along it.
+    val slide = if (pipe.pastSpine(p) > 0.0) 1.0 else 1.0 - (offset dot pipe.spine.curvature(t))
     val across = Matrix3.IDENTITY + Matrix3.outer(unit, unit) * -1.0
     val along = Matrix3.IDENTITY + Matrix3.outer(tangent, tangent) * (-1.0 / slide)
     return product(across, along) * (1.0 / distance)

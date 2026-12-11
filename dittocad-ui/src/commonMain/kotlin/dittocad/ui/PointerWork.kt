@@ -25,8 +25,25 @@ fun composedSoFar(): Map<String, Int> = HashMap(PanelWork.by)
  */
 fun Session.shownFromBehind(): List<Any?> = document.parts.map { resultOf(it.id) } + colliding
 
-/** Whether anything is still at work behind the window for [Session]: an evaluation, or the search for collisions. */
-fun Session.workingBehind(): Boolean = evaluating || collisionSearch != null
+/**
+ * Whether anything is still at work behind the window for [Session] that changes what it shows: an evaluation, the
+ * search for collisions, or the measuring of the collisions it found.
+ */
+fun Session.workingBehind(): Boolean = evaluating || collisionSearch != null || collisionMeasuring != null
+
+/**
+ * Holds the search for collisions and the measuring of what it found where they stand, as a drag does, or [held] false
+ * lets them go on: no piece more is handed behind the window while held, and the one out comes back ([outBehind]). A
+ * check that wants nothing to come from behind while it acts holds them rather than waiting for a whole search, which
+ * on a large assembly is minutes of work.
+ */
+fun Session.holdBehind(held: Boolean) {
+    behindHeld = held
+    if (!held) resumeBehind()
+}
+
+/** Whether anything is out behind the window for [Session] now: an evaluation, or a piece of the search or measuring. */
+fun Session.outBehind(): Boolean = evaluating || behindOut != null
 
 /**
  * What of [shownFromBehind] differs from [was], one taken before: the parts whose result came anew, by name, and the

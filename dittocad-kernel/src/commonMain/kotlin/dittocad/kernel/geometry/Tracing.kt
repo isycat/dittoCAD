@@ -322,6 +322,10 @@ object TracingWork {
     var followed: Long = 0L
         internal set
 
+    /** How many steps walks along where two surfaces meet began ([Marcher]): each first asks whether the work is still wanted. */
+    var walkSteps: Long = 0L
+        internal set
+
     /** How many surface pairs' intersections were worked out, not found among those the thread worked out lately. */
     var meetings: Long = 0L
         internal set
@@ -1076,6 +1080,9 @@ internal class Marcher(
     private val leaves = margin + past
     private val bounds = Aabb(region.min - Vec3(reach, reach, reach) * MARGIN, region.max + Vec3(reach, reach, reach) * MARGIN)
 
+    // The length of the walk's last step: the next tries twice it first ([step]).
+    private var stepped = Double.POSITIVE_INFINITY
+
     /** The branch through [seed], or null where it can be followed neither way: a seed past a border, where the curve ends. */
     fun trace(seed: Vec3): Trace? {
         val ahead = meeting.tangentAt(seed, a.gradient(seed) cross b.gradient(seed))
@@ -1117,8 +1124,10 @@ internal class Marcher(
         val curvatures = arrayListOf<Double>()
         var ahead = heading
         var on = OnSheets(start)
+        stepped = Double.POSITIVE_INFINITY
         repeat(MAX_STEPS) {
             stillWanted()
+            TracingWork.walkSteps++
             val (reached, curvature) = step(on, ahead) ?: return points to curvatures
             val next = reached.point
             on = reached
@@ -1178,8 +1187,10 @@ internal class Marcher(
         var on = OnSheets(seed)
         val drawn = arrayListOf(drawnOf(on))
         val twin = if (meeting.twinned) arrayListOf(twinOf(on)) else null
+        stepped = Double.POSITIVE_INFINITY
         repeat(MAX_STEPS) {
             stillWanted()
+            TracingWork.walkSteps++
             val here = points.last()
             val ended = closing(here, heading, seed, points.size)?.let { Walk(points, drawn, tangents, curvatures + it, true, twin = twin) }
                 ?: arrival(here, heading)?.let {
@@ -1242,7 +1253,8 @@ internal class Marcher(
     ).length
 
     /**
-     * The longest step, halving from an eighth of the region, whose bend is proven and whose end turns little from here;
+     * The longest step, halving from twice the walk's step before (an eighth of the region at first, and the lengths
+     * above it after where none from there is), whose bend is proven and whose end turns little from here;
      * past a surface's border none shorter than [NEAR_JUMP] of the margin, that step itself the last tried, and null
      * where there is none, and the curve ends.
      * One that comes to a crease of either surface ends there too, as a B-spline's piece does at its crease
@@ -1259,26 +1271,48 @@ internal class Marcher(
         // sequence of lengths boxed each, 0.7 GB of the RC buggy's collision search. One test of a spline's bend serves
         // every length tried, each a lambda made anew before.
         val asked = StepFrom(from, heading, sine, outA, outB)
-        var length = reach * FIRST_STEP
-        var halvings = 0
-        var last = false
-        while (true) {
-            if (halvings >= MAX_HALVINGS || length <= shortest) {
-                if (shortest <= 0.0 || last) break
-                length = shortest
-                last = true
-            }
-            TracingWork.stepLengths++
-            val proven = if (shortEnough(here, length, asked)) proven(from, heading, length) else null
-            if (proven != null) return proven
-            length /= 2
-            halvings++
+        // From twice the step before, not from an eighth of the region each time: a walk whose steps are short tries
+        // a length or two a step, not dozens. A walk on two faces of an RC buggy's front suspension, crossing at five
+        // ten-thousandths of a degree, took 98,295 steps of about a ten-millionth of its region, each tried at some
+        // twenty lengths from the top, two million in all, and the collision search stood on that pair for minutes
+        // (2026-12-10). Where none from there is proven, the lengths above it are tried as before.
+        val top = reach * FIRST_STEP
+        val start = minOf(top, 2 * stepped)
+        (tried(asked, start, shortest, 0.0) ?: tried(asked, top, 0.0, start))?.let { found ->
+            stepped = found.second
+            return found.first
         }
         return if (shortest > 0.0 || creased(here, heading)) {
             null
         } else {
             meeting.lost(here, Message.of("no step along it from there, however short, was proven"))
         }
+    }
+
+    /**
+     * The longest step [asked] from [first] down, halving, whose bend is proven, with its length: none shorter than [MAX_HALVINGS]
+     * halvings of an eighth of the region, and past a border none shorter than [shortest], that itself the last tried;
+     * none as short as [above], where the lengths below it were tried already.
+     */
+    private fun tried(asked: StepFrom, first: Double, shortest: Double, above: Double): Pair<Pair<OnSheets, Double>, Double>? {
+        val from = asked.at
+        val heading = asked.ends.first()
+        val here = from.point
+        val least = reach * FIRST_STEP / (1L shl MAX_HALVINGS)
+        var length = first
+        var last = false
+        while (length > above) {
+            if (length <= least || length <= shortest) {
+                if (shortest <= 0.0 || last) break
+                length = shortest
+                last = true
+            }
+            TracingWork.stepLengths++
+            val proven = if (shortEnough(here, length, asked)) proven(from, heading, length) else null
+            if (proven != null) return proven to length
+            length /= 2
+        }
+        return null
     }
 
     /**

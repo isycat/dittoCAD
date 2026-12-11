@@ -3,6 +3,7 @@ package dittocad.kernel.construct
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.facesCalledAny
 
 /**
  * The names the new faces of a chain laid back take: each the name a face of the [whole] chain had in [was], by the
@@ -53,7 +54,7 @@ internal class PutBackNames(
     private fun namesBy(pieces: (FaceName) -> List<FaceName>): Map<Set<String>, List<FaceName>> {
         val neighbours = facesOfEdges(was)
         val members = whole.associateBy { it.face }
-        val balls = was.faces.filter { it.name in whole.first().chain && it.name !in members }.associate { ball ->
+        val balls = was.facesCalledAny(whole.first().chain).filter { it.name !in members }.associate { ball ->
             val beside = ball.edges.flatMap { edge -> neighbours[edge].orEmpty() }.mapNotNull { members[it.name] }
             beside.flatMap { it.sides.first + it.sides.second }.map { into(it).value }.toSet() to listOf(ball.name)
         }

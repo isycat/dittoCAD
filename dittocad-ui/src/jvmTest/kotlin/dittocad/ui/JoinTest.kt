@@ -242,6 +242,22 @@ class JoinTest {
     }
 
     @Test
+    fun aPinPickedOverTheHoleIsOfferedItsJointOnlyWhenJoinIsAsked() {
+        session.view.select(Selection.Part(p2))
+        val pin = round("P2")
+        val middle = session.drawnMiddle(pin)
+        val facing = Vec3(0.0, 0.0, -1.0)
+        val drag = assertNotNull(session.partDragAt(Pick.OnFace(pin), Ray(middle + Vec3(0.0, 0.0, 200.0), -facing), facing))
+        val shift = Vec3(20.5, 20.0, 0.0) - (drawnSurface(pin) as Cylinder).frame.origin.let { Vec3(it.x, it.y, 0.0) }
+        session.dragPart(drag, Ray(middle + shift + Vec3(0.0, 0.0, 200.0), -facing))
+        session.endGesture()
+        assertNull(session.view.jointOffer, "letting go offers nothing unasked")
+        assertTrue(Workspace(session).runCommand(Commands.JOIN))
+        assertEquals(JointKind.CONCENTRIC, assertNotNull(session.view.jointOffer).holds)
+        assertTrue(session.document.joints.isEmpty(), "offered, not made")
+    }
+
+    @Test
     fun aPinLetGoFarFromAnythingIsOfferedNoJoint() {
         session.view.select(Selection.Part(p2))
         session.offerJoint(p2)

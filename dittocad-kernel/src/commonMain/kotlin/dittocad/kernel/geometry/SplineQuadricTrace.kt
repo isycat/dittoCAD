@@ -107,7 +107,7 @@ private class InParameters(
      * are not made.
      */
     private fun pieces(): List<CrossingPiece>? {
-        val spans = bends.spansMeeting(bounds)
+        val spans = bends.spansMeeting(bounds).map(::besideTouching)
         return when {
             spans.any { it.patch.closingPoints().isNotEmpty() } -> null
             spans.all(::clearPastBorder) -> spans
@@ -116,20 +116,68 @@ private class InParameters(
     }
 
     /**
+     * [span] with F divided by the square of its distance across from each side of the spline's border along which the
+     * spline touches the quadric all along ([CrossingPiece.dividedAt]), as a round's border does the face it eases
+     * into: where F and its slope across vanish along the side, its nought is the side itself, which holds no curve the
+     * two cross along, and the pieces beside it are no longer told apart from nought by F's coefficients however small
+     * they are halved. A branch that comes to such a side ends there ([mayEnd]).
+     */
+    private fun besideTouching(span: CrossingPiece): CrossingPiece {
+        var piece = span
+        val past = !spline.spanHolds(span.patch.span.let { Vec2(it.middleU, it.middleV) })
+        for (side in borderSides) {
+            if (side.end() != side.of(piece.patch.span)) continue
+            (piece.dividedAt(side.acrossU, side.high, 2) ?: piece.dividedAt(side.acrossU, side.high, 1).takeIf { past })?.let {
+                piece = it
+                touched += piece.patch.span to side
+            }
+        }
+        return piece
+    }
+
+    /** The sides of the spline that are borders: along the ways it does not close round. */
+    private val borderSides = listOfNotNull(
+        BorderSide(acrossU = true, high = false).takeIf { spline.periodU == null },
+        BorderSide(acrossU = true, high = true).takeIf { spline.periodU == null },
+        BorderSide(acrossU = false, high = false).takeIf { spline.periodV == null },
+        BorderSide(acrossU = false, high = true).takeIf { spline.periodV == null },
+    )
+
+    /** The spans, each with its side of the spline's border, along which the spline touches the quadric ([besideTouching]). */
+    private val touched = ArrayList<Pair<ParameterSpan, BorderSide>>()
+
+    /** Where the side lies in the spline's parameters. */
+    private fun BorderSide.end(): Double = when {
+        acrossU && high -> spline.spanU.endInclusive
+        acrossU -> spline.spanU.start
+        high -> spline.spanV.endInclusive
+        else -> spline.spanV.start
+    }
+
+    /** Where [span]'s own side on the same end as this one lies. */
+    private fun BorderSide.of(span: ParameterSpan): Double = when {
+        acrossU && high -> span.toU
+        acrossU -> span.fromU
+        high -> span.toV
+        else -> span.fromV
+    }
+
+    /** Whether [uv] lies on a side along which the spline touches the quadric, within [same], beside a span that touches there. */
+    private fun onTouched(uv: Vec2, same: Double): Boolean = touched.any { (span, side) ->
+        val (across, along) = if (side.acrossU) uv.x to uv.y else uv.y to uv.x
+        val (from, to) = if (side.acrossU) span.fromV to span.toV else span.fromU to span.toU
+        abs(across - side.end()) <= same && along >= from - same && along <= to + same
+    }
+
+    /**
      * The pieces of the strips past the spline's border, along every side of it the spans meeting the bounds reach;
      * null where the spline is rational, whose slope carried on is no polynomial, or the strips are not made.
      */
     private fun pastBorder(spans: List<CrossingPiece>): List<CrossingPiece>? {
         if (spline.weights != null) return null
-        val sides = listOfNotNull(
-            BorderSide(acrossU = true, high = false).takeIf { spline.periodU == null },
-            BorderSide(acrossU = true, high = true).takeIf { spline.periodU == null },
-            BorderSide(acrossU = false, high = false).takeIf { spline.periodV == null },
-            BorderSide(acrossU = false, high = true).takeIf { spline.periodV == null },
-        )
-        val made = slopeStrips(spline, spans.map { it.patch }, sides, outTo) ?: return null
+        val made = slopeStrips(spline, spans.map { it.patch }, borderSides, outTo) ?: return null
         strips = made
-        return made.patches.map(bends::pieceOf)
+        return made.patches.map(bends::pieceOf).map(::besideTouching)
     }
 
     /**
@@ -141,6 +189,7 @@ private class InParameters(
      */
     private fun mayEnd(knot: ArcKnot, same: Double): Boolean =
         !bounds.contains(knot.point, 0.0) || strips?.atFarEnd(knot.uv.x, knot.uv.y, same) == true || stopOf(knot, same) != null ||
+            onTouched(knot.uv, same) ||
             (strips != null && !spline.spanHolds(knot.uv) && spline.beyond(knot.point) >= outTo)
 
     private fun stopOf(knot: ArcKnot, same: Double): Pair<ParameterSpan, Pair<Vec2, Vec3>>? = stops.firstOrNull { (span, _) ->
@@ -180,10 +229,17 @@ private class InParameters(
     private fun offTheSlope(knot: ArcKnot): Boolean =
         !spline.spanHolds(knot.uv) && abs(spline.signedDistance(knot.point)) > Tolerance.DEFAULT.linear
 
+    /**
+     * The spline's corners at the ends of the sides it touches the quadric along ([besideTouching]): they lie on it, and
+     * the two touch there, so the curve may end at one, as at a corner of [touching]; but they are no points the two
+     * share alone, for the side they touch along runs on from each.
+     */
+    private val sideCorners by lazy { spline.cornerParameters().filter { onTouched(it, sameEnd) }.map { it to spline.point(it) } }
+
     /** Whether [piece], no larger than the smallest cell, holds a corner the two touch at: a branch that comes to it ends there. */
     private fun stopsAt(piece: CrossingPiece): Boolean {
         if (piece.size > smallest) return false
-        val corner = touching.firstOrNull { piece.box.contains(it.second, smallest) } ?: return false
+        val corner = (touching + sideCorners).firstOrNull { piece.box.contains(it.second, smallest) } ?: return false
         stops += piece.patch.span to corner
         return true
     }
@@ -224,7 +280,14 @@ private class InParameters(
         val monotone = if (nappe == true) monotone(piece) else null
         return when {
             nappe == false -> true
-            monotone != null && piece.bend.isFinite() && !worthHalving(piece) -> arcsOf(piece, monotone) || stopsAt(piece)
+            // Past the border, F told of neither sign, or of one only: the slope carried on there at most touches the
+            // quadric, as from a side the two touch along, and holds no curve that crosses the border; a search in
+            // space leaves a cell past a border level with the other the same way.
+            piece.oneSided && !spline.spanHolds(piece.patch.span.let { Vec2(it.middleU, it.middleV) }) -> true
+            monotone != null && piece.bend.isFinite() && !worthHalving(piece) -> arcsOf(piece, monotone) || stopsAt(piece) ||
+                // At a corner the spline touches the quadric along a side from, the side and the curve beside it may
+                // both come to the corner, and no sign of either side is told there: it is halved towards the corner.
+                (piece.size > smallest && sideCorners.any { piece.box.contains(it.second, 0.0) } && piece.halves()?.all(::settled) == true)
             piece.size > smallest -> piece.halves()?.all(::settled) == true
             else -> stopsAt(piece)
         }.also { piece.letGoOfHalves() }
@@ -292,7 +355,15 @@ private class InParameters(
         val uv = Vec2(span.fromU + x * (span.toU - span.fromU), span.fromV + y * (span.toV - span.fromV))
         val d = piece.patch.derivatives(uv.x, uv.y)
         val point = d[0][0]
-        return ArcKnot(uv, point, (d[1][0] cross d[0][1]) cross quadric.gradient(point), t)
+        // Beside a side the two touch along their normals come together, and their cross with them: the way along the
+        // curve is F's own level's there, from the slopes of F over the square of the distance to the side, which keep apart.
+        val across = if (piece.touching) {
+            val (alongX, alongY) = slopesAt(piece.f, x, y)
+            d[0][1] * (alongX / (span.toU - span.fromU)) - d[1][0] * (alongY / (span.toV - span.fromV))
+        } else {
+            (d[1][0] cross d[0][1]) cross quadric.gradient(point)
+        }
+        return ArcKnot(uv, point, across, t)
     }
 
     /**
@@ -590,6 +661,21 @@ private fun rootAlong(c: Array<DoubleArray>, s: Double, near: Double?): Double {
     val (first, last) = line.first() to line.last()
     if ((first < 0.0) == (last < 0.0)) return if (abs(first) <= abs(last)) 0.0 else 1.0
     return signChange(line, near)
+}
+
+/** The slopes along each parameter, over nought to one, of the polynomial of Bernstein coefficients [f] at [x], [y]. */
+private fun slopesAt(f: Array<DoubleArray>, x: Double, y: Double): Pair<Double, Double> {
+    val work = DoubleArray(maxOf(f.size, f.first().size))
+    val alongV = DoubleArray(f.size)
+    val column = DoubleArray(f.size)
+    for (i in f.indices) {
+        val line = DoubleArray(f[i].size)
+        valueAndSlope(f[i], y, line)
+        alongV[i] = line[1]
+        column[i] = line[0]
+    }
+    valueAndSlope(column, x, work)
+    return work[1] to valueAt(alongV, x)
 }
 
 /** The value at [x] of the polynomial of Bernstein coefficients [b] over nought to one, by de Casteljau's steps. */

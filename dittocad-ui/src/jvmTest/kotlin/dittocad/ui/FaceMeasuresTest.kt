@@ -58,7 +58,7 @@ class FaceMeasuresTest {
         onNodeWithText("…").assertExists()
         held.give()
         waitForIdle()
-        onNodeWithText(Units.shown.area(1600.0)).assertExists()
+        onNodeWithText(drawn(Units.shown.area(1600.0))).assertExists()
         assertEquals(0, onAllNodes(hasText("…")).fetchSemanticsNodes().size)
     }
 
@@ -82,7 +82,7 @@ class FaceMeasuresTest {
         // Every row's name and value, in order.
         fun rows() = onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text)).fetchSemanticsNodes()
             .flatMap { node -> node.config[SemanticsProperties.Text].map { it.text } }
-        fun measured(text: String) = text.endsWith(" mm") || text.endsWith(" mm²") || text == "…"
+        fun measured(text: String) = text.endsWith(drawn("0 mm").drop(1)) || text.endsWith(drawn("0 mm²").drop(1)) || text == "…"
         val before = rows()
         val width = assertNotNull(session.faceSizeFields(key).firstNotNullOfOrNull { it.second?.takeIf { size -> size.label == "Width" } })
         session.beginGesture()

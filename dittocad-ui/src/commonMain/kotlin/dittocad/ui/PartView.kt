@@ -350,7 +350,13 @@ class PartView(internal val session: Session) {
         } else {
             joined.keeping { BodyId(it.id) !in hidden }.let { kept -> kept.withOwn(kept.own + shownTools) }
         }
-        return Drawing(scene, joined.bodies, others.sorted, own, session.seenAs, shownTools)
+        // Hidden bodies kept: what selection groups are found in, as hiding a body never takes it out of a group.
+        val whole = when {
+            hidden.isEmpty() -> scene
+            shownTools.isEmpty() -> joined
+            else -> joined.withOwn(joined.own + shownTools)
+        }
+        return Drawing(scene, joined.bodies, others.sorted, own, session.seenAs, shownTools, whole)
     }
 
     // The other parts as last drawn, carried on to a drawing where only some changed since.
@@ -957,8 +963,7 @@ class PartView(internal val session: Session) {
     /**
      * Picks [key], or with [adding] adds it to what is picked, faces, edges and vertices together, or takes it out; null
      * picks nothing. While the document is looked at as a whole, it picks the part [key] is of; added to parts picked
-     * whole, it adds that part or takes it out: what is picked keeps its level (owner report 625). Two parts picked so
-     * offer the joint their two faces suggest.
+     * whole, it adds that part or takes it out: what is picked keeps its level (owner report 625).
      */
     fun select(key: FaceKey?, adding: Boolean = false) = steps.taking {
         refused = null
@@ -980,13 +985,11 @@ class PartView(internal val session: Session) {
     }
 
     // [parts] picked whole with the part face [key] is of added, or taken out where it was there: one part alone where
-    // one is left, several as rows. Two parts picked by their faces offer the joint those faces suggest.
+    // one is left, several as rows.
     private fun partsToggled(parts: List<PartId>, key: FaceKey): Selection {
         val part = drawing.partOf(key.body)
         val next = if (part in parts) parts - part else parts + part
         wholeFaces = if (part in parts) wholeFaces - part else wholeFaces + (part to key)
-        val faces = next.mapNotNull(wholeFaces::get)
-        if (next.size == 2 && faces.size == 2) session.offerJointOf(faces[0], faces[1])
         return when (next.size) {
             0 -> Selection.Empty
             1 -> Selection.Part(next.single())
@@ -1129,10 +1132,18 @@ class PartView(internal val session: Session) {
         val bodies = lazy { drawn.every.mapTo(HashSet()) { BodyId(it.id) } }
         if (hiding != Hiding()) hiding = hiding.within(bodies.value, session.evaluation.datums.keys)
         selection = stillThere(selection, scene, bodies)
-        groups.follow(session.active) { stillThere(it, scene, bodies) }
+        // Groups set in the context open follow what it draws, hidden bodies kept; one whose context is gone is the part's.
+        val part = session.part
+        groups.rehome(session.active) { (_, inElement, inOperation) ->
+            (inElement == null || inElement in part.elementsById) && (inOperation == null || inOperation in part.featurePlaces)
+        }
+        groups.follow(session.active, context) { stillThere(it, drawn.whole, bodies) }
         findGroups()
         pointing = null
     }
+
+    /** The edit context open now, which selection groups set in it are found in ([SelectionGroup.setIn]). */
+    internal val context: EditContext get() = EditContext(inPart, editing, operation)
 
     // [picked] as an edit left it: picks found again in [scene], and anything else kept where it is still there.
     private fun stillThere(picked: Selection, scene: Scene, bodies: Lazy<Set<BodyId>>): Selection = when (picked) {
@@ -1217,6 +1228,8 @@ class Drawing internal constructor(
     private val active: PartId,
     /** The tool volume of an operation shown: painted see-through, and picked like any body. */
     val tools: List<SceneBody> = emptyList(),
+    /** [scene] with the hidden bodies in it as well. */
+    val whole: Scene = scene,
 ) {
     /** Whether the body [body] of the scene is painted see-through: a tool volume. */
     fun seeThrough(body: String): Boolean = body in toolIds

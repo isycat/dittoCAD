@@ -20,8 +20,8 @@ import dittocad.viewport.standingAt
 import kotlin.math.abs
 
 /**
- * After part [part] is let go, the joint its faces suggest with another part's, as drawn: [snapped], the joint the drag
- * took it onto, where it was; else a flat face lying against another, facing it, where they overlap, or a round face on
+ * The joint [part]'s faces suggest with another part's, as drawn, offered only where asked ([join] with the part picked,
+ * or [snapped], the joint a drag visibly took it onto): a flat face lying against another, facing it, where they overlap, or a round face on
  * another's axis. The nearest is offered, not made. The search runs aside, off the window's thread ([JointSearch]),
  * and its offer is shown unless another part was let go or something was picked since (owner, 2026-11-26: it froze the
  * window up to 11.8 s on the RC buggy).
@@ -148,16 +148,8 @@ internal class JointSearch(mine: List<FaceKey>, theirs: List<FaceKey>, free: (Fa
     }
 }
 
-/**
- * The joint faces [a] and [b] of two parts suggest, offered, not made: what two parts picked by their faces may be
- * joined by (owner report 625), as two faces picked would be ([join]).
- */
-internal fun Session.offerJointOf(a: FaceKey, b: FaceKey) {
-    if (view.inPart) return
-    val (one, other) = partFaceOf(a) to partFaceOf(b)
-    if (one.part == other.part) return
-    view.jointOffer = inferredOnAxis(Joint(freeName(JOINT, document.joints.map { it.name }), one, other, kindOf(listOf(a, b))))
-}
+/** The one part picked whole while the document is looked at whole: the part whose joint the user may ask to be found. */
+internal fun Session.partToJoinTo(): PartId? = if (view.inPart) null else (view.selection as? Selection.Part)?.id
 
 /** Makes the joint offered, placing the parts so it holds, or says why it cannot. */
 internal fun Session.acceptJointOffer() {

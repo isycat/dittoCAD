@@ -19,6 +19,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.facesCalledAny
 import dittocad.kernel.topology.over
 import kotlin.math.PI
 import kotlin.math.abs
@@ -169,7 +170,7 @@ object Shells {
             // move in, so the hollow reaches through it.
             val behind = { face: FaceName -> FaceName("$name.${face.value}") }
             val walls = LeaningWalls(body, thickness, tolerance)
-            val flat = body.faces.filter { it.name in open && it.surface is Plane }
+            val flat = body.facesCalledAny(open).filter { it.surface is Plane }
             // Beside a face that leans next to one opened straight, the hollow is cut back to that face's own offset.
             val straight = flat.filter(walls::smooth).associateWith { face -> walls.beside(face, { "${behind(it).value}.$KEPT" }, behind) }
             val carried = straight.keys.map { it.name }.toSet()

@@ -327,7 +327,9 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
 ## Numbers
 
 - **mm**, **deg**, **°**: lengths and angles as the document's units say; values are kept exactly as typed. An angle
-  reads with the degree sign, 90°; deg is how it is typed and kept, and 90° may be typed too.
+  reads with the degree sign, 90°, everywhere, its boxes too; deg and ° are both typed, and kept as typed. A unit is
+  never a word of a sentence: it is drawn smaller than its number, a narrow space before it (`valueText`). In a
+  translation the number, its narrow space and its unit stay together as one value, in that order.
 - **count**: how many, always a whole number.
 
 ## Open

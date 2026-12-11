@@ -1,13 +1,20 @@
 package dittocad.ui
 
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.topology.FaceName
+import dittocad.model.document.BodyId
+import dittocad.model.document.Direction
 import dittocad.model.document.Document
+import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.PartId
 import dittocad.model.document.PartPlace
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.evaluation.extrudingFace
+import dittocad.model.evaluation.linkTo
 import java.lang.management.ManagementFactory
 import java.util.concurrent.Callable
 import java.util.concurrent.ForkJoinPool
@@ -175,6 +182,22 @@ class EditIsolationWorkTest {
     }
 
     @Test
+    fun anEditOfAnotherVolumeEachTimeAmongManyInOnePartCostsWhatItDoesAmongFew() {
+        // Each edit of another block than the last: none goes on from the one edited before it.
+        val edit = { document: Document, k: Int ->
+            document.updatingPart(document.parts.single().id) { part ->
+                part.updating(FeatureId("F${1 + k % SWITCHED}")) {
+                    it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = height(k / SWITCHED)))
+                }
+            }
+        }
+        perEdit(elementsDocument(FEW), edit)
+        val (few, many, more) = counted(elementsDocument(FEW), elementsDocument(MANY), elementsDocument(MORE), edit)
+        assertEquals(1, few.meshed, "the edited block alone meshed")
+        assertIsolated("another volume each time", few, many, more, MORE - MANY)
+    }
+
+    @Test
     fun anEditOfTheLastVolumeAmongManyInOnePartCostsWhatItDoesAmongFew() {
         val edit = { document: Document, k: Int ->
             document.updatingPart(document.parts.single().id) { part ->
@@ -189,6 +212,133 @@ class EditIsolationWorkTest {
         assertIsolated("the last volume", few, many, more, MORE - MANY)
     }
 
+    /**
+     * One part: a block, four volumes extruded from its sides, and [count] blocks apart from them, the four just after
+     * the block where [first], else after all the rest; and where [cut], a cut through the block just after the four, through
+     * all where [throughAll]; and where [composite], a composite of two bars cutting the first block apart just after them.
+     */
+    private fun linkedDocument(
+        count: Int,
+        first: Boolean,
+        cut: Boolean = false,
+        throughAll: Boolean = false,
+        composite: Boolean = false,
+    ): Document {
+        val block = Part().adding("block", block("10 mm")).first
+        val through = ExtrudeFeature(
+            ProfileDefinition.Rectangle("6 mm", "6 mm"),
+            "-40 mm",
+            operation = Operation.Cut(),
+            origin = listOf("7 mm", "7 mm", "30 mm"),
+            extent = if (throughAll) Extent.ThroughAll(Direction.AGAINST) else Extent.Distance,
+        )
+        val linked = { part: Part ->
+            (0 until LINKED).fold(part) { on, side -> on.extrudingFace(linkTo(BodyId("F1"), FaceName("F1.side$side")), "5 mm").first }
+                .let { if (cut) it.adding("cut", through).first else it }
+                .let { if (composite) it.withCross() else it }
+        }
+        val apart = { part: Part ->
+            (0 until count).fold(part) { on, i ->
+                val at = listOf("${(i % ROW) * 30 + APART} mm", "${(i / ROW) * 30} mm", "0 mm")
+                on.adding("block ${i + 1}", block("10 mm").copy(origin = at)).first
+            }
+        }
+        return Document.of(if (first) apart(linked(block)) else linked(apart(block)))
+    }
+
+    @Test
+    fun anEditOfAVolumeOthersLinkToAmongManyCostsWhatItDoesAmongFew() {
+        val edit = { document: Document, k: Int ->
+            document.updatingPart(document.parts.single().id) { part ->
+                part.updating(FeatureId("F1")) { it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = height(k))) }
+            }
+        }
+        for (first in listOf(true, false)) {
+            perEdit(linkedDocument(FEW, first), edit)
+            val (few, many, more) = counted(
+                linkedDocument(FEW, first),
+                linkedDocument(MANY, first),
+                linkedDocument(MORE_LINKED, first),
+                edit,
+            )
+            assertEquals(1 + LINKED, few.meshed, "the edited block and the volumes linked to it alone meshed")
+            assertIsolated(
+                "a volume others link to, they ${if (first) "just after it" else "after the rest"}",
+                few,
+                many,
+                more,
+                MORE_LINKED - MANY,
+            )
+        }
+    }
+
+    /** This part with a composite of two crossing bars cutting the first block apart, through it from below. */
+    private fun Part.withCross(): Part {
+        val bar = { width: Int, depth: Int ->
+            ExtrudeFeature(
+                ProfileDefinition.Rectangle("$width mm", "$depth mm"),
+                "40 mm",
+                origin = listOf("${APART + 6} mm", "6 mm", "-10 mm"),
+            )
+        }
+        val (holding, cross) = addingElement("cross")
+        val built = holding.adding("bar", bar(4, 12), element = cross).first.adding("other bar", bar(12, 4), element = cross).first
+        return built.copy(elements = built.elements.map { if (it.id == cross) it.copy(operation = Operation.Cut()) else it })
+    }
+
+    @Test
+    fun anEditOfAVolumeBeforeACompositeApartAmongManyCostsWhatItDoesAmongFew() {
+        val edit = { document: Document, k: Int ->
+            document.updatingPart(document.parts.single().id) { part ->
+                part.updating(FeatureId("F1")) { it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = height(k))) }
+            }
+        }
+        for (first in listOf(true, false)) {
+            val made = { count: Int -> linkedDocument(count, first, composite = true) }
+            perEdit(made(FEW), edit)
+            val (few, many, more) = counted(made(FEW), made(MANY), made(MORE_LINKED), edit)
+            assertEquals(1 + LINKED, few.meshed, "the edited block and the volumes linked to it alone meshed")
+            assertIsolated(
+                "a volume before a composite apart, they ${if (first) "just after it" else "after the rest"}",
+                few,
+                many,
+                more,
+                MORE_LINKED - MANY,
+            )
+        }
+    }
+
+    @Test
+    fun anEditOfAVolumeACutReachesAmongManyCostsWhatItDoesAmongFew() = editsReachingACut(throughAll = false)
+
+    @Test
+    fun anEditOfAVolumeACutThroughAllReachesAmongManyCostsWhatItDoesAmongFew() = editsReachingACut(throughAll = true)
+
+    private fun editsReachingACut(throughAll: Boolean) {
+        val edit = { document: Document, k: Int ->
+            document.updatingPart(document.parts.single().id) { part ->
+                part.updating(FeatureId("F1")) { it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = height(k))) }
+            }
+        }
+        for (first in listOf(true, false)) {
+            perEdit(linkedDocument(FEW, first, cut = true, throughAll), edit)
+            val (few, many, more) = counted(
+                linkedDocument(FEW, first, cut = true, throughAll),
+                linkedDocument(MANY, first, cut = true, throughAll),
+                linkedDocument(MORE_LINKED, first, cut = true, throughAll),
+                edit,
+            )
+            assertEquals(1 + LINKED, few.meshed, "the edited block, cut, and the volumes linked to it alone meshed")
+            assertIsolated(
+                "a volume a cut${if (throughAll) " through all" else ""} reaches, it ${if (first) "just after the linked volumes" else "after the rest"}",
+                few,
+                many,
+                more,
+                MORE_LINKED - MANY,
+            )
+        }
+    }
+
     private companion object {
         const val FEW = 40
         const val MANY = 400
@@ -198,9 +348,17 @@ class EditIsolationWorkTest {
         const val MORE = 1_600
         const val MORE_PARTS = 3_000
 
+        // An edit taking up the volumes linked to the edited one allocates about a thousand bytes more or less from one size
+        // of part to another, the same among 1,600 and 4,800 others: so many more that this is under a byte for each.
+        const val MORE_LINKED = 4_800
+
         // Parts enough that what each costs stands out of what the four pairs' intersections allocate, which varies.
         const val MANY_PARTS = 1_000
         const val ROW = 20
+        const val LINKED = 4
+
+        // Where the blocks apart from the linked volumes begin, clear of them.
+        const val APART = 200
         const val WARM_UP = 6
 
         // Turns of an edit among many and among more, the least of each counted: as many as the code takes to be compiled
@@ -208,6 +366,9 @@ class EditIsolationWorkTest {
         const val TURNS = 3
         const val EDITS = 12
         const val HEIGHTS = 3
+
+        // How many blocks the edits go round, each edit of another than the last.
+        const val SWITCHED = 4
 
         // Sessions of edits among few parts made before the parts are counted, so the colliding pairs' intersections are
         // compiled as far as they will be.

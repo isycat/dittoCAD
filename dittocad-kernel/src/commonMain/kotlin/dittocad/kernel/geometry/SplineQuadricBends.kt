@@ -244,8 +244,11 @@ internal class QuadricLevels(
  * A piece of a span, [patch], with F's Bernstein coefficients over it, [f], each within [rounding] of the exact: whether
  * the curve may cross it, F's coefficients not all of one sign, and if so the bound on its bend there ([bendOf]),
  * infinite where none holds. Its halves are made the first time a search asks more of it than its own bound answers.
+ * Where the spline touches the quadric all along a border of the piece, [f] is F over the square of the distance
+ * across to that border ([dividedAt]), [touching]: its sign and its nought within the piece are F's, and it does not
+ * vanish along the border where F does.
  */
-internal class CrossingPiece(val patch: SpanPatch, val f: Array<DoubleArray>, val rounding: Double) {
+internal class CrossingPiece(val patch: SpanPatch, val f: Array<DoubleArray>, val rounding: Double, val touching: Boolean = false) {
     val box: Aabb = patch.hull()
     val size = (box.max - box.min).length
     val crossed: Boolean
@@ -284,10 +287,42 @@ internal class CrossingPiece(val patch: SpanPatch, val f: Array<DoubleArray>, va
         val (lowF, highF) = halvedGrid(f, alongU)
         // Each of de Casteljau's steps rounds each coefficient once more, by no more than the largest's ulp each.
         val more = rounding + f.size.toDouble() * f.first().size * largest(f).ulp
-        arrayOf(CrossingPiece(low, lowF, more), CrossingPiece(high, highF, more)).also {
+        arrayOf(CrossingPiece(low, lowF, more, touching), CrossingPiece(high, highF, more, touching)).also {
             halves = it
             HalvesHeld.made(it.size)
         }
+    }
+
+    /** Whether every coefficient of [f] is within the rounding of nought: the piece lies on the quadric. */
+    val lying: Boolean get() = largest(f) <= rounding
+
+    /** Whether none of F's coefficients is told below nought, or none above: F keeps one sign, or none is told. */
+    val oneSided: Boolean get() = f.all { row -> row.all { it >= -rounding } } || f.all { row -> row.all { it <= rounding } }
+
+    /**
+     * The piece with F divided by the [order]-th power of how far across it lies from its side across u ([acrossU]) or
+     * v, at the [high] end or the low, where F vanishes along that side to that order: its coefficients on the side and
+     * on the lines beside it, [order] lines in all, within the rounding of nought. F is then that power times a
+     * polynomial of [order] degrees less across, raised back to F's degree: within the piece it has F's sign and F's
+     * nought, and along the side it no longer vanishes, so the curve that crosses the piece is told apart from the side,
+     * however near the side it runs. Null where F does not vanish so along the side, or the piece lies on the quadric
+     * all over.
+     */
+    fun dividedAt(acrossU: Boolean, high: Boolean, order: Int): CrossingPiece? {
+        val lines = acrossLines(f, acrossU, high)
+        val degree = lines.first().lastIndex
+        val vanishes = degree >= order && !lying && lines.all { line -> (0 until order).all { abs(line[degree - it]) <= rounding } }
+        if (!vanishes) return null
+        val (whole, less) = binomials(degree) to binomials(degree - order)
+        val divided = Array(lines.size) { k ->
+            var c = DoubleArray(degree - order + 1) { j -> lines[k][j] * whole[j] / less[j] }
+            repeat(order) { c = raised(c) }
+            c
+        }
+        val g = fromAcrossLines(divided, acrossU, high)
+        // Each coefficient is F's times at most the largest of the binomials' ratios, the last, then averaged.
+        val more = rounding * whole[degree - order] + (degree + 1) * largest(g).ulp
+        return CrossingPiece(patch, g, more, true)
     }
 
     companion object {
@@ -458,6 +493,43 @@ private fun halvedGrid(f: Array<DoubleArray>, alongU: Boolean): Pair<Array<Doubl
         }
     }
     return low to high
+}
+
+/**
+ * A patch's Bernstein coefficients [f] as lines across u ([acrossU]) or v, one for each coefficient along the other
+ * way, each from the side opposite the [high] end or the low to that side.
+ */
+private fun acrossLines(f: Array<DoubleArray>, acrossU: Boolean, high: Boolean): Array<DoubleArray> {
+    val last = if (acrossU) f.lastIndex else f.first().lastIndex
+    val turned = { k: Int -> if (high) k else last - k }
+    return if (acrossU) {
+        Array(f.first().size) { j -> DoubleArray(last + 1) { k -> f[turned(k)][j] } }
+    } else {
+        Array(f.size) { i -> DoubleArray(last + 1) { k -> f[i][turned(k)] } }
+    }
+}
+
+/** The patch's own grid of Bernstein coefficients from its [lines] across ([acrossLines]). */
+private fun fromAcrossLines(lines: Array<DoubleArray>, acrossU: Boolean, high: Boolean): Array<DoubleArray> {
+    val last = lines.first().lastIndex
+    val turned = { k: Int -> if (high) k else last - k }
+    return if (acrossU) {
+        Array(last + 1) { i -> DoubleArray(lines.size) { j -> lines[j][turned(i)] } }
+    } else {
+        Array(lines.size) { i -> DoubleArray(last + 1) { j -> lines[i][turned(j)] } }
+    }
+}
+
+/** A polynomial's Bernstein coefficients [c] raised one degree: the same polynomial. */
+private fun raised(c: DoubleArray): DoubleArray {
+    val n = c.size
+    return DoubleArray(n + 1) { j ->
+        when (j) {
+            0 -> c.first()
+            n -> c.last()
+            else -> c[j - 1] * j / n + c[j] * (n - j) / n
+        }
+    }
 }
 
 private fun largest(f: Array<DoubleArray>): Double = f.maxOf { row -> row.maxOf { abs(it) } }

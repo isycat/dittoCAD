@@ -176,7 +176,7 @@ class EdgesAndVerticesTest {
         listOf("Direction", "Start", "End", "Faces").forEach { onNodeWithText(it).assertExists() }
         assertEquals(2, onAllNodes(hasTestTag(FACE_LINK)).fetchSemanticsNodes().size, "the two faces it lies between")
         onNodeWithText("Length").assertExists()
-        onNodeWithText("70 mm").assertExists()
+        onNodeWithText(drawn("70 mm")).assertExists()
         model.performMultiModalInput {
             key { keyDown(Key.ShiftLeft) }
             mouse { click(at(sample.view.camera, Vec3(0.0, 20.0, 20.0), width, height)) }

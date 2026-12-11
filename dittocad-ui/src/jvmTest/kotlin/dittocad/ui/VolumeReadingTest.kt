@@ -30,7 +30,7 @@ class VolumeReadingTest {
         setContent { DittoTheme { InspectorContent(session) } }
         waitForIdle()
         onNodeWithText(label).assertExists()
-        onNodeWithText(value).assertExists()
+        onNodeWithText(drawn(value)).assertExists()
     }
 
     @Test
@@ -47,7 +47,7 @@ class VolumeReadingTest {
         waitForIdle()
         onNodeWithText("Volume").assertExists()
         // 2 000 and 2 000 joined, less the 500 the notch takes.
-        onNodeWithText(Units.shown.volume(3500.0)).assertExists()
+        onNodeWithText(drawn(Units.shown.volume(3500.0))).assertExists()
     }
 
     @Test

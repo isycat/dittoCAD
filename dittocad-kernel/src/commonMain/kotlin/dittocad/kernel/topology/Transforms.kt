@@ -284,6 +284,12 @@ internal class TillRest<T : Any>(private val owner: Body, private val make: () -
 
     override fun isInitialized(): Boolean = known != null
 
+    /** Takes [value], made otherwise than from scratch: carried from the body this one was made from. */
+    fun seed(value: T) {
+        known = value
+        AtRest.list(this)
+    }
+
     override fun forget() {
         known = null
     }

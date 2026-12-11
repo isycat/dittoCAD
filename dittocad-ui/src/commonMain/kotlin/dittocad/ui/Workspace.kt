@@ -3,6 +3,7 @@ package dittocad.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.key.type
 import dittocad.model.document.DrawingId
 import dittocad.model.document.Part
 import kotlinx.coroutines.CompletableDeferred
@@ -136,11 +137,11 @@ class Workspace(
     /** The commands run, by any key, button or menu, the last [RUN_KEPT]: what a test of the keys reads. */
     val commandsRun: MutableList<String> = ArrayDeque()
 
+    /** The keys a document's content heard and gave the keymap: one the host hands on as left over is not run again. */
+    val heardKeys = HeardKeys()
+
     /** Whether keys go to what has the keyboard before the keymap: a text field, or anything else away from the window. */
     val keysOwned: Boolean get() = typing || keysAway || keysInLayer
-
-    /** Whether keys are being recorded for a binding in Settings, Keys: then every key, Ctrl+Space too, is the recorder's. */
-    var recordingKeys: Boolean by mutableStateOf(false)
 
     /** A part with changes not saved whose tab is asked to close, until the user says what becomes of them. */
     var closing: Tab.Part? by mutableStateOf(null)
@@ -159,9 +160,6 @@ class Workspace(
 
     /** Whether a STEP export carries the dittoCAD document, as last chosen; off at first, as it shares the whole document. */
     var exportsDocument: Boolean by mutableStateOf(false)
-
-    /** Whether the window was asked to close while parts have changes not saved, until the user says what becomes of them. */
-    var quitting: Boolean by mutableStateOf(false)
 
     /** What each tab has to tell the user, until it is dismissed or the tab closes. */
     val notices = Notices()
@@ -323,7 +321,7 @@ class Workspace(
     fun close(tab: Tab, told: Boolean = true) {
         val index = tabs.indexOf(tab)
         if (index < 0 || tab == Tab.Start) return
-        if (told) host?.close(tab)
+        if (told) host?.close(tab) else host?.closed(tab)
         // A document's drawings close with it: they are its drawings, not files of their own.
         val going = setOf(tab) + if (tab is Tab.Part) tabs.filter { it is Tab.Drawing && it.session == tab.session } else emptyList()
         val rest = tabs - going
@@ -345,11 +343,15 @@ class Workspace(
     }
 
     /** Opens a tab for file [name] while it is read, in front: the tab its document takes the place of ([replace]). */
-    fun openReading(name: String): Tab.Reading = Tab.Reading(name).also(::place)
+    fun openReading(name: String): Tab.Reading = Tab.Reading(name).also { reading ->
+        place(reading)
+        host?.show(reading)
+    }
 
     /**
      * Puts [tab] where [reading] stands, as the document read opens in the tab its reading had, in front where that was;
-     * opened as [open] opens it where the reading's tab has gone, as closed.
+     * opened as [open] opens it where the reading's tab has gone, as closed. In the host's window too, in front there
+     * where the reading was.
      */
     fun replace(reading: Tab.Reading, tab: Tab) {
         val at = tabs.indexOf(reading)
@@ -359,13 +361,7 @@ class Workspace(
         place(tab)
         tabs = tabs.filter { it != tab }.toMutableList().apply { set(at, tab) }
         shown = if (front) tab else before
-        if (front) host?.show(tab)
-    }
-
-    /** Moves the tab at [from] to [to], as dragging it along the title bar does; the start page stays first. */
-    fun move(from: Int, to: Int) {
-        if (tabs.getOrNull(from) == Tab.Start || tabs.getOrNull(to) == Tab.Start) return
-        tabs = tabs.toMutableList().apply { add(to, removeAt(from)) }
+        host?.replace(reading, tab)
     }
 
     init {
@@ -388,11 +384,14 @@ interface HostTabs {
     /** Closes [tab]'s document in the host. */
     fun close(tab: Tab)
 
+    /** [tab]'s document was closed in the host: it is let go of, and a part's drawings close with it there. */
+    fun closed(tab: Tab)
+
+    /** Puts [with]'s document where [tab]'s stands in the host, in front where that was, and closes [tab]'s. */
+    fun replace(tab: Tab, with: Tab)
+
     /** Opens the host's quick search, which is dittoCAD's palette ([dittoProgram]). */
     fun quickSearch()
-
-    /** Runs the window's own command [pressed] is bound to, as quick search; false where it binds none. */
-    fun runWindowKey(pressed: toolkit.appshell.keys.KeyChord): Boolean
 
     /** Opens the host's Preferences at the page [page] names, by its id; at the first where null. */
     fun openPreferences(page: String?)
@@ -438,10 +437,13 @@ class DrawingEditors {
 }
 
 /** Opens a new document of one empty part, in a tab of its own, named apart from the documents open. */
-fun Workspace.newDocument() {
+fun Workspace.newDocument() = open(newSession())
+
+/** A new document of one empty part, named apart from the documents open, not yet shown. */
+internal fun Workspace.newSession(): Session {
     val taken = documents.map(Session::title).toSet()
     val title = generateSequence(1) { it + 1 }.map { if (it == 1) UNTITLED else "$UNTITLED $it" }.first { it !in taken }
-    open(Session(Part(), title, evaluations = evaluations))
+    return Session(Part(), title, evaluations = evaluations)
 }
 
 private val UNTITLED: String get() = Language.spoken.untitled()
@@ -464,4 +466,25 @@ internal class SettingsAsked(val page: String?)
 /** Puts the settings away, as their close button does. */
 fun Workspace.closeSettings() {
     host?.closePreferences()
+}
+
+/** The key event a document's content heard last ([heard]): one the host hands on as left over is not run again. */
+class HeardKeys {
+    private var press: Any? = null
+    private var release: Any? = null
+
+    /** Notes that a document's content heard [event] and offered it to the keymap ([handleKey]). */
+    fun heard(event: androidx.compose.ui.input.key.KeyEvent) {
+        // A press and its release each: the release heard after it never makes the press look unheard.
+        if (event.type ==
+            androidx.compose.ui.input.key.KeyEventType.KeyDown
+        ) {
+            press = event.nativeKeyEvent
+        } else {
+            release = event.nativeKeyEvent
+        }
+    }
+
+    /** Whether a document's content heard [event] already, so the keymap has had it. */
+    fun had(event: androidx.compose.ui.input.key.KeyEvent): Boolean = event.nativeKeyEvent.let { it === press || it === release }
 }

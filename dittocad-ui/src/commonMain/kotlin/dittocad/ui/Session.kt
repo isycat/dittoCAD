@@ -264,6 +264,15 @@ class Session(
      */
     internal var collisionMeasuring: Colliding.Search? = null
 
+    // The search or measuring whose next piece is behind now, if any, and what tells the search's progress: a piece that
+    // came back while an edit was worked out or a drag was under way is not handed on, and [resumeBehind] hands it on
+    // where that ended with no edit to search again for.
+    internal var behindOut: Colliding.Search? = null
+    internal var searchTold: CollisionSearchTold? = null
+
+    // Whether the search and the measuring are held where they stand, the piece out let come back ([holdBehind]).
+    internal var behindHeld = false
+
     /** What evaluating [part] found. */
     val evaluation: Evaluation get() = resultOf(active).evaluation
 
@@ -363,6 +372,7 @@ class Session(
             gestureStart = null
             typed.forget()
             if (start != document) show(start) else settle()
+            resumeBehind()
         }
     }
 
@@ -385,6 +395,7 @@ class Session(
         dragDropped = true
         view.dragging = null
         if (start != document) show(start)
+        resumeBehind()
         return true
     }
 
@@ -448,6 +459,7 @@ class Session(
             future = emptyList()
         }
         settle()
+        resumeBehind()
     }
 
     /** What a value box opened on the model takes live, until it closes: one edit, or none. */
@@ -980,6 +992,9 @@ class Session(
     internal var rests = 0
         private set
 
+    /** Comes to rest, as the search for collisions or the measuring after it ends with no edit being worked out. */
+    internal val restAfterSearch: () -> Unit = ::atRest
+
     /**
      * Once nothing works behind the document: what the searches read of the shapes of parts not open is let go, read
      * again when a search next needs it, and the memory the work left unused is handed back. The open part's stays, as
@@ -1174,67 +1189,9 @@ class Session(
         }
         if (!evaluations.hasBesides) return
         val told = CollisionSearchTold()
-        // Its pairs found and the first asked behind the engine, never on the window's thread.
-        evaluations.runBehind(search::step) { searchOn(it, told) }
-    }
-
-    /**
-     * One pair behind after another while [asked] is the search wanted, each collision shown as soon as it is found.
-     * While an edit is worked out or a drag is under way it steps aside: the search that edit or drag ends with takes
-     * over from it, what it answered kept ([Colliding.Search]).
-     */
-    private fun searchOn(asked: Colliding.Search, told: CollisionSearchTold) {
-        if (collisionSearch !== asked) return
-        asked.toShow(colliding)?.let { colliding = it }
-        // What was read of the shapes of the parts no pair being asked or next reads is let go now, not when the document
-        // comes to rest: the open part's stays, as dragging its faces reads it.
-        asked.partsResting().forEach { part ->
-            if (part !=
-                active
-            ) {
-                resultOf(part).evaluation.bodies.values.forEach { it.solid.letGoOfReads() }
-            }
-        }
-        told.after(asked, colliding?.collisions?.size ?: 0)
-        if (asked.done) {
-            collisionSearch = null
-            collisionPairsAsked += asked.uncounted()
-            collisionPartsHeld += asked.partsHeld
-            collisionPartsTallied += asked.partsTallied
-            if (!evaluating) atRest()
-            if (asked.unmeasured > 0) {
-                collisionMeasuring = asked
-                asked.measuringAll = true
-                measureOn(asked)
-            }
-        } else if (!evaluating && !gesturing) {
-            evaluations.runBehind(asked::step) { searchOn(it, told) }
-        }
-    }
-
-    /**
-     * The collisions [measuring] left unmeasured, measured one after another behind the engine while nothing else runs,
-     * each shown as it is measured: an edit, a drag or a search started stops it, and the search after takes over what
-     * it measured ([Colliding.Search]).
-     */
-    private fun measureOn(measuring: Colliding.Search) {
-        if (collisionMeasuring !== measuring) return
-        measuring.toShow(colliding)?.let { colliding = it }
-        measuring.partsResting().forEach { part ->
-            if (part !=
-                active
-            ) {
-                resultOf(part).evaluation.bodies.values.forEach { it.solid.letGoOfReads() }
-            }
-        }
-        if (measuring.done) {
-            collisionMeasuring = null
-            collisionPairsAsked += measuring.uncounted()
-            println("collision search: every collision measured, ${colliding?.collisions?.size ?: 0} collisions")
-            if (!evaluating) atRest()
-        } else if (!evaluating && !gesturing && collisionSearch == null) {
-            evaluations.runBehind(measuring::step) { measureOn(it) }
-        }
+        searchTold = told
+        // Its pairs found and the first asked behind the engine, never on the window's thread; where held, once let go.
+        if (!behindHeld) searchBehind(search, told)
     }
 
     /** The other parts' volumes the last evaluation placed as the window draws them ([placedAhead]). */

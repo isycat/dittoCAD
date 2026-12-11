@@ -61,6 +61,7 @@ internal fun Session.join() {
         setJoints(document.joints + origins, document.joints.size)?.let(::refuse) ?: view.select(Selection.Empty)
         return
     }
+    partToJoinTo()?.let { return offerJoint(it) }
     val (a, b) = facesToJoin() ?: return
     val holds = kindOf(checkNotNull(facesPickedToJoin()).toList())
     val name = freeName(JOINT, document.joints.map { it.name })

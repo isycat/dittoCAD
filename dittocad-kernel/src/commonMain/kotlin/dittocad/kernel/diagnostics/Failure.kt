@@ -98,17 +98,18 @@ sealed interface Outcome<out T> {
 }
 
 /** Carries out of the algorithm's depths that whoever asked for the work wants it no more: no failure, and never an outcome. */
-internal class DroppedException : RuntimeException("the work is wanted no more")
+open class DroppedException(message: String = "the work is wanted no more") : RuntimeException(message)
 
 /** Stops the work where [going] says it is wanted no more. */
 internal fun whileWanted(going: () -> Boolean) {
     if (!going()) throw DroppedException()
 }
 
-/** What [block] gives, or null where it was dropped on the way. */
+/** What [block] gives, or null where it was dropped on the way; dropped by whoever asked around it, it stays dropped. */
 internal inline fun <T : Any> unlessDropped(block: () -> T): T? = try {
     block()
-} catch (expected: DroppedException) {
+} catch (dropped: DroppedException) {
+    if (!wantedStill()) throw dropped
     null
 }
 

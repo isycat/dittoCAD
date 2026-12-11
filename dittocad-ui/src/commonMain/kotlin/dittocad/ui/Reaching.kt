@@ -171,6 +171,15 @@ class Aim(
         return !picking.meetsBefore(sight, away - maxOf(away * SEEN, Session.CHORD_TOLERANCE), warmOnly)
     }
 
+    /**
+     * [handles] with the face handles taken out whose foot and whose arrow's tip, [arrow] pixels out, the eye cannot see:
+     * none shows on a face hidden behind another. A face seen edge on keeps its handle: the arrow stands out of it.
+     */
+    fun inSight(handles: List<Handle>, arrow: Float): List<Handle> = handles.filter { handle ->
+        val tip = gizmoReach(handle, camera, size.first, size.second, arrow)?.let { handle.at + handle.direction.normalized() * it }
+        handle.gizmoAxis != null || handle.ring || visible(handle.at) || (tip != null && visible(tip))
+    }
+
     private fun onScreen(point: Vec3) = camera.project(point, size.first, size.second)?.pixel?.let {
         Offset(it.x.toFloat(), it.y.toFloat())
     }

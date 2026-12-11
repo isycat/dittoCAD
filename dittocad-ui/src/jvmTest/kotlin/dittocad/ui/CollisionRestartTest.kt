@@ -9,6 +9,8 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Joining
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * A search for collisions begun again, as an edit or a part's fillets found as the file opens begins it, asks only what
@@ -55,6 +57,25 @@ class CollisionRestartTest {
         while (behind.waiting.isNotEmpty()) behind.waiting.removeFirst()()
         // Each pair asked twice: told to collide from its meshes, then measured.
         assertEquals(3 * 2, crowded.collisionPairsAsked, "the one being asked as the edit came is not asked again")
+        assertEquals(3, crowded.collisions().size)
+    }
+
+    /**
+     * A piece of the search that comes back while a drag is under way is not handed on; the drag let go with nothing
+     * changed starts no evaluation to search again, and the search goes on from where it stood, its collisions measured,
+     * never left standing till the next edit.
+     */
+    @Test
+    fun aDragEndedWithNothingChangedLetsTheSearchGoOn() {
+        val behind = Behind(behindWidth = 1)
+        val crowded = Session(three, "dragged midway", evaluations = behind).also { it.view.enterPart(null) }
+        crowded.beginGesture()
+        while (behind.waiting.isNotEmpty()) behind.waiting.removeFirst()()
+        assertTrue(crowded.workingBehind(), "the search stands while the drag is under way")
+        crowded.endGesture()
+        assertTrue(behind.waiting.isNotEmpty(), "let go with nothing changed, the search goes on")
+        while (behind.waiting.isNotEmpty()) behind.waiting.removeFirst()()
+        assertFalse(crowded.workingBehind(), "the search ended and its collisions measured")
         assertEquals(3, crowded.collisions().size)
     }
 }

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -20,16 +21,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -69,6 +69,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
@@ -88,31 +89,39 @@ import dittocad.model.evaluation.evaluateExpression
 /** Tells the window whether a text field has the keyboard, so keys bound without a modifier leave typing alone. */
 val LocalTyping = staticCompositionLocalOf<(Boolean) -> Unit> { {} }
 
-/** Tells the window keys are being recorded for a binding, so it runs none of them. */
-val LocalRecordingKeys = staticCompositionLocalOf<(Boolean) -> Unit> { {} }
-
 /**
  * A section heading in a panel: in the accent, bolder and larger than any label, field or item title under it, and
- * set off from what is above by a rule, so it reads as the start of a section wherever it stands (report 672).
+ * set off from what is above by a [Rule] across the whole panel, so it reads as the start of a section wherever it
+ * stands (report 672). Its [actions], as Parameters' add button, stand at its end on its words' line, centred on them;
+ * a heading with them or without is as tall, so nothing under it moves as they come and go.
  */
 @Composable
-fun Heading(text: String, modifier: Modifier = Modifier) = Column(
-    modifier.padding(top = HEADING_ABOVE, bottom = HEADING_BELOW).semantics(mergeDescendants = true) { heading() },
+fun Heading(text: String, modifier: Modifier = Modifier, actions: (@Composable RowScope.() -> Unit)? = null) = Column(
+    modifier.fillMaxWidth().padding(top = HEADING_ABOVE, bottom = HEADING_BELOW),
 ) {
-    HorizontalDivider(thickness = HEADING_RULE, color = MaterialTheme.colorScheme.outlineVariant)
-    Text(
-        text,
-        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(top = HEADING_RULE_GAP),
-    )
+    Rule()
+    Row(
+        Modifier.fillMaxWidth().padding(top = HEADING_RULE_GAP).heightIn(min = HEADING_LINE),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.weight(1f).semantics { heading() }.testTag(HEADING),
+        )
+        actions?.invoke(this)
+    }
 }
 
 // Space above a heading's rule, between the rule and its words, and under them.
 private val HEADING_ABOVE = 12.dp
 private val HEADING_RULE_GAP = 8.dp
 private val HEADING_BELOW = 6.dp
-private val HEADING_RULE = 1.dp
+internal val HEADING_RULE = 1.dp
+
+// A heading's line is as tall as a panel button, whether it has one or not.
+private val HEADING_LINE = 28.dp
 
 @Composable
 fun Caption(text: String, modifier: Modifier = Modifier) =
@@ -142,7 +151,8 @@ fun Field(
     var field by remember { mutableStateOf(TextFieldValue(value)) }
     val click = remember { FocusClick() }
     var focused by remember { mutableStateOf(false) }
-    val shown = if (field.text == value) field else TextFieldValue(value, TextRange(value.length))
+    // A value set from elsewhere is shown from its start, as a name longer than its box reads; typed in, from its end.
+    val shown = if (field.text == value) field else TextFieldValue(value, TextRange(if (focused) value.length else 0))
     BasicTextField(
         shown,
         onValueChange = { next ->
@@ -154,12 +164,13 @@ fun Field(
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         singleLine = singleLine,
         interactionSource = interaction,
+        visualTransformation = if (code) VisualTransformation.None else UnitStyling(units = WRITTEN_UNITS),
         modifier = modifier.hoverable(interaction).then(click.watching()).typingField().onFocusChanged { state ->
             if (state.isFocused && !focused) {
                 field = shown.copy(selection = TextRange(0, shown.text.length))
                 click.focused()
             }
-            if (!state.isFocused) field = shown.copy(selection = TextRange(shown.text.length))
+            if (!state.isFocused) field = shown.copy(selection = TextRange.Zero)
             focused = state.isFocused
         },
         decorationBox = { inner -> FieldFrame(look, interaction, value.isEmpty(), inner) },
@@ -179,21 +190,24 @@ fun Field(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val typing by interaction.collectIsFocusedAsState()
-    // A value is drawn to fit the room its box leaves it, never cut away (see [fitValue]).
+    // A value is drawn in the one style every value has, in the room its box leaves it, never cut away (see [fitValue]).
     var room by remember { mutableIntStateOf(0) }
     val measurer = rememberTextMeasurer()
     val style = look.style()
-    val fit = remember(value.text, style, room, typing, look.atEnd) {
-        if (look.atEnd) fitValue(value.text, style, room, measurer, typing) else ValueFit(style, null)
+    val places = Units.decimals
+    // The room is read where the shortening is worked out alone: the box resized as each step of a drag sets its value
+    // composes nothing, unless what it shows changes.
+    val shortened by remember(value.text, style, typing, look.atEnd, places) {
+        derivedStateOf { if (look.atEnd && !typing) fitValue(value.text, style, room, measurer, places) else null }
     }
     BasicTextField(
         value,
         onValueChange = onValueChange,
-        textStyle = fit.style,
+        textStyle = style,
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         singleLine = true,
         interactionSource = interaction,
-        visualTransformation = fit.shown?.let(::ShownShort) ?: transformation,
+        visualTransformation = UnitStyling(shortened?.let(::ShownShort) ?: transformation),
         onTextLayout = onTextLayout,
         modifier = modifier.hoverable(interaction).typingField(),
         decorationBox = { inner -> FieldFrame(look, interaction, value.text.isEmpty(), inner, onTextPlaced) { room = it } },
@@ -215,16 +229,24 @@ class FieldLook(
     val lines: Boolean = false,
     /** Where its value runs between a least and a most: the slider dragged inside the box. */
     val slider: InBoxSlider? = null,
+    /**
+     * The room the buttons at its [end] take: its value's own room is never narrower, so the middle of the box is always
+     * on its value and a click there never lands on a button, however short the value.
+     */
+    val endWidth: Dp = 0.dp,
 ) {
     @Composable
-    fun style(): TextStyle = MaterialTheme.typography.bodyMedium.copy(
-        color = MaterialTheme.colorScheme.onSurface,
-        fontFamily = if (code) FontFamily.Monospace else null,
-        textAlign = if (atEnd) TextAlign.End else TextAlign.Start,
-    )
+    fun style(): TextStyle = MaterialTheme.typography.bodyMedium.let { body ->
+        // The theme's own font for all but code: the same on every platform, so a value fits its box alike everywhere.
+        body.copy(
+            color = MaterialTheme.colorScheme.onSurface,
+            fontFamily = if (code) FontFamily.Monospace else body.fontFamily,
+            textAlign = if (atEnd) TextAlign.End else TextAlign.Start,
+        )
+    }
 
     /** This look for a value: see [atEnd]. */
-    fun ofValue(): FieldLook = FieldLook(code, invalid, trailing, placeholder, end, atEnd = true)
+    fun ofValue(): FieldLook = FieldLook(code, invalid, trailing, placeholder, end, atEnd = true, endWidth = endWidth)
 }
 
 /** A field's frame round its text: filled, outlined under the pointer, in the accent while focused, in the error colour while invalid. */
@@ -260,7 +282,12 @@ private fun FieldFrame(
         }
         // A value stands at the box's end, in all the room the box leaves it, which is what it is fitted to.
         if (look.atEnd) {
-            Box(Modifier.weight(1f).onSizeChanged { onRoom(it.width) }, contentAlignment = Alignment.CenterEnd) {
+            Box(
+                Modifier.weight(1f).widthIn(min = look.endWidth).onSizeChanged {
+                    onRoom(it.width)
+                },
+                contentAlignment = Alignment.CenterEnd,
+            ) {
                 Box(Modifier.onGloballyPositioned(onTextPlaced)) { text() }
             }
         } else {
@@ -334,13 +361,14 @@ fun NumberField(
     onCommit: (String) -> Unit,
     modifier: Modifier = Modifier,
     action: (@Composable () -> Unit)? = null,
+    actionWidth: Dp = 0.dp,
     takesUnchanged: Boolean = false,
     name: (@Composable (Modifier) -> Unit)? = null,
     placeholder: String? = null,
     onEntered: () -> Unit = {},
     slider: InBoxSlider? = null,
 ) {
-    val edit = rememberValueEdit(definition, definition, check, onCommit, takesUnchanged)
+    val edit = rememberValueEdit(definition, degreeSigned(definition), check, onCommit, takesUnchanged)
     edit.onEntered = onEntered
     val result = edit.result
     val goTo = LocalGoToParameter.current
@@ -372,6 +400,7 @@ fun NumberField(
                     trailing = evaluated,
                     placeholder = placeholder,
                     end = action,
+                    endWidth = actionWidth,
                     slider = slider,
                 ),
             )

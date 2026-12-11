@@ -34,7 +34,7 @@ class ParametersTest {
         onNodeWithTag(NEW_PARAMETER_NAME).performKeyInput { pressKey(Key.Enter) }
         onNodeWithTag(NEW_PARAMETER_VALUE).assertIsFocused()
         onNodeWithTag(NEW_PARAMETER_VALUE).performTextInput("40")
-        onNodeWithText("= 40 mm").assertExists()
+        onNodeWithText(drawn("= 40 mm")).assertExists()
         onNodeWithTag(NEW_PARAMETER_VALUE).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals(Parameter("width", "40 mm"), session.part.parameters.last())
@@ -106,7 +106,7 @@ class ParametersTest {
     fun aParameterIsResolvedToTheNumberItIsExactlyFromTheButtonUnderThePointer() = uiTest {
         session.setParameter("third", "1 in / 3")
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
-        onNodeWithText("= 8.4667 mm").assertExists()
+        onNodeWithText(drawn("= 8.4667 mm")).assertExists()
         onNodeWithTag("$PARAMETER_ROW:thickness").performMouseInput { moveTo(center) }
         onNodeWithContentDescription("Remove thickness").assertExists()
         onNodeWithContentDescription("Resolve thickness").assertDoesNotExist()

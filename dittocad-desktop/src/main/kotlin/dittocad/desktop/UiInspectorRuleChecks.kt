@@ -49,7 +49,9 @@ private fun UiRun.texts(): Set<String> = step("the window's texts") { textsByLay
 
 private const val HOLE = "Hole"
 private const val SEPARATE = "Separate volumes"
-private val COORDINATES = Regex("""-?[\d.]+, -?[\d.]+, -?[\d.]+ mm""")
-private val UNIT_EACH = Regex("""\d mm, -?\d""")
+
+// A value is drawn with a narrow no-break space before its unit (docs/ux-standards.md).
+private val COORDINATES = Regex("""-?[\d.]+, -?[\d.]+, -?[\d.]+[ \x{202F}]mm""")
+private val UNIT_EACH = Regex("""\d[ \x{202F}]mm, -?\d""")
 private const val THROUGH = 200
 private const val BELOW = 50

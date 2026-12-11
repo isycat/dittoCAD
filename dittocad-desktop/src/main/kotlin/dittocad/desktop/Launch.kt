@@ -18,8 +18,6 @@ data class Launch(
     val recover: String? = null,
     val mcpCheck: Boolean = false,
     val afterWarmUp: Boolean = false,
-    /** Runs on the editor module host where nobody sees it, for the seconds given, then quits ([runOnHost]). */
-    val hostCheck: Double? = null,
 ) {
     /**
      * Pictures drawn off-screen: the window's content to [picture], the opening card's face to [card] where named, and a
@@ -48,7 +46,6 @@ data class Launch(
                 valueOf(RECOVER),
                 MCP_CHECK in args,
                 AFTER_WARM_UP in args,
-                valueOf(HOST_CHECK)?.toDouble(),
             )
         }
 
@@ -59,12 +56,6 @@ data class Launch(
         private const val SELECT_HOLE = "--select-hole"
         private const val PALETTE = "--palette"
         private const val GPU_CHECK = "--gpu-check"
-
-        /**
-         * Runs the app on the editor module host where nobody sees it, opening the files named, and quits after the seconds
-         * given: the host's own flag, which it starts the app again with on a desktop of its own ([runOnHost]).
-         */
-        private const val HOST_CHECK = "--quit-after"
 
         /**
          * Turns the view of the file opened by itself for the seconds given, a step every window frame, prints how
@@ -98,6 +89,6 @@ data class Launch(
 
         /** Reopens the documents a window that failed wrote ([Recovery]), as they were. */
         const val RECOVER = "--recover"
-        private val VALUED = setOf(SNAPSHOT, CARD, DRAWING, GPU_CHECK, UI_CHECK, ORBIT_CHECK, UI_EDIT, RECOVER, HOST_CHECK)
+        private val VALUED = setOf(SNAPSHOT, CARD, DRAWING, GPU_CHECK, UI_CHECK, ORBIT_CHECK, UI_EDIT, RECOVER)
     }
 }

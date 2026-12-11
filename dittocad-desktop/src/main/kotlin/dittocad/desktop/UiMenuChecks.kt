@@ -92,7 +92,7 @@ private fun UiRun.homePalette() {
     val never = listOf(Commands.UNDO, Commands.REDO, Commands.SAVE, Commands.EXPORT, Commands.ADD_PART, Commands.CLOSE_TAB)
     val wrong = never.map(::titleOf).filter { it in listed }
     key(KeyEvent.VK_ESCAPE, what = "Escape, the palette closed")
-    if (wrong.isNotEmpty()) fail("$name: the home tab's palette lists $wrong")
+    if (wrong.isNotEmpty()) fail("$name: the home tab's palette lists $wrong, among ${listed.joinToString(" | ")}")
     if (!settles("the palette closed") { !workspace.paletteOpen }) fail("$name: Escape left the palette open")
 }
 

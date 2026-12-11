@@ -30,6 +30,7 @@ class CadKeys(
             { preferences[FILE] },
             { preferences[FILE] = it },
             scopes = (com.isycat.editormodule.host.EditorProgram.SCOPES + KeyScope.entries.map { it.host }).distinct(),
+            standard = HOST_STANDARD,
         ),
     )
 
@@ -42,7 +43,8 @@ class CadKeys(
     private val declared: Declared
         get() {
             val commands = Commands.STANDARD
-            return made?.takeIf { it.first === commands }?.second ?: Declared(commands.map(::declarationOf)).also { made = commands to it }
+            return made?.takeIf { it.first === commands }?.second
+                ?: Declared(commands.filter { it.id !in HOST_RUNS }.map(::declarationOf)).also { made = commands to it }
         }
 
     /** Every command's key, as the host's keymap and its keyboard page know them. */
@@ -52,7 +54,8 @@ class CadKeys(
     fun declarationOf(command: String): KeyDeclaration? = declared.byId[command]
 
     /** The chords that run [command] now, the first the one menus show. */
-    fun chordsFor(command: String): List<KeyChord> = declarationOf(command)?.let(keymap::chords).orEmpty()
+    fun chordsFor(command: String): List<KeyChord> =
+        HOST_RUNS[command]?.let(keymap::chords) ?: declarationOf(command)?.let(keymap::chords).orEmpty()
 
     /** [command]'s keys as menus write them, several apart by [KEYS_OR]; null for a command with none. */
     fun keysFor(command: String): String? = chordsFor(command).takeIf { it.isNotEmpty() }?.joinToString(KEYS_OR, transform = ::keysText)
@@ -110,18 +113,35 @@ class CadKeys(
 
         private const val FILE = "keymap"
 
+        /**
+         * dittoCAD's commands the host runs itself, the same, by its own commands: bound once, the host's, and never a
+         * second key on the keyboard page that would do nothing ([chordsFor] gives the host's keys).
+         */
+        val HOST_RUNS: Map<String, com.isycat.editormodule.Command> = mapOf(
+            Commands.NEW_DOCUMENT to com.isycat.editormodule.Command.NEW,
+            Commands.OPEN to com.isycat.editormodule.Command.OPEN,
+            Commands.SAVE to com.isycat.editormodule.Command.SAVE,
+            Commands.SAVE_AS to com.isycat.editormodule.Command.SAVE_AS,
+            Commands.CLOSE_TAB to com.isycat.editormodule.Command.CLOSE_TAB,
+            Commands.SETTINGS to com.isycat.editormodule.Command.PREFERENCES,
+        )
+
+        /**
+         * The host's commands that take no keys in dittoCAD's standard scheme: stepping along the tab bar, whose Ctrl+Tab
+         * and Ctrl+Alt+Right are dittoCAD's tab used before and selection forward (report 585), which the host would run
+         * first.
+         */
+        private val UNBOUND_HOST_COMMANDS = listOf(com.isycat.editormodule.Command.NEXT_TAB, com.isycat.editormodule.Command.PREVIOUS_TAB)
+
+        /** The host's commands' keys in dittoCAD's standard scheme: its next and previous tab take none of dittoCAD's. */
+        val HOST_STANDARD: Map<String, List<KeyChord>> = UNBOUND_HOST_COMMANDS.associate { it.id to emptyList() }
+
         /** The commands whose keys act while held, not as pressed: a modifier alone may be their keys. */
         val HELD = setOf(Commands.PEEK)
 
         val DEFAULTS = mapOf(
             Commands.NEW_TAB to "Ctrl+T",
-            Commands.NEW_DOCUMENT to "Ctrl+N",
-            Commands.CLOSE_TAB to "Ctrl+W",
-            Commands.OPEN to "Ctrl+O",
-            Commands.SAVE to "Ctrl+S",
-            Commands.SAVE_AS to "Ctrl+Shift+S",
             Commands.SEND_TO_SLICER to "Ctrl+P",
-            Commands.SETTINGS to "Ctrl+,",
             ElementsSearchCommands.FIND_ELEMENTS to "Ctrl+F",
             ReportCommands.REPORT_BUG to "F12",
             Commands.UNDO to "Ctrl+Z",
@@ -204,7 +224,6 @@ private fun declarationOf(command: Command): KeyDeclaration {
         "",
         CadKeys.CONTEXT,
         CadKeys.DEFAULTS[command.id]?.let(::keysIn).orEmpty().mapNotNull(::chordOf),
-        command.icon,
         scopes = (starts + KeyScope.entries).map { it.host }.distinct(),
     )
 }

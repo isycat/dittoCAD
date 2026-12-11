@@ -104,8 +104,11 @@ class EdgeChainTest {
             waitForIdle()
             val view = onNodeWithContentDescription("model view")
             val size = view.fetchSemanticsNode().size
-            val edge = top.face.edges.minBy { it.midpoint.distanceTo(sample.view.camera.eye) }
-            val pixel = checkNotNull(sample.view.camera.project(edge.midpoint, size.width, size.height)).pixel
+            // The nearest top edge on the view's left half: the inspector, which the first click shows on the right, never
+            // stands over where the second click comes.
+            val pixel = top.face.edges.sortedBy { it.midpoint.distanceTo(sample.view.camera.eye) }
+                .mapNotNull { sample.view.camera.project(it.midpoint, size.width, size.height)?.pixel }
+                .first { it.x < size.width / 2 }
             view.performMouseInput { doubleClick(Offset(pixel.x.toFloat(), pixel.y.toFloat())) }
             waitForIdle()
             selected = sample.view.selection

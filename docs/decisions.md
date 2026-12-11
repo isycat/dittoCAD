@@ -223,3 +223,29 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
   Measured the same day on the RTX 4080, kool's frames of 1920 x 1080 into an OpenGL context: 0.74 ms a frame shared
   against 3.05 ms read back and uploaded, no bytes through the CPU, the same pixels. The shared pictures are taken; the
   fallback is not needed. Still to check: that wgpu and the interface pick the same GPU where a machine has two.
+
+## 2026-12-10
+
+### Decided by Fable while the owner was away; hers to reverse
+
+- **A crossing of two surfaces stays exactly proven.** The intersection search counts a cell as holding a crossing
+  only where its bounds prove the two surfaces cross through it in one arc. A cell is never taken as a crossing because
+  the surfaces lie flatter than the tolerance across it: at the angle two near-flush surfaces cross, a cell flat to
+  the model's resolution is hardly larger than one the exact bound allows. Near-flush surfaces are answered by tighter
+  exact bounds, or by proving the two one surface, never by a tolerance guess.
+
+## 2026-12-11
+
+### Decided by Fable while the owner was away; hers to reverse
+
+- **A result body carries its operand's derived maps (PERF-81).** A body made from another by removing and adding a
+  few faces takes the other's lookup maps patched by the change, instead of rebuilding them from the whole face list.
+  The maps are an in-repo persistent map with get, put and remove and no iteration (faces, edges and vertices hash by
+  identity, so walking a trie's order would change results from run to run); no new library. Carried values hold
+  immutable structures only, never the operand body or its forgettable cells, so a chain of results keeps no old body
+  alive. The work lands in vertical slices that each move a counter: first the lookup maps and the result check's
+  kept-face bookkeeping read from the change (widening `Body.Descent`), then shells, the spatial index and the rest of
+  the check, then the blend build. Face order needs a stable key before lists and box trees can be carried. Done is a
+  counted test on disjoint boxes and on one connected shell at 100 and 10,000 faces, every carried value equal to the
+  one rebuilt, and a bytes test that carried results at rest hold no more than rebuilt ones. Review: project files
+  `design/perf81-carried-body-maps-review-fable.md`.

@@ -130,7 +130,9 @@ internal fun UiRun.parameterHover(): String {
     val away = step("the box") { box()!! }
     var over = away
     clickAt(away.center, "the parameter's box", over = { over = step("the box under the pointer") { box()!! } })
-    val clicked = step("the box clicked") { box()!! }
+    val clicked = step("the box clicked") {
+        box() ?: fail("$name: the box clicked is gone; parameters ${session.part.parameters.map { it.name }}, ${session.view.selection}")
+    }
     val sizes = listOf(away, over, clicked).distinct()
     if (sizes.size != 1) fail("$name: the value box moved or resized: away $away, under the pointer $over, clicked $clicked")
     step("leaving the box") { session.view.select(Selection.Empty) }

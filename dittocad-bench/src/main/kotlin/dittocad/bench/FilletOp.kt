@@ -1,6 +1,7 @@
 package dittocad.bench
 
 import dittocad.kernel.check.MassProperties
+import dittocad.kernel.diagnostics.whileStillWanted
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import dittocad.model.document.BlendFeature
@@ -39,7 +40,7 @@ internal class FilletOp(
         val evaluated = runCatching { evaluator.evaluate(next, part.id, false, Notation.DEFAULT) { System.nanoTime() > deadline } }
         val ms = (System.nanoTime() - start) / NANOS_A_MILLI
         return evaluated.fold(
-            { after -> after?.let { judged(it, ms) } ?: DragOutcome("OVER", ms, "", null) },
+            { after -> after?.let { judged(it, ms, limit) } ?: DragOutcome("OVER", ms, "", null) },
             { DragOutcome("FAULT", ms, it.toString(), null) },
         )
     }
@@ -76,11 +77,17 @@ internal class FilletOp(
         else -> "no solid read from a file makes the face"
     }
 
-    private fun judged(after: Evaluation, ms: Long): DragOutcome {
+    /** The case judged: the solid's volume before and after is measured within [limit] too, and said unmeasured past it. */
+    private fun judged(after: Evaluation, ms: Long, limit: Long): DragOutcome {
         val new = after.problems.filter { problem -> base.problems.none { it.said == problem.said } }
         if (new.isNotEmpty()) return DragOutcome(NO, ms, new.joinToString("; ") { it.said.toString() }, null)
         val bodyAfter = after.bodies.values.singleOrNull()?.laidOut()
-        val measured = bodyAfter?.let { runCatching { MassProperties.of(body).volume to MassProperties.of(it).volume } }
+        val deadline = System.nanoTime() + limit * NANOS_A_MILLI
+        val measured = bodyAfter?.let {
+            runCatching {
+                whileStillWanted({ System.nanoTime() < deadline }) { MassProperties.of(body).volume to MassProperties.of(it).volume }
+            }
+        }
         val unmeasured = measured?.exceptionOrNull()?.let { "$UNMEASURED: $it" }.orEmpty()
         return DragOutcome("OK", ms, unmeasured, measured?.getOrNull())
     }

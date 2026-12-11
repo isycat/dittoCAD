@@ -21,6 +21,17 @@ internal class Lineage(private val steps: Steps) {
     var changed: MutableSet<BodyId>? = HashSet()
         private set
 
+    /**
+     * How the volumes stand to any earlier state is not known, and what each step last applied stays where it is: each
+     * step taken up again stands to the evaluation it was kept from ([asInTurnOf], [appliedInTurn]).
+     */
+    fun pinned() {
+        changed = null
+        pinned = true
+    }
+
+    private var pinned = false
+
     /** This as it stands, for a scope begun where it stands to go on from ([take]). */
     fun copy(): Lineage = Lineage(steps).also { it.take(this) }
 
@@ -30,9 +41,83 @@ internal class Lineage(private val steps: Steps) {
         changed = other.changed?.let(::HashSet)
     }
 
+    /**
+     * Whether a step taken up again applies as in its turn, this [pinned] ([asInTurnOf]): how the volumes stand to a
+     * state far from the one it last applied from is not looked for, the way there running through every step after it.
+     */
+    var inTurn = false
+        private set
+
     /** The volumes that may differ now from how they were in state [state]; null where that is not known. */
     fun besideFor(state: Int): Set<BodyId>? = changed?.let { changed ->
-        if (state == base) changed else steps.between(base, state)?.let { changed + it }
+        when {
+            state == base -> changed
+            // A result taken up in an earlier turn of the same step lies one state from it ([appliedInTurn]).
+            inTurn -> steps.oneFrom(base, state)?.let { changed + it }
+            else -> steps.between(base, state)?.let { changed + it }
+        }
+    }
+
+    /**
+     * Runs [apply] standing to the state [step] last applied from, [changed] the volumes that may differ from it now: a
+     * step taken up again ([Later.takeUp]) holds what it saw in its turn against those alone. Then stands as before,
+     * with what the step touched, then and now, changed too.
+     */
+    fun <T> asInTurnOf(step: OrderStep, changed: Set<BodyId>, apply: () -> T): T {
+        val last = steps[step] ?: return apply()
+        val wasBase = base
+        val wasChanged = this.changed
+        base = last.from
+        this.changed = HashSet(changed)
+        inTurn = pinned
+        return apply().also {
+            inTurn = false
+            base = wasBase
+            this.changed = wasChanged?.apply {
+                addAll(last.touched)
+                steps[step]?.let { addAll(it.touched) }
+            }
+        }
+    }
+
+    /**
+     * A step taken up again in its turn ([inTurn]) applied the result that [leads] from state [from], touching those
+     * [touched] names: [leads] as from a state told from the one the step last applied from by the volumes changed since,
+     * so the next taking up of it holds the result against those alone, once all are [held]; the volumes taken from
+     * [from] to a [fresh] state by what it touched. What the step last applied stays as it was, for the next to stand as
+     * this did. The state it leaves.
+     */
+    fun appliedInTurn(leads: Leads, from: Int, touched: () -> Set<BodyId>, fresh: () -> Int): Int {
+        val turn = fresh()
+        val now = touched()
+        turns += Turn(base, turn, HashSet(changed.orEmpty()), leads.on(turn, fresh), now)
+        val to = fresh()
+        steps.went(from, to, now)
+        return to
+    }
+
+    /**
+     * The steps taken up in their turns ([appliedInTurn]) each made what it would have then: each result held from now
+     * on against the volumes changed since alone. Until then, as where they could not all be taken up, each is held
+     * against every volume it saw.
+     */
+    fun held() {
+        for (turn in turns) {
+            steps.went(turn.base, turn.at, turn.changed)
+            steps.went(turn.at, turn.to, turn.touched)
+        }
+        turns.clear()
+    }
+
+    // A step taken up in its turn: the state it stood to, the state told from it by the volumes changed since, and the state its result led to.
+    private class Turn(val base: Int, val at: Int, val changed: Set<BodyId>, val to: Int, val touched: Set<BodyId>)
+
+    private val turns = ArrayList<Turn>()
+
+    /** The volumes [written] were put in from elsewhere, taking the volumes from state [from] to state [to]. */
+    fun wroteIn(written: Set<BodyId>, from: Int, to: Int) {
+        changed?.addAll(written)
+        steps.went(from, to, written)
     }
 
     /** [step] applied the result that [leads], taking the volumes from state [from] to state [to] and touching those [touched] names. */
@@ -90,7 +175,9 @@ internal class Steps {
         made[to] = Made(from, touched, depth + 1)
     }
 
-    /** The volumes that may differ between states [a] and [b]: those touched on the way between them; null where not known. */
+    /**
+     * The volumes that may differ between states [a] and [b]: those touched on the way between them; null where not known.
+     */
     fun between(a: Int, b: Int): Set<BodyId>? {
         val differ = HashSet<BodyId>()
         var one = a
@@ -111,6 +198,9 @@ internal class Steps {
         }
         return differ
     }
+
+    /** The volumes touched on the way from state [a] to state [b], where [b] was made from [a] itself; null where not. */
+    fun oneFrom(a: Int, b: Int): Set<BodyId>? = made[b]?.takeIf { it.from == a }?.touched
 
     private fun depthOf(state: Int): Int? = if (state == FIRST) 0 else made[state]?.depth
 

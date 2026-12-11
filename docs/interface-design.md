@@ -356,6 +356,15 @@ Every tool (move, rotate, scale, and those to come) behaves the same way (owner,
 
 - A new tab opens the start page: new part, open, import, recent files, samples. Settings open
   as a tab: units, display, keys.
+- The start page is one column at most 580 dp wide, centred across and standing from the top (it never moves as the
+  recent files come and go): the app's icon on a raised tile beside its name, with one muted line of what it makes;
+  then cards (a small icon in the accent, a semi-bold title and one muted line, the keys that do the same at the end),
+  New document and Open… first; then Recent, a small bold section name in the accent, with a card per file (its name,
+  its directory under it) or one muted line while none was opened; then Samples, the samples dittoCAD ships. The cards
+  are borderless filled tiles (a fill a step above the page, 12 dp corners, 10 dp apart; hovering changes only the
+  fill), and space alone separates the sections: no outlines, no horizontal rules. Text at ditto3D's compact sizes in
+  the theme's styles: the name 20 sp semi-bold, card titles 12.5 sp semi-bold, every muted line 11 sp, section names
+  12 sp bold. Theme colours only, as ditto3D's start lays them out.
 - Every choice a user can make lives in Settings, shipped with the feature that brings it (owner report 289). A quicker
   place, such as the view menu, may offer a choice too, but never instead of Settings.
 

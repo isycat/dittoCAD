@@ -1,5 +1,16 @@
 package dittocad.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import com.isycat.editormodule.Command
 import com.isycat.editormodule.Log
 import com.isycat.editormodule.host.DesktopHost
@@ -9,7 +20,9 @@ import com.isycat.editormodule.host.HostExtensions
 import com.isycat.editormodule.host.perform
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Part
+import dittocad.model.document.ProfileDefinition
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -54,7 +67,13 @@ class HostModuleTest {
 
     @Test
     fun theHostOpensADittocadFileAsADocumentOfItsParts() {
-        assertEquals(listOf("dittocad"), documents.extensions.files.flatMap { it.extensions }, "the module's file type is the host's")
+        val type = documents.extensions.files.single()
+        assertEquals(
+            listOf("dittocad", "stepx", "step", "stp"),
+            type.extensions,
+            "the forms a document is saved in, the module's own first",
+        )
+        assertEquals(setOf("f3d", "dxf"), type.imports.toSet(), "the forms opened, never saved")
         documents.open(fileOf("bracket", "Bracket").filePath)
         val opened = assertIs<HostedDocument>(documents.front, "opened: ${documents.problem}")
         assertEquals("bracket", opened.title)
@@ -143,5 +162,141 @@ class HostModuleTest {
         override suspend fun openFile(title: String, directory: FilePath?, patterns: List<String>, description: String): FilePath? = null
 
         override suspend fun saveFile(title: String, suggested: FilePath, patterns: List<String>, description: String): FilePath? = null
+    }
+
+    private fun stepxOf(name: String, part: String): Path = folder.resolve("$name.stepx").also { file ->
+        val written = runBlocking { writeStep(blockOf(part), name, "2026-12-10T00:00:00Z", embed = true) }
+        file.writeText(written.text)
+    }
+
+    // STEP holds volumes: a part with a block.
+    private fun blockOf(part: String): Document = Document.of(
+        Part(name = part).adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("30 mm", "20 mm"), "4 mm")).first,
+    )
+
+    // STEP is read on a worker of its own: opened as the host opens it, and waited for.
+    private fun openedStep(file: Path): HostedDocument = runBlocking {
+        assertIs<HostedDocument>(documents.extensions.files.single().open(documents.documentContext, file.filePath))
+    }.also(documents::show)
+
+    private fun stepPartsIn(file: Path): List<String> = runBlocking {
+        val read = readStep(file.readText(), file.fileName.toString())
+        assertTrue(read.embedded, "${file.fileName} still carries its document")
+        read.document.parts.map { it.name }
+    }
+
+    @Test
+    fun aStepxFileSavedByTheHostStaysAStepFileCarryingItsDocument() {
+        val file = stepxOf("bracket", "Bracket")
+        val opened = openedStep(file)
+        assertEquals(listOf("Bracket"), opened.session.document.parts.map { it.name })
+        opened.session.changeDocument(opened.session.document.addingPart("Plate").first)
+        // As the host's Save writes it, off the interface's thread, to the file it came from.
+        val taken = checkNotNull(opened.snapshot())
+        runBlocking { taken.write(systemFiles, opened.file) }
+        taken.savedAs(opened.file)
+        assertFalse(documents.unsaved(opened))
+        assertTrue(file.readText().startsWith("ISO-10303-21"), "a STEP file, never dittoCAD's own text")
+        assertEquals(listOf("Bracket", "Plate"), stepPartsIn(file))
+    }
+
+    @Test
+    fun saveAsInAStepFormWritesThatForm() = runBlocking {
+        val file = folder.resolve("bracket.dittocad").also { it.writeText(DocumentFormat.encode(blockOf("Bracket"))) }
+        documents.open(file.filePath)
+        val opened = assertIs<HostedDocument>(documents.front)
+        val other = folder.resolve("bracket.step")
+        val taken = checkNotNull(opened.snapshot())
+        taken.write(systemFiles, other.filePath)
+        taken.savedAs(other.filePath)
+        assertEquals(listOf("Bracket"), stepPartsIn(other))
+        assertFalse(opened.dirty, "a .step carrying the document holds it whole")
+    }
+
+    @Test
+    fun aCrashCopyOfAStepxDocumentReopens() = runBlocking {
+        val file = stepxOf("bracket", "Bracket")
+        val opened = openedStep(file)
+        opened.session.changeDocument(opened.session.document.addingPart("Plate").first)
+        // Written as a copy under the form's own extension: a .stepx keeps the document whole.
+        val copy = folder.resolve("kept.stepx")
+        checkNotNull(opened.snapshot()).write(systemFiles, copy.filePath)
+        val type = documents.extensions.files.single()
+        val recovered = assertIs<HostedDocument>(type.recover(documents.documentContext, copy.filePath, file.filePath))
+        assertEquals(listOf("Bracket", "Plate"), recovered.session.document.parts.map { it.name })
+        assertTrue(recovered.dirty)
+    }
+
+    @Test
+    fun aPartClosedInTheHostTakesItsDrawingsThereWithIt() {
+        val link = HostLink(workspace, null, documents.documentContext).also { workspace.host = it }
+        val file = folder.resolve("sample.dittocad").also { it.writeText(DocumentFormat.encode(Document.of(SampleModel.document()))) }
+        documents.open(file.filePath)
+        val opened = assertIs<HostedDocument>(documents.front)
+        workspace.open(Tab.Part(opened.session), told = false)
+        link.tabOf(opened)
+        assertTrue(workspace.runCommand(DrawingCommands.NEW_DRAWING))
+        assertTrue(documents.documents.any { it is HostedDrawing }, "the drawing has a tab in the host")
+        // Closed by its tab's X in the host's window.
+        documents.close(opened)
+        // Its new drawing is a change not saved: let go of, as asked.
+        documents.discardAsked()
+        assertEquals(emptyList(), documents.documents.toList(), "its drawing closes with it there")
+    }
+
+    @Test
+    fun eachNewDocumentIsNamedApartAndSuggestsAFileOfItsOwn() {
+        val type = documents.extensions.files.single()
+        repeat(2) { documents.new(type) }
+        val made = documents.documents.filterIsInstance<HostedDocument>()
+        assertEquals(listOf("Untitled", "Untitled 2"), made.map { it.title })
+        assertEquals(2, made.map { it.file }.distinct().size, "saving the second never writes the first's file")
+    }
+
+    @Test
+    @OptIn(ExperimentalTestApi::class, androidx.compose.ui.InternalComposeUiApi::class)
+    fun aKeyTheDocumentsContentHeardIsNotRunAgainAsLeftOver() = uiTest {
+        documents.open(fileOf("bracket", "Bracket").filePath)
+        val opened = assertIs<HostedDocument>(documents.front)
+        // In front in dittoCAD too, as the host's window tells it as it shows the document.
+        workspace.open(Tab.Part(opened.session), told = false)
+        // The key as the document's content hears it, which the host's window then hands on as left over.
+        var pressed: androidx.compose.ui.input.key.KeyEvent? = null
+        setContent {
+            Box(
+                Modifier.onPreviewKeyEvent {
+                    if (it.type == KeyEventType.KeyDown) pressed = it
+                    false
+                },
+            ) { opened.Content(Modifier.fillMaxSize()) }
+        }
+        waitForIdle()
+        onNodeWithTag(APP_ROOT).performKeyInput { pressKey(Key.F) }
+        waitForIdle()
+        val ran = workspace.commandsRun.toList()
+        assertTrue(ran.isNotEmpty(), "the content ran F")
+        assertFalse(opened.keyLeft(checkNotNull(pressed)), "a key the content heard is not run a second time")
+        assertEquals(ran, workspace.commandsRun.toList())
+        val never = androidx.compose.ui.input.key.KeyEvent(
+            Key.F,
+            KeyEventType.KeyDown,
+            nativeEvent = java.awt.event.KeyEvent(
+                object : java.awt.Component() {},
+                java.awt.event.KeyEvent.KEY_PRESSED,
+                0L,
+                0,
+                java.awt.event.KeyEvent.VK_F,
+                'f',
+            ),
+        )
+        assertTrue(opened.keyLeft(never), "a key the content never heard reaches the keymap")
+    }
+
+    @Test
+    fun itsPartsStayComposedAndKeepToTheWindowTheyShareTheModelIn() {
+        val program = dittoProgram("dittocad") { workspace }
+        assertFalse(program.tearsOff, "a tab pulled off the bar stays in the window")
+        documents.open(fileOf("bracket", "Bracket").filePath)
+        assertTrue(assertIs<HostedDocument>(documents.front).keptComposed, "kept composed behind the start (PERF-18)")
     }
 }

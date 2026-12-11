@@ -1,5 +1,6 @@
 package dittocad.kernel.check
 
+import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.ChordSide
@@ -304,6 +305,18 @@ internal data class Integrals(
 
     /** Each integral's size, whichever way it counts. */
     val sizes: Integrals get() = Integrals(abs(volume), abs(area), Vec3(abs(moment.x), abs(moment.y), abs(moment.z)))
+
+    /**
+     * Whether a rule's sum agrees with [other], a finer rule's over the same points, within [floor] and the [share] of
+     * the [sizes] of what was summed. The moment is a vector, as near as its whole size allows each way: a component that
+     * is nought but for rounding, as across a face parallel to an axis, rounds as the others do, and held to its own size
+     * the rules never agreed on it and every piece was halved as far as it goes (a filter housing's pleat measured for
+     * minutes).
+     */
+    fun agrees(other: Integrals, sizes: Integrals, floor: Integrals, share: Double): Boolean {
+        val whole = sizes.moment.x + sizes.moment.y + sizes.moment.z
+        return within(other, floor + Integrals(sizes.volume, sizes.area, Vec3(whole, whole, whole)) * share)
+    }
 
     /** Whether each integral differs from [other]'s by no more than [by] allows it. */
     fun within(other: Integrals, by: Integrals): Boolean = (this - other).sizes.let {
@@ -1286,9 +1299,12 @@ private fun Face.agreed(): Integrals {
  * larger than the face where the surface's parameters are counted from far off. A pair's Kronrod rule reads every node
  * of its Gauss rule and adds its own between them, so the check costs no point twice. Where none agrees, as across a
  * place where [f] is not smooth or along a piece that winds far round its surface, each half is integrated so, to
- * [halvings] deep, and there the finest Kronrod rule stands.
+ * [halvings] deep, and there the finest Kronrod rule stands. Stops where the work is wanted no more ([stillWanted]).
  */
 private fun settled(a: Double, b: Double, check: Check, halvings: Int = HALVINGS, f: Integrand): Integrals {
+    // Halved within halved pieces, a measure across a face at each point along an edge can run long: work dropped stops.
+    stillWanted()
+    MeasureWork.pieces++
     val scratch = nestedScratch.get()
     val sums = scratch.take()
     val settled = try {
@@ -1369,14 +1385,19 @@ private class NestedSums {
         return this
     }
 
-    /** Whether the two rules agree as nearly as [check] asks. */
-    fun agree(check: Check): Boolean = coarseSum.times(half).within(fine, check.agreed + sizeSum.times(abs(half)) * check.share)
+    /**
+     * Whether the two rules agree as nearly as [check] asks ([Integrals.agrees]).
+     */
+    fun agree(check: Check): Boolean = coarseSum.times(half).agrees(fine, sizeSum.times(abs(half)), check.agreed, check.share)
 }
 
 /** What working out mass properties has done since the kernel was loaded: what a test counts that work by. */
 internal object MeasureWork {
     /** The points an integrand was asked at by a rule, across and along alike. */
     var points: Long = 0L
+
+    /** The pieces summed, each asking first whether the work is still wanted. */
+    var pieces: Long = 0L
 }
 
 private const val OFFSET_EDGE_FIT = 10 * LOOSEST_FIT

@@ -1,5 +1,7 @@
 package dittocad.render
 
+import de.fabmax.kool.pipeline.BufferedImageData2d
+import de.fabmax.kool.util.Uint8Buffer
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.Tessellator
@@ -13,8 +15,10 @@ import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
 import dittocad.viewport.Smoothing
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 private const val WIDTH = 320
@@ -71,6 +75,23 @@ class NoTextureFrameTest {
         val (refused, last) = view.gpuRefusals
         assertEquals(refusedBefore, refused, "the GPU refuses nothing: $last")
     }
+
+    @Test
+    fun aPictureAskedForIsReadBackInAFrameItsSurfaceGivesNoTextureFor() {
+        val view = OffscreenView()
+        view.drawOnly(frame(0))
+        val drawn = assertIs<BufferedImageData2d>(view.picture())
+        val asked = view.askPicture()
+        // As a hidden window's surface: no texture this frame, asked once and again.
+        Offscreen.window.window.refuseTextures(2)
+        view.drawAsSized(frame(1))
+        assertFalse(view.presentedLast, "the frame given no texture is not drawn")
+        assertTrue(asked.isCompleted, "the picture asked for is read back all the same, never left waiting for a texture")
+        val read = assertIs<BufferedImageData2d>(asked.getCompleted())
+        assertContentEquals(pixelsOf(drawn), pixelsOf(read), "and it is the picture as last drawn")
+    }
+
+    private fun pixelsOf(image: BufferedImageData2d) = (image.data as Uint8Buffer).toArray()
 
     @Test
     fun aSurfaceThatGivesItsTextureWhenAskedAgainIsDrawn() {

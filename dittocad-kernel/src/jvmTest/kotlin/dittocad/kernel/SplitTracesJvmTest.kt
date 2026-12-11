@@ -24,14 +24,20 @@ private const val HEIGHT = 11.0
  * a cowling's thread in its coupler's, spent 20 of its 27 seconds in 44 traces one after another.
  */
 class SplitTracesJvmTest {
-    /** Pieces run each on a thread of its own, the first on the asking thread; how many traces each piece took is kept. */
-    private class OnThreads(override val width: Int) : Tasks {
+    /**
+     * Pieces run each on a thread of its own, the first on the asking thread; how many traces each piece took is kept.
+     * Each piece takes the next trace left, so which piece takes how many is the threads' timing. With [othersFirst] the
+     * first piece starts once the others are done, so the pieces working on copies of the surfaces take every trace,
+     * whatever the timing.
+     */
+    private class OnThreads(override val width: Int, private val othersFirst: Boolean = false) : Tasks {
         val taken = ArrayList<Int>()
         private val threads = List(width - 1) { Executors.newSingleThreadExecutor() }
 
         override fun <T> all(work: List<() -> T>): List<T> {
-            val rest = work.drop(1).mapIndexed { k, piece -> threads[k].submit(Callable { piece() }) }
-            val results = listOf(work.first()()) + rest.map { it.get() }
+            val started = work.drop(1).mapIndexed { k, piece -> threads[k].submit(Callable { piece() }) }
+            val done = if (othersFirst) started.map { it.get() } else null
+            val results = listOf(work.first()()) + (done ?: started.map { it.get() })
             results.forEach { taken += (it as List<*>).size }
             return results
         }
@@ -61,7 +67,7 @@ class SplitTracesJvmTest {
             val (block, ridge) = operands()
             assertIs<Outcome.Done<Body>>(Booleans.intersect(block, ridge) { true }).value
         }
-        val split = OnThreads(3)
+        val split = OnThreads(3, othersFirst = true)
         val (block, ridge) = operands()
         val shared = try {
             onAFreshThread { assertIs<Outcome.Done<Body>>(Booleans.intersect(block, ridge, split = split) { true }).value }
@@ -72,8 +78,12 @@ class SplitTracesJvmTest {
         val (one, other) = MassProperties.of(alone) to MassProperties.of(shared)
         assertEquals(one.volume.toRawBits(), other.volume.toRawBits(), "volumes ${one.volume} and ${other.volume}")
         assertEquals(one.area.toRawBits(), other.area.toRawBits(), "areas ${one.area} and ${other.area}")
-        // Every piece took traces, and each curve found lies on the operands' own surfaces, never on a piece's copies.
-        assertTrue(split.taken.size == 3 && split.taken.all { it > 0 }, "traces taken by the pieces: ${split.taken}")
+        // The pieces on copies took every trace, and each curve found lies on the operands' own surfaces, never on a
+        // piece's copies.
+        assertTrue(
+            split.taken.size == 3 && split.taken.first() == 0 && split.taken.drop(1).sum() > 0,
+            "traces taken by the pieces: ${split.taken}",
+        )
         val surfaces = (block.faces + ridge.faces).map { it.surface }
         val traced = shared.edges.mapNotNull { it.curve as? IntersectionCurve }
         assertTrue(traced.isNotEmpty())
@@ -90,14 +100,18 @@ class SplitTracesJvmTest {
             val (block, ridge) = operands()
             Booleans.subtract(block, ridge).orThrow()
         }
-        val split = OnThreads(3)
+        val split = OnThreads(3, othersFirst = true)
         val (block, ridge) = operands()
         val shared = try {
             onAFreshThread { split.sharingTraces { Booleans.subtract(block, ridge).orThrow() } }
         } finally {
             split.close()
         }
-        assertTrue(split.taken.size == 3 && split.taken.all { it > 0 }, "traces taken by the pieces: ${split.taken}")
+        // The traces went to the pieces on copies of the surfaces.
+        assertTrue(
+            split.taken.size == 3 && split.taken.first() == 0 && split.taken.drop(1).sum() > 0,
+            "traces taken by the pieces: ${split.taken}",
+        )
         assertEquals(alone.faces.map { it.name }, shared.faces.map { it.name })
         val (one, other) = MassProperties.of(alone) to MassProperties.of(shared)
         assertEquals(one.volume.toRawBits(), other.volume.toRawBits(), "volumes ${one.volume} and ${other.volume}")
@@ -105,11 +119,16 @@ class SplitTracesJvmTest {
 
     /**
      * Shared out again and again, which piece traces which pair of faces changing from one run to the next, the
-     * Boolean is the very same every time: a curve traced on a piece's copies finds its points as one traced on the
-     * surfaces themselves.
+     * Boolean is the very same every time, and the same as worked out alone: a curve traced on a piece's copies finds
+     * its points as one traced on the surfaces themselves.
      */
     @Test
     fun tracesSharedOutGiveTheSameBooleanEveryRun() {
+        val alone = onAFreshThread {
+            val (block, ridge) = operands()
+            val made = assertIs<Outcome.Done<Body>>(Booleans.intersect(block, ridge) { true }).value
+            MassProperties.of(made).let { it.volume.toRawBits() to it.area.toRawBits() }
+        }
         val volumes = (0 until RUNS).map {
             val split = OnThreads(3)
             val (block, ridge) = operands()
@@ -122,7 +141,7 @@ class SplitTracesJvmTest {
                 split.close()
             }
         }
-        assertEquals(1, volumes.distinct().size, "the volume and area of each run: $volumes")
+        assertEquals(listOf(alone), volumes.distinct(), "the volume and area of each run: $volumes, alone: $alone")
     }
 
     /**

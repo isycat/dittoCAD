@@ -77,11 +77,14 @@ internal sealed interface Seen {
     }
 
     /**
-     * Of all the bodies there together, only what [measure] makes of the box they lie in was read, [what] naming it and
-     * [value] what it came to: how far they reach along a line, say. Any of them may change, come or go while it comes
-     * to the same; and where that box is kept as they do ([Reach]), no volume is looked at to tell ([holdsIn]).
+     * Of all the bodies there together, only what [measure] makes of the box they lie in, [box], was read, [what] naming
+     * it and [value] what it came to: how far they reach along a line, say. Any of them may change, come or go while it
+     * comes to the same; and where that box is kept as they do ([Reach]), no volume is looked at to tell ([holdsIn]).
+     * What it makes of a box it makes of any box between a smaller and a larger that it makes it of alike: how far a box
+     * reaches only grows with the box.
      */
-    class Measured(private val what: String, private val value: Any, private val measure: (Aabb?) -> Any) : Seen {
+    class Measured(private val what: String, private val value: Any, private val measure: (Aabb?) -> Any, val box: Aabb? = null) :
+        Seen {
         override fun holds(bodies: Map<BodyId, Volume>, identities: Map<BodyId, String>, linear: Double) = holdsIn(boxOf(bodies.values))
 
         /** Whether it still holds of bodies that lie together in [box]; of none, where that is null. */
@@ -104,6 +107,8 @@ internal class Watched(
     private val around: Aabb? = null,
     /** By composite element, the volumes its Combine children joined, each with those it took in ([Evaluation.joins]). */
     private val joins: Map<ElementId, Map<BodyId, Set<BodyId>>> = emptyMap(),
+    /** The box these volumes and [around] lie in together, where it is kept as they come and go; else found of them all. */
+    private val all: (() -> Aabb?)? = null,
 ) : Map<BodyId, Body>,
     VolumesBehind {
     val seen = LinkedHashSet<Seen>()
@@ -198,8 +203,10 @@ internal class Watched(
     }
 
     /** What [measure] makes of the box all the bodies there lie in together, [what] naming it in the cache: noted as that value alone. */
-    fun <T : Any> measured(what: String, measure: (Aabb?) -> T): T =
-        measure(listOfNotNull(boxOf(bodies.values), around).reduceOrNull(Aabb::union)).also { seen += Seen.Measured(what, it, measure) }
+    fun <T : Any> measured(what: String, measure: (Aabb?) -> T): T {
+        val box = all?.invoke() ?: listOfNotNull(boxOf(bodies.values), around).reduceOrNull(Aabb::union)
+        return measure(box).also { seen += Seen.Measured(what, it, measure, box) }
+    }
 }
 
 /**

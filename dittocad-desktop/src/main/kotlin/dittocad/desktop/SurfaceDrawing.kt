@@ -2,7 +2,6 @@ package dittocad.desktop
 
 import dittocad.render.PresentTimes
 import dittocad.render.SurfaceAsked
-import dittocad.render.SurfacePicture
 import dittocad.render.SurfaceView
 import dittocad.ui.ModelSurface
 import dittocad.viewport.Smoothing
@@ -31,7 +30,7 @@ internal val ModelSurface.warmed: Boolean get() = (this as? ViewedSurface)?.warm
 internal val ModelSurface.presented: Int get() = (this as? ViewedSurface)?.presents ?: 0
 
 /** Whether the GPU is presenting a frame on the window's surface, or has one due. */
-internal val ModelSurface.presenting: Boolean get() = (this as? WindowSurface)?.view?.presenting == true
+internal val ModelSurface.presenting: Boolean get() = (this as? ViewedSurface)?.view?.presenting == true
 
 /**
  * How many frames the window's surface gave nothing to draw into, as it does while the window changes size, and how
@@ -42,9 +41,6 @@ internal val ModelSurface.refusals: Int get() = (this as? ViewedSurface)?.view?.
 
 /** What asking the window's surface for its frames' textures has come to: what the checks print of its waits. */
 internal val ModelSurface.asked: SurfaceAsked get() = (this as? ViewedSurface)?.view?.asked ?: SurfaceAsked()
-
-/** The model as last drawn on the window's surface, read back from the GPU, for a screenshot; null where none is. */
-internal fun ModelSurface.picture(): SurfacePicture? = (this as? ViewedSurface)?.view?.picture()
 
 /** When each frame reached the window's surface, and when the window gave what it shows; null where none is drawn there. */
 internal val ModelSurface.presentTimes: PresentTimes? get() = (this as? ViewedSurface)?.view?.presentTimes

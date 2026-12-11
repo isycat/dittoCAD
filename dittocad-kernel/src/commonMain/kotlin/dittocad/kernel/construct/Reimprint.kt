@@ -33,6 +33,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.facesCalledAny
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.over
 import kotlin.math.PI
@@ -1106,7 +1107,7 @@ internal fun reimprinted(body: Body, face: Face, by: Vec3, tolerance: Tolerance)
     }
     if (parted) return null
     val shift = ShiftMove(pieces.mapTo(HashSet()) { it.name }, by, worked, body.bounds.size.length, anew = carried.anew)
-    val remade = body.faces.filter { it.name in anew }
+    val remade = body.facesCalledAny(anew)
     // A round that cannot be made anew leaves the move refused as it was; one that turns inside out is not a face this
     // arrangement can keep facing as it did.
     val surfaces = outcomeOf { (pieces + remade).associateWith(shift::surfaceOf) }.orNull()

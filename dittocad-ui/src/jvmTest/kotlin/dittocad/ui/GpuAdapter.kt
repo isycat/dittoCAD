@@ -1,7 +1,7 @@
 package dittocad.ui
 
 import dittocad.render.Offscreen
-import java.io.File
+import dittocad.render.childJvm
 import kotlin.system.exitProcess
 
 /**
@@ -9,9 +9,8 @@ import kotlin.system.exitProcess
  * in a container with no GPU driver, the failure is thrown on a thread of WebGPU's own and ends the JVM it is in.
  */
 private val adapterFound: Boolean by lazy {
-    val java = File(System.getProperty("java.home"), "bin/java").path
     val kept = LIBRARY_PROPERTIES.mapNotNull { key -> System.getProperty(key)?.let { "-D$key=$it" } }
-    val probe = ProcessBuilder(listOf(java) + kept + listOf("-cp", System.getProperty("java.class.path"), GpuProbe::class.java.name))
+    val probe = ProcessBuilder(childJvm(GpuProbe::class.java.name, kept))
         .redirectErrorStream(true)
         .redirectOutput(ProcessBuilder.Redirect.DISCARD)
         .start()

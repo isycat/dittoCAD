@@ -106,8 +106,8 @@ class InspectorLabelsTest {
             override fun stop() = Unit
         }
         val workspace = Workspace(Session(BracketModel.document(), BracketModel.TITLE), mcpHost = host)
-        workspace.runKeys("Ctrl+,")
-        setContent { DittoScreen(workspace) }
+        // The settings as the host's Preferences show them.
+        setContent { DittoTheme { PreferencesPages(workspace) } }
         waitForIdle()
         onNodeWithText(MCP_LABEL).assertExists()
         onNodeWithText(MCP_CAPTION).assertExists()

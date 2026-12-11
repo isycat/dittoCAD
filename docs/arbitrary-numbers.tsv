@@ -1576,8 +1576,6 @@ time	dittocad-render/src/jvmMain/kotlin/dittocad/render/SurfaceView.kt	LOOK_MILL
 time	dittocad-render/src/jvmMain/kotlin/dittocad/render/SurfaceView.kt	MILLISECOND	1_000_000L
 time	dittocad-render/src/jvmMain/kotlin/dittocad/render/SurfaceView.kt	NANOS	1_000_000_000L
 time	dittocad-render/src/jvmMain/kotlin/dittocad/render/SurfaceView.kt	NANOS_PER_MILLI	1_000_000L
-time	dittocad-render/src/jvmMain/kotlin/dittocad/render/SurfaceView.kt	PICTURE_SECONDS	3L
-time	dittocad-render/src/jvmMain/kotlin/dittocad/render/SurfaceView.kt	PICTURE_WAIT_MILLIS	10L
 time	dittocad-render/src/jvmMain/kotlin/dittocad/render/SurfaceView.kt	SAMPLE_AFTER_MILLIS	20L
 time	dittocad-render/src/jvmMain/kotlin/dittocad/render/SurfaceView.kt	SAMPLE_MILLIS	5L
 time	dittocad-render/src/jvmMain/kotlin/dittocad/render/SurfaceView.kt	SLOW_ASK_MILLIS	100L

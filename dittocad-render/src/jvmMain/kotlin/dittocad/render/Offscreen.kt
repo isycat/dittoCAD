@@ -15,6 +15,7 @@ import dittocad.viewport.Framing
 import dittocad.viewport.ModelFrame
 import dittocad.viewport.Scene
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -132,6 +133,12 @@ class OffscreenView(
         repeat(PICTURE_FRAMES) { if (!read.isCompleted) Offscreen.window.renderFrame() }
         Offscreen.refusedNothing(ctx)
         read.takeIf { it.isCompleted }?.getCompleted()
+    }
+
+    /** Asks for the model's picture as last drawn, read back with a frame drawn later ([ModelView.readPicture]). */
+    internal fun askPicture(): Deferred<ImageData> {
+        val model = view
+        return Offscreen.on { model.readPicture() }
     }
 
     /** Has the view draw in the rectangle [place] of its surface, or over all of it where null, as a window's view is placed. */

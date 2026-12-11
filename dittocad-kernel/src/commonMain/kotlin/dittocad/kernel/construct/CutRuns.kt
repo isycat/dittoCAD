@@ -15,6 +15,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.facesCalledAny
 import dittocad.kernel.topology.over
 
 /**
@@ -123,7 +124,7 @@ internal object CutRuns {
             fun ofStrip(body: Body, closing: Set<FaceName>, tolerance: Tolerance): Run? {
                 val users = facesOfEdges(body)
                 val worked = tolerance.copy(linear = maxOf(tolerance.over(body).linear, body.fit))
-                val pieces = body.faces.filter { it.name in closing }
+                val pieces = body.facesCalledAny(closing)
                 val sides = pieces.associateWith { sidesOf(it, users, closing, worked) }
                 val rounded =
                     sides.values.map { railed -> railed.map { it.second }.toSet() }.reduceOrNull { all, next -> all intersect next }
@@ -139,7 +140,7 @@ internal object CutRuns {
                 val users = facesOfEdges(body)
                 val worked = tolerance.copy(linear = maxOf(tolerance.over(body).linear, body.fit))
                 // A piece whose rail on the cut-away face has shrunk to a point, where the cut ran out across it, is of the run.
-                val rails = body.faces.filter { it.name in closing && BallAnew.sphereOf(it) == null }
+                val rails = body.facesCalledAny(closing).filter { BallAnew.sphereOf(it) == null }
                     .associateWith { piece -> railsOf(piece, users, closing, worked) }
                     .filterValues { railed -> railed.map { it.second }.distinct().size == 1 }
                 val rounded = rails.values.flatten().map { it.second }.distinct().singleOrNull()?.takeIf { it.surface is Plane }

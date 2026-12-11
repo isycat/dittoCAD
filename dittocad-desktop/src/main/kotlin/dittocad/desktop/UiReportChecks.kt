@@ -22,7 +22,6 @@ import dittocad.ui.WARNINGS
 import dittocad.ui.WARNING_ROW
 import dittocad.ui.change
 import dittocad.ui.question
-import dittocad.ui.workingBehind
 import dittocad.viewport.Backdrop
 import dittocad.viewport.Camera
 import dittocad.viewport.Framing
@@ -69,10 +68,8 @@ internal fun UiRun.assemblyReports(session: Session): String {
         nodesTagged(WARNING_ROW).count { it.config.getOrNull(SemanticsProperties.TestTag) == WARNING_ROW }
     }
     clickAt(sign.center, "the warning sign again, to close its list")
-    // What follows reads the window once nothing works behind it: the search for collisions ending, not the clock, says so.
-    if (!settles("the search for collisions ends") { !session.workingBehind() }) {
-        fail("$name: the search for collisions did not end")
-    }
+    // What follows reads the inspector, which shows a pick whatever the search for collisions has come to: it goes on
+    // behind, as it does for a person, and is never waited for (on a busy machine the buggy's took over nine minutes).
     val parts = step("the document's parts") { session.document.parts }
     val own = parts.first { it.link == null }
     shows(session, Selection.Part(own.id), "a part", FREEDOM_MARK)

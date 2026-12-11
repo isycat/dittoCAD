@@ -31,10 +31,8 @@ import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -99,8 +97,9 @@ const val STATUS_LINE = "status-line"
 @Composable
 internal fun ColumnScope.KeptPartScreen(workspace: Workspace, session: Session, shown: Boolean) {
     var holdsKeys by remember { mutableStateOf(false) }
-    val home = LocalHome.current
-    if (!shown && holdsKeys) SideEffect { home?.requestFocus() }
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    // Let go, never handed to a part of itself: what shows takes the keyboard, or the window's home does.
+    if (!shown && holdsKeys) SideEffect { focus.clearFocus(force = true) }
     // Hidden, nothing of it is told to the semantics: not to a screen reader, not to a test.
     val told = if (shown) Modifier else Modifier.clearAndSetSemantics {}
     Column(
@@ -644,7 +643,7 @@ internal fun LetteredMenu(workspace: Workspace, groups: List<List<Command>>, clo
         ClosesOnEscape(close, run)
         var row = 0
         groups.forEachIndexed { index, group ->
-            if (index > 0) HorizontalDivider(Modifier.padding(vertical = 4.dp))
+            if (index > 0) Rule(Modifier.padding(vertical = 4.dp))
             group.forEach { CommandMenuItem(workspace, it, letters[row++], close) }
         }
     }

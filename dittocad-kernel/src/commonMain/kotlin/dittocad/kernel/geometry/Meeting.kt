@@ -35,12 +35,14 @@ internal inline fun Surface.bendAbout(p: Vec3, reach: Double, out: () -> Double 
     (this as? BSplineSurface)?.carriedBound(p, reach, out) ?: curvatureBound(p, reach)
 
 /**
- * How far [p] lies past the border of a surface that has one, a B-spline's or its offset's, measured along the surface's slope there:
+ * How far [p] lies past the border of a surface that has one, a B-spline's or its offset's, or past the end of a pipe's
+ * open spine, measured along the surface's slope there:
  * nothing where the nearest point to it lies inside the border. Out there its signed distance is from that slope carried on.
  * Its nearest point's parameters may be given, found already.
  */
 internal fun Surface.beyond(p: Vec3, nearest: Vec2? = null): Double {
     if (this is Ruled) return beyondFace(p)
+    if (this is Pipe) return pastSpine(p)
     val spline = splineBase ?: return 0.0
     // [nearest], where given, the parameters of p's nearest point found already.
     val uv = nearest ?: parameters(p)
@@ -114,6 +116,9 @@ private fun bounded(bending: Double, chord: Double, atStart: Double, atEnd: Doub
     val crossing = minOf(atStart, atEnd) - bending * chord * ARC_PER_CHORD
     return (bending / crossing).takeIf { crossing > 0.0 && it * chord * ARC_PER_CHORD <= PIECE_BEND }
 }
+
+/** Whether the surface is searched over its spread for a point's nearest, a B-spline or its offset, so a walk follows its sheet. */
+internal val Surface.followedOver: Boolean get() = this is BSplineSurface || this is OffsetSurface
 
 /** Where two surfaces meet: what every branch of their curve asks of both at once. */
 internal class Meeting(val first: Surface, val second: Surface) {
@@ -211,8 +216,8 @@ internal class Meeting(val first: Surface, val second: Surface) {
             ?.let { found -> if (surface === first) OnSheets(found.point, found.uv, null) else OnSheets(found.point, null, found.uv) }
     } ?: alongSheets(near, direction, beside) ?: settled(near, inPlane(near, direction))?.let(::OnSheets)
 
-    /** Whether either surface is a B-spline, whose nearest point is searched for over its spread. */
-    private val splined = first is BSplineSurface || second is BSplineSurface
+    /** Whether either surface is a B-spline or its offset, whose nearest point is searched for over its spread. */
+    private val splined = first.followedOver || second.followedOver
 
     /** The curve's point in the plane through [near] square to [direction] by steps along each spline's sheet from [beside], as [projection] takes it. */
     private fun alongSheets(near: Vec3, direction: Vec3, beside: OnSheets): OnSheets? = if (splined) {
@@ -229,6 +234,8 @@ internal class Meeting(val first: Surface, val second: Surface) {
         // it, is no further from either, as its nearest over the whole spread would say: that spread is not searched.
         val onSheets = { p: Vec3 -> (SETTLED * (1.0 + p.largestComponent)).let { onFirst.holds(p, it) && onSecond.holds(p, it) } }
         return settled(near, inPlane(near, direction, onFirst, onSecond))?.takeIf { onSheets(it) || settledOnBoth(it) }?.let {
+            onFirst.settle(it)
+            onSecond.settle(it)
             OnSheets(it, onFirst.uv, onSecond.uv)
         }
     }
@@ -407,17 +414,20 @@ internal class Meeting(val first: Surface, val second: Surface) {
             val tb = fb - c * fa
             val under = 1.0 - c * c
             Vec3((na.x * ta + nb.x * tb) / under, (na.y * ta + nb.y * tb) / under, (na.z * ta + nb.z * tb) / under)
+        }?.also {
+            a.settle(it)
+            b.settle(it)
         }
     }
 
     /**
-     * One surface's sheet of the distance a Newton search follows from [start]: a spline's nearest point searched for from
-     * the last one's, the first from the whole spread; any other surface's in closed form.
+     * One surface's sheet of the distance a Newton search follows from [start]: a spline's or its offset's nearest point
+     * searched for from the last one's, the first from the whole spread; any other surface's in closed form.
      */
     private class Sheet(private val surface: Surface, private var on: Vec2?, private val kept: Boolean = true) {
         /** The sheet of a spline's distance followed from [start], whose parameters are [from] where known. */
         constructor(surface: Surface, start: Vec3, kept: Boolean = true, from: Vec2? = null) :
-            this(surface, (surface as? BSplineSurface)?.let { from ?: it.parameters(start) }, kept)
+            this(surface, from ?: surface.takeIf { it.followedOver }?.parameters(start), kept)
 
         /** The surface's whole distance, each point's nearest searched for over its spread. */
         constructor(surface: Surface) : this(surface, null as Vec2?)
@@ -442,6 +452,12 @@ internal class Meeting(val first: Surface, val second: Surface) {
         fun at(p: Vec3) {
             val spline = surface as? BSplineSurface
             val from = on
+            if (surface is OffsetSurface && from != null) {
+                val uv = surface.followed(p, from).also { on = it }
+                gradient = surface.normal(uv)
+                distance = (p - surface.point(uv)) dot gradient
+                return
+            }
             if (spline == null || from == null) {
                 gradient = surface.gradient(p)
                 distance = surface.signedDistance(p)
@@ -453,12 +469,26 @@ internal class Meeting(val first: Surface, val second: Surface) {
         }
 
         /**
+         * Keeps the parameters the sheet was last followed to as [p]'s own on an offset surface, where its point there
+         * lies at [p]: a point on the surface is its own nearest, and its gradient is then not searched for again.
+         */
+        fun settle(p: Vec3) {
+            val uv = on ?: return
+            (surface as? OffsetSurface)?.settledAt(p, uv)
+        }
+
+        /**
          * Whether a point of the surface lies within [within] of [p]: on a spline followed along a sheet, its nearest to
          * [p] found from the last; on any other, its signed distance in closed form.
          */
         fun holds(p: Vec3, within: Double): Boolean {
             val spline = surface as? BSplineSurface
             val from = on
+            if (surface is OffsetSurface &&
+                from != null
+            ) {
+                return surface.point(surface.followed(p, from).also { on = it }).distanceTo(p) <= within
+            }
             if (spline == null || from == null) return abs(surface.signedDistance(p)) <= within
             return spline.point(spline.parametersNear(p, from, Double.POSITIVE_INFINITY, kept)).distanceTo(p) <= within
         }

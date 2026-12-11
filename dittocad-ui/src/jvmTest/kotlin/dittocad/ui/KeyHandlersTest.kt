@@ -75,7 +75,6 @@ class KeyHandlersTest {
         // only the keys it types and edits with.
         "ui/FilePickerView.kt" to 1,
         // The host's window, drawn for a check: the keys nothing in it took go on to the host, as its window hands them on.
-        "ui/DittoScreen.kt" to 1,
     )
 
     @Test

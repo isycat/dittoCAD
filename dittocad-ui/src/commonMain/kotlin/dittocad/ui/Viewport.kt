@@ -328,13 +328,17 @@ private fun SizesAndHandles(
 ) {
     val density = LocalDensity.current
     val labelPixels = with(density) { GIZMO_LENGTH.toPx() * GIZMO_LABEL_AT }
+    val arrowPixels = with(density) { FACE_ARROW.toPx() }
     // What follows the view: the sizes and handles found once for what is selected and made (Session.sizesKept,
     // Session.handlesKept), each placed for this view. With nothing to show, a turn of the view composes nothing.
-    val found = remember(session, aimNow, labelPixels) {
+    val found = remember(session, aimNow, labelPixels, arrowPixels) {
         derivedStateOf<Following?>(nothingAlike) {
             val aim = aimNow()
             val over = overOf(session, aim)
+            // A face picked keeps its handle (report 305); the rest stand only on faces the eye sees.
+            val picked = session.view.selection is Selection.Faces
             val handles = session.handlesKept.found?.seenBy(aim.camera)
+                ?.let { (feature, all) -> feature to if (picked) all else aim.inSight(all, arrowPixels) }
             val sized = session.sizesKept.found.at(SizeView(aim.camera, aim.size, aim::visible, over, labelPixels))
             val follows = session.view.reaching != null || handles != null || drawingSizes(session).isNotEmpty() ||
                 dragSize(session, sized.driven).isNotEmpty() || sized.driven.isNotEmpty() || sized.notes.isNotEmpty()
@@ -890,7 +894,7 @@ private class ViewportGestures(private val session: Session, private val picture
             session.view.partDragSays = null
             session.view.partDragSnap = null
             if (it.begun) session.endGesture()
-            if (dragging) session.offerJoint(it.part, it.snapped)
+            if (dragging) it.snapped?.let { snapped -> session.offerJoint(it.part, snapped) }
         }
         // A view turned or moved looks at what is at its middle, whatever point the drag left the camera turning about.
         if (movedView) session.lookingAtMiddle(picture().aim)

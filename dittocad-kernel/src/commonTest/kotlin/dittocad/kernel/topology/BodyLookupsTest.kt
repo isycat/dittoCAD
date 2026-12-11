@@ -31,6 +31,16 @@ class BodyLookupsTest {
     }
 
     @Test
+    fun facesByAGroupOfNamesAreTheFacesAWalkFinds() {
+        val names = body.faces.flatMap { it.origins + it.name }.distinct()
+        listOf(emptyList(), names.take(1), names.take(3).reversed(), names.filterIndexed { i, _ -> i % ROW == 0 }, names).forEach { group ->
+            val asked = group + group.take(1)
+            assertEquals(body.faces.filter { it.name in asked }, body.facesCalledAny(asked))
+            assertEquals(body.faces.filter { face -> face.origins.any { it in asked } }, body.facesAnsweringAny(asked))
+        }
+    }
+
+    @Test
     fun facesOnAnEdgeAndEdgesAtAVertexAreThoseAWalkFinds() {
         body.edges.forEach { edge -> assertEquals(body.faces.filter { edge in it.edges }, body.facesOn(edge)) }
         body.vertices.forEach { vertex ->

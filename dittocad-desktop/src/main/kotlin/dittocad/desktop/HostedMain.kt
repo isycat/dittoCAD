@@ -1,19 +1,14 @@
 package dittocad.desktop
 
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
-import com.isycat.editormodule.Command
 import com.isycat.editormodule.frame.runEditor
-import com.isycat.editormodule.host.HostSettings
 import dittocad.ui.DittoCadModule
-import dittocad.ui.ModelDrawing
 import dittocad.ui.Workspace
 import dittocad.ui.caught
-import dittocad.ui.dittoPanels
+import dittocad.ui.dittoHostSettings
 import dittocad.ui.dittoProgram
 import dittocad.ui.pickerDialogs
 import toolkit.files.Preferences
@@ -29,14 +24,14 @@ import toolkit.ui.host.SceneWindow
 internal class DittoProgram(offScreen: Boolean) {
     private lateinit var workspace: Workspace
 
-    val program = dittoProgram(PROGRAM_ID) { workspace }
+    val program = dittoProgram(PROGRAM_ID, { rememberAppIcon() }) { workspace }
 
     /** Where the host keeps dittoCAD's window, keys and logs: beside dittoCAD's own choices, in a folder of its own. */
     val home: java.nio.file.Path = Product.home().resolve(HOST_HOME)
 
     private val store = Preferences(home.resolve("preferences")).takeUnless { offScreen }
 
-    val settings = HostSettings(store, Command.STANDARD, program.keyScopes, program.mainView, overPanels = dittoPanels(store))
+    val settings = dittoHostSettings(store, program)
 
     /** The workspace the program shows, made with [settings]' keymap. */
     fun runs(made: Workspace) {
@@ -64,9 +59,8 @@ internal class HostedWindow {
 
 /**
  * Runs [workspace] in [program] on the editor module host: its window, title bar, tabs, keys and Preferences the host's
- * ([runEditor]), each part and drawing a document of the host's ([DittoCadModule]), and [drawing], the model, drawn as the
- * host's interface shows it. [args] are the host's own (`--off-screen`, `--quit-after <seconds>`, `--timed`). What runs in
- * the main window's composition is [main]; [failed] is told what failed before the process ends with 1, and [uncaught]
+ * ([runEditor]), each part and drawing a document of the host's ([DittoCadModule]). [args] are the host's own
+ * (`--off-screen`). What runs in the main window's composition is [main]; [failed] is told what failed before the process ends with 1, and [uncaught]
  * what failed on any other thread.
  */
 internal fun runOnHost(
@@ -88,7 +82,8 @@ internal fun runOnHost(
         home = program.home,
         main = {
             with(window) { Shown() }
-            // The pointer's moves are handed on as each frame of the window is drawn.
+            // The pointer's moves are handed on as each frame is drawn: once, here, for every window the host opens, as
+            // all its windows share one frame clock; a second would hand on twice a frame.
             LaunchedEffect(Unit) { PointerPace.installed?.handOnFrames() }
             main()
         },
@@ -98,26 +93,6 @@ internal fun runOnHost(
         dialogs = workspace.pickerDialogs() ?: com.isycat.editormodule.frame.SystemDialogs,
     )
 }
-
-/**
- * What a run on the host off every screen ([Launch.hostCheck]) says a little before it quits: the documents it opened, the
- * one in front, whether the model warmed up, and how many of the model's pictures the GPU drew for the interface to show.
- */
-internal suspend fun hostCheck(workspace: Workspace, drawing: ModelDrawing, seconds: Double) {
-    kotlinx.coroutines.delay(((seconds - HOST_CHECK_TOLD) * MILLIS_IN_SECOND).toLong().coerceAtLeast(0))
-    val front = workspace.front
-    val showing = java.awt.Window.getWindows().count { it.isShowing }
-    val viewed = drawing as? ViewedSurface
-    println(
-        "host check: ${workspace.documents.size} documents open, ${front?.title ?: "none"} in front, evaluating ${front?.evaluating}, " +
-            "warmed ${viewed?.warmed}, ${viewed?.presents} pictures drawn (${viewed?.describe()}), $showing windows showing",
-    )
-}
-
-/** How long before a run on the host off every screen quits it says what it did, in seconds. */
-private const val HOST_CHECK_TOLD = 2.0
-
-private const val MILLIS_IN_SECOND = 1000
 
 /** dittoCAD's id: the folder it keeps the person's choices in (~/.dittocad) and its program on the host. */
 internal const val PROGRAM_ID = "dittocad"

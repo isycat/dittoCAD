@@ -1,6 +1,5 @@
 package dittocad.render
 
-import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -8,16 +7,16 @@ import kotlin.test.assertEquals
 class GpuAheadTest {
     @Test
     fun aContextMadeAfterWgpuWasStartedAheadIsMade() {
-        val java = File(System.getProperty("java.home"), "bin/java").path
         val process = ProcessBuilder(
-            java,
-            "--enable-native-access=ALL-UNNAMED",
-            "-Djava.awt.headless=true",
-            "-Djava.library.path=" + System.getProperty("java.library.path"),
-            "-Dorg.lwjgl.system.SharedLibraryExtractPath=" + System.getProperty("org.lwjgl.system.SharedLibraryExtractPath"),
-            "-cp",
-            System.getProperty("java.class.path"),
-            AheadThenOffscreen::class.java.name,
+            childJvm(
+                AheadThenOffscreen::class.java.name,
+                listOf(
+                    "--enable-native-access=ALL-UNNAMED",
+                    "-Djava.awt.headless=true",
+                    "-Djava.library.path=" + System.getProperty("java.library.path"),
+                    "-Dorg.lwjgl.system.SharedLibraryExtractPath=" + System.getProperty("org.lwjgl.system.SharedLibraryExtractPath"),
+                ),
+            ),
         ).redirectErrorStream(true).start()
         val said = process.inputStream.bufferedReader().readText()
         assertEquals(0, process.waitFor(), "the context was not made after wgpu was started ahead:\n$said")

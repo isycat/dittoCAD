@@ -103,7 +103,7 @@ class RegionPicksTest {
     @Test
     fun eOnAPickedProfileExtrudesItWithItsDistanceTakingTheKeyboardAtOnce() = uiTest {
         val left = regionAt(15.0, 10.0)
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         part.view.select(Selection.Regions(sketch, listOf(left)))
         waitForIdle()
         onRoot().performKeyInput { pressKey(Key.E) }
@@ -117,7 +117,7 @@ class RegionPicksTest {
 
     @Test
     fun eOnASketchUnderThePanelsOpensItsDistanceWhereItShowsTakingTheKeyboard() = uiTest {
-        setContent { App(workspace) }
+        setContent { DittoScreen(workspace) }
         part.view.select(Selection.Feature(sketch))
         waitForIdle()
         onRoot().performKeyInput { pressKey(Key.E) }

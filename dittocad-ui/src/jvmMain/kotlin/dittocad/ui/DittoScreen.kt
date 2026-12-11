@@ -1,35 +1,33 @@
 package dittocad.ui
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.onKeyEvent
-import androidx.compose.ui.input.key.type
 import com.isycat.editormodule.Command
 import com.isycat.editormodule.Log
-import com.isycat.editormodule.frame.HostScreen
-import com.isycat.editormodule.frame.InWindowLayers
+import com.isycat.editormodule.frame.EditorWindow
+import com.isycat.editormodule.frame.LayerWindows
 import com.isycat.editormodule.frame.SystemDialogs
 import com.isycat.editormodule.frame.rememberHostSearch
+import com.isycat.editormodule.host.DesktopHost
 import com.isycat.editormodule.host.HostDocuments
 import com.isycat.editormodule.host.HostExtensions
 import com.isycat.editormodule.host.HostSettings
-import com.isycat.editormodule.host.hostChord
-import toolkit.appshell.keys.chordOf
+import com.isycat.editormodule.host.InputRouter
+import kotlinx.coroutines.Dispatchers
 import toolkit.ui.EditorTheme
+import toolkit.ui.TextFocus
 
 /**
- * dittoCAD's window content as the editor module host draws it ([HostScreen]), for what draws it into pictures or a test
- * rather than a window: the host's tab bar and menu, its documents dittoCAD's parts and drawings ([DittoCadModule]), and
- * what both draw over it. Each key nothing in the interface took reaches the document in front, then the host, as its
- * window hands it on ([hostChord]). Open and Save As ask in dittoCAD's own picker where the workspace has one.
+ * dittoCAD's window content as the editor module host draws it ([EditorWindow]), for what draws it into pictures or a
+ * test rather than a window: the host's tab bar and menu, its documents dittoCAD's parts and drawings ([DittoCadModule]),
+ * and what both draw over it, its keys routed as the window routes them ([InputRouter]). Open and Save As ask in
+ * dittoCAD's own picker where the workspace has one. The host reads and writes files one at a time on Java's IO threads,
+ * as the desktop's host does, each counted as work off the window's thread ([OffWindow]), so what waits for the window
+ * to settle waits for a save the host began, as for one of dittoCAD's own.
  */
 @Composable
 fun DittoScreen(workspace: Workspace) {
@@ -37,24 +35,40 @@ fun DittoScreen(workspace: Workspace) {
     val program = remember(workspace) { dittoProgram("dittocad") { workspace } }
     val state = remember(workspace) {
         // Keyed as the workspace is: one keymap, the workspace's, made before the screen.
-        val settings = HostSettings(null, Command.STANDARD, program.keyScopes, program.mainView, workspace.keymap.keymap, workspace.panels)
+        val settings =
+            HostSettings(
+                null,
+                Command.STANDARD,
+                program.keyScopes,
+                program.mainView,
+                madeKeymap = workspace.keymap.keymap,
+                overPanels = workspace.panels,
+            )
         val dialogs = workspace.pickerDialogs() ?: SystemDialogs
-        HostDocuments(APP_NAME, HostExtensions.of(listOf(DittoCadModule(workspace))), Log(), dialogs, scope, settings = settings)
+        HostDocuments(
+            APP_NAME,
+            HostExtensions.of(listOf(DittoCadModule(workspace))),
+            Log(),
+            dialogs,
+            scope,
+            settings = settings,
+            newMakesDocument = program.newMakesDocument,
+            platform = DesktopHost(OffWindow.counted(Dispatchers.IO.limitedParallelism(1))),
+        )
     }
     var searching by remember { mutableStateOf(false) }
     val search = rememberHostSearch(state, program) { searching = true }
+    val keys = remember(state) { InputRouter(state, TextFocus(), search) }
     EditorTheme {
-        // As the window's own hook hears them: each key pressed that nothing in the interface took.
-        val unclaimed = Modifier.onKeyEvent { event ->
-            state.front?.keyLeft(event) == true ||
-                (
-                    event.type == KeyEventType.KeyDown &&
-                        chordOf(event)?.let { hostChord(state, it, interfaceHasKeys = false, search) } == true
-                    )
-        }
-        Box(Modifier.fillMaxSize().then(unclaimed)) {
-            HostScreen(state, program, controls = null, onSearch = search, searching = searching)
-            InWindowLayers(state, program, searching, search) { searching = false }
-        }
+        EditorWindow(
+            state,
+            program,
+            LayerWindows,
+            keys,
+            composeKeys = true,
+            search = search,
+            searching = searching,
+            onSearched = { searching = false },
+        )
     }
 }

@@ -36,3 +36,6 @@ internal fun Session.typeDepth(distance: String = "10 mm") {
     val made = part.features.last { it.definition is dittocad.model.document.ExtrudeFeature }
     dragTo(made.id, listOf(Change(Target.Size(SizeField.DISTANCE), distance)))
 }
+
+/** [text] as the window draws a value in it ([valueText]): what a test finds on the screen for "10 mm". */
+internal fun drawn(text: String): String = valueText(text).text

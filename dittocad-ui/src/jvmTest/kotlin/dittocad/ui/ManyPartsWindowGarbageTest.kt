@@ -18,8 +18,9 @@ import kotlin.test.assertTrue
 
 /**
  * What a frame of the window costs the garbage collector while a chamfer in one part of many is picked, the view
- * turned, and its size edited, counted in bytes on every thread, never timed: the same among 600 parts held in
- * assemblies as among 30 (PERF-14: the RC buggy's window worked about 10 ms a frame editing a chamfer, 2026-11-20).
+ * turned, and its size edited, counted in bytes on every thread, never timed, the least of a few batches: the same
+ * among 600 parts held in assemblies as among 30 (PERF-14: the RC buggy's window worked about 10 ms a frame editing
+ * a chamfer, 2026-11-20).
  */
 @OptIn(ExperimentalTestApi::class)
 @Alone
@@ -83,11 +84,18 @@ class ManyPartsWindowGarbageTest {
         assertTrue(editing < PER_PART, "each part more costs a frame of the chamfer edited $editing bytes, over $PER_PART")
     }
 
+    /**
+     * The bytes a run of [frame] allocates, the least of [BATCHES] batches of [FRAMES]: the work a frame does, whatever
+     * else the machine is doing. Under load the compiler lags, so a batch run before the frame's code is compiled
+     * allocates what compiled code does not, and another thread's work can fall in a batch; neither is the frame's.
+     */
     private fun perFrame(frame: () -> Unit): Long {
         repeat(WARM_UP) { frame() }
-        val start = allocated()
-        repeat(FRAMES) { frame() }
-        return (allocated() - start) / FRAMES
+        return (1..BATCHES).minOf {
+            val start = allocated()
+            repeat(FRAMES) { frame() }
+            (allocated() - start) / FRAMES
+        }
     }
 
     private fun allocated(): Long {
@@ -107,7 +115,8 @@ class ManyPartsWindowGarbageTest {
         const val HELD = 10
         const val ORBIT = 0.01
         const val WARM_UP = 60
-        const val FRAMES = 60
+        const val FRAMES = 30
+        const val BATCHES = 3
         const val SMALLEST = 0.3
         const val STEP = 0.05
         const val SIZES = 10

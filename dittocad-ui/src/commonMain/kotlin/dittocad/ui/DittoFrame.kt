@@ -85,7 +85,6 @@ fun DittoLocals(workspace: Workspace, content: @Composable () -> Unit) {
             LocalMotion provides motion,
             LocalPopups provides workspace.popups,
             LocalKeys provides workspace.keymap::keysFor,
-            LocalRecordingKeys provides { workspace.recordingKeys = it },
             LocalConfirmTool provides { workspace.front?.takeIf { it.toolOpen }?.applyTool() },
             LocalMaterials provides workspace.materials,
             LocalHistoryKeys provides remember(workspace) { historyKeysOf(workspace) },
@@ -134,10 +133,17 @@ fun DittoServices(workspace: Workspace) {
 
 /**
  * dittoCAD's locals and the keyboard's home round [content]: a window's whole content, or a document's where dittoCAD
- * runs on the editor module host ([hosted]), so the keys pressed in it reach dittoCAD's keymap.
+ * runs on the editor module host ([hosted]), so the keys pressed in it reach dittoCAD's keymap. A document kept composed
+ * behind the one shown ([shown] false) never takes the keyboard.
  */
 @Composable
-fun DittoKeyed(workspace: Workspace, modifier: Modifier, hosted: Boolean = false, content: @Composable BoxScope.() -> Unit) {
+fun DittoKeyed(
+    workspace: Workspace,
+    modifier: Modifier,
+    hosted: Boolean = false,
+    shown: Boolean = true,
+    content: @Composable BoxScope.() -> Unit,
+) {
     // Where the keyboard rests when no field has it, so keys reach the keymap from the start and after any field.
     val home = remember { FocusRequester() }
     // Whether the keyboard is anywhere in the content, home or a field in it, as it was told last.
@@ -146,17 +152,21 @@ fun DittoKeyed(workspace: Workspace, modifier: Modifier, hosted: Boolean = false
     // In a document of the host's, the keyboard went elsewhere in the window may have gone to the host's own field, as
     // quick search's, or to what dittoCAD draws over the window: it comes home a frame later only if nothing took it, in
     // the content or out of it.
+    val shownNow by androidx.compose.runtime.rememberUpdatedState(shown)
+
+    // Nothing else holds the keyboard: not the content, not a field, not what is drawn over the window.
+    fun free() = !holds[0] && !toolkit.ui.TextFocus.typing && !workspace.keysInLayer
     val regain: () -> Unit = if (!hosted) {
         { home.requestFocus() }
     } else {
         {
             scope.launch {
                 withFrameNanos {}
-                if (!holds[0] && !toolkit.ui.TextFocus.typing && !workspace.keysInLayer) runCatching { home.requestFocus() }
+                if (shownNow && free()) home.requestFocus()
             }
         }
     }
-    if (hosted) LaunchedEffect(home) { home.requestFocus() }
+    if (hosted) LaunchedEffect(home, shown) { if (shown) home.requestFocus() }
     DittoLocals(workspace) {
         val typingPlace = LocalTypingPlace.current
         val drag = LocalWindowDrag.current
@@ -167,8 +177,13 @@ fun DittoKeyed(workspace: Workspace, modifier: Modifier, hosted: Boolean = false
                 holds[0] = it.hasFocus
                 workspace.keysAway = it.hasFocus && !it.isFocused
                 if (!it.hasFocus) regain()
-            }.focusRequester(home).focusable()
-                .onPreviewKeyEvent { shortcut(workspace, it) }
+            }.focusRequester(home).focusable(enabled = shown)
+                // Every key the content hears is offered to the keymap in it, whatever in it takes the key: the host,
+                // handed it too as left over, never runs it again.
+                .onPreviewKeyEvent {
+                    workspace.heardKeys.heard(it)
+                    shortcut(workspace, it)
+                }
                 .onKeyEvent { handleKey(workspace, it) }
             // Where the content stands in the window, as a document's does below the host's tabs: fields are placed in the window.
             val origin = remember { arrayOf(Offset.Zero) }
@@ -196,7 +211,7 @@ fun DittoKeyed(workspace: Workspace, modifier: Modifier, hosted: Boolean = false
  * changes not saved.
  */
 @Composable
-fun BoxScope.DittoLayers(workspace: Workspace, quit: () -> Unit) {
+fun BoxScope.DittoLayers(workspace: Workspace) {
     OpeningBar(workspace, Modifier.align(Alignment.Center))
     // A part's tab shows its notice over its model, clear of what stands at its foot; the others here.
     val shown = workspace.shown
@@ -208,7 +223,6 @@ fun BoxScope.DittoLayers(workspace: Workspace, quit: () -> Unit) {
     }
     workspace.stepOpenings.asking?.let { StepOpeningDialog(it) }
     workspace.closing?.let { tab -> ClosingDialog(workspace, tab) }
-    if (workspace.quitting) QuittingDialog(workspace, quit)
     // Over everything else: what is asked of the files waits on it.
     workspace.FilePickerShown()
 }
@@ -239,19 +253,12 @@ private fun Modifier.keyboardStaysHome(workspace: Workspace, home: FocusRequeste
  * presses the button, row or card that has the keyboard: a shortcut is never a click.
  */
 internal fun shortcut(workspace: Workspace, event: KeyEvent): Boolean {
-    if (workspace.recordingKeys) return false
     if (!(event.isCtrlPressed || event.isAltPressed || event.isMetaPressed)) return false
     // While a field or anything else has the keyboard, its keys are its own: only the chords no field uses go past it
     // (report 640).
-    // The window's own commands, as quick search on Ctrl+Space, run here too, past what has the keyboard.
-    val ran = (!workspace.keysOwned || passesFields(event)) &&
-        (handleKey(workspace, event) || windowKey(workspace, event))
+    val ran = (!workspace.keysOwned || passesFields(event)) && handleKey(workspace, event)
     return ran || (!workspace.keysOwned && (event.key == Key.Spacebar || event.key == Key.Enter || event.key == Key.NumPadEnter))
 }
-
-/** Runs the window's command [event] is bound to, once pressed, where the host's window holds dittoCAD. */
-private fun windowKey(workspace: Workspace, event: KeyEvent): Boolean = event.type == KeyEventType.KeyDown &&
-    toolkit.appshell.keys.chordOf(event)?.let { workspace.host?.runWindowKey(it) } == true
 
 /**
  * Whether [event] is one of the few chords no text field uses, which reach the keymap whatever has the keyboard:
@@ -392,24 +399,6 @@ private fun StepOpeningDialog(opening: StepOpening) {
     ) { opening.answer.complete(null) }
 }
 
-/** Asks before the window closes on parts with changes not saved. */
-@Composable
-private fun QuittingDialog(workspace: Workspace, quit: () -> Unit) {
-    val unsaved = workspace.documents.filter { it.dirty }.joinToString { it.title }
-    val answers = listOf(
-        DialogAnswer(Language.spoken.quitWithoutSaving(), onClick = quit),
-        DialogAnswer(Language.spoken.cancel(), primary = true) { workspace.quitting = false },
-    )
-    Confirmation(
-        Language.spoken.unsavedChanges(),
-        Language.spoken.quitWithChangesNotSaved(),
-        Language.spoken.changesToAreLostIfYou(unsaved),
-        answers,
-    ) {
-        workspace.quitting = false
-    }
-}
-
 /**
  * The commands that can run where the window is now, and only those (owner, 2026-11-18): the selection's actions first,
  * then those run from it last, each with its menu, icon and keys.
@@ -457,11 +446,12 @@ private fun Palette(workspace: Workspace) {
 
 /**
  * What the host's quick search finds that the palette's own [listed] do not, by their titles: its files opened lately,
- * its menu's own commands, its modules'.
+ * its menu's own commands, its modules'; only what can run now, as the palette lists and the host's own search does (its
+ * Save, with no document in front, is not listed).
  */
 private fun hostItems(workspace: Workspace, listed: List<PaletteItem>): List<PaletteItem> {
     val titles = listed.mapTo(HashSet()) { it.title.removeSuffix("…") }
-    return workspace.hostFound?.invoke().orEmpty().filter { it.title !in titles }.map { result ->
+    return workspace.hostFound?.invoke().orEmpty().filter { it.enabled && it.title !in titles }.map { result ->
         PaletteItem(result.title, result.detail, result.what, result.icon, result.shortcut, result.enabled, result.verb, run = result.run)
     }
 }

@@ -13,10 +13,10 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class OpaqueQuestionTest {
     @Test
-    fun theQuitQuestionIsDrawnInItsOwnOpaqueColour() = uiTest {
+    fun theClosingQuestionIsDrawnInItsOwnOpaqueColour() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         setContent { DittoScreen(workspace) }
-        workspace.quitting = true
+        workspace.closing = Tab.Part(checkNotNull(workspace.front))
         waitForIdle()
         val card = onNodeWithTag(CONFIRMATION).captureToImage().toPixelMap()
         // In the padding under the answers, clear of the rounded corners and of anything written.

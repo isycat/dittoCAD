@@ -55,7 +55,8 @@ class EditStepComposesWhatChangedTest {
     @Test
     fun aChamferEditedStepByStepComposesTheViewTheStatusTheSizeFieldAndItsHandleOnly() {
         val bytes = composedEditing(inspecting = null)
-        val expected = setOf(VIEWPORT, STATUS, SIZE_FIELD, SIZE_HANDLE)
+        // The size field's own text box lays its new value out once a step, in a pass of its own.
+        val expected = setOf(VIEWPORT, STATUS, SIZE_FIELD, SIZE_TEXT, SIZE_HANDLE)
         assertTrue(panels.keys.all { it in expected }, "needless panels composed: ${panels.keys - expected} ($panels)")
         listOf(VIEWPORT, STATUS, SIZE_FIELD).forEach { panel ->
             assertEquals(STEPS, panels[panel], "$panel composed again once a step: $panels")
@@ -136,5 +137,6 @@ class EditStepComposesWhatChangedTest {
         const val STATUS = "dittocad.ui.Status"
         const val SIZE_FIELD = "dittocad.ui.DefinitionEditor"
         const val SIZE_HANDLE = "dittocad.ui.SizesAndHandles"
+        const val SIZE_TEXT = "androidx.compose.foundation.text.CoreTextFieldRootBox"
     }
 }

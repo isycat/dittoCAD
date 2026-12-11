@@ -12,7 +12,6 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,7 +60,7 @@ fun XyzField(label: String, values: List<String>, check: (String) -> FieldCheck,
  */
 @Composable
 private fun InlineValue(definition: String, check: (String) -> FieldCheck, onCommit: (String) -> Unit, modifier: Modifier) {
-    val edit = rememberValueEdit(definition, bare(definition), check, onCommit)
+    val edit = rememberValueEdit(definition, degreeSigned(bare(definition)), check, onCommit)
     ValueBox(edit, modifier, FieldLook(invalid = edit.result is FieldCheck.Invalid))
 }
 

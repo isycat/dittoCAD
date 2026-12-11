@@ -83,7 +83,8 @@ internal class Offset(private val piecing: Piecing, val distance: Double) {
         // Bent within the precision at every point seen, the offset there is within it of one point or curve: halved
         // finer, it is told no nearer. The surface itself is halved on about a point it closes to, where a cut is traced.
         if (distance != 0.0 && (least * piecing.precision >= 1.0 || reachesCentre(seen))) return true
-        return bend(piece) <= LOOSEST * most + piecing.flat && most - least <= (LOOSEST - 1.0) * most + piecing.flat
+        val whole = piece.curvatures?.whole?.let { if (distance == 0.0) it.most else it.offset(distance) } ?: Double.POSITIVE_INFINITY
+        return whole <= LOOSEST * most + piecing.flat && most - least <= (LOOSEST - 1.0) * most + piecing.flat
     }
 }
 
@@ -434,7 +435,9 @@ private fun factoredBend(patch: SpanPatch, rest: SpanPatch, pole: Double): Curva
 /**
  * Bounds on a piece's two principal curvatures, signed along the surface's own normal, S_u × S_v: the lesser between
  * [lowest] and [lowHigh], the greater between [highLow] and [highest]; and the unit [normal] at its middle, which no
- * normal of the piece lies further from than [turn], where it is known.
+ * normal of the piece lies further from than [turn], where it is known. [whole] are bounds from the change's whole size
+ * alone, never tighter than these: a piece is settled on them ([Offset.settled]), so that a bound tightened within a
+ * piece never stops its halving sooner and so leaves a coarser piece's bound standing where a finer one's was nearer.
  */
 internal class Curvatures(
     val lowest: Double,
@@ -444,12 +447,17 @@ internal class Curvatures(
     val normal: Vec3? = null,
     val turn: Double = 2.0,
     val along: Along? = null,
+    private val wholeBounds: DoubleArray? = null,
 ) {
+    /** The bounds from the change's whole size alone: these, where no tighter ones were found. */
+    val whole: Curvatures
+        get() = wholeBounds?.let { (a, b, c, d) -> Curvatures(a, b, c, d, normal, turn, along) } ?: this
+
     /** The most either comes to in size. */
     val most: Double get() = max(abs(lowest), abs(highest))
 
     /** Both bounds and [other]'s holding: the tighter of each. */
-    fun within(other: Curvatures) = Curvatures(
+    fun within(other: Curvatures): Curvatures = Curvatures(
         max(lowest, other.lowest),
         min(lowHigh, other.lowHigh),
         max(highLow, other.highLow),
@@ -457,10 +465,24 @@ internal class Curvatures(
         if (turn <= other.turn) normal else other.normal,
         min(turn, other.turn),
         along ?: other.along,
+        if (wholeBounds == null && other.wholeBounds == null) null else whole.tighter(other.whole),
     )
 
+    /** The tighter of each of its four bounds and [other]'s. */
+    private fun tighter(other: Curvatures) =
+        doubleArrayOf(max(lowest, other.lowest), min(lowHigh, other.lowHigh), max(highLow, other.highLow), min(highest, other.highest))
+
     /** The same along the other normal. */
-    fun flipped() = Curvatures(-highest, -highLow, -lowHigh, -lowest, normal?.let { it * -1.0 }, turn, along?.flipped())
+    fun flipped(): Curvatures = Curvatures(
+        -highest,
+        -highLow,
+        -lowHigh,
+        -lowest,
+        normal?.let { it * -1.0 },
+        turn,
+        along?.flipped(),
+        wholeBounds?.let { (a, b, c, d) -> doubleArrayOf(-d, -c, -b, -a) },
+    )
 
     /**
      * The most either comes to in size on the surface offset by [distance] along that normal, κ / (1 − d κ) rising
@@ -676,14 +698,17 @@ private class Stretch(
         val low = { x: Double -> (if (x < 0.0) x / least else x / most) * (if (x < 0.0) ROUNDED else 1.0 / ROUNDED) }
         val high = { x: Double -> (if (x > 0.0) x / least else x / most) * (if (x > 0.0) ROUNDED else 1.0 / ROUNDED) }
         val (lower, upper) = mean - radius to mean + radius
+        val (upperLeast, upperMost, lowerLeast, lowerMost) =
+            Eigenframe(cuu, cuv, cvv, upper).bounds(Triple(a, beta, c), spreads, apart, lower)
         return Curvatures(
-            low(lower - apart),
-            high(lower + apart),
-            low(upper - apart),
-            high(upper + apart),
+            low(lowerLeast),
+            high(lowerMost),
+            low(upperLeast),
+            high(upperMost),
             (first cross second) / cross,
             turned,
             along(Triple(cuu, cuv, cvv), lower to upper, spreads to apart, Shape(off, least, most, r11, r12, r22)),
+            doubleArrayOf(low(lower - apart), high(lower + apart), low(upper - apart), high(upper + apart)),
         )
     }
 
@@ -775,6 +800,63 @@ private class Stretch(
         }
         val turned = 2.0 * (firstOff * mostSecond + first.length * secondOff) / cross
         return min(2.0, min(turned, if (sideways < 1.0) SQRT2 * sideways else 2.0))
+    }
+}
+
+/**
+ * The middle's second form in y, [cuu], [cuv] and [cvv], in the frame of unit vectors along the eigenvector of its larger
+ * eigenvalue [upper] and square to it: each eigenvalue of that form changed anywhere on the piece lies no further than its
+ * own diagonal entry's spread inside it, and, the two diagonal entries kept apart by a gap, no further outside it than
+ * the entry between them squared over that gap; nor further either way than the change's whole size (Weyl). Where the
+ * piece bends sharply one way and hardly the other, the gentle one is bounded nearly as tightly as it is seen, not by
+ * the whole change of the sharp one: a round of 0.002 mm, its gentle bend seen nought, was bounded within 20 per mm of it.
+ */
+private class Eigenframe(cuu: Double, cuv: Double, cvv: Double, private val upper: Double) {
+    private val ex: Double
+    private val ey: Double
+    private val alongUpper: Double
+    private val between: Double
+    private val alongLower: Double
+
+    init {
+        val (x, y) = (cuv to upper - cuu).let { one ->
+            (upper - cvv to cuv).let { other -> if (hypot(one.first, one.second) >= hypot(other.first, other.second)) one else other }
+        }.let { (x, y) -> hypot(x, y).let { size -> if (size > 0.0) x / size to y / size else 1.0 to 0.0 } }
+        ex = x
+        ey = y
+        alongUpper = x * x * cuu + 2 * x * y * cuv + y * y * cvv
+        between = (y * y - x * x) * cuv + x * y * (cvv - cuu)
+        alongLower = y * y * cuu - 2 * x * y * cuv + x * x * cvv
+    }
+
+    /**
+     * The least and most the larger eigenvalue comes to, then the smaller's, where R⁻¹ = [[a, β], [0, c]] is [inverse],
+     * the change's three numbers in w are no more than [spreads], and its whole size in y no more than [apart]; [lower]
+     * the middle's smaller eigenvalue.
+     */
+    fun bounds(
+        inverse: Triple<Double, Double, Double>,
+        spreads: Triple<Double, Double, Double>,
+        apart: Double,
+        lower: Double,
+    ): List<Double> {
+        val (a, beta, c) = inverse
+        val (su, suv, sv) = spreads
+        val (p1, p2) = abs(a * ex + beta * ey) to abs(c * ey)
+        val (q1, q2) = abs(-a * ey + beta * ex) to abs(c * ex)
+        val entry = { m1: Double, m2: Double, n1: Double, n2: Double ->
+            min(apart, (m1 * n1 * su + (m1 * n2 + m2 * n1) * suv + m2 * n2 * sv) * ROUNDED)
+        }
+        val (spreadUpper, spreadBetween, spreadLower) = Triple(entry(p1, p2, p1, p2), entry(p1, p2, q1, q2), entry(q1, q2, q1, q2))
+        val gap = (alongUpper - spreadUpper) - (alongLower + spreadLower)
+        val off = abs(between) + spreadBetween
+        val pushed = if (gap > 0.0) off * off / gap * ROUNDED else Double.POSITIVE_INFINITY
+        return listOf(
+            max(alongUpper - spreadUpper, upper - apart),
+            min(alongUpper + spreadUpper + pushed, upper + apart),
+            max(alongLower - spreadLower - pushed, lower - apart),
+            min(alongLower + spreadLower, lower + apart),
+        )
     }
 }
 

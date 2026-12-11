@@ -58,6 +58,18 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
         ?: refined(near, p).takeIf { point(it).distanceTo(p) <= within }?.also { known(p, it) }
         ?: parameters(p)
 
+    /**
+     * The parameters steps on the offset settle on from [near] towards [p], with no search of the whole offset: the sheet
+     * of its distance a Newton search follows ([Meeting]). Kept as [p]'s own only where they lie on the offset at [p]
+     * as nearly as [parameters] takes a point stepped to.
+     */
+    internal fun followed(p: Vec3, near: Vec2): Vec2 = refined(near, p)
+
+    /** [p]'s parameters [uv] kept as its own where the offset's point there lies within the tolerance of it, as [searched] takes them. */
+    internal fun settledAt(p: Vec3, uv: Vec2) {
+        if (point(uv).distanceTo(p) <= Tolerance.DEFAULT.linear) known(p, uv)
+    }
+
     /** The last [KNOWN] points whose parameters were found, with them: a step along a curve asks after its two ends in turn. */
     private var known: List<Pair<Vec3, Vec2>> = emptyList()
 
@@ -158,12 +170,16 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
      * step moves the point less than the linear tolerance and brings it no nearer square to the offset than the one
      * before: steps carried on from there only turned its last digits over, all the steps allowed for most points asked,
      * and the nearer of the two is kept. A step that moves it further may only be passing a turn, so stepping goes on.
+     * Past a side, the foot is that of the offset carried on straight across the side, as [signedDistance] measures it,
+     * and stepping settles it as nearly there: the distance moves with it at first order past a side, and a foot left
+     * off by the linear tolerance kept a walk's Newton steps from settling there.
      */
     private fun refined(start: Vec2, p: Vec3): Vec2 {
         var uv = start
         var kept = start
         var before = Double.POSITIVE_INFINITY
         var was: Vec3? = null
+        var pinsBefore = Held.NONE
         repeat(NEAREST_STEPS) {
             stepped.add()
             val (du, dv) = derivatives(uv)
@@ -172,10 +188,20 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
             val (a, b, c) = Triple(du dot du, du dot dv, dv dot dv)
             val determinant = a * c - b * b
             val (r, s) = (miss dot du) to (miss dot dv)
-            // How far the miss lies off square to the offset, in parts of the derivatives' lengths.
-            val off = r * r / a + s * s / c
+            val whole = Vec2(uv.x + (c * r - b * s) / determinant, uv.y + (a * s - b * r) / determinant)
+            // A step out past a side the point already stands on is held there: the whole step, cut back to the side, leaves
+            // the other parameter where the step across set it.
+            val pins = pinned(uv, whole)
+            val to = Vec2(if (pins.u) uv.x else whole.x, if (pins.v) uv.y else whole.y)
+            val step = to - uv
+            // How far the miss lies off square to the offset, in parts of the derivatives' lengths; held at a side, how far the
+            // step along it still goes: the foot on the offset carried on straight past that side.
+            val off = if (pins == Held.NONE) r * r / a + s * s / c else step.x * step.x * a + 2 * step.x * step.y * b + step.y * step.y * c
+            // Measured along other parameters than the step before's, the miss is not compared with that step's.
+            if (pins != pinsBefore) before = Double.POSITIVE_INFINITY
+            pinsBefore = pins
             val stop = when {
-                determinant <= 0.0 -> uv
+                determinant <= 0.0 || pins == Held.BOTH -> uv
                 off >= before && (was?.distanceTo(at) ?: before) < Tolerance.DEFAULT.linear -> kept
                 else -> null
             }
@@ -183,12 +209,30 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
             before = off
             kept = uv
             was = at
-            val next = held(Vec2(uv.x + (c * r - b * s) / determinant, uv.y + (a * s - b * r) / determinant))
+            val next = held(to)
             if (next == uv) return uv
             uv = next
         }
         return uv
     }
+
+    /** Which parameters a step from [at] to [to] carries out past a side [at] already stands on, to be held there. */
+    private fun pinned(at: Vec2, to: Vec2): Held {
+        val (u, v) = pinned(at.x, to.x, base.spanU, periodU) to pinned(at.y, to.y, base.spanV, periodV)
+        return when {
+            u && v -> Held.BOTH
+            u -> Held.U
+            v -> Held.V
+            else -> Held.NONE
+        }
+    }
+
+    /** The parameters a step is held in at a side: [u], [v], both or neither. */
+    private enum class Held(val u: Boolean, val v: Boolean) { NONE(false, false), U(true, false), V(false, true), BOTH(true, true) }
+
+    /** Whether a step from [at] to [to] heads out past an end of [span] that [at] already stands on, where it does not wrap. */
+    private fun pinned(at: Double, to: Double, span: ClosedFloatingPointRange<Double>, period: Double?): Boolean =
+        period == null && ((at <= span.start && to < span.start) || (at >= span.endInclusive && to > span.endInclusive))
 
     private fun held(uv: Vec2): Vec2 {
         val (spanU, spanV) = base.spanU to base.spanV

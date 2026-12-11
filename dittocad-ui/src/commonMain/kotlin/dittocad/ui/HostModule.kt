@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.isycat.editormodule.extension.DocumentContext
 import com.isycat.editormodule.extension.DocumentSnapshot
@@ -20,12 +21,9 @@ import com.isycat.editormodule.extension.EditorExtensionHost
 import com.isycat.editormodule.extension.FileDocumentType
 import com.isycat.editormodule.extension.SaveOutcome
 import com.isycat.editormodule.host.EditorProgram
-import dittocad.exchange.fileText
 import dittocad.model.document.Document
-import dittocad.model.document.DocumentFormat
 import dittocad.model.document.Part
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import toolkit.files.FileKind
 import toolkit.files.FilePath
@@ -38,16 +36,17 @@ import toolkit.ui.model.DocumentHistory
  * kept against a crash by the host, each a [Session] of [workspace], read and written as dittoCAD's own Open and Save
  * read and write them ([PartFiles]); its commands' keys and the scopes they act in, in the host's keymap ([CadKeys]).
  */
-class DittoCadModule(private val workspace: Workspace, private val quit: () -> Unit = {}) : EditorExtension {
+class DittoCadModule(private val workspace: Workspace) : EditorExtension {
     override val id = MODULE_ID
     override val name = "dittoCAD"
+    override val apiVersion = com.isycat.editormodule.extension.EditorModuleApi.VERSION
 
     override fun install(host: EditorExtensionHost) {
         // Files open as its documents where the platform gives it files; a workspace with none shows the parts it holds.
         val files = workspace.files
         if (files != null) host.files(DocumentType(workspace, files))
         // Over the host's window: dittoCAD's palette, dialogs and file picker; its tabs the host's documents.
-        host.layer { place -> HostLayer(workspace, files, place, quit) }
+        host.layer { place -> HostLayer(workspace, files, place) }
         // Its keys, each acting where it starts until made to act in any other of its scopes, the most particular first
         // (report 366); everywhere is the host's own.
         for (scope in KeyScope.entries) if (scope != KeyScope.ALL) host.keyScope(scope.host) { scope.isOn(workspace) }
@@ -55,12 +54,16 @@ class DittoCadModule(private val workspace: Workspace, private val quit: () -> U
     }
 }
 
-/** The `.dittocad` file type: a document, a project or a piece of one, opened as dittoCAD's Open opens it. */
+/**
+ * dittoCAD's file type: a document, a project or a piece of one, opened as dittoCAD's Open opens it, in each form it
+ * opens; saved as a `.dittocad`, or as STEP carrying the document, and never as a form it only reads ([imports]).
+ */
 class DocumentType(private val workspace: Workspace, private val files: PartFiles) : FileDocumentType {
     override val id = TYPE_ID
     override val name: String get() = Language.spoken.dittocadParts()
     override val icon: ImageVector = Icons.Outlined.ViewInAr
-    override val extensions = listOf(FileForm.PART.extension)
+    override val extensions = FileForm.SAVED_AS_EXTENSIONS
+    override val imports = FileForm.OPENED - extensions.toSet()
 
     override suspend fun open(context: DocumentContext, file: FilePath): EditorDocument {
         val opened = OpenedFile.of(file.name, context.files.read(file), file.shown)
@@ -70,19 +73,17 @@ class DocumentType(private val workspace: Workspace, private val files: PartFile
             } catch (unreadable: FileFailure) {
                 throw IllegalArgumentException(unreadable.message, unreadable)
             }
-        }
-        return HostedDocument(context, workspace, files, session, file)
+        } ?: throw kotlinx.coroutines.CancellationException("${file.name} was not opened: the user cancelled")
+        // A file read for its geometry alone, or imported, is saved where the user says, never over what was read.
+        val saved = session.place?.let(FilePath::of)
+        return HostedDocument(context, workspace, files, session, saved ?: untitledFile(context, session))
     }
 
     override fun new(context: DocumentContext): EditorDocument {
-        val session = Session(Part(), untitledTitle(), evaluations = workspace.evaluations)
-        return HostedDocument(
-            context,
-            workspace,
-            files,
-            session,
-            (context.workspace ?: FilePath.of("/")).resolve("${session.title}.$EXTENSION"),
-        )
+        val session = workspace.newSession()
+        // One of the window's documents at once, so the next made is named apart from it.
+        return HostedDocument(context, workspace, files, session, untitledFile(context, session))
+            .also { workspace.open(Tab.Part(session), told = false) }
     }
 
     /**
@@ -90,15 +91,15 @@ class DocumentType(private val workspace: Workspace, private val files: PartFile
      * or to an empty document where it was never saved.
      */
     override suspend fun recover(context: DocumentContext, copy: FilePath, file: FilePath?): EditorDocument {
-        val kept = DocumentFormat.decode(fileText(context.files.read(copy)))
+        val kept = onInterface(context) { files.keptDocument(OpenedFile.of(copy.name, context.files.read(copy), null)) }
         val saved = file?.takeIf {
             context.files.kind(it) == FileKind.FILE
         }?.let { OpenedFile.of(it.name, context.files.read(it), it.shown) }
         val session = onInterface(context) {
-            (saved?.let { files.sessionOf(it) } ?: Session(Part(), untitledTitle(), evaluations = workspace.evaluations))
+            (saved?.let { files.sessionOf(it, kept = true) } ?: Session(Part(), untitledTitle(), evaluations = workspace.evaluations))
                 .also { it.changeDocument(kept) }
         }
-        return HostedDocument(context, workspace, files, session, file ?: copy.sibling("${session.title}.$EXTENSION"))
+        return HostedDocument(context, workspace, files, session, file ?: untitledFile(context, session))
     }
 
     private fun untitledTitle(): String = Language.spoken.untitled()
@@ -110,8 +111,8 @@ class DocumentType(private val workspace: Workspace, private val files: PartFile
 
 /**
  * [session] as a document of the host: its tab's title and whether it has changes its file does not hold are the
- * session's; Save, Save as and the copies kept against a crash write it as one `.dittocad` file ([snapshot]), and a
- * project or a piece of one is saved with its project, as dittoCAD's Save saves it ([saveAndWait]). The host's undo,
+ * session's; Save and Save as write it in the form its file's name says, the document whole, and the copies kept
+ * against a crash as a `.dittocad` ([snapshot]); a project or a piece of one is saved with its project, as dittoCAD's Save saves it ([saveAndWait]). The host's undo,
  * redo and History are the session's own history ([SessionHistory]).
  */
 class HostedDocument(
@@ -137,10 +138,6 @@ class HostedDocument(
     override val dirty: Boolean get() = changed.value
     override val undo: DocumentHistory = SessionHistory(session)
 
-    override fun save() {
-        context.scope.launch { saveAndWait() }
-    }
-
     override suspend fun saveAndWait(): SaveOutcome = try {
         if (files?.saveNow(session) == true) SaveOutcome.Saved else SaveOutcome.NotSaved(Language.spoken.nameWasNotSaved(session.title))
     } catch (failed: FileFailure) {
@@ -148,20 +145,28 @@ class HostedDocument(
     }
 
     // A project's file, or a piece of one, is written with the rest of its project, as Save writes it ([saveAndWait]).
-    override fun snapshot(): DocumentSnapshot? = if (files == null || files.inProject(session.place)) {
+    override fun snapshot(): DocumentSnapshot? = if (files == null || session.place in files.inProjects) {
         null
     } else {
-        DocumentText(session.document, DocumentFormat.encode(session.saving())) { taken, to ->
+        DocumentWritten(session.document, session.saving(), session.title) { taken, to ->
             file = to
             session.markSaved(to.nameWithoutExtension, to.shown, taken)
+            files.remember(to.shown)
         }
     }
 
+    // Kept composed while the start or another tab shows: coming back to it composed and laid its whole screen out anew,
+    // a frame of 18 to 30 ms on the RC buggy (PERF-18).
+    override val keptComposed: Boolean get() = true
+
     @Composable
-    override fun Content(modifier: Modifier) = DittoKeyed(workspace, modifier, hosted = true) {
-        Column(Modifier.fillMaxSize()) {
-            FileTypesBar(workspace.fileTypes)
-            KeptPartScreen(workspace, session, shown = true)
+    override fun Content(modifier: Modifier) {
+        val shown = com.isycat.editormodule.extension.LocalDocumentShown.current
+        DittoKeyed(workspace, modifier, hosted = true, shown = shown) {
+            Column(Modifier.fillMaxSize()) {
+                FileTypesBar(workspace.fileTypes)
+                KeptPartScreen(workspace, session, shown)
+            }
         }
     }
 
@@ -171,8 +176,12 @@ class HostedDocument(
     /** Closed in the host: its tab goes, its drawings' with it. */
     override fun close() = workspace.close(Tab.Part(session), told = false)
 
-    /** Keys nothing in the window took reach dittoCAD's keymap, as they reached its own window's ([handleKey]). */
-    override fun keyLeft(event: androidx.compose.ui.input.key.KeyEvent): Boolean = handleKey(workspace, event)
+    /**
+     * Keys nothing in the window took reach dittoCAD's keymap, as they reached its own window's ([handleKey]); one its
+     * content heard and left already is not run again.
+     */
+    override fun keyLeft(event: androidx.compose.ui.input.key.KeyEvent): Boolean =
+        !workspace.heardKeys.had(event) && handleKey(workspace, event)
 }
 
 /**
@@ -186,7 +195,7 @@ class HostedDrawing(private val workspace: Workspace, private val part: HostedDo
     override val undo: DocumentHistory = part.undo
 
     // Saved with its part, whose document it is.
-    override fun save() = part.save()
+    override suspend fun saveAndWait(): SaveOutcome = part.saveAndWait()
 
     override val savesByItself: Boolean get() = true
 
@@ -200,7 +209,26 @@ class HostedDrawing(private val workspace: Workspace, private val part: HostedDo
 
     override fun close() = workspace.close(tab, told = false)
 
-    override fun keyLeft(event: androidx.compose.ui.input.key.KeyEvent): Boolean = handleKey(workspace, event)
+    override fun keyLeft(event: androidx.compose.ui.input.key.KeyEvent): Boolean =
+        !workspace.heardKeys.had(event) && handleKey(workspace, event)
+}
+
+/**
+ * A file being read ([tab]) as a document of the host, in a tab of its own from the moment it is asked for, which its
+ * document takes the place of once read ([Workspace.replace]): nothing to save or undo, its reading shown over it.
+ */
+class HostedReading(private val workspace: Workspace, val tab: Tab.Reading, override val file: FilePath) : EditorDocument {
+    override val untitled: Boolean get() = true
+    override val title: String get() = tab.name
+    override val dirty: Boolean get() = false
+    override val undo: DocumentHistory? get() = null
+
+    @Composable
+    override fun Content(modifier: Modifier) = DittoKeyed(workspace, modifier, hosted = true) {
+        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize())
+    }
+
+    override fun close() = workspace.close(tab, told = false)
 }
 
 /**
@@ -209,7 +237,7 @@ class HostedDrawing(private val workspace: Workspace, private val part: HostedDo
  * document do, become documents of the host as they are shown.
  */
 @Composable
-private fun HostLayer(workspace: Workspace, files: PartFiles?, place: com.isycat.editormodule.extension.PanelPlace, quit: () -> Unit) {
+private fun HostLayer(workspace: Workspace, files: PartFiles?, place: com.isycat.editormodule.extension.PanelPlace) {
     val context = place.documents
     val link = androidx.compose.runtime.remember(workspace, context) { HostLink(workspace, files, context) }
     androidx.compose.runtime.DisposableEffect(link) {
@@ -235,24 +263,23 @@ private fun HostLayer(workspace: Workspace, files: PartFiles?, place: com.isycat
     DittoLocals(workspace) {
         // Whether its palette or a dialog has the keyboard, which a document's keyboard home then leaves there.
         val keys = Modifier.fillMaxSize().onFocusChanged { workspace.keysInLayer = it.hasFocus }
-        androidx.compose.foundation.layout.Box(keys) { DittoLayers(workspace, quit) }
+        androidx.compose.foundation.layout.Box(keys) { DittoLayers(workspace) }
     }
 }
 
 /** The host's documents as dittoCAD's tabs: each part's and drawing's tab a document of the host's. */
-private class HostLink(private val workspace: Workspace, private val files: PartFiles?, private val context: DocumentContext) : HostTabs {
+internal class HostLink(private val workspace: Workspace, private val files: PartFiles?, private val context: DocumentContext) : HostTabs {
     private val documents = HashMap<Tab, EditorDocument>()
 
     /** The tab [document] shows; the start page where none is in front. */
     fun tabOf(document: EditorDocument?): Tab = when (document) {
         is HostedDocument -> Tab.Part(document.session).also { documents[it] = document }
         is HostedDrawing -> document.tab.also { documents[it] = document }
+        is HostedReading -> document.tab.also { documents[it] = document }
         else -> Tab.Start
     }
 
     override fun quickSearch() = context.quickSearch()
-
-    override fun runWindowKey(pressed: toolkit.appshell.keys.KeyChord) = context.runWindowKey(pressed)
 
     override fun openPreferences(page: String?) = context.openPreferences(page)
 
@@ -264,14 +291,29 @@ private class HostLink(private val workspace: Workspace, private val files: Part
         context.show(document)
     }
 
+    override fun replace(tab: Tab, with: Tab) {
+        val replaced = documents.remove(tab)
+        val document = documents[with] ?: made(with) ?: return
+        if (replaced != null) context.replace(replaced, document) else context.show(document)
+        // The host shows what takes a tab's place; the tab in front stays so where that was another.
+        if (workspace.shown != with) show(workspace.shown)
+    }
+
     override fun close(tab: Tab) {
-        val document = documents.remove(tab) ?: return
-        context.close(document)
-        // A part's drawings close with it.
-        if (tab is Tab.Part) {
-            documents.keys.filter { it is Tab.Drawing && it.session == tab.session }.forEach { drawing ->
-                documents.remove(drawing)?.let(context::close)
-            }
+        documents.remove(tab)?.let(context::close)
+        closeDrawingsOf(tab)
+    }
+
+    override fun closed(tab: Tab) {
+        documents.remove(tab)
+        closeDrawingsOf(tab)
+    }
+
+    /** A part's drawings close with it. */
+    private fun closeDrawingsOf(tab: Tab) {
+        if (tab !is Tab.Part) return
+        documents.keys.filter { it is Tab.Drawing && it.session == tab.session }.forEach { drawing ->
+            documents.remove(drawing)?.let(context::close)
         }
     }
 
@@ -281,23 +323,47 @@ private class HostLink(private val workspace: Workspace, private val files: Part
             workspace,
             files,
             tab.session,
-            tab.session.place?.let {
-                FilePath.of(it)
-            } ?: (context.workspace ?: FilePath.of("/")).resolve("${tab.session.title}.$EXTENSION"),
+            tab.session.place?.let(FilePath::of) ?: untitledFile(context, tab.session),
         )
         is Tab.Drawing -> (documents[Tab.Part(tab.session)] as? HostedDocument ?: made(Tab.Part(tab.session)) as HostedDocument?)
             ?.let { HostedDrawing(workspace, it, tab) }
+        is Tab.Reading -> HostedReading(workspace, tab, untitledFile(context, tab.name))
         else -> null
     }?.also { documents[tab] = it }
 }
 
-/** A document's file as it stood, [taken], its [text] written whole; [saved] told once Save or Save as wrote it. */
-private class DocumentText(private val taken: Document, private val text: String, private val saved: (Document, FilePath) -> Unit) :
-    DocumentSnapshot {
-    override suspend fun write(files: FileStore, file: FilePath) = files.write(file, text.encodeToByteArray())
+/**
+ * A document's file as it stood, [taken], [saving] written whole in the form the file it is written to names, as STEP
+ * carrying the document where that is STEP ([documentBytes]); [saved] told once Save or Save as wrote it. What
+ * STEP leaves out of the geometry is [said].
+ */
+private class DocumentWritten(
+    private val taken: Document,
+    private val saving: Document,
+    private val title: String,
+    private val saved: (Document, FilePath) -> Unit,
+) : DocumentSnapshot {
+    override var said: String? = null
+        private set
+
+    override suspend fun write(files: FileStore, file: FilePath) {
+        val (bytes, losses) = try {
+            documentBytes(saving, title, FileForm.of(file.name))
+        } catch (failed: FileFailure) {
+            throw IllegalStateException(failed.message, failed)
+        }
+        files.write(file, bytes)
+        said = losses.takeIf { it.isNotEmpty() }?.joinToString("; ", prefix = "$title: ")
+    }
 
     override fun savedAs(file: FilePath) = saved(taken, file)
 }
+
+/** Where a document not yet saved is suggested to be saved: in the workspace's folder, as a `.dittocad` named as it is. */
+private fun untitledFile(context: DocumentContext, session: Session): FilePath = untitledFile(context, session.title)
+
+private fun untitledFile(context: DocumentContext, title: String): FilePath =
+    (context.workspace ?: FilePath.of("/")).resolve("$title.$EXTENSION")
 
 private const val MODULE_ID = "dittocad"
 private const val TYPE_ID = "dittocad.document"
@@ -306,26 +372,48 @@ private val EXTENSION: String get() = FileForm.PART.extension
 /**
  * dittoCAD as a program of the editor module host, kept as [id], showing [workspace] once it is made: its menu's rows take
  * letters (docs/ux-standards.md §4), undo and redo list their steps, quick search is dittoCAD's palette, finding what the
- * host's would besides, and the mouse's side buttons step back and forward over the host's bar as over the model.
+ * host's would besides, and the mouse's side buttons step back and forward over the host's bar as over the model. Its
+ * start page shows the app's [icon], where the platform has one.
  */
-fun dittoProgram(id: String, workspace: () -> Workspace): EditorProgram = EditorProgram(
+fun dittoProgram(id: String, icon: @Composable () -> Painter? = { null }, workspace: () -> Workspace): EditorProgram = EditorProgram(
     id = id,
     name = APP_NAME,
     menuLetters = true,
     undoSteps = true,
+    // New, Ctrl+N and the tab bar's + make a new part at once.
+    newMakesDocument = true,
+    // Its documents share the one model surface its window draws: a tab pulled off the bar stays in the window.
+    tearsOff = false,
+    standardKeys = CadKeys.HOST_STANDARD,
     search = { found -> workspace().openPalette(found) },
     sideButton = { _, back -> true.also { workspace().stepBy(back) } },
     pages = { dittoPreferencesPages(workspace()) },
-) { DittoStart(workspace()) }
+) { DittoStart(workspace(), icon()) }
+
+/**
+ * The host's settings for [program], kept in [store] (none where nothing is kept): its keymap, bound as [program]'s
+ * standard scheme says, and dittoCAD's panels over its documents. The desktop and the browser each run with these.
+ */
+fun dittoHostSettings(
+    store: toolkit.files.Preferences?,
+    program: EditorProgram,
+): com.isycat.editormodule.host.HostSettings<com.isycat.editormodule.Command> = com.isycat.editormodule.host.HostSettings(
+    store,
+    com.isycat.editormodule.Command.STANDARD,
+    program.keyScopes,
+    program.mainView,
+    standard = program.standardKeys,
+    overPanels = dittoPanels(store),
+)
 
 /**
  * dittoCAD's start page as the host's start, shown where no document is in front: keys reach dittoCAD's keymap from it
  * as from a document ([DittoKeyed]), and the offer to open its files stands across its top.
  */
 @Composable
-fun DittoStart(workspace: Workspace) = DittoKeyed(workspace, Modifier.fillMaxSize(), hosted = true) {
+fun DittoStart(workspace: Workspace, icon: Painter?) = DittoKeyed(workspace, Modifier.fillMaxSize(), hosted = true) {
     Column(Modifier.fillMaxSize()) {
         FileTypesBar(workspace.fileTypes)
-        StartPage(workspace, Modifier.weight(1f))
+        StartPage(workspace, icon, Modifier.weight(1f))
     }
 }

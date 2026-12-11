@@ -132,6 +132,12 @@ static class Portable {
         var argv = new List<string> { Path.Combine(bin, "java.exe") };
         argv.Add("-Djava.library.path=" + string.Join(";", new[] { bin, Path.Combine(home, "native"), system, windows, Environment.GetEnvironmentVariable("PATH") ?? "" }));
         argv.Add("-Ddittocad.exe=" + exe);
+        // The exe names itself as the toolkit's launchers do (toolkit.shell.Launcher): the launcher, and the single file
+        // whose own process the Java runs in. What starts the app again starts this exe with the app's arguments alone,
+        // as a window check does on a private desktop (toolkit.ui.host.PrivateDesktop); unnamed, the toolkit took the
+        // exe for a java.exe and gave it Java's options as the app's, and the check hung with no GPU context.
+        argv.Add("-Djpackage.app-path=" + exe);
+        Environment.SetEnvironmentVariable("TOOLKIT_SINGLE_FILE", exe);
         argv.AddRange(options);
         argv.Add(main);
         argv.AddRange(args);

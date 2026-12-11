@@ -158,6 +158,9 @@ internal fun UiRun.sideFaceDrag(): String {
     if (!settles("the side's inspector") { "Area" in inspectorTexts() }) {
         fail("$name: the box's side picked shows no Area (picked ${session.view.selection})")
     }
+    // The inspector's rows once all it shows of the side has come, not as soon as its Area has: rows that come after it,
+    // as the window's thread gets round to them, were counted as the drag's on a loaded machine and passed alone.
+    idle("the side's inspector")
     val extrusions = listOf("Type", "Profile", "Rectangle", "Extrusion").filter { it in inspectorTexts() }
     if (extrusions.isNotEmpty()) fail("$name: a side face's inspector shows the extrusion's $extrusions")
     val before = inspectorTexts().filterNot(::measured)
