@@ -9,7 +9,6 @@ import androidx.compose.runtime.setValue
 import com.isycat.editormodule.Command
 import com.isycat.editormodule.Log
 import com.isycat.editormodule.frame.EditorWindow
-import com.isycat.editormodule.frame.LayerWindows
 import com.isycat.editormodule.frame.SystemDialogs
 import com.isycat.editormodule.frame.rememberHostSearch
 import com.isycat.editormodule.host.DesktopHost
@@ -65,12 +64,13 @@ fun DittoScreen(workspace: Workspace) {
             EditorWindow(
                 state,
                 program,
-                LayerWindows,
+                remember(workspace) { DittoWindows(workspace) },
                 keys,
                 composeKeys = true,
                 search = search,
                 searching = searching,
                 onSearched = { searching = false },
+                onPreviewKey = workspace::reportKey,
             )
         }
     }

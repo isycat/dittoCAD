@@ -177,23 +177,32 @@ internal val Edge.box: Aabb
     get() = boxKept ?: ((curve as? IntersectionCurve)?.takeIf { start <= end }?.boxOver(start..end) ?: bounds).also { boxKept = it }
 
 /**
- * Whether [this] edge comes within [margin] of [box]: where its curve is a line, a circle or an ellipse, whose pieces'
+ * Whether [this] edge comes within [margin] of a box: where its curve is a line, a circle or an ellipse, whose pieces'
  * boxes are told in closed form and shrink to their points ([boxOver]), by halving its parameters while a piece's box
- * meets [box] without lying within it, down to pieces no wider than [margin]; otherwise by its own [box]. A long edge
- * whose box holds many small things passes near few of them, as a round plate's rim does its holes.
+ * meets the box without lying within it, down to pieces no wider than [margin]; otherwise by its own [box]. A long edge
+ * whose box holds many small things passes near few of them, as a round plate's rim does its holes. Each piece's box
+ * is worked out once for every box asked, as a box tree's nodes are asked going down it.
  */
-internal fun Edge.reaches(box: Aabb, margin: Double): Boolean {
-    if (!this.box.overlaps(box, margin)) return false
-    val near = box.grown(margin)
-    if (this.box.within(near) || !curve.halvedInBoxes) return true
-    fun within(from: Double, to: Double): Boolean {
-        val piece = checkNotNull(curve.boxOver(from..to)) { "a line's, a circle's and an ellipse's pieces have boxes" }
-        if (!piece.overlaps(near)) return false
-        if (piece.within(near) || piece.size.length <= margin) return true
-        val middle = (from + to) / 2
-        return within(from, middle) || within(middle, to)
+internal fun Edge.reaching(margin: Double): (Aabb) -> Boolean {
+    val whole = box
+    if (!curve.halvedInBoxes) return { whole.overlaps(it, margin) }
+    val root = Piece(curve, minOf(start, end), maxOf(start, end))
+    return { box ->
+        val near = box.grown(margin)
+        whole.overlaps(near) && (whole.within(near) || root.meets(near, margin))
     }
-    return within(minOf(start, end), maxOf(start, end))
+}
+
+/** A piece of a curve from [from] to [to], its box and its halves worked out when first asked. */
+private class Piece(private val curve: Curve, private val from: Double, private val to: Double) {
+    private val box: Aabb by lazy(LazyThreadSafetyMode.NONE) {
+        checkNotNull(curve.boxOver(from..to)) { "a line's, a circle's and an ellipse's pieces have boxes" }
+    }
+    private val low: Piece by lazy(LazyThreadSafetyMode.NONE) { Piece(curve, from, (from + to) / 2) }
+    private val high: Piece by lazy(LazyThreadSafetyMode.NONE) { Piece(curve, (from + to) / 2, to) }
+
+    fun meets(near: Aabb, margin: Double): Boolean = box.overlaps(near) &&
+        (box.within(near) || box.size.length <= margin || low.meets(near, margin) || high.meets(near, margin))
 }
 
 /** Whether this curve's pieces have boxes told in closed form that shrink to their points as they are halved ([boxOver]). */

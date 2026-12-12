@@ -44,6 +44,10 @@ object MoveWork {
     var neighboursCarried: Long = 0L
         internal set
 
+    /** How many faces have been asked whether they are carried as a second ring along the faces a moved face carries. */
+    var secondRingsAsked: Long = 0L
+        internal set
+
     /**
      * How many times an edge of a face carried along a face moved could not be fitted as the face goes there: each such
      * fit tries every halving of the curve's pieces before it says so.

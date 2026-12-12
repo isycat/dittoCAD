@@ -1,11 +1,13 @@
 package dittocad.ui
 
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
@@ -73,7 +75,8 @@ val DittoMenuColours = menuColoursOf(DittoColorScheme)
 
 /**
  * The theme: the colours, the shapes, every text style in the title bar's bundled Roboto, and the platform's menus in
- * the app's menu colours.
+ * the app's menu colours. Text and icons that name no colour are drawn in the theme's text colour wherever they stand,
+ * as on a page of the host's Preferences, which has no surface of dittoCAD's under it to say one.
  */
 @Composable
 fun DittoTheme(content: @Composable () -> Unit) {
@@ -81,7 +84,9 @@ fun DittoTheme(content: @Composable () -> Unit) {
     val family = TitleBarDefaults.fontFamily()
     val typography = remember(family) { Typography().inFamily(family) }
     MaterialTheme(colorScheme = DittoColorScheme, shapes = DittoShapes, typography = typography) {
-        PlatformMenus(DittoMenuColours, content)
+        CompositionLocalProvider(LocalContentColor provides DittoColorScheme.onSurface) {
+            PlatformMenus(DittoMenuColours, content)
+        }
     }
 }
 
@@ -123,7 +128,7 @@ val DittoHostColors = toolkit.ui.EditorColors(
  */
 @Composable
 fun DittoOnHost(content: @Composable () -> Unit) {
-    androidx.compose.runtime.CompositionLocalProvider(toolkit.ui.LocalColors provides DittoHostColors) {
+    CompositionLocalProvider(toolkit.ui.LocalColors provides DittoHostColors) {
         DittoTheme(content)
     }
 }

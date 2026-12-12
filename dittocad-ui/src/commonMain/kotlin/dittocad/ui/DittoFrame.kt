@@ -45,7 +45,14 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import com.isycat.compose.components.CommandPalette
 import com.isycat.compose.components.DialogAnswer
 import com.isycat.compose.components.PaletteItem
@@ -219,12 +226,29 @@ fun BoxScope.DittoLayers(workspace: Workspace) {
     if (workspace.paletteOpen) Palette(workspace)
     workspace.exporting?.let { exporting -> ExportDialog(workspace, exporting) }
     workspace.reporting?.let { reporting ->
-        reporting.draft?.let { BugReportDialog(reporting, it, workspace::runMarkupKeys) }
+        reporting.draft?.let { draft ->
+            // A layer of its own over everything, a host's dialog such as Preferences too: the newest layer is on top.
+            Popup(popupPositionProvider = WindowOrigin, properties = PopupProperties(focusable = true)) {
+                Box(Modifier.onKeyEvent { handleKey(workspace, it) }) {
+                    BugReportDialog(reporting, draft, workspace::runMarkupKeys)
+                }
+            }
+        }
     }
     workspace.stepOpenings.asking?.let { StepOpeningDialog(it) }
     workspace.closing?.let { tab -> ClosingDialog(workspace, tab) }
     // Over everything else: what is asked of the files waits on it.
     workspace.FilePickerShown()
+}
+
+/** A popup laid out from the window's own top left corner, whatever it is opened from. */
+private object WindowOrigin : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ) = IntOffset.Zero
 }
 
 /**

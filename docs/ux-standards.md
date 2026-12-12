@@ -211,7 +211,9 @@ the colours a program provides around it (host 0.12.2 and later). `OwnLookOnHost
 colours shows in the window, on the start page, with a part in front or with Preferences open. The browser's page is
 the same: it shows the host's editor (`BrowserEditor`) inside `DittoOnHost`, and no place in dittoCAD calls the host's
 own runners (`runEditor`, `runBrowserEditor`), which would draw it in the host's look alone; `OwnLookOnHostTest` checks
-every place that shows the host's editor. Preferences, the host's
+every place that shows the host's editor. Text and icons that name no colour take the theme's text colour wherever
+they stand (`DittoTheme`), so a page with no surface of dittoCAD's under it never reads black on dark:
+`PreferencesWindowTest` reads every text on every page. Preferences, the host's
 for every app, lists its pages down a rail at the left, each with its icon and whole title, never as tabs across the
 top (host 0.12.3, `PreferencesRailTest`).
 
@@ -813,10 +815,10 @@ Already built, each held by its test:
 - The view menu (the eye at the status line's end) holds how the view looks now: the projection, ortho when face-on,
   what the view orbits about (also in Settings, View: the owner wants it at hand, 2026-11-19), the grid and Reset view.
   Orbit around offers Selection, Cursor and View in that order, each falling back to the next: nothing selected, the
-  view turns about what is under the pointer; over nothing, about the origin of what is opened (the world's, an
-  assembly's or a part's) where it is in view, turning about the world's vertical through it as a turntable, never
-  rolled (owner, 2026-11-26); else about the point of the model drawn nearest the pointer (owner, 2026-11-24); with
-  nothing drawn, about the view's centre. What it turns about is looked for once, as the turn starts, never with each
+  view turns about what is under the pointer; over nothing, about whichever is drawn nearer the pointer of the point
+  of the model drawn nearest it (owner, 2026-11-24) and the origin of what is opened (the world's, an assembly's or a
+  part's) where it is in view (owner, 2026-11-26), so a turn started beside the model turns about the model; always as
+  a turntable about the world's vertical, never rolled; with neither, about the view's centre. What it turns about is looked for once, as the turn starts, never with each
   move, and costs the same however large the model (OrbitAboutTest, OrbitPivotWorkTest, PointerRateWorkTest).
 - **The view has no hidden state** (2026-11-20). How the view behaves hangs only on where the eye is, which way it
   looks, and what it actually sees, never on how it was come to. The view's centre, which it orbits about and the view
@@ -843,7 +845,10 @@ Already built, each held by its test:
   up at from below included, and the model hides it only where the model is nearer: GridPictureTest.
   Every other preference kept between runs (which sizes a face shows, when handles show, edge smoothing, selection
   through objects) is in Settings, View, and not in the menu (report 499): WindowContentTest, ViewSettingsTest.
-- F12 (Report a bug) takes a screenshot of the window's own pixels, before anything opens over it, then a dialog shows
+- F12 (Report a bug) works from anywhere: whatever has the keyboard, a field being typed in too, in Preferences and
+  the host's other dialogs, and the report opens over them (`PreferencesWindowTest`); only a keys page recording a new
+  key takes it for itself.
+  It takes a screenshot of the window's own pixels, before anything opens over it, then a dialog shows
   it to mark up, with the description field already taking the keys; Ctrl+Enter saves, Escape closes. Its bar holds
   the markup tools, one letter each while a report is open (the **In a bug report** key scope, narrowest of all): select
   (S), crop (C), pen (P), highlighter (H), arrow (A), rectangle (R), ellipse (E), text (T), pixelate (X) and redact

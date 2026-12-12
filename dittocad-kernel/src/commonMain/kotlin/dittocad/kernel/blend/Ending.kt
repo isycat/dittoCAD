@@ -19,6 +19,7 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.branchThrough
 import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.curveSurfaceNearest
@@ -158,7 +159,7 @@ private fun Corners.thirdFaceEnd(vertex: Vertex, ending: Ending, turns: List<Tur
     val (across, ends) = endsOn(z, vertex, ending, smooth?.let { it to between(it, z) }, past)
     overCrease(vertex, ending, turns, z, ends)?.let { return it }
     val cap = along(
-        across ?: capCurve(ending, z.surface, ends.getValue(ending.first).position to ends.getValue(ending.second).position, tolerance),
+        across ?: capCurve(ending, z, ends.getValue(ending.first).position to ends.getValue(ending.second).position, tolerance),
         ends.getValue(ending.first),
         ends.getValue(ending.second),
         near,
@@ -293,8 +294,8 @@ private fun Corners.overCreaseJoint(vertex: Vertex, ending: Ending, z: Face, cre
     if (onF == null || onK == null) return null
     val other = if (f === ending.first) ending.second else ending.first
     val (atF, atK) = Vertex(onF) to Vertex(onK)
-    val onZ = along(capCurve(ending, z.surface, atOther.position to onK, tolerance), atOther, atK, vertex.position)
-    val onW = along(capCurve(ending, w.surface, onK to onF, tolerance), atK, atF, far.position)
+    val onZ = along(capCurve(ending, z, atOther.position to onK, tolerance), atOther, atK, vertex.position)
+    val onW = along(capCurve(ending, w, onK to onF, tolerance), atK, atF, far.position)
     return Joint(
         ends = mapOf(onOther),
         contacts = mapOf((ending.edge to other) to atOther, (ending.edge to f) to atF),
@@ -381,7 +382,7 @@ private fun fannedEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, toleran
     val cuts = fan.mapIndexed { index, (face, _) ->
         face to
             along(
-                capCurve(ending, face.surface, points[index].position to points[index + 1].position, tolerance),
+                capCurve(ending, face, points[index].position to points[index + 1].position, tolerance),
                 points[index],
                 points[
                     index +
@@ -416,7 +417,7 @@ private fun heldEnd(vertex: Vertex, ending: Ending, cut: Pair<Face, Edge>, own: 
         val apart = listOf(onNear, onFar).all { it.position.distanceTo(at) > tolerance.linear }
         val through = listOf(at, onFar.position).all { meeting.point(meeting.parameter(it)).distanceTo(it) <= tolerance.linear }
         if (apart && through) {
-            val cap = along(capCurve(ending, cutter.surface, onNear.position to onFar.position, tolerance), onNear, onFar, at)
+            val cap = along(capCurve(ending, cutter, onNear.position to onFar.position, tolerance), onNear, onFar, at)
             val side = along(meeting, vertex, onFar, at)
             Joint(
                 ends = mapOf(edge to onNear),
@@ -454,7 +455,7 @@ internal fun Corners.heldPair(vertex: Vertex, a: Ending, b: Ending, turns: List<
             val meeting = Vertex(top)
             val feet = sides.map { (side, _) -> side to Vertex(side.third) }
             val caps = feet.map { (side, foot) ->
-                side.first.edge to along(capCurve(side.first, cutter.surface, foot.position to top, tolerance), foot, meeting, at)
+                side.first.edge to along(capCurve(side.first, cutter, foot.position to top, tolerance), foot, meeting, at)
             }
             Joint(
                 ends = feet.associate { (side, foot) -> between(turns, side.second, cutter) to foot },
@@ -553,12 +554,30 @@ private fun beyond(face: Face, point: Vec3, tolerance: Tolerance): Boolean {
  * Where a blend's surface is cut by the face it ends on, between its contacts' [ends] there: a canal's across its circles,
  * since nothing is proven to cross it yet; others where the surfaces meet.
  */
-private fun capCurve(ending: Ending, cutter: Surface, ends: Pair<Vec3, Vec3>, tolerance: Tolerance): Curve {
+private fun capCurve(ending: Ending, cutter: Face, ends: Pair<Vec3, Vec3>, tolerance: Tolerance): Curve {
     val canal = (ending.surface as? Pipe)?.takeIf { it.varies }
-        ?: return sectionNear(ending.surface, cutter, ends.first, ending.size, tolerance, ends.toList())
+        ?: return sectionNear(ending.surface, cutter.surface, ends.first, ending.size, tolerance, ends.toList())
+            .let { shortWayRound(it, cutter, ends.toList(), tolerance) }
     val from = canal.parameters(ends.first).y
     val to = from + wrapped(canal.parameters(ends.second).y - from, -PI, TWO_PI)
-    return SectionAcross(canal, cutter, canal.spine.parameter(ends.first), from, to)
+    return SectionAcross(canal, cutter.surface, canal.spine.parameter(ends.first), from, to)
+}
+
+/**
+ * [cap], or where it is a branch that leaves a touching point and comes back to it with one of [ends] there, the part
+ * of it from that point to the other end without coming back, where that part's middle lies within [cutter]'s box and
+ * the way round the loop's does not: the point lies at both ends of the branch, and the cap's edge could take either.
+ */
+private fun shortWayRound(cap: Curve, cutter: Face, ends: List<Vec3>, tolerance: Tolerance): Curve {
+    val branch = cap as? TouchingBranch ?: return cap
+    val opened = branch.openedAtItsTouch(ends, tolerance) ?: return cap
+    val other = ends.maxBy { opened.parameter(it) }
+    val at = opened.parameter(other)
+    if (opened.point(at).distanceTo(other) > tolerance.linear) return cap
+    val box = cutter.bounds.grown(tolerance.linear)
+    // Each way is judged by the point halfway along it.
+    val keeps = { from: Double, to: Double -> box.contains(branch.point((from + to) / 2)) }
+    return opened.takeIf { keeps(0.0, at) && !keeps(at, branch.span) } ?: cap
 }
 
 /** Where [curve] crosses [surface] nearest [near], past it the way [onward] where that is given. */

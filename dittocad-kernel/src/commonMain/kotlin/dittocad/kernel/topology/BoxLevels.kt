@@ -58,11 +58,11 @@ internal fun Body.facesMeeting(box: Aabb, margin: Double): List<Face> =
     faceLevelsHeld.value.meeting(box, margin) { holds(it) }.sortedWith(inBodyOrder)
 
 /**
- * The faces whose [box] [edge] comes within [margin] of ([Edge.reaches]), in the body's order: a node of the trees the
+ * The faces whose [box] [edge] comes within [margin] of ([Edge.reaching]), in the body's order: a node of the trees the
  * edge passes clear of is not gone into, so a long edge is asked only about the faces along it.
  */
 internal fun Body.facesReached(edge: Edge, margin: Double): List<Face> =
-    faceLevelsHeld.value.where({ edge.reaches(it, margin) }) { holds(it) }.sortedWith(inBodyOrder)
+    edge.reaching(margin).let { reaches -> faceLevelsHeld.value.where(reaches) { holds(it) }.sortedWith(inBodyOrder) }
 
 /** The edges whose [box] meets [box] within [margin], in the body's order of edges. */
 internal fun Body.edgesMeeting(box: Aabb, margin: Double): List<Edge> =

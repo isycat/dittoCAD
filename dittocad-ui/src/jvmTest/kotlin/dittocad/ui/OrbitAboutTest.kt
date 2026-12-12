@@ -2,6 +2,9 @@ package dittocad.ui
 
 import androidx.compose.ui.geometry.Offset
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.Part
+import dittocad.model.document.ProfileDefinition
 import dittocad.viewport.Camera
 import dittocad.viewport.Picking
 import dittocad.viewport.Projection
@@ -78,12 +81,14 @@ class OrbitAboutTest {
     }
 
     /**
-     * The pointer over no volume, with the origin out of view, turns the view about the point of the model drawn nearest
-     * it (owner, 2026-11-24), not the view's centre: found nearest first in the trees of the model's edges, a few looks
-     * whatever the model's size.
+     * The pointer over no volume but nearer the model than the origin turns the view about the point of the model drawn
+     * nearest it, not the origin, though the origin is in view, nor the view's centre: found nearest first in the trees
+     * of the model's edges, a few looks whatever the model's size.
      */
     @Test
     fun theCursorBesideTheModelTurnsAboutTheNearestPointOfIt() {
+        val origin = pixel(Vec3.ZERO)
+        assertTrue(origin.x in 0f..size.first.toFloat() && origin.y in 0f..size.second.toFloat(), "the origin is in view")
         val middle = sample.scene.bodies.map { it.body.bounds }.reduce { a, b -> a.union(b) }.center
         // The model's corner drawn furthest from its middle: on its outline, nothing beyond it.
         val corner = sample.scene.corners.map { it.second }.maxBy { (pixel(it) - pixel(middle)).getDistance() }
@@ -91,7 +96,9 @@ class OrbitAboutTest {
         val beside = pixel(corner) + away * BESIDE
         val ray = sample.view.camera.ray(beside.x.toDouble(), beside.y.toDouble(), size.first, size.second)
         assertEquals(null, aim.picking.hitAt(ray), "the pointer is over no volume")
-        val pivot = checkNotNull(pickables.nearestDrawnTo(beside, aim))
+        assertTrue((origin - beside).getDistance() > BESIDE + 1f, "the origin is drawn further from the pointer than the model")
+        val pivot = orbitPivot(sample, aim, pickables, OrbitAbout.CURSOR, beside)
+        assertTrue(pivot != Vec3.ZERO, "not the origin")
         assertTrue(pivot != sample.view.camera.target, "not the view's centre")
         val drawn = (pixel(pivot) - beside).getDistance()
         assertTrue(drawn <= BESIDE + 1f, "drawn $drawn pixels from the pointer, the model's corner $BESIDE: $pivot")
@@ -100,19 +107,26 @@ class OrbitAboutTest {
     }
 
     /**
-     * The pointer over no volume, with the origin of what is opened in view, turns the view about that origin, about the
-     * world's vertical through it, never rolled (owner, 2026-11-26): before the point of the model drawn nearest it.
+     * The pointer over no volume, with the origin of what is opened in view and drawn nearer it than any of the model,
+     * turns the view about that origin, about the world's vertical through it, never rolled (owner, 2026-11-26).
      */
     @Test
     fun theCursorOverNothingTurnsAboutTheOriginInView() {
-        val origin = pixel(Vec3.ZERO)
+        // A block standing well clear of the origin.
+        val block = ExtrudeFeature(ProfileDefinition.Rectangle("20 mm", "20 mm"), "10 mm", origin = listOf("100 mm", "100 mm", "0 mm"))
+        val away = Session(Part().adding("block", block).first, "away")
+        val camera = Camera(Vec3(50.0, 50.0, 0.0), 400.0, yaw = 0.6, pitch = 0.5, projection = Projection.PERSPECTIVE)
+        val view = Aim(away.scene, Picking(away.scene), camera, size, snap = 10f)
+        val origin = pixel(Vec3.ZERO, camera)
         assertTrue(origin.x in 0f..size.first.toFloat() && origin.y in 0f..size.second.toFloat(), "the origin is in view")
-        val nothing = Offset(2f, 2f)
-        val ray = sample.view.camera.ray(nothing.x.toDouble(), nothing.y.toDouble(), size.first, size.second)
-        assertEquals(null, aim.picking.hitAt(ray), "the pointer is over no volume")
-        val pivot = orbitPivot(sample, aim, pickables, OrbitAbout.CURSOR, nothing)
+        val nothing = origin + Offset(2f, 2f)
+        val ray = camera.ray(nothing.x.toDouble(), nothing.y.toDouble(), size.first, size.second)
+        assertEquals(null, view.picking.hitAt(ray), "the pointer is over no volume")
+        val picks = Pickables(away.scene).also { runBlocking { it.warm() } }
+        assertTrue(picks.nearestDrawnTo(nothing, view) != null, "the model is drawn")
+        val pivot = orbitPivot(away, view, picks, OrbitAbout.CURSOR, nothing)
         assertEquals(Vec3.ZERO, pivot, "about the origin")
-        val turned = sample.view.camera.orbitedAbout(pivot, 0.4, 0.2)
+        val turned = camera.orbitedAbout(pivot, 0.4, 0.2)
         assertTrue(pixel(Vec3.ZERO, turned).let { (it - origin).getDistance() < 0.01f }, "the origin stays where it is")
         assertTrue(abs(turned.right.z) < 1e-9, "never rolled: the screen's right stays level")
     }

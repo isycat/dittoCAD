@@ -1,6 +1,7 @@
 package dittocad.kernel
 
 import dittocad.kernel.check.CheckWork
+import dittocad.kernel.construct.MoveWork
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Shells
@@ -16,9 +17,11 @@ import kotlin.test.assertTrue
 
 /**
  * Moving the round wall of a round plate of holes checks what the move made and nothing else: the rim, whose box holds
- * every hole, is asked only about the faces along it, and the moved body is the plate's with the faces the move made in
- * place of those it replaced, what the plate had looked up carried. Counted in edges sought through faces and points
- * looked at along them, and in faces made, the same however many holes.
+ * every hole, is asked only about the faces along it; the holes of the top and bottom, made again round the moved rim,
+ * are not held against it again where it comes nowhere near them; the faces beside those the move carries are found
+ * along them; and the moved body is the plate's with the faces the move made in place of those it replaced, what the
+ * plate had looked up carried. Counted in edges sought through faces, points looked at along them, loops held against
+ * others, faces asked whether they are carried, and faces made: the same however many holes.
  */
 class MovedWallCheckWorkTest {
     @Test
@@ -26,16 +29,26 @@ class MovedWallCheckWorkTest {
         val work = listOf(HOLES, 4 * HOLES).map { holes ->
             val plate = plate(holes)
             val wall = plate.faces.first { (it.surface as? Cylinder)?.radius == RADIUS }.name
+            // The plate's faces are checked once, as a drag's first step checks the faces it starts from.
+            Shells.moveFace(plate, wall, OUT / 2).orThrow()
             val pierced = CheckWork.pierced
             val sides = CheckWork.sides
+            val loops = CheckWork.loops
+            val rings = MoveWork.secondRingsAsked
             val moved = Shells.moveFace(plate, wall, OUT).orThrow()
             val made = moved.descent?.added.orEmpty()
             assertEquals(plate.faces.size, moved.faces.size, "no face added or cut")
             assertTrue(moved.faces.filter { it.name == wall }.all { (it.surface as Cylinder).radius == RADIUS + OUT }, "the wall moved out")
-            Triple(CheckWork.pierced - pierced, CheckWork.sides - sides, made.size)
+            listOf(
+                CheckWork.pierced - pierced,
+                CheckWork.sides - sides,
+                CheckWork.loops - loops,
+                MoveWork.secondRingsAsked - rings,
+                made.size.toLong(),
+            )
         }
         assertEquals(work[0], work[1], "the same work however many holes: $work")
-        assertEquals(MADE, work[0].third, "the wall and the two faces its rim bounds made, the rest kept: $work")
+        assertEquals(MADE, work[0].last(), "the wall and the two faces its rim bounds made, the rest kept: $work")
     }
 
     private fun plate(holes: Int): Body {
@@ -51,6 +64,6 @@ class MovedWallCheckWorkTest {
         const val SPAN = 100.0
         const val HOLES = 16
         const val OUT = 0.2
-        const val MADE = 3
+        const val MADE = 3L
     }
 }

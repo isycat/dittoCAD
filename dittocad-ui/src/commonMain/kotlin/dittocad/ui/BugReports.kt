@@ -2,16 +2,26 @@ package dittocad.ui
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BugReport
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.unit.DpSize
+import com.isycat.editormodule.frame.FrameWindows
+import com.isycat.editormodule.frame.LayerWindows
 import dittocad.model.document.Document
 import dittocad.model.document.PartId
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.assembliesHolding
 import dittocad.model.evaluation.assembly
 import kotlinx.coroutines.channels.Channel
+import toolkit.appshell.keys.KeyRecording
 
 /** A part of a screenshot, in its pixels, from [left] and [top] up to but not including [right] and [bottom]. */
 data class Crop(val left: Int, val top: Int, val right: Int, val bottom: Int) {
@@ -265,6 +275,34 @@ class BugReporting(private val place: BugReportPlace, private val preferences: P
         /** The file a report keeps the document before a failing edit in. */
         const val BEFORE_NAME = "before.dittocad"
     }
+}
+
+/**
+ * Files a bug report where [event] presses the report command's keys, from anywhere in any window: whatever has the
+ * keyboard, a field being typed in too, and over any dialog, since the report is of what is on screen and changes
+ * nothing behind it (docs/ux-standards.md §10). A keys page recording a new key hears it instead. Whether it was taken.
+ */
+fun Workspace.reportKey(event: KeyEvent): Boolean {
+    if (event.type != KeyEventType.KeyDown || KeyRecording.active) return false
+    val keys = keysOf(event) ?: return false
+    return keymap.commandFor(keys) == ReportCommands.REPORT_BUG && runCommand(ReportCommands.REPORT_BUG)
+}
+
+/**
+ * The host's dialogs, Preferences, the keyboard shortcuts and the save prompt, as [shown] shows them, the report's keys
+ * working in each as in the window under it ([reportKey]).
+ */
+class DittoWindows(private val workspace: Workspace, private val shown: FrameWindows = LayerWindows) : FrameWindows by shown {
+    @Composable
+    override fun Dialog(
+        title: String,
+        size: DpSize,
+        titleColor: Color,
+        resizable: Boolean,
+        onClose: () -> Unit,
+        onPreviewKey: (KeyEvent) -> Boolean,
+        content: @Composable (Modifier) -> Unit,
+    ) = shown.Dialog(title, size, titleColor, resizable, onClose, { workspace.reportKey(it) || onPreviewKey(it) }, content)
 }
 
 /** The command that files a bug report: F12 unless rebound, in the menu and the palette. */

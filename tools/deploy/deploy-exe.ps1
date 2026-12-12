@@ -336,7 +336,7 @@ foreach ($e in $runs | Where-Object { $_.Edits.Count -gt 0 }) {
 }
 # Edits made in the real window, off every screen and never focused (WindowEdits.kt): each in a process of its own,
 # on probation until it has passed on this PC, as the edits above are.
-$windowEdits = @('fillet-enter', 'menu-escape', 'bug-report', 'report-markup', 'file-pickers')
+$windowEdits = @('fillet-enter', 'menu-escape', 'bug-report', 'preferences-report', 'report-markup', 'file-pickers')
 foreach ($w in $windowEdits) { $jobs += , (Edit-Job "window-edit-$w" 300 ($cp + @('--window-check', '--ui-edit', $w)) @($w) (Blocks $w)) }
 Run-Pool $jobs $width
 $surface = @(Get-Content (Join-Path $home_ 'orbit-check.log') -ErrorAction SilentlyContinue | Select-String '^frames surface: (\d+)' | ForEach-Object { [int]$_.Matches[0].Groups[1].Value })

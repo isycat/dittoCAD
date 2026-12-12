@@ -593,6 +593,9 @@ class Face internal constructor(
     private var edgeTreeKept: BoxTree? = null
 
     @Volatile
+    private var loopTreeKept: BoxTree? = null
+
+    @Volatile
     private var boundsKept: Aabb? = null
 
     @Volatile
@@ -621,6 +624,11 @@ class Face internal constructor(
 
     /** Its edges' boxes ([Edge.box]) in a tree, found once: the edges near a point or crossing a scan are gone down to, never all tested. */
     internal val edgeTree: BoxTree get() = edgeTreeKept ?: BoxTree(edges.map { it.box }).also { edgeTreeKept = it }
+
+    /** Its loops' boxes, each its edges' ([Edge.box]), in a tree, found once: the loops near a change are gone down to, never all tested. */
+    internal val loopTree: BoxTree
+        get() = loopTreeKept
+            ?: BoxTree(loops.map { loop -> loop.coedges.map { it.edge.box }.reduce(Aabb::union) }).also { loopTreeKept = it }
 
     /** Tight bounds: its edges' and, on a surface that swells beyond them, where it does ([boxFrom]); a whole face's, its tiles'. */
     val bounds: Aabb get() = boundsKept ?: (

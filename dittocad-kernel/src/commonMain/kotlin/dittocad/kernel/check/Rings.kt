@@ -52,8 +52,15 @@ internal class Rings(private val tolerance: Tolerance) {
                     .map { b -> if (order.compare(a, b) < 0) a to b else b to a }
             }
         }
+        val across = body.facesOf
+        // Whether two faces share an edge, asked of the edges of the one with fewer: a plate's face of many holes is not
+        // gone over for each hole's wall it is paired with.
+        val apart = { a: Face, b: Face ->
+            val (fewer, other) = if (a.edges.size <= b.edges.size) a to b else b to a
+            fewer.edges.none { edge -> across[edge]?.any { it === other } == true }
+        }
         return pairs
-            .filter { (a, b) -> a !== b && shellOf(a) == shellOf(b) && a.edges.none { it in b.edges } }
+            .filter { (a, b) -> a !== b && shellOf(a) == shellOf(b) && apart(a, b) }
             .distinct()
             .filter { (a, b) -> coaxial(checkNotNull(axis(a)), checkNotNull(axis(b))) }
             .firstNotNullOfOrNull { pair ->

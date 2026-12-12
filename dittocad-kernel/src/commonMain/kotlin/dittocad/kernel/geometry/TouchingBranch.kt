@@ -253,6 +253,18 @@ class TouchingBranch internal constructor(
 
     override val period: Double? get() = null
 
+    /**
+     * The branch without its end cap, where that cap comes back to the very point the branch leaves and one of [ends]
+     * is that point: the point lies at both ends of the branch, and an edge ending there could be given either. Null
+     * where the end cap comes back elsewhere or no end lies at the point.
+     */
+    internal fun openedAtItsTouch(ends: List<Vec3>, tolerance: Tolerance): TouchingBranch? {
+        val touch = start.touch.point
+        val back = end?.touch?.point ?: return null
+        if (back.distanceTo(touch) > tolerance.linear || ends.none { it.distanceTo(touch) <= tolerance.linear }) return null
+        return TouchingBranch(first, second, start, tail, null)
+    }
+
     /** A radius no larger than the traced part's least radius of curvature, for dividing it into chords. */
     val leastRadius: Double get() = tail.leastRadius
 

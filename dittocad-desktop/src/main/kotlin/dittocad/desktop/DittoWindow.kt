@@ -15,7 +15,6 @@ import androidx.compose.ui.window.WindowState
 import com.isycat.editormodule.frame.EditorRun
 import com.isycat.editormodule.frame.EditorWindow
 import com.isycat.editormodule.frame.FinderFiles
-import com.isycat.editormodule.frame.LayerWindows
 import com.isycat.editormodule.frame.LocalWindowLaidOut
 import com.isycat.editormodule.frame.rememberHostSearch
 import com.isycat.editormodule.frame.rememberHostWindowState
@@ -32,6 +31,7 @@ import com.isycat.editormodule.host.sessionHome
 import com.isycat.editormodule.host.swallowsChordSpace
 import dittocad.ui.DittoOnHost
 import dittocad.ui.pickerDialogs
+import dittocad.ui.reportKey
 import toolkit.files.filePath
 import toolkit.ui.AwtWindowControls
 import toolkit.ui.CustomTitleBar
@@ -113,7 +113,7 @@ internal fun runDittoWindow(
             }
             val painted = rememberAppIcon()
             CompositionLocalProvider(toolkit.ui.LocalAppIcon provides painted) {
-                DittoWindow(session.documents, program, rememberHostWindowState(kept.preferences), painted, main)
+                DittoWindow(workspace, session.documents, program, rememberHostWindowState(kept.preferences), painted, main)
             }
         }
     }
@@ -128,11 +128,12 @@ internal fun runDittoWindow(
 /**
  * dittoCAD's window: placed as [windowState] says, wearing dittoCAD's [icon], its tab bar taking the caption's place
  * where the system lets it, and everything it holds in dittoCAD's look ([DittoOnHost]). Preferences, the shortcuts and
- * the save prompt open in the window ([LayerWindows]), never as windows of their own in another look. Every key pressed
+ * the save prompt open in the window ([dittocad.ui.DittoWindows]), never as windows of their own in another look. Every key pressed
  * in it reaches the program ([hostKey]).
  */
 @Composable
 private fun DittoWindow(
+    workspace: dittocad.ui.Workspace,
     state: HostDocuments,
     program: EditorProgram,
     windowState: WindowState,
@@ -156,7 +157,7 @@ private fun DittoWindow(
             // Laid out once the window stands where it opens: never first at its size before it is maximised.
             val laidOut = rememberLaidOut(windowState)
             CompositionLocalProvider(LocalWindowLaidOut provides laidOut) { main() }
-            DittoFrame(state, program, keys, windowState, search, searching, laidOut) { searching = false }
+            DittoFrame(workspace, state, program, keys, windowState, search, searching, laidOut) { searching = false }
         }
     }
 }
@@ -164,6 +165,7 @@ private fun DittoWindow(
 /** What dittoCAD's window holds: the host's tab bar and documents, in dittoCAD's look, once it is [laidOut]. */
 @Composable
 private fun AppWindowScope.DittoFrame(
+    workspace: dittocad.ui.Workspace,
     state: HostDocuments,
     program: EditorProgram,
     keys: InputRouter,
@@ -224,11 +226,12 @@ private fun AppWindowScope.DittoFrame(
                 TitleBar(Theme.colors.header)
                 val controls = if (ownTitleBar) remember(window, windowState) { AwtWindowControls(window, windowState) } else null
                 val keymap = state.settings.keymap
+                val dialogsOver = remember(workspace) { dittocad.ui.DittoWindows(workspace) }
                 EditorWindow(
-                    state, program, LayerWindows, keys, composeKeys = false, search, searching, onSearched, null, controls,
+                    state, program, dialogsOver, keys, composeKeys = false, search, searching, onSearched, null, controls,
                     searchScale = window.graphicsConfiguration?.defaultTransform?.scaleX ?: 1.0,
                     // The space Alt+Space types after a chord the keymap runs is the chord's.
-                    onPreviewKey = { swallowsChordSpace(keymap, it) },
+                    onPreviewKey = { workspace.reportKey(it) || swallowsChordSpace(keymap, it) },
                 )
             }
         }

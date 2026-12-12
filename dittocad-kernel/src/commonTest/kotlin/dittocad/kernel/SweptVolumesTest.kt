@@ -53,6 +53,25 @@ class SweptVolumesTest {
     }
 
     @Test
+    fun aTopRunningSmoothlyIntoAWallStepsStraightFromIt() {
+        val ledge = cylinder(LEDGE, SIZE, Frame(Vec3(0.0, SIZE, THICK - LEDGE), Vec3.Y, Vec3.Z), "ledge")
+        val bulged = Booleans.union(plate(), ledge).orThrow()
+        val half = PI * LEDGE * LEDGE / 2 * SIZE
+        assertNear(SIZE * SIZE * (THICK - PUSH) + half, volume(moved(bulged, "plate.top", -PUSH)), 1e-9, "pushed in:")
+        assertNear(SIZE * SIZE * (THICK + PUSH) + half, volume(moved(bulged, "plate.top", PUSH)), 1e-9, "pulled out:")
+    }
+
+    @Test
+    fun aBoredBossOnAFacePulledOutKeepsItsBore() {
+        val boss = Booleans.union(plate(), cylinder(PIN, PIN_HIGH, centre(THICK), "pin")).orThrow()
+        val hole = PIN / 2
+        val bored = Booleans.subtract(boss, cylinder(hole, THICK + PIN_HIGH, centre(0.0), "bore")).orThrow()
+        val ring = PI * (PIN * PIN - hole * hole)
+        val expected = SIZE * SIZE * (THICK + PUSH) + ring * (PIN_HIGH - PUSH) - PI * hole * hole * (THICK + PUSH)
+        assertNear(expected, volume(moved(bored, "plate.top", PUSH)), 1e-9, "the bore stays open:")
+    }
+
+    @Test
     fun aBoreUnderAFacePulledOutRunsOnWithIt() {
         val blind = Booleans.subtract(plate(), cylinder(BORE, SINK, centre(THICK - SINK), "bore")).orThrow()
         val pulled = moved(blind, "plate.top", PUSH)
@@ -174,6 +193,7 @@ class SweptVolumesTest {
         const val SINK = 3.0
         const val PIN = 3.0
         const val PIN_HIGH = 5.0
+        const val LEDGE = 2.0
         const val WALL = 5.0
         const val POCKET = 20.0
         const val DEEP = 6.0

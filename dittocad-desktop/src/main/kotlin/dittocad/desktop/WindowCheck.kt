@@ -208,6 +208,7 @@ private fun windowEdits(workspace: Workspace, files: DesktopFiles, edits: List<S
             FILLET_ENTER -> filletEnter(workspace, target, onWindow, awaitUntil) { stop("$edit: $it") }
             MENU_ESCAPE -> menuEscape(workspace, window, onWindow, awaitUntil) { stop("$edit: $it") }
             BUG_REPORT -> bugReport(workspace, target, onWindow, awaitUntil) { stop("$edit: $it") }
+            PREFERENCES_REPORT -> preferencesReport(workspace, window, target, onWindow, awaitUntil) { stop("$edit: $it") }
             OWNER_LOOK -> ownerLook(workspace, window, onWindow, awaitUntil) { stop("$edit: $it") }
             REPORT_MARKUP -> reportMarkup(workspace, window, target, WindowSteps(onWindow, awaitUntil) { stop("$edit: $it") })
             FILE_PICKERS -> {

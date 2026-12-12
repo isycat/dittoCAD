@@ -35,6 +35,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -87,7 +88,8 @@ fun BugReportDialog(reporting: BugReporting, draft: ReportDraft, keys: (String) 
         val pictureHeight = (maxHeight - DIALOG_CHROME).coerceIn(MIN_PICTURE, MAX_PICTURE)
         Surface(
             shape = MaterialTheme.shapes.medium,
-            color = floatingColour(),
+            // Opaque, unlike a panel over the model: it may stand over Preferences, whose words would show through.
+            color = floatingColour().compositeOver(colors.background),
             modifier = Modifier.widthIn(
                 max = WIDTH,
             ).padding(24.dp).testTag(BUG_REPORT_DIALOG).outerShadow(8.dp, MaterialTheme.shapes.medium),

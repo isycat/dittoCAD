@@ -218,9 +218,13 @@ internal class SmoothNeighbours private constructor(
                 }
             }.groupBy({ it.first }, { it.second })
             val (first, beside) = firstRing(besides, facesOf, offset, tolerance, body.looseness)
-            val second = body.faces.filter { face ->
-                offset.distanceOf(face) == 0.0 && face.name !in kept && face.name !in first && face !in besides
-            }.mapNotNull { face -> secondRing(face, facesOf, first.keys, corners(body, offset), tolerance)?.let { face to it } }
+            // The second ring is of faces along the first's edges, asked about the moved faces' corners found once.
+            val corners = corners(body, offset)
+            val second = first.keys.flatMap { name -> body.facesCalled(name) }.flatMap { it.edges }.flatMap { facesOf.getValue(it) }
+                .distinct().filter { face ->
+                    offset.distanceOf(face) == 0.0 && face.name !in kept && face.name !in first && face !in besides
+                }.sortedWith(body.inBodyOrder)
+                .mapNotNull { face -> secondRing(face, facesOf, first.keys, corners, tolerance)?.let { face to it } }
             val going = Going(offset::distanceOf, first)
             val then = second.mapNotNull { (face, along) ->
                 carriedOf(face, along, going, tolerance, body.looseness)?.let { face.name to it }
@@ -292,7 +296,7 @@ internal class SmoothNeighbours private constructor(
             first: Set<FaceName>,
             corners: Set<Vertex>,
             tolerance: Tolerance,
-        ): List<Pair<Edge, Face>>? = face.edges.mapNotNull { edge ->
+        ): List<Pair<Edge, Face>>? = face.edges.also { MoveWork.secondRingsAsked++ }.mapNotNull { edge ->
             facesOf.getValue(edge).firstOrNull { other ->
                 other !== face && other.name in first && smoothAlong(edge, other, face, tolerance)
             }?.let { edge to it }

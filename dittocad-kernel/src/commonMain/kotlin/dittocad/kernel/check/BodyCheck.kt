@@ -38,6 +38,7 @@ import dittocad.kernel.topology.outwardSample
 import dittocad.kernel.topology.parameterArea
 import dittocad.kernel.topology.parameterPolyline
 import dittocad.kernel.topology.reachable
+import dittocad.kernel.topology.reaching
 import dittocad.kernel.topology.transformed
 import dittocad.kernel.topology.windings
 import dittocad.numbers.Message
@@ -727,12 +728,12 @@ object BodyCheck {
     private fun loopsApart(face: Face, tolerance: Tolerance, before: List<Body>): Finding? {
         // A face round a torus's tube is no region of its surface's parameters: its loops lie apart where its tiles trace.
         if (face.loops.size < 2 || face.surface.isSearched || face.tiled) return null
-        val lays = face.loops.map { lay(it, face) }
+        val lays = face.loops.map { lazy(LazyThreadSafetyMode.NONE) { lay(it, face) } }
         val known = knownApart(face, lays, tolerance, before)
         return face.loops.indices.filterNot(known::get).firstNotNullOfOrNull { at ->
             CheckWork.loops += 1
             val loop = face.loops[at]
-            val near = face.loops.indices.filter { it != at && lays[it].near(lays[at], tolerance) }.map(face.loops::get)
+            val near = face.loops.indices.filter { it != at && lays[it].value.near(lays[at].value, tolerance) }.map(face.loops::get)
             val rest = Face(face.surface, face.forward, near, face.name)
             val located = { points: List<Vec3> ->
                 points.map { it to rest.locate(it, tolerance) }.filter { it.second != Containment.BOUNDARY }
@@ -770,22 +771,54 @@ object BodyCheck {
 
     /**
      * Which loops of [face], in their order, a face it was made from already has lying apart: a face of one of
-     * [before] on the very same surface, facing the same way, whose loops a check found apart at [tolerance], that
+     * [before] on the very same surface, facing the same way, whose loops lie apart at [tolerance], asked once and kept
+     * where no check has asked it, as a drag's first step asks the face it starts from, that
      * holds the loop, where no loop only one of the two faces has may hold a point of it. Where a loop lies turns on
      * the loop and on those near it alone, so it lies in the face made as it lay in the face before. A plate's face
-     * with a hundred holes, cut with one more, is asked about that hole, those beside it and its outline.
+     * with a hundred holes, cut with one more, is asked about that hole, those beside it and its outline. On a plane,
+     * the loops a change may reach are found in the old face's tree of loops ([changedAround]).
      */
-    private fun knownApart(face: Face, lays: List<Lay>, tolerance: Tolerance, before: List<Body>): List<Boolean> {
+    private fun knownApart(face: Face, lays: List<Lazy<Lay>>, tolerance: Tolerance, before: List<Body>): List<Boolean> {
         val now = face.loops.toHashSet()
         val sources = before.flatMap { solid -> face.edges.flatMap { solid.facesOf[it].orEmpty() } }.distinct()
-            .filter { it.surface === face.surface && it.forward == face.forward && it.hasLoopsApart(tolerance) }
+            .filter { old ->
+                old.surface === face.surface && old.forward == face.forward &&
+                    old.loopsApart(tolerance) { loopsApart(old, tolerance, emptyList()) } == null
+            }
             .map { old ->
                 val then = old.loops.toHashSet()
-                val made = face.loops.indices.filter { face.loops[it] !in then }.map(lays::get)
-                then to made + old.loops.filter { it !in now }.map { lay(it, old) }
+                val made = face.loops.filter { it !in then }
+                val gone = old.loops.filter { it !in now }
+                val plane = face.surface as? Plane
+                if (plane != null) {
+                    val reached = changedAround(old, plane, made, gone, tolerance).mapTo(HashSet()) { old.loops[it] }
+                    then.filterTo(HashSet()) { it !in reached }
+                } else {
+                    val changed = made.map { lay(it, face) } + gone.map { lay(it, old) }
+                    face.loops.indices.filter { at -> face.loops[at] in then && changed.none { it.near(lays[at].value, tolerance) } }
+                        .mapTo(HashSet()) { face.loops[it] }
+                }
             }
-        return face.loops.indices.map { at ->
-            sources.any { (then, changed) -> face.loops[at] in then && changed.none { it.near(lays[at], tolerance) } }
+        return face.loops.map { loop -> sources.any { loop in it } }
+    }
+
+    /**
+     * The places of the loops of [old], a flat face, that the change from its loops [gone] to [made] may reach: those
+     * whose box a changed edge comes near ([reaching]), or that lie where the changed loops bound one region before and
+     * another after. A box no changed edge comes near meets the plane in one piece no changed loop crosses, so all of it
+     * lies on one side of each of them, as a point of it does: a node of [old]'s tree of loops ([Face.loopTree]) found
+     * so is passed over whole, and a plate's outline moved asks about the holes along it alone.
+     */
+    private fun changedAround(old: Face, plane: Plane, made: List<Loop>, gone: List<Loop>, tolerance: Tolerance): List<Int> {
+        val edges = (made + gone).flatMap { loop -> loop.coedges.map { it.edge.reaching(tolerance.linear) } }
+        val within = { loops: List<Loop> -> if (loops.isEmpty()) null else Face(old.surface, old.forward, loops, old.name) }
+        val before = within(gone)
+        val after = within(made)
+        val inside = { bounded: Face?, at: Vec3 -> bounded?.holds(at, tolerance) == true }
+        return old.loopTree.where { box ->
+            val at = box.center.let { it - plane.frame.z * ((it - plane.frame.origin) dot plane.frame.z) }
+            edges.any { it(box) } || !box.contains(at, tolerance.linear) ||
+                inside(before, at) != inside(after, at)
         }
     }
 

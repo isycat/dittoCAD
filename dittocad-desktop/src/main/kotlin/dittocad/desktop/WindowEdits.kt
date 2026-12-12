@@ -4,6 +4,7 @@
 package dittocad.desktop
 
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toAwtImage
 import dittocad.kernel.geometry.Line
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.ProfileDefinition
@@ -17,18 +18,23 @@ import dittocad.ui.change
 import dittocad.ui.newDocument
 import dittocad.viewport.InPart
 import java.awt.Component
+import java.awt.Window
 import java.awt.event.FocusEvent
 import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
 import java.awt.event.MouseEvent
+import java.io.File
+import javax.imageio.ImageIO
 import javax.swing.SwingUtilities
 
 internal const val FILLET_ENTER = "fillet-enter"
 internal const val MENU_ESCAPE = "menu-escape"
 internal const val BUG_REPORT = "bug-report"
+internal const val PREFERENCES_REPORT = "preferences-report"
 
 /** The edits `--window-check --ui-edit <name>` makes in the real window, in place of the window check's own steps. */
-internal val WINDOW_EDITS = setOf(FILLET_ENTER, MENU_ESCAPE, BUG_REPORT, REPORT_MARKUP, FILE_PICKERS, OWNER_LOOK)
+internal val WINDOW_EDITS =
+    setOf(FILLET_ENTER, MENU_ESCAPE, BUG_REPORT, PREFERENCES_REPORT, REPORT_MARKUP, FILE_PICKERS, OWNER_LOOK)
 
 /**
  * `fillet-enter` (owner report: Fillet, then Enter, left the radius box open in the exe): in a new document's box, a
@@ -193,6 +199,42 @@ internal fun bugReport(
         after?.let { if (it < before * LIGHT_KEPT) stop("$BUG_REPORT: the window stayed darker after the dialog closed ($before to $it)") }
     }
     println("Window check: $BUG_REPORT: Escape closed it; the window's middle as light before, as taken and after: $before, $taken, $after")
+}
+
+/**
+ * `preferences-report` (docs/ux-standards.md §10, UX-59): Preferences open, its search taking the keys, F12 handed over
+ * as the system hands keys over opens the bug report's dialog over it; Escape closes the report. A picture of the
+ * window at each, for a person to look at, goes where `dittocad.windowCheck.pictures` names.
+ */
+internal fun preferencesReport(
+    workspace: Workspace,
+    window: Window,
+    target: Component,
+    onWindow: (() -> Unit) -> Unit,
+    awaitUntil: (String, () -> Boolean) -> Unit,
+    stop: (String) -> Nothing,
+) {
+    val reporting = workspace.reporting ?: stop("the window keeps no bug reports")
+    val folder = File(System.getProperty(PICTURES_PROPERTY) ?: System.getProperty("java.io.tmpdir")).also { it.mkdirs() }
+    fun picture(step: String) {
+        WindowWaits.still(step)
+        val taken = windowPicture(window).getOrElse { stop("$step: the window's picture: ${it.message}") }
+        val saved = folder.resolve("$PREFERENCES_REPORT-$step.png")
+        check(ImageIO.write(taken.toAwtImage(), "png", saved)) { "No PNG writer" }
+        println("Window check: $PREFERENCES_REPORT: $step: ${saved.absolutePath}")
+    }
+    onWindow { workspace.newDocument() }
+    onWindow { target.dispatchEvent(FocusEvent(target, FocusEvent.FOCUS_GAINED)) }
+    onWindow { workspace.openSettings() }
+    awaitUntil("the settings' search taking the keys") { workspace.typing }
+    picture("preferences")
+    press(target, onWindow, KeyEvent.VK_F12, KeyEvent.CHAR_UNDEFINED)
+    awaitUntil("the bug report's dialog open over Preferences") { reporting.draft != null }
+    picture("report")
+    press(target, onWindow, KeyEvent.VK_ESCAPE, KeyEvent.CHAR_UNDEFINED)
+    awaitUntil("Escape closing the bug report's dialog") { reporting.draft == null }
+    picture("after")
+    println("Window check: $PREFERENCES_REPORT: F12 in Preferences opened the report, Escape closed it")
 }
 
 /** How light the middle half of [image] is, on average, from 0 (black) to 255 (white). */

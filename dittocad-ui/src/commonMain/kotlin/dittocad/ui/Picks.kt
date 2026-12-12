@@ -595,17 +595,17 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
     }
 
     /**
-     * The point of an edge drawn nearest [pixel] for [aim], seen or not, however far from it: the bodies opened nearest
-     * first by the tree of their boxes, and in each the pieces of its edges nearest first by theirs, each search ending
-     * once no box left may be drawn nearer than the nearest piece found. What it looks at is a few nodes and pieces round
-     * that point, whatever the model's size; the bodies far from it are never opened. Null with no edge drawn in front of
-     * the eye. Where the view turns about with the pointer over no volume (owner, 2026-11-24): every edge of the model put
+     * The point of an edge drawn nearest [pixel] for [aim], seen or not, drawn nearer it than [nearerThan] pixels: the
+     * bodies opened nearest first by the tree of their boxes, and in each the pieces of its edges nearest first by
+     * theirs, each search ending once no box left may be drawn nearer than the nearest piece found. What it looks at is a
+     * few nodes and pieces round that point, whatever the model's size; the bodies far from it are never opened. Null
+     * with no edge drawn in front of the eye that near. Where the view turns about with the pointer over no volume (owner, 2026-11-24): every edge of the model put
      * on the screen first took the RC buggy half a second a press (owner, 2026-11-26).
      */
-    fun nearestDrawnTo(pixel: Offset, aim: Aim): Vec3? {
+    fun nearestDrawnTo(pixel: Offset, aim: Aim, nearerThan: Double = Double.POSITIVE_INFINITY): Vec3? {
         val ray = aim.rayAt(pixel)
         var nearest: Vec3? = null
-        var pixels = Double.POSITIVE_INFINITY
+        var pixels = nearerThan
         val within = { pixels }
         for (run in listOfNotNull(head, tail)) {
             val screen = screenOf(run, aim)

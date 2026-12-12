@@ -553,9 +553,7 @@ internal class Resurfacing(
             // A face that stays as it was, its names too, is kept: its names are looked at, never made anew.
             if (!stays(face) || face.edges.any { edges.getValue(it) !== it } || !keepsNames(face)) {
                 val named = rename(face.name) to face.origins.map(rename).toSet()
-                val loops = face.loops.map { loop ->
-                    Loop(loop.coedges.map { Coedge(edges.getValue(it.edge), it.forward != (it.edge in backwards)) })
-                }
+                val loops = face.loops.map(::movedLoop)
                 val surface = ranOn(noArea.surfaceOf(face, edges, tolerance), loops, tolerance)
                 remade[face] = listOf(Face(surface, move.forwardOf(face), loops, named.first, named.second))
             }
@@ -605,6 +603,11 @@ internal class Resurfacing(
         val gone = body.faces.map { face -> abs(move.distanceOf(face)).takeUnless { stays(face) } }
         return if (move.onItsWay) moved else notPassedThrough(moved, gone, tolerance, CLOSES)
     }
+
+    /** [loop] with its edges moved: the very loop where they all stay as they were, as a plate's holes round its moved outline. */
+    private fun movedLoop(loop: Loop): Loop =
+        loop.takeIf { loop.coedges.all { edges.getValue(it.edge) === it.edge && it.edge !in backwards } }
+            ?: Loop(loop.coedges.map { Coedge(edges.getValue(it.edge), it.forward != (it.edge in backwards)) })
 
     /** Whether [rename] leaves [face]'s name and the names it answers to as they are. */
     private fun keepsNames(face: Face): Boolean =

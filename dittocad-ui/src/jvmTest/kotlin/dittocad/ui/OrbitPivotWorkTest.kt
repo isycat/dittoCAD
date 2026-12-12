@@ -15,10 +15,10 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * What finding the point to turn about costs with the pointer over no volume, counted, never timed: a few nodes and
- * edge pieces round the point found, the same for a model of 16 volumes as for one of 400. Every edge of the model put
- * on the screen first, as it was, took the RC buggy half a second a press, with the model right in the middle of the
- * view (owner, 2026-11-26).
+ * What finding the point to turn about costs with the pointer over no volume, between volumes and nearer them than the
+ * origin, counted, never timed: the point of the model drawn nearest the pointer, found in a few nodes and edge pieces
+ * round it, the same for a model of 16 volumes as for one of 400. Every edge of the model put on the screen first, as
+ * it was, took the RC buggy half a second a press, with the model right in the middle of the view (owner, 2026-11-26).
  */
 class OrbitPivotWorkTest {
     private val size = 1024 to 768
@@ -50,7 +50,8 @@ class OrbitPivotWorkTest {
         // Each body's trees made ahead of the pointer, as they are once the model is shown.
         runBlocking { pickables.warm() }
         val before = pickables.work.count
-        val pivot = checkNotNull(pickables.nearestDrawnTo(pointer, aim))
+        val pivot = orbitPivot(session, aim, pickables, OrbitAbout.CURSOR, pointer)
+        assertTrue(pivot != Vec3.ZERO, "the model beside the pointer, not the origin")
         val drawn = pickables.edges.flatMap { it.points }.minOf { point ->
             camera.project(point, size.first, size.second)?.pixel?.let { (Offset(it.x.toFloat(), it.y.toFloat()) - pointer).getDistance() }
                 ?: Float.MAX_VALUE

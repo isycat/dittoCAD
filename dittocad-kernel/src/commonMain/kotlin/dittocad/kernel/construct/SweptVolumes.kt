@@ -31,23 +31,23 @@ import dittocad.kernel.topology.over
 import dittocad.kernel.topology.withLoops
 import dittocad.numbers.Message
 import kotlin.math.abs
+import kotlin.math.sign
 
 /**
  * A flat face moved along its normal by the volume it sweeps: the region between where the face lay and where it goes,
  * its sides on the surfaces of the walls beside the face, run on as they lie. Added to the body where the face goes out,
  * taken from it where it goes in, by one Boolean, which meets whatever else of the body the volume reaches as it stands.
  *
- * The face's outer loop bounds the volume, its sides laid on the walls round it. A hole in the face whose walls all lie
- * the way the face goes, as a bore under a face pushed in or a pin on a face pulled out, is part of the volume: what the
- * face sweeps over it is air down to where the hole ends and material past that, and the face takes both. A hole whose
- * walls lie against the way the face goes, as a bore under a face pulled out or a pin on a face pushed in, is left out of
- * it, laid on its own walls, so those walls run on with the face.
+ * The face's outer loop bounds the volume, its sides laid on the walls round it. A bore under a face pushed in is part
+ * of the volume: what the face sweeps over it is air down to where the bore ends and material past that, and the face
+ * takes both. A pin or boss on a face pulled out is left out of it as far as its side goes, so a bore through it stays,
+ * and filled past its top. A hole whose walls lie against the way the face goes, as a bore under a face pulled out or a
+ * pin on a face pushed in, is left out of it, laid on its own walls, so those walls run on with the face.
  */
 internal object SweptVolumes {
     /**
      * [body] with its flat face [face] moved [distance] along its outward normal by the volume it sweeps, its pieces
-     * under the face's name. Refused, saying where, where the volume's sides cross before the face gets there, or a wall
-     * beside the face runs smoothly into it.
+     * under the face's name. Refused, saying where, where the volume's sides cross before the face gets there.
      */
     fun moved(body: Body, face: FaceName, distance: Double, tolerance: Tolerance): Body {
         val moved = body.facesCalled(face).singleOrNull()?.takeIf { it.surface is Plane } ?: notOneFace(face, FailureKind.INVALID_INPUT)
@@ -184,7 +184,8 @@ internal object SweptVolumes {
          */
         fun volume(): Swept {
             val outer = moved.loops.maxBy { loop -> loop.coedges.map { it.edge.bounds }.reduce(Aabb::union).size.length }
-            val kept = moved.loops.filter { it !== outer && !it.coedges.all { use -> into(use.edge) } }
+            // Pushed in, a hole whose walls lie the way the face goes is empty all along them, and filled where they end.
+            val kept = moved.loops.filter { it !== outer && (out || !it.coedges.all { use -> into(use.edge) }) }
             val walls = outer.coedges.associate { it.edge to wallOf.getValue(it.edge) }
             val laid = outcomeOf {
                 // A piece of its own plane meeting it at a corner is one face with it to whoever picks it.
@@ -203,21 +204,48 @@ internal object SweptVolumes {
 
         /** [volume] less the volume each of [holes] sweeps, laid on its own walls. */
         private fun withHoles(volume: Swept, holes: List<Loop>): Swept = holes.foldIndexed(volume) { index, made, hole ->
-            made.copy(body = Booleans.subtract(made.body, laid(hole.reversed(), "$HOLE$index").body, tolerance).orFail())
+            val by = if (hole.coedges.all { into(it.edge) }) reach(hole) else distance
+            if (by == 0.0) return@foldIndexed made
+            made.copy(body = Booleans.subtract(made.body, laid(hole.reversed(), "$HOLE$index", by).body, tolerance).orFail())
         }
 
-        /** The volume [loop] of the face sweeps, its sides named after [name], laid on the walls beside its edges. */
-        private fun laid(loop: Loop, name: String): Swept {
-            loop.coedges.firstOrNull { smoothly(it.edge) }?.let { use ->
+        /**
+         * How far along the move the walls of [hole], lying the way the face goes, as a pin's or a boss's side, run on
+         * from the face: the move's own length where they go past it. Past their end the face's volume fills the hole.
+         */
+        private fun reach(hole: Loop): Double {
+            val normal = moved.normalAt(hole.coedges.first().edge.midpoint)
+            val from = hole.coedges.first().edge.midpoint
+            val ends = hole.coedges.map { use ->
+                val points = wallOf.getValue(use.edge).edges.flatMap { listOf(it.startVertex.position, it.midpoint) }
+                points.maxOf { abs((it - from) dot normal) }
+            }
+            return sign(distance) * minOf(abs(distance), ends.min())
+        }
+
+        /**
+         * The volume [loop] of the face sweeps [by], its sides named after [name], laid on the walls beside its edges. A
+         * wall that runs smoothly into the face and is no fillet of it, as a drafted cone the face is tangent to, holds
+         * no side: the edge sweeps straight along the move, a step from it. A fillet of the face goes with the face at its
+         * size (KM-11), which no side laid here does: that move is refused, for the route that takes the fillet off.
+         */
+        private fun laid(loop: Loop, name: String, by: Double = distance): Swept {
+            val smooth = loop.coedges.filter { smoothly(it.edge) }
+            smooth.firstOrNull { filleted(wallOf.getValue(it.edge)) }?.let { use ->
                 fail(
                     FailureKind.UNSUPPORTED_GEOMETRY,
-                    "a wall that runs smoothly into the face moved by the volume it sweeps is not laid on yet",
+                    "a fillet that runs smoothly into the face moved by the volume it sweeps is not laid on",
                     listOf(use.edge.midpoint),
                     faces = listOf(moved.name, wallOf.getValue(use.edge).name),
                 )
             }
-            return stepped(regionOf(loop), loop.coedges.associate { it.edge to wallOf.getValue(it.edge) }, distance, name)
+            val walls = (loop.coedges - smooth.toSet()).associate { it.edge to wallOf.getValue(it.edge) }
+            return stepped(regionOf(loop), walls, by, name)
         }
+
+        /** Whether [wall] is a fillet with the moved face on one of its sides. */
+        private fun filleted(wall: Face): Boolean = Rounds.roundOf(body, wall.name, tolerance)
+            ?.let { moved.name in it.sides.first || moved.name in it.sides.second } == true
 
         /**
          * Whether the face, pushed in, is the whole front of the body, as a plate's top or a shaft's end: all of the body
@@ -469,7 +497,7 @@ internal object SweptVolumes {
             return Swept(volume, end)
         }
 
-        /** Whether [edge]'s wall runs smoothly into the face there: then no side can be laid on it. */
+        /** Whether [edge]'s wall runs smoothly into the face there. */
         private fun smoothly(edge: Edge): Boolean = smoothAlong(edge, moved, wallOf.getValue(edge), tolerance)
 
         /** The side of [prism] that rises from [edge] along [way]: the one face holding the point halfway along from the edge's middle. */

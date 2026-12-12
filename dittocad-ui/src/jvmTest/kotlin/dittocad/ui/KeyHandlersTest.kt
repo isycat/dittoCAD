@@ -54,8 +54,9 @@ class KeyHandlersTest {
     }
 
     private val allowed = mapOf(
-        // The keyboard's home: shortcuts before what has the keyboard, then the keymap.
-        "ui/DittoFrame.kt" to 2,
+        // The keyboard's home: shortcuts before what has the keyboard, then the keymap. And the bug report's layer, which
+        // is over the window and hands the keys nothing in it took to the keymap, as the home does.
+        "ui/DittoFrame.kt" to 3,
         // A menu's letters.
         "ui/App.kt" to 1,
         // Fields' Enter, Escape and the undo keys, the one path every value field takes.
