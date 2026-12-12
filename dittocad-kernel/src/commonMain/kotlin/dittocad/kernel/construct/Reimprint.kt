@@ -197,9 +197,10 @@ internal class Reimprint(
         val cornersOf = { face: Face -> face.edges.flatMapTo(HashSet()) { listOf(it.startVertex, it.endVertex) } }
         val clusterCorners = cluster.flatMapTo(HashSet(), cornersOf)
         return body.faces.filterTo(LinkedHashSet()) { face ->
+            // A face with no edges, as a bearing's ball, has no corner to touch the cluster by, nor an edge to judge it at.
             face !in cluster && cluster.any { near ->
-                flush(newSurface(near), near.forward, face.surface, face.forward, face.edges.first().midpoint) &&
-                    cornersOf(face).any { it in cornersOf(near) || (it in clusterCorners && reached(it.position)) }
+                cornersOf(face).any { it in cornersOf(near) || (it in clusterCorners && reached(it.position)) } &&
+                    flush(newSurface(near), near.forward, face.surface, face.forward, face.edges.first().midpoint)
             }
         }
     }

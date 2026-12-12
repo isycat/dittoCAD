@@ -266,17 +266,53 @@ fun Shells.shiftFaceAloneWhile(
 }
 
 /**
- * [face] of [body], a flat face carried [by] along its own normal, moved by the slab it sweeps, as a move of it along its
- * normal is where its faces cannot meet anew ([Slabs]): added past where a wall beside it ends, or pushed in past where
- * its walls end. Null where it is not flat, goes another way, or no slab holds.
+ * [shiftFaceWhile] by one route: the direct move, as a live drag makes each step, and where that is refused, a flat face
+ * carried along its normal is moved by the volume it sweeps ([SweptVolumes]), the fillets beside it taken off for the
+ * move and put back round it where it went. No other way is tried.
  */
-private fun slabShifted(body: Body, face: Face, by: Vec3, tolerance: Tolerance): Body? {
+fun Shells.shiftFaceSweptWhile(
+    body: Body,
+    face: FaceName,
+    by: Vec3,
+    tolerance: Tolerance = Tolerance.DEFAULT,
+    going: () -> Boolean,
+): Outcome<Body>? = unlessDropped {
+    wanting(going) {
+        outcomeOf {
+            val shifted = body.faceCalled(face)
+                ?: fail(FailureKind.INVALID_INPUT, "the face $face to move is not a face of the body")
+            if (by.length <= tolerance.linear) return@outcomeOf body
+            try {
+                shiftedAlone(body, shifted, by, tolerance, going)
+            } catch (refused: FailureException) {
+                val distance = alongNormal(shifted, by, tolerance) ?: throw refused
+                if (!FaceMoves.besideRounds(body, face, tolerance)) {
+                    SweptVolumes.moved(body, face, distance, tolerance)
+                } else {
+                    Rounds.around(body, setOf(face), tolerance) { sharp ->
+                        outcomeOf { SweptVolumes.moved(sharp, face, distance, tolerance) }
+                    }.orFail()
+                }
+            }
+        }
+    }
+}
+
+/** How far [by] carries the flat [face] along its outward normal; null where it is not flat or goes another way. */
+private fun alongNormal(face: Face, by: Vec3, tolerance: Tolerance): Double? {
     if (face.surface !is Plane) return null
     val normal = face.normalAt(face.edges.first().midpoint)
     val distance = by dot normal
-    if ((by - normal * distance).length > tolerance.linear) return null
-    return Slabs.moved(body, face.name, distance, tolerance) ?: Slabs.pushedPast(body, face.name, distance, tolerance)
+    return distance.takeIf { (by - normal * distance).length <= tolerance.linear }
 }
+
+/**
+ * [face] of [body], a flat face carried [by] along its own normal, moved by the volume it sweeps where its faces cannot
+ * meet anew ([SweptVolumes]): added where it goes out, cut where it goes in. Null where it is not flat, goes another
+ * way, or that volume is not made.
+ */
+private fun slabShifted(body: Body, face: Face, by: Vec3, tolerance: Tolerance): Body? =
+    alongNormal(face, by, tolerance)?.let { SweptVolumes.movedOrNull(body, face.name, it, tolerance) }
 
 /** [face], [shifted], of [body] carried [by], the faces that go with it carried too and the rest meeting it anew. */
 private fun shiftedAlone(body: Body, shifted: Face, by: Vec3, tolerance: Tolerance, going: () -> Boolean): Body {

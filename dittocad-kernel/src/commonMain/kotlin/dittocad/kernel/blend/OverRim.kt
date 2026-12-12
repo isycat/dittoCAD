@@ -14,6 +14,7 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.ballClearOf
 import dittocad.kernel.geometry.curvature
 import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.hermiteThrough
@@ -250,7 +251,9 @@ internal class OverRims private constructor(
         val onFloor = Vertex(roll.floorContact.point(met))
         val centres = listOf(onFloor.position + roll.floor.normalAt(onFloor.position) * radius, roll.centreAt(top.position))
         val ends = listOf(onFloor.position, top.position)
-        val section = sectionNear(roll.surfaceOver(centres), side.surface, top.position, radius, tolerance, ends)
+        val surface = roll.surfaceOver(centres)
+        requireMeetsSide(surface, side, roll, vertex)
+        val section = sectionNear(surface, side.surface, top.position, radius, tolerance, ends)
         val end = along(section, onFloor, top, vertex.position)
         return Joint(
             ends = mapOf(checkNotNull(across) to onFloor),
@@ -258,6 +261,21 @@ internal class OverRims private constructor(
             links = mapOf(side to listOf(end)),
             blendEnds = mapOf(roll.edge to listOf(end)),
             gone = setOf(up),
+        )
+    }
+
+    /**
+     * Refuses at once where a ball of [roll]'s [surface] between its two ends lies clear of [side]: every ring of it there
+     * lies off the side, so no one cut of the surface by the side runs from the floor's end to the rim's.
+     */
+    private fun requireMeetsSide(surface: Surface, side: Face, roll: OverRoll, vertex: Vertex) {
+        val clear = (surface as? Pipe)?.ballClearOf(side.surface, tolerance) ?: return
+        fail(
+            FailureKind.UNSUPPORTED_GEOMETRY,
+            "the fillet leaves ${side.name} between ${roll.floor.name} and the top of ${roll.wall.name} and comes back to it: " +
+                "a fillet cut by a face in more than one place is not built yet",
+            listOf(vertex.position, clear),
+            listOf(roll.floor.name, roll.wall.name, side.name),
         )
     }
 

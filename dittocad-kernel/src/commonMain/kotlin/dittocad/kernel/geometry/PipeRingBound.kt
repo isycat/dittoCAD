@@ -1,0 +1,143 @@
+package dittocad.kernel.geometry
+
+import dittocad.kernel.math.Vec3
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.atan2
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.ulp
+
+// How a fillet's pipe bends where its centre path bends tighter than the ball (design/kb41-pipe-ring-bound.md).
+//
+// A point q of the pipe lies on the ring of a spine point c, at u = (q − c) / r square to the spine. It bends round the
+// ring by 1/r and along the spine by −K·u / (1 − r K·u), K the spine's curvature vector, so by no more than
+// max(1/r, M / (1 − r M)) where M ≥ K·u. The spine is where two surfaces meet, so u lies in the plane of their unit
+// normals n_a, n_b at c, u = x n_a + y n_b, and K·n_a = −T·H_a·T is a surface's own bend along the spine:
+// K·u ≤ |x| κ_a + |y| κ_b, with |x| = sin∠(u, n_b) / sin∠(n_a, n_b) and |y| = sin∠(u, n_a) / sin∠(n_a, n_b). Where u
+// lies between the two contacts, as on the fillet's own arc, x and y are at most about one each, however tightly the
+// spine bends: the tube folds only off the arc, where u turns square to both normals.
+
+/** The surfaces' unit normals at a knot of a traced spine. */
+internal class KnotNormals(val a: Vec3, val b: Vec3)
+
+/** The most each surface bends over a piece of a traced spine, and how far the piece runs along its arc at most. */
+internal class PieceBends(val a: Double, val b: Double, val extent: Double)
+
+/**
+ * What a ring bound reads of a traced spine, each read once when a pipe about it is first asked its bend there: the
+ * surfaces' normals at each knot and their bends over each piece.
+ */
+internal class RingReads(private val curve: IntersectionCurve) {
+    private val numbers = curve.trace.numbers
+    private val normals = arrayOfNulls<KnotNormals>(numbers.count)
+    private val bends = arrayOfNulls<PieceBends>(numbers.pieceCount)
+
+    fun normalsAt(knot: Int): KnotNormals = normals[knot] ?: numbers.point(knot).let { at ->
+        TraceWork.ringKnots++
+        KnotNormals(curve.first.gradient(at).normalized(), curve.second.gradient(at).normalized())
+    }.also { normals[knot] = it }
+
+    fun bendsOver(index: Int): PieceBends = bends[index] ?: run {
+        TraceWork.ringPieces++
+        val (start, end) = numbers.point(index) to numbers.point(numbers.next(index))
+        // The piece turns by no more than its bend, so its arc is no longer than its chord by more than that allows, and
+        // every point of it lies within that arc of its chord's middle.
+        val extent = start.distanceTo(end) * ARC_PER_CHORD
+        val middle = (start + end) / 2.0
+        PieceBends(curve.first.bendAbout(middle, extent), curve.second.bendAbout(middle, extent), extent)
+    }.also { bends[index] = it }
+}
+
+/**
+ * A bound on the principal curvatures of this pipe's points within [reach] of [p], about [spine], a traced centre path
+ * that may bend tighter than the pipe's radius: read ring by ring from the spine's pieces whose rings can come that
+ * near, as the file's head tells. Infinite where a piece gives none, as where the tube may fold. A point past the end of
+ * an open spine, on the cylinder its end runs on as, bends round by 1/r and not along, as every piece's bound allows.
+ */
+internal fun Pipe.ringBound(spine: IntersectionCurve, p: Vec3, reach: Double): Double {
+    val trace = spine.trace
+    var most = 1.0 / radius
+    for (index in trace.chords.holding(p, reach + radius + trace.errorBound)) {
+        val bend = ringBend(spine, index, p, reach) ?: return Double.POSITIVE_INFINITY
+        most = maxOf(most, bend)
+    }
+    return most * RING_ROUNDED
+}
+
+/**
+ * The most the pipe bends at a point within [reach] of [p] whose ring is that of a point of piece [index]: 0 where no
+ * such ring comes that near, null where none is proven. Each half of the piece's arc lies within half its run of the knot
+ * at its end of the piece, and is read from that knot's normals: the widening the run brings, divided by the sine the
+ * surfaces cross at, is halved.
+ */
+private fun Pipe.ringBend(spine: IntersectionCurve, index: Int, p: Vec3, reach: Double): Double? {
+    val trace = spine.trace
+    val piece = trace.pieces[index]
+    if (piece.bend > PIECE_BEND) return null
+    // A ring point within reach of p has its centre within a radius and that reach of p, and no nearer than a radius less
+    // it. The piece keeps within its own sagitta of its chord: the trace's error bound is its most bent piece's.
+    val off = sagitta(piece.curvature, piece.length)
+    val nearest = piece.chordDistance(p) - off
+    val farthest = maxOf(p.distanceTo(piece.start.point), p.distanceTo(piece.end.point)) + off
+    if (nearest > radius + reach || farthest < radius - reach) return 0.0
+    val reads = spine.ringReads
+    val bends = reads.bendsOver(index)
+    val halves = listOf(index, trace.numbers.next(index)).map { knot ->
+        halfBend(trace.numbers.point(knot), reads.normalsAt(knot), bends, p, reach)
+    }
+    return if (halves.any { it == null }) null else halves.maxOf { checkNotNull(it) }
+}
+
+/**
+ * The most the pipe bends at a point within [reach] of [p] whose ring is that of a spine point within half [bends]' run
+ * of [knot], where the surfaces' normals are [normals]: 0 where no such ring comes that near, null where none is proven.
+ */
+private fun Pipe.halfBend(knot: Vec3, normals: KnotNormals, bends: PieceBends, p: Vec3, reach: Double): Double? {
+    val run = bends.extent / 2
+    val offset = p - knot
+    val apart = offset.length
+    val turnA = bends.a * run
+    val turnB = bends.b * run
+    // The ring is square to the spine, along both normals' cross at its centre, which turns from the knot's by no more
+    // than the normals do: p lies within reach of that plane, the centre within the run of the knot.
+    val square = normals.a cross normals.b
+    val turns = turnA + turnB
+    val offPlane = abs(offset dot square) - (reach + run) * (square.length + turns) - apart * turns
+    return when {
+        offPlane > 0.0 -> 0.0
+        apart == 0.0 -> null
+        else -> {
+            // The way from the centre to the point, within this chord of the way from the knot to p.
+            val cone = coneAngle((reach + run + abs(apart - radius)) / radius)
+            val toward = offset / apart
+            val crossing = sineLeast(angle(normals.a, normals.b), turnA + turnB)
+            val alongB = sineMost(angle(toward, normals.b), cone + turnB) * bends.a
+            val alongA = sineMost(angle(toward, normals.a), cone + turnA) * bends.b
+            val most = (alongB + alongA) / crossing
+            (most / (1.0 - radius * most)).takeIf { crossing > 0.0 && radius * most < 1.0 }
+        }
+    }
+}
+
+/** The angle between unit vectors [chord] apart. */
+private fun coneAngle(chord: Double): Double = if (chord >= 2.0) PI else 2.0 * asin(chord / 2.0)
+
+/** The angle between [a] and [b], from nought to a half turn. */
+private fun angle(a: Vec3, b: Vec3): Double = atan2((a cross b).length, a dot b)
+
+/** The largest sine of an angle within [widened] of [at], angles kept within a half turn. */
+private fun sineMost(at: Double, widened: Double): Double {
+    val (low, high) = maxOf(at - widened, 0.0) to min(at + widened, PI)
+    return if (low <= PI / 2 && high >= PI / 2) 1.0 else maxOf(sin(low), sin(high))
+}
+
+/** The least sine of an angle within [widened] of [at]: nought where that reaches nought or a half turn. */
+private fun sineLeast(at: Double, widened: Double): Double {
+    val (low, high) = at - widened to at + widened
+    return if (low <= 0.0 || high >= PI) 0.0 else minOf(sin(low), sin(high))
+}
+
+/** Rounding the bound out: a few dozen roundings of the sums and quotients it is made of. */
+private val RING_ROUNDED = 1.0 + 64 * 1.0.ulp

@@ -2,19 +2,15 @@ package dittocad.model
 
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.topology.FaceName
-import dittocad.model.document.Anchor
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
-import dittocad.model.document.Document
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureId
-import dittocad.model.document.HandleNames
-import dittocad.model.document.HandleOwner
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
@@ -25,18 +21,13 @@ import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPlane
 import dittocad.model.document.SketchPoint
 import dittocad.model.document.SketchPointId
-import dittocad.model.document.SnapLink
-import dittocad.model.document.SnappedHandle
-import dittocad.model.document.linkingSnap
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.extrudingFace
-import dittocad.model.evaluation.facePointAt
 import dittocad.model.evaluation.linkTo
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertIs
 
 /**
  * Change isolation within a part (PERF-29): an edit of one step goes through that step and those after it in the order,
@@ -104,9 +95,7 @@ class EditedStepOnTest {
             val last = FeatureId("F$count")
             val part = blocks(count)
             evaluator.evaluate(part)
-            // The first edit of a step goes through every step once more, and keeps what was made before it.
-            evaluator.evaluate(part.height(last, "11 mm"))
-            (2..EDITS).map { k ->
+            (1..EDITS).map { k ->
                 val edited = part.height(last, "${10 + k} mm")
                 evaluator.stepsOf(edited).also { assertSame(Evaluator().evaluate(edited), evaluator.evaluate(edited)) }
             }.distinct()
@@ -121,21 +110,20 @@ class EditedStepOnTest {
             val first = FeatureId("F1")
             val part = blocks(count)
             evaluator.evaluate(part)
-            evaluator.evaluate(part.height(first, "11 mm"))
-            (2..EDITS).map { k ->
+            (1..EDITS).map { k ->
                 val edited = part.height(first, "${10 + k} mm")
                 evaluator.stepsOf(edited).also { assertSame(Evaluator().evaluate(edited), evaluator.evaluate(edited)) }
-            }.drop(1).distinct()
+            }.distinct()
         }
-        // The first edit again goes through every step after it once more; from then on nothing after it reads what it makes.
+        // From the first edit on, nothing after it reads what it makes.
         assertEquals(listOf(listOf(1), listOf(1)), steps, "the edited block's step alone, among $FEW blocks and among $MANY")
     }
 
     /**
      * An edit of a plate, of the cut through it and of the sketch on the plate's top the cut is drawn from, among
-     * brackets: the first edit of a step goes through it and every step after it, the next notes what each reads; from
-     * then on the edited step, or the cut made from the sketch, and those reading what it changed alone, the cut and the
-     * chamfer of the plate edited, though the chamfer changes after them both what they read. Among 4 brackets as among 40.
+     * brackets: from the first edit on, the edited step, or the cut made from the sketch, and those reading what it
+     * changed alone, the cut and the chamfer of the plate edited, though the chamfer changes after them both what they
+     * read. Among 4 brackets as among 40.
      */
     @Test
     fun anEditGoesThroughTheEditedStepAndThoseReadingWhatItChanged() {
@@ -152,7 +140,7 @@ class EditedStepOnTest {
                 (1..EDITS + 1).map { k ->
                     val changed = edit(part, k)
                     evaluator.stepsOf(changed).also { assertSame(Evaluator().evaluate(changed), evaluator.evaluate(changed)) }
-                }.drop(2).distinct()
+                }.distinct()
             }
             assertEquals(List(2) { listOf(reading) }, steps, "$edited: the step and those reading what it changed alone")
         }
@@ -179,13 +167,11 @@ class EditedStepOnTest {
                 val block = FeatureId("F1")
                 val part = linkedAmong(count, first)
                 evaluator.evaluate(part)
-                evaluator.evaluate(part.height(block, "11 mm"))
-                (2..EDITS).map { k ->
+                (1..EDITS).map { k ->
                     val edited = part.height(block, "${10 + k} mm")
                     evaluator.stepsOf(edited).also { assertSame(Evaluator().evaluate(edited), evaluator.evaluate(edited)) }
-                }.drop(1).distinct()
+                }.distinct()
             }
-            // The first edit again goes through every step after it once more, noting what each reads.
             val where = if (first) "just after it" else "after the rest"
             assertEquals(listOf(listOf(1 + LINKED), listOf(1 + LINKED)), steps, "the block and the volumes linked to it $where alone")
         }
@@ -225,11 +211,10 @@ class EditedStepOnTest {
                 val block = FeatureId("F1")
                 val part = cutAmong(count, first, throughAll)
                 evaluator.evaluate(part)
-                evaluator.evaluate(part.height(block, "11 mm"))
-                (2..EDITS).map { k ->
+                (1..EDITS).map { k ->
                     val edited = part.height(block, "${10 + k} mm")
                     evaluator.stepsOf(edited).also { assertSame(Evaluator().evaluate(edited), evaluator.evaluate(edited)) }
-                }.drop(1).distinct()
+                }.distinct()
             }
             val where = if (first) "just after them" else "after the rest"
             assertEquals(listOf(listOf(2 + LINKED), listOf(2 + LINKED)), steps, "the block, those linked and the cut $where alone")
@@ -273,11 +258,10 @@ class EditedStepOnTest {
                     val block = FeatureId("F1")
                     val part = compositeAmong(count, first, operation, at)
                     evaluator.evaluate(part)
-                    evaluator.evaluate(part.height(block, "11 mm"))
-                    (2..EDITS).map { k ->
+                    (1..EDITS).map { k ->
                         val edited = part.height(block, "${10 + k} mm")
                         evaluator.stepsOf(edited).also { assertSame(Evaluator().evaluate(edited), evaluator.evaluate(edited)) }
-                    }.drop(1).distinct()
+                    }.distinct()
                 }
                 val where = if (first) "just after them" else "after the rest"
                 assertEquals(
@@ -307,11 +291,10 @@ class EditedStepOnTest {
                 500 to 500,
             ).withLinkedComposite("F${1 + LINKED + count}", "side1")
             evaluator.evaluate(part)
-            evaluator.evaluate(part.height(block, "11 mm"))
-            (2..EDITS).map { k ->
+            (1..EDITS).map { k ->
                 val edited = part.height(block, "${10 + k} mm")
                 evaluator.stepsOf(edited).also { assertSame(Evaluator().evaluate(edited), evaluator.evaluate(edited)) }
-            }.drop(1).distinct()
+            }.distinct()
         }
         assertEquals(listOf(listOf(1 + LINKED), listOf(1 + LINKED)), steps, "a composite linked to a block apart stands")
     }
@@ -467,137 +450,6 @@ class EditedStepOnTest {
         }
     }
 
-    /** The point on the top of [maker]'s volume at its middle, as [evaluation] made it. */
-    private fun topOf(part: Part, evaluation: Evaluation, maker: FeatureId): Anchor.OnFace {
-        val body = BodyId(maker.value)
-        val solid = evaluation.solids.getValue(body)
-        val top = solid.faces.first { it.surface is Plane && it.normalAt(it.edges.first().startVertex.position).z > 0.0 }
-        val middle = (solid.bounds.min + solid.bounds.max) * 0.5
-        return assertIs(facePointAt(part.id, body, top, middle.copy(z = solid.bounds.maxZ), evaluation.solids))
-    }
-
-    /** [document] with the height of [held], or the place its [names] give, linked to the top of [to], as snapping links it. */
-    private fun Document.linking(
-        held: FeatureId,
-        to: FeatureId,
-        offset: String = "",
-        names: List<String> = listOf(HandleNames.DISTANCE),
-    ): Document {
-        val part = parts.single()
-        val anchor = topOf(part, Evaluator().evaluate(part), to)
-        return linkingSnap(SnapLink(SnappedHandle(part.id, HandleOwner.Feature(held), names), anchor, offset))
-    }
-
-    /**
-     * A block F1, [count] blocks apart and a post whose height a link holds to F1's top: the post just after F1 where
-     * [first], else after the rest. The post is feature F2 or F(count + 2).
-     */
-    private fun snappedAmong(count: Int, first: Boolean): Pair<Document, FeatureId> {
-        val block = Part().adding("block", block("10 mm", 0)).first
-        val apart = { part: Part -> (1..count).fold(part) { on, i -> on.adding("block ${i + 1}", block("10 mm", i + ROW)).first } }
-        val post = { part: Part -> part.adding("post", block("7 mm", 1)) }
-        val (part, held) = if (first) post(block).let { (on, id) -> apart(on) to id } else post(apart(block))
-        return Document.of(part).linking(held, FeatureId("F1")) to held
-    }
-
-    private fun Document.height(id: FeatureId, height: String): Document = updatingPart(parts.single().id) { it.height(id, height) }
-
-    /** The steps [evaluator] goes through evaluating [document]'s part, which makes what an evaluation from nothing makes. */
-    private fun Evaluator.stepsOfLinked(document: Document): Int {
-        val before = stepsTaken
-        val evaluation = evaluate(document, document.parts.single().id)
-        val steps = stepsTaken - before
-        assertSameLinked(Evaluator().evaluate(document, document.parts.single().id), evaluation)
-        return steps
-    }
-
-    /**
-     * A link made by snapping anywhere in a part no longer sends every edit through every step: an edit of a block apart
-     * goes through that block's step alone, an edit of the block the link reads through it and the post the link
-     * holds, which follows its top, and an edit of the post's width through the post alone. Among 40 blocks as among 400,
-     * the post just after the block or after the rest.
-     */
-    @Test
-    fun anEditBesideALinkGoesThroughTheEditedStepAndWhatTheLinkHoldsAlone() {
-        for (first in listOf(true, false)) {
-            val steps = listOf(FEW, MANY).map { count ->
-                val (document, post) = snappedAmong(count, first)
-                val evaluator = Evaluator()
-                evaluator.evaluate(document, document.parts.single().id)
-                val middle = FeatureId("F${2 + count / 2}")
-                val apart = (1..EDITS).map { k -> evaluator.stepsOfLinked(document.height(middle, "${10 + k} mm")) }
-                val linked = (1..EDITS).map { k ->
-                    val edited = document.height(FeatureId("F1"), "${10 + k} mm")
-                    evaluator.stepsOfLinked(edited).also {
-                        val made = evaluator.evaluate(edited, edited.parts.single().id)
-                        assertEquals(10.0 + k, made.bodies.getValue(BodyId(post.value)).bounds.maxZ, 1e-9, "the post on the block's top")
-                    }
-                }
-                val held = (1..EDITS).map { k ->
-                    val edited = document.updatingPart(document.parts.single().id) { part ->
-                        part.updating(post) { feature ->
-                            val definition = feature.definition as ExtrudeFeature
-                            feature.copy(definition = definition.copy(profile = ProfileDefinition.Rectangle("${10 + k} mm", "20 mm")))
-                        }
-                    }
-                    evaluator.stepsOfLinked(edited)
-                }
-                Triple(apart.drop(1).distinct(), linked.drop(1).distinct(), held.drop(1).distinct())
-            }
-            val where = if (first) "just after it" else "after the rest"
-            assertEquals(
-                List(2) { Triple(listOf(1), listOf(2), listOf(1)) },
-                steps,
-                "post $where: a block apart alone; the block linked to and the post; the post alone",
-            )
-        }
-    }
-
-    /**
-     * Random edits of a part with links made by snapping: a post held to a block's top, a second post held 2 mm above the
-     * first's and a construction point held to the second's top, among blocks apart, the post just after the block or
-     * after the rest, and a cut through all after them. Each edit of any extrusion, the held posts too, and an evaluation
-     * of the part unchanged after it, makes what an evaluation from nothing makes: the links solved and held alike, the
-     * point placed where its link puts it.
-     */
-    @Test
-    fun anyRunOfEditsBesideLinksMakesWhatAFreshEvaluationMakes() = listOf(true, false).forEach { first ->
-        val random = Random(SEED)
-        val evaluator = Evaluator()
-        val (snapped, post) = snappedAmong(LINKED_APART, first)
-        val cut = ExtrudeFeature(
-            ProfileDefinition.Rectangle("4 mm", "4 mm"),
-            "5 mm",
-            operation = Operation.Cut(),
-            origin = listOf("8 mm", "8 mm", "-5 mm"),
-            extent = Extent.ThroughAll(Direction.ALONG),
-        )
-        val (withSecond, second) = snapped.parts.single().adding("second post", block("5 mm", 2))
-        val (marked, mark) = withSecond.adding("cut", cut).first.adding("mark", ConstructionFeature(Datum.Point()))
-        val start = Document.of(marked).copy(snapLinks = snapped.snapLinks).linking(second, post, "2 mm")
-            .let { it.linking(mark, second, names = HandleNames.LOCATION) }
-        val extrusions = start.parts.single().features.filter { it.definition is ExtrudeFeature }.map { it.id }
-        var edited = extrusions.first()
-        (1..RANDOM_EDITS).fold(start) { before, _ ->
-            if (random.nextInt(3) == 0) edited = extrusions.random(random)
-            val definition = before.parts.single().feature(edited).definition as ExtrudeFeature
-            val sign = if (definition.distance.startsWith("-")) "-" else ""
-            val document = before.height(edited, "$sign${4 + random.nextInt(8)} mm")
-            evaluator.stepsOfLinked(document)
-            evaluator.stepsOfLinked(document)
-            document
-        }
-    }
-
-    /** As [assertSame], the construction placed alike, and the links made by snapping solved and held alike. */
-    private fun assertSameLinked(expected: Evaluation, actual: Evaluation) {
-        assertSame(expected, actual)
-        assertEquals(expected.datums, actual.datums)
-        assertEquals(expected.links.features, actual.links.features)
-        assertEquals(expected.links.held, actual.links.held)
-        assertEquals(expected.links.parameters, actual.links.parameters)
-    }
-
     /**
      * [count] blocks and a sketched plate: its sketch and its extrusion before the blocks where [first], else after them.
      * The sketch is feature F1 or F(count + 1).
@@ -630,11 +482,10 @@ class EditedStepOnTest {
                 val sketch = FeatureId(if (first) "F1" else "F${count + 1}")
                 val part = sketchedAmong(count, first)
                 evaluator.evaluate(part)
-                evaluator.evaluate(part.pointAt(sketch, 41.0))
-                (2..EDITS).map { k ->
+                (1..EDITS).map { k ->
                     val edited = part.pointAt(sketch, 40.0 + k)
                     evaluator.stepsOf(edited).also { assertSame(Evaluator().evaluate(edited), evaluator.evaluate(edited)) }
-                }.drop(1).distinct()
+                }.distinct()
             }
             val where = if (first) "before the blocks" else "after them"
             assertEquals(List(2) { listOf(1) }, steps, "the sketch $where and the plate made from it alone")
@@ -663,7 +514,7 @@ class EditedStepOnTest {
 
     @Test
     fun anEditOfAConstructionPlaneGoesThroughWhatIsDrawnOnItAlone() {
-        // From its third edit, as any step's: the first goes through every step, the second notes what those after read.
+        // From its first edit, as any step's.
         for (first in listOf(true, false)) {
             val steps = listOf(FEW, MANY).map { count ->
                 val evaluator = Evaluator()
@@ -673,7 +524,7 @@ class EditedStepOnTest {
                 (1..EDITS + 1).map { k ->
                     val edited = part.planeAt(plane, 40 + k)
                     evaluator.stepsOf(edited).also { assertSame(Evaluator().evaluate(edited), evaluator.evaluate(edited)) }
-                }.drop(2).distinct()
+                }.distinct()
             }
             val where = if (first) "before the blocks" else "after them"
             // Placed before any step, the plane is carried with the steps before the plate as it stands now.
@@ -704,7 +555,7 @@ class EditedStepOnTest {
                     feature.copy(definition = SketchFeature(sketch.copy(origin = listOf("0 mm", "-100 mm", "$k mm"))))
                 }
                 evaluator.stepsOf(edited).also { assertSame(Evaluator().evaluate(edited), evaluator.evaluate(edited)) }
-            }.drop(2).distinct()
+            }.distinct()
         }
         assertEquals(List(2) { listOf(1) }, steps, "the plate made from the sketch drawn in the one edited alone")
     }

@@ -483,6 +483,7 @@ problem-the-construction-plane-it-is = 绘制它所在的构造平面不存在
 problem-the-count-is-not-a = 数量“{ $a1 }”不是2到{ $a2 }之间的整数
 problem-the-count-across-is-not = 横向数量“{ $a1 }”不是1到{ $a2 }之间的整数
 problem-the-curve-where-two-surfaces = 两个曲面在{ $a1 }处相交的曲线丢失了：
+problem-the-curve-where-two-surfaces-ran-off = 两个曲面相交的曲线丢失了：沿它前进的步骤跑到了非数值
 problem-the-curves-of-it-runs = 它所沿的{ $a1 }的曲线没有首尾相接成一条路径
 problem-the-cut-across-ends-inside = 横穿{ $a1 }的切除终止于其内部
 problem-the-distance-is-longer-than = 距离{ $a1 }比路径长{ $a2 }

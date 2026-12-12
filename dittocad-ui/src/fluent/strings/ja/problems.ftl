@@ -483,6 +483,7 @@ problem-the-construction-plane-it-is = 描かれている作図平面が存在�
 problem-the-count-is-not-a = 個数「{ $a1 }」は2から{ $a2 }までの整数ではありません
 problem-the-count-across-is-not = 横方向の個数「{ $a1 }」は1から{ $a2 }までの整数ではありません
 problem-the-curve-where-two-surfaces = { $a1 }で2つの曲面が交わる曲線が失われました：
+problem-the-curve-where-two-surfaces-ran-off = 2つの曲面が交わる曲線が失われました：たどる手順が数でない値に行き着きました
 problem-the-curves-of-it-runs = 沿っている{ $a1 }の曲線が、端と端でつながって一つのパスになっていません
 problem-the-cut-across-ends-inside = { $a1 }を横切るカットは、その内部で終わっています
 problem-the-distance-is-longer-than = 距離{ $a1 }はパス{ $a2 }より長いです

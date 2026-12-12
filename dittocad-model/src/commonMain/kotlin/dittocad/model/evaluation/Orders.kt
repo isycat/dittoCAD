@@ -154,6 +154,8 @@ private fun FeatureDefinition.unsized(): FeatureDefinition = when (this) {
         is Datum.Plane -> copy(datum = placed.copy(origin = emptyList()))
         is Datum.Line -> copy(datum = placed.copy(origin = emptyList()))
         is Datum.Point -> copy(datum = placed.copy(origin = emptyList()))
+        // Nor how far off its face a plane on a face stands: the face it reads does.
+        is Datum.OnFace -> copy(datum = placed.copy(origin = emptyList()))
         else -> this
     }
     else -> this

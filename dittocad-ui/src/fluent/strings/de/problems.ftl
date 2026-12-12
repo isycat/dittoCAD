@@ -483,6 +483,7 @@ problem-the-construction-plane-it-is = Die Konstruktionsebene, auf der es gezeic
 problem-the-count-is-not-a = Die Anzahl '{ $a1 }' ist keine ganze Zahl von 2 bis { $a2 }
 problem-the-count-across-is-not = Die Anzahl in der Breite '{ $a1 }' ist keine ganze Zahl von 1 bis { $a2 }
 problem-the-curve-where-two-surfaces = Die Kurve, an der sich zwei Flächen bei { $a1 } kreuzen, ging verloren:
+problem-the-curve-where-two-surfaces-ran-off = Die Kurve, an der sich zwei Flächen kreuzen, ging verloren: Die Schritte, die ihr folgten, liefen ins Zahlenlose
 problem-the-curves-of-it-runs = Die Kurven von { $a1 }, an denen es entlangläuft, treffen nicht Ende an Ende in einem Pfad aufeinander
 problem-the-cut-across-ends-inside = Der Schnitt quer durch { $a1 } endet in ihm
 problem-the-distance-is-longer-than = Der Abstand { $a1 } ist länger als der Pfad, { $a2 }

@@ -1,0 +1,493 @@
+package dittocad.kernel.construct
+
+import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.boolean.coincident
+import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.check.boundedArea
+import dittocad.kernel.diagnostics.FailureException
+import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.orFail
+import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Sphere
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.runsAlong
+import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Coedge
+import dittocad.kernel.topology.Containment
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.locate
+import dittocad.kernel.topology.over
+import dittocad.numbers.Message
+import kotlin.math.abs
+
+/**
+ * A flat face moved along its normal by the volume it sweeps: the region between where the face lay and where it goes,
+ * its sides on the surfaces of the walls beside the face, run on as they lie. Added to the body where the face goes out,
+ * taken from it where it goes in, by one Boolean, which meets whatever else of the body the volume reaches as it stands.
+ *
+ * The face's outer loop bounds the volume, its sides laid on the walls round it. A hole in the face whose walls all lie
+ * the way the face goes, as a bore under a face pushed in or a pin on a face pulled out, is part of the volume: what the
+ * face sweeps over it is air down to where the hole ends and material past that, and the face takes both. A hole whose
+ * walls lie against the way the face goes, as a bore under a face pulled out or a pin on a face pushed in, is left out of
+ * it, laid on its own walls, so those walls run on with the face.
+ */
+internal object SweptVolumes {
+    /**
+     * [body] with its flat face [face] moved [distance] along its outward normal by the volume it sweeps, its pieces
+     * under the face's name. Refused, saying where, where the volume's sides cross before the face gets there, or a wall
+     * beside the face runs smoothly into it.
+     */
+    fun moved(body: Body, face: FaceName, distance: Double, tolerance: Tolerance): Body {
+        val moved = body.facesCalled(face).singleOrNull()?.takeIf { it.surface is Plane } ?: notOneFace(face, FailureKind.INVALID_INPUT)
+        val worked = tolerance.over(body)
+        // A chamfer on the face goes with it at its width: taken off, the face swept, cut again; else laid on as a wall.
+        val chamfered = body.facesBeside(moved).any { beside ->
+            ChamferMoves.chamferOf(body, beside.name, worked)?.let { face in it.first || face in it.second } == true
+        }
+        if (chamfered) ChamferedSlabs.moved(body, face, distance, tolerance)?.let { return it }
+        val sweep = Sweep(body, moved, distance, worked, pieced(body, moved, worked))
+        // A face that is the body's whole front, pushed in past other corners of the body, takes the layer it passes.
+        val layer = sweep.layer?.takeIf { sweep.pastCorners() }
+        if (layer != null && sweep.throughFront()) rightThrough(face, distance)
+        when (val cut = layer?.let { outcomeOf { joined(sweep, it, worked) } }) {
+            is Outcome.Done -> return cut.value
+            // What leaves no solid cut so leaves none laid on the walls either.
+            is Outcome.Failed -> if (cut.failure.kind == FailureKind.INVALID_INPUT) throw FailureException(cut.failure)
+            null -> {}
+        }
+        val volume = sweep.volume()
+        return try {
+            joined(sweep, volume, worked)
+        } catch (refused: FailureException) {
+            // Laid on walls that end before it gets there, a face that is the body's whole front takes the layer it passes.
+            val front = sweep.layer?.takeIf { it !== volume && it !== layer } ?: throw refused
+            joined(sweep, front, worked)
+        }
+    }
+
+    /** Refuses [face] pushed in [distance] where it goes right through the solid. */
+    private fun rightThrough(face: FaceName, distance: Double): Nothing = fail(
+        FailureKind.INVALID_INPUT,
+        Message.say("pushed in {}, the face goes right through the solid: nothing of it is left", Message.Size.Length(-distance)),
+        faces = listOf(face),
+        fix = Message.say("push it in less far"),
+    )
+
+    /** Refuses [face] as [kind]: it is not one flat face, alone in its plane where it meets another face. */
+    private fun notOneFace(face: FaceName, kind: FailureKind): Nothing =
+        fail(kind, "only one flat face is moved by the volume it sweeps, and $face is not one", faces = listOf(face))
+
+    /** [sweep]'s body with [volume] added where it goes out and cut where it goes in, its end under the face's name. */
+    private fun joined(sweep: Sweep, volume: Swept, worked: Tolerance): Body {
+        val body = sweep.body
+        val face = sweep.moved.name
+        val distance = sweep.distance
+        val made = (if (sweep.out) Booleans.union(body, volume.body, worked) else Booleans.subtract(body, volume.body, worked)).orFail()
+        if (made.isEmpty) rightThrough(face, distance)
+        val named = named(made, face, volume.end)
+        if (sweep.out && named.facesAnswering(face).isEmpty()) {
+            fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                Message.say(
+                    "moved out {}, the face goes into the body and none of it is left, which is not built yet",
+                    Message.Size.Length(distance),
+                ),
+                faces = listOf(face),
+            )
+        }
+        if (!BodyCheck.soundSince(named, listOf(body), worked)) {
+            fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                Message.say("moved {} by the volume it sweeps, the body made is not sound", Message.Size.Length(distance)),
+                faces = listOf(face),
+            )
+        }
+        return named
+    }
+
+    /**
+     * [moved], or null where the face is not one flat face or its volume is not built yet; refused where no solid is
+     * left or none of the face is: no other way of moving it leaves one.
+     */
+    fun movedOrNull(body: Body, face: FaceName, distance: Double, tolerance: Tolerance): Body? {
+        if (body.facesCalled(face).singleOrNull()?.surface !is Plane) return null
+        return when (val made = outcomeOf { moved(body, face, distance, tolerance) }) {
+            is Outcome.Done -> made.value
+            is Outcome.Failed -> if (made.failure.kind == FailureKind.INVALID_INPUT) throw FailureException(made.failure) else null
+        }
+    }
+
+    /**
+     * Whether a piece of [moved]'s own plane, facing its way, meets it at a corner, as a cross recess's flank either side
+     * of its point: the two are one face to whoever picks it and go together ([carriedWith]), never one by its volume.
+     */
+    private fun pieced(body: Body, moved: Face, tolerance: Tolerance): Boolean {
+        val outward = moved.normalAt(moved.edges.first().midpoint)
+        val corners = moved.edges.flatMapTo(HashSet()) { listOf(it.startVertex, it.endVertex) }
+        return corners.flatMap(body::edgesEnding).flatMapTo(HashSet(), body::facesOn).any { piece ->
+            piece !== moved && coincident(piece, moved, tolerance) && (piece.normalAt(piece.edges.first().midpoint) dot outward) > 0.0
+        }
+    }
+
+    /** [moved], a flat face of [body], swept [distance] along its outward normal: out of the body or into it. */
+    private class Sweep(val body: Body, val moved: Face, val distance: Double, val tolerance: Tolerance, val pieced: Boolean) {
+        val out = distance > 0.0
+        private val normal = moved.normalAt(moved.edges.first().midpoint)
+        private val shift = normal * distance
+
+        /** The move's way as long as the body is wide: a wall runs on along it or not however short the move. */
+        private val far = normal * body.bounds.size.length
+
+        private val users = facesOfEdges(body)
+
+        /** The wall beside each edge of the face. */
+        private val wallOf: Map<Edge, Face> = moved.edges.associateWith { edge ->
+            users.getValue(edge).singleOrNull { it !== moved } ?: fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                "the edge of ${moved.name} at ${edge.midpoint} has no one face beside it",
+                listOf(edge.midpoint),
+                faces = listOf(moved.name),
+            )
+        }
+
+        /**
+         * The volume: the outer loop's, laid on its walls, less each hole's whose walls lie against the way the face
+         * goes, not laid where the face is [pieced]. Where none of its far end is left and the outer loop's walls end
+         * ([wallsEnd]), the outer loop's goes straight out instead; where it is pushed in and is the body's whole front,
+         * the [layer] of the body it passes through goes.
+         */
+        fun volume(): Swept {
+            val outer = moved.loops.maxBy { loop -> loop.coedges.map { it.edge.bounds }.reduce(Aabb::union).size.length }
+            val kept = moved.loops.filter { it !== outer && !it.coedges.all { use -> into(use.edge) } }
+            val walls = outer.coedges.associate { it.edge to wallOf.getValue(it.edge) }
+            val laid = outcomeOf {
+                // A piece of its own plane meeting it at a corner is one face with it to whoever picks it.
+                if (pieced) notOneFace(moved.name, FailureKind.UNSUPPORTED_GEOMETRY)
+                withHoles(laid(outer, OUTER), kept)
+            }
+            val swept = laid.orNull()?.takeIf { it.body.facesAnswering(it.end).isNotEmpty() }
+            return when {
+                swept != null -> swept
+                wallsEnd(walls) -> withHoles(straight(outer, OUTER), kept)
+                front() -> checkNotNull(layer)
+                laid is Outcome.Done && out -> closedOver(moved.name, distance)
+                else -> laid.orFail()
+            }
+        }
+
+        /** [volume] less the volume each of [holes] sweeps, laid on its own walls. */
+        private fun withHoles(volume: Swept, holes: List<Loop>): Swept = holes.foldIndexed(volume) { index, made, hole ->
+            made.copy(body = Booleans.subtract(made.body, laid(hole.reversed(), "$HOLE$index").body, tolerance).orFail())
+        }
+
+        /** The volume [loop] of the face sweeps, its sides named after [name], laid on the walls beside its edges. */
+        private fun laid(loop: Loop, name: String): Swept {
+            loop.coedges.firstOrNull { smoothly(it.edge) }?.let { use ->
+                fail(
+                    FailureKind.UNSUPPORTED_GEOMETRY,
+                    "a wall that runs smoothly into the face moved by the volume it sweeps is not laid on yet",
+                    listOf(use.edge.midpoint),
+                    faces = listOf(moved.name, wallOf.getValue(use.edge).name),
+                )
+            }
+            return stepped(regionOf(loop), loop.coedges.associate { it.edge to wallOf.getValue(it.edge) }, distance, name)
+        }
+
+        /**
+         * Whether the face, pushed in, is the whole front of the body, as a plate's top or a shaft's end: all of the body
+         * lies behind its plane, no other face's corner in it, and no round or chamfer beside it goes with it.
+         */
+        private fun front(): Boolean {
+            if (out) return false
+            val at = moved.edges.first().midpoint
+            if (boxCorners().any { ((it - at) dot normal) > tolerance.linear }) return false
+            val own = moved.edges.flatMapTo(HashSet()) { listOf(it.startVertex, it.endVertex) }
+            if (body.vertices.any { it !in own && ((it.position - at) dot normal) > -tolerance.linear }) return false
+            return Rounds.withSwept(body, tolerance).none { moved.name in it.sides.first || moved.name in it.sides.second }
+        }
+
+        /** Whether the face, pushed in, goes past the far side of the body's box behind it. */
+        fun throughFront(): Boolean {
+            val at = moved.edges.first().midpoint
+            return -distance >= boxCorners().maxOf { (at - it) dot normal } - tolerance.linear
+        }
+
+        private fun boxCorners(): List<Vec3> = body.bounds.let { bounds ->
+            listOf(bounds.minX, bounds.maxX).flatMap { x ->
+                listOf(bounds.minY, bounds.maxY).flatMap { y -> listOf(bounds.minZ, bounds.maxZ).map { z -> Vec3(x, y, z) } }
+            }
+        }
+
+        /** Whether a corner of the body other than the face's own lies between where the face was and where it goes. */
+        fun pastCorners(): Boolean {
+            val at = moved.edges.first().midpoint
+            val own = moved.edges.flatMapTo(HashSet()) { listOf(it.startVertex, it.endVertex) }
+            return body.vertices.any { it !in own && ((it.position - at) dot normal) in distance..0.0 }
+        }
+
+        /**
+         * The layer of the body the face passes through pushed in, where it is the body's whole [front]: a block across
+         * the body's box. Null where it is not.
+         */
+        val layer: Swept? by lazy {
+            if (!front()) return@lazy null
+            val at = moved.edges.first().midpoint
+            val bounds = body.bounds
+            val middle = (bounds.min + bounds.max) / 2.0
+            val across = bounds.size.length * 2.0 + abs(distance)
+            val frame = Frame.fromZ(middle - normal * ((middle - at) dot normal) + shift, normal)
+            val block = Solids.extrude(
+                Profile.rectangle(across, across, Vec2(-across / 2.0, -across / 2.0)),
+                frame,
+                -distance,
+                OUTER,
+                tolerance,
+            )
+            Swept(block.orFail(), FaceName("$OUTER.bottom"))
+        }
+
+        /** The prism [loop] of the face sweeps straight along the move, its sides named after [name]. */
+        private fun straight(loop: Loop, name: String): Swept =
+            Swept(Prisms.of(regionOf(loop), distance, name, tolerance).orFail(), FaceName("$name.${if (out) "top" else "bottom"}"))
+
+        private fun regionOf(loop: Loop) = Face(moved.surface, moved.forward, listOf(loop), moved.name)
+
+        /**
+         * Whether every wall among [walls] that leans off the pull is a closed surface, a sphere or a torus, as a ball
+         * cut flat across, and the face goes out: such a wall turns back on itself and ends before the face gets far, so
+         * none of it runs on to the face, which goes straight out past it.
+         */
+        private fun wallsEnd(walls: Map<Edge, Face>): Boolean {
+            val leaning = walls.filterNot { (edge, wall) -> wall.surface.runsAlong(far, tolerance, edge.midpoint) }.values
+            return out && leaning.isNotEmpty() && leaning.all { it.surface is Sphere || it.surface is Torus }
+        }
+
+        /**
+         * What [face] sweeps [distance] along its outward normal, its sides on the surfaces of its [walls], from one
+         * change in its outline to the next: where an edge of the outline closes up before the face gets there, the
+         * volume goes as far as that, the edge's corners are made one there ([EdgeCollapses]), and the end it reached
+         * sweeps on from there between the walls still beside it.
+         */
+        private fun stepped(face: Face, walls: Map<Edge, Face>, distance: Double, name: String): Swept {
+            val leg = Leg(face, walls, name)
+            return when (val whole = outcomeOf { stretch(leg, distance) }) {
+                is Outcome.Done -> whole.value
+                is Outcome.Failed -> pastChange(leg, distance) ?: throw FailureException(whole.failure)
+            }
+        }
+
+        /**
+         * What [leg] sweeps [distance] where the whole stretch was refused: swept as far as an edge of its outline
+         * closes up between corners that both turn outward, and on from there. Null where no edge closes so.
+         */
+        private fun pastChange(leg: Leg, distance: Double): Swept? {
+            val (reached, stretch) = farthest(leg, 0.0, distance, null)
+            val closed = stretch?.let(::closedOutward) ?: return null
+            val collapsed = EdgeCollapses(stretch.body, closed).result()
+            val top = checkNotNull(collapsed.faceCalled(stretch.end)).takeIf { it.boundedArea() > tolerance.linear * tolerance.linear }
+                ?: return null
+            val users = facesOfEdges(collapsed)
+            val beside = top.edges.associateWith { edge -> users.getValue(edge).single { it !== top } }
+            val rest = stepped(top, beside, abs(distance - reached), "${leg.name}$ON")
+            return Swept(Booleans.union(collapsed, rest.body, tolerance).orFail(), rest.end)
+        }
+
+        /** The edges of [stretch]'s far end that closed up, where there are some and each is [outward]; else null. */
+        private fun closedOutward(stretch: Swept): List<Edge>? = stretch.body.faceCalled(stretch.end)?.edges.orEmpty()
+            .filter { !it.isClosed && it.startVertex.position.distanceTo(it.endVertex.position) <= tolerance.linear }
+            .takeIf { closed -> closed.isNotEmpty() && closed.all { outward(stretch.body, it, stretch.end) } }
+
+        /**
+         * The farthest stretch [leg] sweeps between [built] and [refused], halved until the edge that closes up there is
+         * shorter than the work's tolerance or the halves can be told apart no more: how far it went, and what it made.
+         */
+        private tailrec fun farthest(leg: Leg, built: Double, refused: Double, made: Swept?): Pair<Double, Swept?> {
+            val middle = (built + refused) / 2
+            if (middle == built || middle == refused || made?.let { closing(it) } == true) return built to made
+            val tried = outcomeOf { stretch(leg, middle) }.orNull()
+            return if (tried != null) farthest(leg, middle, refused, tried) else farthest(leg, built, middle, made)
+        }
+
+        /**
+         * Whether [edge] of [volume]'s far [end] closed up between two corners that both turn outward round the end, as
+         * a flat cut across a drafted block's corner: the walls either side of it close over its wall, which bounds
+         * nothing past there. Where a corner turns inward, the wall it rose from may go on past it, which way is a
+         * convention the stretch does not choose.
+         */
+        private fun outward(volume: Body, edge: Edge, end: FaceName): Boolean {
+            val users = facesOfEdges(volume)
+            val side = users.getValue(edge).singleOrNull { it.name != end }
+            val start = volume.faces.firstOrNull { it.name.value.endsWith(".top") || it.name.value.endsWith(".bottom") }
+                ?.takeIf { it.name != end }
+            val base = start?.let { cap -> side?.loops?.flatMap { it.coedges }?.singleOrNull { cap in users.getValue(it.edge) }?.edge }
+            val loop = base?.let { start.loops.firstOrNull { loop -> loop.coedges.any { it.edge === base } } } ?: return false
+            val at = loop.coedges.indexOfFirst { it.edge === base }
+            val count = loop.coedges.size
+            val (before, use, after) = Triple(loop.coedges[(at + count - 1) % count], loop.coedges[at], loop.coedges[(at + 1) % count])
+            val normal = start.normalAt(base.midpoint)
+            return turnsOut(before, use, normal) && turnsOut(use, after, normal)
+        }
+
+        /** Whether the corner from [into] to [out of] it turns outward round a face whose outward normal is [normal]. */
+        private fun turnsOut(into: Coedge, outOf: Coedge, normal: Vec3): Boolean =
+            ((tangent(into, into.endParameter) cross tangent(outOf, outOf.startParameter)) dot normal) > 0.0
+
+        private fun tangent(use: Coedge, at: Double): Vec3 = use.edge.curve.derivative(at) * (if (use.forward) 1.0 else -1.0)
+
+        /**
+         * A side of [volume] turned over between its [start] and its [end]: its edge along the end runs the same way
+         * round it as its edge along the start, where a side between two levels runs back along the one it ran out
+         * along. An edge of the outline has passed through nothing there, a change the stretch does not step through.
+         */
+        private fun twisted(volume: Body, start: FaceName, end: FaceName): Face? {
+            val users = facesOfEdges(volume)
+            val (first, last) = (volume.faceCalled(start) ?: return null) to (volume.faceCalled(end) ?: return null)
+            return volume.faces.firstOrNull { side ->
+                val uses = side.loops.flatMap { it.coedges }
+                val along = { cap: Face -> uses.singleOrNull { cap in users.getValue(it.edge) } }
+                val (out, back) = along(first) to along(last)
+                out != null && back != null && back.edge.startVertex !== back.edge.endVertex &&
+                    (chord(out) dot chord(back)) > 0.0
+            }
+        }
+
+        private fun chord(use: Coedge): Vec3 = use.endVertex.position - use.startVertex.position
+
+        /** Whether an edge of [swept]'s far end has closed up to within the work's tolerance. */
+        private fun closing(swept: Swept): Boolean = swept.body.faceCalled(swept.end)?.edges.orEmpty()
+            .any { !it.isClosed && it.startVertex.position.distanceTo(it.endVertex.position) <= tolerance.linear }
+
+        /**
+         * The prism [face] sweeps [distance] along its outward normal, its sides named after [name], each laid on the
+         * surface of its wall among [walls] where that wall does not run on along the move; refused where they cross.
+         */
+        private fun stretch(leg: Leg, distance: Double): Swept {
+            val (face, walls, name) = leg
+            val prism = Prisms.of(face, distance, name, tolerance).orFail()
+            val end = FaceName("$name.${if (distance > 0.0) "top" else "bottom"}")
+            val way = face.normalAt(face.edges.first().midpoint) * distance
+            val onto = walls.filterNot { (edge, wall) -> wall.surface.runsAlong(far, tolerance, edge.midpoint) }
+                .entries.associate { (edge, wall) ->
+                    val side = sideOf(prism, edge, way, end)
+                    val held = (wall.normalAtMiddleOf(edge) dot side.normalAtMiddleOf(edge)) > 0.0
+                    side.name to (wall.surface to (wall.forward == held))
+                }
+            if (onto.isEmpty()) return Swept(prism, end)
+            val volume = outcomeOf { Resurfacing(prism, OntoWalls(onto, tolerance), tolerance).result() }.orFail()
+            twisted(volume, FaceName("$name.${if (distance > 0.0) "bottom" else "top"}"), end)?.let { side ->
+                fail(
+                    FailureKind.UNSUPPORTED_GEOMETRY,
+                    Message.say(
+                        "moved {}, the face's outline changes before it gets there, which is not stepped through yet",
+                        Message.Size.Length(distance),
+                    ),
+                    listOf(side.edges.first().midpoint),
+                    faces = listOf(moved.name),
+                )
+            }
+            BodyCheck.findings(volume, tolerance).firstOrNull()?.let { finding ->
+                fail(
+                    FailureKind.UNSUPPORTED_GEOMETRY,
+                    Message.say("moved {}, the volume the face sweeps is not sound: ${finding.message}", Message.Size.Length(distance)),
+                    listOfNotNull(finding.at),
+                    faces = listOf(moved.name),
+                )
+            }
+            return Swept(volume, end)
+        }
+
+        /** Whether [edge]'s wall runs smoothly into the face there: then no side can be laid on it. */
+        private fun smoothly(edge: Edge): Boolean = smoothAlong(edge, moved, wallOf.getValue(edge), tolerance)
+
+        /** The side of [prism] that rises from [edge] along [way]: the one face holding the point halfway along from the edge's middle. */
+        private fun sideOf(prism: Body, edge: Edge, way: Vec3, end: FaceName): Face = (edge.midpoint + way / 2.0).let { up ->
+            prism.faces.singleOrNull { side ->
+                side.name != end && side.name.value.substringAfterLast('.').startsWith(SIDE) &&
+                    side.locate(up, tolerance) == Containment.INSIDE && abs(side.surface.signedDistance(up)) <= tolerance.linear
+            } ?: fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                "no side of the volume ${moved.name} sweeps rises from its edge at ${edge.midpoint}",
+                listOf(edge.midpoint),
+                faces = listOf(moved.name),
+            )
+        }
+
+        /** Whether the move carries [edge] into its wall: the wall lies the way the face goes. */
+        private fun into(edge: Edge): Boolean {
+            val wall = wallOf.getValue(edge)
+            val use = wall.loops.flatMap { it.coedges }.first { it.edge === edge }
+            val forth = edge.curve.derivative((edge.start + edge.end) / 2) * (if (use.forward) 1.0 else -1.0)
+            return ((wall.normalAtMiddleOf(edge) cross forth) dot shift) > 0.0
+        }
+    }
+
+    /**
+     * [made] with the pieces of the volume's far end under [face]'s name, each its own where there are several, and every
+     * other face of the volume under the name of the wall it lies on where it became one with it; a side left on its own,
+     * where the face went past the end of a wall, is named after the face and the wall.
+     */
+    private fun named(made: Body, face: FaceName, end: FaceName): Body {
+        val (pieces, others) = made.faces.partition { end in it.origins }
+        val nameOf = { index: Int -> if (pieces.size == 1) face else FaceName("${face.value}#$index") }
+        val ends = pieces.mapIndexed { index, piece ->
+            val name = nameOf(index)
+            Face(piece.surface, piece.forward, piece.loops, name, piece.origins.filterTo(HashSet()) { !it.isVolume() } + name + face)
+        }
+        return Body(others.map { it.asItsWall(face) } + ends, null)
+    }
+
+    /** [this] under the name of the body's face it became one with, or named after [face] where it is the volume's own. */
+    private fun Face.asItsWall(face: FaceName): Face {
+        if (!name.isVolume()) return this
+        val walls = origins.filterNot { it.isVolume() }
+        val wall = walls.minOrNull() ?: FaceName("${face.value}$PAST${name.value.removePrefix(OUTER)}")
+        return Face(surface, forward, loops, wall, walls.toSet() + wall)
+    }
+
+    private fun FaceName.isVolume() = value.startsWith(VOLUME)
+
+    /**
+     * Refuses [face] moved [distance] where the walls beside it close over all of it before it gets there: none of the
+     * face is left to go on.
+     */
+    private fun closedOver(face: FaceName, distance: Double): Nothing = fail(
+        FailureKind.INVALID_INPUT,
+        Message.say(
+            "moved out {}, the walls beside the face lean in and close over all of it before it gets there: none of the face is left",
+            Message.Size.Length(distance),
+        ),
+        faces = listOf(face),
+        fix = Message.say("move it less far"),
+    )
+
+    /** A volume swept, and the name of its end away from the face. */
+    private data class Swept(val body: Body, val end: FaceName)
+
+    /** A [face] swept between its [walls], its volume's faces named after [name]: one leg between changes of its outline. */
+    private data class Leg(val face: Face, val walls: Map<Edge, Face>, val name: String)
+
+    /** What the sides of a prism are named after, following its own name ([Solids.side]). */
+    private const val SIDE = "side"
+
+    /** What a stretch swept on from where the one before it ended is named after, following that one's name. */
+    private const val ON = "~on"
+
+    /** What the volume's own faces are named after. */
+    private const val VOLUME = "swept~"
+    private const val OUTER = VOLUME
+    private const val HOLE = "${VOLUME}hole"
+
+    /** What a side the volume adds past a wall's end is named after, following the face's own name. */
+    private const val PAST = "~out"
+}

@@ -1026,6 +1026,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemTheCountAcrossIsNot(a[0], a[1]) },
     "the curve where two surfaces cross at {} was lost: " to
         { s, a -> s.problemTheCurveWhereTwoSurfaces(a[0]) },
+    "the curve where two surfaces cross was lost: the steps following it ran off to no number" to
+        { s, a -> s.problemTheCurveWhereTwoSurfacesRanOff() },
     "the curves of {} it runs along do not meet end to end in one path" to
         { s, a -> s.problemTheCurvesOfItRuns(a[0]) },
     "the cut across {} ends inside it" to

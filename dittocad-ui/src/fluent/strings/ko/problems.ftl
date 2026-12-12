@@ -483,6 +483,7 @@ problem-the-construction-plane-it-is = 그려진 구성 평면이 없습니다
 problem-the-count-is-not-a = 개수 '{ $a1 }'은(는) 2에서 { $a2 } 사이의 정수가 아닙니다
 problem-the-count-across-is-not = 가로 개수 '{ $a1 }'은(는) 1에서 { $a2 } 사이의 정수가 아닙니다
 problem-the-curve-where-two-surfaces = { $a1 }에서 두 곡면이 교차하는 곡선을 잃었습니다:
+problem-the-curve-where-two-surfaces-ran-off = 두 곡면이 교차하는 곡선을 잃었습니다: 그 곡선을 따라가던 단계가 수가 아닌 값으로 벗어났습니다
 problem-the-curves-of-it-runs = 따라가는 { $a1 }의 곡선이 끝과 끝으로 이어져 하나의 경로를 이루지 않습니다
 problem-the-cut-across-ends-inside = { $a1 }을(를) 가로지르는 절단이 그 안에서 끝납니다
 problem-the-distance-is-longer-than = 거리 { $a1 }이(가) 경로 { $a2 }보다 깁니다

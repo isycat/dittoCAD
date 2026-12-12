@@ -483,6 +483,7 @@ problem-the-construction-plane-it-is = the construction plane it is drawn on is 
 problem-the-count-is-not-a = the count '{ $a1 }' is not a whole number from 2 to { $a2 }
 problem-the-count-across-is-not = the count across '{ $a1 }' is not a whole number from 1 to { $a2 }
 problem-the-curve-where-two-surfaces = the curve where two surfaces cross at { $a1 } was lost:
+problem-the-curve-where-two-surfaces-ran-off = the curve where two surfaces cross was lost: the steps following it ran off to no number
 problem-the-curves-of-it-runs = the curves of { $a1 } it runs along do not meet end to end in one path
 problem-the-cut-across-ends-inside = the cut across { $a1 } ends inside it
 problem-the-distance-is-longer-than = the distance { $a1 } is longer than the path, { $a2 }

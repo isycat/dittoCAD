@@ -9,6 +9,7 @@ import dittocad.kernel.construct.ChamferMoves
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.shiftFaceAloneWhile
+import dittocad.kernel.construct.shiftFaceSweptWhile
 import dittocad.kernel.construct.shiftFaceWhile
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.Outcome
@@ -75,6 +76,7 @@ private fun swept(part: String, solid: ImportedSolid, face: Face, distance: Doub
         when (how) {
             "offset" -> Shells.moveFaceWhile(body, face.name, distance, worked, going)
             "alone" -> Shells.shiftFaceAloneWhile(body, face.name, normalOf(face) * distance, worked, going)
+            "swept" -> Shells.shiftFaceSweptWhile(body, face.name, normalOf(face) * distance, worked, going)
             else -> Shells.shiftFaceWhile(body, face.name, normalOf(face) * distance, worked, going)
         }
     }

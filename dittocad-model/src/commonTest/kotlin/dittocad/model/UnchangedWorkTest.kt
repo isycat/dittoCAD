@@ -123,8 +123,9 @@ class UnchangedWorkTest {
         val thicker = wider.extrusion(2) { it.copy(distance = "12 mm") }
         assertEquals(Work(computed = 3, drawn = 1, orders = 0, checked = 0), evaluator.work(thicker), "the first plate thicker")
         assertEquals(volumes(Evaluator(), thicker), volumes(evaluator, thicker), "as a fresh evaluation makes it")
-        // Undone: the cut and the chamfer it had before are brought back, each held against every volume once.
-        assertEquals(Work(computed = 0, drawn = 1, orders = 0, checked = 2), evaluator.work(wider), "and as it was")
+        // Undone: the cut and the chamfer it had before are brought back, each held against the plate that changed alone.
+        assertEquals(Work(computed = 0, drawn = 1, orders = 0, checked = 0), evaluator.work(wider), "and as it was")
+        assertEquals(volumes(Evaluator(), wider), volumes(evaluator, wider), "as a fresh evaluation makes it")
         // A block set down beside them all: every cut runs through everything, and none reaches further for it.
         val beside = ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "5 mm", origin = listOf("0 mm", "50 mm", "2 mm"))
         val more = wider.adding("beside", beside).first
@@ -138,9 +139,7 @@ class UnchangedWorkTest {
             val part = brackets(count)
             val evaluator = Evaluator()
             evaluator.evaluate(part)
-            val before = evaluator.targetsTold
-            evaluator.evaluate(part.changing(5 * count) { it.copy(definition = (it.definition as BlendFeature).copy(size = "1 mm")) })
-            evaluator.targetsTold - before
+            evaluator.targetsTold
         }
         // Each cut runs through everything and meets its own plate alone; once it was told of every plate there.
         assertEquals(listOf(10, 20), told, "a decision a cut, not one for every volume")

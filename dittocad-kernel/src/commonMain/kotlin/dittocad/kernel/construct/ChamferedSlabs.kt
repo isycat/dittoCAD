@@ -11,7 +11,7 @@ import dittocad.kernel.topology.over
 import kotlin.math.abs
 
 /**
- * A flat face moved by the slab it sweeps ([Slabs]) where the chamfers round its rim are all that keep its walls from
+ * A flat face moved by the volume it sweeps ([SweptVolumes]) where the chamfers round its rim are all that keep its walls from
  * running on along the move: a block's foot chamfered all round, pushed up past a hole through the block. The chamfers
  * come off, the face goes by its slab, and they are cut again along the same walls at the width they had, under their
  * own names: a chamfer carried with its face keeps its width (owner, 2026-11-18). The hole the face reaches opens into
@@ -34,7 +34,7 @@ internal object ChamferedSlabs {
             wallSide.map { it to chamfer.faces.first() }
         }.toMap()
         val cut = Heals.deleteFaces(body, chamfers.flatMapTo(HashSet()) { it.faces }, tolerance).orNull()
-            ?.let { sharp -> Slabs.moved(sharp, face, distance, tolerance) }
+            ?.let { sharp -> SweptVolumes.movedOrNull(sharp, face, distance, tolerance) }
             ?.let { slab -> cutAgain(slab, face, walls.keys, size, tolerance) }
         return cut?.let { named(it, walls) }?.takeIf { BodyCheck.soundSince(it, listOf(body), fine) }
     }

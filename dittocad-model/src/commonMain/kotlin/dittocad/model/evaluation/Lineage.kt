@@ -41,10 +41,7 @@ internal class Lineage(private val steps: Steps) {
         changed = other.changed?.let(::HashSet)
     }
 
-    /**
-     * Whether a step taken up again applies as in its turn, this [pinned] ([asInTurnOf]): how the volumes stand to a
-     * state far from the one it last applied from is not looked for, the way there running through every step after it.
-     */
+    /** Whether a step taken up again applies as in its turn, this [pinned] ([asInTurnOf]). */
     var inTurn = false
         private set
 
@@ -52,8 +49,7 @@ internal class Lineage(private val steps: Steps) {
     fun besideFor(state: Int): Set<BodyId>? = changed?.let { changed ->
         when {
             state == base -> changed
-            // A result taken up in an earlier turn of the same step lies one state from it ([appliedInTurn]).
-            inTurn -> steps.oneFrom(base, state)?.let { changed + it }
+            // A result taken up in an earlier turn of the same step lies one state from it ([appliedInTurn], [Steps.tookUp]).
             else -> steps.between(base, state)?.let { changed + it }
         }
     }
@@ -87,10 +83,10 @@ internal class Lineage(private val steps: Steps) {
      * [from] to a [fresh] state by what it touched. What the step last applied stays as it was, for the next to stand as
      * this did. The state it leaves.
      */
-    fun appliedInTurn(leads: Leads, from: Int, touched: () -> Set<BodyId>, fresh: () -> Int): Int {
+    fun appliedInTurn(step: OrderStep, leads: Leads, from: Int, touched: () -> Set<BodyId>, fresh: () -> Int): Int {
         val turn = fresh()
         val now = touched()
-        turns += Turn(base, turn, HashSet(changed.orEmpty()), leads.on(turn, fresh), now)
+        turns += Turn(step, base, turn, HashSet(changed.orEmpty()), leads.on(turn, fresh), now)
         val to = fresh()
         steps.went(from, to, now)
         return to
@@ -105,12 +101,13 @@ internal class Lineage(private val steps: Steps) {
         for (turn in turns) {
             steps.went(turn.base, turn.at, turn.changed)
             steps.went(turn.at, turn.to, turn.touched)
+            steps.tookUp(turn.step, turn.to)
         }
         turns.clear()
     }
 
     // A step taken up in its turn: the state it stood to, the state told from it by the volumes changed since, and the state its result led to.
-    private class Turn(val base: Int, val at: Int, val changed: Set<BodyId>, val to: Int, val touched: Set<BodyId>)
+    private class Turn(val step: OrderStep, val base: Int, val at: Int, val changed: Set<BodyId>, val to: Int, val touched: Set<BodyId>)
 
     private val turns = ArrayList<Turn>()
 
@@ -162,6 +159,17 @@ internal class Steps {
 
     private val made = HashMap<Int, Made>()
 
+    // The state each step's result last taken up in its turn led to ([Lineage.held]), kept with the way to it.
+    private val tookUp = HashMap<OrderStep, Int>()
+
+    /**
+     * [step] was last taken up in its turn ([Lineage.appliedInTurn]), its result leading to state [to]: kept, with the
+     * way there, so the next taking up of it finds that result a state or two from the one it last applied from.
+     */
+    fun tookUp(step: OrderStep, to: Int) {
+        tookUp[step] = to
+    }
+
     operator fun get(step: OrderStep): Applied? = last[step]
 
     operator fun set(step: OrderStep, applied: Applied) {
@@ -199,9 +207,6 @@ internal class Steps {
         return differ
     }
 
-    /** The volumes touched on the way from state [a] to state [b], where [b] was made from [a] itself; null where not. */
-    fun oneFrom(a: Int, b: Int): Set<BodyId>? = made[b]?.takeIf { it.from == a }?.touched
-
     private fun depthOf(state: Int): Int? = if (state == FIRST) 0 else made[state]?.depth
 
     /**
@@ -212,16 +217,18 @@ internal class Steps {
         // States are forgotten once they have doubled since last time, so an edit pays for the few it made, not for all kept.
         if (made.size <= 2 * keptAfter + SPARE) return
         if (last.size > 2 * (part.features.size + part.elements.size) + SPARE) {
-            last.keys.retainAll { step ->
+            val stands = { step: OrderStep ->
                 when (step) {
                     is OrderStep.Apply -> part.featureOrNull(step.feature) != null
                     is OrderStep.Include -> step.element in part.elementsById
                 }
             }
+            last.keys.retainAll(stands)
+            tookUp.keys.retainAll(stands)
         }
         val wanted = HashSet<Int>()
-        last.values.forEach { applied ->
-            listOf(applied.from, applied.to).forEach { start ->
+        last.values.map { listOf(it.from, it.to) }.plus(tookUp.values.map(::listOf)).forEach { states ->
+            states.forEach { start ->
                 generateSequence(start) { made[it]?.from }.takeWhile { it != FIRST && wanted.add(it) }.count()
             }
         }

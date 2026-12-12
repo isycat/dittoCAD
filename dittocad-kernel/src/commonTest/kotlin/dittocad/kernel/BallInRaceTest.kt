@@ -3,8 +3,10 @@ package dittocad.kernel
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.construct.reimprinted
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
@@ -16,6 +18,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 
 private const val TRACK = 4.75
 private const val BALL = 1.1
@@ -59,6 +62,20 @@ class BallInRaceTest {
         val body = bearing { Frame(it, Vec3.X, Vec3.Y) }
         val top = body.faces.single { face -> (face.surface as? Plane)?.let { face.normalAt(face.edges.first().midpoint).z > 0.5 } == true }
         val moved = Shells.shiftFace(body, top.name, Vec3(0.0, 0.0, 0.5)).orThrow()
+        assertEquals(body.faces.size, moved.faces.size, "the same faces")
+    }
+
+    /**
+     * A ring's flat side carried by the cells that meet anew round it ([reimprinted]), as a drag the plain shift does
+     * not answer is: the faces lying flush beside it are looked for among every face, the balls with them, and a ball,
+     * a face with no edges, has no edge to judge it at and touches nothing (the RC buggy's bearings: about 200 drags
+     * stopped on "List is empty").
+     */
+    @Test
+    fun aRingsSideCarriedAnewBesideItsBallsAsksNoBallForAnEdge() {
+        val body = bearing { Frame(it, Vec3.X, Vec3.Y) }
+        val top = body.faces.single { face -> (face.surface as? Plane)?.let { face.normalAt(face.edges.first().midpoint).z > 0.5 } == true }
+        val moved = assertNotNull(reimprinted(body, top, Vec3(0.0, 0.0, 0.5), Tolerance.DEFAULT), "the side carried")
         assertEquals(body.faces.size, moved.faces.size, "the same faces")
     }
 }

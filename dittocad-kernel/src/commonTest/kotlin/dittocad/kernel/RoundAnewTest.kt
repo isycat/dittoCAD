@@ -3,6 +3,7 @@ package dittocad.kernel
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.boolean.RegionTracer
+import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.MoveWork
 import dittocad.kernel.construct.PathPiece
 import dittocad.kernel.construct.Profile
@@ -394,11 +395,11 @@ class RoundAnewTest {
 
     /**
      * A slot's wall goes on into the slot until the slot closes, its round ends left no width, and on past that, the
-     * slot filled; and back from it until the face the slot is cut in closes between the wall and the round along that
-     * face's rim: a real end, found to the range's micrometre.
+     * slot filled; and back from it past where the face the slot is cut in closes between the wall and the round along
+     * that face's rim, the volume the wall sweeps then cutting through the rim, a sound solid.
      */
     @Test
-    fun theRangeOfASlotsWallRunsPastWhereTheSlotClosesAndEndsWhereTheFaceItIsCutInDoes() {
+    fun theRangeOfASlotsWallRunsPastWhereTheSlotClosesAndPastWhereTheFaceItIsCutInDoes() {
         val track = track(TALL, DRAFT)
         val side = sideOf(track, outer = false).name
         val range = Shells.moveRange(track, side)
@@ -407,7 +408,16 @@ class RoundAnewTest {
         assertTrue(range.endInclusive > slot + PAST_SLOT, "in past $slot, where the slot closes: $range")
         val closed = checkedProperties(Shells.moveFace(track, side, slot).orThrow()).volume
         assertNear(closed, checkedProperties(Shells.moveFace(track, side, slot + PAST_SLOT).orThrow()).volume, what = "filled past it:")
-        assertTrue(abs(range.start + strip) <= 2e-3, "back $strip as far as the face above closes: $range")
+        assertTrue(range.start < -strip - PAST_SLOT, "back past $strip, where the face above closes: $range")
+        val through = Shells.moveFace(track, side, -(strip + PAST_SLOT)).orThrow()
+        assertEquals(
+            emptyList<String>(),
+            BodyCheck.findings(through).map {
+                it.message
+            },
+            "back past where the face above closes: the check",
+        )
+        assertTrue(through.properties.volume < checkedProperties(track).volume, "the rim cut through")
     }
 
     @Test

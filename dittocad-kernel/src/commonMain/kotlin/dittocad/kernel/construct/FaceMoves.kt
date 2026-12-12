@@ -199,20 +199,18 @@ internal object FaceMoves {
         Rounds.moveBall(body, face, distance, tolerance) ?: ChamferChains.takeIf { alone }?.moved(body, face, distance, tolerance)
 
     /**
-     * [face] moved by the slab it sweeps, where its walls run on along the move ([Slabs]), or past the holes it cuts
-     * into, filled for the move and bored again ([Bores]), or pushed in past where its walls end ([Slabs.pushedPast]), or
-     * where it is a pin's wall pulled out past the edge of what the pin stands on ([Pins]);
+     * [face] moved by the volume it sweeps, its sides laid on the walls beside it ([SweptVolumes]), or past the holes it
+     * cuts into, filled for the move and bored again ([Bores]), or where it is a pin's wall pulled out past the edge of
+     * what the pin stands on ([Pins]);
      * else what was [refused].
      */
     private fun otherwise(move: Move, ready: Ready, refused: Outcome<Body>): Body = with(move) {
-        Slabs.moved(body, face, distance, tolerance)
+        SweptVolumes.movedOrNull(body, face, distance, tolerance)
             ?: SweptSlabs.moved(body, face, tolerance) { passingThrough(move) }
-            ?: ChamferedSlabs.moved(body, face, distance, tolerance)
             ?: pinMoved(move, ready)
             ?: Bores.moved(body, ready.filled { Bores.filled(body, face, tolerance) }, tolerance) { filled ->
                 outcomeOf { moved(filled, face, distance, tolerance, ready.within, going) }.orNull()
             }
-            ?: Slabs.pushedPast(body, face, distance, tolerance)
             ?: reimprintedOffset(move)
             ?: refused.orFail()
     }

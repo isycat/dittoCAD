@@ -17,8 +17,8 @@ internal class LaterStep(
     val troubled: Boolean,
     /** Whether it took an element in, never applied anew alone: it stands, or the steps are gone through. */
     val takingIn: Boolean = false,
-    /** The box each volume it touched lay in just before it applied; none for a volume it made new. */
-    val boundsBefore: Map<BodyId, Aabb?> = emptyMap(),
+    /** Each volume it touched as it stood just before it applied; none for a volume it made new. */
+    val before: Map<BodyId, StoodAs?> = emptyMap(),
 ) {
     val touched: Set<BodyId> get() = made + removed
 
@@ -43,12 +43,12 @@ internal class Later {
     private val beside = ArrayList<Int>()
 
     /**
-     * A later step applied a result of [feature] that saw [seen] and [made] what it made, the volumes it touched lying in
-     * [boundsBefore] just before.
+     * A later step applied a result of [feature] that saw [seen] and [made] what it made, the volumes it touched standing
+     * as [before] says just before.
      */
-    fun saw(feature: FeatureId, seen: List<Seen>, made: Computed, boundsBefore: Map<BodyId, Aabb?>) {
+    fun saw(feature: FeatureId, seen: List<Seen>, made: Computed, before: Map<BodyId, StoodAs?>) {
         val troubled = made.outcome is FeatureOutcome.Failed || made.problems.isNotEmpty()
-        byFeature[feature] = noted(LaterStep(feature, seen, made.bodies.keys, made.removed, troubled, boundsBefore = boundsBefore))
+        byFeature[feature] = noted(LaterStep(feature, seen, made.bodies.keys, made.removed, troubled, before = before))
     }
 
     /**
@@ -156,6 +156,7 @@ internal class Later {
             val reach = if (measured.isEmpty()) null else boxIn(measured, at) ?: return false
             val box = reach?.most
             if (!reaches(step, at)) return true
+            if (holding.putsBack) putBack(step, at)
             val applied = if (takesUp(step, at, step)) again(step.feature, changed, box) else null
             val taken = applied != null && step.writesAs(applied) && takesUp(applied, at, step, reach)
             if (taken) {
@@ -178,7 +179,29 @@ internal class Later {
          */
         private fun stoodAt(id: BodyId, at: Int): Stood? {
             val after = touching[id]?.firstOrNull { it >= at } ?: return null
-            return Stood(steps[after].boundsBefore[id])
+            return Stood(steps[after].before[id]?.volume?.bounds)
+        }
+
+        /**
+         * Each volume [step], at [at], reads or touches that a step after it touched, and no step taken up changed so far,
+         * put back as it stood in its turn: changed, so the steps after it that touched it make it again; and each it read
+         * and made again itself, as a cutting plane does a volume it splits, put back as it found it. One it made new
+         * stands as it is, which it makes anew; one not there in its turn that a later step made is not put back, and the
+         * step is not taken up.
+         */
+        private fun putBack(step: LaterStep, at: Int) {
+            val read = step.seen.mapNotNull { (it as? Seen.Is)?.id }
+            val remade = read.filter { it in step.touched }
+            (step.touched + read).filter { it !in changed && ((lastTouching[it] ?: at) > at || it in remade) }.forEach { id ->
+                val touchers = touching.getValue(id)
+                val first = touchers.first { it >= at }
+                val stand = steps[first].before[id]
+                if (stand != null || first == at) {
+                    stand?.let { holding.standAs(id, it) }
+                    changed += id
+                    touchers.filter { it > at }.forEach(::queue)
+                }
+            }
         }
 
         // Whether the change reaches [step], at [at]: it is needed, touches a volume changed, or no longer holds what it saw.
@@ -230,12 +253,21 @@ internal class Later {
 internal interface StillHolds {
     fun holds(seen: Seen, changed: Set<BodyId>): Boolean
 
+    /** Whether a volume a step taken up reads may be put back as it stood in its turn ([standAs]). */
+    val putsBack: Boolean
+
+    /** Volume [id] put back as it stood, [stand]. */
+    fun standAs(id: BodyId, stand: StoodAs)
+
     /** [stood] tells how a changed volume stood in the step's turn where it stood otherwise than the evaluation left it. */
     fun box(measured: List<Seen.Measured>, changed: Set<BodyId>, stood: (BodyId) -> Stood?): Between?
 }
 
 /** The box all the volumes lie in in a step's turn lies between [least] and [most]. */
 internal class Between(val most: Aabb, val least: Aabb)
+
+/** A volume as it stood in a step's turn, [volume], read by its cache identity [identity]. */
+internal class StoodAs(val volume: Volume, val identity: String?)
 
 /** The box a volume lay in in a step's turn, [bounds]; none where it was not there then. */
 internal class Stood(val bounds: Aabb?)

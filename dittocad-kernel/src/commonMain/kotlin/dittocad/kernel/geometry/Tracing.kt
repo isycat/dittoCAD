@@ -1097,6 +1097,7 @@ internal class Marcher(
     private val region: Aabb,
     private val closed: List<Vec3> = emptyList(),
     past: Double = 0.0,
+    private val halvesWithin: Double = 0.0,
 ) {
     private val a = meeting.first
     private val b = meeting.second
@@ -1321,7 +1322,8 @@ internal class Marcher(
         val sine = meeting.crossingSine(from)
         val outA = a.beyond(here)
         val outB = b.beyond(here)
-        val shortest = if (maxOf(outA, outB) > reach * OFF_SURFACE) margin * NEAR_JUMP else 0.0
+        // Within [halvesWithin] past a border, where a caller wants the walk to reach a point, steps halve as inside.
+        val shortest = if (maxOf(outA, outB) > maxOf(reach * OFF_SURFACE, halvesWithin)) margin * NEAR_JUMP else 0.0
         // Past a border the halvings end on the shortest step itself: a seed out there is followed where that step is
         // proven ([ends]), and the halvings alone stop short of it by up to half again. Tried in a loop of numbers: a
         // sequence of lengths boxed each, 0.7 GB of the RC buggy's collision search. One test of a spline's bend serves

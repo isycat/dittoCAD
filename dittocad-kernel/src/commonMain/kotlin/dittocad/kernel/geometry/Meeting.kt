@@ -585,6 +585,10 @@ internal class Meeting(val first: Surface, val second: Surface) {
  * the surfaces.
  */
 internal fun Meeting.lost(near: Vec3, how: Message): Nothing {
+    // Steps that ran off to a point that is no number leave no angle, distance or place to say.
+    if (!(near.x.isFinite() && near.y.isFinite() && near.z.isFinite())) {
+        fail(FailureKind.UNSUPPORTED_GEOMETRY, "the curve where two surfaces cross was lost: the steps following it ran off to no number")
+    }
     val sine = crossingSine(near)
     if (sine <= TOUCHING_SINE) touching(near)
     fail(

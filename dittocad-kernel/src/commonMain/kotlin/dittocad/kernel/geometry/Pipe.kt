@@ -446,6 +446,28 @@ data class Pipe(
 }
 
 /**
+ * Whether a ball of [radius] about [centre] lies clear of this surface, told by its signed distance where that changes
+ * by no more than the point moves, as a plane's, cylinder's, sphere's and torus's does; false where that is not known,
+ * as on a cone, whose distance is measured to one of its two halves.
+ */
+private fun Surface.clearOfBall(centre: Vec3, radius: Double): Boolean = when (this) {
+    is Plane, is Cylinder, is Sphere, is Torus -> abs(signedDistance(centre)) > radius
+    else -> false
+}
+
+/**
+ * The centre of a ball of this pipe about a knot of its traced spine between the spine's ends that lies clear of
+ * [surface], as its signed distance proves ([clearOfBall]): every ring there lies off it, so no one curve where the two
+ * meet runs from the ring at one end of the spine to the ring at the other. Null where no knot's ball is proven clear.
+ */
+internal fun Pipe.ballClearOf(surface: Surface, tolerance: Tolerance): Vec3? {
+    val traced = spine as? IntersectionCurve ?: return null
+    if (varies) return null
+    val reach = radius + traced.errorBound + tolerance.linear
+    return traced.trace.points.drop(1).dropLast(1).firstOrNull { surface.clearOfBall(it, reach) }
+}
+
+/**
  * Where a ball rolling with its centre on [spine] touches [surface]: the nearest point of the surface to each point of
  * the spine, which lies the ball's radius off it, a fixed distance unless the radius runs along the spine. The
  * parameter is the spine's.

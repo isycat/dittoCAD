@@ -27,15 +27,59 @@ private data class Through(val points: List<Vec3>)
 /**
  * The branch where [a] and [b] meet that runs through every point of [through], followed through [region] from the
  * first. Null where the two do not cross at each point and all along the branch, or the branch followed misses a point:
- * the region is then searched.
+ * the region is then searched. Between two ends where the surfaces cross steeply at one only ([towardShallowEnd]) the
+ * branch is followed from that one.
  */
 internal fun branchThrough(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb, through: List<Vec3>): SurfaceIntersection.Curves? {
-    val crossing = { p: Vec3 -> (a.gradient(p).normalized() cross b.gradient(p).normalized()).length >= CROSSING }
-    val branch = through.firstOrNull()?.takeIf { through.all(crossing) }?.let { tried { branchNear(a, b, it, region) } } ?: return null
-    // A branch along which the two come to touch is told apart from the crossing ones only by a search.
-    val passes = through.all { branch.trace.passes(it, branch.errorBound + tolerance.linear) } &&
-        branch.trace.points.all(crossing)
-    if (!passes) return null
+    val meeting = Meeting(a, b)
+    val crossing = { p: Vec3 -> meeting.unitSine(p) >= CROSSING }
+    val steep = through.filter(crossing)
+    // Followed as far past a border as the points it runs through lie, as a cap's end on a face's surface carried on past it.
+    val past = through.maxOfOrNull { maxOf(a.beyond(it), b.beyond(it)) } ?: 0.0
+    val branch = if (steep.size == through.size) {
+        through.firstOrNull()?.let { tried { branchNear(a, b, it, region, past = past) } }?.takeIf { found ->
+            // A branch along which the two come to touch is told apart from the crossing ones only by a search.
+            through.all { found.trace.passes(it, found.errorBound + tolerance.linear) } && found.trace.points.all(crossing)
+        }
+    } else {
+        val shallow = through.singleOrNull { !crossing(it) }
+        steep.singleOrNull()?.takeIf { through.size == 2 && shallow != null }?.let {
+            tried { towardShallowEnd(meeting, it, checkNotNull(shallow), tolerance, past) }
+        }
+    } ?: return null
     TracingWork.followedThrough++
     return SurfaceIntersection.Curves(listOf(branch))
+}
+
+/** The sine of the angle the unit normals of the meeting's surfaces make at [p]. */
+private fun Meeting.unitSine(p: Vec3): Double = (first.gradient(p).normalized() cross second.gradient(p).normalized()).length
+
+/**
+ * The branch from [from], where the surfaces cross steeply, to [to], where they cross at a shallow angle, as a blend's
+ * cap does where the face it ends on runs on from one of the blend's faces all but smoothly. It is walked from [from]
+ * the way that heads for [to] until it passes it or turns back, held to the box of the two grown by the way between
+ * them, and followed as far [past] a border as they lie. None is found where it misses the point of the curve [to]
+ * settles on. No step is taken the other way from [from], off the stretch between them, where the branch need not be
+ * followable at all, as a fillet's pipe folds off its arc.
+ */
+private fun towardShallowEnd(meeting: Meeting, from: Vec3, to: Vec3, tolerance: Tolerance, past: Double): IntersectionCurve? {
+    val chord = to - from
+    val tangent = meeting.tangentAt(from, meeting.first.gradient(from) cross meeting.second.gradient(from))
+    val heading = if ((tangent dot chord) >= 0.0) tangent else -tangent
+    // A walk that turns back from [to] before it passes it, as round a loop short of a point the surfaces do not quite
+    // reach together, does not run there.
+    var last = from
+    var back = false
+    // Its margins follow the way it goes, not the whole region's size; a branch bulging further is searched for.
+    val around = Aabb(from, from).including(to).grown(chord.length)
+    val (points, bends) = Marcher(meeting, around, past = past, halvesWithin = past).walkOut(from, heading) { at ->
+        back = ((at - last) dot chord) < 0.0
+        last = at
+        back || ((at - to) dot chord) >= 0.0
+    }
+    if (back) return null
+    val curve = IntersectionCurve(meeting.first, meeting.second, Trace(points, meeting.tangents(points, false), false, bends))
+    // The end settled onto both surfaces: the walk must have come through that point of the branch.
+    val settled = meeting.nearest(to) ?: return null
+    return curve.takeIf { ((points.last() - to) dot chord) >= 0.0 && it.trace.passes(settled, it.errorBound + tolerance.linear) }
 }

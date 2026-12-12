@@ -38,6 +38,9 @@ class IntersectionCurve internal constructor(
 ) : Curve {
     private val meeting = Meeting(first, second)
 
+    /** What a pipe about this curve reads of each piece to bound its bend ([ringBound]), read as asked. */
+    internal val ringReads: RingReads by lazy { RingReads(this) }
+
     override val period: Double? get() = trace.period
 
     /** The largest distance of the cached polyline from the curve. */
@@ -1122,6 +1125,12 @@ internal object TraceWork {
 
     /** How many pieces were read for where a plane may cross them ([IntersectionCurve.stopsAcross]). */
     var piecesAcross: Long = 0L
+
+    /** How many pieces of a pipe's traced spine had their surfaces' bends read to bound the pipe's bend ([ringBound]). */
+    var ringPieces: Long = 0L
+
+    /** How many knots of a pipe's traced spine had their surfaces' normals read to bound the pipe's bend ([ringBound]). */
+    var ringKnots: Long = 0L
 }
 
 /** The distance from [p] to the nearest chord: the trace's own points lie no further than its error bound off their chords. */

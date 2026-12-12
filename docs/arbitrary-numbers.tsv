@@ -406,7 +406,6 @@ samples	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/Resurfac
 samples	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/RoundAnew.kt	REGION_SAMPLES	8
 samples	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/RoundReading.kt	ROLL_SAMPLES	8
 samples	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/Rounds.kt	ARC_SAMPLES	8
-samples	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/Slabs.kt	SAMPLES	8
 samples	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/SmoothNeighbours.kt	SAMPLES	48
 samples	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/TouchingCorners.kt	ALONG_SAMPLES	32
 samples	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/Tubes.kt	SAMPLES	8
@@ -468,7 +467,6 @@ structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/PathSw
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/PrismSections.kt	HALF	0.5
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/ProfilePiece.kt	HALF	0.5
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/Resurfacing.kt	HALF	0.5
-structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/Slabs.kt	HALF	0.5
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/TurnedSections.kt	HALF	0.5
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/construct/WedgeCrossings.kt	HALF	0.5
 structure	dittocad-kernel/src/commonMain/kotlin/dittocad/kernel/geometry/BSpline.kt	AXES	3

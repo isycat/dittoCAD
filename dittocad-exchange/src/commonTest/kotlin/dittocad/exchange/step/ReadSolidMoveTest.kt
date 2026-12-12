@@ -77,7 +77,7 @@ class ReadSolidMoveTest {
         const val FILLET = 1.0
         const val MOVE = 2.0
         const val PAST_RIM = 14.0
-        const val RANGES_ASK = 600_000L
+        const val RANGES_ASK = 190_000L
         val BOTTOM = FaceName("cylinder.bottom")
     }
 }

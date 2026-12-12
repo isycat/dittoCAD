@@ -19,8 +19,8 @@ internal class Border(val alongU: Boolean, val atEnd: Boolean)
  * radius out lies a two-hundredth of it off the ball's; widened, the faces a fillet beside it rounded off can meet it
  * there again. The new piece joins at a knot written as often as the degree, so nothing of the old is changed.
  *
- * Null where the surface is rational, is not cubic across that border, or its knots there are not written so that the
- * surface ends on its last row of points.
+ * Null where the surface is rational, is not cubic across that border, its knots there are not written so that the
+ * surface ends on its last row of points, or it has no slope across the border somewhere along it.
  */
 internal fun BSplineSurface.widened(border: Border, radius: Double, side: Double, reach: Double): BSplineSurface? =
     if (reach > 0.0 && radius > 0.0 && plainAcross(border)) Widening(this, border, radius, side, reach).result() else null
@@ -62,18 +62,30 @@ internal class Widening(
 
     private val turn = reach / radius / pieces
 
-    private val sections = (if (border.alongU) surface.spanU else surface.spanV).let { span ->
+    // Null at a station where the surface has no slope across the border, as where its net closes to a point: there it
+    // has no way on, round an arc or otherwise.
+    private val stationSections = (if (border.alongU) surface.spanU else surface.spanV).let { span ->
         val at = if (border.atEnd) span.endInclusive else span.start
         stations.map { station ->
             val uv = if (border.alongU) Vec2(at, station) else Vec2(station, at)
             val (du, dv) = surface.derivatives(uv)
             val slope = if (border.alongU) du else dv
-            val out = slope.normalized() * (if (border.atEnd) 1.0 else -1.0)
-            Section(surface.point(uv), surface.normal(uv) * side, out, slope.length, radius)
+            slope.takeIf { it.length > 0.0 }?.let {
+                Section(
+                    surface.point(uv),
+                    surface.normal(uv) * side,
+                    it.normalized() * (if (border.atEnd) 1.0 else -1.0),
+                    it.length,
+                    radius,
+                )
+            }
         }
     }
 
+    private val sections by lazy { stationSections.filterNotNull() }
+
     fun result(): BSplineSurface? {
+        if (null in stationSections) return null
         val net = netOf(rows() ?: return null)
         return if (border.alongU) {
             BSplineSurface(surface.degreeU, surface.degreeV, wider(), surface.knotsV, net)

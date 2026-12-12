@@ -517,8 +517,10 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         if (!passing && tasks.sideBySide && !since.oneChanged(part, parameters.mapValues { it.value.key })) {
             val chains = run(false).let { run -> Ahead.chainsOf(part, run::faceMakersOf, run.reachingOut, since.met::get, since.chains) }
             since.chains = chains.orEmpty().associateBy { it.steps.first().id }
-            since.edited(part, parameters.mapValues { it.value.key }, chains.orEmpty(), ::referencedNames)
-                ?.let { ahead(part, it, shared, links, superseded) }
+            val made = since.edited(part, parameters.mapValues { it.value.key }, chains.orEmpty(), ::referencedNames)
+                ?.let { ahead(part, it, shared, links, superseded) } == true
+            // What chains made ahead is found in order as each step's turn comes: taken up from the last whole run, made again.
+            if (made) skips.forget()
         }
         // The kernel's deep loops ask the request too, so a superseded feature stops within one step of its work.
         return try {
@@ -627,9 +629,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
      * The scope's ledger of [run] taken from the last evaluation that went through every step ([Skips.fromWhole]); null
      * where not, or where one is [resumed] instead.
      */
-    private fun wholeTaken(run: Run, ordered: ScopeOrder, begun: Begun, resumed: Carried?): Ledger? = if (resumed !=
-        null
-    ) {
+    private fun wholeTaken(run: Run, ordered: ScopeOrder, begun: Begun, resumed: Carried?): Ledger? = if (resumed != null) {
         null
     } else {
         skips.fromWhole(run, ordered, begun, lender != null) { taken, feature -> taken.again(feature, run) }?.also {
@@ -1239,9 +1239,11 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
      */
     private fun Ledger.again(id: FeatureId, run: Run) {
         did.stepsTaken++
-        // A construction is placed as it applies in its turn ([applying]), so it is gone through, never taken up.
-        run.solver.solvedAmong(run.feature(id), bodies.laidOutView())?.takeIf { it.definition !is ConstructionFeature }
-            ?.let { after(it, run, Outside.NONE) }
+        // A construction is taken up where it is placed in its step, from its face or its numbers: one that could not be
+        // placed says why where it applies ([applying]), and one links hold is placed from where its step last put it.
+        val construction = run.feature(id).definition is ConstructionFeature
+        if (construction && id in run.solving.links) return
+        run.solver.solvedAmong(run.feature(id), bodies.laidOutView())?.takeIf { !it.unplacedIn(run) }?.let { after(it, run, Outside.NONE) }
     }
 
     /** Applies the feature of [step] in its turn ([Waiting.inTurn]), as the links that hold it put it, or leaves it out. */
@@ -1250,8 +1252,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val feature = run.solver.solvedAmong(run.feature(step.feature), bodies.laidOutView()) ?: return
         // A cutting plane that could not be placed splits nothing; its outcome already says why. A plane on a
         // face is placed as it applies.
-        val unplaced = feature.definition is ConstructionFeature && feature.planeOn == null && feature.id !in run.datums
-        if (!unplaced) waiting.inTurn(feature) { ordered.needs[step].orEmpty() }
+        if (!feature.unplacedIn(run)) waiting.inTurn(feature) { ordered.needs[step].orEmpty() }
         order += step.feature
     }
 
@@ -1507,11 +1508,13 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         run.consulted += result.key
         result.made.datum?.let { run.datums[feature.id] = it }
         did.targetsTold += (result.made.outcome as? FeatureOutcome.Done)?.targets?.decisions?.size ?: 0
-        val boundsBefore = later?.let { (result.made.bodies.keys + result.made.removed).associateWith { bodies[it]?.bounds } }.orEmpty()
+        val before = later?.let {
+            (result.made.bodies.keys + result.made.removed).associateWith { id -> bodies[id]?.let { StoodAs(it, identities[id]) } }
+        }.orEmpty()
         record(feature.id, result.made.among(bodies.keys, feature), "${result.key.hashCode()}")
         run.solver.madeAmong(feature, bodies.laidOutView(), result.made.bodies.keys)
         left(OrderStep.Apply(feature.id), result.leads, { result.made.bodies.keys + result.made.removed }) { ++states }
-        later?.saw(feature.id, result.seen + linksSeen(run, feature.id, identities), result.made, boundsBefore)
+        later?.saw(feature.id, result.seen + linksSeen(run, feature.id, identities), result.made, before)
         used += result.key
         givens[feature.id] = given
         met[feature.id] = result.seen.makersMet()
@@ -2567,7 +2570,7 @@ private fun pathSteps(
  * this one for its evaluation in order to find; the chains whose volumes meet are then made again together, from what
  * each made alone. A chain that waits is made after the rest, among the volumes of every chain that does not, and those
  * that met the same volume are then made again together. Nothing is done where the part has no chains to make apart
- * ([Ahead.chainsOf]), nor kept of a request [superseded] on the way.
+ * ([Ahead.chainsOf]), nor kept of a request [superseded] on the way. Whether any chain was made.
  */
 private fun PartEvaluator.ahead(
     part: Part,
@@ -2575,7 +2578,7 @@ private fun PartEvaluator.ahead(
     shared: List<Parameter>,
     links: Map<FeatureId, Set<FeatureId>>,
     superseded: () -> Boolean,
-) {
+): Boolean {
     val apart = { chain: Chain, from: List<PartEvaluator>, around: (FeatureId) -> Aabb? ->
         {
             PartEvaluator(tolerance, null, Tasks.ONE_BY_ONE, lender = this).let { alone ->
@@ -2588,7 +2591,7 @@ private fun PartEvaluator.ahead(
     }
     val (waiting, first) = chains.filterNot { it.kept }.partition { it.waits }
     val alone = tasks.all(first.map { apart(it, emptyList()) { null } })
-    val made = alone.map { it.second ?: return }
+    val made = alone.map { it.second ?: return false }
     val again = Ahead.again(part, first, made, tolerance.linear)
     val together = tasks.all(again.map { (chain, from, around) -> apart(chain, from.map { alone[it].first }, around) })
     val lent = (alone + together).map { it.first }
@@ -2596,7 +2599,7 @@ private fun PartEvaluator.ahead(
     val standing = chains.filterNot { it.waits }.flatMap { it.steps }
     val among = { met: List<Chain> -> Ahead.together(part, met.flatMap { it.steps } + standing) }
     val after = tasks.all(waiting.map { apart(among(listOf(it)), lent) { null } })
-    if (after.any { it.second == null }) return
+    if (after.any { it.second == null }) return false
     val meeting = Ahead.meeting(waiting, after.map { it.first.since.met })
     val last = tasks.all(meeting.map { met -> apart(among(met.map(waiting::get)), lent + met.map { after[it].first }) { null } })
     (alone + together + after + last).forEach { (evaluator, _) ->
@@ -2606,6 +2609,7 @@ private fun PartEvaluator.ahead(
         did.builtAhead += evaluator.instructions.builds
         filesReadAhead += evaluator.filesRead
     }
+    return (alone + after).isNotEmpty()
 }
 
 /** Whether [sketch] lies on its construction plane and nothing else. */
@@ -2991,6 +2995,9 @@ private class Carried(
     private val made = HashMap(run.made)
     private val solving = run.solving
 
+    /** The features whose construction the edit placed anew: the one edited, and the one it changed, a construction it reads. */
+    val placedAnew: Set<FeatureId> get() = setOf(edited, changed)
+
     /** What the links holding the steps before [at] solved, read of the volumes those made alone. */
     private val solved = run.solver.kept
 
@@ -3063,7 +3070,7 @@ private class Skips(private val tolerance: Tolerance, private val steps: Steps, 
         // How its volumes stand to an earlier state is not carried: each step taken up is held as in its own turn, and
         // the volumes the whole run changed since its first step are as many as there are.
         val taken = Ledger(Lineage(steps), whole.ledger, lineageKnown = false).apply { wroteIn(emptySet(), fresh) }
-        val holding = holdingIn(taken, whole.ledger, tolerance)
+        val holding = holdingIn(taken, whole.ledger, tolerance, fresh.takeIf { !run.passing })
         if (whole.later.takeUpEdited(edited, HashSet(), whole::neededBy, holding, againIn(taken, again))) {
             // The solves of sketches edited are kept under keys of their own.
             taken.used += begun.used
@@ -3113,7 +3120,8 @@ private class Skips(private val tolerance: Tolerance, private val steps: Steps, 
         fun ended(ledger: Ledger, run: PartEvaluator.Run, again: (Ledger, FeatureId) -> Unit, goOn: () -> Unit): Ledger {
             val before = before
             if (skipped && before != null) {
-                run.datums.putAll(before.placed.datums)
+                // But the construction edited, placed anew.
+                before.placed.datums.forEach { (id, datum) -> if (id !in carried.placedAnew) run.datums[id] = datum }
                 run.made.putAll(before.placed.made)
                 run.solver.resume(before.placed.solved, applied = carried.edited)
                 val written = ledger.bodiesWritten()
@@ -3122,7 +3130,7 @@ private class Skips(private val tolerance: Tolerance, private val steps: Steps, 
                     HashSet(written),
                     carried.edited,
                     before::neededBy,
-                    holdingIn(taken, before.ledger, tolerance),
+                    holdingIn(taken, before.ledger, tolerance, fresh.takeIf { !run.passing }),
                     againIn(taken, again),
                 )
                 if (takenUp) return taken
@@ -3153,9 +3161,20 @@ private class Skips(private val tolerance: Tolerance, private val steps: Steps, 
     }
 }
 
-/** What still holds, for a step taken up into [taken] from [before], of what it saw then ([Later.takeUp]). */
-private fun holdingIn(taken: Ledger, before: Ledger, tolerance: Tolerance) = object : StillHolds {
+/**
+ * What still holds, for a step taken up into [taken] from [before], of what it saw then ([Later.takeUp]); where [fresh]
+ * is given, a volume put back as it stood in a step's turn is a state told apart by a number it gives.
+ */
+private fun holdingIn(taken: Ledger, before: Ledger, tolerance: Tolerance, fresh: (() -> Int)?) = object : StillHolds {
     override fun holds(seen: Seen, changed: Set<BodyId>) = seen.holdsBeside(taken.bodies, taken.identities, tolerance.linear, changed)
+
+    override val putsBack: Boolean get() = fresh != null
+
+    override fun standAs(id: BodyId, stand: StoodAs) {
+        taken.bodies[id] = stand.volume
+        if (stand.identity != null) taken.identities[id] = stand.identity else taken.identities -= id
+        taken.wroteIn(setOf(id), checkNotNull(fresh))
+    }
 
     override fun box(measured: List<Seen.Measured>, changed: Set<BodyId>, stood: (BodyId) -> Stood?) =
         measuredInTurn(measured, changed, before, taken, stood)
@@ -3201,12 +3220,13 @@ private class Whole(
     /** The later steps the order puts after [feature]. */
     fun neededBy(feature: FeatureId): List<FeatureId> = needing[feature].orEmpty()
 
-    // For each sketch, every feature that builds on it ([buildsOn]): found once, so an edit of a sketch asks no other feature.
-    private val onSketches: Map<FeatureId, List<Feature>> by lazy {
-        val sketches = part.features.filter { it.definition is SketchFeature }.mapTo(HashSet()) { it.id }
+    // For each sketch and construction placed before any step, every feature that builds on it ([buildsOn]): found once,
+    // so an edit of one asks no other feature.
+    private val onFirst: Map<FeatureId, List<Feature>> by lazy {
+        val firsts = part.features.filter { it.solvedFirstHere }.mapTo(HashSet()) { it.id }
         HashMap<FeatureId, MutableList<Feature>>().also { on ->
             part.features.forEach { feature ->
-                feature.buildsOn().filter(sketches::contains).forEach { on.getOrPut(it, ::ArrayList) += feature }
+                feature.buildsOn().filter(firsts::contains).forEach { on.getOrPut(it, ::ArrayList) += feature }
             }
         }
     }
@@ -3214,37 +3234,44 @@ private class Whole(
     /**
      * The steps to take up for the features of [run]'s part edited in place since, where it is otherwise the part this
      * went through, ordered as [ordered], begun as [begun]: each edited step whose steps before read it only by what it
-     * makes ([carries]), and for each sketch edited where it lies as it did, the steps made from it ([readersOf]). Null
-     * where any cannot be taken up so.
+     * makes ([carries]), and for each sketch or construction placed before any step edited, the steps made from it
+     * ([madeFrom]). Null where any cannot be taken up so.
      */
     fun editedIn(run: PartEvaluator.Run, ordered: ScopeOrder, begun: Begun, lent: Boolean): List<FeatureId>? {
         val ordering = ordered === order && solving.sameAs(run.solving) && run.parameters == parameters && run.links == links
         val edited = editedSince(part, run.part)?.takeIf { ordering } ?: return null
-        val sketches = edited.filter { part.feature(it).definition is SketchFeature }
+        val firsts = edited.filter { part.feature(it).solvedFirstHere }
         // A sketch's content edited changes only the key its solve is kept under among what the scope begins with.
         val beginning = begun == this.begun ||
-            (sketches.isNotEmpty() && begun.outcomes == this.begun.outcomes && begun.problems == this.begun.problems)
-        val steps = edited.map { feature -> if (feature in sketches) readersOf(run.part, feature) else listOf(feature) }
+            (firsts.isNotEmpty() && begun.outcomes == this.begun.outcomes && begun.problems == this.begun.problems)
+        val steps = edited.map { feature -> if (feature in firsts) madeFrom(run, feature) else listOf(feature) }
         // However many are edited, each step is taken up at most once: never more than going through every step.
         return steps.takeIf { beginning && null !in it }?.flatMap { it.orEmpty() }?.distinct()
             ?.takeIf { taken -> taken.all { carries(run, it, lent) } }
     }
 
     /**
-     * The steps made from sketch [sketch] of [now], edited since: where it lies where it did and only steps build on it,
-     * those steps; null where not, as where another sketch is drawn in it or a construction placed on it.
+     * The steps made from [first], a sketch or a construction placed before any step, of [run]'s part, edited since:
+     * through the sketches and such constructions built on it, every step built on one; null where one is a step that
+     * takes no place, or it is left out or held by links.
      */
-    private fun readersOf(now: Part, sketch: FeatureId): List<FeatureId>? {
-        val was = (part.feature(sketch).definition as SketchFeature).sketch
-        val drawn = (now.feature(sketch).definition as? SketchFeature)?.sketch ?: return null
-        if (part.feature(sketch).suppressed || now.feature(sketch).suppressed || !drawn.liesAsIt(was)) return null
-        val on = onSketches[sketch].orEmpty()
-        return on.takeIf { readers -> readers.all { it.takesAPlace && !it.suppressed } }?.map { it.id }
+    private fun madeFrom(run: PartEvaluator.Run, first: FeatureId): List<FeatureId>? {
+        if (part.feature(first).suppressed || run.part.feature(first).suppressed || first in run.solving.links) return null
+        val through = ArrayDeque(listOf(first))
+        val reached = hashSetOf(first)
+        val steps = ArrayList<FeatureId>()
+        while (through.isNotEmpty()) {
+            for (builder in onFirst[through.removeFirst()].orEmpty()) {
+                when {
+                    !reached.add(builder.id) -> Unit
+                    builder.solvedFirstHere -> through += builder.id
+                    builder.takesAPlace && !builder.suppressed -> steps += builder.id
+                    else -> return null
+                }
+            }
+        }
+        return steps
     }
-
-    /** Whether this sketch lies where [was] does: on the same plane, face, construction or sketch, at the same origin. */
-    private fun SketchDefinition.liesAsIt(was: SketchDefinition) = plane == was.plane && origin == was.origin && face == was.face &&
-        on == was.on && parent == was.parent && faceLink == was.faceLink && fixed == was.fixed
 
     /** [run] given what the steps placed, made and solved, as they did when this was kept. */
     fun restore(run: PartEvaluator.Run) {
@@ -3305,6 +3332,16 @@ private fun linksSeen(run: PartEvaluator.Run, feature: FeatureId, identities: Ma
 private fun restoreDatums(run: PartEvaluator.Run, datums: Map<FeatureId, DatumGeometry>) =
     datums.forEach { (id, datum) -> if (id !in run.datums || id in run.solving.links) run.datums[id] = datum }
 
+/** Whether this is solved or placed before any step: a sketch, or a construction placed by its numbers alone. */
+private val Feature.solvedFirstHere: Boolean get() = definition is SketchFeature || placedFirst
+
+/** Whether this is a construction placed before any step: by its numbers, splitting nothing. */
+private val Feature.placedFirst: Boolean
+    get() = (definition as? ConstructionFeature)?.let { it.cutting == null && it.datum.lyingOn == null } == true
+
+/** Whether this, a construction, could not be placed in [run]: not on a face, and placed by its numbers nowhere. */
+private fun Feature.unplacedIn(run: PartEvaluator.Run) = definition is ConstructionFeature && planeOn == null && id !in run.datums
+
 /** What a run placed, the construction [datums] and the elements it [made], and what the links holding its steps [solved]. */
 private class Placed(val datums: Map<FeatureId, DatumGeometry>, val made: Map<ElementId, Model>, val solved: SolvedSoFar)
 
@@ -3342,9 +3379,9 @@ private fun ScopeOrder.neededBy(after: List<OrderStep>, run: PartEvaluator.Run):
 private fun carries(run: PartEvaluator.Run, feature: FeatureId, lent: Boolean): Boolean {
     val edited = run.part.featureOrNull(feature)
     val definition = edited?.definition
-    // A sketch, a construction and a fillet row meeting others are read by steps before them in other ways.
+    // A sketch, a construction placed before any step and a fillet row meeting others are read by steps before them in other ways.
     return !lent && edited != null && run.carriesLinks && edited.element == null && definition !is SketchFeature &&
-        definition !is ConstructionFeature && run.meeting[feature].isNullOrEmpty() &&
+        !edited.placedFirst && run.meeting[feature].isNullOrEmpty() &&
         feature !in run.met
 }
 
@@ -3354,8 +3391,7 @@ private fun carries(run: PartEvaluator.Run, feature: FeatureId, lent: Boolean): 
  */
 private fun carriedAt(run: PartEvaluator.Run, feature: FeatureId, lent: Boolean): FeatureId? {
     val edited = run.part.featureOrNull(feature) ?: return null
-    val placedFirst = (edited.definition as? ConstructionFeature)?.let { it.cutting == null && it.datum.lyingOn == null } == true
-    if (edited.definition !is SketchFeature && !placedFirst) return feature.takeIf { carries(run, it, lent) }
+    if (edited.definition !is SketchFeature && !edited.placedFirst) return feature.takeIf { carries(run, it, lent) }
     // One links hold is placed by its step where they put it, which the steps carried read.
     if (feature in run.solving.links) return null
     // Gone through whole already, the part is looked through once more for the steps made from it, through sketches.
@@ -3716,7 +3752,7 @@ private class Ledger(val lineage: Lineage, from: Ledger? = null, copying: Boolea
      */
     fun left(step: OrderStep, leads: Leads, touched: () -> Set<BodyId>, fresh: () -> Int) {
         if (lineage.inTurn) {
-            state = lineage.appliedInTurn(leads, state, touched, fresh)
+            state = lineage.appliedInTurn(step, leads, state, touched, fresh)
             return
         }
         val from = state

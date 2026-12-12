@@ -483,6 +483,7 @@ problem-the-construction-plane-it-is = Konstruktionsplanet den är ritad på fin
 problem-the-count-is-not-a = Antalet '{ $a1 }' är inte ett heltal från 2 till { $a2 }
 problem-the-count-across-is-not = Antalet tvärs '{ $a1 }' är inte ett heltal från 1 till { $a2 }
 problem-the-curve-where-two-surfaces = Kurvan där två ytor korsas vid { $a1 } förlorades:
+problem-the-curve-where-two-surfaces-ran-off = Kurvan där två ytor korsas förlorades: stegen som följde den sprang iväg till inget tal
 problem-the-curves-of-it-runs = Kurvorna i { $a1 } som den löper längs möts inte ände mot ände i en bana
 problem-the-cut-across-ends-inside = Snittet tvärs över { $a1 } slutar inuti den
 problem-the-distance-is-longer-than = Avståndet { $a1 } är längre än banan, { $a2 }
