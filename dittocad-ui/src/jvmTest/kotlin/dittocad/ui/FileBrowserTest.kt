@@ -159,6 +159,32 @@ class FileBrowserTest {
     }
 
     @Test
+    fun aPastedLocationWithATrailingSeparatorOrBlanksOpens() = runBlocking {
+        val browser = browser(PickerMode.OPEN, at = root)
+        assertNull(browser.choice.typed("${root.resolve("parts/old")}/"))
+        assertEquals(root.resolve("parts/old"), browser.folder, "a trailing separator")
+        assertNull(browser.choice.typed("  ${root.resolve("parts")}\n"))
+        assertEquals(root.resolve("parts"), browser.folder, "blanks and a line end round it")
+        assertEquals(root.resolve("parts/part 2.step"), browser.choice.typed("${root.resolve("parts/part 2.step")}\r\n"))
+        assertEquals(root.resolve("parts/part 2.step"), browser.choice.typed("\"${root.resolve("parts/part 2.step")}\" "))
+    }
+
+    @Test
+    fun aPastedFileAddressOpensAndChooses() = runBlocking {
+        val browser = browser(PickerMode.OPEN, at = root)
+        assertNull(browser.choice.typed(root.resolve("parts/old").toUri().toString()))
+        assertEquals(root.resolve("parts/old"), browser.folder, "a file: address of a directory")
+        assertEquals(root.resolve("parts/part 2.step"), browser.choice.typed(root.resolve("parts/part 2.step").toUri().toString()))
+    }
+
+    @Test
+    fun aPastedFileOfTheTypesExtensionInAnyCaseIsChosen() = runBlocking {
+        root.resolve("parts/LID.STP").createFile()
+        val browser = browser(PickerMode.OPEN)
+        assertEquals(root.resolve("parts/LID.STP"), browser.choice.typed(root.resolve("parts/LID.STP").toString()))
+    }
+
+    @Test
     fun aPastedFileOfAnotherTypeSaysWhy() = runBlocking {
         val browser = browser(PickerMode.OPEN)
         assertNull(browser.choice.typed(root.resolve("parts/notes.txt").toString()))

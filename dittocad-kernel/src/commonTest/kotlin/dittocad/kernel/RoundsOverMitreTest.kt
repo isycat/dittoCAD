@@ -1,6 +1,8 @@
 package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
+import dittocad.kernel.construct.Heals
+import dittocad.kernel.construct.RoundWork
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Cylinder
@@ -18,7 +20,8 @@ private const val OVER = 1.0
  * mitre, and then its upright edge there rounded smaller, running on up over the mitre, as a cup's corner round runs
  * on over the rounds of its rim's bend (cut bench cup "solid 15", faces 92, 93, 94, 105). With the rounds beside a side
  * taken off and put back, both rounds under come off and go back, as one: once the round over their mitre is off, they
- * meet in it again, and one put back alone would have no mitre for the round over it to round.
+ * meet in it again, and one put back alone would have no mitre for the round over it to round. A delete of a round
+ * under takes it off from under the round over it once, however many ways of deleting it ask for that.
  */
 class RoundsOverMitreTest {
     private val rounded: Body = run {
@@ -41,5 +44,13 @@ class RoundsOverMitreTest {
         val back = Rounds.around(rounded, setOf(side)) { Outcome.Done(it) }.orThrow()
         assertEquals(rounded.faces.map { it.name }.toSet(), back.faces.map { it.name }.toSet(), "the faces, back as they were")
         assertNear(checkedProperties(rounded).volume, checkedProperties(back).volume, 1e-9, "the volume, back as it was")
+    }
+
+    @Test
+    fun aRoundUnderAnotherIsTakenOffFromUnderItOnceADelete() {
+        val under = rounded.faces.first { face -> (face.surface as? Cylinder)?.radius == UNDER }.name
+        val before = RoundWork.fromUnder
+        Heals.deleteFaces(rounded, setOf(under)).orThrow()
+        assertEquals(1L, RoundWork.fromUnder - before, "taken off from under the round over it once")
     }
 }

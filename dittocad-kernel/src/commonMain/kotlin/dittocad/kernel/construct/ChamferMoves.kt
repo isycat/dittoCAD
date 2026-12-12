@@ -22,6 +22,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.EdgeChains
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.interiorPoints
@@ -31,6 +32,7 @@ import dittocad.kernel.topology.renamedFrom
 import dittocad.numbers.Message
 import kotlin.concurrent.Volatile
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sqrt
 
@@ -306,8 +308,9 @@ object ChamferMoves {
         }
         // A chamfer bevels an edge of the solid: sides that would meet further from its rails than the solid is across
         // meet in no edge of it, as two walls drafted a degree apart with the round end of a boss between them.
+        val reading = Reading(picked, pieces, around, neighbours)
         val shape =
-            sweepsOf(picked, around).mapNotNull { shapeOf(picked, pieces, around, it, fine) }.maxByOrNull { it.second }?.first
+            sweepsOf(picked, around).mapNotNull { shapeOf(reading, it, fine) }.maxByOrNull { it.second }?.first
                 ?.takeIf { it.size <= body.bounds.size.length }
                 ?: return null
         val names = { faces: List<Face> -> faces.mapTo(LinkedHashSet()) { it.name } }
@@ -368,14 +371,9 @@ object ChamferMoves {
      * way. Its section is a straight piece of its own line between two sides' lines: the rails are the swept edges at
      * the two ends of all its pieces, and the faces across them, each end's on one surface, are its sides.
      */
-    private fun shapeOf(
-        picked: Face,
-        pieces: List<Face>,
-        around: List<Beside>,
-        sweep: Sweep,
-        tolerance: Tolerance,
-    ): Pair<ChamferShape, Double>? {
-        val own = sweep.lineOf(picked.surface, tolerance) ?: return null
+    private fun shapeOf(reading: Reading, sweep: Sweep, tolerance: Tolerance): Pair<ChamferShape, Double>? {
+        val own = sweep.lineOf(reading.picked.surface, tolerance) ?: return null
+        val (picked, pieces, around) = reading
         val along = { p: Vec3 -> (sweep.at(p) - own.point) dot own.direction }
         val reach = pieces.flatMap { piece -> piece.edges.flatMap { listOf(it.startVertex.position, it.midpoint) } }.map(along)
         val rails = around.filter {
@@ -403,16 +401,51 @@ object ChamferMoves {
         val shape = ChamferShape(pieces, sides, sweep, corner, onFirst - corner to onSecond - corner, normal)
         val sized = shape.closesAt > tolerance.linear * NEAR && minOf(shape.toFirst.length, shape.toSecond.length) > tolerance.linear * NEAR
         val turns = sweep !is Sweep.Around || corner.x > tolerance.linear
-        // A chamfer is a narrow cut between two sides that run on past it. A face as wide as a side or wider is no
-        // chamfer of where they would meet: each flat of a hexagon would otherwise be one of its neighbours' corner
-        // (report 410).
-        val across = (onSecond - onFirst).length
-        val narrower = listOf(ends[0] to onFirst, ends[1] to onSecond).all { (side, rail) ->
-            widthOf(side, sweep, rail, tolerance) >
-                across + tolerance.linear
-        }
+        val narrower = narrower(listOf(ends[0] to onFirst, ends[1] to onSecond), sweep, reading, tolerance)
         val railed = (ends[0] + ends[1]).sumOf { it.edge.startVertex.position.distanceTo(it.edge.midpoint) }
         return (shape to railed).takeIf { sized && turns && narrower }
+    }
+
+    /** A face read as a chamfer: [picked], its [pieces] on one surface, the faces [around] them, and every edge's faces. */
+    private data class Reading(val picked: Face, val pieces: List<Face>, val around: List<Beside>, val neighbours: Map<Edge, List<Face>>)
+
+    /**
+     * Whether the chamfer is narrower than both its sides, each given with where its rail lies in the drawing. A chamfer
+     * is a narrow cut between two sides that run on past it. A face as wide as a side or wider is no chamfer of where
+     * they would meet: each flat of a hexagon would otherwise be one of its neighbours' corner (report 410). A side that
+     * runs on smoothly past its far edge, as a wall into a round, is as wide as it runs.
+     */
+    private fun narrower(sides: List<Pair<List<Beside>, Vec2>>, sweep: Sweep, reading: Reading, tolerance: Tolerance): Boolean {
+        val across = (sides[1].second - sides[0].second).length
+        return sides.all { (side, rail) ->
+            widthOf(side, sweep, rail, tolerance) > across + tolerance.linear || runsOn(side, reading, tolerance)
+        }
+    }
+
+    /**
+     * Whether a face of [side] runs on smoothly into a face that is no piece of the chamfer, across an edge clear of its
+     * rails: its far edge, straight or not, as a wall's top running into a round. Its ends, which meet the rails, don't
+     * count. A file's fitted blend meets the wall only near smoothly: it carries on as an edge chain does
+     * ([EdgeChains.SMOOTH_LIMIT]).
+     */
+    private fun runsOn(side: List<Beside>, reading: Reading, tolerance: Tolerance): Boolean {
+        val railEnds = side.flatMap { listOf(it.edge.startVertex.position, it.edge.endVertex.position) }
+        val clear = { edge: Edge ->
+            listOf(edge.startVertex.position, edge.endVertex.position).none { end ->
+                railEnds.any { it.distanceTo(end) <= tolerance.linear }
+            }
+        }
+        return side.map { it.other }.distinct().any { face ->
+            acrossOf(face, reading.neighbours).any { (coedge, next) ->
+                next !in reading.pieces && clear(coedge.edge) && carriesOn(face, coedge.edge, next)
+            }
+        }
+    }
+
+    /** Whether [face] and [next] turn less across [edge], at its middle, than an edge chain carries on smoothly through. */
+    private fun carriesOn(face: Face, edge: Edge, next: Face): Boolean {
+        val at = edge.curve.point((edge.start + edge.end) / 2)
+        return (face.normalAt(at) dot next.normalAt(at)) >= cos(EdgeChains.SMOOTH_LIMIT)
     }
 
     /**

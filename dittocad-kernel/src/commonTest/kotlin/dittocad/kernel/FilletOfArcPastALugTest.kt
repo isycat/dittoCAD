@@ -23,8 +23,9 @@ import kotlin.test.assertEquals
  * circle, and where the rim runs on smoothly round the round of an inside corner onto the top edge of a block. The rim's
  * circle goes on across the lug's top: a fillet turned the whole way round would groove it, so the rim's own part of the
  * turn alone is cut, square to the arc where it meets the lug. An arc running on smoothly into an arc of another circle
- * is cut with it as one chain, so no two cuts touch along a shared section. Each is made by the cut that stands in
- * where a sweep of the fillet fails ([SectionCut]).
+ * is cut with it as one chain, so no two cuts touch along a shared section. A rim rounded alone where the rounds of
+ * those inside corners end it stops square to the arc at its own ends, not where the rounds' top edges reach the block.
+ * Each is made by the cut that stands in where a sweep of the fillet fails ([SectionCut]).
  */
 class FilletOfArcPastALugTest {
     @Test
@@ -43,14 +44,7 @@ class FilletOfArcPastALugTest {
 
     @Test
     fun aRimRunningOnRoundAnInsideCornerOntoABlockIsRoundedAsOneChain() {
-        val disc = cylinder(RADIUS, HEIGHT)
-        val block = box(BLOCK_LENGTH, 2 * BLOCK_HALF, HEIGHT, Vec3(-BLOCK_LENGTH, -BLOCK_HALF, 0.0), "block")
-        val joined = Booleans.union(disc, block).orThrow()
-        val corners = joined.edges.filter { edge ->
-            edge.curve is Line && isUpright(edge) && abs(abs(edge.midpoint.y) - BLOCK_HALF) < NEAR &&
-                edge.midpoint.x > -BLOCK_LENGTH + NEAR
-        }
-        val cornered = Blends.fillet(joined, corners, CORNER, "c").orThrow()
+        val cornered = cornered()
         val top = cornered.edges.filter { edge -> isTop(edge) && !isEnd(edge) }
         val made = cut(cornered, top)
         val centre = sqrt((RADIUS + CORNER) * (RADIUS + CORNER) - (BLOCK_HALF + CORNER) * (BLOCK_HALF + CORNER))
@@ -65,6 +59,29 @@ class FilletOfArcPastALugTest {
             VOLUME * expected,
             "the rim, the corners' rounds and the block's edges rounded as one",
         )
+    }
+
+    @Test
+    fun aRimEndingOnTheRoundsOfInsideCornersStopsAtItsOwnEnds() {
+        val cornered = cornered()
+        val rim = cornered.edges.single { edge -> (edge.curve as? Circle)?.radius == RADIUS && isTop(edge) }
+        val made = cut(cornered, listOf(rim))
+        val end = (BLOCK_HALF + CORNER) / (RADIUS + CORNER)
+        val turn = 2 * PI - 2 * asin(end)
+        val expected = checkedProperties(cornered).volume - section() * turn * (RADIUS - centroid())
+        assertEquals(expected, checkedProperties(made).volume, VOLUME * expected, "the rim's own arc rounded, square at its ends")
+    }
+
+    /** A disc joined to a block standing out from it to the same height, the inside corners between them rounded. */
+    private fun cornered(): Body {
+        val disc = cylinder(RADIUS, HEIGHT)
+        val block = box(BLOCK_LENGTH, 2 * BLOCK_HALF, HEIGHT, Vec3(-BLOCK_LENGTH, -BLOCK_HALF, 0.0), "block")
+        val joined = Booleans.union(disc, block).orThrow()
+        val corners = joined.edges.filter { edge ->
+            edge.curve is Line && isUpright(edge) && abs(abs(edge.midpoint.y) - BLOCK_HALF) < NEAR &&
+                edge.midpoint.x > -BLOCK_LENGTH + NEAR
+        }
+        return Blends.fillet(joined, corners, CORNER, "c").orThrow()
     }
 
     /** The fillet of [edges] made by cutting away what it takes off ([SectionCut]), as where a sweep of it fails. */

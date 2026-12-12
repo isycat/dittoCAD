@@ -1155,23 +1155,29 @@ internal class Marcher(
     /** The parameters [on] gives the point on the second surface, where both are B-splines ([Meeting.twinned]). */
     private fun twinOf(on: OnSheets): Vec2? = on.second
 
-    /** A walk from [start] along [heading] until it leaves the region or reaches a point where [stop] holds: its points and steps' bends. */
-    fun walkOut(start: Vec3, heading: Vec3, stop: (Vec3) -> Boolean): Pair<List<Vec3>, List<Double>> {
+    /**
+     * A walk from [start] along [heading] until it leaves the region, reaches a point where [stop] holds, or comes to
+     * one of the points a surface closes to it was given, as [walk] does ([arrival]): its points, steps' bends, and the
+     * way it arrived at such a point, which the surfaces' normals there do not tell.
+     */
+    fun walkOut(start: Vec3, heading: Vec3, stop: (Vec3) -> Boolean): WalkedOut {
         val points = arrayListOf(start)
         val curvatures = arrayListOf<Double>()
         var ahead = heading
         var on = OnSheets(start)
         stepped = Double.POSITIVE_INFINITY
+        missedAt.fill(Double.POSITIVE_INFINITY)
         repeat(MAX_STEPS) {
             stillWanted()
             TracingWork.walkSteps++
-            val (reached, curvature) = step(on, ahead) ?: return points to curvatures
+            arrival(on, ahead)?.let { return WalkedOut(points + it.point, curvatures + it.bend, it.heading) }
+            val (reached, curvature) = step(on, ahead) ?: return WalkedOut(points, curvatures)
             val next = reached.point
             on = reached
             points += next
             curvatures += curvature
             ahead = meeting.tangentAt(reached, ahead)
-            if (left(reached, points[points.size - 2]) || stop(next)) return points to curvatures
+            if (left(reached, points[points.size - 2]) || stop(next)) return WalkedOut(points, curvatures)
         }
         fail(FailureKind.UNSUPPORTED_GEOMETRY, "a curve where two surfaces meet does not close or leave its region", listOf(start))
     }
@@ -1520,3 +1526,6 @@ internal const val PAST_BORDER = 0.02
 
 /** The shortest step taken past a border, against how far past it a curve is followed: a walk ends this near a jump. */
 internal const val NEAR_JUMP = 1.0 / 64
+
+/** A walk's [points] and its steps' [bends] ([Marcher.walkOut]), and the way it [arrived] where it ended at a point a surface closes to. */
+internal data class WalkedOut(val points: List<Vec3>, val bends: List<Double>, val arrived: Vec3? = null)

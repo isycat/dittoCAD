@@ -81,6 +81,33 @@ class EditedStepOnTest {
     private fun Part.height(id: FeatureId, height: String): Part =
         updating(id) { it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = height)) }
 
+    /**
+     * After an evaluation that went through every step anew, an edit taken up holds each kept result against what
+     * changed alone: no state of the volumes from before that evaluation is walked back to, as a result kept from then
+     * that read a volume now another is passed by that volume alone. Among 4 brackets as among 40.
+     */
+    @Test
+    fun anEditAfterAWholeEvaluationAnewWalksNoStatesFromBeforeIt() {
+        val walked = listOf(BRACKETS, MANY_BRACKETS).map { count ->
+            val evaluator = Evaluator()
+            val start = brackets(count)
+            evaluator.evaluate(start)
+            val plate = FeatureId("F2")
+            val middle = FeatureId("F${5 * (count / 2) + 2}")
+            val edited = (1..EDITS).fold(start) { part, k -> part.height(plate, "${10 + k} mm").also { evaluator.evaluate(it) } }
+            val anew = edited.adding("block", block("10 mm", MANY)).first.also { evaluator.evaluate(it) }
+            listOf(plate, middle).map { id ->
+                (1..EDITS).map { k ->
+                    val before = evaluator.statesWalked
+                    val part = anew.height(id, "${20 + k} mm")
+                    evaluator.evaluate(part).also { assertSame(Evaluator().evaluate(part), it) }
+                    evaluator.statesWalked - before
+                }.distinct()
+            }
+        }
+        assertEquals(List(2) { listOf(listOf(0), listOf(0)) }, walked, "the first plate and one in the middle edited")
+    }
+
     /** The steps [evaluator] goes through evaluating [part]. */
     private fun Evaluator.stepsOf(part: Part): Int {
         val before = stepsTaken
@@ -270,6 +297,28 @@ class EditedStepOnTest {
                     "$operation composite apart $where: block and linked alone",
                 )
             }
+        }
+    }
+
+    /**
+     * An edit of a block a composite cuts, the composite just after the blocks linked to it or after the rest, goes
+     * through the block, those linked to it and the composite, taken in anew alone, among 40 blocks as among 400 (PERF-80).
+     */
+    @Test
+    fun anEditOfAVolumeACompositeCutsGoesThroughItTheLinkedAndTheCompositeAlone() {
+        for (first in listOf(true, false)) {
+            val steps = listOf(FEW, MANY).map { count ->
+                val evaluator = Evaluator()
+                val block = FeatureId("F1")
+                val part = compositeAmong(count, first, Operation.Cut(), 8 to 4)
+                evaluator.evaluate(part)
+                (1..EDITS).map { k ->
+                    val edited = part.height(block, "${10 + k} mm")
+                    evaluator.stepsOf(edited).also { assertSame(Evaluator().evaluate(edited), evaluator.evaluate(edited)) }
+                }.distinct()
+            }
+            val where = if (first) "just after them" else "after the rest"
+            assertEquals(listOf(listOf(2 + LINKED), listOf(2 + LINKED)), steps, "a composite cutting the block $where: $steps")
         }
     }
 

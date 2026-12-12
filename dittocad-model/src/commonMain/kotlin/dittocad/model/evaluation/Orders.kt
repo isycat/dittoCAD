@@ -62,7 +62,7 @@ internal class Orders(private val did: Did = Did()) {
         readsShape: (Feature) -> List<FaceLink> = { emptyList() },
     ): ScopeOrder {
         asked += element
-        kept[element]?.takeIf { it.elements == part.elements && it.standsFor(part, edited, alsoNeeds, readsShape) }?.let {
+        kept[element]?.takeIf { alikeButPlaced(it.elements, part.elements) && it.standsFor(part, edited, alsoNeeds, readsShape) }?.let {
             it.part = part
             return it.order
         }
@@ -176,3 +176,9 @@ internal class Did {
     var targetsTold = 0
     var stepsTaken = 0
 }
+
+/** Whether [now] holds the elements [was] does, each alike but for where it stands, which no order reads. */
+private fun alikeButPlaced(was: List<Element>, now: List<Element>): Boolean = was === now ||
+    (was.size == now.size && was.indices.all { at -> was[at] == now[at] || was[at].placedAs(now[at]) == now[at] })
+
+private fun Element.placedAs(other: Element): Element = located(other.location, other.rotation, other.origin)

@@ -16,8 +16,9 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.box
-import dittocad.kernel.topology.edgesMeeting
-import dittocad.kernel.topology.facesMeeting
+import dittocad.kernel.topology.edgesWhere
+import dittocad.kernel.topology.facesReached
+import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.locate
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -47,7 +48,7 @@ internal class Piercings(private val tolerance: Tolerance) {
     fun of(body: Body, fresh: List<Face>? = null, before: List<Body> = emptyList()): Piercing? {
         val shellOf = shellsOf(body, fresh)
         val across = body.facesOf
-        return pairs(body, fresh).asSequence()
+        return pairs(body, fresh, before).asSequence()
             .onEach { CheckWork.piercingPairs++ }
             .filter { (edge, face) ->
                 val beside = across.getValue(edge)
@@ -63,19 +64,24 @@ internal class Piercings(private val tolerance: Tolerance) {
 
     /**
      * The pairs of [body]'s edges and its faces not on a searched surface whose boxes meet, in the order testing every
-     * pair gives, of those holding a face of [fresh] or an edge beside one, or all where none is given: the edges beside a
-     * fresh face are looked up among the faces' boxes, and the fresh faces among the edges' ([Body.facesMeeting]), so
-     * only the boxes near what is fresh are asked.
+     * pair gives, of those holding a face of [fresh] or an edge beside one that none of [before] holds where the shells
+     * were carried from it ([dittocad.kernel.topology.Shelled.carried]), or all where none is given: those edges are looked up among the boxes of the faces along them ([Body.facesReached]), and the fresh faces among
+     * the boxes of the edges its surface passes through, so only the boxes near what is fresh are asked.
      */
-    private fun pairs(body: Body, fresh: List<Face>?): List<Pair<Edge, Face>> {
+    private fun pairs(body: Body, fresh: List<Face>?, before: List<Body>): List<Pair<Edge, Face>> {
         val margin = tolerance.linear
         if (fresh == null) {
             return overlapping(body.facesOf.keys.toList(), body.faces.filterNot { it.surface.isSearched }, margin, Edge::box, Face::box)
         }
-        val besideFresh = fresh.flatMap { it.edges }.distinct()
+        // An edge kept as it was passes through a face kept as it was, in a shell carried as it was, as it did before:
+        // only the fresh faces ask it.
+        val carried = body.shelledHeld.value.carried
+        val besideFresh = fresh.flatMap { it.edges }.distinct().filter { edge -> !carried || before.none { it.holds(edge) } }
         val near = besideFresh.flatMap { edge ->
-            body.facesMeeting(edge.box, margin).filterNot { it.surface.isSearched }.map { edge to it }
-        } + fresh.filterNot { it.surface.isSearched }.flatMap { face -> body.edgesMeeting(face.box, margin).map { it to face } }
+            body.facesReached(edge, margin).filterNot { it.surface.isSearched }.map { edge to it }
+        } + fresh.filterNot { it.surface.isSearched }.flatMap { face ->
+            body.edgesWhere { it.overlaps(face.box, margin) && !misses(face.surface, it, it, margin) }.map { it to face }
+        }
         val edges = body.inEdgeOrder
         val faces = body.inBodyOrder
         return near.distinct().sortedWith { a, b ->

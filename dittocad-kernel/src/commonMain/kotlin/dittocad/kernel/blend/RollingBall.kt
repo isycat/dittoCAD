@@ -93,6 +93,13 @@ internal class RollingBall(
     private val secondOffset = offsetOf(second)
 
     /**
+     * As far out as a ball's centre is sought: the two faces' box grown by as much again and the radius. A ball placed
+     * further than that by the faces' tangent planes, or by a step from them, is placed nowhere near the faces: where
+     * the planes all but run into each other they place it out to thousands of digits.
+     */
+    private val within = first.bounds.union(second.bounds).let { it.grown(it.size.length + size) }
+
+    /**
      * The ball's centre beside the edge's middle: first as the faces' tangent planes there place it, then carried by
      * Newton's steps onto both faces' offsets, across the edge. Where the faces meet at a shallow angle the planes place
      * it poorly: a hole that only just breaks through a face, its wall 25° off it, has its 0.4 mm ball touch both over a
@@ -100,12 +107,16 @@ internal class RollingBall(
      */
     val nearCentre: Vec3 = settled(placedBeside(middle, travel))
 
-    /** The ball's centre beside the point [at] of an edge heading along [along], as the faces' tangent planes there place it. */
+    /**
+     * The ball's centre beside the point [at] of an edge heading along [along], as the faces' tangent planes there place
+     * it, or where they place it past [within], the radius off the first face, as where the faces touch.
+     */
     private fun placedBeside(at: Vec3, along: Vec3): Vec3 {
         val inFirst = first.normalAt(at) cross along
         val bisector = (inFirst + (along cross second.normalAt(at))).normalized()
         val half = (inFirst dot bisector).coerceIn(-1.0, 1.0)
-        return at + bisector * (size / sqrt(maxOf(1.0 - half * half, Double.MIN_VALUE)))
+        val placed = at + bisector * (size / sqrt(maxOf(1.0 - half * half, Double.MIN_VALUE)))
+        return placed.takeIf(within::contains) ?: (at + first.normalAt(at) * (if (convex) -size else size))
     }
 
     /** [start] carried onto both offsets, each step the least move that meets both as their tangent planes have it. */
@@ -115,7 +126,11 @@ internal class RollingBall(
         abs(it.signedDistance(at)) <= tolerance.linear * SETTLED
     }
 
-    /** One Newton's step from [at] towards both offsets: the step α a + β b with a·step and b·step closing each gap; null where none. */
+    /**
+     * One Newton's step from [at] towards both offsets: the step α a + β b with a·step and b·step closing each gap; null
+     * where none, as where the step runs out past [within]: across faces nearly parallel it runs off to thousands of
+     * digits, and no surface is asked there.
+     */
     private fun stepped(at: Vec3): Vec3? {
         val (gapFirst, gapSecond) = firstOffset.signedDistance(at) to secondOffset.signedDistance(at)
         val a = firstOffset.normal(firstOffset.parameters(at))
@@ -124,7 +139,9 @@ internal class RollingBall(
         val det = 1.0 - across * across
         val alpha = (-gapFirst + across * gapSecond) / det
         val beta = (-gapSecond + across * gapFirst) / det
-        return (at + a * alpha + b * beta).takeIf { det > tolerance.angular * tolerance.angular && it.isFinite }
+        return (at + a * alpha + b * beta).takeIf {
+            det > tolerance.angular * tolerance.angular && within.contains(it)
+        }
     }
 
     /** The ends of the edge where its two faces touch, running on into each other: the fillet narrows to nothing there. */
@@ -199,9 +216,13 @@ internal class RollingBall(
         val centreIn = { into: Double -> Across(into, ballOnFirst(at + inward * into)) }
         val atEdge = centreIn(0.0)
         // Out from the edge, twice as far each time from where the tangent planes place the contact, to the first ball
-        // past the second's offset from the side the edge's is on, while the contact still moves over the face.
+        // past the second's offset from the side the edge's is on, while the contact still moves over the face, and no
+        // further out than the face reaches: a cone's surface runs on without end, and its normal at its apex is none.
         val planed = size * (normalA cross normalB).length / (1.0 + (normalA dot normalB))
-        val found = generateSequence(centreIn(planed)) { last -> centreIn(last.into * 2).takeIf { it.centre != last.centre } }
+        val farthest = first.bounds.size.length + size
+        val found = generateSequence(planed.takeIf { it <= farthest }?.let(centreIn)) { last ->
+            (last.into * 2).takeIf { it <= farthest }?.let(centreIn)?.takeIf { it.centre != last.centre }
+        }
             .firstOrNull { (it.gap > 0.0) != (atEdge.gap > 0.0) }?.let { past -> between(atEdge, past, centreIn) } ?: return null
         val sheet = { offset: Surface -> (offset as? OffsetSurface)?.parameters(found.centre) }
         return Meeting(firstOffset, secondOffset).nearestOnSheets(found.centre, sheet(firstOffset), sheet(secondOffset))

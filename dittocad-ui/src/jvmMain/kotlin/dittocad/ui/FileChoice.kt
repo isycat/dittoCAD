@@ -108,7 +108,7 @@ class FileChoice(private val browser: FileBrowser) {
      */
     suspend fun typed(text: String): Path? {
         if (text.isBlank()) return null
-        val path = locationOf(browser.folder, FileBrowser.unquoted(text))
+        val path = pathOf(FileBrowser.unquoted(text))?.let { locationOf(browser.folder, it) }
             ?: return null.also { browser.problem = Language.spoken.pickerNotALocation(text.trim()) }
         return when (kindOf(path, browser.io)) {
             PathKind.FOLDER -> null.also { browser.history.go(path) }

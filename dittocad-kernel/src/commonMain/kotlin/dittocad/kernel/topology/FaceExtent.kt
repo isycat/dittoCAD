@@ -2,9 +2,13 @@ package dittocad.kernel.topology
 
 import dittocad.kernel.geometry.ARC_PER_CHORD
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.IntersectionCurve
+import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.OffsetSurface
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
@@ -13,6 +17,7 @@ import dittocad.kernel.geometry.SetbackPatch
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.boxOver
 import dittocad.kernel.geometry.curvatureBound
 import dittocad.kernel.geometry.ends
 import dittocad.kernel.geometry.highestAlong
@@ -170,6 +175,32 @@ internal fun Torus.turningPoints(axis: Vec3): List<Vec3> {
  */
 internal val Edge.box: Aabb
     get() = boxKept ?: ((curve as? IntersectionCurve)?.takeIf { start <= end }?.boxOver(start..end) ?: bounds).also { boxKept = it }
+
+/**
+ * Whether [this] edge comes within [margin] of [box]: where its curve is a line, a circle or an ellipse, whose pieces'
+ * boxes are told in closed form and shrink to their points ([boxOver]), by halving its parameters while a piece's box
+ * meets [box] without lying within it, down to pieces no wider than [margin]; otherwise by its own [box]. A long edge
+ * whose box holds many small things passes near few of them, as a round plate's rim does its holes.
+ */
+internal fun Edge.reaches(box: Aabb, margin: Double): Boolean {
+    if (!this.box.overlaps(box, margin)) return false
+    val near = box.grown(margin)
+    if (this.box.within(near) || !curve.halvedInBoxes) return true
+    fun within(from: Double, to: Double): Boolean {
+        val piece = checkNotNull(curve.boxOver(from..to)) { "a line's, a circle's and an ellipse's pieces have boxes" }
+        if (!piece.overlaps(near)) return false
+        if (piece.within(near) || piece.size.length <= margin) return true
+        val middle = (from + to) / 2
+        return within(from, middle) || within(middle, to)
+    }
+    return within(minOf(start, end), maxOf(start, end))
+}
+
+/** Whether this curve's pieces have boxes told in closed form that shrink to their points as they are halved ([boxOver]). */
+private val Curve.halvedInBoxes: Boolean get() = this is Line || this is Circle || this is Ellipse
+
+private fun Aabb.within(other: Aabb): Boolean = minX >= other.minX && minY >= other.minY && minZ >= other.minZ &&
+    maxX <= other.maxX && maxY <= other.maxY && maxZ <= other.maxZ
 
 /** A box the face keeps within, from its edges' [box]es as [Face.bounds] is from their bounds: no edge searched along. */
 internal val Face.box: Aabb

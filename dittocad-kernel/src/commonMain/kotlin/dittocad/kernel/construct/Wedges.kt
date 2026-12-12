@@ -348,11 +348,9 @@ internal object Wedges {
         val normals = listOf(round.sides.first, round.sides.second).map { side ->
             val planes = side.mapNotNull { byName[it]?.surface as? Plane }
             if (planes.size != side.size) unsupported(listOf(round), "a fillet between faces that are not flat")
-            byName.getValue(side.first()).normalAt(
-                round.rails.first { rail ->
-                    side.any { byName.getValue(it).edges.contains(rail) }
-                }.midpoint,
-            )
+            val rail = round.rails.firstOrNull { rail -> side.any { byName.getValue(it).edges.contains(rail) } }
+                ?: unsupported(listOf(round), "a fillet whose side no longer holds its rail")
+            byName.getValue(side.first()).normalAt(rail.midpoint)
         }
         val (n1, n2) = normals.map { (it - axis.z * (it dot axis.z)).normalized() }
         return n1 to n2

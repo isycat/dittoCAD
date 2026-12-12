@@ -100,6 +100,10 @@ object RoundWork {
     var removals: Long = 0L
         internal set
 
+    /** How many times fillets were taken off from under those laid over them, and those laid back ([Rounds.removeFromUnder]). */
+    var fromUnder: Long = 0L
+        internal set
+
     /** How many resizes were made in place ([ResizedInPlace]). */
     var inPlace: Long = 0L
         internal set
@@ -144,14 +148,20 @@ object Rounds {
      * again, as sharp as before it was rounded, every other face as it was and keeping its name. A face that is no fillet
      * is refused, saying which. A body's fillets are read once ([withSwept]), however many are taken off it in turn.
      * Fillets laid over them after that keep them from coming off alone come off with them and are laid back on what is
-     * left ([removeFromUnder]), as they are where the faces are deleted ([Heals.deleteFaces]).
+     * left ([removeFromUnder]), as they are where the faces are deleted ([Heals.deleteFaces]): [underLaid] is that, asked
+     * only where they do not come off alone, and made once for a delete that asks it too.
      */
-    fun remove(body: Body, faces: Set<FaceName>, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> {
+    fun remove(
+        body: Body,
+        faces: Set<FaceName>,
+        tolerance: Tolerance = Tolerance.DEFAULT,
+        underLaid: Lazy<Outcome<Body>?> = lazy { removeFromUnder(body, faces, tolerance) },
+    ): Outcome<Body> {
         RoundWork.removals++
         val alone = removeAmong(body, faces, tolerance) { withSwept(it, tolerance) }
         if (alone is Outcome.Done) return alone
         val worked = tolerance.over(body)
-        return removeFromUnder(body, faces, tolerance)
+        return underLaid.value
             ?.takeIf { laid -> laid.orNull()?.let { BodyCheck.soundSince(it, listOf(body), worked) } == true } ?: alone
     }
 
@@ -278,6 +288,7 @@ object Rounds {
      * are ([removeAmong]).
      */
     private fun removeFromUnder(body: Body, faces: Set<FaceName>, tolerance: Tolerance, laidBack: Boolean): Outcome<Body>? {
+        RoundWork.fromUnder++
         // Those ending on a fillet laid over [faces] come off with it first; where that fails, they stay as they are.
         val tried = listOf(true, false).map { withLater(body, faces, tolerance, endingOnLater = it) }.filter { it.isNotEmpty() }.distinct()
         val made = tried.map { both -> lazy { removeFromUnder(body, faces, both, tolerance, laidBack) } }.ifEmpty { return null }
@@ -296,9 +307,11 @@ object Rounds {
         val under = all.filter { round -> faces.any { it == round.face || it in round.chain } }.flatMapTo(HashSet()) { it.chain + it.face }
         return outcomeOf {
             val found = { made: Body -> withSwept(made, tolerance) }
-            val taken = if (laidBack) remove(body, both, tolerance) else removeAmong(body, both, tolerance, false, found)
-            val sharp = taken.orFail()
-            val back = all.filter { it.face in both && it.face !in under }.groupBy { it.chain + it.face }.values
+            val sharp = (if (laidBack) remove(body, both, tolerance) else removeAmong(body, both, tolerance, false, found)).orFail()
+            // Fillets read apart on [body] that came off with the chain under them, read as one with it once those laid
+            // over them were off, go back as they were read: only [faces] and their chain are deleted.
+            val taken = all.filter { round -> round.face !in both && sharp.faceOfName(round.face) == null }
+            val back = all.filter { (it.face in both || it in taken) && it.face !in under }.groupBy { it.chain + it.face }.values
             // Each goes back after those it rounds an edge of, as it was put on after them, on the edges whose faces
             // meet once those are back: one that rounded an edge of a fillet taken off has gone with it.
             rounded(sharp, body, underFirst(together(sharp, back.toList(), tolerance)), null, tolerance, meetingOnly = true)

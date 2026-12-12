@@ -15,12 +15,18 @@ internal class LaterStep(
     val made: Set<BodyId>,
     val removed: List<BodyId>,
     val troubled: Boolean,
-    /** Whether it took an element in, never applied anew alone: it stands, or the steps are gone through. */
+    /** Whether it took an element in, taken in anew alone where a change reaches it. */
     val takingIn: Boolean = false,
     /** Each volume it touched as it stood just before it applied; none for a volume it made new. */
     val before: Map<BodyId, StoodAs?> = emptyMap(),
 ) {
     val touched: Set<BodyId> get() = made + removed
+
+    /** The element it took in, where it took one in. */
+    val element: ElementId? get() = if (takingIn) ElementId(feature.value) else null
+
+    /** The step of the order it is. */
+    val orderStep: OrderStep get() = element?.let(OrderStep::Include) ?: OrderStep.Apply(feature)
 
     /** Whether [again], this step applied anew, wrote what this did: the same volumes made and taken away, no problem. */
     fun writesAs(again: LaterStep): Boolean = !again.troubled && again.made == made && again.removed == removed
@@ -32,7 +38,7 @@ internal class LaterStep(
  * a change of the edited step's volumes which of them read it, and those alone taken up again ([takeUp]). A body read
  * by its cache identity is looked up by its id; what holds of every volume but those met, as a cut's clearance does, is
  * held against the volumes changed; what reads how far all of them reach is held against a box they lie in as they
- * stand in its turn; an element taken in stands where nothing it read or touched changed.
+ * stand in its turn; an element taken in is taken in anew alone like any step.
  */
 internal class Later {
     private val steps = ArrayList<LaterStep>()
@@ -53,10 +59,12 @@ internal class Later {
 
     /**
      * A later step took [element] in, seeing [seen] of the volumes there, by its links and as it acted with its volume,
-     * and touching those [touched] names.
+     * and touching those [touched] names, each standing as [before] says just before; [troubled] where what it made or
+     * did failed or said a problem.
      */
-    fun tookIn(element: ElementId, seen: List<Seen>, touched: Set<BodyId>) {
-        noted(LaterStep(FeatureId(element.value), seen, touched, emptyList(), false, takingIn = true))
+    fun tookIn(element: ElementId, seen: List<Seen>, touched: Set<BodyId>, troubled: Boolean, before: Map<BodyId, StoodAs?>) {
+        val step = FeatureId(element.value)
+        byFeature[step] = noted(LaterStep(step, seen, touched, emptyList(), troubled, takingIn = true, before = before))
     }
 
     // [step] noted after those before it, with the volumes it reads and touches: its place.
@@ -97,7 +105,7 @@ internal class Later {
         edited: FeatureId,
         neededBy: (FeatureId) -> List<FeatureId>,
         holding: StillHolds,
-        again: (FeatureId, Set<BodyId>, Aabb?) -> LaterStep?,
+        again: (LaterStep, Set<BodyId>, Aabb?) -> LaterStep?,
     ): Boolean = TakingUp(changed, neededBy, holding, again).all(edited)
 
     /**
@@ -111,7 +119,7 @@ internal class Later {
         changed: MutableSet<BodyId>,
         neededBy: (FeatureId) -> List<FeatureId>,
         holding: StillHolds,
-        again: (FeatureId, Set<BodyId>, Aabb?) -> LaterStep?,
+        again: (LaterStep, Set<BodyId>, Aabb?) -> LaterStep?,
     ): Boolean = TakingUp(changed, neededBy, holding, again).allOf(edited)
 
     /** The steps taken up so far for [Later.takeUp], those waiting in their order, and the volumes [changed] so far. */
@@ -119,7 +127,7 @@ internal class Later {
         private val changed: MutableSet<BodyId>,
         private val neededBy: (FeatureId) -> List<FeatureId>,
         private val holding: StillHolds,
-        private val again: (FeatureId, Set<BodyId>, Aabb?) -> LaterStep?,
+        private val again: (LaterStep, Set<BodyId>, Aabb?) -> LaterStep?,
     ) {
         private val pending = Heap<Int>(naturalOrder())
         private val queued = HashSet<Int>()
@@ -157,7 +165,7 @@ internal class Later {
             val box = reach?.most
             if (!reaches(step, at)) return true
             if (holding.putsBack) putBack(step, at)
-            val applied = if (takesUp(step, at, step)) again(step.feature, changed, box) else null
+            val applied = if (takesUp(step, at, step)) again(step, changed, box) else null
             val taken = applied != null && step.writesAs(applied) && takesUp(applied, at, step, reach)
             if (taken) {
                 changed += applied.touched
@@ -229,7 +237,7 @@ internal class Later {
          * as it did: one that reached into it would have been read, or written. A volume it read and wrote is as it left
          * it, not as it found it, but where written anew since.
          */
-        private fun takesUp(step: LaterStep, at: Int, was: LaterStep, reach: Between? = null): Boolean = !step.troubled && !step.takingIn &&
+        private fun takesUp(step: LaterStep, at: Int, was: LaterStep, reach: Between? = null): Boolean = !step.troubled &&
             step.touched.all { standsFor(it, at) } && step.seen.all { seen ->
                 when (seen) {
                     is Seen.Is -> standsFor(seen.id, at) && (seen.id !in was.touched || seen.id in changed)

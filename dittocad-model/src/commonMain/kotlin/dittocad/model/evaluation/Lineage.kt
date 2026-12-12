@@ -157,6 +157,10 @@ internal class Steps {
 
     private val last = HashMap<OrderStep, Applied>()
 
+    /** How many states [between] walked through, over this one's life: the few between the two asked of. */
+    var walked = 0
+        private set
+
     private val made = HashMap<Int, Made>()
 
     // The state each step's result last taken up in its turn led to ([Lineage.held]), kept with the way to it.
@@ -191,6 +195,7 @@ internal class Steps {
         var one = a
         var other = b
         while (one != other) {
+            walked++
             val first = depthOf(one) ?: return null
             val second = depthOf(other) ?: return null
             if (first >= second) {

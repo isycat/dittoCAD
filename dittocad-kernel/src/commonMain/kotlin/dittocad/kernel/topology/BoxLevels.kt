@@ -21,6 +21,11 @@ internal class BoxLevels<T : Any> private constructor(private val levels: List<L
         level.tree.overlapping(box, margin).map { level.things[it] }.filter(present)
     }.distinct()
 
+    /** The things whose boxes [near] holds for, as [BoxTree.where] asks it, that [present] says are in the body, each once, in no order. */
+    fun where(near: (Aabb) -> Boolean, present: (T) -> Boolean): List<T> = levels.flatMap { level ->
+        level.tree.where(near).map { level.things[it] }.filter(present)
+    }.distinct()
+
     /** These levels with [added] put in a tree of their own, trees joined as their sizes say, their things those [present]. */
     fun carried(added: List<T>, boxOf: (T) -> Aabb, present: (T) -> Boolean): BoxLevels<T> {
         // Faces taken away and none made leave the trees as they were, those gone still in them.
@@ -52,6 +57,16 @@ internal fun Body.holds(edge: Edge): Boolean = facesOf[edge] != null
 internal fun Body.facesMeeting(box: Aabb, margin: Double): List<Face> =
     faceLevelsHeld.value.meeting(box, margin) { holds(it) }.sortedWith(inBodyOrder)
 
+/**
+ * The faces whose [box] [edge] comes within [margin] of ([Edge.reaches]), in the body's order: a node of the trees the
+ * edge passes clear of is not gone into, so a long edge is asked only about the faces along it.
+ */
+internal fun Body.facesReached(edge: Edge, margin: Double): List<Face> =
+    faceLevelsHeld.value.where({ edge.reaches(it, margin) }) { holds(it) }.sortedWith(inBodyOrder)
+
 /** The edges whose [box] meets [box] within [margin], in the body's order of edges. */
 internal fun Body.edgesMeeting(box: Aabb, margin: Double): List<Edge> =
     edgeLevelsHeld.value.meeting(box, margin) { holds(it) }.sortedWith(inEdgeOrder)
+
+/** The edges whose boxes [near] holds for, as [BoxTree.where] asks it, in the body's order of edges. */
+internal fun Body.edgesWhere(near: (Aabb) -> Boolean): List<Edge> = edgeLevelsHeld.value.where(near) { holds(it) }.sortedWith(inEdgeOrder)

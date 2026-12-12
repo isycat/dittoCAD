@@ -28,6 +28,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.over
+import dittocad.kernel.topology.withLoops
 import dittocad.numbers.Message
 import kotlin.math.abs
 
@@ -84,6 +85,20 @@ internal object SweptVolumes {
         fix = Message.say("push it in less far"),
     )
 
+    /**
+     * Refuses [face] moved [distance] where the walls beside it close over all of it, clear of the body, before it gets
+     * there: none of the face is left to go on.
+     */
+    private fun closedOver(face: FaceName, distance: Double): Nothing = fail(
+        FailureKind.INVALID_INPUT,
+        Message.say(
+            "moved out {}, the walls beside the face lean in and close over all of it before it gets there: none of the face is left",
+            Message.Size.Length(distance),
+        ),
+        faces = listOf(face),
+        fix = Message.say("move it less far"),
+    )
+
     /** Refuses [face] as [kind]: it is not one flat face, alone in its plane where it meets another face. */
     private fun notOneFace(face: FaceName, kind: FailureKind): Nothing =
         fail(kind, "only one flat face is moved by the volume it sweeps, and $face is not one", faces = listOf(face))
@@ -96,7 +111,7 @@ internal object SweptVolumes {
         val made = (if (sweep.out) Booleans.union(body, volume.body, worked) else Booleans.subtract(body, volume.body, worked)).orFail()
         if (made.isEmpty) rightThrough(face, distance)
         val named = named(made, face, volume.end)
-        if (sweep.out && named.facesAnswering(face).isEmpty()) {
+        if (sweep.out && !volume.swallowed && named.facesAnswering(face).isEmpty()) {
             fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
                 Message.say(
@@ -176,7 +191,7 @@ internal object SweptVolumes {
                 if (pieced) notOneFace(moved.name, FailureKind.UNSUPPORTED_GEOMETRY)
                 withHoles(laid(outer, OUTER), kept)
             }
-            val swept = laid.orNull()?.takeIf { it.body.facesAnswering(it.end).isNotEmpty() }
+            val swept = laid.orNull()?.takeIf { it.swallowed || it.body.facesAnswering(it.end).isNotEmpty() }
             return when {
                 swept != null -> swept
                 wallsEnd(walls) -> withHoles(straight(outer, OUTER), kept)
@@ -293,14 +308,19 @@ internal object SweptVolumes {
          */
         private fun pastChange(leg: Leg, distance: Double): Swept? {
             val (reached, stretch) = farthest(leg, 0.0, distance, null)
+            if (stretch != null && closedWhole(stretch)) return closedUp(stretch)
             val closed = stretch?.let(::closedOutward) ?: return null
             val collapsed = EdgeCollapses(stretch.body, closed).result()
-            val top = checkNotNull(collapsed.faceCalled(stretch.end)).takeIf { it.boundedArea() > tolerance.linear * tolerance.linear }
-                ?: return null
+            return checkNotNull(collapsed.faceCalled(stretch.end)).takeIf { it.boundedArea() > tolerance.linear * tolerance.linear }
+                ?.let { top -> onFrom(collapsed, top, abs(distance - reached), "${leg.name}$ON") }
+        }
+
+        /** [collapsed], swept as far as its [top], joined with what the top sweeps on [distance] from there. */
+        private fun onFrom(collapsed: Body, top: Face, distance: Double, name: String): Swept {
             val users = facesOfEdges(collapsed)
             val beside = top.edges.associateWith { edge -> users.getValue(edge).single { it !== top } }
-            val rest = stepped(top, beside, abs(distance - reached), "${leg.name}$ON")
-            return Swept(Booleans.union(collapsed, rest.body, tolerance).orFail(), rest.end)
+            val rest = stepped(top, beside, distance, name)
+            return rest.copy(body = Booleans.union(collapsed, rest.body, tolerance).orFail())
         }
 
         /** The edges of [stretch]'s far end that closed up, where there are some and each is [outward]; else null. */
@@ -364,7 +384,49 @@ internal object SweptVolumes {
 
         private fun chord(use: Coedge): Vec3 = use.endVertex.position - use.startVertex.position
 
-        /** Whether an edge of [swept]'s far end has closed up to within the work's tolerance. */
+        /**
+         * Whether [stretch]'s far end has closed up whole: its sides met along it, so it is no wider than the tolerance.
+         * Going out, as a mark's flank pulled across its groove fills it, only where it closes on the body's own surface,
+         * the far flank's edge: walls closing over it clear of the body leave a knife edge, and are refused. Going in, as
+         * a groove's flat floor pushed down to where its flanks meet, the walls meet sharp past it. Past there none of
+         * the face is left, and what it swept is all it takes.
+         */
+        private fun closedWhole(stretch: Swept): Boolean {
+            val top = stretch.body.faceCalled(stretch.end) ?: return false
+            val along = top.edges.maxBy { it.startVertex.position.distanceTo(it.endVertex.position) }
+            val onBody = !out || body.locate(along.midpoint, tolerance) == Containment.BOUNDARY
+            // The steps stop where the end, any thinner, would be thinner than the tolerance: a hair over it.
+            return width(top) <= 2.0 * tolerance.linear && onBody
+        }
+
+        /** How wide [face] is across its longest edges: twice its area over the length round it. */
+        private fun width(face: Face): Double =
+            2.0 * face.boundedArea() / face.edges.sumOf { it.startVertex.position.distanceTo(it.endVertex.position) }
+
+        /** [stretch] with its far end, closed up whole, taken out, its sides met where it closed. */
+        private fun closedUp(stretch: Swept): Swept {
+            // Its edges across the sides that met close to points first, leaving the end between the two sides alone.
+            val end = checkNotNull(stretch.body.faceCalled(stretch.end))
+            val across = end.edges.sortedBy { it.startVertex.position.distanceTo(it.endVertex.position) }.dropLast(2)
+            val lens = EdgeCollapses(stretch.body, across).result()
+            // Sides already met along all of it, as near as its shortest edge, leave the end no gap to close: it is let be.
+            // Going out it closes on the body's own edge, which the end's sliver lets the union meet; going in it is zipped shut.
+            val shut = if (out) null else zipped(lens, stretch.end)
+            val met = shut ?: Heals.deleteFaces(lens, setOf(stretch.end), tolerance).orNull() ?: stretch.body
+            return Swept(met, stretch.end, swallowed = true)
+        }
+
+        /** [body] less its end [end] of two edges between the same two corners, its sides sharing the first; null where unsound. */
+        private fun zipped(body: Body, end: FaceName): Body? {
+            val uses = body.faceCalled(end)?.loops?.singleOrNull()?.coedges?.takeIf { it.size == 2 } ?: return null
+            val (kept, gone) = uses[0].edge to uses[1].edge
+            if (kept.isClosed || setOf(kept.startVertex, kept.endVertex) != setOf(gone.startVertex, gone.endVertex)) return null
+            val onto = { use: Coedge -> if (use.edge !== gone) use else Coedge(kept, use.startVertex === kept.startVertex) }
+            val sides = body.faces.filter { it.name != end }
+            val shut = Body(sides.map { face -> face.withLoops(face.loops.map { Loop(it.coedges.map(onto)) }) })
+            return shut.takeIf { BodyCheck.findings(it, tolerance).isEmpty() }
+        }
+
         private fun closing(swept: Swept): Boolean = swept.body.faceCalled(swept.end)?.edges.orEmpty()
             .any { !it.isClosed && it.startVertex.position.distanceTo(it.endVertex.position) <= tolerance.linear }
 
@@ -457,22 +519,8 @@ internal object SweptVolumes {
 
     private fun FaceName.isVolume() = value.startsWith(VOLUME)
 
-    /**
-     * Refuses [face] moved [distance] where the walls beside it close over all of it before it gets there: none of the
-     * face is left to go on.
-     */
-    private fun closedOver(face: FaceName, distance: Double): Nothing = fail(
-        FailureKind.INVALID_INPUT,
-        Message.say(
-            "moved out {}, the walls beside the face lean in and close over all of it before it gets there: none of the face is left",
-            Message.Size.Length(distance),
-        ),
-        faces = listOf(face),
-        fix = Message.say("move it less far"),
-    )
-
-    /** A volume swept, and the name of its end away from the face. */
-    private data class Swept(val body: Body, val end: FaceName)
+    /** A volume swept, its far [end]; [swallowed] where the face closed up whole going into the body, none of it left. */
+    private data class Swept(val body: Body, val end: FaceName, val swallowed: Boolean = false)
 
     /** A [face] swept between its [walls], its volume's faces named after [name]: one leg between changes of its outline. */
     private data class Leg(val face: Face, val walls: Map<Edge, Face>, val name: String)

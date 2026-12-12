@@ -316,10 +316,13 @@ private fun UiRun.entered(session: Session, part: PartId, body: BodyId): Before 
 internal fun UiRun.bodyOf(session: Session, body: BodyId): Body =
     session.evaluation.solids[body] ?: fail("$name: volume ${body.value} is gone")
 
-/** Frames until the latest edit is evaluated; what the part's problems say then. */
+/** Frames until the latest edit is evaluated and the window shows it; what the part's problems say then. */
 internal fun UiRun.settled(session: Session, what: String): Set<String> {
     val done = settles(what) { !session.evaluating }
     if (!done) fail("$name: $what was not evaluated, and the window has nothing left to do")
+    // The evaluation can be handed back between a frame and the look that finds it done: the window has not yet shown
+    // it, and its rows and texts still stand as before. A frame more shows the part as evaluated.
+    frame("$what, shown")
     return step("reading the part's problems") { session.evaluation.problems.map { it.said.toString() }.toSet() }
 }
 

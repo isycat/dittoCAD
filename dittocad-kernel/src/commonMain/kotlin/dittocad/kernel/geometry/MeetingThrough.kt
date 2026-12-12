@@ -3,6 +3,7 @@ package dittocad.kernel.geometry
 import dittocad.kernel.diagnostics.tried
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
+import kotlin.math.abs
 
 /**
  * Where [a] and [b] meet within [region], as [intersect] finds it, where the one curve wanted runs through every point
@@ -66,20 +67,28 @@ private fun towardShallowEnd(meeting: Meeting, from: Vec3, to: Vec3, tolerance: 
     val chord = to - from
     val tangent = meeting.tangentAt(from, meeting.first.gradient(from) cross meeting.second.gradient(from))
     val heading = if ((tangent dot chord) >= 0.0) tangent else -tangent
+    // The end settled onto both surfaces: the walk must come through that point of the branch, or end at it where the
+    // surfaces touch there rather than cross, as a cap where the face it ends on runs on from the blend's face. Where
+    // they touch no step settles a point onto both, and an end already on both stands.
+    val on = { p: Vec3 -> listOf(meeting.first, meeting.second).all { abs(it.signedDistance(p)) <= tolerance.linear } }
+    val settled = meeting.nearest(to) ?: to.takeIf(on) ?: return null
     // A walk that turns back from [to] before it passes it, as round a loop short of a point the surfaces do not quite
     // reach together, does not run there.
     var last = from
     var back = false
     // Its margins follow the way it goes, not the whole region's size; a branch bulging further is searched for.
     val around = Aabb(from, from).including(to).grown(chord.length)
-    val (points, bends) = Marcher(meeting, around, past = past, halvesWithin = past).walkOut(from, heading) { at ->
+    val walked = Marcher(meeting, around, listOf(settled), past, past).walkOut(from, heading) { at ->
         back = ((at - last) dot chord) < 0.0
         last = at
         back || ((at - to) dot chord) >= 0.0
     }
     if (back) return null
-    val curve = IntersectionCurve(meeting.first, meeting.second, Trace(points, meeting.tangents(points, false), false, bends))
-    // The end settled onto both surfaces: the walk must have come through that point of the branch.
-    val settled = meeting.nearest(to) ?: return null
-    return curve.takeIf { ((points.last() - to) dot chord) >= 0.0 && it.trace.passes(settled, it.errorBound + tolerance.linear) }
+    val points = walked.points
+    // At a point the walk arrived at the surfaces' normals do not say which way the curve runs: the walk that came to it does.
+    val tangents = walked.arrived?.let { meeting.tangents(points, false, upTo = points.lastIndex) + it } ?: meeting.tangents(points, false)
+    val curve = IntersectionCurve(meeting.first, meeting.second, Trace(points, tangents, false, walked.bends))
+    return curve.takeIf {
+        walked.arrived != null || (((points.last() - to) dot chord) >= 0.0 && it.trace.passes(settled, it.errorBound + tolerance.linear))
+    }
 }

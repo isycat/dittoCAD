@@ -135,8 +135,8 @@ internal class Meeting(val first: Surface, val second: Surface) {
         return across.normalized().let { if ((it dot along) < 0.0) -it else it }
     }
 
-    /** The unit tangents at [points], each in the sense the points run, judged by its neighbours. */
-    fun tangents(points: List<Vec3>, closed: Boolean): List<Vec3> = points.indices.map { index ->
+    /** The unit tangents at [points], the first [upTo] of them, each in the sense the points run, judged by its neighbours. */
+    fun tangents(points: List<Vec3>, closed: Boolean, upTo: Int = points.size): List<Vec3> = (0 until upTo).map { index ->
         val before = points[if (index == 0) (if (closed) points.lastIndex else 0) else index - 1]
         val after = points[if (index == points.lastIndex) (if (closed) 0 else index) else index + 1]
         tangentAt(points[index], after - before)

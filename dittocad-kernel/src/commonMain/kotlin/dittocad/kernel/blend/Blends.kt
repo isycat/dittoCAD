@@ -962,18 +962,33 @@ private class BlendBuild(
     }
 
     /**
-     * [edge]'s curve, or, where a joint moves an end of it past the curve's own span, as a file's B-spline edge runs only
-     * as far as the file drew it, its two faces' meeting traced through both its ends, run the way the edge ran.
+     * [edge]'s curve, or, where a joint moves an end of it off the curve, its two faces' meeting traced through both its
+     * ends, run the way the edge ran: past the curve's own span, as a file's B-spline edge runs only as far as the file
+     * drew it, or round a closed curve the file fitted to faces that meet along no such curve, as an ellipse on a
+     * B-spline face, which keeps to their meeting only along the edge it was drawn for.
      */
     private fun reaching(edge: Edge, from: Vertex, to: Vertex): Curve {
         val curve = edge.curve
         val moved = listOf(from, to).filter { it !== edge.startVertex && it !== edge.endVertex }
         val past = moved.any { curve.point(curve.parameter(it.position)).distanceTo(it.position) > tolerance.linear }
         val faces = body.facesOn(edge)
-        if (!past || curve.period != null || faces.size != 2) return curve
-        val traced = tried {
-            sectionNear(faces[0].surface, faces[1].surface, from.position, section.size, tolerance, listOf(from.position, to.position))
-        } ?: return curve
+        // A closed curve that keeps to both faces where the end is moved to, as a plane's circle round a cylinder does, is
+        // their meeting there too: an end off it lies off the faces' meeting, which no tracing mends.
+        // Nor is a meeting through an end that lies off either face traced round it.
+        val off = { face: Face, point: Vec3 -> face.surface.point(face.surface.parameters(point)).distanceTo(point) > tolerance.linear }
+        val drifts = curve.period == null || moved.any { end ->
+            val on = curve.point(curve.parameter(end.position))
+            faces.any { off(it, on) } && faces.none { off(it, end.position) }
+        }
+        if (!past || !drifts || faces.size != 2) return curve
+        // Followed from an end moved onto the faces, not from the file's corner, which may lie off them at a face's border.
+        val ends = (moved + listOf(from, to).filter { it !in moved }).map { it.position }
+        val meeting = { followed: Boolean ->
+            tried { sectionNear(faces[0].surface, faces[1].surface, from.position, section.size, tolerance, ends, followed) }
+        }
+        // Round a closed curve the branch through both ends is only followed: a search of the region about them may come
+        // on another branch of the meeting, as of a gear tooth's flank with a round past the circle it was drawn on.
+        val traced = meeting(curve.period != null) ?: return curve
         // A closed meeting is run round from the start the way the edge ran ([reEnd]); an open one is turned to run so.
         val ahead = traced.period != null || traced.parameter(from.position) <= traced.parameter(to.position)
         return if (ahead) traced else (traced as? IntersectionCurve)?.reversed() ?: runBack(traced) ?: curve

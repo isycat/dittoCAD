@@ -400,17 +400,29 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
     }
 
     /**
-     * Whether [hole] lies in the face [probe], a region's, judged at the first of its edges not on that face's boundary.
-     * None of the face's own edges is asked: a hole that is the region's own outline run the other way lies outside it,
-     * though a file's loose fit leaves a side's middle a micron inside the outline drawn through its corners.
+     * Whether [hole] lies in the face [probe], a region's, judged at the first point of its edges not on that face's
+     * boundary: each edge's middle first, then points between, each step halving the last, until they lie within the
+     * tolerance of each other. None of the face's own edges is asked: a hole that is the region's own outline run the
+     * other way lies outside it, though a file's loose fit leaves a side's middle a micron inside the outline drawn
+     * through its corners. A hole may touch the region's outline where no edge ends, as a ball's rim cut on a plane
+     * touches the rim of the channel the ball lies in: its middle may be such a point.
      */
     private fun holeLiesIn(hole: Loop, probe: Face): Boolean {
         BooleanWork.sought()
         val own = probe.edges.toHashSet()
-        return hole.coedges.asSequence()
-            .filterNot { it.edge in own }
-            .map { probe.locate(it.edge.midpoint, tolerance) }
+        val edges = hole.coedges.asSequence().map(Coedge::edge).filterNot { it in own }
+        return (edges.map(Edge::midpoint) + edges.flatMap(::between))
+            .map { probe.locate(it, tolerance) }
             .firstOrNull { it != Containment.BOUNDARY } == Containment.INSIDE
+    }
+
+    /** Points of [edge] between its middle and its ends, each round halving the step, while a step spans the tolerance. */
+    private fun between(edge: Edge): Sequence<Vec3> {
+        val span = edge.end - edge.start
+        val first = edge.curve.point(edge.start)
+        return generateSequence(2) { it * 2 }.drop(1)
+            .takeWhile { parts -> first.distanceTo(edge.curve.point(edge.start + span / parts)) > tolerance.linear }
+            .flatMap { parts -> (1 until parts step 2).asSequence().map { edge.curve.point(edge.start + span * it / parts) } }
     }
 
     private companion object {

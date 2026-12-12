@@ -34,7 +34,9 @@ internal fun freeEnd(piece: Wedge, other: Wedge): Vertex =
  * Where the cut of arc [piece] ends at [end] where a round meets it there, as the round along a lug's top edge meets
  * a rim: at the far end of the edge between that round and the face of the arc it cuts across, where that face ends against
  * the face beyond the round, as the arc's edge would end there without the round. The round's own surface lies below
- * the blend's past there, so the blend meets it along their crossing. Null where no round meets [end].
+ * the blend's past there, so the blend meets it along their crossing. An edge whose far end lies off the arc's circle's
+ * radius is not that edge: the round runs on along it past the rim, as along a rail it leaves a face at a slight angle
+ * by. Null where no round meets [end].
  */
 internal fun roundEnd(body: Body, piece: Wedge, end: Vertex, tolerance: Tolerance): Vec3? {
     if (piece.edge.curve !is Circle || piece.edge.isClosed) return null
@@ -48,9 +50,17 @@ internal fun roundEnd(body: Body, piece: Wedge, end: Vertex, tolerance: Toleranc
     // A fillet's face, not a curved wall the arc runs into.
     return rounds.filter { round -> Rounds.roundOf(body, round.name, tolerance) != null }.firstNotNullOfOrNull { round ->
         listOf(piece.first, piece.second).firstNotNullOfOrNull { own ->
-            sharedAt(own, round, end).firstOrNull { edge -> edge !== piece.edge && crossed(own, edge, round) }
-        }?.let { edge -> if (edge.startVertex === end) edge.endVertex.position else edge.startVertex.position }
+            sharedAt(own, round, end).filter { edge -> edge !== piece.edge && crossed(own, edge, round) }
+                .map { edge -> if (edge.startVertex === end) edge.endVertex.position else edge.startVertex.position }
+                .firstOrNull { far -> offRadius(piece.edge.curve as Circle, far) <= tolerance.linear + body.strayMost }
+        }
     }
+}
+
+/** How far [p] lies in or out from [circle]'s radius about its axis, wherever along the axis it lies. */
+private fun offRadius(circle: Circle, p: Vec3): Double {
+    val d = p - circle.frame.origin
+    return abs((d - circle.frame.z * (d dot circle.frame.z)).length - circle.radius)
 }
 
 /**

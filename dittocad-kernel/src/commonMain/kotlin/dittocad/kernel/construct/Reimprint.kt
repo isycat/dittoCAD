@@ -4,6 +4,7 @@ import dittocad.kernel.boolean.RegionTracer
 import dittocad.kernel.boolean.disambiguated
 import dittocad.kernel.boolean.pieceName
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.check.MassProperties
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.Cone
@@ -39,6 +40,7 @@ import dittocad.kernel.topology.over
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.sign
 
 /**
  * How the faces round a move meet anew where they no longer meet as they did (stage E of
@@ -74,6 +76,13 @@ internal class Reimprint(
     private val tol = tolerance.linear
     private val facesOf = body.facesOf
     private val moved = surfaces.keys
+
+    /** How far each moved face moved, measured once: every rim edge's run-out reads it. */
+    private val movedFar = HashMap<Face, Double>()
+
+    init {
+        ReimprintWork.runs++
+    }
 
     fun result(): Body? {
         if (moved.isEmpty()) return null
@@ -128,7 +137,7 @@ internal class Reimprint(
     }
 
     /** Whether [p] lies within the volume a moved face's surface sweeps, or on its ends. */
-    private fun reached(p: Vec3): Boolean = moved.any { face ->
+    private fun reached(p: Vec3): Boolean = moved.also { ReimprintWork.reachedAsked++ }.any { face ->
         val was = face.surface.signedDistance(p)
         val now = newSurface(face).signedDistance(p)
         val between = (was >= -tol && now <= tol) || (was <= tol && now >= -tol)
@@ -195,12 +204,17 @@ internal class Reimprint(
      */
     private fun flushBeside(cluster: Set<Face>): Set<Face> {
         val cornersOf = { face: Face -> face.edges.flatMapTo(HashSet()) { listOf(it.startVertex, it.endVertex) } }
-        val clusterCorners = cluster.flatMapTo(HashSet(), cornersOf)
+        val nearCorners = cluster.associateWith(cornersOf)
+        val clusterCorners = nearCorners.values.flatMapTo(HashSet()) { it }
+        val reachedAt = HashMap<Vertex, Boolean>()
         return body.faces.filterTo(LinkedHashSet()) { face ->
             // A face with no edges, as a bearing's ball, has no corner to touch the cluster by, nor an edge to judge it at.
-            face !in cluster && cluster.any { near ->
-                cornersOf(face).any { it in cornersOf(near) || (it in clusterCorners && reached(it.position)) } &&
-                    flush(newSurface(near), near.forward, face.surface, face.forward, face.edges.first().midpoint)
+            face !in cluster && face.edges.isNotEmpty() && cluster.any { near ->
+                flush(newSurface(near), near.forward, face.surface, face.forward, face.edges.first().midpoint) &&
+                    cornersOf(face).any { corner ->
+                        corner in nearCorners.getValue(near) ||
+                            (corner in clusterCorners && reachedAt.getOrPut(corner) { reached(corner.position) })
+                    }
             }
         }
     }
@@ -229,8 +243,10 @@ internal class Reimprint(
     private fun reach(): Double = 2 * moved.maxOf { face -> movedBy(face) } + 1.0
 
     /** How far [face]'s surface moved, judged at its corners and the middles of its edges: the most of those. */
-    private fun movedBy(face: Face): Double = face.edges.flatMap { listOf(it.startVertex.position, it.midpoint) }
-        .maxOfOrNull { abs(newSurface(face).signedDistance(it)) } ?: 0.0
+    private fun movedBy(face: Face): Double = movedFar.getOrPut(face) {
+        ReimprintWork.measured++
+        face.edges.flatMap { listOf(it.startVertex.position, it.midpoint) }.maxOfOrNull { abs(newSurface(face).signedDistance(it)) } ?: 0.0
+    }
 
     /** One cluster's surfaces met and cut into cells, the cells chosen, the faces made of them. */
     private inner class Arranged(private val cluster: Set<Face>, private val afresh: Boolean) {
@@ -1075,7 +1091,7 @@ internal fun crossing(line: Line, plane: Plane, tolerance: Tolerance): Double? {
 
 /**
  * [face] of [body] carried [by], made by [Reimprint]: the faces round it meeting anew as they then do. Null where it is
- * not found so, or not sound.
+ * not found so, where the face is not among the faces made on its moved surface, or where it is not sound.
  */
 internal fun reimprinted(body: Body, face: Face, by: Vec3, tolerance: Tolerance): Body? {
     val worked = tolerance.over(body)
@@ -1117,8 +1133,35 @@ internal fun reimprinted(body: Body, face: Face, by: Vec3, tolerance: Tolerance)
         outcomeOf { shift.smooth(edge, a, b, edge.startVertex.position, edge.endVertex.position) }.orNull()
     }
     // Where meeting the faces afresh finds no sound result, they are met along the curves they touched along first.
-    val sound = { made: Body? -> made?.takeIf { BodyCheck.soundSince(it, listOf(body), tolerance) } }
+    // A flat face pushed in takes material and pulled out adds it: a result the other way has met the faces round
+    // something else, as across the gap between two teeth, not the move asked for.
+    val sound = { made: Body? ->
+        made?.takeIf { goesTheWay(body, it, face, by, worked) && BodyCheck.soundSince(it, listOf(body), tolerance) }
+    }
     val afresh = Reimprint(body, surfaces, worked, smoothly = smoothly)
     return sound(afresh.result())
         ?: if (afresh.touched) sound(Reimprint(body, surfaces, worked, smoothly = smoothly, touchingFirst = true).result()) else null
+}
+
+/**
+ * Whether [made], [body] with flat [face] carried [by], holds less where the face went in and more where it went out, to
+ * within a sheet of the resolution over the body. A curved face's move may take and add both, and is not asked.
+ */
+private fun goesTheWay(body: Body, made: Body, face: Face, by: Vec3, tolerance: Tolerance): Boolean {
+    if (face.surface !is Plane) return true
+    val way = by dot face.normalAt(face.edges.first().midpoint)
+    val size = body.bounds.size.length
+    return (MassProperties.of(made).volume - MassProperties.of(body).volume) * sign(way) >= -tolerance.linear * size * size
+}
+
+/** How many times a face carried anew had how far it moved measured, over the process's life: counted, never timed. */
+internal object ReimprintWork {
+    /** The times faces were carried anew. */
+    var runs: Long = 0L
+
+    /** The times how far a face moved was measured: at most once a face each run. */
+    var measured: Long = 0L
+
+    /** The times a corner was asked whether the move reaches it. */
+    var reachedAsked: Long = 0L
 }

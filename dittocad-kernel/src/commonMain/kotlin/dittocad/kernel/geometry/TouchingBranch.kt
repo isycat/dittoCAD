@@ -519,6 +519,8 @@ internal fun touchingBranches(meeting: Meeting, touches: List<Touch>, region: Aa
                 away = away || p.distanceTo(way.first.point) >= reach.getValue(way.first)
                 touches.any { p.distanceTo(it.point) < reach.getValue(it) && (away || it !== way.first) }
             }
+            // A walk that takes no step from its cap's end, as where the cap reaches the region's side, leaves no branch here.
+            if (outward.size < 2) return@fold found to used + way
             // A walk that leaves the region before it leaves the reach of the point it set out from has not come back to it.
             val arrival = touches.firstOrNull { outward.last().distanceTo(it.point) < reach.getValue(it) && (away || it !== way.first) }
             // Walk on in until as near the touching point as its caps reach, so the last step to a cap is a short one.

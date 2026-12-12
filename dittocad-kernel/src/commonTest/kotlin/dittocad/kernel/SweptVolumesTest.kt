@@ -87,6 +87,35 @@ class SweptVolumesTest {
     }
 
     @Test
+    fun aGroovesFlankPulledAcrossItClosesUpAndFillsIt() {
+        val grooved = grooved(0.0)
+        val flank = grooved.faces.single { it.name.value.startsWith("vee.side") && it.bounds.center.x > SIZE / 2 }
+        // The flank closes up where it reaches the far flank's top edge, the groove's width at the top over root two.
+        val pulled = moved(grooved, flank.name.value, GROOVE * 2 / kotlin.math.sqrt(2.0) + PUSH)
+        assertNear(SIZE * SIZE * THICK, volume(pulled), 1e-9, "the groove filled:")
+        assertEquals(emptyList(), pulled.facesCalled(flank.name), "none of the flank is left")
+    }
+
+    @Test
+    fun aGroovesFloorPushedInPastWhereItsFlanksMeetLeavesThemMeetingSharp() {
+        val floored = grooved(GROOVE / 2)
+        val floor = floored.faces.single { it.name.value.startsWith("vee.side") && it.bounds.size.z < PUSH }
+        val pushed = moved(floored, floor.name.value, -(GROOVE / 2 + PUSH))
+        assertNear(volume(grooved(0.0)), volume(pushed), 1e-9, "the groove cut sharp to its root:")
+        assertEquals(emptyList(), pushed.facesCalled(floor.name), "none of the floor is left")
+    }
+
+    /** The plate with a groove along it, its flanks closing to a root below the top, cut flat [floor] above the root. */
+    private fun grooved(floor: Double): Body {
+        val root = Vec2(SIZE / 2, THICK - GROOVE)
+        val tops = listOf(Vec2(SIZE / 2 + GROOVE, THICK + GROOVE), Vec2(SIZE / 2 - GROOVE, THICK + GROOVE))
+        val flat = floor / (THICK + GROOVE - root.y)
+        val bottom = if (floor == 0.0) listOf(root) else tops.reversed().map { root + (it - root) * flat }
+        val cutter = Solids.extrude(Profile.polygon(bottom + tops), Frame(Vec3(0.0, SIZE, 0.0), Vec3.X, Vec3.Z), SIZE, "vee").orThrow()
+        return Booleans.subtract(plate(), cutter).orThrow()
+    }
+
+    @Test
     fun aDraftedPocketsFloorRaisedMovesAsThePocketCutShallower() {
         assertNear(volume(pocket(DEEP - PUSH)), volume(moved(pocket(DEEP), "pocket.side0", PUSH)), 1e-9, "raised:")
         assertNear(volume(pocket(DEEP + PUSH)), volume(moved(pocket(DEEP), "pocket.side0", -PUSH)), 1e-9, "lowered:")
@@ -152,5 +181,6 @@ class SweptVolumesTest {
         const val DRAFT_ANGLE = 0.05
         const val CORNER_CUT = 1.04
         const val PAST_CLOSE = 0.6
+        const val GROOVE = 2.0
     }
 }

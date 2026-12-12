@@ -176,6 +176,21 @@ internal class HeldBlends(
             .flatMap { blend -> blend.faces.map { FaceName(scope + it.value) } }
     }
 
+    /**
+     * Whether the row holds blends on a solid its part's [files] hold, as the file has it, that [body] was read from: a
+     * volume whose faces are named under that solid's scope. A delete of the solid's faces may have taken them off
+     * since; the row's edges there are still the file's, sharp where the delete left them.
+     */
+    fun heldOnFile(body: Body): Boolean = files().any { (scope, solid) ->
+        body.faces.any { it.name.value.startsWith(scope) } && heldByScope.getOrPut(scope) {
+            val own = definition.unscoped(scope)
+            own.edges.isNotEmpty() &&
+                HeldBlends(own, tolerance, rows.map { SizedRow(it.definition.unscoped(scope), it.size) }).of(solid.body).isNotEmpty()
+        }
+    }
+
+    private val heldByScope = HashMap<String, Boolean>()
+
     /** The key a row's blends are kept with on a body by. */
     private data class HeldOn(val definition: BlendFeature, val tolerance: Tolerance, val rows: List<SizedRow>)
 

@@ -30,6 +30,7 @@ import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceLocation
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
@@ -243,6 +244,19 @@ class BlendsAsFeaturesTest {
             (read.features.single { it.definition is ImportedFeature }.definition as ImportedFeature).step,
             (deleted.features.single().definition as ImportedFeature).step,
         )
+        val sharp = bodyOf(deleted)
+        assertTrue(sharp.faces.none { it.surface is Cylinder })
+        assertSameVolume(sharpVolume, sharp.properties.volume)
+    }
+
+    @Test
+    fun deletingAHeldFilletsFaceFromTheSolidLeavesItSharp() {
+        val rounded = Part().adding("block", block).first.adding("round", BlendFeature(topEdges.take(1), "3 mm")).first
+        val read = readBack(rounded)
+        val round = bodyOf(read).faces.single { it.surface is Cylinder }
+        val solid = read.features.single { it.definition is ImportedFeature }
+        // As Delete on the picked face takes it off the file's solid: the row that held it holds and makes nothing.
+        val deleted = read.adding("deleted", FaceDeleteFeature(listOf(FaceReference(round.name.value))), element = solid.element).first
         val sharp = bodyOf(deleted)
         assertTrue(sharp.faces.none { it.surface is Cylinder })
         assertSameVolume(sharpVolume, sharp.properties.volume)

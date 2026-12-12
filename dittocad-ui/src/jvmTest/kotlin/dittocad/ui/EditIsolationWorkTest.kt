@@ -215,7 +215,8 @@ class EditIsolationWorkTest {
     /**
      * One part: a block, four volumes extruded from its sides, and [count] blocks apart from them, the four just after
      * the block where [first], else after all the rest; and where [cut], a cut through the block just after the four, through
-     * all where [throughAll]; and where [composite], a composite of two bars cutting the first block apart just after them.
+     * all where [throughAll]; and where [composite], a composite of two bars cutting the first block apart just after them,
+     * or the block itself where [cutsBlock].
      */
     private fun linkedDocument(
         count: Int,
@@ -223,6 +224,7 @@ class EditIsolationWorkTest {
         cut: Boolean = false,
         throughAll: Boolean = false,
         composite: Boolean = false,
+        cutsBlock: Boolean = false,
     ): Document {
         val block = Part().adding("block", block("10 mm")).first
         val through = ExtrudeFeature(
@@ -235,7 +237,7 @@ class EditIsolationWorkTest {
         val linked = { part: Part ->
             (0 until LINKED).fold(part) { on, side -> on.extrudingFace(linkTo(BodyId("F1"), FaceName("F1.side$side")), "5 mm").first }
                 .let { if (cut) it.adding("cut", through).first else it }
-                .let { if (composite) it.withCross() else it }
+                .let { if (composite) it.withCross(if (cutsBlock) 0 else APART) else it }
         }
         val apart = { part: Part ->
             (0 until count).fold(part) { on, i ->
@@ -272,18 +274,41 @@ class EditIsolationWorkTest {
         }
     }
 
-    /** This part with a composite of two crossing bars cutting the first block apart, through it from below. */
-    private fun Part.withCross(): Part {
+    /** This part with a composite of two crossing bars cutting the block [x] along X, through it from below. */
+    private fun Part.withCross(x: Int): Part {
         val bar = { width: Int, depth: Int ->
             ExtrudeFeature(
                 ProfileDefinition.Rectangle("$width mm", "$depth mm"),
                 "40 mm",
-                origin = listOf("${APART + 6} mm", "6 mm", "-10 mm"),
+                origin = listOf("${x + 6} mm", "6 mm", "-10 mm"),
             )
         }
         val (holding, cross) = addingElement("cross")
         val built = holding.adding("bar", bar(4, 12), element = cross).first.adding("other bar", bar(12, 4), element = cross).first
         return built.copy(elements = built.elements.map { if (it.id == cross) it.copy(operation = Operation.Cut()) else it })
+    }
+
+    /** An edit of a block a composite cuts costs the block, the volumes linked to it and the composite alone (PERF-80). */
+    @Test
+    fun anEditOfAVolumeACompositeCutsAmongManyCostsWhatItDoesAmongFew() {
+        val edit = { document: Document, k: Int ->
+            document.updatingPart(document.parts.single().id) { part ->
+                part.updating(FeatureId("F1")) { it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = height(k))) }
+            }
+        }
+        for (first in listOf(true, false)) {
+            val made = { count: Int -> linkedDocument(count, first, composite = true, cutsBlock = true) }
+            perEdit(made(FEW), edit)
+            val (few, many, more) = counted(made(FEW), made(MANY), made(MORE_LINKED), edit)
+            assertEquals(1 + LINKED, few.meshed, "the edited block, cut by the composite, and the volumes linked to it alone meshed")
+            assertIsolated(
+                "a volume a composite cuts, they ${if (first) "just after it" else "after the rest"}",
+                few,
+                many,
+                more,
+                MORE_LINKED - MANY,
+            )
+        }
     }
 
     @Test

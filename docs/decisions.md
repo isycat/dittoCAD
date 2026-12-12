@@ -271,3 +271,13 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
   5.5e-3 mm, and part 4's small face is 5e-3 mm wide, a real face. So nothing is built until a file
   needs it; an unexpected face count is not a defect by itself. Joining faces that lie on one surface is a
   separate question. Review: project files `design/kx16-import-sliver-heal-review-fable.md`.
+
+- **Deleting a picked fillet face takes off the whole fillet (KX-19).** Delete on one face of a fillet takes off the
+  fillet it belongs to, the whole tangent chain the face runs on into, and brings back the sharp edges it rounded: the
+  result is the same whichever face of the chain was picked. A face that is no fillet comes off alone, closed by the
+  faces round it; a fillet whose chain cannot come off as one is deleted as such a face. A reference kernel deletes a
+  set round the picked face instead (on Wabeco's Support pour chignole r0.7 slot chain 2 to 11 of its 19 faces, a
+  different volume per pick, and refuses three of the picks): that cuts a smooth fillet mid-run with an end the part
+  never had, depends on the pick, and refuses where the whole chain always heals, since its sharp edges stood before
+  the fillet. It agrees with deleting a Fillet element, which takes its chain off whole (decision 22). A deliberate
+  partial removal would be a gesture of its own, not plain Delete.

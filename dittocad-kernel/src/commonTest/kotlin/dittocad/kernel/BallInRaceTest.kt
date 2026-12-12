@@ -1,5 +1,6 @@
 package dittocad.kernel
 
+import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
@@ -23,6 +24,7 @@ import kotlin.test.assertNotNull
 private const val TRACK = 4.75
 private const val BALL = 1.1
 private const val BALLS = 10
+private const val VOLUME = 1e-6
 
 /**
  * A bearing whose balls sit in a channel of their own radius, as the RC buggy file's small bearings are written: the
@@ -77,5 +79,23 @@ class BallInRaceTest {
         val top = body.faces.single { face -> (face.surface as? Plane)?.let { face.normalAt(face.edges.first().midpoint).z > 0.5 } == true }
         val moved = assertNotNull(reimprinted(body, top, Vec3(0.0, 0.0, 0.5), Tolerance.DEFAULT), "the side carried")
         assertEquals(body.faces.size, moved.faces.size, "the same faces")
+    }
+
+    /**
+     * A box cut through a ball and the channel it lies in, its face across both where the ball's rim on that face touches
+     * the channel's at two points no edge ends at. The ball's piece inside the box is a hole of the channel's band there,
+     * touching its outline: it was found in no region. Cut and kept make up the bearing, and the cut is sound.
+     */
+    @Test
+    fun aBoxCutThroughABallAndItsChannel() {
+        val body = bearing { Frame(it, Vec3.X, Vec3.Y) }
+        val whole = body.properties.volume
+        listOf(0.0, 1.0).forEach { off ->
+            val cutter = Solids.box(Vec3(1.0, 1.0, 1.0), "cutter", Frame(Vec3(TRACK + off, -0.5, -0.5), Vec3.X, Vec3.Y)).orThrow()
+            val cut = Booleans.subtract(body, cutter).orThrow()
+            val kept = Booleans.intersect(body, cutter).orThrow()
+            assertEquals(emptyList(), BodyCheck.findingsSince(cut, listOf(body, cutter), Tolerance.DEFAULT).map { it.message }, "cut $off")
+            assertNear(whole, cut.properties.volume + kept.properties.volume, VOLUME, "cut and kept $off:")
+        }
     }
 }

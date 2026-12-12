@@ -769,29 +769,6 @@ internal class SectionCut private constructor(
     }
 
     /**
-     * The part of space between the planes through [arc]'s ends and its circle's axis, on the arc's side: where its
-     * section, turned round the axis, is its own and not that of the edges it runs on into. Under half a turn only.
-     */
-    private fun sector(arc: Wedge, reach: Double): Body {
-        val circle = arc.edge.curve as Circle
-        if (arc.edge.end - arc.edge.start >= PI - tolerance.angular) {
-            fail(
-                FailureKind.UNSUPPORTED_GEOMETRY,
-                "a blend round an arc of half a turn or more between straight edges is not built yet",
-                listOf(arc.edge.midpoint),
-                listOf(arc.first.name, arc.second.name),
-            )
-        }
-        val sides = listOf(arc.edge.start to 1.0, arc.edge.end to -1.0).mapIndexed { index, (at, into) ->
-            val frame = Frame.fromZ(circle.point(at), circle.derivative(at).normalized() * into)
-            val origin = frame.origin - (frame.x + frame.y) * reach
-            val box = Vec3(2 * reach, 2 * reach, reach)
-            made(Solids.box(box, "${blendName(arc).value}.end$index", Frame(origin, frame.x, frame.y), tolerance))
-        }
-        return made(Booleans.intersect(sides.first(), sides.last(), tolerance))
-    }
-
-    /**
      * Points along the other fillets of each corner one of [pieces] ends at, out to a few sizes from the corner: where
      * the corner is not square, what such a fillet takes reaches round into this one's section.
      */
@@ -820,7 +797,7 @@ internal class SectionCut private constructor(
         // Arcs between straight edges blended with them: each takes its section round its own part of the turn.
         if (pieces.all(::runsOnBothWays)) {
             val reach = ring.bounds.size.length
-            return pieces.map { arc -> made(Booleans.intersect(ring, sector(arc, reach), tolerance)) }
+            return pieces.map { arc -> made(Booleans.intersect(ring, sector(arc, reach, blendName(arc), tolerance), tolerance)) }
         }
         val (lumps, on) = heldBy(body, ring, pieces)
         if (on.flatten().distinct().size != lumps.size || meetsBodyElsewhere(body, pieces)) {
@@ -947,23 +924,13 @@ internal class SectionCut private constructor(
         val reach = held.bounds.size.length + (held.bounds.center - surface.frame.origin).length
         val frame = Frame.fromZ(surface.frame.origin - axis * reach, axis)
         val round = made(Solids.cylinder(surface.radius, 2 * reach, "${blendName(wedge).value}.$WITHIN", frame, tolerance))
-        return if (face.forward == bodySide) round else outside(round, surface.frame.origin, axis, reach, wedge)
-    }
-
-    /** The box [reach] each way about [centre], square to [axis], less [inside]. */
-    private fun outside(inside: Body, centre: Vec3, axis: Vec3, reach: Double, wedge: Wedge): Body {
-        val frame = Frame.fromZ(centre, axis)
-        val corner = centre - (frame.x + frame.y + frame.z) * reach
-        val box =
-            made(
-                Solids.box(
-                    Vec3(2 * reach, 2 * reach, 2 * reach),
-                    "${blendName(wedge).value}.$WITHIN",
-                    Frame(corner, frame.x, frame.y),
-                    tolerance,
-                ),
-            )
-        return made(Booleans.subtract(box, inside, tolerance))
+        return if (face.forward ==
+            bodySide
+        ) {
+            round
+        } else {
+            outside(round, Frame.fromZ(surface.frame.origin, axis), reach, "${blendName(wedge).value}.$WITHIN", tolerance)
+        }
     }
 
     /**
@@ -986,7 +953,13 @@ internal class SectionCut private constructor(
         val within = "${blendName(wedge).value}.$WITHIN"
         val frame = Frame(surface.frame.origin, surface.frame.x, surface.frame.z)
         val inside = made(Solids.revolve(Profile.polygon(outline), frame, UPRIGHT, TWO_PI, within, tolerance))
-        return if (face.forward == bodySide) inside else outside(inside, surface.frame.origin, surface.frame.z, reach, wedge)
+        return if (face.forward ==
+            bodySide
+        ) {
+            inside
+        } else {
+            outside(inside, Frame.fromZ(surface.frame.origin, surface.frame.z), reach, "${blendName(wedge).value}.$WITHIN", tolerance)
+        }
     }
 
     /**
@@ -1004,10 +977,38 @@ internal class SectionCut private constructor(
             emptyList()
         }
         val past = overrun(wedge).fold(swept) { left, face -> made(Booleans.intersect(left, sideOf(face, left, wedge), tolerance)) }
-        val kept = ends.fold(past) { left, end ->
-            if (left.isEmpty) left else made(Booleans.intersect(left, heldBy(end, left, wedge), tolerance))
+        val kept = if (ends.size == 2 && turnsPastHalf(wedge)) {
+            lessGap(past, ends, wedge)
+        } else {
+            ends.fold(past) { left, end -> if (left.isEmpty) left else made(Booleans.intersect(left, heldBy(end, left, wedge), tolerance)) }
         }
         return if (passed) passedOver(kept, wedge) else kept
+    }
+
+    /**
+     * [held], the ring of [wedge]'s arc, less the gap the arc leaves between its two held [ends]: what lies in front of
+     * both ends' faces, on the side of the circle's axis the gap is on. An arc of more than half a turn lies largely in
+     * front of each end's face, so what each end alone keeps holds only part of it, and two such parts may hold nothing
+     * in common, as a bore's rim held at the two walls of a slit across it.
+     */
+    private fun lessGap(held: Body, ends: List<HeldEnd>, wedge: Wedge): Body {
+        if (held.isEmpty) return held
+        val circle = wedge.edge.curve as Circle
+        val centre = circle.frame.origin
+        val reach = held.bounds.size.length + (held.bounds.center - centre).length
+        val gap = (circle.point(wedge.edge.end + (TWO_PI - (wedge.edge.end - wedge.edge.start)) / 2) - centre).normalized()
+        val ahead = ends.fold(beyond(centre, reach, listOf(gap), blendName(wedge))) { left, end ->
+            val front =
+                outside(
+                    heldBy(end, held, wedge),
+                    Frame.fromZ(centre, circle.frame.z),
+                    reach,
+                    "${blendName(wedge).value}.$WITHIN",
+                    tolerance,
+                )
+            made(Booleans.intersect(left, front, tolerance))
+        }
+        return made(Booleans.subtract(held, ahead, tolerance))
     }
 
     /**
@@ -1376,6 +1377,40 @@ internal class SectionCut private constructor(
             return Wedge(edge, first, second, feet, section.size, null)
         }
     }
+}
+
+/**
+ * The part of space between the planes through [arc]'s ends and its circle's axis, on the arc's side: where its
+ * section, turned round the axis, is its own and not that of the edges it runs on into. Under half a turn only. Its
+ * faces are named for [blend].
+ */
+private fun sector(arc: Wedge, reach: Double, blend: FaceName, tolerance: Tolerance): Body {
+    val circle = arc.edge.curve as Circle
+    if (arc.edge.end - arc.edge.start >= PI - tolerance.angular) {
+        fail(
+            FailureKind.UNSUPPORTED_GEOMETRY,
+            "a blend round an arc of half a turn or more between straight edges is not built yet",
+            listOf(arc.edge.midpoint),
+            listOf(arc.first.name, arc.second.name),
+        )
+    }
+    val sides = listOf(arc.edge.start to 1.0, arc.edge.end to -1.0).mapIndexed { index, (at, into) ->
+        val frame = Frame.fromZ(circle.point(at), circle.derivative(at).normalized() * into)
+        val origin = frame.origin - (frame.x + frame.y) * reach
+        val box = Vec3(2 * reach, 2 * reach, reach)
+        Solids.box(box, "${blend.value}.end$index", Frame(origin, frame.x, frame.y), tolerance).orFail()
+    }
+    return Booleans.intersect(sides.first(), sides.last(), tolerance).orFail()
+}
+
+/** Whether [wedge]'s edge is an arc of more than half a turn. */
+private fun turnsPastHalf(wedge: Wedge): Boolean = wedge.edge.curve is Circle && wedge.edge.end - wedge.edge.start > PI
+
+/** The box [reach] each way about [frame]'s origin, square to its z, less [inside], its faces named [name]. */
+private fun outside(inside: Body, frame: Frame, reach: Double, name: String, tolerance: Tolerance): Body {
+    val corner = frame.origin - (frame.x + frame.y + frame.z) * reach
+    val box = Solids.box(Vec3(2 * reach, 2 * reach, 2 * reach), name, Frame(corner, frame.x, frame.y), tolerance).orFail()
+    return Booleans.subtract(box, inside, tolerance).orFail()
 }
 
 /** [on], a contact of [wedge] at its edge's start, carried along the edge to its start, its middle and its end, each with the edge's point there. */

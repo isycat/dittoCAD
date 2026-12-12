@@ -44,17 +44,15 @@ object Heals {
         val worked = tolerance.over(body)
         refusingFaults(faces.toList(), FAULT) {
             // Fillets come off as fillets where they can, each with its chain; one that cannot is a face like any other.
-            val unrounded = faces.takeIf { asked -> asked.all { it in rounds.value } }?.let { asked ->
-                // A fault on the way is that way refused, the others still to try.
-                val whole = asked.mapTo(HashSet(), rounds.value::getValue)
-                outcomeOf { refusingFaults(faces.toList(), FAULT) { Rounds.remove(body, whole, tolerance).orFail() } }
-            }
+            val whole = chainsOf(faces, rounds)
+            // Their chains taken off from under the fillets laid over them, made once for both ways that ask it.
+            val underLaid = lazy { whole?.let { Rounds.removeFromUnder(body, it, tolerance) } }
+            val unrounded = asFillets(body, faces, whole, tolerance, underLaid)
             // A fillet off whose body is no whole solid, as one with a later fillet left standing over where it was, is
             // no delete: the later ones come off with it and go back ([relaid]).
-            val laidBack = lazy { unrounded?.let { relaid(body, faces, tolerance, worked) } }
-            val whole = laidBackFirst(body, faces, tolerance, laidBack) ?: unrounded?.takeIf { sound(it, body, worked) }
+            val laidBack = lazy { unrounded?.let { relaid(body, worked, underLaid) } }
             val healed =
-                whole
+                (laidBackFirst(body, faces, tolerance, laidBack) ?: unrounded?.takeIf { sound(it, body, worked) })
                     ?: outcomeOf {
                         // A chamfer cut along its side closes only once the run the cut left comes off.
                         filled(body, faces, worked) ?: outcomeOf { closed(body, faces, tolerance, worked) }.let { tried ->
@@ -81,15 +79,32 @@ object Heals {
         if (Rounds.withLater(body, faces, tolerance).isEmpty()) null else laidBack.value?.takeIf { it is Outcome.Done }
 
     /**
-     * [body] without [faces], fillets that will not come off alone for those laid over them after: both come off and the
-     * later ones are laid back on what is left, or why they cannot be; null where there are none over them or what that
-     * makes is no whole solid.
+     * [body] without the fillets that will not come off alone for those laid over them after, as [underLaid] took them
+     * off: both come off and the later ones are laid back on what is left, or why they cannot be; null where there are
+     * none over them or what that makes is no whole solid.
      */
-    private fun relaid(body: Body, faces: Set<FaceName>, tolerance: Tolerance, worked: Tolerance): Outcome<Body>? =
-        Rounds.removeFromUnder(body, faces, tolerance)?.takeIf { laid ->
-            laid.orNull()?.let { BodyCheck.soundSince(it, listOf(body), worked) } !=
-                false
-        }
+    private fun relaid(body: Body, worked: Tolerance, underLaid: Lazy<Outcome<Body>?>): Outcome<Body>? = underLaid.value?.takeIf { laid ->
+        laid.orNull()?.let { BodyCheck.soundSince(it, listOf(body), worked) } != false
+    }
+
+    /** The fillets [faces] each come off with ([roundsOf]), or null where one of them is no fillet's face. */
+    private fun chainsOf(faces: Set<FaceName>, rounds: Lazy<Map<FaceName, FaceName>>): Set<FaceName>? =
+        faces.takeIf { asked -> asked.all { it in rounds.value } }?.mapTo(HashSet(), rounds.value::getValue)
+
+    /**
+     * [body] with the fillets [chains] taken off, each with its chain ([Rounds.remove]), [underLaid] what taking them off
+     * from under those laid over them makes; null where [faces] are not all fillets'. A fault on the way is that way
+     * refused, the others still to try.
+     */
+    private fun asFillets(
+        body: Body,
+        faces: Set<FaceName>,
+        chains: Set<FaceName>?,
+        tolerance: Tolerance,
+        underLaid: Lazy<Outcome<Body>?>,
+    ): Outcome<Body>? = chains?.let { whole ->
+        outcomeOf { refusingFaults(faces.toList(), FAULT) { Rounds.remove(body, whole, tolerance, underLaid).orFail() } }
+    }
 
     /**
      * [body] without the strip [faces], a chamfer a later face cut along its side: the run it cut comes off, the face it

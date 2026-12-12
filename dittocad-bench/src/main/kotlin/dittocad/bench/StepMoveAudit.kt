@@ -40,6 +40,7 @@ private class Tried(
     val refusals: List<String?>,
     val back: String? = null,
     val own: String? = null,
+    val volumes: Pair<Double, Double>? = null,
 )
 
 /**
@@ -117,7 +118,8 @@ private fun tried(on: Audited, face: Face, sign: Double, tiers: List<Double>): T
         said += failure?.message
         if (made is Outcome.Done) {
             val back = backAgain(body, made.value, face, sign * by) { failure = it }
-            return Tried(solid, face, sign, said, back, failure?.let { ownAt(it, on.own) })
+            val volumes = MassProperties.of(body).volume to MassProperties.of(made.value).volume
+            return Tried(solid, face, sign, said, back, failure?.let { ownAt(it, on.own) }, volumes)
         }
     }
     return Tried(solid, face, sign, said, own = failure?.let { ownAt(it, on.own) })
@@ -247,7 +249,36 @@ private fun report(kind: AuditKind, tiers: List<Double>, solids: List<String>, t
         }
     }
     failures(tiers, failed, backFailed)
+    volumes(tiers, tried)
 }
+
+/**
+ * Each move [tried], where its face lies (a point on it as the mean of its corners, and its plane's normal) and, for a
+ * move made, the solid's volume before and after, for the moves to be checked apart.
+ */
+private fun StringBuilder.volumes(tiers: List<Double>, tried: List<Tried>) {
+    appendLine()
+    appendLine("## Every move, with volumes where made")
+    appendLine()
+    appendLine("| Solid | Face | Way | By | Volume before | Volume after | Point | Normal |")
+    appendLine("|---|---|---|---:|---:|---:|---|---|")
+    tried.forEach { t ->
+        val corners = t.face.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }.distinct()
+        val point = corners.fold(Vec3.ZERO) { sum, corner -> sum + corner } / corners.size.toDouble()
+        val normal = (t.face.surface as? Plane)?.frame?.z
+        appendLine(
+            "| ${t.solid} | ${t.face.name.value} | ${if (t.sign > 0) "out" else "in"} | ${tiers[t.refusals.lastIndex]} | " +
+                "%s | %s | %s | %s |".format(
+                    t.volumes?.first?.let { "%.9g".format(it) }.orEmpty(),
+                    t.volumes?.second?.let { "%.9g".format(it) }.orEmpty(),
+                    point.said(),
+                    normal?.said(),
+                ),
+        )
+    }
+}
+
+private fun Vec3.said() = "%.9g,%.9g,%.9g".format(x, y, z)
 
 /** The [failed] moves and moves back ([backFailed]), by cause and one by one. */
 private fun StringBuilder.failures(tiers: List<Double>, failed: List<Tried>, backFailed: List<Tried>) {

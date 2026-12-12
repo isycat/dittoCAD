@@ -19,6 +19,7 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.branchThrough
 import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.curveSurfaceNearest
 import dittocad.kernel.geometry.gradient
@@ -603,7 +604,8 @@ private fun crossingSpan(curve: Curve, near: Vec3, size: Double): Pair<Double, D
  * The branch of the curve where [surface] meets [other], found within a few [size]s of [near], that passes nearest
  * every point of [through]: the ends an edge is about to be laid between. Where the surfaces touch, as two fillets of
  * one face do where their contacts cross, several branches leave the touching point, and only the one that runs on to
- * the other end is the curve between the two; the nearest to one end alone may be any of them.
+ * the other end is the curve between the two; the nearest to one end alone may be any of them. Where only [followed]
+ * from the first end, no region is searched for it when following misses.
  */
 internal fun sectionNear(
     surface: Surface,
@@ -612,12 +614,17 @@ internal fun sectionNear(
     size: Double,
     tolerance: Tolerance,
     through: List<Vec3> = listOf(near),
+    followed: Boolean = false,
 ): Curve {
     val box = Vec3(1.0, 1.0, 1.0) * (size * SECTION_REACH)
     // The ends it runs between are known: the branch through them is followed from one, the box not searched. The box
     // holds them all, however far apart: a face that cuts a blend aslant cuts it along a curve many times its size.
     val reach = through.fold(Aabb(near - box, near + box)) { held, at -> held.union(Aabb(at - box, at + box)) }
-    val meeting = meetingThrough(surface, other, tolerance, reach, through)
+    val meeting = if (followed) {
+        branchThrough(surface, other, tolerance, reach, through)
+    } else {
+        meetingThrough(surface, other, tolerance, reach, through)
+    }
     val off = { curve: Curve -> through.maxOf { curve.point(curve.parameter(it)).distanceTo(it) } }
     return (meeting as? SurfaceIntersection.Curves)?.curves?.minByOrNull(off) ?: fail(
         FailureKind.UNSUPPORTED_GEOMETRY,

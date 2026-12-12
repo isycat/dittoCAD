@@ -64,6 +64,7 @@ import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.box
+import dittocad.kernel.topology.carriedBody
 import dittocad.kernel.topology.contactWith
 import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.over
@@ -547,26 +548,23 @@ internal class Resurfacing(
     private fun placed(): Body {
         whileWanted(going)
         MoveWork.built += 1
-        val remade = HashSet<Face>()
-        val laid = Body(
-            body.faces.map { face ->
-                // A face that stays as it was, its names too, is kept: its names are looked at, never made anew.
-                if (stays(face) && face.edges.all { edges.getValue(it) === it } && keepsNames(face)) {
-                    face
-                } else {
-                    remade += face
-                    val named = rename(face.name) to face.origins.map(rename).toSet()
-                    val loops = face.loops.map { loop ->
-                        Loop(loop.coedges.map { Coedge(edges.getValue(it.edge), it.forward != (it.edge in backwards)) })
-                    }
-                    val surface = ranOn(noArea.surfaceOf(face, edges, tolerance), loops, tolerance)
-                    Face(surface, move.forwardOf(face), loops, named.first, named.second)
+        val remade = LinkedHashMap<Face, List<Face>>()
+        body.faces.forEach { face ->
+            // A face that stays as it was, its names too, is kept: its names are looked at, never made anew.
+            if (!stays(face) || face.edges.any { edges.getValue(it) !== it } || !keepsNames(face)) {
+                val named = rename(face.name) to face.origins.map(rename).toSet()
+                val loops = face.loops.map { loop ->
+                    Loop(loop.coedges.map { Coedge(edges.getValue(it.edge), it.forward != (it.edge in backwards)) })
                 }
-            },
-        )
+                val surface = ranOn(noArea.surfaceOf(face, edges, tolerance), loops, tolerance)
+                remade[face] = listOf(Face(surface, move.forwardOf(face), loops, named.first, named.second))
+            }
+        }
+        // The faces kept stand where they stood, and what the body had looked up of them is carried ([carriedBody]).
+        val laid = carriedBody(body, remade, emptyList())
         val moved = rejoinedBefore.joining.let { at ->
             if (at.isEmpty()) {
-                laid.also { it.descent = Body.Descent(body, remade) }
+                laid
             } else {
                 Body(
                     Simplifier(tolerance).joinEdges(laid.faces) {
