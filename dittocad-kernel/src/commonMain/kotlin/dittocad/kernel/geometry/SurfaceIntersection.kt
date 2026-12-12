@@ -146,9 +146,20 @@ internal data class Meet(
  * Where the curves of a meeting are wanted: on two faces, [key] as values, and nowhere a cell that [holdsNone] says
  * holds no point of the face on the surface it is seen from, which a trace's search of the region then leaves out.
  * Where [follow] is given, the curves are followed from the faces' stops instead of searched for ([followedBranches]);
- * where [through] is, the one curve wanted runs through each of its points and is followed from them ([meetingThrough]).
+ * where [through] is, the one curve wanted runs through each of its points and is followed from them ([meetingThrough]);
+ * where [from] is, the one curve wanted is the branch through its seed, followed to its ends ([branchFrom]), and none
+ * where it is not followed there wholly.
  */
-internal class Wanted(val key: Any, val holdsNone: (Cell) -> Boolean, val follow: Follow? = null, val through: List<Vec3>? = null)
+internal class Wanted(
+    val key: Any,
+    val holdsNone: (Cell) -> Boolean,
+    val follow: Follow? = null,
+    val through: List<Vec3>? = null,
+    val from: Seed? = null,
+)
+
+/** A point of the one curve wanted, [at] on the sheets it stands on, the points the curve is known to end at, [ends], and how far [past] a border it is followed. */
+internal class Seed(val at: OnSheets, val ends: List<Vec3>, val past: Double)
 
 /**
  * A cell of a search seen from one [surface]: its [centre] and [radius], the surface's signed [distance] from the centre
@@ -350,14 +361,22 @@ private fun traced(
     else -> intersectionOrGap {
         val smooth = smoothPieces(a).size == 1 && smoothPieces(b).size == 1
         smooth.takeIf { it }?.let { splineQuadricBranches(a, b, region, past) }
-            ?: wanted?.follow?.takeIf { smooth }?.let { followedBranches(a, b, region, it) }
-            ?: wanted?.through?.takeIf { smooth }?.let { branchThrough(a, b, tolerance, region, it) }
+            ?: wanted?.takeIf { smooth }?.let { followedAsWanted(a, b, tolerance, region, it) }
             ?: tracedBySmoothPieces(a, b, tolerance, region) { one, other, within ->
                 (if (smooth) null else splineQuadricBranches(one, other, within, past))
                     ?: tracedBranches(one, other, within, going, past, wanted, ends, followedPast)
             }
     }
 }
+
+/**
+ * The curves [wanted] has followed with no search of [region]: from the faces' stops, through its points, or from its
+ * seed. Null where it asks none of these, or where its points or stops cannot be followed through.
+ */
+private fun followedAsWanted(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb, wanted: Wanted): SurfaceIntersection.Curves? =
+    wanted.follow?.let { followedBranches(a, b, region, it) }
+        ?: wanted.through?.let { branchThrough(a, b, tolerance, region, it) }
+        ?: wanted.from?.let { SurfaceIntersection.Curves(listOfNotNull(branchFrom(a, b, it, region))) }
 
 /**
  * The branches of each smooth piece of [a] with each of [b]. A B-spline surface with a crease is traced piece by piece:

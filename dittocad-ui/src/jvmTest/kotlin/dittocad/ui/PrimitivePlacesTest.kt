@@ -182,6 +182,29 @@ class PrimitivePlacesTest {
     }
 
     @Test
+    fun aPrismPickedWholeHasAHandleOnEachWallAndNoneOffACorner() {
+        val prism = made(Commands.ADD_PRISM)
+        session.view.select(Selection.Feature(prism))
+        val (owner, handles) = checkNotNull(handlesShown(session)) { "a prism picked has handles" }
+        assertEquals(prism, owner)
+        val names = handles.map { it.name }
+        assertEquals(6, names.count { it.startsWith(HandleName.SIDE) }, "one on each wall, among $names")
+        assertTrue(HandleName.RADIUS !in names, "no radius handle beside the walls' own, among $names")
+    }
+
+    @Test
+    fun aRegularPrismsWallsShowTheConstraintTheirDragKeepsAndNoneOnceItIsRemoved() {
+        val prism = made(Commands.ADD_PRISM)
+        session.view.select(Selection.Feature(prism))
+        val walls = { checkNotNull(handlesShown(session)).second.filter { it.name.startsWith(HandleName.SIDE) } }
+        assertEquals(List(6) { Language.spoken.regular() }, walls().map { it.held }, "each wall shows Regular beside its head")
+        val regular = session.part.feature(prism).definition.values(session, prism, null).orEmpty()
+            .filterIsInstance<ToolInput.OnOff>().single { it.constraint }
+        session.setDefinition(prism, regular.set(false))
+        assertEquals(List(6) { null }, walls().map { it.held }, "removed, no wall shows it")
+    }
+
+    @Test
     fun withItsRegularConstraintRemovedAPrismsWallDragsAloneAndHeldAgainItIsRegular() {
         val prism = made(Commands.ADD_PRISM)
         val definition = session.part.feature(prism).definition

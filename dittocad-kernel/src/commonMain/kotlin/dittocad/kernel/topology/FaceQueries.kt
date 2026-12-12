@@ -229,6 +229,14 @@ internal object EdgesWeighed {
     var count = 0L
 }
 
+/** How many pieces of faces' rims have been weighed for where a line of constant u crosses them: what a test counts. */
+internal object PiecesWeighed {
+    var count = 0L
+}
+
+/** A few times how far one sum or product of doubles may round, as a share of the largest of its terms (2^-52 is one). */
+private const val ROUNDINGS = 8.0 / (1L shl 52)
+
 /** Whether [p], near this face's surface, lies inside the face, on its boundary or outside it. */
 fun Face.locate(p: Vec3, tolerance: Tolerance): Containment = when {
     isWhole -> Containment.INSIDE
@@ -433,16 +441,48 @@ internal class ParameterRim(
         }
     }
 
+    // Each piece's span of u as it runs on round the surface, a closing piece's to where its loop closes, in a tree: the
+    // pieces the lines u, u plus a turn and so on cross are gone down to, never all tested.
+    private val turnBoxes: List<Aabb> by lazy {
+        val period = surface.periodU ?: 0.0
+        pieces.map { piece ->
+            val end = piece.closing?.let { it.first + it.turns * period } ?: piece.end.x
+            Aabb(minOf(piece.start.x, end), 0.0, 0.0, maxOf(piece.start.x, end), 0.0, 0.0)
+        }
+    }
+    private val turnSpans: BoxTree by lazy { BoxTree(turnBoxes) }
+
+    // The least and greatest u the pieces run to, a closing piece to where its loop closes.
+    private val turnLow: Double by lazy { turnBoxes.minOfOrNull { it.minX } ?: 0.0 }
+    private val turnHigh: Double by lazy { turnBoxes.maxOfOrNull { it.maxX } ?: 0.0 }
+
     /** The v of each point where the boundary crosses the line of constant [u], a piece's lower end counted with it. */
     fun crossings(u: Double): List<Double> {
         val period = surface.periodU ?: return spans.holding(Vec3(u, 0.0, 0.0), 0.0).map(pieces::get)
+            .onEach { PiecesWeighed.count++ }
             .filter { (it.start.x <= u) != (it.end.x <= u) }
             .map { crossing(it, u) }
-        return pieces.flatMap { piece ->
+        return linesCrossed(u, period).map(pieces::get).flatMap { piece ->
+            PiecesWeighed.count++
             val from = turnsTo(piece.start.x, u, period)
             val to = piece.closing?.let { turnsTo(it.first, u, period) + it.turns } ?: turnsTo(piece.end.x, u, period)
             (minOf(from, to) until maxOf(from, to)).map { turn -> crossing(piece, u + turn * period) }
         }
+    }
+
+    /**
+     * The pieces whose span holds one of the lines u, a turn on from it and so on, within the rim's reach, in their
+     * order: each piece a line of them crosses, and perhaps one that only touches one, which [crossings] then counts
+     * no turn of. Each line is held a few roundings of its u wide, as adding the turns to u rounds it.
+     */
+    private fun linesCrossed(u: Double, period: Double): List<Int> {
+        val (first, last) = turnsTo(turnLow, u, period) - 1 to turnsTo(turnHigh, u, period)
+        val found = HashSet<Int>()
+        for (turn in first..last) {
+            val line = u + turn * period
+            found += turnSpans.holding(Vec3(line, 0.0, 0.0), (abs(u) + abs(turn * period) + abs(line)) * ROUNDINGS)
+        }
+        return found.sorted()
     }
 
     /**
@@ -631,11 +671,19 @@ private fun alongEdge(coedge: Coedge, surface: Surface): List<Vec2> {
             listOf(coedge.edge.midpoint),
         )
     }
+    val curve = coedge.edge.curve
     return coedge.edge.drawnOn(surface, coedge.forward) {
         // Through the knots its trace found on this very surface, where it kept their parameters: none searched for.
-        (coedge.edge.curve as? IntersectionCurve)?.drawnKnots(surface, coedge.startParameter, coedge.endParameter, MAX_POLYLINE_STEPS)
-            ?.let { knots -> listOf(surface.parameters(coedge.edge.curve.point(coedge.startParameter))) + knots.map { it.second } }
-            ?: (0 until steps).map { surface.parameters(coedge.edge.curve.point(coedge.startParameter + span * it / steps)) }
+        (curve as? IntersectionCurve)?.drawnKnots(surface, coedge.startParameter, coedge.endParameter, MAX_POLYLINE_STEPS)
+            ?.let { knots -> listOf(surface.parameters(curve.point(coedge.startParameter))) + knots.map { it.second } }
+            ?: run {
+                // On a pipe round the spine the curve is the foot of, each point lies on the spine's ring at the curve's own parameter.
+                val ring = (surface as? Pipe)?.ringAlong(curve)
+                (0 until steps).map { step ->
+                    val t = coedge.startParameter + span * step / steps
+                    curve.point(t).let { p -> ring?.invoke(t, p) ?: surface.parameters(p) }
+                }
+            }
     }
 }
 

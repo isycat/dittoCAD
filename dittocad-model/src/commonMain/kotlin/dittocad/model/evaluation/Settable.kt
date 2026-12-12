@@ -58,6 +58,11 @@ class Settable(
         return Settable(drivable, owned.toMap(), set)
     }
 
+    override fun equals(other: Any?): Boolean =
+        other is Settable && drivable == other.drivable && owners == other.owners && set == other.set
+
+    override fun hashCode(): Int = listOf(drivable, owners, set).hashCode()
+
     /** [part] with the parameters set in an earlier run set so. */
     fun setIn(part: Part): Part = parameters.entries.fold(part) { all, (name, value) -> all.withParameter(name, value) }
 

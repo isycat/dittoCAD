@@ -29,6 +29,7 @@ import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.TubeSeam
 import dittocad.kernel.geometry.closedSideSweep
 import dittocad.kernel.geometry.closings
+import dittocad.kernel.geometry.crossRounding
 import dittocad.kernel.geometry.framed
 import dittocad.kernel.geometry.knotsHeld
 import dittocad.kernel.geometry.monotoneRoot
@@ -158,7 +159,7 @@ private fun Face.roughly(coedge: Coedge, base: Double, rough: Rough) {
     val lately = roughLately.get()
     kept(coedge, base, asked, summing, lately)?.let { (sum, spread) -> return rough.add(sum, spread) }
     val own = Rough()
-    bridgedBy(coedge, pieces(coedge), pointSums(areaAlone = true, crossing = null, base = base)) { curve, a, b, at ->
+    bridgedBy(coedge, pieces(coedge), pointSums(coedge.edge.curve, areaAlone = true, crossing = null, base = base)) { curve, a, b, at ->
         val exact = exactRule(curve, areaAlone = true)
         when {
             exact != null -> gauss(a, b, exact, passing(curve, at)).also(own::exactly)
@@ -555,16 +556,16 @@ private fun Face.from(kept: EdgeSum, base: Double): Integrals? = if (kept.base =
 
 private fun Face.coedgeIntegral(coedge: Coedge, areaAlone: Boolean, crossing: Crossing?, base: Double): Integrals {
     if (crossing != null && crossing.acrossU) return patchAcrossU(crossing, coedge)
-    val at = pointSums(areaAlone, crossing, base)
+    val at = pointSums(coedge.edge.curve, areaAlone, crossing, base)
     return bridged(coedge, pieces(coedge), areaAlone, at)
 }
 
 /** What a coedge adds at each point it passes, the integrand [coedgeIntegral] sums along its curve. */
-private fun Face.pointSums(areaAlone: Boolean, crossing: Crossing?, base: Double): (Passing) -> Integrals {
-    val feet = Feet(surface)
+private fun Face.pointSums(curve: Curve, areaAlone: Boolean, crossing: Crossing?, base: Double): (Passing) -> Integrals {
+    val feet = Feet(surface, curve)
     val sums = PieceSums()
     return { passing: Passing ->
-        val uv = feet.of(passing.point)
+        val uv = feet.of(passing)
         val foot = surface.footRate(uv, passing.point, passing.rate)
         val du = foot?.x ?: surface.uRate(uv, passing.rate)
         val area = if (areaAlone && du != 0.0) surface.areaAcross(base, uv) else null
@@ -597,8 +598,8 @@ private fun bridgedBy(coedge: Coedge, pieces: List<Double>, at: (Passing) -> Int
     if (coedge.edge.endGap <= BRIDGED) return own
     val (from, to) = coedge.startParameter to coedge.endParameter
     // A bridge is summed as at its curve's end: on a surface closed along u its curve's parameter says on which turn.
-    val reaching = bridge(coedge.startVertex.position, curve.point(from), piece) { at(Passing(from, it.point, it.rate)) }
-    return reaching + own + bridge(curve.point(to), coedge.endVertex.position, piece) { at(Passing(to, it.point, it.rate)) }
+    val reaching = bridge(coedge.startVertex.position, curve.point(from), piece) { at(Passing(from, it.point, it.rate, own = false)) }
+    return reaching + own + bridge(curve.point(to), coedge.endVertex.position, piece) { at(Passing(to, it.point, it.rate, own = false)) }
 }
 
 /**
@@ -628,10 +629,15 @@ private const val BRIDGED = ON_SURFACE
  * from its whole spread: each point of a collision's overlap along a spline face searched that whole spread, 6 in 100
  * of MiniSB's collision search.
  */
-private class Feet(private val surface: Surface) {
+private class Feet(private val surface: Surface, curve: Curve) {
     private val kept = ArrayDeque<Pair<Vec3, Vec2>>()
 
-    fun of(p: Vec3): Vec2 {
+    /** On a pipe round the spine the curve is the foot of, each of its own points lies on the spine's ring at its parameter. */
+    private val ring = (surface as? Pipe)?.ringAlong(curve)
+
+    fun of(passing: Passing): Vec2 {
+        val p = passing.point
+        if (passing.own) ring?.let { return it(passing.t, p) }
         if (surface.splineBase == null) return surface.parameters(p)
         // The foot as found is kept, as a search starts from: one carried past a side lies off the patch.
         val found = surface.parametersBeside(p, kept.minByOrNull { it.first.distanceTo(p) }?.second)
@@ -752,10 +758,10 @@ private class StripIntegrand(private val passing: Passing, private val gap: Vec3
  * runs: taken as the edge's rate laid on the surface, the faces of its solid closed only to a part of the gap in a
  * thousand, each side of every edge, what the strips to the edges ([stripAt]) carried out to them did not make up.
  */
-private fun Surface.footRate(uv: Vec2, point: Vec3, rate: Vec3): Vec2? {
+internal fun Surface.footRate(uv: Vec2, point: Vec3, rate: Vec3): Vec2? {
     val (su, sv) = derivatives(uv)
     val across = su cross sv
-    val off = if (across.length == 0.0) 0.0 else (point - point(uv)) dot across.normalized()
+    val off = if (across.length <= crossRounding) 0.0 else (point - point(uv)) dot across.normalized()
     if (abs(off) <= ON_SURFACE) return null
     val frame = DoubleArray(Framed.SIZE)
     val normals = DoubleArray(2 * COORDINATES)
@@ -794,7 +800,11 @@ private fun Surface.normalRate(uv: Vec2, alongU: Boolean, frame: DoubleArray, no
     )
 }
 
-/** The derivatives at [u] and [v] crossed and made a unit long, as [Vec3.normalized] does, written into [into] from [at], read by way of [frame]. */
+/**
+ * The derivatives at [u] and [v] crossed and made a unit long, as [Vec3.normalized] does, written into [into] from [at],
+ * read by way of [frame]; where they cross to rounding alone, as on a side its net closes to a point, the normal the
+ * surface comes to there.
+ */
 private fun Surface.unitNormal(u: Double, v: Double, frame: DoubleArray, into: DoubleArray, at: Int) {
     framed(u, v, frame)
     val ux = frame[Framed.ALONG_U]
@@ -807,7 +817,14 @@ private fun Surface.unitNormal(u: Double, v: Double, frame: DoubleArray, into: D
     val y = uz * vx - ux * vz
     val z = ux * vy - uy * vx
     val length = sqrt(x * x + y * y + z * z)
-    require(length > 0.0) { "a zero vector has no direction" }
+    if (length <= crossRounding) {
+        // A step onto a side the net closes to a point: there the normal is the one the surface comes to.
+        val closing = normal(Vec2(u, v))
+        into[at] = closing.x
+        into[at + 1] = closing.y
+        into[at + 2] = closing.z
+        return
+    }
     into[at] = x / length
     into[at + 1] = y / length
     into[at + 2] = z / length
@@ -1003,10 +1020,10 @@ private fun Face.patchAcrossU(crossing: Crossing, coedge: Coedge): Integrals {
     val pieces = (coedge.startParameter to coedge.endParameter).let { (from, to) ->
         if (inRuns(curve)) listOf(from, to) else breaks(curve, from, to)
     }
-    val feet = Feet(surface)
+    val feet = Feet(surface, curve)
     val sums = PieceSums()
     return bridged(coedge, pieces, areaAlone = false) { passing ->
-        val uv = feet.of(passing.point)
+        val uv = feet.of(passing)
         val (du, dv) = surface.derivatives(uv)
         val normal = du cross dv
         val foot = surface.footRate(uv, passing.point, passing.rate)

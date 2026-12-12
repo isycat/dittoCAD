@@ -170,6 +170,12 @@ internal class Meeting(val first: Surface, val second: Surface) {
                 return it
             }
         }
+        // Nearly flush, the two surfaces' bends read at the piece's start bound how they differ along it ([turnTogether]).
+        if (minOf(crossingSine(from), crossingSine(to)) < Marcher.NEARLY_TOUCHING) {
+            val arc = chord * ARC_PER_CHORD
+            val together = turnTogether(from, tangentAt(from, q - p), arc)
+            if (together != null || (sharpestCannot(from, chord, crossingSine(from)) && splineQuadric == null)) return together?.div(arc)
+        }
         // Past a side the piece is asked about from its start, whose nearest points are known: what lies within a chord
         // of its middle lies within half as much again of its start.
         val about = chord * (1.0 + HALF)
@@ -394,13 +400,12 @@ internal class Meeting(val first: Surface, val second: Surface) {
         ?: unsettled(near, stepping(near, inPlane(near, direction)).toList().takeLast(STEPS_SAID))
 
     /**
-     * The point of the curve nearest [near], by Newton's method with least-norm steps, or null where it does not settle.
-     * Each step's point is found on a spline surface from the last step's ([Sheet]): Newton's method follows one sheet of
-     * each distance from where it starts, and searching each surface's whole spread again at every step, as each step
-     * of every knot of every trace did, was most of the collision search's work on the RC buggy.
+     * The point of the curve nearest [near] as [nearest] finds it, each surface's sheet followed from the parameters
+     * given, [fromFirst] and [fromSecond], where known, none searched for over the whole surface: with the parameters
+     * each sheet settled at, which a walk from the point goes on from.
      */
-    fun nearest(near: Vec3): Vec3? {
-        val (a, b) = Sheet(first, near) to Sheet(second, near)
+    fun nearestOnSheets(near: Vec3, fromFirst: Vec2?, fromSecond: Vec2?): OnSheets? {
+        val (a, b) = Sheet(first, near, from = fromFirst) to Sheet(second, near, from = fromSecond)
         return settled(near) { p ->
             a.at(p)
             b.at(p)
@@ -417,7 +422,7 @@ internal class Meeting(val first: Surface, val second: Surface) {
         }?.also {
             a.settle(it)
             b.settle(it)
-        }
+        }?.let { OnSheets(it, a.uv, b.uv) }
     }
 
     /**

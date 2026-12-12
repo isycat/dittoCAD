@@ -95,7 +95,7 @@ browser loads the compiler's own ES modules and Wasm, with Skia and js-joda besi
 ./gradlew :dittocad-web:serve          that site at http://localhost:8080, through the JDK's own file server
 ./gradlew :dittocad-bench:bench        timings, written to dittocad-bench/build/bench/results.md
 ./gradlew :dittocad-bench:stepDrawingBench -Pstep=<file>   the work of drawing a STEP file, counted, into build/bench/step-drawing.md
-tools/kernel-gate.sh <cut files> <door stop>   before a kernel push: four public files cut sound, the door stop's move ranges counted
+tools/kernel-gate.sh <cut files> <door stop>   in a kernel push's check (tools/check.sh runs it): four public files cut sound, the door stop's move ranges counted
 ```
 
 Fast rounds while working, with the Gradle daemon (not `--no-daemon`): the first build in a fresh daemon takes 15 to
@@ -105,7 +105,9 @@ Fast rounds while working, with the Gradle daemon (not `--no-daemon`): the first
 ./gradlew lint                                   every module, after a one-file change: about 3 to 7 s
 ./gradlew :dittocad-ui:ktlintCheck :dittocad-ui:detekt    one module's lint: about 2 to 5 s
 ./gradlew :dittocad-ui:jvmCheck                  one module's lint and JVM tests
-powershell -File tools\check.ps1                 the modules this branch changed and those that use them
+tools/check.sh                                   before a push, in the cloud: the modules this branch changed, those that
+                                                 use them, and the kernel gate and face recount for kernel code
+tools/check.sh --full                            everything; the daily check of dev
 ```
 
 ## Hosting

@@ -52,6 +52,6 @@ class PreferencesTabsTest {
 
     private companion object {
         /** How wide Preferences opens. */
-        val PREFERENCES_WIDTH = 600.dp
+        val PREFERENCES_WIDTH = 820.dp
     }
 }

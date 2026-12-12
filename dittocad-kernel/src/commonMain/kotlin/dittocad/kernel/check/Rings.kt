@@ -16,6 +16,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.box
+import dittocad.kernel.topology.facesMeeting
 import dittocad.kernel.topology.locate
 import kotlin.math.PI
 
@@ -24,7 +25,7 @@ import kotlin.math.PI
  * shell passing through itself with no edge passing through a face ([Piercings] finds those). A turned wall folded
  * back on itself does so, as the side of a shell made thicker than a bend it follows turns inside out past the bend's
  * centre and runs back across the wall it came from, in a loop closed by the faces between. Rings where faces not
- * turned about one axis cross are not found here. Where [fresh] faces are given, only pairs holding one are asked.
+ * turned about one axis cross are not found here. Where [fresh] faces are given, in the body's order, only pairs holding one are asked.
  * A ring one of [before], the solids the body was made from, crosses along on the same surfaces is carried over.
  */
 internal class Rings(private val tolerance: Tolerance) {
@@ -32,18 +33,29 @@ internal class Rings(private val tolerance: Tolerance) {
     class Ring(val at: List<Vec3>, val faces: Pair<Face, Face>)
 
     /** The first ring along which two faces of one shell of [body] cross inside both; null where none does. */
-    fun of(body: Body, fresh: Set<Face>? = null, before: List<Body> = emptyList()): Ring? {
-        val shellOf = HashMap<Face, Int>().also { of -> body.shells.forEachIndexed { index, shell -> shell.forEach { of[it] = index } } }
+    fun of(body: Body, fresh: List<Face>? = null, before: List<Body> = emptyList()): Ring? {
+        val shellOf = shellsOf(body, fresh)
         // Each face's axis found once, never again for each pair it is asked in.
-        val axes = HashMap<Face, Axis>().also { of -> body.faces.forEach { face -> axisOf(face.surface)?.let { of[face] = it } } }
-        val turned = body.faces.filter { it in axes }
-        val asked = fresh?.let { turned.filter { it in fresh } } ?: turned
-        val index = turned.withIndex().associate { (at, face) -> face to at }
-        return overlapping(asked, turned, tolerance.linear, Face::box, Face::box).asSequence()
-            .map { (a, b) -> if (index.getValue(a) < index.getValue(b)) a to b else b to a }
-            .filter { (a, b) -> a !== b && shellOf[a] == shellOf[b] && a.edges.none { it in b.edges } }
+        val axes = HashMap<Face, Axis?>()
+        val axis = { face: Face -> axes.getOrPut(face) { axisOf(face.surface) } }
+        val pairs = if (fresh == null) {
+            val turned = body.faces.filter { axis(it) != null }
+            val index = turned.withIndex().associate { (at, face) -> face to at }
+            overlapping(turned, turned, tolerance.linear, Face::box, Face::box).asSequence()
+                .map { (a, b) -> if (index.getValue(a) < index.getValue(b)) a to b else b to a }
+        } else {
+            // The fresh faces in the body's order, each with the turned faces its box meets in that order, as the boxes
+            // of every pair would give them.
+            val order = body.inBodyOrder
+            fresh.asSequence().filter { axis(it) != null }.flatMap { a ->
+                body.facesMeeting(a.box, tolerance.linear).asSequence().filter { axis(it) != null }
+                    .map { b -> if (order.compare(a, b) < 0) a to b else b to a }
+            }
+        }
+        return pairs
+            .filter { (a, b) -> a !== b && shellOf(a) == shellOf(b) && a.edges.none { it in b.edges } }
             .distinct()
-            .filter { (a, b) -> coaxial(axes.getValue(a), axes.getValue(b)) }
+            .filter { (a, b) -> coaxial(checkNotNull(axis(a)), checkNotNull(axis(b))) }
             .firstNotNullOfOrNull { pair ->
                 ringOf(pair)?.let { Ring(it, pair) }?.takeUnless { ring -> before.any { crossedIn(it, ring) } }
             }

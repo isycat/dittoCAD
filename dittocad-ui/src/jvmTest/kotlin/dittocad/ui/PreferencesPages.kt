@@ -15,5 +15,5 @@ import toolkit.ui.EditorTheme
 internal fun PreferencesPages(workspace: Workspace, modifier: Modifier = Modifier, first: String? = null) {
     val pages = remember(workspace) { dittoPreferencesPages(workspace) }
     var shown by remember { mutableStateOf(preferencesPageNamed(pages, first)) }
-    EditorTheme { PreferencesContent(pages, shown, modifier) { shown = it } }
+    EditorTheme { DittoOnHost { PreferencesContent(pages, shown, modifier) { shown = it } } }
 }

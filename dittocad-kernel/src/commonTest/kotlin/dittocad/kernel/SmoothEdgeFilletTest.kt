@@ -1,5 +1,6 @@
 package dittocad.kernel
 
+import dittocad.kernel.blend.BlendWork
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.diagnostics.Outcome
@@ -56,6 +57,19 @@ class SmoothEdgeFilletTest {
         }
     }
 
+    /**
+     * No ball is rolled along the smooth line to look for strips it would pass over: none rests in a corner that is not
+     * there. The balls counted are those making the round anew and laying the floor's round back round it; a ball rolled
+     * along a smooth edge's nearly flush faces walked their meeting for tens of seconds in a file's part.
+     */
+    @Test
+    fun aFilletOnTheLineRollsNoBallAlongIt() {
+        val tray = tray(6.0, 3.0)
+        val before = BlendWork.balls
+        Blends.fillet(tray, listOf(seam(tray)), RADIUS, "g").orThrow()
+        assertEquals(REMADE_BALLS, BlendWork.balls - before, "balls rolled")
+    }
+
     /** A chamfer there has no corner to cut: it is refused, saying so, as no solid that is not one, and no face of no width. */
     @Test
     fun aChamferOnTheLineIsRefusedSayingItIsSmooth() {
@@ -68,5 +82,8 @@ class SmoothEdgeFilletTest {
         const val WALL = 2.0
         const val RADIUS = 2.0
         const val HEIGHT = 15.0
+
+        // The balls rolled making the corner's round anew at the fillet's radius and the floor's round back round it.
+        const val REMADE_BALLS = 13L
     }
 }

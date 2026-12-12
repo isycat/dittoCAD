@@ -39,7 +39,13 @@ internal fun UiRun.rowPriority(): String {
     if (names(session) != listOf(BLOCK, FILLET, POST)) fail("$name: the rows are listed ${names(session)}")
     val steps = step("the steps to undo") { session.undoSteps.size }
     var said: List<String> = emptyList()
-    carry(FILLET, BLOCK) { said = step("what the held place says") { nodesTagged(ROW_HELD).mapNotNull(::textOf).distinct() } }
+    // What the held place says is shown once the window has drawn the row held there: waited for, never read at once.
+    carry(FILLET, BLOCK) {
+        settles("what the held place says") {
+            said = nodesTagged(ROW_HELD).mapNotNull(::textOf).distinct()
+            said == listOf(HELD)
+        }
+    }
     if (said != listOf(HELD)) fail("$name: carried above the block, the Fillet's row said $said, not \"$HELD\"")
     if (step("after") { names(session) to session.undoSteps.size } != (listOf(BLOCK, FILLET, POST) to steps)) {
         fail("$name: let go above the block, the rows are ${names(session)} with ${session.undoSteps.size - steps} steps more")

@@ -133,7 +133,23 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
 
 - Every claim in the plan's Proven column has a test that executes it; a claim without one moves to Experimental.
 - Tests run the real code path and check results (volumes, names, orders, pixels), not implementation details.
-- No regression is acceptable: before a commit, re-run everything the change can affect.
+- No regression is acceptable: before a push, `tools/check.sh` re-runs everything the change can affect (below).
+
+## Where checks run
+
+- **Every test suite runs in the cloud, never on the owner's PC.** The check before a push is `tools/check.sh`, run in
+  the thread's cloud container: lint and JVM tests of the changed modules and every module that uses them, the Wasm
+  compile of the common ones, the V8 tests and link only for browser code, the kernel gate and the face recount when
+  the kernel's code changed, then `tools/check-submodules.sh`. It ends with the work it did (Gradle tasks executed,
+  tests run). Green: push.
+- The PC runs only what needs it: building and installing the exe and its window checks (`tools/deploy`), the
+  and the pointer-rate check. Work made on the PC goes to a work branch; the thread
+  fetches it in its cloud container, runs `tools/check.sh` there, and fast-forwards `dev` once it is green.
+- Gradle on the PC runs with two workers at low priority (`gradle.properties`), and `./gradlew --stop` after each run
+  (deploys excepted while they are building).
+- One check per batch: commits in the same area share one `tools/check.sh` run and one push, not one each.
+- The daily check, `tools/check.sh --full` on `dev` in the cloud, runs everything else once a day: every module, the
+  V8 tests, `config/daily-tests.txt`, the optimised site. A failure there is fixed like any failing test.
 - A test that counts the bytes its thread allocates is tagged with its module's `@Alone`: the build runs each such class
   after the rest, in a JVM of its own, since the tests before it change what the JIT compiles. The build fails a test
   that reads allocated bytes without it.
@@ -190,8 +206,8 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
 - Conventional Commits, imperative, subject under about 60 characters.
 - Files the owner provides (art, sources, documents) are committed exactly as given; clean-ups touch only files you
   wrote, named one by one.
-- Before every push that changes the kernel (`dittocad-kernel`), run the kernel gate and push only on `KERNEL GATE OK`:
-  `tools/kernel-gate.sh <folder of cut files> <door stop STEP file>`. It cuts four public files (key ring, cup, beer
+- Before every push that changes the kernel (`dittocad-kernel`), the kernel gate must say `KERNEL GATE OK`
+  (`tools/check.sh` runs it): `tools/kernel-gate.sh <folder of cut files> <door stop STEP file>`. It cuts four public files (key ring, cup, beer
   bottle, motor encoder) and fails unless every cut is sound, then counts the cells the door stop's move ranges search
   (Body10 faces 3 and 4) and the cells and megabytes the bottle's neck face's range takes, and fails past their
   ceilings. About three minutes. The files stay out of the repo: the cut
@@ -199,14 +215,14 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
   (`/mnt/project-files/magnet-door-unstop-ajarifier.step` in cloud sessions). A ceiling moves only with a measurement
   that says why.
 - Before every push that changes how faces move (`dittocad-kernel`), check that no face move is lost and push only on
-  `FACE RECOUNT OK`: `tools/face-recount.sh` (in cloud sessions it finds the cloud files itself: cut bench, door stop,
+  `FACE RECOUNT OK` (`tools/check.sh` runs it for every kernel change): `tools/face-recount.sh` (in cloud sessions it finds the cloud files itself: cut bench, door stop,
   nozzle case; elsewhere name the STEP files). It makes again every move the kept counts (`tools/face-recount/`) say is
   made, each face moved 0.05 mm out and in, shared out among one JVM a core, and fails naming each move the change
   refuses. About three minutes; no count of the start commit is needed. A change that makes faces move that did not runs
   `tools/face-recount.sh --all` (under half an hour on three cores), which counts every move and writes the kept
   counts anew when none is lost: commit them with the change. Where a rebase brings other kept counts, take theirs
   and run the check again.
-- Before every push to `dev`, run `tools/check-submodules.sh`: each submodule commit `dev` points at must be on its
+- Before every push to `dev`, `tools/check-submodules.sh` (run by `tools/check.sh`) must pass: each submodule commit `dev` points at must be on its
   remote (kool's and compose-lib's on their `dittocad` branches), and never behind what `origin/dev` points at.
   A compose-lib change dittoCAD needs goes on compose-lib's long-lived `dittocad` branch, with a PR to its `main`
   kept open for upstreaming; dittoCAD never points at a PR's own branch. After a rebase, run

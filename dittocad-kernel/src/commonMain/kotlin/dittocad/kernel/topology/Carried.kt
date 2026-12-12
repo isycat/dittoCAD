@@ -20,24 +20,41 @@ internal class Rank(private val path: IntArray) : Comparable<Rank> {
     }
 }
 
-/** Each face's [Rank] in a body, and the last place a face added after the rest took. */
-internal class Ranked(val ranks: Trie<Face, Rank>, val last: Int) {
+/** Each face's [Rank] in a body, its faces in a tree of runs in that order ([Runs]), and the last place a face added after the rest took. */
+internal class Ranked(val ranks: Trie<Face, Rank>, val runs: Runs?, val last: Int) {
+    fun rankOf(face: Face): Rank = checkNotNull(ranks[face]) { "every face of a body is ranked" }
+
     /** These ranks with each face of [replaced]'s keys made as its faces, in its place, and [appended] after the rest. */
     fun carried(replaced: Map<Face, List<Face>>, appended: List<Face>): Ranked {
-        val gone = replaced.mapValues { (face, _) -> checkNotNull(ranks[face]) { "a face made anew is the body's" } }
+        val gone = replaced.mapValues { (face, _) -> rankOf(face) }
         val left = replaced.keys.fold(ranks) { kept, face -> kept.remove(face) }
         val inPlace = replaced.entries.fold(left) { made, (face, faces) ->
             faces.withIndex().fold(made) { into, (index, now) -> into.put(now, gone.getValue(face).inPlace(index)) }
         }
-        return Ranked(
-            appended.withIndex().fold(inPlace) { into, (index, now) -> into.put(now, Rank.of(last + 1 + index)) },
-            last + appended.size,
-        )
+        val all = appended.withIndex().fold(inPlace) { into, (index, now) -> into.put(now, Rank.of(last + 1 + index)) }
+        val rankOf = { face: Face -> checkNotNull(all[face] ?: ranks[face]) { "every face of a body is ranked" } }
+        val swapped = replaced.entries.fold(runs) { tree, (face, faces) ->
+            Runs.changed(tree, gone.getValue(face), rankOf) { run ->
+                val at = run.indexOfFirst { it === face }
+                check(at >= 0) { "a face made anew is in its run" }
+                run.take(at) + faces + run.drop(at + 1)
+            }
+        }
+        val grown = if (appended.isEmpty()) swapped else Runs.changed(swapped, Rank.of(last + 1), rankOf) { run -> run.toList() + appended }
+        return Ranked(all, grown, last + appended.size)
     }
 
     companion object {
-        fun of(faces: List<Face>): Ranked =
-            Ranked(faces.withIndex().fold(Trie.empty()) { into, (index, face) -> into.put(face, Rank.of(index)) }, faces.size - 1)
+        /**
+         * The ranks of [faces], each its place. Faces read from a tree of runs are put in a tree made anew, ranked as
+         * these ranks are, the same faces in the same order.
+         */
+        fun of(faces: List<Face>): Ranked {
+            val ranks = faces.withIndex().fold(Trie.empty<Face, Rank>()) { into, (index, face) -> into.put(face, Rank.of(index)) }
+            val runs = Runs.of(faces) { checkNotNull(ranks[it]) }
+            (faces as? RunFaces)?.tree = runs
+            return Ranked(ranks, runs, faces.size - 1)
+        }
     }
 }
 
@@ -100,23 +117,40 @@ internal class TrieMap<K : Any, V : Any>(val trie: Trie<K, V>, keysInOrder: () -
 }
 
 /**
- * The body of [faces], made from [from] by making each face of [replaced]'s keys as its faces in its place and adding
- * [appended] after the rest, every other face kept as it was: the lookups [from] has made are carried to it, changed
+ * The body made from [from] by making each face of [replaced]'s keys as its faces in its place and adding [appended]
+ * after the rest, every other face kept as it was, its faces the tree of [from]'s changed there ([RunFaces]): the lookups [from] has made are carried to it, changed
  * where those faces are, at the cost of the faces changed, and it knows what it kept ([Body.Descent]).
  */
-internal fun carriedBody(from: Body, faces: List<Face>, replaced: Map<Face, List<Face>>, appended: List<Face>): Body {
+internal fun carriedBody(from: Body, replaced: Map<Face, List<Face>>, appended: List<Face>, passing: Boolean = false): Body {
+    // What the check of the body made asks of it, carried: made for [from] where it has not been, once for a chain of bodies.
+    val shelled = from.shelledHeld.value
+    val faceLevels = from.faceLevelsHeld.value
+    val edgeLevels = from.edgeLevelsHeld.value
+    from.facesAtHeld.value
+    val ranked = from.ranksHeld.value.carried(replaced, appended)
+    val faces = RunFaces(ranked.runs)
     val body = Body(faces)
     val added = replaced.values.flatten() + appended
-    body.descent = Body.Descent(from, replaced.keys, added.toSet())
-    val ranked = from.ranksHeld.value.carried(replaced, appended)
+    // A body passed through on the way to the one made, as a blend's faces before those meeting across a face are made
+    // one, is told as no step: the body made is told as made from what that one was made from.
+    val through = from.descent?.takeIf { passing && it.added != null }
+    val madeBefore = through?.added.orEmpty()
+    body.descent = if (through == null) {
+        Body.Descent(from, replaced.keys, added.toSet())
+    } else {
+        Body.Descent(through.from, through.gone + replaced.keys.filterNot { it in madeBefore }, madeBefore - replaced.keys + added)
+    }
     body.ranksHeld.seed(ranked)
-    val change =
-        Change(replaced.keys, added, faces) { face -> checkNotNull(ranked.ranks[face]) { "every face of a carried body is ranked" } }
+    val change = Change(replaced.keys, added, faces, ranked::rankOf)
     change.carry(from.facesOfHeld, body.facesOfHeld, Lookup.FACES_OF)
     change.carry(from.usesOfHeld, body.usesOfHeld, Lookup.USES_OF)
     change.carry(from.facesAtHeld, body.facesAtHeld, Lookup.FACES_AT)
     change.carry(from.calledHeld, body.calledHeld, Lookup.CALLED)
     change.carry(from.answeringHeld, body.answeringHeld, Lookup.ANSWERING)
+    shelled.carried(from, body, replaced.keys, added, madeBefore)?.let(body.shelledHeld::seed)
+    body.faceLevelsHeld.seed(faceLevels.carried(added, { it.box }) { body.holds(it) })
+    val edgesAdded = added.flatMap { it.edges }.distinct().filterNot { from.holds(it) }
+    body.edgeLevelsHeld.seed(edgeLevels.carried(edgesAdded, { it.box }) { body.holds(it) })
     return body
 }
 

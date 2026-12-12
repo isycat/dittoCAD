@@ -81,6 +81,21 @@ class BugReportTest {
     }
 
     @Test
+    fun aReportWhosePartCannotBeWrittenKeepsTheRestAndSaysWhatWasNotKept() {
+        // An error log that cannot be read: the report is still kept whole, its other parts with it.
+        val unreadable = root.resolve("log-folder").also { Files.createDirectories(it) }
+        val place = ReportFolders(folder.toString(), BUILD, unreadable, EmptyCoroutineContext) { Result.success(screenshot) }
+        val draft = ReportDraft(screenshot, null, ReportContext.ofFailure(session, session.saving(), session.saving()))
+        val filed = kotlinx.coroutines.runBlocking { place.write(BugReport("The fillet vanished", null, draft), folder.toString()) }
+        val report = Path.of(filed.place)
+        val text = report.resolve(ReportFolders.REPORT).readText()
+        assertTrue("The fillet vanished" in text, text)
+        assertTrue("- Not kept: ${ReportFolders.ERRORS}:" in text, text)
+        assertTrue(report.resolve(ReportFolders.SCREENSHOT).exists() && report.resolve(ReportFolders.DOCUMENT).exists(), "the rest kept")
+        assertFalse(report.resolve(ReportFolders.ERRORS).exists())
+    }
+
+    @Test
     fun f12ReportsABugAndCanBeRebound() {
         val workspace = workspace()
         assertEquals("F12", workspace.keymap.keysFor(ReportCommands.REPORT_BUG))

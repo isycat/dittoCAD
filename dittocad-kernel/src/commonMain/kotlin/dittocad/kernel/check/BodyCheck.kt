@@ -19,20 +19,25 @@ import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.FIT_MARGIN
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.Shelled
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.box
+import dittocad.kernel.topology.facesMeeting
 import dittocad.kernel.topology.facesOutwardAt
+import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.outwardSample
 import dittocad.kernel.topology.parameterArea
 import dittocad.kernel.topology.parameterPolyline
+import dittocad.kernel.topology.reachable
 import dittocad.kernel.topology.transformed
 import dittocad.kernel.topology.windings
 import dittocad.numbers.Message
@@ -89,6 +94,13 @@ object CheckWork {
 
     /** How many points along edges have been asked which side of a face's surface they lie on, seeking one passing through it. */
     var sides: Long = 0L
+        internal set
+
+    /**
+     * How many vertices, edges, edge ends and faces have been looked up to weigh what a check found against what the
+     * operands had ([newFindings]): each finding's own, never all of them.
+     */
+    var excused: Long = 0L
         internal set
 }
 
@@ -236,7 +248,7 @@ object BodyCheck {
      */
     private fun ownFindings(body: Body, tolerance: Tolerance): List<Finding> {
         val alone = body.faces.map { it.alone }
-        return closedLoops(body) + edgeUses(body, tolerance) + alone.flatMap { offEdges(it.face, it.strays, tolerance) } +
+        return closedLoops(body.faces) + edgeUses(body, tolerance) + alone.flatMap { offEdges(it.face, it.strays, tolerance) } +
             alone.mapNotNull { it.crossing } + alone.mapNotNull { noArea(it.face, it.area, tolerance) }
     }
 
@@ -344,7 +356,7 @@ object BodyCheck {
         }
 
         /** How loose the operands' loosest edge on [curve] lies, the very curve; null where none of theirs is on it. */
-        fun looseOn(curve: Curve): Double? = looseCurves[curve]
+        fun looseOn(curve: Curve): Double? = looseCurves[curve].also { CheckWork.excused++ }
 
         // Each loose edge's box grown by as far off it a finding may be and still be the edge's.
         private val looseTree: BoxTree by lazy {
@@ -360,22 +372,25 @@ object BodyCheck {
         private val faces: Map<Surface, List<Face>> by lazy { operands.flatMap { it.faces }.groupBy { it.surface } }
 
         /** The first vertex of the result at [at]. */
-        fun vertexAt(at: Vec3): Vertex? = vertices[at]?.first()
+        fun vertexAt(at: Vec3): Vertex? = vertices[at]?.first().also { CheckWork.excused++ }
 
         /** The result's edges with an end at a vertex at [at]. */
-        fun edgesEndingAt(at: Vec3): List<Edge> = vertices[at].orEmpty().flatMap(result::edgesEnding).distinct()
+        fun edgesEndingAt(at: Vec3): List<Edge> = vertices[at].orEmpty().flatMap(result::edgesEnding).distinct().counted()
 
         /** The edges carried whose middle is [at], with how far off each was. */
-        fun carriedAt(at: Vec3): List<Pair<Edge, Double>> = carriedByMiddle[at].orEmpty()
+        fun carriedAt(at: Vec3): List<Pair<Edge, Double>> = carriedByMiddle[at].orEmpty().counted()
 
         /** The operands' loose edges, with how loose, whose grown boxes hold [at]: those a finding there may be of. */
-        fun looseNear(at: Vec3): List<Map.Entry<Edge, Double>> = looseTree.holding(at, 0.0).map(loose::get)
+        fun looseNear(at: Vec3): List<Map.Entry<Edge, Double>> = looseTree.holding(at, 0.0).map(loose::get).counted()
 
         /** The operands' edge ends whose vertices lie within the tolerance of [at], each with its curve's own end. */
-        fun operandEndsNear(at: Vec3): List<Pair<Vertex, Vec3>> = endsTree.holding(at, reach).map(ends::get)
+        fun operandEndsNear(at: Vec3): List<Pair<Vertex, Vec3>> = endsTree.holding(at, reach).map(ends::get).counted()
+
+        // Each looked up counted as weighed ([CheckWork.excused]).
+        private fun <T> List<T>.counted(): List<T> = also { CheckWork.excused += it.size.toLong() + 1 }
 
         /** The operands' faces on [surface]. */
-        fun operandFacesOn(surface: Surface): List<Face> = faces[surface].orEmpty()
+        fun operandFacesOn(surface: Surface): List<Face> = faces[surface].orEmpty().counted()
     }
 
     /**
@@ -408,8 +423,7 @@ object BodyCheck {
     }
 
     /** What each face of [body] alone is, but those it [kept], handed to [tasks] face by face. */
-    private fun handedOut(body: Body, tasks: Tasks, kept: Kept): List<Alone> =
-        tasks.all(body.faces.filterNot { it in kept.faces }.map { face -> { face.alone } })
+    private fun handedOut(body: Body, tasks: Tasks, kept: Kept): List<Alone> = tasks.all(kept.changed(body).map { face -> { face.alone } })
 
     /** The [faces] of a solid but [fresh]: told whether it holds one of them by [fresh] alone, walked only if asked to. */
     private class AllBut(private val faces: List<Face>, private val fresh: Set<Face>) : AbstractSet<Face>() {
@@ -428,7 +442,20 @@ object BodyCheck {
      * so where the solid it came from has as many shells, as voids in it stay voids.
      */
 
-    private class Kept(val before: List<Body>, val faces: Set<Face>, val facesTheSameWay: Boolean) {
+    private class Kept(
+        val before: List<Body>,
+        val faces: Set<Face>,
+        val facesTheSameWay: Boolean,
+        /** The faces not kept, in the solid's order, where any were kept. */
+        val fresh: List<Face>? = null,
+        /** The faces of the one solid it was made from that it does not have, where it was made by changing a few ([Body.Descent]). */
+        val gone: Set<Face>? = null,
+        /** Its shells carried, where they tell which shells alone may face otherwise than those they came from ([Shelled.asked]). */
+        val shelled: Shelled? = null,
+    ) {
+        /** The faces of [body] not kept as they were: each of them where none was. */
+        fun changed(body: Body): List<Face> = fresh ?: body.faces
+
         /**
          * The faces of [body] whose edges may cross where those of the face it came from did not: each but those kept
          * with every face beside them kept too. Whether two edges of a face cross turns on the face and on the faces
@@ -436,6 +463,11 @@ object BodyCheck {
          */
         fun changedBeside(body: Body): List<Face> = if (faces.isEmpty()) {
             body.faces
+        } else if (fresh != null && gone != null) {
+            // A kept face with a changed face beside it shares an edge with a fresh one: the faces gone left none behind.
+            val across = body.facesOf
+            fresh.flatMap { face -> face.edges.flatMap { across[it].orEmpty() } }.distinct().filter { it in fresh || it in faces }
+                .let { it.toSet().sortedWith(body.inBodyOrder) }
         } else {
             val across = body.facesOf
             body.faces.filterNot { face -> face in faces && face.edges.all { edge -> across.getValue(edge).all { it in faces } } }
@@ -476,7 +508,7 @@ object BodyCheck {
                 val sameWay = result.shells.all { shell ->
                     shell.firstNotNullOfOrNull { sources[it] }?.let { it.shells.size == result.shells.size } == true
                 }
-                return Kept(operands, sources.keys, sameWay)
+                return Kept(operands, sources.keys, sameWay, result.faces.filterNot { it in sources })
             }
 
             /**
@@ -497,8 +529,15 @@ object BodyCheck {
                 }
                 val faces = AllBut(result.faces, fresh)
                 if (faces.isEmpty()) return Kept(operands, emptySet(), facesTheSameWay = false)
-                val sameWay = operand.shells.size == result.shells.size && result.shells.all { shell -> shell.any { it !in fresh } }
-                return Kept(operands, faces, sameWay)
+                // Shells carried by the faces made joining the rest as those gone did ([Shelled.carried]) are as many,
+                // each still holding a face kept.
+                // Where they are carried but not each proven so, they tell which are to be asked: no other shell is gone over.
+                val shelled = result.shelledHeld.takeIf { it.isInitialized() }?.value
+                val sameWay = shelled?.carried == true || (
+                    shelled?.asked == null && operand.shells.size == result.shells.size &&
+                        result.shells.all { shell -> shell.any { it !in fresh } }
+                    )
+                return Kept(operands, faces, sameWay, fresh.sortedWith(result.inBodyOrder), descent.gone, shelled)
             }
         }
     }
@@ -512,14 +551,14 @@ object BodyCheck {
         kept: Kept = Kept.of(body, emptyList()),
     ): List<Finding> {
         CheckWork.solids += 1
-        val found = closedLoops(body) +
-            edgeUses(body, tolerance) +
+        val found = closedLoops(kept.changed(body)) +
+            edgeUses(body, tolerance, kept) +
             alone.flatMap { offEdges(it.face, it.strays, tolerance) } +
             alone.mapNotNull { it.crossing } +
             alone.mapNotNull { noArea(it.face, it.area, tolerance) } +
             (
                 if (crossings) {
-                    body.faces.filterNot { it in kept.faces }.mapNotNull {
+                    kept.changed(body).mapNotNull {
                         it.loopsApart(tolerance) { loopsApart(it, tolerance, kept.before) }
                     } + crossedEdges(body, tolerance, tasks, kept) + piercedFaces(body, tolerance, kept) +
                         ringedFaces(body, tolerance, kept)
@@ -530,7 +569,12 @@ object BodyCheck {
             euler(body)
         // A shell holding a face kept as it was faces as the one it came from did only where its faces are sound: a face
         // whose loops lie wrong throws the ray that tells which way a shell faces, as an inside-out shell shows.
-        return found + if (kept.facesTheSameWay && found.isEmpty()) emptyList() else orientation(body, tolerance)
+        val asked = kept.shelled?.takeIf { found.isEmpty() && it.asked != null }
+        return found + when {
+            kept.facesTheSameWay && found.isEmpty() -> emptyList()
+            asked != null -> orientation(body, asked, tolerance)
+            else -> orientation(body, tolerance)
+        }
     }
 
     /**
@@ -548,7 +592,7 @@ object BodyCheck {
         return Alone(face, simpleBoundary(face), boundedArea(face))
     }
 
-    private fun closedLoops(body: Body): List<Finding> = body.faces.flatMap { face ->
+    private fun closedLoops(faces: List<Face>): List<Finding> = faces.flatMap { face ->
         face.loops.flatMap { loop ->
             loop.coedges.indices.mapNotNull { index ->
                 val here = loop.coedges[index]
@@ -562,22 +606,36 @@ object BodyCheck {
         }
     }
 
-    /** Every edge is used exactly twice, once in each direction: the surface is closed and consistently oriented. */
-    private fun edgeUses(body: Body, tolerance: Tolerance): List<Finding> = body.usesOf.mapNotNull { (edge, users) ->
-        when {
-            users.size != 2 -> Finding("an edge has ${users.size} uses", edge.midpoint, users.map { it.first.name })
-            users[0].second.forward == users[1].second.forward ->
-                Finding("an edge is used twice in one direction", edge.midpoint, users.map { it.first.name })
-            edge.endGap > tolerance.linear -> {
-                val atStart = edge.startVertex.position.distanceTo(edge.curve.point(edge.start)) > tolerance.linear
-                Finding(
-                    "an edge's ${if (atStart) "start" else "end"} vertex is off its curve",
-                    (if (atStart) edge.startVertex else edge.endVertex).position,
-                )
-            }
-
-            else -> null
+    /**
+     * Every edge is used exactly twice, once in each direction: the surface is closed and consistently oriented. Of a
+     * solid made by changing a few faces of another ([Kept.gone]), only the edges of the faces changed are asked, in the
+     * solid's order of edges: every other edge has the uses it had.
+     */
+    private fun edgeUses(body: Body, tolerance: Tolerance, kept: Kept? = null): List<Finding> {
+        val uses = body.usesOf
+        val gone = kept?.gone
+        val fresh = kept?.fresh
+        val edges = if (gone == null || fresh == null) {
+            uses.keys
+        } else {
+            (gone.flatMap { it.edges } + fresh.flatMap { it.edges }).filter { it in uses }.toSet().sortedWith(body.inEdgeOrder)
         }
+        return edges.mapNotNull { edge -> edgeUse(edge, uses.getValue(edge), tolerance) }
+    }
+
+    private fun edgeUse(edge: Edge, users: List<Pair<Face, Coedge>>, tolerance: Tolerance): Finding? = when {
+        users.size != 2 -> Finding("an edge has ${users.size} uses", edge.midpoint, users.map { it.first.name })
+        users[0].second.forward == users[1].second.forward ->
+            Finding("an edge is used twice in one direction", edge.midpoint, users.map { it.first.name })
+        edge.endGap > tolerance.linear -> {
+            val atStart = edge.startVertex.position.distanceTo(edge.curve.point(edge.start)) > tolerance.linear
+            Finding(
+                "an edge's ${if (atStart) "start" else "end"} vertex is off its curve",
+                (if (atStart) edge.startVertex else edge.endVertex).position,
+            )
+        }
+
+        else -> null
     }
 
     private fun offEdges(face: Face, strays: Map<Edge, Double>, tolerance: Tolerance): List<Finding> =
@@ -631,35 +689,29 @@ object BodyCheck {
      * boundary crosses another. Of a solid made from others, only the faces it did not keep as they were are asked, with
      * the faces their edges run beside.
      */
-    private fun piercedFaces(body: Body, tolerance: Tolerance, kept: Kept): List<Finding> {
-        val fresh = kept.faces.takeIf { it.isNotEmpty() }?.let { keptFaces -> body.faces.filterNot { it in keptFaces }.toSet() }
-        return listOfNotNull(
-            Piercings(tolerance).of(body, fresh, kept.before)?.let { met ->
-                Finding(
-                    "an edge passes through a face of its own shell: ${met.beside.joinToString(" and ") {
-                        it.name.value
-                    }} pass through ${met.face.name.value}",
-                    met.at,
-                    listOf(met.face.name) + met.beside.map { it.name },
-                )
-            },
-        )
-    }
+    private fun piercedFaces(body: Body, tolerance: Tolerance, kept: Kept): List<Finding> = listOfNotNull(
+        Piercings(tolerance).of(body, kept.fresh, kept.before)?.let { met ->
+            Finding(
+                "an edge passes through a face of its own shell: ${met.beside.joinToString(" and ") {
+                    it.name.value
+                }} pass through ${met.face.name.value}",
+                met.at,
+                listOf(met.face.name) + met.beside.map { it.name },
+            )
+        },
+    )
 
     /** Two faces of one shell crossing along a ring inside both ([Rings]), asked as [piercedFaces] asks its edges. */
-    private fun ringedFaces(body: Body, tolerance: Tolerance, kept: Kept): List<Finding> {
-        val fresh = kept.faces.takeIf { it.isNotEmpty() }?.let { keptFaces -> body.faces.filterNot { it in keptFaces }.toSet() }
-        return listOfNotNull(
-            Rings(tolerance).of(body, fresh, kept.before)?.let { ring ->
-                Finding(
-                    "a shell passes through itself: ${ring.faces.first.name.value} and ${ring.faces.second.name.value} " +
-                        "cross along a ring inside both",
-                    ring.at.first(),
-                    listOf(ring.faces.first.name, ring.faces.second.name),
-                )
-            },
-        )
-    }
+    private fun ringedFaces(body: Body, tolerance: Tolerance, kept: Kept): List<Finding> = listOfNotNull(
+        Rings(tolerance).of(body, kept.fresh, kept.before)?.let { ring ->
+            Finding(
+                "a shell passes through itself: ${ring.faces.first.name.value} and ${ring.faces.second.name.value} " +
+                    "cross along a ring inside both",
+                ring.at.first(),
+                listOf(ring.faces.first.name, ring.faces.second.name),
+            )
+        },
+    )
 
     /**
      * The loops of a face lie apart: each wholly to one side of what the others bound, a hole within its outline and
@@ -798,7 +850,10 @@ object BodyCheck {
     }
 
     /** The Euler–Poincaré relation, `V - E + F - (L - F) = 2 (1 - G)`, gives a whole non-negative genus for every shell. */
-    private fun euler(body: Body): List<Finding> = body.shells.mapNotNull { shell ->
+    private fun euler(body: Body): List<Finding> =
+        if (body.shelledHeld.isInitialized() && body.shelledHeld.value.troubled == 0) emptyList() else eulerOfEach(body)
+
+    private fun eulerOfEach(body: Body): List<Finding> = body.shells.mapNotNull { shell ->
         // A solid of one shell has its edges and corners counted once for it, as its other checks ask of them.
         val (edges, vertices) = if (body.shells.size == 1) {
             body.edges.size to body.vertices.size
@@ -840,6 +895,52 @@ object BodyCheck {
             Finding("a shell is inside out", at, shell.map(Face::name)).takeIf { outward == held }
         }
     }
+
+    /**
+     * Every shell [shelled] asks of ([Shelled.asked]) faces outward, as [orientation] tells it of each shell, the rest
+     * not gone over: a shell holding a face kept faces as the one it came from did. A shell holds another whole only
+     * where a ray from the other passes through it, so only those shells whose faces lie along the shortest ray to the
+     * edge of the solid's box are asked whether they hold it.
+     */
+    private fun orientation(body: Body, shelled: Shelled, tolerance: Tolerance): List<Finding> {
+        val asked = checkNotNull(shelled.asked) { "the shells to ask are told" }
+        val across = body.facesOf
+        val shellFrom = { seed: Face -> reachable(seed) { face -> face.edges.flatMap(across::getValue) } }
+        // Each shell's faces as the solid's shells list them: gone through from its first face in the solid's order.
+        val shellOf = { seed: Face -> shellFrom(shellFrom(seed).minWith(body.inBodyOrder)) }
+        val seeds = asked.faces.filter(body::holds) + asked.around.flatMap { body.facesMeeting(it, tolerance.linear) }
+        val shells = seeds.distinctBy(shelled::shellOf).map(shellOf).sortedWith(compareBy(body.inBodyOrder) { it.first() })
+        val alone = shelled.count > 1
+        val lumps = HashMap<Int, Body>()
+        val lumpOf = { face: Face -> lumps.getOrPut(shelled.shellOf(face)) { Body(shellOf(face)) } }
+        val sampled = shells.map { shell ->
+            CheckWork.shells++
+            val lump = if (alone) lumpOf(shell.first()) else body
+            Triple(shell, lump, lump.outwardSample(shell, tolerance) ?: return volume(body))
+        }
+        return sampled.mapNotNull { (shell, lump, sample) ->
+            val (at, outward) = sample
+            val own = shelled.shellOf(shell.first())
+            val holding = if (!alone) {
+                0
+            } else {
+                body.facesMeeting(rayOut(at, body.extent), tolerance.linear).distinctBy(shelled::shellOf)
+                    .filter { shelled.shellOf(it) != own }
+                    .count { encloses(lumpOf(it), lump, at, outward, tolerance) }
+            }
+            Finding("a shell is inside out", at, shell.map(Face::name)).takeIf { outward == (holding % 2 == 1) }
+        }
+    }
+
+    /** The box of the shortest ray along an axis from [at] to the edge of [box]: a shell holding [at] has a face in it. */
+    private fun rayOut(at: Vec3, box: Aabb): Aabb = listOf(
+        box.maxX - at.x to Aabb(at.x, at.y, at.z, box.maxX, at.y, at.z),
+        at.x - box.minX to Aabb(box.minX, at.y, at.z, at.x, at.y, at.z),
+        box.maxY - at.y to Aabb(at.x, at.y, at.z, at.x, box.maxY, at.z),
+        at.y - box.minY to Aabb(at.x, box.minY, at.z, at.x, at.y, at.z),
+        box.maxZ - at.z to Aabb(at.x, at.y, at.z, at.x, at.y, box.maxZ),
+        at.z - box.minZ to Aabb(at.x, at.y, box.minZ, at.x, at.y, at.z),
+    ).minBy { it.first }.second
 
     /**
      * Whether [outer], one shell of a body, holds [inner], another, whole, as a void: within its box, no corner of [inner]

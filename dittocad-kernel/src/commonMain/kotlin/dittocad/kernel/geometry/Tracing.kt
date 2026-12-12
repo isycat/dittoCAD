@@ -194,6 +194,28 @@ internal fun branchNear(
     }
 }
 
+/**
+ * The point of the curve nearest [near], by Newton's method with least-norm steps, or null where it does not settle.
+ * Each step's point is found on a spline surface from the last step's: Newton's method follows one sheet of each
+ * distance from where it starts, and searching each surface's whole spread again at every step, as each step
+ * of every knot of every trace did, was most of the collision search's work on the RC buggy.
+ */
+internal fun Meeting.nearest(near: Vec3): Vec3? = nearestOnSheets(near, null, null)?.point
+
+/**
+ * The one branch of the curve where [a] and [b] meet through [seed], a point of both on the sheets it names, followed
+ * from there without covering the region in cells and from those sheets, with no search for the seed's nearest points
+ * again: a caller that has shown the seed's sheets are the ones it wants keeps to them. Each way it ends where it
+ * closes, at one of the seed's ends, or out of the region ([Marcher.traceWhole]); null where it stops short of all of them.
+ */
+internal fun branchFrom(a: Surface, b: Surface, seed: Seed, region: Aabb): IntersectionCurve? {
+    val meeting = Meeting(a, b)
+    TracingWork.followed++
+    return Marcher(meeting, region, closedOn(meeting, region) + seed.ends, seed.past).traceWhole(seed.at)?.let {
+        IntersectionCurve(a, b, it, meeting.drawnOn, meeting.twinOn)
+    }
+}
+
 /** The branches followed so far in one search of [region], each from the first seed found on it: they grow with the search and end with it. */
 internal class Branches(
     private val meeting: Meeting,
@@ -320,6 +342,10 @@ object TracingWork {
 
     /** How many branches were followed alone from a point of them ([branchNear]), not found by searching a region. */
     var followed: Long = 0L
+        internal set
+
+    /** How many walks' last steps to a point a surface closes to were tried, each asking where the curve lies on the way ([Marcher]). */
+    var arrivals: Long = 0L
         internal set
 
     /** How many steps walks along where two surfaces meet began ([Marcher]): each first asks whether the work is still wanted. */
@@ -1046,7 +1072,6 @@ private class Cover(
         const val LEADING_OFF = 1e-9
         const val CORNERS = 8
         const val SEED_CLEAR = 4
-        const val HALF = 0.5
 
         /** The most a patch may bend over its reach, as an angle, for its reach to be taken from its corners. */
         const val TRUSTED = 0.5
@@ -1084,13 +1109,24 @@ internal class Marcher(
     private var stepped = Double.POSITIVE_INFINITY
 
     /** The branch through [seed], or null where it can be followed neither way: a seed past a border, where the curve ends. */
-    fun trace(seed: Vec3): Trace? {
-        val ahead = meeting.tangentAt(seed, a.gradient(seed) cross b.gradient(seed))
+    fun trace(seed: Vec3): Trace? = trace(OnSheets(seed), wholly = false)
+
+    /**
+     * The branch through [seed], on the sheets it stands on, where each way it is followed to its end: round to the seed,
+     * to one of the points it is known to end at, out of the region, or past a border as far as any walk goes there.
+     * Null where a walk stops at a crease short of all of them: the branch is then known only in part.
+     */
+    fun traceWhole(seed: OnSheets): Trace? = trace(seed, wholly = true)
+
+    private fun trace(seed: OnSheets, wholly: Boolean): Trace? {
+        val at = seed.point
+        val ahead = meeting.tangentAt(at, a.gradient(at) cross b.gradient(at))
         val forward = walk(seed, ahead)
         if (forward.closed) return Trace(forward.points, forward.tangents, true, forward.curvatures, forward.drawn, forward.twin)
         val backward = walk(seed, -ahead)
         val points = backward.points.drop(1).asReversed() + forward.points
-        if (points.size < 2) return null
+        val unfinished = wholly && (forward.stopped || backward.stopped)
+        if (points.size < 2 || unfinished) return null
         // At a point a surface closes to the surfaces' normals do not say which way the curve runs: the walk that came to it does.
         // Between them each point's tangent is the heading its walk took there: found on the way, not searched for again.
         val between = backward.tangents.drop(1).asReversed().map { -it } + forward.tangents
@@ -1153,6 +1189,8 @@ internal class Marcher(
         val arrived: Vec3? = null,
         /** The knots' parameters on the second surface, where both are B-splines ([Meeting.twinned]). */
         val twin: List<Vec2?>? = null,
+        /** Whether the walk stopped at a crease of a surface, short of its borders: the branch may go on past it as another. */
+        val stopped: Boolean = false,
     )
 
     /** The last step of a walk, to [point], a point a surface closes to: its measured [bend] and the way it arrives. */
@@ -1164,36 +1202,47 @@ internal class Marcher(
      * and no step is proven but ever shorter ones, their number growing as one over how near they come; the curve's own
      * bend there is measured instead, as that arc's and [MEASURED] times as much, where the point lies no further than
      * a walk's longest step, the arc turns the tangent by no more than any piece may, and the curve at each of
-     * [BETWEEN] lies no further off the chord than such an arc does.
+     * [BETWEEN] lies no further off the chord than such an arc does. A point that failed is asked again only once the
+     * walk has come half as near again ([missedAt]): towards a point the curve does not reach, where the surfaces touch
+     * short of it, the walk creeps on in ever shorter steps, and each failed arrival searched both sheets for each of
+     * [BETWEEN], several times the steps' own work.
      */
-    private fun arrival(here: Vec3, heading: Vec3): Arrival? = closed.firstNotNullOfOrNull { point ->
+    private fun arrival(on: OnSheets, heading: Vec3): Arrival? = closed.withIndex().firstNotNullOfOrNull { (index, point) ->
+        val here = on.point
         val chord = point - here
         val along = chord dot heading
         val bend = MEASURED * 2 * (chord - heading * along).length / (chord dot chord)
-        val near = along > 0.0 && chord.length <= reach * FIRST_STEP && bend * chord.length * ARC_PER_CHORD <= PIECE_BEND
+        val near = along > 0.0 && chord.length <= reach * FIRST_STEP && bend * chord.length * ARC_PER_CHORD <= PIECE_BEND &&
+            chord.length <= missedAt[index] * HALF
         chord.takeIf { near }?.normalized()?.takeIf { way ->
+            TracingWork.arrivals++
             BETWEEN.all { share ->
-                val on = meeting.projection(here + chord * share, way, here)
-                on != null && on.distanceTo(here + chord * share) <= sagitta(bend, chord.length) + reach * OFF_SURFACE
-            }
+                val found = meeting.projectionOnSheets(here + chord * share, way, on)?.point
+                found != null && found.distanceTo(here + chord * share) <= sagitta(bend, chord.length) + reach * OFF_SURFACE
+            }.also { if (!it) missedAt[index] = chord.length }
         }?.let { Arrival(point, bend, it * (2 * (it dot heading)) - heading) }
     }
 
-    private fun walk(seed: Vec3, direction: Vec3): Walk {
+    // How near the walk was to each of [closed] when an arrival there last failed: none has yet, each walk anew.
+    private val missedAt = DoubleArray(closed.size)
+
+    private fun walk(start: OnSheets, direction: Vec3): Walk {
+        val seed = start.point
         val points = arrayListOf(seed)
         val curvatures = arrayListOf<Double>()
         val tangents = arrayListOf(direction)
         var heading = direction
-        var on = OnSheets(seed)
+        var on = start
         val drawn = arrayListOf(drawnOf(on))
         val twin = if (meeting.twinned) arrayListOf(twinOf(on)) else null
         stepped = Double.POSITIVE_INFINITY
+        missedAt.fill(Double.POSITIVE_INFINITY)
         repeat(MAX_STEPS) {
             stillWanted()
             TracingWork.walkSteps++
             val here = points.last()
             val ended = closing(here, heading, seed, points.size)?.let { Walk(points, drawn, tangents, curvatures + it, true, twin = twin) }
-                ?: arrival(here, heading)?.let {
+                ?: arrival(on, heading)?.let {
                     Walk(
                         points + it.point,
                         drawn + null,
@@ -1207,7 +1256,8 @@ internal class Marcher(
                     )
                 }
             if (ended != null) return ended
-            val (reached, curvature) = step(on, heading) ?: return Walk(points, drawn, tangents, curvatures, false, twin = twin)
+            val (reached, curvature) = step(on, heading)
+                ?: return Walk(points, drawn, tangents, curvatures, false, twin = twin, stopped = !pastBorder(here))
             val next = reached.point
             on = reached
             drawn += drawnOf(reached)
@@ -1220,6 +1270,12 @@ internal class Marcher(
         }
         fail(FailureKind.UNSUPPORTED_GEOMETRY, "a curve where two surfaces meet does not close or leave its region", listOf(seed))
     }
+
+    /**
+     * Whether [here] lies past a surface's border, where a walk ends where no step of [NEAR_JUMP] of the margin is proven
+     * ([step]): the branch is known out there no further than that. Short of a border a walk stops only at a crease.
+     */
+    private fun pastBorder(here: Vec3): Boolean = maxOf(a.beyond(here), b.beyond(here)) > reach * OFF_SURFACE
 
     /** The curvature bound of the step that closes the walk on [seed], if the seed lies within one step ahead. */
     private fun closing(here: Vec3, heading: Vec3, seed: Vec3, taken: Int): Double? {
@@ -1340,17 +1396,30 @@ internal class Marcher(
         val sine = from.sine
         // The step's proof reads the curve within its chord of the step's middle, so within half as much again of here.
         val wanted = PIECE_BEND / (length * ARC_PER_CHORD)
-        if (sine < NEARLY_TOUCHING) {
-            meeting.splineQuadric?.let { if (it.bend(here, here, length + length / 2, wanted) <= wanted) return true }
-        }
-        if (sharpestFit(here, length, from)) return true
-        // Where a surface bends far less along the curve than across it, as a pleat's fold along its axis met at a
-        // degree, how each bends along the way the walk heads proves steps the sharpest bends over the sine would make
-        // a thousand times shorter ([Meeting.turnAlong]).
-        val alongWanted = sine < NEARLY_TOUCHING && meeting.bendsAlong && meeting.tubes == null
-        return alongWanted && from.outA <= 0.0 && from.outB <= 0.0 &&
-            meeting.turnAlong(from.ends, from.at, length + length / 2, length * ARC_PER_CHORD, sine) != null
+        val quadric =
+            sine < NEARLY_TOUCHING && meeting.splineQuadric?.let { it.bend(here, here, length + length / 2, wanted) <= wanted } == true
+        return quadric || (together(length, from) ?: (sharpestFit(here, length, from) || alongFits(length, from)))
     }
+
+    /**
+     * Whether the two surfaces' relative bend proves the step where they are nearly flush and inside both borders
+     * ([Meeting.turnTogether]): true where it does, false where the sharpest bends cannot either, null where unknown.
+     */
+    private fun together(length: Double, from: StepFrom): Boolean? = when {
+        from.sine >= NEARLY_TOUCHING || from.outA > 0.0 || from.outB > 0.0 -> null
+        meeting.turnTogether(from.at, from.ends.first(), length * ARC_PER_CHORD) != null -> true
+        meeting.sharpestCannot(from.at, length, from.sine) -> false
+        else -> null
+    }
+
+    /**
+     * Where a surface bends far less along the curve than across it, as a pleat's fold along its axis met at a degree,
+     * how each bends along the way the walk heads proves steps the sharpest bends over the sine would make a thousand
+     * times shorter ([Meeting.turnAlong]).
+     */
+    private fun alongFits(length: Double, from: StepFrom): Boolean =
+        from.sine < NEARLY_TOUCHING && meeting.bendsAlong && meeting.tubes == null && from.outA <= 0.0 && from.outB <= 0.0 &&
+            meeting.turnAlong(from.ends, from.at, length + length / 2, length * ARC_PER_CHORD, from.sine) != null
 
     /** Whether the step's bend, the surfaces' sharpest about [here] over the sine [from] gives, fits ([shortEnough]). */
     private fun sharpestFit(here: Vec3, length: Double, from: StepFrom): Boolean {
@@ -1440,6 +1509,9 @@ internal class Marcher(
         const val MEASURED = 1.5
     }
 }
+
+/** Half: of a cell's size, and how much nearer a walk comes to a point an arrival there failed at before one is tried again. */
+private const val HALF = 0.5
 
 /** How far past a surface's border a curve is followed, against the size of the region it is wanted in. */
 internal const val PAST_BORDER = 0.02

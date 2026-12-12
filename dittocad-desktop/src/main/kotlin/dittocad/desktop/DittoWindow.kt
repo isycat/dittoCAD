@@ -1,0 +1,259 @@
+package dittocad.desktop
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.window.WindowPlacement
+import androidx.compose.ui.window.WindowState
+import com.isycat.editormodule.frame.EditorRun
+import com.isycat.editormodule.frame.EditorWindow
+import com.isycat.editormodule.frame.FinderFiles
+import com.isycat.editormodule.frame.LayerWindows
+import com.isycat.editormodule.frame.LocalWindowLaidOut
+import com.isycat.editormodule.frame.rememberHostSearch
+import com.isycat.editormodule.frame.rememberHostWindowState
+import com.isycat.editormodule.host.EditorProgram
+import com.isycat.editormodule.host.EditorSession
+import com.isycat.editormodule.host.HostDialogs
+import com.isycat.editormodule.host.HostDocuments
+import com.isycat.editormodule.host.InputRouter
+import com.isycat.editormodule.host.SessionHome
+import com.isycat.editormodule.host.hostKey
+import com.isycat.editormodule.host.hostKeys
+import com.isycat.editormodule.host.hostTitle
+import com.isycat.editormodule.host.sessionHome
+import com.isycat.editormodule.host.swallowsChordSpace
+import dittocad.ui.DittoOnHost
+import dittocad.ui.pickerDialogs
+import toolkit.files.filePath
+import toolkit.ui.AwtWindowControls
+import toolkit.ui.CustomTitleBar
+import toolkit.ui.EditorTheme
+import toolkit.ui.LocalInterfaceSize
+import toolkit.ui.OffScreen
+import toolkit.ui.SwingPainting
+import toolkit.ui.Theme
+import toolkit.ui.TitleBar
+import toolkit.ui.host.AppWindow
+import toolkit.ui.host.AppWindowScope
+import java.awt.EventQueue
+import java.awt.event.WindowAdapter
+import java.awt.event.WindowEvent
+import kotlin.system.exitProcess
+
+/**
+ * Runs [program], made of [modules], in dittoCAD's own window: the editor module host keeps its documents, files, keys
+ * and settings and gives the base its widgets are drawn from, and dittoCAD's look goes on top of it ([DittoOnHost]):
+ * its colours, its icon, and Preferences drawn in its window rather than in a window of the host's. The host's own
+ * runner (editor-module-frame's runEditor) draws its window in the host's look alone, which no program can put its own
+ * on top of, so dittoCAD runs its window itself (docs/ux-standards.md, "The app's look is its own").
+ *
+ * [args] are the host runner's own (`--off-screen`, `--timed`, `--quit-after`, files); [ditto]'s home is where the
+ * person's choices, unsaved work and logs are kept, and [workspace]'s parts and drawings are the documents. [main] is
+ * composed in the window before what it holds; [failed] is told what failed before the process ends with 1.
+ */
+internal fun runDittoWindow(
+    ditto: DittoProgram,
+    args: Array<String>,
+    workspace: dittocad.ui.Workspace,
+    failed: (Throwable) -> Unit,
+    main: @Composable AppWindowScope.() -> Unit,
+): Nothing {
+    val program = ditto.program
+    val modules = listOf(dittocad.ui.DittoCadModule(workspace))
+    // Open and Save As ask in dittoCAD's own picker, drawn in the window.
+    val dialogs: HostDialogs = workspace.pickerDialogs() ?: com.isycat.editormodule.frame.SystemDialogs
+    if ("--off-screen" in args) toolkit.ui.host.PrivateDesktop.startThere(args)?.let { exitProcess(it) }
+    val run = EditorRun.of(args) ?: exitProcess(2)
+    // First, before any window: the program's taskbar id, so its windows share its pinned icon's button (Windows alone).
+    toolkit.shell.AppUserModel.claim()
+    toolkit.shell.Outside.forPerson = !run.offScreen
+    if (run.offScreen) toolkit.ui.OffScreen.start()
+    FinderFiles.install()
+    toolkit.ui.InterfaceSetup.prepare()
+    // What lasts goes to its home; nothing is kept off the screen.
+    val kept = if (run.offScreen) {
+        SessionHome.NOTHING
+    } else {
+        sessionHome(ditto.home.filePath, program.id, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO))
+    }
+    val log = com.isycat.editormodule.Log(file = kept.log)
+    javax.swing.SwingUtilities.invokeAndWait(toolkit.ui.SwingPainting::dark)
+    if (!run.offScreen) javax.swing.SwingUtilities.invokeAndWait(toolkit.ui.SwingPainting::tiled)
+    val ran = runCatching {
+        toolkit.ui.host.runApplication {
+            val scope = rememberCoroutineScope()
+            val session = remember {
+                EditorSession(
+                    program,
+                    modules,
+                    scope,
+                    dialogs,
+                    kept,
+                    onQuit = ::exitApplication,
+                    log = log,
+                    shared = ditto.settings,
+                ).also { session ->
+                    session.open(run.files.map { it.filePath })
+                    FinderFiles.openWith { session.documents.open(it.filePath) }.forEach { session.documents.open(it.filePath) }
+                }
+            }
+            run.quitAfter?.let { seconds ->
+                LaunchedEffect(Unit) {
+                    kotlinx.coroutines.delay((seconds * MILLIS).toLong())
+                    exitApplication()
+                }
+            }
+            val painted = rememberAppIcon()
+            CompositionLocalProvider(toolkit.ui.LocalAppIcon provides painted) {
+                DittoWindow(session.documents, program, rememberHostWindowState(kept.preferences), painted, main)
+            }
+        }
+    }
+    ran.exceptionOrNull()?.let { failure ->
+        log.error("${program.name} failed", failure)
+        System.err.println("${program.name}: it failed: $failure")
+        failed(failure)
+    }
+    exitProcess(if (ran.isSuccess) 0 else 1)
+}
+
+/**
+ * dittoCAD's window: placed as [windowState] says, wearing dittoCAD's [icon], its tab bar taking the caption's place
+ * where the system lets it, and everything it holds in dittoCAD's look ([DittoOnHost]). Preferences, the shortcuts and
+ * the save prompt open in the window ([LayerWindows]), never as windows of their own in another look. Every key pressed
+ * in it reaches the program ([hostKey]).
+ */
+@Composable
+private fun DittoWindow(
+    state: HostDocuments,
+    program: EditorProgram,
+    windowState: WindowState,
+    icon: Painter?,
+    main: @Composable AppWindowScope.() -> Unit,
+) {
+    var searching by remember { mutableStateOf(false) }
+    val search = rememberHostSearch(state, program) { searching = true }
+    val keys = remember(state) { InputRouter(state, toolkit.ui.TextFocus(), search) }
+    CompositionLocalProvider(LocalInterfaceSize provides state.settings.interfaceSize.toFloat()) {
+        AppWindow(
+            onCloseRequest = state::quit,
+            ownTitleBar = true,
+            state = windowState,
+            title = hostTitle(program, state.workspace),
+            icon = icon,
+            // Off the screen, it never takes the keyboard from what the person is using.
+            focusable = !OffScreen.running,
+            onKeyEvent = hostKeys(keys),
+        ) {
+            // Laid out once the window stands where it opens: never first at its size before it is maximised.
+            val laidOut = rememberLaidOut(windowState)
+            CompositionLocalProvider(LocalWindowLaidOut provides laidOut) { main() }
+            DittoFrame(state, program, keys, windowState, search, searching, laidOut) { searching = false }
+        }
+    }
+}
+
+/** What dittoCAD's window holds: the host's tab bar and documents, in dittoCAD's look, once it is [laidOut]. */
+@Composable
+private fun AppWindowScope.DittoFrame(
+    state: HostDocuments,
+    program: EditorProgram,
+    keys: InputRouter,
+    windowState: WindowState,
+    search: () -> Unit,
+    searching: Boolean,
+    laidOut: Boolean,
+    onSearched: () -> Unit,
+) {
+    // Dark behind all it holds from its first paint, whatever Compose made it with.
+    remember(window) {
+        for (behind in listOf(window, window.rootPane, window.layeredPane, window.contentPane)) behind.background = SwingPainting.BEHIND
+    }
+    // Every key pressed in the window reaches the program, whatever has the keyboard.
+    DisposableEffect(window) {
+        val window = window
+        val dispatcher = java.awt.KeyEventDispatcher { key ->
+            val elsewhere = javax.swing.SwingUtilities.getWindowAncestor(key.component) !== window && key.component !== window
+            if (elsewhere) return@KeyEventDispatcher false
+            hostKey(keys, key, interfaceHasKeys = toolkit.ui.host.SceneWindow.drawsInterface(key.component))
+        }
+        java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(dispatcher)
+        onDispose { java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(dispatcher) }
+    }
+    // Turned to, it is the window in use.
+    DisposableEffect(window) {
+        val window = window
+        val turned = object : WindowAdapter() {
+            override fun windowActivated(event: WindowEvent) {
+                state.active = null
+            }
+        }
+        window.addWindowListener(turned)
+        onDispose { window.removeWindowListener(turned) }
+    }
+    val raised = state.windows.mainRaised
+    LaunchedEffect(raised) { if (raised > 0) window.toFront() }
+    // Whether the window's caption came off, its tab bar then its title bar.
+    var ownTitleBar by remember { mutableStateOf(false) }
+    DisposableEffect(window) {
+        val window = window
+        val opened = object : WindowAdapter() {
+            override fun windowOpened(event: WindowEvent) {
+                ownTitleBar = CustomTitleBar.install(window)
+            }
+        }
+        if (window.isDisplayable) ownTitleBar = CustomTitleBar.install(window) else window.addWindowListener(opened)
+        onDispose {
+            window.removeWindowListener(opened)
+            CustomTitleBar.remove(window)
+        }
+    }
+    if (!laidOut) return
+    CompositionLocalProvider(toolkit.ui.LocalCommandFailures provides state.log.failures, toolkit.ui.LocalTextFocus provides keys.text) {
+        // The host's theme gives the base; dittoCAD's look goes on top of it.
+        EditorTheme {
+            DittoOnHost {
+                TitleBar(Theme.colors.header)
+                val controls = if (ownTitleBar) remember(window, windowState) { AwtWindowControls(window, windowState) } else null
+                val keymap = state.settings.keymap
+                EditorWindow(
+                    state, program, LayerWindows, keys, composeKeys = false, search, searching, onSearched, null, controls,
+                    searchScale = window.graphicsConfiguration?.defaultTransform?.scaleX ?: 1.0,
+                    // The space Alt+Space types after a chord the keymap runs is the chord's.
+                    onPreviewKey = { swallowsChordSpace(keymap, it) },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Whether the window's interface may be laid out: at once where [state] opens it restored; where it opens maximised,
+ * once the window has opened and the events queued by then are handled, so the interface is never laid out first at
+ * its size before it is maximised.
+ */
+@Composable
+private fun AppWindowScope.rememberLaidOut(state: WindowState): Boolean {
+    var placed by remember { mutableStateOf(state.placement != WindowPlacement.Maximized) }
+    if (!placed) {
+        DisposableEffect(Unit) {
+            val settle = { EventQueue.invokeLater { placed = true } }
+            val opening = object : WindowAdapter() {
+                override fun windowOpened(event: WindowEvent) = settle()
+            }
+            if (window.isShowing) settle() else window.addWindowListener(opening)
+            onDispose { window.removeWindowListener(opening) }
+        }
+    }
+    return placed
+}
+
+private const val MILLIS = 1000

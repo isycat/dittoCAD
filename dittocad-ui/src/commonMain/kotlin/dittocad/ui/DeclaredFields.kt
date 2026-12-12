@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import dittocad.code.units.Dimension
+import dittocad.code.units.Quantity
 import dittocad.model.document.CodeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -92,99 +93,110 @@ private object ShownInputs : SnapshotMutationPolicy<List<ToolInput>?> {
     override fun equivalent(a: List<ToolInput>?, b: List<ToolInput>?) = a?.map(ToolInput::shown) == b?.map(ToolInput::shown)
 }
 
-/** The fields of [feature]'s declared [values] ([FeatureDefinition.values]), each set as a tool given it sets it. */
+/**
+ * The fields of [feature]'s declared [values] ([FeatureDefinition.values]), each set as a tool given it sets it; the
+ * constraints it holds after them, under one heading, so no field reads as one of its constraints (report 191).
+ */
 @Composable
 internal fun DeclaredFields(session: Session, feature: FeatureId, values: List<ToolInput>, fresh: (Int) -> ToolInput? = { null }) {
     val scope = parametersInScope(session)
-    values.forEachIndexed { at, input ->
-        // Each field is given only what it shows, and acts on the input as it is when it acts: an edit of one value
-        // composes again only the field that shows it (PERF-72).
-        val now = rememberUpdatedState(input)
-        val current = { fresh(at) ?: now.value }
-        when (input) {
-            is ToolInput.Size -> NumberField(
-                input.about,
-                input.start,
-                remember(scope, input.dimension) { expressionCheck(scope, input.dimension) },
-                remember(session, feature) {
-                    { written: String -> session.setSize(feature, current() as? ToolInput.Size ?: input, written) }
-                },
-            )
-            is ToolInput.Number -> NumberField(
-                input.about,
-                input.written,
-                remember(scope, input.dimension, input.positive) { input.check(scope) },
-                remember(session, feature) {
-                    { written: String -> session.setNumber(feature, current() as? ToolInput.Number ?: input, written) }
-                },
-            )
-            is ToolInput.Choice -> Choice(
-                input.about,
-                remember(input.options) { input.options },
-                input.chosen,
-                { it },
-                onChoose = remember(session, feature) {
-                    { option: String ->
-                        val choice = current() as? ToolInput.Choice ?: input
-                        val made = choice.choose(option)
-                        when {
-                            made != null -> session.setDefinition(feature, made)
-                            choice.picks != null -> session.pickOnModel(feature, choice.picks)
-                        }
+    val (constraints, fields) = values.withIndex().partition { (it.value as? ToolInput.OnOff)?.constraint == true }
+    fields.forEach { (at, input) -> DeclaredField(session, feature, scope, input) { fresh(at) } }
+    if (constraints.isEmpty()) return
+    Heading(Language.spoken.constraints())
+    constraints.forEach { (at, input) -> DeclaredField(session, feature, scope, input) { fresh(at) } }
+}
+
+/** The field of [input], one of [feature]'s declared values, acting on it as [fresh] reads it when it acts. */
+@Composable
+private fun DeclaredField(session: Session, feature: FeatureId, scope: Map<String, Quantity>, input: ToolInput, fresh: () -> ToolInput?) {
+    // Each field is given only what it shows, and acts on the input as it is when it acts: an edit of one value
+    // composes again only the field that shows it (PERF-72).
+    val now = rememberUpdatedState(input)
+    val current = { fresh() ?: now.value }
+    when (input) {
+        is ToolInput.Size -> NumberField(
+            input.about,
+            input.start,
+            remember(scope, input.dimension) { expressionCheck(scope, input.dimension) },
+            remember(session, feature) {
+                { written: String -> session.setSize(feature, current() as? ToolInput.Size ?: input, written) }
+            },
+        )
+        is ToolInput.Number -> NumberField(
+            input.about,
+            input.written,
+            remember(scope, input.dimension, input.positive) { input.check(scope) },
+            remember(session, feature) {
+                { written: String -> session.setNumber(feature, current() as? ToolInput.Number ?: input, written) }
+            },
+        )
+        is ToolInput.Choice -> Choice(
+            input.about,
+            remember(input.options) { input.options },
+            input.chosen,
+            { it },
+            onChoose = remember(session, feature) {
+                { option: String ->
+                    val choice = current() as? ToolInput.Choice ?: input
+                    val made = choice.choose(option)
+                    when {
+                        made != null -> session.setDefinition(feature, made)
+                        choice.picks != null -> session.pickOnModel(feature, choice.picks)
                     }
-                },
-            )
-            is ToolInput.OnOff -> if (input.constraint) {
-                HeldConstraint(input) { session.setDefinition(feature, (current() as? ToolInput.OnOff ?: input).set(it)) }
-            } else {
-                TippedSwitch(input.about, input.tip, input.on) {
-                    session.setDefinition(feature, (current() as? ToolInput.OnOff ?: input).set(it))
                 }
+            },
+        )
+        is ToolInput.OnOff -> if (input.constraint) {
+            HeldConstraint(input) { session.setDefinition(feature, (current() as? ToolInput.OnOff ?: input).set(it)) }
+        } else {
+            TippedSwitch(input.about, input.tip, input.on) {
+                session.setDefinition(feature, (current() as? ToolInput.OnOff ?: input).set(it))
             }
-            is ToolInput.Point -> XyzField(input.about, input.coordinates, expressionCheck(scope, Dimension.LENGTH)) { index, written ->
-                val point = current() as? ToolInput.Point ?: input
+        }
+        is ToolInput.Point -> XyzField(input.about, input.coordinates, expressionCheck(scope, Dimension.LENGTH)) { index, written ->
+            val point = current() as? ToolInput.Point ?: input
+            session.setDefinition(
+                feature,
+                point.place(
+                    point.coordinates.mapIndexed { place, old ->
+                        if (place ==
+                            index
+                        ) {
+                            written
+                        } else {
+                            old
+                        }
+                    },
+                ),
+            )
+        }
+        is ToolInput.Operation -> {
+            Choice(input.about, Makes.entries, input.chosen, Makes::label, Makes::icon) { chosen ->
+                val operation = current() as? ToolInput.Operation ?: input
                 session.setDefinition(
                     feature,
-                    point.place(
-                        point.coordinates.mapIndexed { place, old ->
-                            if (place ==
-                                index
-                            ) {
-                                written
-                            } else {
-                                old
-                            }
-                        },
-                    ),
+                    operation.choose(chosen.operation(operation.operation.targets ?: dittocad.model.document.TargetScope())),
                 )
             }
-            is ToolInput.Operation -> {
-                Choice(input.about, Makes.entries, input.chosen, Makes::label, Makes::icon) { chosen ->
-                    val operation = current() as? ToolInput.Operation ?: input
-                    session.setDefinition(
-                        feature,
-                        operation.choose(chosen.operation(operation.operation.targets ?: dittocad.model.document.TargetScope())),
-                    )
-                }
-                // Beside what it does, where that can leave its volumes in pieces.
-                ApartSwitch(session, feature, input.operation)
-            }
-            is ToolInput.Code -> {
-                // What its code reads and declares stands over the code itself.
-                watched(session, feature) { session.part.featureOrNull(feature)?.definition as? CodeFeature }?.let {
-                    CodeBindings(session, feature, it)
-                }
-                CodeField(session, feature, input) { (current() as? ToolInput.Code ?: input).set(it) }
-            }
-            is ToolInput.Targets -> Targets(session, feature, input.scope)
-            is ToolInput.Reference -> ReferenceField(session, feature, input) { (current() as? ToolInput.Reference ?: input).choose(it) }
-            is ToolInput.Reading -> when {
-                input.opens != null -> SketchRow(input.text, session, input.opens)
-                input.heading -> Heading(input.text)
-                else -> Caption(input.text, Modifier.padding(vertical = 4.dp))
-            }
-            is ToolInput.Picks, is ToolInput.Text -> Unit
+            // Beside what it does, where that can leave its volumes in pieces.
+            ApartSwitch(session, feature, input.operation)
         }
+        is ToolInput.Code -> {
+            // What its code reads and declares stands over the code itself.
+            watched(session, feature) { session.part.featureOrNull(feature)?.definition as? CodeFeature }?.let {
+                CodeBindings(session, feature, it)
+            }
+            CodeField(session, feature, input) { (current() as? ToolInput.Code ?: input).set(it) }
+        }
+        is ToolInput.Targets -> Targets(session, feature, input.scope)
+        is ToolInput.Reference -> ReferenceField(session, feature, input) { (current() as? ToolInput.Reference ?: input).choose(it) }
+        is ToolInput.Reading -> when {
+            input.opens != null -> SketchRow(input.text, session, input.opens)
+            input.heading -> Heading(input.text)
+            else -> Caption(input.text, Modifier.padding(vertical = 4.dp))
+        }
+        is ToolInput.Picks, is ToolInput.Text -> Unit
     }
 }
 

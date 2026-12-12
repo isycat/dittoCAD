@@ -725,11 +725,31 @@ class IntersectionCurve internal constructor(
     }
 }
 
+/**
+ * Whether [other] is this very curve, or one that runs through the same points at the same parameters: a copy moved as
+ * this one was, as a moved body's pipe and the edge along it each move their own copy of one spine. Its knots and
+ * tangents are the same to the last bit.
+ */
+internal fun IntersectionCurve.runsAs(other: Curve): Boolean = other === this ||
+    (other is IntersectionCurve && trace.numbers.let { mine -> other.trace.numbers.sameKnotsAs(mine) })
+
+private fun TraceNumbers.sameKnotsAs(other: TraceNumbers): Boolean = closed == other.closed && count == other.count &&
+    (0 until count).all { index ->
+        (0 until TraceNumbers.AXES).all {
+            coordinate(index, it) == other.coordinate(index, it) &&
+                headingOf(index, it) == other.headingOf(index, it)
+        }
+    }
+
 /** As far as a run's tangent may turn at a knot from the way the run sets out: half a radian, well short of square to it. */
 private const val RUN_TURN = 0.5
 
-/** A point a curve passes at its parameter [t], and its [rate]: how fast it moves there in the measure it is summed along. */
-internal class Passing(val t: Double, val point: Vec3, val rate: Vec3)
+/**
+ * A point a curve passes at its parameter [t], and its [rate]: how fast it moves there in the measure it is summed along.
+ * [own] says the point is the curve's at [t]; a way across from a curve's end to its vertex is summed as at that end,
+ * and its points are not.
+ */
+internal class Passing(val t: Double, val point: Vec3, val rate: Vec3, val own: Boolean = true)
 
 /**
  * A stretch of a curve where two surfaces meet whose tangent keeps near the way it sets out, through the [knots] it

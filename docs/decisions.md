@@ -249,3 +249,25 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
   counted test on disjoint boxes and on one connected shell at 100 and 10,000 faces, every carried value equal to the
   one rebuilt, and a bytes test that carried results at rest hold no more than rebuilt ones. Review: project files
   `design/perf81-carried-body-maps-review-fable.md`.
+
+- **A fillet's centre path is followed from a true centre of its ball (KB-41).** Where a centre of the ball touching
+  both faces beside the edge is found, with both feet inside the faces' surfaces, the centre path is the branch of the
+  two offsets' meeting through it, walked from it alone; the region about the edge is not covered in cells to find
+  every branch first. That branch is the one the search kept: the ball touching both faces beside the edge is the
+  fillet's. A centre not found, or a walk that stops at a crease short of the offsets' borders, falls back to the
+  search, so no result the search gave is lost. The walk's own steps still grow as one over the crossing's sine; the
+  next step is a bound on how the two offsets bend relative to each other, which proves steps growing as one over its
+  square root. Review: project files `design/kb41-near-smooth-centre-path-review-fable.md`.
+
+## 2026-12-12
+
+### Decided by Fable while the owner was away; hers to reverse
+
+- **A STEP file's own small faces are read as the file writes them (KX-16).** A face is taken off at import only
+  where it is narrower than 1e-4 mm (the document's fixed precision floor, never the decimals setting, never widened
+  by the file's stated accuracy) and its removal, done, is proven to move the solid's boundary by no more than that,
+  with no other face renamed or resurfaced. The heal would run on every read of the file's text, so it depends on the
+  text alone. On Support Wabeco no face meets the rule: part 17's planar triangles close only by moving corners
+  5.5e-3 mm, and part 4's small face is 5e-3 mm wide, a real face. So nothing is built until a file
+  needs it; an unexpected face count is not a defect by itself. Joining faces that lie on one surface is a
+  separate question. Review: project files `design/kx16-import-sliver-heal-review-fable.md`.

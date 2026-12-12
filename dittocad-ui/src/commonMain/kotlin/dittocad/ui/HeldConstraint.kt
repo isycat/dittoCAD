@@ -11,12 +11,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 
 /**
- * A constraint an element holds, [input] on, listed under the element's constraints with a button that removes it; once
- * removed, an action that holds it again, as a sketch's constraints are listed and removed.
+ * A constraint an element holds, [input] on, listed under the element's constraints heading with a button that removes
+ * it; once removed, an action that holds it again, as a sketch's constraints are listed and removed.
  */
 @Composable
 internal fun HeldConstraint(input: ToolInput.OnOff, set: (Boolean) -> Unit) {
-    Heading(Language.spoken.constraints())
     if (!input.on) {
         Caption(Language.spoken.none())
         InspectorButtons {

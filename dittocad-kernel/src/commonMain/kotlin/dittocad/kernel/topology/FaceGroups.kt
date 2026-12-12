@@ -8,4 +8,4 @@ fun Body.facesAnsweringAny(names: Collection<FaceName>): List<Face> = inOrder(na
 
 // Each name's faces come in the body's order already, so one name needs no sorting.
 private fun Body.inOrder(found: List<Face>, names: Collection<FaceName>): List<Face> =
-    found.distinct().let { if (names.size < 2) it else it.sortedBy(order::getValue) }
+    found.distinct().let { if (names.size < 2) it else it.sortedWith(inBodyOrder) }

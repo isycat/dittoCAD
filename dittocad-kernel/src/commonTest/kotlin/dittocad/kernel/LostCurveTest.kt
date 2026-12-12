@@ -7,6 +7,7 @@ import dittocad.kernel.geometry.Meeting
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.lost
+import dittocad.kernel.geometry.nearest
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.numbers.Message

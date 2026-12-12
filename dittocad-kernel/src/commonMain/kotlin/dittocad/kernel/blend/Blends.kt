@@ -138,7 +138,9 @@ object Blends {
      */
     private fun overSmallerRounds(body: Body, picked: List<Edge>, radius: Double, name: String, tolerance: Tolerance): Body? {
         val section = Section.Round(radius)
-        val smaller = picked.mapNotNull { edge ->
+        // No ball rolls in the corner of an edge whose faces run smoothly into each other: its round is made anew instead.
+        val smooth = smoothOf(body, picked, tolerance).mapTo(HashSet()) { it.first }
+        val smaller = picked.filter { it !in smooth }.mapNotNull { edge ->
             val users = body.usesOf[edge].orEmpty().takeIf { it.size == 2 } ?: return@mapNotNull null
             body.passedBy(edge, radius, picked, tolerance) { strip ->
                 edge.contactBeside(users, section, strip, tolerance) { tried { RollingBall(edge, users, section, name, tolerance) } }
@@ -333,8 +335,12 @@ object Blends {
         pastItsFaces(body, edges, section)?.let { throw FailureException(it) }
         // A file's edges may stray from their faces, and the faces' box then holds those edges only as far as they stray.
         val was = body.extent
-        val margin = tolerance.linear + (body.strayBy.values.maxOrNull() ?: 0.0)
-        val past = result.vertices.map { it.position }.plus(result.edges.map { it.midpoint })
+        val margin = tolerance.linear + body.strayMost
+        // Of a body made by changing a few faces, the faces made alone can reach past: the rest were the body's own.
+        val made = result.descent?.takeIf { it.from === body.answers }?.added
+        val edgesAsked = made?.flatMap { it.edges }?.distinct() ?: result.edges
+        val verticesAsked = made?.let { edgesAsked.flatMap { listOf(it.startVertex, it.endVertex) }.distinct() } ?: result.vertices
+        val past = verticesAsked.map { it.position }.plus(edgesAsked.map { it.midpoint })
             .filter { !was.contains(it, margin) }
             .maxByOrNull { point -> was.center.distanceTo(point) }
             ?: return result
@@ -750,14 +756,9 @@ private class BlendBuild(
         }
         // A face whose whole boundary closes to an apex is gone, and so is a ring a ball rolls over.
         // Each face made anew is kept with what it was made as, so the body made carries the lookups of this one.
-        val replaced = LinkedHashMap<Face, List<Face>>()
-        val faces = body.faces.flatMap { face ->
-            val gone = face in buried || (touched(face) && face.loops.none { loop -> loop.coedges.any { !touchesAtApex(it.edge, face) } })
-            (if (gone) emptyList() else rebuilt(face).filter { it.loops.isNotEmpty() }).also { now ->
-                if (now.singleOrNull() !== face) replaced[face] = now
-            }
-        }
-        val flat = body.faces.filter { it.surface is Plane && touched(it) }.mapTo(HashSet()) { it.name }
+        val changing = changing()
+        val replaced = replacedAmong(changing)
+        val flat = changing.filter { it.surface is Plane && touched(it) }.mapTo(HashSet()) { it.name }
         val closed =
             rims.values.filter { it.edge.isClosed }.map(Rim::face) + balls.values.filter { it.edge.isClosed }.map(RollingBall::band) +
                 bands.values.filter { it.edge.isClosed }.map(ChamferBand::band)
@@ -772,7 +773,7 @@ private class BlendBuild(
         // Blends that meet across a face leave it no room: what each made where they meet is made one.
         val appended = swept + joints.values.flatMap(Joint::corners)
         val blended = MetAcross(
-            carriedBody(body, faces + appended, replaced, appended),
+            carriedBody(body, replaced, appended),
             swept.mapTo(HashSet()) {
                 it.name
             },
@@ -894,6 +895,28 @@ private class BlendBuild(
 
     /** Whether the blend of [edge] touches [face] at an apex only, where its edge on the face closes to that one point. */
     private fun touchesAtApex(edge: Edge, face: Face): Boolean = rims[edge]?.let { it.closesToApex && it.plane === face } == true
+
+    /**
+     * The faces the blend may bury or change ([touched]), in the body's order: those at the joints' and the passed
+     * corners' vertices and along the edges blended or rolled over, looked up there, never found by walking the body.
+     */
+    private fun changing(): List<Face> {
+        val at = body.facesAt
+        val on = body.facesOf
+        val near = (joints.keys + past.keys).flatMap { at[it].orEmpty() } +
+            (rims.keys + curved + pastStrips.keys + overRolls.keys).flatMap { on[it].orEmpty() }
+        return (near.filter(::touched) + buried).toSet().sortedWith(body.inBodyOrder)
+    }
+
+    /** Each of [changing] the blend makes anew, with what it makes of it: nothing where it is gone. */
+    private fun replacedAmong(changing: List<Face>): Map<Face, List<Face>> = LinkedHashMap<Face, List<Face>>().also { replaced ->
+        changing.forEach { face ->
+            val gone = face in buried || (touched(face) && face.loops.none { loop -> loop.coedges.any { !touchesAtApex(it.edge, face) } })
+            (if (gone) emptyList() else rebuilt(face).filter { it.loops.isNotEmpty() }).also { now ->
+                if (now.singleOrNull() !== face) replaced[face] = now
+            }
+        }
+    }
 
     /** Whether the blend changes [face]'s boundary. */
     private fun touched(face: Face): Boolean = face.loops.any { loop ->
@@ -1182,5 +1205,14 @@ internal object BlendWork {
 
     fun turned(count: Int) {
         turns += count
+    }
+
+    /** The balls rolled along edges to find where a blend touches its faces: counted, never timed. */
+    @Volatile
+    var balls = 0L
+        private set
+
+    fun rolled() {
+        balls++
     }
 }

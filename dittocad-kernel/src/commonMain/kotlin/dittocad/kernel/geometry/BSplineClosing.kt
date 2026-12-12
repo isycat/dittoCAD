@@ -15,6 +15,17 @@ internal fun BSplineSurface.crossFloor(): Double {
 }
 
 /**
+ * The least [this] surface's derivatives cross to where they are more than rounding leaves of them: a B-spline's, or that
+ * of the B-spline an offset is taken from; nothing for a surface in closed form, whose derivatives cross exactly.
+ */
+internal val Surface.crossRounding: Double
+    get() = when (this) {
+        is BSplineSurface -> crossFloor
+        is OffsetSurface -> crossFloor
+        else -> 0.0
+    }
+
+/**
  * The normal the surface comes to at [uv], where its derivatives cross to less than [floor], from towards the middle of
  * its parameters: what the derivatives turn to crossing there, by their own rates. Where two rows of the net are one
  * point each those rates are nothing at the side too, and they are read a step inside, then a longer one: far enough in

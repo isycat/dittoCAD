@@ -85,22 +85,28 @@ class Handle(
     val of: String? = null,
     /** How it stands for each view, where the view places it: [at] and [direction] are then its place for none in particular. */
     val turning: Turning? = null,
+    /** The constraint its drag keeps, where one holds what it moves: shown beside its head as that constraint's icon. */
+    val held: String? = null,
 ) {
     /** What a press takes it by, and lights it by: its [name], told apart from another pick's handle of that name. */
     val key: String get() = of?.let { "$name $it" } ?: name
 
-    /** The same handle, setting [moves] as far as [reach] lets it, [locked] by that parameter, standing on pick [of]. */
+    /** The same handle, setting [moves] as far as [reach] lets it, [locked] by that parameter, on pick [of], keeping [held]. */
     fun copying(
         moves: Moves = this.moves,
         of: String? = this.of,
         reach: ClosedFloatingPointRange<Double>? = this.reach,
         locked: String? = this.locked,
-    ): Handle = Handle(name, at, direction, length, moves, axis, start, lying, free, gizmoAxis, reach, says, ring, locked, of, turning)
+        held: String? = this.held,
+    ): Handle =
+        Handle(name, at, direction, length, moves, axis, start, lying, free, gizmoAxis, reach, says, ring, locked, of, turning, held)
 
     /** This handle where [sight] places it: itself where no view does. */
     fun seenBy(sight: HandleSight): Handle {
         val (point, towards) = turning?.placed(sight) ?: return this
-        return Handle(name, point, towards, length, moves, axis, start, lying, free, gizmoAxis, reach, says, ring, locked, of, turning)
+        return Handle(
+            name, point, towards, length, moves, axis, start, lying, free, gizmoAxis, reach, says, ring, locked, of, turning, held,
+        )
     }
 
     /** The parameter it sets, where it sets one: what its size is shown as, "thickness = 20". */
@@ -170,12 +176,13 @@ class Handle(
             moved.axis?.let { (on, along) -> on to along.normalized() }, start, moved.lying?.normalized(), free, gizmoAxis,
             reach?.let { it.start * growth..it.endInclusive * growth }, { shown -> sizeText(this, shown / growth) }, ring, locked, of,
             turning?.carried(motion.carry, unit = true),
+            held,
         )
     }
 
     /** The same handle standing at [point], pointing [towards]. */
     fun movedTo(point: Vec3, towards: Vec3 = direction, lying: Vec3? = this.lying) =
-        Handle(name, point, towards, length, moves, axis, start, lying, free, gizmoAxis, reach, says, ring, of = of)
+        Handle(name, point, towards, length, moves, axis, start, lying, free, gizmoAxis, reach, says, ring, of = of, held = held)
 }
 
 /**
@@ -470,14 +477,14 @@ private class Profile(
 ) {
     fun handles(profile: ProfileDefinition): List<Handle> = when (profile) {
         is ProfileDefinition.Rectangle -> rectangle(numbers.length(profile.width), numbers.length(profile.height))
-        // A polygon's radius, to its corners, is dragged as a circle's is.
-        is ProfileDefinition.Circle, is ProfileDefinition.Polygon -> radiusOf(profile)?.let(numbers::length)?.let { radius ->
+        is ProfileDefinition.Circle -> radiusOf(profile)?.let(numbers::length)?.let { radius ->
             val terms = listOf(numbers.size(SizeField.RADIUS, 1.0))
             val turning = Turning(frame.origin, radius, seen, capSeen)
             val (at, out) = turning.placed(HandleSight.NONE)
-            listOf(numbers.handle(HandleName.RADIUS, at, out, radius, terms, axis = frame.origin to frame.z, turning = turning)) +
-                ((profile as? ProfileDefinition.Polygon)?.let { sides(it, radius) }.orEmpty())
+            listOf(numbers.handle(HandleName.RADIUS, at, out, radius, terms, axis = frame.origin to frame.z, turning = turning))
         }.orEmpty()
+        // A polygon's walls carry its handles: a radius handle off a corner would stand on no face and do what they do.
+        is ProfileDefinition.Polygon -> radiusOf(profile)?.let(numbers::length)?.let { sides(profile, it) }.orEmpty()
         is ProfileDefinition.Sketched, is ProfileDefinition.Face, is ProfileDefinition.Frozen -> emptyList()
     }
 
@@ -496,7 +503,8 @@ private class Profile(
             val out = frame.x * cos(turn) + frame.y * sin(turn)
             val apart = apothem + (walls?.get(side) ?: 0.0)
             val terms = if (walls == null) regular else listOf(numbers.wall(side, polygon.walls[side]))
-            numbers.handle("${HandleName.SIDE} ${side + 1}", frame.origin + out * apart + halfway, out, apart, terms)
+            val handle = numbers.handle("${HandleName.SIDE} ${side + 1}", frame.origin + out * apart + halfway, out, apart, terms)
+            if (polygon.regular) handle.copying(held = Language.spoken.regular()) else handle
         }
     }
 

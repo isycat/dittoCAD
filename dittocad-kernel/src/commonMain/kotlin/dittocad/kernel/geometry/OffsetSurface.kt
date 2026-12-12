@@ -158,7 +158,7 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
     /** The bound [bends] takes for the offset's bends within [reach] of [p]. */
     internal fun bendBound(p: Vec3, reach: Double): Double = bends.bound(p, reach)
 
-    private val crossFloor: Double by lazy { base.crossFloor() }
+    internal val crossFloor: Double by lazy { base.crossFloor() }
 
     /** How many steps towards a foot were taken ([refined]): the work a settled step spares. */
     internal val steps: Long get() = stepped.count

@@ -5,6 +5,7 @@ import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.TracingWork
+import dittocad.kernel.geometry.forgetLately
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -43,6 +44,27 @@ class SplitBlendedEdgeTest {
 
     @Test
     fun aChamferRunsThroughTheSplitsOfASlantedCutsRim() = assertRunsThrough(slanted, slantedRim, Blend.CHAMFER)
+
+    /**
+     * The ball rolled along each piece of a split edge finds the meeting of the two faces' offsets the first piece's
+     * worked out: one meeting for all the pieces, as for the edge whole. Each piece's ball met them again over a box
+     * about its own piece before, as the eight pieces of a half shaft's rim did, each time walking the same curve.
+     */
+    @Test
+    fun theBallsAlongASplitEdgesPiecesMeetTheFacesOffsetsOnce() {
+        val split = slanted.splitAt(slantedRim(slanted), SPLITS)
+        val pieces = split.edges.filter { it.curve === slantedRim(slanted).curve }
+        forgetLately()
+        val whole = met { blend(slanted, listOf(slantedRim(slanted)), Blend.FILLET) }
+        forgetLately()
+        val inPieces = met { blend(split, pieces, Blend.FILLET) }
+        assertTrue(inPieces <= whole, "meetings worked out: the edge whole $whole, in ${pieces.size} pieces $inPieces")
+    }
+
+    private fun met(work: () -> Unit): Long = TracingWork.meetings.let { before ->
+        work()
+        TracingWork.meetings - before
+    }
 
     private enum class Blend { FILLET, CHAMFER }
 

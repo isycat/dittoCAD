@@ -23,6 +23,13 @@ internal class OnSheets(val point: Vec3, val first: Vec2? = null, val second: Ve
 
     /** The cross product of the two gradients kept, while both are. */
     var across: Vec3? = null
+
+    /** How each surface bends here and about here ([Meeting.turnTogether]), once asked. */
+    var bendsHeld: BendsHeld? = null
+
+    /** The longest arc from here [Meeting.turnTogether] proved, along the tangent here, and the curvature it proved over it. */
+    var provenArc: Double = 0.0
+    var provenBend: Double = 0.0
 }
 
 /**

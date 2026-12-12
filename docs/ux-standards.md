@@ -200,6 +200,21 @@ see-through and picked like a tool volume, its construction geometry as when sho
 (`PartView.revealed`), held by `HiddenSelectedShownTest`; a sketch selected is drawn on its plane, as before
 (SelectedSketchesTest). It stays hidden: once it is neither selected nor pointed at, it is not drawn.
 
+### The app's look is its own
+
+dittoCAD runs on the shared editor module host, which gives the base: its tab bar, menu, quick search, Preferences,
+dialogs and popups, and a style shared across the apps. The host never overrides what dittoCAD puts on top of it.
+dittoCAD's colours (`DittoHostColors`, every role one of `DittoColorScheme`'s: the lavender accent, its selection and
+focus), its icon and its own look hold in every window, menu, popup and dialog the host draws, and Preferences opens in
+the window, never as a window of its own in the host's look (`DittoOnHost`, `runDittoWindow`). The host's theme draws in
+the colours a program provides around it (host 0.12.2 and later). `OwnLookOnHostTest` fails if any of the host's own
+colours shows in the window, on the start page, with a part in front or with Preferences open. The browser's page is
+the same: it shows the host's editor (`BrowserEditor`) inside `DittoOnHost`, and no place in dittoCAD calls the host's
+own runners (`runEditor`, `runBrowserEditor`), which would draw it in the host's look alone; `OwnLookOnHostTest` checks
+every place that shows the host's editor. Preferences, the host's
+for every app, lists its pages down a rail at the left, each with its icon and whole title, never as tabs across the
+top (host 0.12.3, `PreferencesRailTest`).
+
 ## 1. Every input is standard
 
 - **Every action is a command.** It has a stable id, a name in [terminology.md](terminology.md)'s words, and keys
@@ -622,6 +637,9 @@ feature open in its own context (a fillet just made, a feature opened to edit). 
   size a feature is made with has a handle on the model, as it is made and whenever it is picked after: a sphere's
   radius, the scale tool's factor, a pattern's spacing, angle, count and distance along its path (MadeHandlesTest,
   SphereCommandTest, MoveToolTest). Typing the number is the second way, never the only one.
+- **One handle a thing, on the face it moves** (report 194). A handle stands on the face its drag moves, and no two
+  handles of one solid do the same drag: a prism's radius drags by its walls, each wall's handle growing it, so it
+  has no radius handle off a corner (PrimitivePlacesTest).
 - **Cancel means gone** (owner, 2026-11-16). Cancel, Escape and a right click on the model all do the same: everything
   the tool did is taken back, a feature it made with it, and the tool **closes**, its context left, back to plain
   picking. Nothing is left to undo or redo. Cancel never resets a tool and leaves it open. Apply (Enter) keeps what it
@@ -1074,6 +1092,10 @@ keeping its number. `QuickActionsTest` and compose-lib's `CommandPaletteTest` ch
   never the caret (ParameterHoverTest).
 - **A locked arrow shows its lock.** A handle whose size a locked parameter gives is drawn with the closed lock beside
   its head, always, before it is pointed at or dragged (TwoFacesPickedTest, ParameterLockTest).
+- **A held constraint shows on the model** (report 191). A handle whose drag keeps a constraint shows that
+  constraint's icon beside its head, on the side away from a lock, always: each wall of a prism held Regular shows the
+  hexagon, and once Regular is removed none does. Its name is in the handle's description and under Constraints in the
+  inspector (PrimitivePlacesTest).
 
 ## 11. Tools: open, set up, show, confirm
 
@@ -1190,6 +1212,9 @@ has a test:
   stands. A heading's buttons (Parameters' +) go in its `actions`: on its words' line, centred on them, at its end,
   and the rule runs the panel's whole width above both; a heading is as tall with buttons or without (owner,
   2026-12-09; InspectorLooksTest).
+- **An element's constraints come after its fields** (report 191). The constraints an element holds, a prism's
+  Regular among them, stand under one Constraints heading after every field of its own, so no field reads as a
+  constraint and the section ends where the next heading or the panel does (ConstraintsSectionEndsTest).
 - **Every divider is one of two rules** (owner, 2026-12-09). A line across a panel or a menu is `Rule`, as wide as
   what holds it; a line between a bar's groups of buttons is `UprightRule`, as tall as a bar's button, or as tall as the panes it
   parts. Both are one

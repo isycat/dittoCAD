@@ -10,14 +10,19 @@ import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Meet
+import dittocad.kernel.geometry.Meeting
+import dittocad.kernel.geometry.OffsetSurface
+import dittocad.kernel.geometry.OnSheets
 import dittocad.kernel.geometry.PAST_BORDER
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Seed
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.Wanted
 import dittocad.kernel.geometry.beyond
 import dittocad.kernel.geometry.branchNear
 import dittocad.kernel.geometry.curveSurfaceContact
@@ -64,8 +69,10 @@ internal class RollingBall(
     private val middle = edge.curve.point((edge.start + edge.end) / 2)
     private val travel = edge.curve.derivative((edge.start + edge.end) / 2).normalized()
     private val intoFirst = first.normalAt(middle) cross travel
-    private val intoSecond = (travel cross second.normalAt(middle)).also { into ->
-        if ((intoFirst + into).length <= tolerance.angular) {
+
+    init {
+        BlendWork.rolled()
+        if ((intoFirst + (travel cross second.normalAt(middle))).length <= tolerance.angular) {
             fail(
                 FailureKind.INVALID_INPUT,
                 "${first.name} and ${second.name} run on smoothly into each other at this edge: no ball rolls between them",
@@ -77,7 +84,10 @@ internal class RollingBall(
 
     val convex: Boolean = (intoFirst dot second.normalAt(middle)) < 0.0
 
-    private fun offsetOf(face: Face): Surface = face.surface.offset(size * (if (convex) -1.0 else 1.0) * (if (face.forward) 1.0 else -1.0))
+    /** How far a face's offset lies along its surface's normal: the ball's centre is the radius off the face, on its side. */
+    private fun offsetBy(face: Face): Double = size * (if (convex) -1.0 else 1.0) * (if (face.forward) 1.0 else -1.0)
+
+    private fun offsetOf(face: Face): Surface = face.surface.offset(offsetBy(face))
 
     private val firstOffset = offsetOf(first)
     private val secondOffset = offsetOf(second)
@@ -88,10 +98,14 @@ internal class RollingBall(
      * it poorly: a hole that only just breaks through a face, its wall 25° off it, has its 0.4 mm ball touch both over a
      * millimetre from the lip. Where the steps do not settle, the planes' place stands.
      */
-    val nearCentre: Vec3 = run {
-        val bisector = (intoFirst + intoSecond).normalized()
-        val half = (intoFirst dot bisector).coerceIn(-1.0, 1.0)
-        settled(middle + bisector * (size / sqrt(maxOf(1.0 - half * half, Double.MIN_VALUE))))
+    val nearCentre: Vec3 = settled(placedBeside(middle, travel))
+
+    /** The ball's centre beside the point [at] of an edge heading along [along], as the faces' tangent planes there place it. */
+    private fun placedBeside(at: Vec3, along: Vec3): Vec3 {
+        val inFirst = first.normalAt(at) cross along
+        val bisector = (inFirst + (along cross second.normalAt(at))).normalized()
+        val half = (inFirst dot bisector).coerceIn(-1.0, 1.0)
+        return at + bisector * (size / sqrt(maxOf(1.0 - half * half, Double.MIN_VALUE)))
     }
 
     /** [start] carried onto both offsets, each step the least move that meets both as their tangent planes have it. */
@@ -114,9 +128,13 @@ internal class RollingBall(
     }
 
     /** The ends of the edge where its two faces touch, running on into each other: the fillet narrows to nothing there. */
-    val vanishing: Set<Vertex> = listOf(edge.startVertex, edge.endVertex).filterTo(HashSet()) { end ->
-        !edge.isClosed && touchingAt(first, second, end.position, size, tolerance)
-    }
+    val vanishing: Set<Vertex> = listOf(edge.startVertex, edge.endVertex).filterTo(HashSet()) { end -> !edge.isClosed && vanishes(end) }
+
+    /** Whether the two faces touch at [end], running on into each other there. */
+    private fun vanishes(end: Vertex): Boolean = touchingAt(first, second, end.position, size, tolerance)
+
+    /** The ball's centre where the faces touch at [end]: the radius in from it along their shared normal. */
+    private fun centreAt(end: Vertex): Vec3 = end.position + first.normalAt(end.position) * (if (convex) -size else size)
 
     /**
      * How far the contacts may end from each [vanishing] end: the faces touch there only as closely as their surfaces
@@ -133,26 +151,128 @@ internal class RollingBall(
      * Where the centre path ends at a [vanishing] end: the ball touches both faces at the vertex itself, its centre the
      * radius in from it along their shared normal. The offsets touch there rather than cross.
      */
-    private val tangentEnds: List<Vec3> = vanishing.map { end ->
-        end.position + first.normalAt(end.position) * (if (convex) -size else size)
+    private val tangentEnds: List<Vec3> = vanishing.map(::centreAt)
+
+    /**
+     * The open edges [first] and [second] share, this one among them: the pieces of a chain the two faces meet along,
+     * whose balls all ask one meeting of the same two offsets ([path]).
+     */
+    private val shared: List<Edge> = first.edges.filter { !it.isClosed && it in second.edges }.ifEmpty { listOf(edge) }
+
+    /** The vertices of the edges [first] and [second] share where the faces touch: the centre path ends at each. */
+    private val touchingAlong: List<Vertex> = shared.flatMap { listOf(it.startVertex, it.endVertex) }.distinct().filter { vanishes(it) }
+
+    /**
+     * The pieces of [shared] one centre path runs along with this edge: those reached from it through vertices where the
+     * faces do not touch, at which the path would end. A closed edge is its own.
+     */
+    private val chain: List<Edge> = if (edge.isClosed) {
+        listOf(edge)
+    } else {
+        val reached = linkedSetOf(edge)
+        generateSequence(listOf(edge)) { last ->
+            last.flatMap { listOf(it.startVertex, it.endVertex) }.filter { it !in touchingAlong }
+                .flatMap { vertex -> shared.filter { (it.startVertex === vertex || it.endVertex === vertex) && reached.add(it) } }
+                .takeIf { it.isNotEmpty() }
+        }.last()
+        reached.toList()
+    }
+
+    /**
+     * A centre of the ball touching both faces beside the [chain], with the parameters of its feet on each offset, or null
+     * where none is found with both feet on the faces' surfaces. It is found across the edge at the middle of the chain's
+     * piece the faces cross most steeply at: the ball touching [first] a distance in from the edge across it, its centre
+     * the radius off that face, is moved in until its centre lies on [second]'s offset too (out from the edge, twice as
+     * far each time, to a ball past that offset, then false position between), then settled on both offsets
+     * from its feet's own parameters. A centre settled from the tangent planes' place alone, two B-spline faces crossing
+     * at 0.13°, lay on the other branch beside it, its foot 14 µm past [first]'s border, where an offset is its border
+     * carried straight on and a ball centred on it touches no face; one whose foot lies past a border is no centre here.
+     */
+    private fun centreOnFaces(): OnSheets? {
+        val piece = chain.maxBy { it.midpoint.let { at -> (first.normalAt(at) cross second.normalAt(at)).length } }
+        val half = (piece.start + piece.end) / 2
+        val at = piece.curve.point(half)
+        val (normalA, normalB) = first.normalAt(at) to second.normalAt(at)
+        // Into [first] across the edge: its coedge runs with the face on its left, seen along the face's normal.
+        val forward = first.loops.flatMap(Loop::coedges).firstOrNull { it.edge === piece }?.forward ?: return null
+        val inward = (normalA cross piece.curve.derivative(half).normalized()) * (if (forward) 1.0 else -1.0)
+        val centreIn = { into: Double -> Across(into, ballOnFirst(at + inward * into)) }
+        val atEdge = centreIn(0.0)
+        // Out from the edge, twice as far each time from where the tangent planes place the contact, to the first ball
+        // past the second's offset from the side the edge's is on, while the contact still moves over the face.
+        val planed = size * (normalA cross normalB).length / (1.0 + (normalA dot normalB))
+        val found = generateSequence(centreIn(planed)) { last -> centreIn(last.into * 2).takeIf { it.centre != last.centre } }
+            .firstOrNull { (it.gap > 0.0) != (atEdge.gap > 0.0) }?.let { past -> between(atEdge, past, centreIn) } ?: return null
+        val sheet = { offset: Surface -> (offset as? OffsetSurface)?.parameters(found.centre) }
+        return Meeting(firstOffset, secondOffset).nearestOnSheets(found.centre, sheet(firstOffset), sheet(secondOffset))
+            ?.takeIf { seed -> onBoth(seed.point) && listOf(firstOffset, secondOffset).all { it.beyond(seed.point) <= 0.0 } }
+    }
+
+    /**
+     * The ball between [inner] and [outer], on either side of the second's offset, whose centre lies on it: steps of
+     * the false position, the end that stays held halved in weight (Illinois), until the gap settles or the two ends
+     * come together. Null where they come together with the gap unsettled.
+     */
+    private fun between(inner: Across, outer: Across, centreIn: (Double) -> Across): Across? {
+        val settledness = tolerance.linear * SETTLED
+        var (low, high) = inner to outer
+        var (lowGap, highGap) = inner.gap to outer.gap
+        while (true) {
+            val into = (low.into * highGap - high.into * lowGap) / (highGap - lowGap)
+            if (!(into > minOf(low.into, high.into) && into < maxOf(low.into, high.into))) return null
+            val tried = centreIn(into)
+            if (abs(tried.gap) <= settledness) return tried
+            if ((tried.gap > 0.0) == (highGap > 0.0)) {
+                high = tried
+                highGap = tried.gap
+                lowGap /= 2
+            } else {
+                low = tried
+                lowGap = tried.gap
+                highGap /= 2
+            }
+        }
+    }
+
+    /** The centre of the ball touching [first] at its point nearest [near]: the radius off it, on the ball's side. */
+    private fun ballOnFirst(near: Vec3): Vec3 = first.surface.parameters(near).let { uv ->
+        first.surface.point(uv) + first.surface.normal(uv) * offsetBy(first)
+    }
+
+    /** A ball touching [first] [into] in from the edge across it: its [centre], and how far that lies off [second]'s offset. */
+    private inner class Across(val into: Double, val centre: Vec3) {
+        val gap: Double = secondOffset.signedDistance(centre)
     }
 
     /** The ball's centre path: the branch of the offsets' meeting nearest the edge, ending where the fillet narrows to nothing. */
     val path: Curve = run {
         val reach = size * REGION_IN_RADII
-        val region = Aabb(edge.bounds.min, edge.bounds.max).including(nearCentre).grown(reach)
+        // The meeting is sought about every edge the two faces share, the ends where they touch on any of them, so that the
+        // ball of each piece of a chain finds the one meeting the first worked out ([intersect] keeps it): an edge split
+        // in eight pieces had the same two offsets met eight times over boxes that differed by a piece.
+        val region = shared.map(Edge::bounds).reduce(Aabb::union).grown(reach).including(nearCentre)
+        val ends = touchingAlong.map(::centreAt)
         // An edge run on past where a file drew a face, as one a round was taken off along, has its ball's path out there
         // too: it is followed as far past the border as the edge's ends lie and the ball reaches beyond them. Its centre
         // beside the edge may lie further out than a search of the region seeds, and the branch is then followed from it,
         // settled on both offsets.
-        val out = listOf(edge.startVertex.position, edge.endVertex.position).maxOf {
+        val out = shared.flatMap { listOf(it.startVertex.position, it.endVertex.position) }.maxOf {
             maxOf(first.surface.beyond(it), second.surface.beyond(it))
         }
         val past = if (out > 0.0) out + size else 0.0
-        val meeting =
-            intersect(Meet(firstOffset, secondOffset, tolerance, region, null, ends = tangentEnds, followedPast = past), null) { true }
-        val searched = (meeting as? SurfaceIntersection.Curves)?.curves.orEmpty().filter { !edge.isClosed || it.period != null }
-            .filter { it.point(it.parameter(nearCentre)).distanceTo(nearCentre) <= size }
+        val asked = Meet(firstOffset, secondOffset, tolerance, region, null, ends = ends, followedPast = past)
+        val kept = { meeting: SurfaceIntersection ->
+            (meeting as? SurfaceIntersection.Curves)?.curves.orEmpty().filter { !edge.isClosed || it.period != null }
+                .filter { it.point(it.parameter(nearCentre)).distanceTo(nearCentre) <= size }
+        }
+        // The path is the branch through any true centre of the ball, followed from one without covering the region in
+        // cells: covering it found every branch to keep the nearest, in cells as small as the faces' crossing angle asks
+        // all along the path (60,824 for two B-spline faces crossing at 0.13°, the create's most work).
+        val followed = centreOnFaces()?.let { seed ->
+            val key = FollowedFrom(seed.point)
+            kept(intersect(asked.copy(within = key), Wanted(key, { false }, from = Seed(seed, ends, past))) { true })
+        }.orEmpty()
+        val searched = followed.ifEmpty { kept(intersect(asked, null) { true }) }
         val unsearched = maxOf(firstOffset.beyond(nearCentre), secondOffset.beyond(nearCentre)) > region.size.length * PAST_BORDER
         searched.minByOrNull { it.point(it.parameter(nearCentre)).distanceTo(nearCentre) }?.let(::betweenEnds)
             ?: nearCentre.takeIf { unsearched && onBoth(it) }?.let { branchNear(firstOffset, secondOffset, it, region, tangentEnds, past) }
@@ -386,3 +506,6 @@ private fun aboutAxis(path: Ellipse, cylinder: Cylinder, tolerance: Tolerance): 
     val (x, y) = (wide * scale + axis * (major dot axis)) to (narrow * scale + axis * (minor dot axis))
     return Ellipse(Frame(path.frame.origin, x.normalized(), y.normalized()), x.length, y.length)
 }
+
+/** The point a centre path was followed from, as a value: a meeting asked from it is not the one asked of its whole region. */
+private data class FollowedFrom(val point: Vec3)

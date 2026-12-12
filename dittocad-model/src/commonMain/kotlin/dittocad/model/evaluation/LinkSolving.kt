@@ -25,10 +25,12 @@ import dittocad.model.document.Part
 import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SnapLink
+import dittocad.model.document.constructionRead
 import dittocad.model.document.locationHolderOf
 import dittocad.model.document.ofSketch
 import dittocad.model.document.partFound
 import dittocad.model.document.radiusOf
+import dittocad.model.document.sketchesRead
 import dittocad.model.document.standsAsMade
 import dittocad.model.document.withRadius
 import dittocad.numbers.Notation
@@ -51,6 +53,22 @@ class Solving(
 ) {
     /** Whether these solve nothing: no link holds a feature or an element, and nothing is placed or made anew. */
     val inert: Boolean get() = links.isEmpty() && elements.isEmpty() && placed.isEmpty() && anew.isEmpty()
+
+    /**
+     * Whether what these solve may be carried on with the steps that solved it ([LinkSolver.kept]): links holding features
+     * of [part]'s own scope alone, each reading faces alone, none placing or making anything anew, no parameter set.
+     */
+    fun carriableIn(part: Part): Boolean = elements.isEmpty() && placed.isEmpty() && anew.isEmpty() &&
+        settable.parameters.isEmpty() && links.all { (id, held) ->
+            part.featureOrNull(id)?.element == null && held.all { it.to.constructionRead.isEmpty() && it.to.sketchesRead.isEmpty() }
+        }
+
+    /** Whether these solve what [other] does, as it does: the same links, placings and parameters, written alike. */
+    fun sameAs(other: Solving): Boolean = this === other || (inert && other.inert) ||
+        (
+            links == other.links && elements == other.elements && placed == other.placed && anew == other.anew &&
+                settable == other.settable && writes == other.writes && sketched == other.sketched
+            )
 
     /** These but those holding [features] and [elements], which stand as they are written. */
     fun without(features: Set<FeatureId>, elements: Set<ElementId> = emptySet()): Solving = Solving(
@@ -230,6 +248,9 @@ internal class LinkSolver(
         val scope = feature.element
         if (scope == null) placedAnew(null)
         val links = solving.links[feature.id]?.takeIf { !reachesRemade(it) } ?: return feature.takeIf { scope !in unfinished }
+        // Solved again where a run taken up reaches it again: what it met before stands no more.
+        met -= feature.id
+        solved -= feature.id
         val reached = reachedAmong(if (scope != null) around + bodies else bodies, scope)
         val meeting = feature.meeting(links, reached, solving.writes).takeIf { it.links.isNotEmpty() }
         if (meeting != null && meeting.parameters.isNotEmpty()) throw parametersSet(feature.id, meeting.parameters)
@@ -273,6 +294,28 @@ internal class LinkSolver(
         makingAnew += made.feature
         remade += feature.element
         stale += making
+    }
+
+    /** What the run solved so far, for another to go on from where it carries the steps that solved it ([resume]). */
+    val kept: SolvedSoFar get() = SolvedSoFar(LinkedHashMap(met), LinkedHashMap(solved))
+
+    /** Whether nothing solved so far leaves the run to place or make anything anew: what it solved may be carried on. */
+    val settled: Boolean
+        get() = placingAnew.isEmpty() && makingAnew.isEmpty() && unfinished.isEmpty() && remade.isEmpty() && placedMet.isEmpty()
+
+    /**
+     * Goes on from [kept], what another run solved of the steps this one takes as they stand, all but [applied], which
+     * this one solved already: each solved anew where reached again.
+     */
+    fun resume(kept: SolvedSoFar, applied: FeatureId? = null) {
+        kept.met.forEach { (id, meeting) -> if (id != applied) met[id] = meeting }
+        kept.solved.forEach { (id, feature) -> if (id != applied) solved[id] = feature }
+    }
+
+    /** Forgets what was resumed or solved so far, for the run to begin again from its first step. */
+    fun forget() {
+        met.clear()
+        solved.clear()
     }
 
     /** The faces whose whole shape the links holding [feature] read ([Anchor.shapesRead]). */
@@ -381,6 +424,9 @@ class LinksSolved(
         val NONE = LinksSolved(emptyMap(), emptySet())
     }
 }
+
+/** What a run solved of the links holding its features: each feature as [met], and each changed to hold them, [solved]. */
+internal class SolvedSoFar(val met: Map<FeatureId, Met>, val solved: Map<FeatureId, Feature>)
 
 /** A feature as the links it [links] met put it, and the [parameters] they set, each to the number written. */
 internal class Met(val feature: Feature, val links: List<SnapLink>, val parameters: Map<String, String> = emptyMap())

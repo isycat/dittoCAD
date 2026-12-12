@@ -1,6 +1,8 @@
 package dittocad.model.evaluation
 
 import dittocad.model.document.BlendFeature
+import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.Datum
 import dittocad.model.document.DraftFeature
 import dittocad.model.document.Element
 import dittocad.model.document.ElementId
@@ -147,6 +149,13 @@ private fun FeatureDefinition.unsized(): FeatureDefinition = when (this) {
     is FaceMoveFeature -> copy(distance = "", rotations = rotations.map { it.copy(angle = "") })
     is ShellFeature -> copy(thickness = "")
     is DraftFeature -> copy(angle = "", origin = emptyList())
+    // Where a plane, line or point placed by its numbers stands decides no order: what reads it is put after it alike.
+    is ConstructionFeature -> when (val placed = datum) {
+        is Datum.Plane -> copy(datum = placed.copy(origin = emptyList()))
+        is Datum.Line -> copy(datum = placed.copy(origin = emptyList()))
+        is Datum.Point -> copy(datum = placed.copy(origin = emptyList()))
+        else -> this
+    }
     else -> this
 }
 

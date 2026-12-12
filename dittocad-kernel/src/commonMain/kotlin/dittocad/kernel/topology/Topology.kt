@@ -854,7 +854,8 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     // the body is in use ([AtRest]): made again, the same, when next asked. The RC buggy's parts held 20 MB of them.
     private val lookups = ArrayList<TillRest<*>>()
 
-    private fun <T : Any> tillRest(make: () -> T): TillRest<T> = TillRest(this, make).also { lookups += it }
+    private fun <T : Any> tillRest(keptInUse: (T) -> Boolean = { true }, make: () -> T): TillRest<T> =
+        TillRest(this, keptInUse, make).also { lookups += it }
 
     /** How many times it is held in use ([AtRest.comeToRest]): counted at rest alone. */
     @Volatile
@@ -875,12 +876,29 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
      * A weak hold would keep them all on the web while one task runs: the browser keeps whatever is held weakly alive
      * till its task ends, and the kernel's wasm suite, one task, ran out of memory so.
      */
-    internal class Descent(from: Body, val gone: Set<Face>, val added: Set<Face>? = null) {
-        val from: Answers = from.answers
+    internal class Descent(val from: Answers, val gone: Set<Face>, val added: Set<Face>? = null) {
+        constructor(from: Body, gone: Set<Face>, added: Set<Face>? = null) : this(from.answers, gone, added)
     }
 
+    // Let go at the first rest after the move ([AtRest]), the body in use or not: it pins the answers of the body it was
+    // made from and the faces the move took away, and whatever reads it works its answer out without it.
     @Volatile
-    internal var descent: Descent? = null
+    private var descentKept: Descent? = null
+
+    private val descentHeld = object : Forgettable {
+        override val inUse: Boolean get() = false
+
+        override fun forget() {
+            descentKept = null
+        }
+    }
+
+    internal var descent: Descent?
+        get() = descentKept
+        set(value) {
+            descentKept = value
+            if (value != null) AtRest.list(descentHeld)
+        }
 
     /** What others worked out of this body, and which body it is to those who read it: [Answers]. */
     internal val answers = Answers()
@@ -947,7 +965,7 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
      * its own to the model's resolution; a file's lie as near as the system that wrote it put them.
      */
     val fit: Double by cached {
-        standing?.fit
+        standing?.fit ?: (faces as? RunFaces)?.tree?.strayMost
             ?: maxOf(faces.maxOfOrNull { face -> face.strays.values.maxOrNull() ?: 0.0 } ?: 0.0, edges.maxOfOrNull { it.endGap } ?: 0.0)
     }
 
@@ -996,7 +1014,10 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     internal val holdTree: BoxTree by cached { BoxTree(faces.map { it.holding }) }
 
     /** A box holding every face whole ([extent]): [bounds], grown where a file's face reaches past its edges. */
-    internal val extent: Aabb by cached { faces.map { it.extent }.reduce(Aabb::union) }
+    internal val extent: Aabb by cached { (faces as? RunFaces)?.tree?.extent ?: faces.map { it.extent }.reduce(Aabb::union) }
+
+    /** How far its edges stray at most ([strayBy]), none where none does: a body made by changing a few faces reads its tree's. */
+    internal val strayMost: Double by cached { (faces as? RunFaces)?.tree?.strayMost ?: strayBy.values.maxOrNull() ?: 0.0 }
 
     /** The boxes holding each whole face, in a tree, to find the faces near a point or a ray without testing them all. */
     internal val faceTree: BoxTree by cached { BoxTree(faces.map { it.extent }) }
@@ -1050,6 +1071,18 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
         }
     }
 
+    /** Which shell each face lies in, how many there are and how each counts ([Shelled]): carried to a body made from this one. */
+    internal val shelledHeld: TillRest<Shelled> = tillRest { Shelled.of(this) }
+
+    /** The faces' [box]es in trees ([BoxLevels]): carried to a body made from this one, so a few faces changed are boxed alone. */
+    // Trees carried from another body may hold things it no longer has: let go at rest, in use or not, and made whole
+    // when next asked, so a body at rest holds no more than one made anew.
+    internal val faceLevelsHeld: TillRest<BoxLevels<Face>> = tillRest(BoxLevels<*>::whole) { BoxLevels.of(faces) { it.box } }
+
+    /** The edges' [box]es in trees ([BoxLevels]), carried as [faceLevelsHeld] is. */
+    internal val edgeLevelsHeld: TillRest<BoxLevels<Edge>> =
+        tillRest(BoxLevels<*>::whole) { BoxLevels.of(facesOf.keys.toList()) { it.box } }
+
     /** The faces [edge] lies on, in the body's order: looked up, never searched for. */
     fun facesOn(edge: Edge): List<Face> = facesOf[edge].orEmpty()
 
@@ -1068,10 +1101,16 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     /** Where each face stands in the body's order, kept so a body made from this one by changing a few faces orders its own. */
     internal val ranksHeld: TillRest<Ranked> = tillRest { Ranked.of(faces) }
 
-    /** Where each face comes in the body. */
-    internal val order: Map<Face, Int> by tillRest {
-        HashMap<Face, Int>(faces.size * 2).also { at -> faces.forEachIndexed { i, face -> at[face] = i } }
-    }
+    /** Faces in the order they come in the body. */
+    internal val inBodyOrder: Comparator<Face> get() = ranksHeld.value.let { ranked -> compareBy(ranked::rankOf) }
+
+    /** Edges in the order they come in the body: by the first face using each, then along that face's loops. */
+    internal val inEdgeOrder: Comparator<Edge>
+        get() {
+            val ranked = ranksHeld.value
+            val first = { edge: Edge -> facesOf.getValue(edge)[0] }
+            return compareBy<Edge> { ranked.rankOf(first(it)) }.thenBy { edge -> first(edge).edges.indexOf(edge) }
+        }
 
     /** The faces whose own name is [name], in the body's order. */
     fun facesCalled(name: FaceName): List<Face> = called[name].orEmpty()

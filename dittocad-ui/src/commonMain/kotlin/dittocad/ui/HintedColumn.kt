@@ -69,13 +69,15 @@ private const val HALFWAY_SHOWN = 0.15f
  * past it the content itself fades away, to nothing at the very edge, so it runs out of view whatever is behind it: a
  * panel the model shows through has no colour of its own to fade into, and one painted over it stood out as a band (the
  * owner, 2026-11-16). [after] is the room kept after the last of the content, inside what scrolls, so the column itself
- * reaches the edge of what holds it.
+ * reaches the edge of what holds it. [arrowsAtStart] puts the arrows at the start of the ends, in the gutter, for a
+ * column whose controls stand in its middle or at its end, so no arrow ever sits over one of them.
  */
 @Composable
 fun HintedColumn(
     modifier: Modifier = Modifier,
     horizontalAlignment: Alignment.Horizontal = Alignment.Start,
     after: Dp = 0.dp,
+    arrowsAtStart: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val state = rememberScrollState()
@@ -87,8 +89,8 @@ fun HintedColumn(
             horizontalAlignment = horizontalAlignment,
             content = content,
         )
-        ScrollArrow(state, down = false) { state.viewportSize }
-        ScrollArrow(state, down = true) { state.viewportSize }
+        ScrollArrow(state, down = false, arrowsAtStart) { state.viewportSize }
+        ScrollArrow(state, down = true, arrowsAtStart) { state.viewportSize }
     }
 }
 
@@ -157,7 +159,7 @@ private fun kept(strength: Float) =
  * it: the content fades by itself.
  */
 @Composable
-private fun BoxScope.ScrollArrow(state: ScrollableState, down: Boolean, viewport: () -> Int) {
+private fun BoxScope.ScrollArrow(state: ScrollableState, down: Boolean, atStart: Boolean = false, viewport: () -> Int) {
     val scope = rememberCoroutineScope()
     val more = if (down) state.canScrollForward else state.canScrollBackward
     val fade = with(LocalDensity.current) { ScrollHintDefaults.FadeHeight.toPx() }
@@ -174,7 +176,10 @@ private fun BoxScope.ScrollArrow(state: ScrollableState, down: Boolean, viewport
         // rest of the column is. Only the arrow takes a click, to scroll a step.
         Box(
             Modifier.fillMaxWidth().height(ScrollHintDefaults.FadeHeight),
-            contentAlignment = if (down) Alignment.BottomCenter else Alignment.TopCenter,
+            contentAlignment = when {
+                atStart -> if (down) Alignment.BottomStart else Alignment.TopStart
+                else -> if (down) Alignment.BottomCenter else Alignment.TopCenter
+            },
         ) {
             Icon(
                 if (down) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,

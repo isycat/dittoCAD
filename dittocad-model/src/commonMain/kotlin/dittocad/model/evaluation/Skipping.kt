@@ -17,6 +17,8 @@ internal class LaterStep(
     val troubled: Boolean,
     /** Whether it took an element in, never applied anew alone: it stands, or the steps are gone through. */
     val takingIn: Boolean = false,
+    /** The box each volume it touched lay in just before it applied; none for a volume it made new. */
+    val boundsBefore: Map<BodyId, Aabb?> = emptyMap(),
 ) {
     val touched: Set<BodyId> get() = made + removed
 
@@ -37,12 +39,16 @@ internal class Later {
     private val byFeature = HashMap<FeatureId, Int>()
     private val readers = HashMap<BodyId, MutableList<Int>>()
     private val lastTouching = HashMap<BodyId, Int>()
+    private val touching = HashMap<BodyId, MutableList<Int>>()
     private val beside = ArrayList<Int>()
 
-    /** A later step applied a result of [feature] that saw [seen] and [made] what it made. */
-    fun saw(feature: FeatureId, seen: List<Seen>, made: Computed) {
+    /**
+     * A later step applied a result of [feature] that saw [seen] and [made] what it made, the volumes it touched lying in
+     * [boundsBefore] just before.
+     */
+    fun saw(feature: FeatureId, seen: List<Seen>, made: Computed, boundsBefore: Map<BodyId, Aabb?>) {
         val troubled = made.outcome is FeatureOutcome.Failed || made.problems.isNotEmpty()
-        byFeature[feature] = noted(LaterStep(feature, seen, made.bodies.keys, made.removed, troubled))
+        byFeature[feature] = noted(LaterStep(feature, seen, made.bodies.keys, made.removed, troubled, boundsBefore = boundsBefore))
     }
 
     /**
@@ -60,6 +66,7 @@ internal class Later {
         step.touched.forEach { id ->
             reader(id, at)
             lastTouching[id] = at
+            touching.getOrPut(id, ::ArrayList) += at
         }
         // Which volumes there are ([Seen.Ids]) is the same where the edit makes and removes the same.
         step.seen.forEach { if (it is Seen.Is) reader(it.id, at) }
@@ -146,10 +153,11 @@ internal class Later {
         private fun next(at: Int): Boolean {
             val step = steps[at]
             val measured = step.seen.filterIsInstance<Seen.Measured>()
-            val box = if (measured.isEmpty()) null else boxIn(measured, at) ?: return false
+            val reach = if (measured.isEmpty()) null else boxIn(measured, at) ?: return false
+            val box = reach?.most
             if (!reaches(step, at)) return true
             val applied = if (takesUp(step, at, step)) again(step.feature, changed, box) else null
-            val taken = applied != null && step.writesAs(applied) && takesUp(applied, at, step)
+            val taken = applied != null && step.writesAs(applied) && takesUp(applied, at, step, reach)
             if (taken) {
                 changed += applied.touched
                 wrote(applied.touched, at)
@@ -161,8 +169,17 @@ internal class Later {
          * A box all the volumes lie in as they stand in the turn of the step at [at], where what it [measured] of them
          * comes to what it did then: none where it does not, or the volumes changed are not as they were then before it.
          */
-        private fun boxIn(measured: List<Seen.Measured>, at: Int): Aabb? =
-            if (changed.all { (lastTouching[it] ?: at) <= at }) holding.box(measured, changed) else null
+        private fun boxIn(measured: List<Seen.Measured>, at: Int): Between? = holding.box(measured, changed) { id -> stoodAt(id, at) }
+
+        /**
+         * How volume [id] stood in the turn of the step at [at] as the evaluation gone through found it, where that step or
+         * one after it touched it: the box it lay in just before the first such step, none where it was not there yet
+         * ([Stood]); null where none did, so it stood then as the evaluation left it.
+         */
+        private fun stoodAt(id: BodyId, at: Int): Stood? {
+            val after = touching[id]?.firstOrNull { it >= at } ?: return null
+            return Stood(steps[after].boundsBefore[id])
+        }
 
         // Whether the change reaches [step], at [at]: it is needed, touches a volume changed, or no longer holds what it saw.
         private fun reaches(step: LaterStep, at: Int): Boolean = at in needed || step.touched.any { it in changed } ||
@@ -189,13 +206,16 @@ internal class Later {
          * as it did: one that reached into it would have been read, or written. A volume it read and wrote is as it left
          * it, not as it found it, but where written anew since.
          */
-        private fun takesUp(step: LaterStep, at: Int, was: LaterStep): Boolean = !step.troubled && !step.takingIn &&
+        private fun takesUp(step: LaterStep, at: Int, was: LaterStep, reach: Between? = null): Boolean = !step.troubled && !step.takingIn &&
             step.touched.all { standsFor(it, at) } && step.seen.all { seen ->
                 when (seen) {
                     is Seen.Is -> standsFor(seen.id, at) && (seen.id !in was.touched || seen.id in changed)
                     is Seen.Apart, is Seen.Only -> true
                     is Seen.Ids -> seen in was.seen
-                    is Seen.Measured -> was.seen.any { it is Seen.Measured && it.toString() == seen.toString() }
+                    // Measured otherwise, as from a face the edit moved: what it measures in the box all the volumes lie in at
+                    // most in its turn, it measures in the box they lie in at least, so in the box between, theirs.
+                    is Seen.Measured -> was.seen.any { it is Seen.Measured && it.toString() == seen.toString() } ||
+                        (reach != null && seen.holdsIn(reach.least))
                 }
             }
 
@@ -210,8 +230,15 @@ internal class Later {
 internal interface StillHolds {
     fun holds(seen: Seen, changed: Set<BodyId>): Boolean
 
-    fun box(measured: List<Seen.Measured>, changed: Set<BodyId>): Aabb?
+    /** [stood] tells how a changed volume stood in the step's turn where it stood otherwise than the evaluation left it. */
+    fun box(measured: List<Seen.Measured>, changed: Set<BodyId>, stood: (BodyId) -> Stood?): Between?
 }
+
+/** The box all the volumes lie in in a step's turn lies between [least] and [most]. */
+internal class Between(val most: Aabb, val least: Aabb)
+
+/** The box a volume lay in in a step's turn, [bounds]; none where it was not there then. */
+internal class Stood(val bounds: Aabb?)
 
 /**
  * What one step wrote into a ledger's maps, by map: the keys it gave a value, took away or added, and how many problems

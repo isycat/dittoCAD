@@ -1,4 +1,4 @@
-# Tests the landing check (tools/check.ps1, -PlandingCheck) skips: run only by the daily full check.
+# Tests the landing check (tools/check.sh, -PlandingCheck) skips: run only by the daily full check (tools/check.sh --full).
 # Each line: the test task, then the test as Class.method. Taken from build/reports/slowest-tests.txt of the
 # full check of 2026-11-11 (quiet machine): every V8 test over 8 s. Each still runs on the JVM in every landing.
 wasmJsD8Test dittocad.kernel.BSplineTest.aTorusCrossesTheBulgedTop

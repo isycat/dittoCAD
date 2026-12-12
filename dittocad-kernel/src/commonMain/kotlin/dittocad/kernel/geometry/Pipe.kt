@@ -169,12 +169,30 @@ data class Pipe(
         canal(uv.x).out(uv.y)
     }
 
-    override fun parameters(p: Vec3): Vec2 {
-        val u = if (!varies) spine.parameter(p) else generator(p)
-        val offset = p - spine.point(u)
-        val (toward, across) = if (!varies) ring(u).let { it.toward to it.across } else canal(u).let { it.toward to it.across }
-        return Vec2(u, wrapped(atan2(offset dot across, offset dot toward), seam, TWO_PI))
+    override fun parameters(p: Vec3): Vec2 = if (!varies) {
+        onRing(spine.parameter(p), p)
+    } else {
+        val u = generator(p)
+        canal(u).let { aroundFrom(u, p - spine.point(u), it.toward, it.across) }
     }
+
+    /**
+     * How the points of [curve] are read in this surface's parameters, where [curve] is the foot of this very spine on a
+     * surface: the point at a parameter lies square across from the spine's point there, on its ring, so no search along
+     * the spine finds it. Only round a traced spine, whose search is the one worth sparing and whose parameter comes back
+     * on the turn it is read on; null elsewhere, and for a canal, whose ball through a point is not the one centred
+     * square across from it.
+     */
+    internal fun ringAlong(curve: Curve): ((t: Double, p: Vec3) -> Vec2)? {
+        val traced = (spine as? IntersectionCurve)?.takeIf { !varies } ?: return null
+        if (curve !is ContactCurve || !traced.runsAs(curve.spine)) return null
+        return { t, p -> onRing(traced.period?.let { wrapped(t, 0.0, it) } ?: t, p) }
+    }
+
+    private fun onRing(u: Double, p: Vec3): Vec2 = ring(u).let { aroundFrom(u, p - it.centre, it.toward, it.across) }
+
+    private fun aroundFrom(u: Double, offset: Vec3, toward: Vec3, across: Vec3) =
+        Vec2(u, wrapped(atan2(offset dot across, offset dot toward), seam, TWO_PI))
 
     /**
      * For a canal: the ball whose circle passes through [p], where (p − c)·c' = −r·r', by Newton's method from the nearest

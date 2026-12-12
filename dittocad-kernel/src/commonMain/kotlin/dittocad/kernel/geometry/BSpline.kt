@@ -1621,7 +1621,7 @@ data class BSplineSurface(
      */
     override fun normal(uv: Vec2): Vec3 = evaluate(uv.x, uv.y).unitCross(crossFloor) ?: closingNormal(uv, crossFloor) { curved(it) }
 
-    private val crossFloor: Double by lazy { crossFloor() }
+    internal val crossFloor: Double by lazy { crossFloor() }
 
     /**
      * The surface at its spread of parameters and what is laid out round them ([SpreadShape]), read once of its shape

@@ -1047,7 +1047,9 @@ class Session(
         evaluated = if (asked == revision) result else result.sketchedAs(evaluated)
         lastGood = heldGood(result.parts, lastGood, lastGoodFrom)
         lastGoodFrom = result.parts
-        if (asked != revision) return
+        // An earlier step shown while a later one is asked: what is picked is found again in what it shows, as for the
+        // newest, so a face picked is the face drawn, its sizes matched on it (TEST-12).
+        if (asked != revision) return view.follow()
         newFailures.seen(next, failedOf(result))
         // A drag's steps keep the collisions found before it; its end is evaluated again, and found then.
         if (!dragging) findCollisions(next)

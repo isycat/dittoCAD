@@ -20,7 +20,7 @@ internal fun Body.crossingRefusal(face: FaceName, tolerance: Tolerance): Failure
     val across = facesOf
     val beside = { of: Face -> of.edges.flatMap { across[it].orEmpty() }.filter { it !== of }.toSet() }
     val near = beside(moved).let { first -> first + first.flatMap(beside) + moved }
-    val ring = Rings(tolerance).of(this, near) ?: return null
+    val ring = Rings(tolerance).of(this, near.sortedWith(inBodyOrder)) ?: return null
     val (a, b) = ring.faces
     val loop = listOf(a, b) + (beside(a) intersect beside(b))
     return Failure(

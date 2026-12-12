@@ -1,0 +1,57 @@
+package dittocad.kernel.topology
+
+import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.BoxTree
+
+/**
+ * Things of a body (faces or edges) in box trees, each tree made once and never changed: a body made from another by
+ * changing a few faces shares that one's trees and adds one of its own things made. Trees are joined, the things in
+ * them still in the body made anew, when a newer one holds at least as many as the one before it, so the trees number
+ * a logarithm of the things and each thing is put in a tree anew as often. A thing no longer in the body may stay in an
+ * older tree: whatever asks tells which are ([present]).
+ */
+internal class BoxLevels<T : Any> private constructor(private val levels: List<Level<T>>, private val anew: Boolean) {
+    private class Level<T>(val things: List<T>, val tree: BoxTree)
+
+    /** Whether one tree holds them all, each still in the body: made anew, or every tree joined, those gone left out. */
+    val whole: Boolean get() = anew
+
+    /** The things meeting [box] within [margin] that [present] says are in the body, each once, in no order. */
+    fun meeting(box: Aabb, margin: Double, present: (T) -> Boolean): List<T> = levels.flatMap { level ->
+        level.tree.overlapping(box, margin).map { level.things[it] }.filter(present)
+    }.distinct()
+
+    /** These levels with [added] put in a tree of their own, trees joined as their sizes say, their things those [present]. */
+    fun carried(added: List<T>, boxOf: (T) -> Aabb, present: (T) -> Boolean): BoxLevels<T> {
+        // Faces taken away and none made leave the trees as they were, those gone still in them.
+        if (added.isEmpty()) return BoxLevels(levels, anew = false)
+        val joined = ArrayList(levels)
+        var top = added
+        while (joined.isNotEmpty() && top.size >= joined.last().things.size) {
+            top = joined.removeAt(joined.lastIndex).things.filter(present) + top
+        }
+        joined += level(top, boxOf)
+        return BoxLevels(joined, anew = joined.size == 1)
+    }
+
+    companion object {
+        fun <T : Any> of(things: List<T>, boxOf: (T) -> Aabb): BoxLevels<T> =
+            BoxLevels(if (things.isEmpty()) emptyList() else listOf(level(things, boxOf)), anew = true)
+
+        private fun <T : Any> level(things: List<T>, boxOf: (T) -> Aabb): Level<T> = Level(things, BoxTree(things.map(boxOf)))
+    }
+}
+
+/** Whether [face] is one of this body's: looked up. */
+internal fun Body.holds(face: Face): Boolean = ranksHeld.value.ranks[face] != null
+
+/** Whether [edge] is one of this body's: looked up. */
+internal fun Body.holds(edge: Edge): Boolean = facesOf[edge] != null
+
+/** The faces whose [box] meets [box] within [margin], in the body's order: found in the trees, never by walking the faces. */
+internal fun Body.facesMeeting(box: Aabb, margin: Double): List<Face> =
+    faceLevelsHeld.value.meeting(box, margin) { holds(it) }.sortedWith(inBodyOrder)
+
+/** The edges whose [box] meets [box] within [margin], in the body's order of edges. */
+internal fun Body.edgesMeeting(box: Aabb, margin: Double): List<Edge> =
+    edgeLevelsHeld.value.meeting(box, margin) { holds(it) }.sortedWith(inEdgeOrder)

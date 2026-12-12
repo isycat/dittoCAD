@@ -85,6 +85,49 @@ fun DittoTheme(content: @Composable () -> Unit) {
     }
 }
 
+/** The title bar's own colour, as compose-lib's bar draws dittoCAD's (TitleBarDefaults.colors' bar). */
+private val TitleBarDefaultsBar = Color(0xFF1F2026)
+
+/**
+ * dittoCAD's colours for what the editor module host draws in its window: the host gives the base (its tab bar, menu,
+ * quick search, Preferences and dialogs), and dittoCAD's own look goes on top of it, never the host's
+ * (docs/ux-standards.md, "The app's look is its own"). Every role is one of [DittoColorScheme]'s, so the host's
+ * widgets read as dittoCAD's own: the lavender accent, its selection and focus, its surfaces and text.
+ */
+val DittoHostColors = toolkit.ui.EditorColors(
+    window = DittoColorScheme.background,
+    panel = DittoColorScheme.surfaceContainerLow,
+    panelRaised = DittoColorScheme.surfaceContainer,
+    header = TitleBarDefaultsBar,
+    field = DittoColorScheme.surfaceContainerLowest,
+    fieldHover = DittoColorScheme.surfaceContainerLow,
+    border = DittoColorScheme.outlineVariant,
+    borderStrong = DittoColorScheme.surfaceBright,
+    hover = DittoColorScheme.surfaceContainerHigh,
+    pressed = DittoColorScheme.surfaceContainerHighest,
+    text = DittoColorScheme.onSurface,
+    textSecondary = DittoColorScheme.onSurfaceVariant,
+    textMuted = DittoColorScheme.outline,
+    textDisabled = DittoColorScheme.onSurface.copy(alpha = 0.38f),
+    accent = DittoColorScheme.primary,
+    accentStrong = DittoColorScheme.primaryContainer,
+    selection = DittoColorScheme.primaryContainer,
+    selectionInactive = DittoColorScheme.secondaryContainer,
+    focus = DittoColorScheme.primary,
+    error = DittoColorScheme.error,
+)
+
+/**
+ * [content], drawn by the editor module host's widgets, in dittoCAD's colours ([DittoHostColors]) and dittoCAD's own
+ * theme: inside the host's theme, which gives the base, so what dittoCAD puts on top is what shows.
+ */
+@Composable
+fun DittoOnHost(content: @Composable () -> Unit) {
+    androidx.compose.runtime.CompositionLocalProvider(toolkit.ui.LocalColors provides DittoHostColors) {
+        DittoTheme(content)
+    }
+}
+
 /** A theme colour as the viewport's renderer takes it. */
 fun Color.toRgb(): Rgb = Rgb((red * MAX_CHANNEL).toInt(), (green * MAX_CHANNEL).toInt(), (blue * MAX_CHANNEL).toInt())
 

@@ -269,10 +269,11 @@ private const val RIGID = 1e-12
  * A value made when first asked, by whichever thread asks first (two at once make it alike, and either is kept), and
  * listed to be let go at rest ([AtRest]): made again, the same, when next asked.
  */
-internal class TillRest<T : Any>(private val owner: Body, private val make: () -> T) :
+internal class TillRest<T : Any>(private val owner: Body, private val keptInUse: (T) -> Boolean = { true }, private val make: () -> T) :
     Lazy<T>,
     Forgettable {
-    override val inUse: Boolean get() = owner.uses > 0
+    // A value [keptInUse] turns down is let go at rest though its body is in use, and made whole when next asked.
+    override val inUse: Boolean get() = owner.uses > 0 && known?.let(keptInUse) != false
 
     @Volatile
     private var known: T? = null

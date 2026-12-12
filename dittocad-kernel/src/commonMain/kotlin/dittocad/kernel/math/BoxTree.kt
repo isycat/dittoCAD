@@ -1,5 +1,6 @@
 package dittocad.kernel.math
 
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -62,6 +63,10 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
      * many surfaces in one search filled the memory a test may take.
      */
     private val root: Node? = if (boxes.isEmpty()) null else build(boxes, IntArray(boxes.size) { it }, 0, boxes.size)
+
+    init {
+        BoxTreeWork.boxes += boxes.size
+    }
 
     /**
      * The node of the boxes [indices] names from [from] up to [to]. Its halves are the boxes lower and higher along its
@@ -591,4 +596,10 @@ private fun leafBox(boxes: List<Aabb>, indices: IntArray, from: Int, to: Int): A
         hz = max(max(hz, low.z), high.z)
     }
     return Aabb(Vec3(lx, ly, lz), Vec3(hx, hy, hz))
+}
+
+/** The boxes put into box trees as they are built: work, counted and never timed. */
+internal object BoxTreeWork {
+    @Volatile
+    var boxes = 0L
 }

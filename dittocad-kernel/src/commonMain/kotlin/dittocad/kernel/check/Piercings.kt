@@ -16,6 +16,8 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.box
+import dittocad.kernel.topology.edgesMeeting
+import dittocad.kernel.topology.facesMeeting
 import dittocad.kernel.topology.locate
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -34,6 +36,7 @@ import kotlin.math.hypot
  * a pair of faces kept as they were passed through each other before, or not.
  */
 internal class Piercings(private val tolerance: Tolerance) {
+
     /** An edge, [edge], passing through [face] at [at], and the faces beside the edge. */
     class Piercing(val at: Vec3, val edge: Edge, val face: Face, val beside: List<Face>)
 
@@ -41,16 +44,14 @@ internal class Piercings(private val tolerance: Tolerance) {
      * The first edge of [body] passing through a face of its own shell; null where none does. [before], the solids the
      * body was made from, carry such a pass over where one of them passes through itself there on the same surfaces.
      */
-    fun of(body: Body, fresh: Set<Face>? = null, before: List<Body> = emptyList()): Piercing? {
-        val shellOf = HashMap<Face, Int>().also { of -> body.shells.forEachIndexed { index, shell -> shell.forEach { of[it] = index } } }
+    fun of(body: Body, fresh: List<Face>? = null, before: List<Body> = emptyList()): Piercing? {
+        val shellOf = shellsOf(body, fresh)
         val across = body.facesOf
-        val faces = body.faces.filterNot { it.surface.isSearched }
-        val edges = across.keys.toList()
-        return pairs(edges, faces, across, fresh).asSequence()
+        return pairs(body, fresh).asSequence()
             .onEach { CheckWork.piercingPairs++ }
             .filter { (edge, face) ->
                 val beside = across.getValue(edge)
-                face !in beside && beside.all { shellOf[it] == shellOf[face] } &&
+                face !in beside && beside.all { shellOf(it) == shellOf(face) } &&
                     !misses(face.surface, edge.box, face.box, tolerance.linear)
             }
             .firstNotNullOfOrNull { (edge, face) ->
@@ -61,18 +62,25 @@ internal class Piercings(private val tolerance: Tolerance) {
     }
 
     /**
-     * The pairs of [edges] and [faces] whose boxes meet, in the order testing every pair gives, of those holding a face
-     * of [fresh] or an edge beside one ([across]), or all where none is given: the edges beside a fresh face are boxed
-     * against every face, and every edge against the fresh faces, so only the boxes near what is fresh are swept.
+     * The pairs of [body]'s edges and its faces not on a searched surface whose boxes meet, in the order testing every
+     * pair gives, of those holding a face of [fresh] or an edge beside one, or all where none is given: the edges beside a
+     * fresh face are looked up among the faces' boxes, and the fresh faces among the edges' ([Body.facesMeeting]), so
+     * only the boxes near what is fresh are asked.
      */
-    private fun pairs(edges: List<Edge>, faces: List<Face>, across: Map<Edge, List<Face>>, fresh: Set<Face>?): List<Pair<Edge, Face>> {
-        if (fresh == null) return overlapping(edges, faces, tolerance.linear, Edge::box, Face::box)
-        val edgeAt = edges.withIndex().associate { (index, edge) -> edge to index }
-        val faceAt = faces.withIndex().associate { (index, face) -> face to index }
-        val besideFresh = edges.filter { edge -> across.getValue(edge).any { it in fresh } }
-        val near = overlapping(besideFresh, faces, tolerance.linear, Edge::box, Face::box) +
-            overlapping(edges, faces.filter { it in fresh }, tolerance.linear, Edge::box, Face::box)
-        return near.distinct().sortedWith(compareBy({ edgeAt.getValue(it.first) }, { faceAt.getValue(it.second) }))
+    private fun pairs(body: Body, fresh: List<Face>?): List<Pair<Edge, Face>> {
+        val margin = tolerance.linear
+        if (fresh == null) {
+            return overlapping(body.facesOf.keys.toList(), body.faces.filterNot { it.surface.isSearched }, margin, Edge::box, Face::box)
+        }
+        val besideFresh = fresh.flatMap { it.edges }.distinct()
+        val near = besideFresh.flatMap { edge ->
+            body.facesMeeting(edge.box, margin).filterNot { it.surface.isSearched }.map { edge to it }
+        } + fresh.filterNot { it.surface.isSearched }.flatMap { face -> body.edgesMeeting(face.box, margin).map { it to face } }
+        val edges = body.inEdgeOrder
+        val faces = body.inBodyOrder
+        return near.distinct().sortedWith { a, b ->
+            edges.compare(a.first, b.first).takeIf { it != 0 } ?: faces.compare(a.second, b.second)
+        }
     }
 
     /**
@@ -175,4 +183,14 @@ internal class Piercings(private val tolerance: Tolerance) {
         /** How many times the piece a change of side lies in is halved: to well under a micron on a metre's edge. */
         const val HALVINGS = 40
     }
+}
+
+/**
+ * Which shell each face of [body] lies in, by number: the body's own numbering ([dittocad.kernel.topology.Shelled]),
+ * carried from the body it was made from, where only the faces near [fresh] ones are asked; numbered here otherwise.
+ */
+internal fun shellsOf(body: Body, fresh: Collection<Face>?): (Face) -> Int = if (fresh != null) {
+    body.shelledHeld.value::shellOf
+} else {
+    HashMap<Face, Int>().also { of -> body.shells.forEachIndexed { index, shell -> shell.forEach { of[it] = index } } }::getValue
 }

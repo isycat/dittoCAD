@@ -75,6 +75,8 @@ class KeyHandlersTest {
         // only the keys it types and edits with.
         "ui/FilePickerView.kt" to 1,
         // The host's window, drawn for a check: the keys nothing in it took go on to the host, as its window hands them on.
+        // dittoCAD's window on the host: every key pressed in it goes to the host's router, which hands it to the keymap.
+        "desktop/DittoWindow.kt" to 1,
     )
 
     @Test

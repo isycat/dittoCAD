@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Hexagon
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -110,6 +111,7 @@ fun DragHandles(
     val nearness = with(density) { Nearness(NEAR_FULL.toPx(), NEAR_GONE.toPx()) }
     val waiting = view.reaching?.handle?.key
     val lock = rememberVectorPainter(Icons.Outlined.Lock)
+    val regular = rememberVectorPainter(Icons.Outlined.Hexagon)
     Canvas(Modifier.fillMaxSize()) {
         val drawn = drawnNow()
         val pointer = if (held != null) pressedAt else view.pointer
@@ -150,7 +152,9 @@ fun DragHandles(
             draw(handle, shown, handle.key == lit)
             // A handle whose size a locked parameter gives shows the closed lock beside its head, always, so it is
             // seen to be locked before it is dragged; in the standard text colour, outlined as text on the model is.
-            if ((handle.grab as? Grab.Along)?.handle?.locked != null) drawLock(lock, handle, colors.onSurface, shown.alpha)
+            if ((handle.grab as? Grab.Along)?.handle?.locked != null) drawBeside(lock, handle, colors.onSurface, shown.alpha, left = false)
+            // A handle whose drag keeps a constraint (a prism's Regular) shows that constraint's icon at its head's other side.
+            if ((handle.grab as? Grab.Along)?.handle?.held != null) drawBeside(regular, handle, colors.onSurface, shown.alpha, left = true)
         }
         // The origin the move handle stands on.
         // The origin the move handle stands on, where its point does not show.
@@ -164,6 +168,7 @@ fun DragHandles(
     // value, so the view turned composes them again only where one comes into view or leaves it; where, as laid out.
     val keys = remember(projected) { derivedStateOf(structuralEqualityPolicy()) { drawnNow().map { it.key } } }.value
     val lockedKeys = handles.filter { it.locked != null }.map { it.key }.toSet()
+    val heldSaid = handles.mapNotNull { handle -> handle.held?.let { handle.key to it } }.toMap()
     val grip = with(density) { GRIP.toPx() }
     keys.forEach { key ->
         val place = {
@@ -173,39 +178,39 @@ fun DragHandles(
         val locked = key in lockedKeys
         Box(
             Modifier.offset { place() }.size(GRIP).testTag("$DRAG_HANDLE:$key")
-                .semantics { contentDescription = if (locked) "$key$LOCKED_SAYS" else key },
+                .semantics { contentDescription = (if (locked) "$key$LOCKED_SAYS" else key) + heldSaid[key]?.let { ", $it" }.orEmpty() },
         )
     }
 }
 
 /**
- * The closed lock beside [handle]'s head, [colour] at [alpha], with a black edge a pixel wide round it so it reads on
- * any face, as text on the model has.
+ * [icon], a state of [handle] (the closed lock, a constraint held), beside its head on its right as seen, or its
+ * [left], [colour] at [alpha], with a black edge a pixel wide round it so it reads on any face, as text on the model has.
  */
-private fun DrawScope.drawLock(lock: Painter, handle: DrawnHandle, colour: Color, alpha: Float) {
+private fun DrawScope.drawBeside(icon: Painter, handle: DrawnHandle, colour: Color, alpha: Float, left: Boolean) {
     val (from, to) = handle.shaft ?: return
     val side = LOCK_SIDE.toPx()
     val way = (to - from).let { if (it.getDistance() == 0f) Offset(0f, -1f) else it / it.getDistance() }
-    // Square to the arrow, on its right as seen, a little past the head.
-    val beside = Offset(-way.y, way.x).let { if (it.x < 0f) -it else it }
+    // Square to the arrow, on its right or left as seen, a little past the head.
+    val beside = Offset(-way.y, way.x).let { if ((it.x < 0f) != left) -it else it }
     val centre = to + beside * (side * LOCK_BESIDE) + way * (side / 2)
     val corner = centre - Offset(side / 2, side / 2)
     val edge = OVERLAY_OUTLINE.toPx()
     val black = ColorFilter.tint(Color.Black.copy(alpha = alpha))
     listOf(Offset(edge, 0f), Offset(-edge, 0f), Offset(0f, edge), Offset(0f, -edge)).forEach { nudge ->
         translate(corner.x + nudge.x, corner.y + nudge.y) {
-            with(lock) { draw(androidx.compose.ui.geometry.Size(side, side), colorFilter = black) }
+            with(icon) { draw(androidx.compose.ui.geometry.Size(side, side), colorFilter = black) }
         }
     }
     translate(corner.x, corner.y) {
-        with(lock) { draw(androidx.compose.ui.geometry.Size(side, side), colorFilter = ColorFilter.tint(colour.copy(alpha = alpha))) }
+        with(icon) { draw(androidx.compose.ui.geometry.Size(side, side), colorFilter = ColorFilter.tint(colour.copy(alpha = alpha))) }
     }
 }
 
 /** What a locked handle's description says after its key: that it is drawn with the closed lock. */
 val LOCKED_SAYS: String get() = Language.spoken.locked()
 
-// The lock beside a locked handle: this big, its middle this many of its sides off the arrow's head.
+// An icon beside a handle's head, a lock or a constraint held: this big, its middle this many of its sides off the head.
 private val LOCK_SIDE = 14.dp
 private const val LOCK_BESIDE = 0.9f
 

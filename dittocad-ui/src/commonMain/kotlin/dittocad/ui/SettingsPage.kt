@@ -163,10 +163,13 @@ private fun SettingsFound(workspace: Workspace, query: String, openKeys: () -> U
 /** Marks the settings. */
 const val SETTINGS_PAGE = "settings-page"
 
-/** One page of the settings, as wide as the start page at most; the rail names it. */
+/**
+ * One page of the settings, as wide as the start page at most; the rail names it. Its scroll arrows stand in the gutter
+ * at the start, beside the settings' titles, so none sits over a setting's control.
+ */
 @Composable
 internal fun SettingsColumn(content: @Composable ColumnScope.() -> Unit) {
-    HintedColumn(Modifier.fillMaxSize(), Alignment.CenterHorizontally) {
+    HintedColumn(Modifier.fillMaxSize(), Alignment.CenterHorizontally, arrowsAtStart = true) {
         Column(Modifier.widthIn(max = PAGE_WIDTH).fillMaxWidth().padding(horizontal = 32.dp, vertical = 28.dp), content = content)
     }
 }

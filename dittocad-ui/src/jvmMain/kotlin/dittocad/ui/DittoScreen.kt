@@ -59,16 +59,19 @@ fun DittoScreen(workspace: Workspace) {
     var searching by remember { mutableStateOf(false) }
     val search = rememberHostSearch(state, program) { searching = true }
     val keys = remember(state) { InputRouter(state, TextFocus(), search) }
+    // The host's theme gives the base; dittoCAD's look goes on top of it, as in its window.
     EditorTheme {
-        EditorWindow(
-            state,
-            program,
-            LayerWindows,
-            keys,
-            composeKeys = true,
-            search = search,
-            searching = searching,
-            onSearched = { searching = false },
-        )
+        DittoOnHost {
+            EditorWindow(
+                state,
+                program,
+                LayerWindows,
+                keys,
+                composeKeys = true,
+                search = search,
+                searching = searching,
+                onSearched = { searching = false },
+            )
+        }
     }
 }

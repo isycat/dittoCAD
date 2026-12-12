@@ -462,6 +462,47 @@ private fun raise(points: Array<DoubleArray>, alphas: DoubleArray, multiplicity:
     }
 }
 
+/**
+ * The very surface over [part], a box of parameters within its span, as a patch of its own: de Casteljau's steps cut
+ * each line of its weighted points at the box's ends. Its bounds are those of that part alone.
+ */
+internal fun SpanPatch.within(part: ParameterSpan): SpanPatch {
+    val out = weighted.copyOf()
+    val across = degreeV + 1
+    val lines = listOf(
+        Triple(degreeU, (part.fromU - span.fromU) / (span.toU - span.fromU), (part.toU - span.fromU) / (span.toU - span.fromU)),
+        Triple(degreeV, (part.fromV - span.fromV) / (span.toV - span.fromV), (part.toV - span.fromV) / (span.toV - span.fromV)),
+    )
+    lines.forEachIndexed { way, (degree, from, to) ->
+        val index = { line: Int, k: Int -> if (way == 0) (k * across + line) * HOMOGENEOUS else (line * across + k) * HOMOGENEOUS }
+        for (line in 0 until if (way == 0) across else degreeU + 1) {
+            val work = DoubleArray((degree + 1) * HOMOGENEOUS) { out[index(line, it / HOMOGENEOUS) + it % HOMOGENEOUS] }
+            // The part before [to], then of that the part after [from], its share of it.
+            cutLine(work, degree, to, keepFirst = true)
+            if (to > 0.0) cutLine(work, degree, from / to, keepFirst = false)
+            for (k in 0..degree) work.copyInto(out, index(line, k), k * HOMOGENEOUS, (k + 1) * HOMOGENEOUS)
+        }
+    }
+    return SpanPatch(degreeU, degreeV, part, out)
+}
+
+/**
+ * de Casteljau's steps at [t] over [degree] + 1 weighted points [work], given number by number, written back as the
+ * points of the line before [t] ([keepFirst]) or after it.
+ */
+private fun cutLine(work: DoubleArray, degree: Int, t: Double, keepFirst: Boolean) {
+    val rounds = Array(degree + 1) { r -> DoubleArray((degree + 1 - r) * HOMOGENEOUS) }
+    work.copyInto(rounds[0])
+    for (r in 1..degree) {
+        for (k in 0 until (degree + 1 - r) * HOMOGENEOUS) rounds[r][k] = (1.0 - t) * rounds[r - 1][k] + t * rounds[r - 1][k + HOMOGENEOUS]
+    }
+    // Before t the r-th point is the first of round r; after it, the r-th of round degree − r.
+    for (r in 0..degree) {
+        val (round, at) = if (keepFirst) rounds[r] to 0 else rounds[degree - r] to r * HOMOGENEOUS
+        round.copyInto(work, r * HOMOGENEOUS, at, at + HOMOGENEOUS)
+    }
+}
+
 /** de Casteljau's steps at [t] over [degree] + 1 weighted points, given number by number: the weighted point there. */
 private fun casteljau(points: DoubleArray, degree: Int, t: Double): DoubleArray {
     val work = points.copyOf()
