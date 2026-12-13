@@ -55,11 +55,18 @@ internal class PointerPace(
     /** Whether a pointer move or a wheel turn is kept, not yet handed on. Read on the window's thread. */
     val holding: Boolean get() = heldMove != null || heldWheel != null
 
+    /** How deep dispatches run in one another, as a modal loop runs one inside another's. */
+    private var depth = 0
+
     public override fun dispatchEvent(event: AWTEvent) {
+        val began = System.nanoTime()
+        depth++
         try {
             paced(event)
         } finally {
             dispatched(event)
+            // Dispatches inside another, as a modal loop runs them, are timed by the outermost alone.
+            if (--depth == 0) WindowWork.worked(System.nanoTime() - began)
         }
     }
 

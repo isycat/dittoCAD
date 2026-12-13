@@ -24,13 +24,14 @@ import kotlin.test.assertTrue
 
 /**
  * A number too long for its value box never vanishes or is cut off (owner, 2026-11-20: the point tool's x, y and z
- * boxes showed empty), nor is drawn smaller than any other (owner, 2026-12-09): it is rounded to the document's places,
- * then with "…", until it takes the keyboard, and the box keeps its width whatever it holds.
+ * boxes showed empty), nor is drawn smaller than any other (owner, 2026-12-09): a point's boxes are as wide as their
+ * values need at the document's places (2026-12-13); a box given less shows it rounded, then with "…", until it takes
+ * the keyboard.
  */
 @OptIn(ExperimentalTestApi::class)
 class ValueFitTest {
     @Test
-    fun aNumberTooLongForItsBoxShowsWholeAndTheBoxKeepsItsWidth() = uiTest {
+    fun aNumberTooLongForItsBoxShowsWhole() = uiTest {
         var values by mutableStateOf(listOf("", "", ""))
         setContent {
             DittoTheme {
@@ -39,11 +40,11 @@ class ValueFitTest {
         }
         waitForIdle()
         val box = { axis: String -> onNodeWithTag("$XYZ_FIELD:Through:$axis") }
-        val empty = AXES.associateWith { box(it).captureToImage().toPixelMap() }
+        val panel = with(density) { PANEL.roundToPx() }
         fun check(what: String) = AXES.forEach { axis ->
             val shown = box(axis).captureToImage().toPixelMap()
-            assertEquals(empty.getValue(axis).width, shown.width, "$what: the $axis box keeps its width")
-            val columns = inked(empty.getValue(axis), shown)
+            assertTrue(shown.width <= panel, "$what: the $axis box stays within the panel")
+            val columns = inked(shown)
             assertTrue(columns.size > INK, "$what in the $axis box shows: ${columns.size} columns drawn")
             assertTrue(columns.first() > EDGE && columns.last() < shown.width - 1 - EDGE, "$what in the $axis box is not cut off: $columns")
         }
@@ -57,7 +58,7 @@ class ValueFitTest {
         waitForIdle()
         values = listOf("-34.64101615137755 mm", "12.5 mm", "10 mm")
         waitForIdle()
-        assertTrue(inked(empty.getValue("x"), box("x").captureToImage().toPixelMap()).size > INK)
+        assertTrue(inked(box("x").captureToImage().toPixelMap()).size > INK)
     }
 
     /**
@@ -144,11 +145,17 @@ class ValueFitTest {
         }
     }
 
-    /** The columns of [b] drawn differently from [a]: where its text stands. */
-    private fun inked(a: PixelMap, b: PixelMap): List<Int> = (0 until minOf(a.width, b.width)).filter { x ->
-        (0 until minOf(a.height, b.height)).any { y ->
-            val (one, other) = a[x, y] to b[x, y]
-            abs(one.red - other.red) + abs(one.green - other.green) + abs(one.blue - other.blue) > ALIKE
+    /**
+     * The columns of the box [b] drawn differently from its fill, in its middle rows, clear of its rounded corners: where
+     * its text stands.
+     */
+    private fun inked(b: PixelMap): List<Int> {
+        val fill = b[b.width / 2, 1]
+        return (0 until b.width).filter { x ->
+            (b.height / 4 until b.height * 3 / 4).any { y ->
+                val other = b[x, y]
+                abs(fill.red - other.red) + abs(fill.green - other.green) + abs(fill.blue - other.blue) > ALIKE
+            }
         }
     }
 

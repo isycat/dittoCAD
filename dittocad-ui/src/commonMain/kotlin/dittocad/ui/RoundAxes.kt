@@ -164,6 +164,26 @@ private fun Session.datumGives(definition: FeatureDefinition, datum: FeatureId):
     }
 }
 
+/**
+ * Sets face rotation [index] of [feature] to turn about what was clicked, [pick] with [face] under it: a straight edge,
+ * named by the faces it runs between; a circular edge or a round face, by the round face's axis; or a construction line.
+ * Anything else, or a tool volume's, changes nothing. The axis is a reference picked on the model, never chosen from a
+ * list (docs/terminology.md, face rotation).
+ */
+internal fun Session.axisPicked(feature: FeatureId, index: Int, pick: Pick?, face: FaceKey?) {
+    val holder = part.featureOrNull(feature) ?: return
+    if (index !in holder.rotationsHeld.indices) return
+    val about = when (pick) {
+        is Pick.OnDatum -> RotationAxis.Construction(pick.feature).takeIf { evaluation.datums[pick.feature] is DatumGeometry.Line }
+        is Pick.OnEdge -> pick.key.takeIf { toolOf(it.body) == null }?.let { edge ->
+            if (edge.isAlong(Line::class)) edgeReferenceOf(edge)?.let(RotationAxis::Edge) else roundAxisOf(edge)
+        }
+        else -> face?.takeIf { isRound(it.face) && toolOf(it.body) == null }?.let { RotationAxis.OfFace(FaceReference(it.name.value)) }
+    } ?: return
+    update(feature) { it.holding(it.rotationsHeld.mapIndexed { at, old -> if (at == index) old.copy(about = about) else old }) }
+    view.pickingFace = null
+}
+
 /** Sets pattern [feature], waiting for a click, to repeat along the straight edge [edge]; any other edge changes nothing. */
 internal fun Session.edgePicked(feature: FeatureId, edge: EdgeKey) {
     val pattern = part.featureOrNull(feature)?.definition as? PatternFeature ?: return

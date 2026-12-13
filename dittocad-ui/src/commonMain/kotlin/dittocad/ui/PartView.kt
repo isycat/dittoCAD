@@ -617,6 +617,7 @@ class PartView(internal val session: Session) {
             pickingFaceNow = feature
             replacingFace = null
             replacingLink = null
+            pickingAxisOf = null
         }
 
     private var pickingFaceNow: FeatureId? by mutableStateOf(null)
@@ -639,6 +640,13 @@ class PartView(internal val session: Session) {
      * otherwise. Set after [pickingFace], which clears it.
      */
     var replacingLink: FaceLink? by mutableStateOf(null)
+
+    /**
+     * Of a feature waiting in [pickingFace] for the axis of one of the face rotations it holds, which one: the next click
+     * on a straight edge, a round face or a construction line sets that rotation's axis. Set after [pickingFace], which
+     * clears it.
+     */
+    var pickingAxisOf: Int? by mutableStateOf(null)
 
     /** Of a code feature waiting for a face, the face input the face picked binds. */
     var pickingInput: String? by mutableStateOf(null)

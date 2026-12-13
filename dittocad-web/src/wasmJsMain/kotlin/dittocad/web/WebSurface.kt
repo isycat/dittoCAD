@@ -19,6 +19,7 @@ import dittocad.render.FrameKey
 import dittocad.render.ModelView
 import dittocad.render.emptied
 import dittocad.render.warmUpFrames
+import dittocad.ui.FrameRate
 import dittocad.ui.ModelSurface
 import dittocad.viewport.ModelFrame
 import kotlinx.browser.document
@@ -30,6 +31,10 @@ import kotlin.math.roundToInt
 
 /** The id of the canvas the GPU draws the model on. */
 private const val CANVAS = "dittocad-model"
+
+/** How the frame rate's readout names this way of drawing, and the nanoseconds in a millisecond of the page's clock. */
+private const val PATH = "WebGPU"
+private const val NANOS_PER_MS = 1_000_000.0
 
 /** The canvas's attribute that counts the frames presented. */
 private const val PRESENTS = "data-presents"
@@ -74,6 +79,7 @@ internal class WebSurface : ModelSurface {
     }
     private var context: WasmContext? = null
     private var view: ModelView? = null
+    override val frameRate = FrameRate(PATH)
 
     /** The frame asked for last, and what the frame presented last was drawn for. */
     private var latest: ModelFrame? = null
@@ -161,6 +167,7 @@ internal class WebSurface : ModelSurface {
 
     private suspend fun present(time: Double) {
         val frame = latest ?: return
+        val began = window.performance.now()
         val made = context ?: start()
         if (frame.owner !== owner) {
             // Another view's model is on the canvas: it is cleared at once, before this one's is made ready (report 387).
@@ -179,6 +186,7 @@ internal class WebSurface : ModelSurface {
         made.renderOnce(time)
         presented = FrameKey(frame)
         presents++
+        window.performance.now().let { end -> frameRate.record((end * NANOS_PER_MS).toLong(), ((end - began) * NANOS_PER_MS).toLong()) }
         // The first frame of a scene to reach the page is told to the interface.
         if (frame.scene !== scene) {
             scene = frame.scene

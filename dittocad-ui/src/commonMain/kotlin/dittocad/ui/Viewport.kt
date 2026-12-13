@@ -1058,7 +1058,10 @@ private class ViewportGestures(private val session: Session, private val picture
     private fun pickedFor(feature: FeatureId, at: Offset) {
         val pick = picture().pickAt(at)
         val pattern = session.part.featureOrNull(feature)?.definition is PatternFeature
+        val rotation = session.view.pickingAxisOf
         when {
+            // A face rotation's Axis field waiting: an edge, a round face or a construction line sets its axis.
+            rotation != null -> session.axisPicked(feature, rotation, pick, picture().faceAt(at))
             pick is Pick.OnDatum -> session.datumPicked(feature, pick.feature)
             // A pattern waiting for its direction takes a straight edge; for anything else the face under it counts.
             pick is Pick.OnEdge && pattern -> session.edgePicked(feature, pick.key)

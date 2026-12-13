@@ -223,9 +223,9 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   "turn", "tilt". An edge picked as the axis is named by the faces it runs between ("Edge between F2 bottom and F5
   side"), never "Edge" alone. Rotating a face again about the axis of its last rotation sets that rotation, however
   the axis was picked (an edge by its faces in either order, a fixed line wherever along it); about another axis it
-  adds one, as rotations about different axes are not one rotation.
-- **face adjustment**: a face rotation or a face location, one card each under the heading "Face adjustments", in the
-  inspector of the element that holds it and in the inspector of the face itself; the card's title links its face.
+  adds one, as rotations about different axes are not one rotation. Its field is labelled **Axis**, never "About".
+- **face adjustment**: a face rotation or a face location, one item each under the heading "Face adjustments", in the
+  inspector of the element that holds it and in the inspector of the face itself; the item's title links its face.
   Never "face change".
 - **origin**: a thing's own point, in its own coordinates, that it rotates and scales about and that stands at its
   location; where its move handle stands. Only **Set origin** (right button, or in the move tool) changes it, and it
@@ -273,6 +273,8 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   (I) enters it, **Exit isolated view** leaves it, the banner at the view's top saying "Isolated view". A cut or other
   operation that changes nothing in its reach shows its tool, see-through. Never "isolate", "solo", "focus mode".
 - **heads-up**: what an interaction says while it lasts, shown large at the top of the view.
+- **FPS**: frames a second, as the readout at the view's top left says it; the command is **Show FPS** (Hide FPS while
+  shown). Never "frame counter" or "stats".
 - **size**: a length, angle or count drawn on the model and edited there. In a sketch, a size that holds the sketch is a
   **dimension**.
 - **handle**: something on the model that is dragged to change it: an arrow, a ring, the move handle.
@@ -284,7 +286,8 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   turn across one triangle) and **longest side**. Never "tessellation", "resolution", "quality" in a label.
 - **slicer**: the printing program a mesh is sent to; **Print** (Ctrl+P; never "Send to slicer", owner 2026-12-02) writes one mesh of what is picked, or of the
   document, and opens it there. Each slicer in Settings has a name, a form and how it starts: a program and its
-  arguments, or an address; `$file` is the mesh's path and `$uri` its `file:` address.
+  arguments, or an address; `$file` is the mesh's path and `$uri` its `file:` address. The list starts as the slicers
+  **installed** on the computer, found where they are; **Find installed slicers** looks again.
 - **warning**: something worth knowing where nothing failed, such as two parts that **overlap**, listed behind the
   warning sign at the view's foot, in the warning colour; never written on the model. Parts **overlap** where they take up
   the same space ("A and B overlap by 12 mm³"); a screw in its tapped hole is its **thread engaged**, not an overlap.

@@ -91,7 +91,7 @@ fun MeshSettingsFields(exporting: MeshExporting, files: Boolean) {
 /**
  * The slicers Send to slicer opens meshes in, as Settings lists them: each its name, the form it takes, and how it
  * starts, a program and its arguments or an address with `$file` or `$uri` where the file goes; the one used picked,
- * a warning where its program is not on this computer. Slicers are added, taken away, and the built-in list put back.
+ * a warning where its program is not on this computer. Slicers are added, taken away, and those installed found again.
  */
 @Composable
 fun SlicerSettings(slicers: Slicers) {

@@ -74,7 +74,7 @@ sealed interface SlicerLaunch {
 
 /** How the platform hands a mesh to a slicer: where a desktop's programs run. */
 interface SlicerLauncher {
-    /** The slicers listed until the user changes the list, as they are started on this system. */
+    /** The slicers installed on this system, listed until the user changes the list, as they are started here. */
     val builtIns: List<Slicer>
 
     /** Whether the program [template] runs is on this machine; null where that cannot be told, as for an address. */
@@ -85,7 +85,7 @@ interface SlicerLauncher {
 }
 
 /**
- * The slicers meshes are sent to, kept in [preferences]: the platform's built-in list ([SlicerLauncher.builtIns]) until
+ * The slicers meshes are sent to, kept in [preferences]: the slicers the platform finds installed ([SlicerLauncher.builtIns]) until
  * the user changes it, and the one Send to slicer uses, [chosen]. Only where the platform can start programs
  * ([launcher]) can anything be sent.
  */
@@ -93,8 +93,14 @@ class Slicers(private val preferences: Preferences, private val launcher: Slicer
     /** Whether meshes can be sent to slicers here at all. */
     val possible: Boolean get() = launcher != null
 
-    var entries: List<Slicer> by mutableStateOf(load())
-        private set
+    // Read at first use, not when the workspace is made: the platform may still be looking for what is installed.
+    private val kept by lazy { mutableStateOf(load()) }
+
+    var entries: List<Slicer>
+        get() = kept.value
+        private set(next) {
+            kept.value = next
+        }
 
     private var chosenName: String? by mutableStateOf(preferences[CHOSEN])
 
@@ -132,7 +138,7 @@ class Slicers(private val preferences: Preferences, private val launcher: Slicer
     /** Takes the slicer at [index] off the list. */
     fun remove(index: Int) = change(entries.filterIndexed { at, _ -> at != index })
 
-    /** Puts the platform's built-in list back. */
+    /** Puts back the slicers the platform finds installed, looked for again. */
     fun reset() {
         preferences[ENTRIES] = null
         entries = launcher?.builtIns.orEmpty()

@@ -1,6 +1,5 @@
 package dittocad.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -20,11 +19,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 /**
- * One item of a list the inspector shows, each deleted on its own (a face's adjustments): a bounded card, a shade above
- * the panel and outlined, headed by its [title] in the panel's own text colour, smaller than the list's [Heading], then
- * [subject], a link to what it adjusts, and an icon alone to delete it at the end of that row, then its own rows. Cards
- * stand a clear gap apart, so where one ends and the next begins is plain (reports 584, 672). Every such list goes
- * through this one, under a [Heading] that names the list.
+ * One item of a list the inspector shows, each deleted on its own (a face's adjustments): a compact block a shade above
+ * the panel, with no outline and little inset, headed by its [title] in the panel's own text colour, smaller than the
+ * list's [Heading], then [subject], a link to what it adjusts, and an icon alone to delete it at the end of that row,
+ * then its own rows. Blocks stand a small gap apart, so where one ends and the next begins is plain (reports 584, 672)
+ * without taking the panel's room. Every such list goes through this one, under a [Heading] that names the list.
  */
 @Composable
 fun InspectorItem(
@@ -34,15 +33,11 @@ fun InspectorItem(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = MaterialTheme.colorScheme.surfaceContainer,
         shape = MaterialTheme.shapes.small,
-        border = BorderStroke(ITEM_OUTLINE, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth().padding(bottom = ITEM_GAP).testTag(INSPECTOR_ITEM),
     ) {
-        Column(
-            Modifier.padding(start = ITEM_PADDING, end = ITEM_PADDING, bottom = ITEM_PADDING),
-            verticalArrangement = Arrangement.spacedBy(ITEM_ROW_GAP),
-        ) {
+        Column(Modifier.padding(start = ITEM_PADDING, end = ITEM_INSET_END, bottom = ITEM_INSET_BOTTOM)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 FlowRow(
                     Modifier.weight(1f).testTag(ITEM_TITLE),
@@ -71,9 +66,9 @@ const val ITEM_DELETE = "item-delete"
 /** Marks the link in an item's title to what it adjusts. */
 const val ITEM_LINK = "item-link"
 
-// Between an item's own rows, inside its card, and after each card.
-private val ITEM_ROW_GAP = 2.dp
-private val ITEM_PADDING = 8.dp
-private val ITEM_GAP = 10.dp
-private val ITEM_OUTLINE = 1.dp
+// An item's insets at its start, its end and its foot, and the gap after each item.
+private val ITEM_PADDING = 6.dp
+private val ITEM_INSET_END = 4.dp
+private val ITEM_INSET_BOTTOM = 3.dp
+internal val ITEM_GAP = 4.dp
 private val TITLE_GAP = 4.dp

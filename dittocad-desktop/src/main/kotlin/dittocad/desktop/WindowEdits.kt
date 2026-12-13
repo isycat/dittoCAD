@@ -206,14 +206,7 @@ internal fun bugReport(
  * as the system hands keys over opens the bug report's dialog over it; Escape closes the report. A picture of the
  * window at each, for a person to look at, goes where `dittocad.windowCheck.pictures` names.
  */
-internal fun preferencesReport(
-    workspace: Workspace,
-    window: Window,
-    target: Component,
-    onWindow: (() -> Unit) -> Unit,
-    awaitUntil: (String, () -> Boolean) -> Unit,
-    stop: (String) -> Nothing,
-) {
+internal fun preferencesReport(workspace: Workspace, window: Window, target: Component, steps: WindowSteps) = with(steps) {
     val reporting = workspace.reporting ?: stop("the window keeps no bug reports")
     val folder = File(System.getProperty(PICTURES_PROPERTY) ?: System.getProperty("java.io.tmpdir")).also { it.mkdirs() }
     fun picture(step: String) {

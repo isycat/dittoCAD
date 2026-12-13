@@ -12,6 +12,8 @@ import kotlinx.coroutines.withContext
 import java.awt.Desktop
 import java.io.File
 import java.net.URI
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executor
 
 /** Where a mesh is written for a slicer: off the window's thread, counted as work it handed off ([OffWindow]). */
 private val writing = OffWindow.counted(Dispatchers.IO)
@@ -19,45 +21,34 @@ private val writing = OffWindow.counted(Dispatchers.IO)
 /**
  * How the desktop hands a mesh to a slicer: written to [sent], the user's `.dittocad/slicer`, in place of the file sent
  * before it (only the last file sent is kept; one a slicer still holds open stays until the next send), then opened by
- * the slicer's program, run with its arguments, or by the system for an address. Its built-in slicers are
- * Bambu Studio, OrcaSlicer, PrusaSlicer and UltiMaker Cura where each installs on this system. A `*` in a program's path
- * stands for any one folder or file name, the last in order taken, as Cura's folder carries its version.
+ * the slicer's program, run with its arguments, or by the system for an address. Its built-in slicers are those found
+ * installed ([slicerFinder]: Windows' registry, a Mac's applications, Linux's application entries, commands and
+ * AppImages), looked for on a thread of its own from the start so nothing waits on the look. A `*` in a program's path
+ * stands for any one folder or file name, the last in order taken.
  */
 class DesktopSlicers(
     private val system: String = System.getProperty("os.name").orEmpty(),
     private val sent: File = File(System.getProperty("user.home"), ".dittocad${File.separator}slicer"),
     private val path: String = System.getenv("PATH").orEmpty(),
+    private val installed: () -> List<Slicer> = { slicerFinder(system).found() },
 ) : SlicerLauncher {
+    // The first look starts at once; Find installed slicers looks again.
+    private var first: CompletableFuture<List<Slicer>>? = CompletableFuture.supplyAsync(installed, LOOKING)
+
     /** The program started last to open a file sent, as a check waits for its own slicer to end; null before any. */
     @Volatile
     var started: Process? = null
         private set
 
-    override val builtIns: List<Slicer> get() = when {
-        system.startsWith("Windows") -> listOf(
-            Slicer("Bambu Studio", """"C:\Program Files\Bambu Studio\bambu-studio.exe" "${'$'}file""""),
-            Slicer("OrcaSlicer", """"C:\Program Files\OrcaSlicer\orca-slicer.exe" "${'$'}file""""),
-            Slicer("PrusaSlicer", """"C:\Program Files\Prusa3D\PrusaSlicer\prusa-slicer.exe" "${'$'}file""""),
-            Slicer("UltiMaker Cura", """"C:\Program Files\UltiMaker Cura *\UltiMaker-Cura.exe" "${'$'}file""""),
-        )
-        system.startsWith("Mac") -> listOf(
-            Slicer("Bambu Studio", """open -a "BambuStudio" "${'$'}file""""),
-            Slicer("OrcaSlicer", """open -a "OrcaSlicer" "${'$'}file""""),
-            Slicer("PrusaSlicer", """open -a "PrusaSlicer" "${'$'}file""""),
-            Slicer("UltiMaker Cura", """open -a "UltiMaker Cura" "${'$'}file""""),
-        )
-        else -> listOf(
-            Slicer("Bambu Studio", """bambu-studio "${'$'}file""""),
-            Slicer("OrcaSlicer", """orca-slicer "${'$'}file""""),
-            Slicer("PrusaSlicer", """prusa-slicer "${'$'}file""""),
-            Slicer("UltiMaker Cura", """UltiMaker-Cura "${'$'}file""""),
-        )
-    }
+    override val builtIns: List<Slicer> get() = first?.also { first = null }?.join() ?: installed()
 
     override fun found(template: String): Boolean? {
         val program = SlicerLaunch.programOf(template) ?: return null
-        // macOS opens an application by its name; whether it is there, only opening it tells.
-        if (program == "open" && system.startsWith("Mac")) return null
+        if (program == "open" && system.startsWith("Mac")) {
+            // An application named by its path is there or not; one named alone, only opening it tells.
+            val application = OPEN_APPLICATION.find(template.trim())?.groupValues?.get(1) ?: return null
+            return if ('/' in application || File(application).isAbsolute) File(application).isDirectory else null
+        }
         return resolved(program) != null
     }
 
@@ -107,4 +98,15 @@ class DesktopSlicers(
         }
         return at.lastOrNull { it.isFile }?.absolutePath
     }
+}
+
+/** An application `open -a` opens, quoted. */
+private val OPEN_APPLICATION = Regex("""^open\s+-a\s+"([^"]+)"""")
+
+/** Runs the first look for installed slicers on a daemon thread of its own, at low priority, so no exit waits on it. */
+private val LOOKING = Executor { task ->
+    Thread(task, "dittoCAD slicers").apply {
+        isDaemon = true
+        priority = Thread.MIN_PRIORITY
+    }.start()
 }

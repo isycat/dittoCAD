@@ -71,6 +71,10 @@ class ToolPanelTest {
                 sample.view.reaching = Reaching(FeatureId("F1"), assertNotNull(handlesShown(sample)).second.first())
             }
             OpenTool.PickFace -> sample.view.pickingFace = FeatureId("F1")
+            OpenTool.PickAxis -> {
+                sample.view.pickingFace = FeatureId("F1")
+                sample.view.pickingAxisOf = 0
+            }
             OpenTool.PickCurves -> sample.view.pickingCurves = CurvePicking(FeatureId("F1"))
             // A fillet as it is made opens in its own context, taking the edges clicked next.
             is OpenTool.Operation -> {

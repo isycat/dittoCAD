@@ -2,11 +2,12 @@ package dittocad.ui
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import com.isycat.compose.components.SquareButton
 import dittocad.code.units.Dimension
 import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
-import dittocad.model.document.ConstructionFeature
-import dittocad.model.document.Datum
 import dittocad.model.document.FaceLocation
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FaceRotation
@@ -49,7 +50,7 @@ private fun FaceAdjustmentItems(session: Session, holder: Feature, shows: (FaceR
         // Each an item of its own: deleted, its face stands unrotated (report 664).
         val deleted = { session.update(holder.id) { it.holding(it.rotationsHeld.filterIndexed { at, _ -> at != index }) } }
         InspectorItem(ROTATION_OF, deleted, faceLink(session, rotation.face, rotation.body)) {
-            FaceRotationEditor(session, holder.id, rotation, set)
+            FaceRotationEditor(session, holder.id, index, rotation, set)
         }
     }
     holder.locationsHeld.forEachIndexed { index, location ->
@@ -102,26 +103,47 @@ val FACE_ADJUSTMENTS: String get() = Language.spoken.faceAdjustments()
 internal val ROTATION_OF: String get() = Language.spoken.rotationOf()
 internal val LOCATION_OF: String get() = Language.spoken.locationOf()
 
+/**
+ * A face rotation's Axis, a reference picked on the model as any selection box takes one: a click on the field waits for
+ * a straight edge, a round face (its axis) or a construction line clicked; X, Y and Z, which have no place to click on
+ * the model, are buttons under its label, with the point they run through on the row after. Then the angle.
+ */
 @Composable
-private fun FaceRotationEditor(session: Session, holder: FeatureId, rotation: FaceRotation, set: (FaceRotation) -> Unit) {
+private fun FaceRotationEditor(session: Session, holder: FeatureId, index: Int, rotation: FaceRotation, set: (FaceRotation) -> Unit) {
     val scope = parametersInScope(session)
-    val principal = Axis.entries.map { axis ->
-        (rotation.about as? RotationAxis.Principal)?.takeIf { it.axis == axis } ?: RotationAxis.Principal(axis)
+    val view = session.view
+    val picking = view.pickingFace == holder && view.pickingAxisOf == index
+    val pick = PickOnModel(PICK_AXIS_LINE, PICK_AXIS_LINE, picking) {
+        if (picking) {
+            view.pickingFace = null
+        } else {
+            view.pickingFace = holder
+            view.pickingAxisOf = index
+        }
     }
-    val lines = session.part.features.filter { (it.definition as? ConstructionFeature)?.datum is Datum.Line }
-        .map { RotationAxis.Construction(it.id) }
-    val axes = (listOf(rotation.about) + principal + lines).distinct()
-    // Any axis input takes a round face's axis (docs/ux-standards.md §1, report 521), in the one field (report 672).
-    val picking = session.pickingOnModel(holder, OnModel.ROUND_FACE)
-    val pick = PickOnModel(OnModel.ROUND_FACE.pick, OnModel.ROUND_FACE.waiting, picking) { session.pickOnModel(holder, OnModel.ROUND_FACE) }
-    SelectField(Language.spoken.about(), axes, rotation.about, { turnAxisName(session, it) }, pick) { set(rotation.copy(about = it)) }
-    (rotation.about as? RotationAxis.Principal)?.let { through ->
-        XyzField(Language.spoken.through(), through.origin, expressionCheck(scope, Dimension.LENGTH)) { index, written ->
-            set(rotation.copy(about = through.copy(origin = through.origin.mapIndexed { at, old -> if (at == index) written else old })))
+    val principal = rotation.about as? RotationAxis.Principal
+    PickField(Language.spoken.axis(), turnAxisName(session, rotation.about), pick) {
+        Axis.entries.forEach { axis ->
+            val chosen = {
+                if (picking) view.pickingFace = null
+                set(rotation.copy(about = principal?.copy(axis = axis) ?: RotationAxis.Principal(axis)))
+            }
+            val tagged = Modifier.testTag("$AXIS_BUTTON:${axis.name}")
+            SquareButton(axis.name, tagged, selected = principal?.axis == axis, onClick = chosen) { tint ->
+                Text(axis.name, style = MaterialTheme.typography.labelLarge, color = tint)
+            }
+        }
+    }
+    principal?.let { through ->
+        XyzField(Language.spoken.through(), through.origin, expressionCheck(scope, Dimension.LENGTH)) { at, written ->
+            set(rotation.copy(about = through.copy(origin = through.origin.mapIndexed { place, old -> if (place == at) written else old })))
         }
     }
     NumberField(Language.spoken.angle(), rotation.angle, expressionCheck(scope, Dimension.ANGLE), { set(rotation.copy(angle = it)) })
 }
+
+/** Marks a face rotation's X, Y and Z buttons, by the axis. */
+const val AXIS_BUTTON = "axis-button"
 
 /** What [axis] is called in the inspector: the edge or the axis it was made about, X, Y or Z, or its construction line's name. */
 internal fun turnAxisName(session: Session, axis: RotationAxis): String = when (axis) {

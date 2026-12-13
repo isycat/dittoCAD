@@ -845,6 +845,12 @@ Already built, each held by its test:
   up at from below included, and the model hides it only where the model is nearer: GridPictureTest.
   Every other preference kept between runs (which sizes a face shows, when handles show, edge smoothing, selection
   through objects) is in Settings, View, and not in the menu (report 499): WindowContentTest, ViewSettingsTest.
+- **Show FPS** puts the frame rate at the viewport's top left, beside the left edge's panels, as ditto3D's viewport
+  shows it: the model's frames that reached the screen in the last half second, what each cost (on the desktop the
+  window's working time a frame and the GPU's time a picture; in the browser a frame's drawing time), and the way
+  frames are drawn, in small
+  accent mono text on a halo. It changes at most four times a second, only while frames are drawn, and nothing is
+  counted while it is hidden. Ctrl+Space and Settings, View switch it; kept between runs, on at first: FrameRateTest.
 - F12 (Report a bug) works from anywhere: whatever has the keyboard, a field being typed in too, in Preferences and
   the host's other dialogs, and the report opens over them (`PreferencesWindowTest`); only a keys page recording a new
   key takes it for itself.
@@ -1040,7 +1046,9 @@ too; ValueTextTest fails a file that draws text past them. A box shows an angle 
 takes both as typed; what is kept stays as typed, and a value left untouched is never taken anew for being shown
 otherwise. Every value's box draws its text at one size: a number too long for its box is never drawn smaller, it is
 shown rounded to the document's places, as the rest of the app shows it, and only past those, fewer places marked "…",
-the whole of it back as the box takes the keyboard (ValueFitTest). A name longer than its box reads from its start
+the whole of it back as the box takes the keyboard (ValueFitTest). That last is a box's guard, never a layout: a row
+gives every box the room its value needs at the document's places (see "A value or a name in an inspector is shown
+whole"). A name longer than its box reads from its start
 (InspectorLooksTest).
 
 **A value's box is as wide as its value, everywhere**. A value's box never fills
@@ -1207,11 +1215,17 @@ has a test:
   report 657). With no document in front, as on the start tab, it lists only what runs there: Save, Export, Print and
   the like are not shown, never shown greyed (AppMenuTest).
 
-- **A list of items, each deleted on its own** (reports 584, 672). A list has a heading (a face's "Face adjustments").
-  Each item is a bounded card, headed by its title in the title style (never grey caption text), with an icon alone
-  to delete it at the title's end, named Delete by its tooltip; its own rows follow inside the card, and cards stand a
-  clear gap apart, so where one ends and the next begins is plain. Every such list goes through `InspectorItem`
-  (ImportedSolidTest, FaceAttributeItemsTest).
+- **A list of items, each deleted on its own** (reports 584, 672; compact since 2026-12-13). A list has a heading (a
+  face's "Face adjustments"). Each item is a compact block a shade above the panel, with no outline and little inset,
+  headed by its title in the title style (never grey caption text), with an icon alone to delete it at the title's
+  end, named Delete by its tooltip; its own rows follow close inside it, and items stand a small gap apart, so where
+  one ends and the next begins is plain without the list taking the panel's room. Every such list goes through
+  `InspectorItem` (ImportedSolidTest, FaceAttributeItemsTest; FaceAdjustmentsFitTest holds the insets and the gap).
+- **A value or a name in an inspector is shown whole** (2026-12-13). Rows are laid out by measuring what they show,
+  never by fixed shares: a point's x, y and z stand beside the label where all three fit, else on the line under it
+  across the row, else each on its own line (`XyzField`); a select field's choice wraps onto another line rather than
+  end in "…" (`SelectField`). A tooltip is no substitute for a value cut short (FaceAdjustmentsFitTest, at three
+  widths).
 - **A section heading reads as one** (report 672). Every heading in a panel (`Heading`) is bold, in the accent, larger
   than any label, field or item title under it, with a rule above it, so where a section starts is plain wherever it
   stands. A heading's buttons (Parameters' +) go in its `actions`: on its words' line, centred on them, at its end,
@@ -1247,8 +1261,15 @@ has a test:
   Select all, works as the platform's does and is drawn in the app's menu colours (`PlatformMenus`), never white.
 - **One selector for one thing** (report 672). Choosing one of the part's things (a plane, an axis, a path) is one
   select field: it shows what is chosen, and its list holds every option, the chosen one ticked, and last, where the
-  thing can be picked on the model, "Pick ... on the model", after which the field says it waits. No button beside it,
-  and no row of pills for a choice of things (`SelectField`).
+  thing can be picked on the model, "Pick ... on the model", after which the field says it waits. What is chosen is
+  shown whole, on more lines where it is long. No button beside it, and no row of pills for a choice of things
+  (`SelectField`).
+- **A reference is picked where it is** (2026-12-13). A field that takes one thing of the model, as a face rotation's
+  Axis, is a pick field (`PickField`), as every CAD's selection box is: it shows what is picked, whole; a click on it
+  waits for the pick on the model, the field outlined in the accent and saying what it waits for (the heads-up place
+  says it too; no tool head is put above it, so nothing in the panel moves), and the pick, another click or Escape ends
+  that. Never a list to choose from. What has no place to click on the model, the model's X, Y and
+  Z, are buttons at the field's end (FaceAdjustmentsInspectorTest).
 - **A switch says what it does** (report 672). An on/off setting is a switch named for what on does ("Separate
   volumes"), with a tooltip saying it in a sentence, never a pair of pills whose words need explaining. It stands
   beside what it belongs to (Separate volumes right under a cut's Type) and only where it can do something: Separate

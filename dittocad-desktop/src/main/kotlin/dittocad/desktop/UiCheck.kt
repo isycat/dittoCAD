@@ -230,8 +230,11 @@ internal class UiRun(
     /** The files the window reads and writes, and the ones it watches. */
     val desktopFiles = DesktopFiles()
 
-    /** What hands the window's meshes to slicers: a check's own slicer is a program that ends once it has the file. */
-    val slicers = DesktopSlicers(sent = checkFolder("slicer").toFile())
+    /**
+     * What hands the window's meshes to slicers: a check's own slicer is a program that ends once it has the file, and no
+     * slicer installed on the machine is listed, so a check runs alike everywhere.
+     */
+    val slicers = DesktopSlicers(sent = checkFolder("slicer").toFile(), installed = { emptyList() })
     val workspace = Workspace(
         documentFiles = desktopFiles,
         evaluations = if (behind) EngineThread() else EvaluateNow,

@@ -62,6 +62,15 @@ class Viewing(private val preferences: Preferences) {
         }
     private var bloomOn: Boolean by mutableStateOf(preferences[BLOOM] != "off")
 
+    /** Whether the frame rate shows at the viewport's top left ([FrameRateReadout]); on at first; kept between runs as it is set. */
+    var fps: Boolean
+        get() = fpsOn
+        set(shown) {
+            fpsOn = shown
+            preferences[FPS] = if (shown) "on" else "off"
+        }
+    private var fpsOn: Boolean by mutableStateOf(preferences[FPS] != "off")
+
     /**
      * The grey black materials scatter light as, so a black part's faces still read by their turn to the lights: from
      * none to [BLACK_LEVEL_MOST]; [BLACK_LEVEL] at first; kept between runs as it is set.
@@ -229,6 +238,7 @@ class Viewing(private val preferences: Preferences) {
         const val ORBIT = "view.orbit"
         const val GRID = "view.grid"
         const val BLOOM = "view.bloom"
+        const val FPS = "view.fps"
         const val BLACK_LEVEL_KEY = "view.black-level"
         const val THROUGH = "view.selection-through"
         const val ORTHO_FACE_ON = "view.ortho-face-on"
@@ -409,6 +419,9 @@ fun Viewing.showBlackLevel(level: Float, parts: List<Session>) {
     blackLevel = level
     parts.forEach(::applyTo)
 }
+
+/** What Settings and the commands call the frame rate's readout. */
+val FPS_TITLE: String get() = Language.spoken.showFps()
 
 /** What Settings and the commands call the grey black materials scatter light as. */
 val BLACK_LEVEL_TITLE: String get() = Language.spoken.blackLevel()

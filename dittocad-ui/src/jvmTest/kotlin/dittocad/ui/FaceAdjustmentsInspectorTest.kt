@@ -10,8 +10,12 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
+import dittocad.kernel.blend.Blends
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.FaceName
+import dittocad.model.document.Axis
+import dittocad.model.document.BodyId
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLocation
@@ -21,6 +25,8 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RotationAxis
+import dittocad.model.document.rotationsHeld
+import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -78,6 +84,41 @@ class FaceAdjustmentsInspectorTest {
         Workspace(session).let { made -> setContent { DittoScreen(made) } }
         waitForIdle()
         onNode(hasText(FACE_ADJUSTMENTS), useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun theAxisIsPickedOnTheModelNeverChosenFromAList() = uiTest {
+        val session = Session(adjusted, "block")
+        session.view.select(Selection.Feature(FeatureId("F1")))
+        Workspace(session).let { made -> setContent { DittoScreen(made) } }
+        waitForIdle()
+        val axis = Language.spoken.axis()
+        onAllNodes(hasTestTag("$SELECT_FIELD:$axis"), useUnmergedTree = true).fetchSemanticsNodes().let { assertEquals(0, it.size) }
+        onAllNodes(hasText("About"), useUnmergedTree = true).fetchSemanticsNodes().let { assertEquals(0, it.size, "never \"About\"") }
+        onNode(hasTestTag("$PICK_FIELD:$axis"), useUnmergedTree = true).performClick()
+        waitForIdle()
+        assertEquals(FeatureId("F1"), session.view.pickingFace, "a click on the field waits for a pick on the model")
+        assertEquals(0, session.view.pickingAxisOf)
+        // A straight edge clicked becomes the axis.
+        val body = session.evaluation.solids.getValue(BodyId("F1"))
+        val edge = Blends.edgesBetween(body, FaceName("F1.top"), FaceName("F1.side1")).single()
+        session.axisPicked(FeatureId("F1"), 0, Pick.OnEdge(EdgeKey("F1", edge, setOf(FaceName("F1.top"), FaceName("F1.side1")))), null)
+        val picked = session.part.featureOrNull(FeatureId("F1"))!!.rotationsHeld.single().about
+        assertEquals(RotationAxis.Edge(EdgeReference(FaceReference("F1.side1"), FaceReference("F1.top"))), picked)
+        // X, Y and Z, with no place on the model, are buttons under its label.
+        waitForIdle()
+        assertNull(session.view.pickingFace, "the pick ends the wait")
+        onNode(hasTestTag("$AXIS_BUTTON:Y"), useUnmergedTree = true).performClick()
+        waitForIdle()
+        assertEquals(RotationAxis.Principal(Axis.Y), session.part.featureOrNull(FeatureId("F1"))!!.rotationsHeld.single().about)
+        // Waiting for a pick, a click on X takes X and ends the wait.
+        onNode(hasTestTag("$PICK_FIELD:$axis"), useUnmergedTree = true).performClick()
+        waitForIdle()
+        assertEquals(0, session.view.pickingAxisOf)
+        onNode(hasTestTag("$AXIS_BUTTON:X"), useUnmergedTree = true).performClick()
+        waitForIdle()
+        assertEquals(Axis.X, (session.part.featureOrNull(FeatureId("F1"))!!.rotationsHeld.single().about as RotationAxis.Principal).axis)
+        assertNull(session.view.pickingFace)
     }
 
     @Test

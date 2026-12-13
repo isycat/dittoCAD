@@ -233,6 +233,7 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
             }
         }
         AnchorSlotShown()
+        FrameRateShown(workspace, area, Modifier.align(Alignment.TopStart))
         // How tall what stands at an edge's end is there: the view cube and the action bar where they stand there.
         val anchoredAt = { side: PanelSide?, top: Boolean ->
             (if (cube.at(side, top)) CUBE_SIZE + PANEL_GAP else 0.dp) +
@@ -262,6 +263,43 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
         menuAt?.let { at -> ContextMenu(workspace, at) { menu(null) } }
     }
 }
+
+/**
+ * The frame rate's readout at the viewport's top left, beside what stands docked at the top of the left edge (its panels,
+ * and the view cube or the action bar where they are there) as ditto3D's stands beside its docked panels, while Show
+ * FPS is on and the GPU counts its frames. Where they stand is read from [area] as the readout is placed, so a panel
+ * resized or moved moves it without composing anything again; the status at the edge's foot is not among them.
+ */
+@Composable
+private fun FrameRateShown(workspace: Workspace, area: PanelArea, modifier: Modifier) {
+    val rate = (workspace.modelDrawing as? ModelSurface)?.frameRate ?: return
+    val shown = workspace.viewing.fps
+    SideEffect { rate.shown = shown }
+    if (!shown) return
+    FrameRateReadout(
+        rate,
+        modifier.offset {
+            val docked = area.over.filterKeys { key ->
+                when (key) {
+                    is Panel -> workspace.panels[key].let { it.side == PanelSide.LEFT && it.at == null }
+                    Docked.CUBE -> workspace.places.cube.at(PanelSide.LEFT, true)
+                    Docked.BAR -> workspace.places.bar.at(PanelSide.LEFT, true)
+                    else -> false
+                }
+            }.values.maxOfOrNull { it.right - area.origin.x }
+            val inset = docked?.let { it.roundToInt() + PANEL_GAP.roundToPx() } ?: FPS_EDGE.roundToPx()
+            IntOffset(inset + FPS_INSET.roundToPx(), FPS_TOP.roundToPx())
+        }.testTag(FPS_READOUT),
+    )
+}
+
+/** Marks the frame rate's readout. */
+const val FPS_READOUT = "fps-readout"
+
+// Where the readout stands, as in ditto3D: past the edge's panels, or this far from the edge without any.
+private val FPS_EDGE = 12.dp
+private val FPS_INSET = 10.dp
+private val FPS_TOP = 12.dp
 
 /**
  * Where editing is, at the top of the viewport, while an element is edited in place or one part of several is: the

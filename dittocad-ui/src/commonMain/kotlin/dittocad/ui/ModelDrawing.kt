@@ -30,6 +30,9 @@ interface ModelSurface : ModelDrawing {
     /** Places the surface the model is shown on; what the viewport draws is drawn over it. */
     @Composable
     fun Host(modifier: Modifier)
+
+    /** How fast the surface presents frames, where it counts them: what Show FPS shows at the viewport's top left. */
+    val frameRate: FrameRate? get() = null
 }
 
 /** The GPU's drawing of the model, or null where the viewport paints it. */

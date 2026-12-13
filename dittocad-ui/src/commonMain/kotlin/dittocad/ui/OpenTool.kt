@@ -86,6 +86,13 @@ sealed interface OpenTool {
         override val applies = false
     }
 
+    /** A face rotation's Axis field waiting for a straight edge, a round face or a construction line clicked. */
+    data object PickAxis : OpenTool {
+        override val title get() = Language.spoken.pickAnAxis()
+        override val says get() = PICK_AXIS_LINE
+        override val applies = false
+    }
+
     /**
      * A feature open in its own context, as a fillet is as it is made: each edge, face or volume clicked is added to it
      * or taken from it until it is applied, kept as it is now, or cancelled, all done in it taken back.
@@ -114,6 +121,7 @@ sealed interface OpenTool {
 internal fun Session.openTool(): OpenTool? = view.tool?.let(OpenTool::Move) ?: view.cut?.let(OpenTool::Cut)
     ?: view.construct?.let(OpenTool::Construct) ?: view.waiting?.let(OpenTool::Awaiting) ?: when {
     view.reaching != null -> OpenTool.Reach
+    view.pickingFace != null && view.pickingAxisOf != null -> OpenTool.PickAxis
     view.pickingFace != null && view.pickingFace != view.inContext?.feature -> OpenTool.PickFace
     view.pickingCurves != null && view.pickingCurves?.feature != view.inContext?.feature -> OpenTool.PickCurves
     view.sketch.feature == null -> view.inContext?.let { part.featureOrNull(it.feature) }?.let { OpenTool.Operation(it) }
@@ -149,7 +157,7 @@ internal val Session.toolOpen: Boolean get() = inTool || openTool() is OpenTool.
 
 /** Whether what is open only waits for a pick on the model, a handle's reach, a face or a path: ended by a step back. */
 internal val Session.waitsForPick: Boolean get() = openTool().let {
-    it == OpenTool.Reach || it == OpenTool.PickFace || it == OpenTool.PickCurves || it is OpenTool.Awaiting
+    it == OpenTool.Reach || it == OpenTool.PickFace || it == OpenTool.PickAxis || it == OpenTool.PickCurves || it is OpenTool.Awaiting
 }
 
 /**
@@ -189,7 +197,7 @@ fun Session.cancelTool() {
         is OpenTool.Awaiting -> cancelWaiting()
         is OpenTool.Operation -> cancelOperation()
         OpenTool.Reach -> view.reaching = null
-        OpenTool.PickFace -> {
+        OpenTool.PickFace, OpenTool.PickAxis -> {
             view.pickingFace = null
             view.pickingInput = null
         }
@@ -311,7 +319,7 @@ internal data class ToolButtonLook(val word: String, val tip: String, val main: 
 /** Apply's and Cancel's looks for [tool], the keys [keys] finds for each in the tooltip alone. */
 internal fun toolButtons(tool: OpenTool, keys: (String) -> String?): Pair<ToolButtonLook, ToolButtonLook> {
     // A pick waited for is let go of by a step back; a tool that changes the document is cancelled whole.
-    val waitsOnly = tool == OpenTool.Reach || tool == OpenTool.PickFace || tool == OpenTool.PickCurves
+    val waitsOnly = tool == OpenTool.Reach || tool == OpenTool.PickFace || tool == OpenTool.PickAxis || tool == OpenTool.PickCurves
     val cancelKeys = if (waitsOnly) Commands.BACK else MoveCommands.TOOL_CANCEL
     return ToolButtonLook(APPLY, withKeys(APPLY, keys(MoveCommands.TOOL_APPLY)), main = true) to
         ToolButtonLook(CANCEL, withKeys(CANCEL, keys(cancelKeys)), main = false)

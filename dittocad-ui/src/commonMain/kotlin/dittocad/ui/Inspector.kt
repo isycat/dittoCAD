@@ -264,7 +264,8 @@ private fun Inspected(session: Session, selection: Selection) {
                 CutToolInspector(session, open.tool)
                 return@HintedColumn
             }
-            null -> Unit
+            // A face rotation's Axis field waits in place, outlined and saying what it waits for: no head pushes it away.
+            null, OpenTool.PickAxis -> Unit
             is OpenTool.Construct -> {
                 ToolHead(session, open)
                 ConstructWayField(session, open.tool)

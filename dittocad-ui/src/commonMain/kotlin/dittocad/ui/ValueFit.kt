@@ -21,6 +21,9 @@ internal fun fitValue(text: String, style: TextStyle, room: Int, measurer: TextM
     return shortenings(text, places).firstOrNull(::fits) ?: shortenings(text, places).lastOrNull()
 }
 
+/** [text] as a value's box shows it whole: a plain number rounded to the document's [places] where it has more. */
+internal fun shownAt(text: String, places: Int): String = shortenings(text, places).firstOrNull()?.takeIf { '…' !in it } ?: text
+
 /**
  * [text], a plain number with or without its unit, rounded to the document's [places] where it has more, then to fewer
  * and fewer decimals, then, for one too long even whole, to fewer and fewer figures written with its power of ten; each

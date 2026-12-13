@@ -54,6 +54,7 @@ fun HeadsUp(session: Session, modifier: Modifier, told: (Notice) -> Unit = {}) {
                     ?: view.replacingLink?.let { gone ->
                         Language.spoken.theFaceToFollowInPlace(Names.ofFace(session.part, gone.made, session.evaluation))
                     }
+                    ?: view.pickingAxisOf?.let { PICK_AXIS_LINE }
                     ?: when (session.part.featureOrNull(view.pickingFace)?.definition) {
                         is MirrorFeature -> MIRROR_IN_FACE
                         is PlaneCutFeature -> CUT_WITH_FACE

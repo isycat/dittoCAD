@@ -281,3 +281,15 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
   never had, depends on the pick, and refuses where the whole chain always heals, since its sharp edges stood before
   the fillet. It agrees with deleting a Fillet element, which takes its chain off whole (decision 22). A deliberate
   partial removal would be a gesture of its own, not plain Delete.
+
+## 2026-12-13
+
+### Decided by the owner, 2026-12-13
+
+- **A Draft's neutral plane may be any plane or flat face.** Until now a Draft element could name only XY, XZ or YZ
+  through a point as its neutral plane. It may now name any plane element or any flat face of the solid, with the pull
+  along that plane's normal. This changes what a Draft
+  element stores (an attribute of the same element, with a format bump and an upgrade for older files); it adds no
+  element kind. A face or plane named this way is read through the same reference and link mechanism every other
+  dependency uses, so the Draft follows it when it moves. Model rules it complies with: elements have attributes and
+  no operation is stored; one link mechanism for dependencies. Work: OWN-10.
