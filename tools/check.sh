@@ -4,7 +4,8 @@
 # when the kernel's own code changed, the kernel gate and the face recount. Green: push.
 #   tools/check.sh                what this branch changed (committed or not)
 #   tools/check.sh --full         everything: lint unitTests wasmTests, the desktop snapshot, the optimised site, the
-#                                 kernel gate and the face recount; the daily check of dev
+#                                 kernel gate and the face recount; the daily check of dev, in three Gradle runs (compile
+#                                 and lint, JVM tests, V8 tests) with the daemons stopped between them
 #   --dry-run shows what it would run; --since <commit> checks what changed since that commit; --workers N sets Gradle's
 #   workers (default gradle.properties' two: a 16 GB container ran out of memory at four)
 # A change to the build itself checks every module, a moved submodule the modules
@@ -33,8 +34,14 @@ for script in dittocad-*/build.gradle.kts; do
 done
 
 kernel=0
+stages=()
 if [ "$full" -eq 1 ]; then
-  tasks=(lint unitTests wasmTests :dittocad-desktop:snapshot :dittocad-web:site)
+  # Three Gradle runs, the daemons stopped between them, so the compilers and the tests never hold memory at once: run as
+  # one, the Gradle daemon (4 GB), the Kotlin daemon (6 GB), two test JVMs and d8 (4 GB) together ran a 15 GB container
+  # out of memory three days running (2026-12-12 to 12-14), and the kernel killed the Gradle daemon. The first run
+  # compiles everything and lints, the second runs the JVM tests and the third the V8 tests, both with nothing to compile.
+  tasks=(lint :dittocad-desktop:snapshot :dittocad-web:site testClasses jvmTestClasses compileTestDevelopmentExecutableKotlinWasmJs)
+  stages=(unitTests wasmTests)
   kernel=1
 else
   git fetch -q origin dev
@@ -103,6 +110,7 @@ gradleArgs=(--console=plain --continue)
 [ "$full" -eq 0 ] && gradleArgs+=(-PlandingCheck)
 if [ "$dry" -eq 1 ]; then
   [ "${#tasks[@]}" -gt 0 ] && say "would run ./gradlew ${gradleArgs[*]} ${tasks[*]}"
+  for stage in "${stages[@]}"; do say "then, the daemons stopped, ./gradlew ${gradleArgs[*]} $stage"; done
   [ "$kernel" -eq 1 ] && say "would run tools/kernel-gate.sh and tools/face-recount.sh"
   say "would run tools/check-submodules.sh"
   exit 0
@@ -119,11 +127,31 @@ log=build/check.log
 mkdir -p build
 : > "$log"
 started=$(mktemp)
+# One Gradle run of [tasks], appended to the log; red unless it ends BUILD SUCCESSFUL.
+gradle() {
+  local before ran=0
+  before=$(wc -l < "$log")
+  say "./gradlew ${gradleArgs[*]} $*, log in $log"
+  ./gradlew "${gradleArgs[@]}" "$@" >> "$log" 2>&1 || ran=1
+  tail -n +"$((before + 1))" "$log" | grep -q '^BUILD SUCCESSFUL' || ran=1
+  [ "$ran" -eq 0 ] || { status=1; tail -n +"$((before + 1))" "$log" | grep -A6 'What went wrong'; }
+}
+
+# Stops this build's Gradle daemon and the Kotlin daemon it started, freeing their memory before the next run.
+stopDaemons() {
+  ./gradlew --stop >> "$log" 2>&1
+  local daemon='org.jetbrains.kotlin.daemon.KotlinCompileDaemon' tries=0
+  pkill -f "$daemon" 2>/dev/null
+  while pgrep -f "$daemon" > /dev/null && [ "$tries" -lt 30 ]; do sleep 1; tries=$((tries + 1)); done
+  pkill -9 -f "$daemon" 2>/dev/null
+}
+
 if [ "${#tasks[@]}" -gt 0 ]; then
-  say "./gradlew ${gradleArgs[*]} ${tasks[*]}, log in $log"
-  ./gradlew "${gradleArgs[@]}" "${tasks[@]}" >> "$log" 2>&1 || status=1
-  grep -q '^BUILD SUCCESSFUL' "$log" || status=1
-  [ "$status" -eq 0 ] || grep -A6 'What went wrong' "$log"
+  gradle "${tasks[@]}"
+  for stage in "${stages[@]}"; do
+    stopDaemons
+    gradle "$stage"
+  done
 fi
 
 if [ "$kernel" -eq 1 ]; then

@@ -139,7 +139,7 @@ class FrameRate(private val path: String) {
                 Language.spoken.fpsReadoutShown(fps.toString(), window?.let(::ms) ?: UNKNOWN, gpu?.let(::ms) ?: UNKNOWN, path)
             }
 
-        private fun ms(tenths: Int) = "${tenths / 10}.${tenths % 10}"
+        private fun ms(tenths: Int) = "${tenths / TENTHS_PER_MS}.${tenths % TENTHS_PER_MS}"
     }
 
     private companion object {
@@ -148,6 +148,7 @@ class FrameRate(private val path: String) {
         const val PUBLISH_INTERVAL_NANOS = 250_000_000L
         const val NANOS_PER_SECOND = 1_000_000_000.0
         const val NANOS_PER_TENTH_MS = 100_000.0
+        const val TENTHS_PER_MS = 10
         const val MIN_SPAN_SECONDS = 0.001
         const val EMA_KEEP = 0.85
         const val EMA_NEW = 0.15

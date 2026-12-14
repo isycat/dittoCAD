@@ -311,6 +311,8 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   exporting, importing and choosing a directory. Never "dialog", "file browser", "explorer", "chooser" in a label.
 - **location**: where a file or directory is on the computer (`D:\parts\lid.step`), as the file picker's location
   shows it and takes it typed or pasted. Never "path", which is what a sweep follows, nor "address".
+- **Choose a file on this computer**: in the browser's app, Open's button for the browser's own file picker; files
+  saved by the browser's app are **kept in this browser**. Never "upload", "browse", "local storage".
 - **places**: the side of the file picker: home and its usual directories, the drives, network drives and volumes.
 - **Choose directory**: the file picker's main button when it asks for a directory. Never "Choose folder", "Select
   folder", "Pick folder".

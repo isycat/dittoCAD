@@ -28,13 +28,13 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 import org.w3c.dom.HTMLCanvasElement
 import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.milliseconds
 
 /** The id of the canvas the GPU draws the model on. */
 private const val CANVAS = "dittocad-model"
 
-/** How the frame rate's readout names this way of drawing, and the nanoseconds in a millisecond of the page's clock. */
+/** How the frame rate's readout names this way of drawing. */
 private const val PATH = "WebGPU"
-private const val NANOS_PER_MS = 1_000_000.0
 
 /** The canvas's attribute that counts the frames presented. */
 private const val PRESENTS = "data-presents"
@@ -186,7 +186,9 @@ internal class WebSurface : ModelSurface {
         made.renderOnce(time)
         presented = FrameKey(frame)
         presents++
-        window.performance.now().let { end -> frameRate.record((end * NANOS_PER_MS).toLong(), ((end - began) * NANOS_PER_MS).toLong()) }
+        window.performance.now().let { end ->
+            frameRate.record(end.milliseconds.inWholeNanoseconds, (end - began).milliseconds.inWholeNanoseconds)
+        }
         // The first frame of a scene to reach the page is told to the interface.
         if (frame.scene !== scene) {
             scene = frame.scene

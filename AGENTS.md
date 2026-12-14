@@ -149,7 +149,8 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
   (deploys excepted while they are building).
 - One check per batch: commits in the same area share one `tools/check.sh` run and one push, not one each.
 - The daily check, `tools/check.sh --full` on `dev` in the cloud, runs everything else once a day: every module, the
-  V8 tests, `config/daily-tests.txt`, the optimised site. A failure there is fixed like any failing test.
+  V8 tests, `config/daily-tests.txt`, the optimised site, in three Gradle runs with the daemons stopped between them
+  (compile and lint, JVM tests, V8 tests) so a 15 GB container holds it. A failure there is fixed like any failing test.
 - A test that counts the bytes its thread allocates is tagged with its module's `@Alone`: the build runs each such class
   after the rest, in a JVM of its own, since the tests before it change what the JIT compiles. The build fails a test
   that reads allocated bytes without it.

@@ -41,10 +41,10 @@ class WindowsSlicers(private val registry: Registry = WindowsRegistry, private v
         val iconProgram = icon?.let { program -> (known(program) ?: named)?.let { it to program } }
         val folders = listOfNotNull(
             registry.value(at, "InstallLocation")?.trim('"', ' ')?.takeIf { it.isNotEmpty() },
-            iconFile?.let { File(it).parent },
-            registry.value(at, "UninstallString")?.let { programsIn(it).firstOrNull() }?.let { File(it).parent },
+            iconFile?.let(::folderOf),
+            registry.value(at, "UninstallString")?.let { programsIn(it).firstOrNull() }?.let(::folderOf),
         ).distinct()
-        val inFolders = named?.let { slicer -> folders.flatMap { folder -> slicer.windows.map { slicer to File(folder, it).path } } }
+        val inFolders = named?.let { slicer -> folders.flatMap { folder -> slicer.windows.map { slicer to inFolder(folder, it) } } }
         return listOfNotNull(iconProgram) + inFolders.orEmpty()
     }
 
@@ -87,6 +87,12 @@ class WindowsSlicers(private val registry: Registry = WindowsRegistry, private v
 
     /** The file a programs list's icon is in, as `C:\…\slicer.exe,0` or `C:\…\slicer.ico`. */
     private fun iconFile(icon: String): String = expanded(icon).trim().trim('"').replace(Regex(""",\s*-?\d+$"""), "").trim('"')
+
+    /** The folder a Windows [path] is in, read as Windows reads it on any system, or null where it names none. */
+    private fun folderOf(path: String): String? = path.substringBeforeLast('\\', "").takeIf { it.isNotEmpty() }
+
+    /** The Windows path of [file] in [folder], one `\` between them however the folder ends. */
+    private fun inFolder(folder: String, file: String): String = "${folder.trimEnd('\\', '/')}\\$file"
 
     /** The programs a command names: each `X:\…\name.exe`, quoted or not. */
     private fun programsIn(command: String): List<String> = PROGRAM.findAll(expanded(command)).map { it.value.trim() }.toList()
