@@ -9,6 +9,7 @@ import dittocad.model.document.Part
 import dittocad.model.document.PartId
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
+import dittocad.model.evaluation.sourceOf
 import dittocad.model.exchange.StepDocuments
 import java.io.File
 import java.util.concurrent.Executors
@@ -77,9 +78,9 @@ internal class Running(val document: Document, val evaluator: Evaluator, val lim
 
     private val bases = HashMap<PartId, Evaluation>()
 
-    /** The case made, each part evaluated once, as its line. */
+    /** A linked instance reads the source's features, so the case edits and evaluates that same source. */
     fun line(case: FaceMoveCorpus.Case): List<Any> {
-        val part = byName[case.part]?.firstOrNull()
+        val part = byName[case.part]?.firstOrNull()?.let { document.part(document.sourceOf(it.id)) }
         val base = part?.let { bases.getOrPut(it.id) { evaluator.evaluate(document, it.id) } }
         val found = base?.bodies?.values?.asSequence()?.map { it.laidOut() }
             ?.firstNotNullOfOrNull { body -> body.faceNamed(FaceName(case.face))?.let { body to it } }
