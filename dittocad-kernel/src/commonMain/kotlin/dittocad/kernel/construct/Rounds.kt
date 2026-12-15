@@ -435,7 +435,8 @@ object Rounds {
                 .any { BallAnew.sphereOf(it) != null }
         }
         val wedged = { if (ended) null else outcomeOf { Wedges.removed(body, rounds, tolerance) }.orNull() }
-        return closed.orNull() ?: wedged() ?: closed.orFail()
+        // Fillets the faces round them cannot be carried across come off where their sides' surfaces meet again.
+        return closed.orNull() ?: RingRounds.removed(body, closing, rounds, tolerance) ?: wedged() ?: closed.orFail()
     }
 
     /** What [cut] leaves of the chain closed as any fillet's faces are, along the rails its fillets have on what the cut left. */

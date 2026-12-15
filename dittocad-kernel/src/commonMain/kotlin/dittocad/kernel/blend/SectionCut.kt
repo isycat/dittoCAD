@@ -290,16 +290,19 @@ internal class SectionCut private constructor(
      * a straight edge's cut does ([pastEnd]). Kept, as a straight edge's is, to its own side of each flat face a blend of
      * the chain has grown past.
      */
-    private fun chainCutter(chain: List<Wedge>): Body {
+    private fun Body.lessChain(chain: List<Wedge>): Body {
         val pieces = chain.map {
             it.varying
                 ?: if (it.edge.curve is Line) VaryingSection.straight(it, radius) else turned(it, radius, name, tolerance)
         }
         val closed = closesOnItself(chain)
         val ends = if (closed) null else endedOnRounds(body, chain, pieces, endsPast(chain, pieces, ::pastEnd), tolerance)
-        val cutter = ChainCut(pieces, chain.map(::blendName), closed, ends, tolerance).cutter()
-        return chain.flatMap(::overrun).distinct().fold(cutter) { left, face ->
-            made(Booleans.intersect(left, sideOf(face, left, chain.first()), tolerance))
+        return body.cutToRim(chain, pieces, ends, tolerance) { span ->
+            val cutter = ChainCut(pieces, chain.map(::blendName), closed, span, tolerance).cutter()
+            val clipped = chain.flatMap(::overrun).distinct().fold(cutter) { left, face ->
+                made(Booleans.intersect(left, sideOf(face, left, chain.first()), tolerance))
+            }
+            less(clipped)
         }
     }
 
@@ -485,7 +488,7 @@ internal class SectionCut private constructor(
         val balled = corners.entries.fold(body) { cut, (vertex, three) -> cut.less(cornerCutter(vertex, three)) }
         val arced = wedges.filter { isBallArc(it, radius, tolerance) }.fold(balled) { cut, arc -> cut.less(arcCutter(arc)) }
         val coned = wedges.filter(::isConeArc).fold(arced) { cut, arc -> cut.less(coneCutter(arc)) }
-        val cornered = chains.fold(coned) { cut, chain -> cut.less(chainCutter(chain)) }
+        val cornered = chains.fold(coned) { cut, chain -> cut.lessChain(chain) }
         // Whole rims first, their rings together; then each line's pieces and the arcs between straight edges.
         val (rims, rest) = runs.partition { pieces -> pieces.first().edge.curve is Circle && !pieces.all(::runsOnBothWays) }
         val ringed = lessRings(cornered, rims)

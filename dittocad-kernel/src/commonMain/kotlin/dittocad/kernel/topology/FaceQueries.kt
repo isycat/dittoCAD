@@ -161,7 +161,7 @@ internal fun Face.boxFrom(rim: Aabb): Aabb = when (val shape = surface) {
  * points that draw it where they all lie on it. Gauged at points along it, it is sought on between the two either side
  * of the furthest ([furthestOff]). A fitted curve passes through the points it was fitted to, where its pieces meet, and between them wanders off the surface and back as often as its degree lets it: a screw head's
  * edge of degree 10 lay 0.14 µm off its sphere at its pieces' middles and 2.1 µm between. A file's line a few degrees
- * of a micron askew of its wall lies furthest off at its ends, nothing at its middle.
+ * of a micron askew of its wall lies furthest off at its ends, nothing at its middle; a file's arc, between ([analyticStray]).
  */
 internal fun straysOf(face: Face): Map<Edge, Double> = if (face.surface.splineBase != null) {
     face.rim.strays
@@ -179,11 +179,42 @@ internal fun straysOf(face: Face): Map<Edge, Double> = if (face.surface.splineBa
                     }
                 }
             }
-                ?: listOf(edge.start, (edge.start + edge.end) / 2, edge.end).maxOf {
-                    abs(face.surface.signedDistance(edge.curve.point(it)))
-                }
+                ?: analyticStray(edge, face.surface)
         gauged
     }
+}
+
+/**
+ * How far [edge], drawn by a curve not fitted to points, strays from [surface]: gauged at its ends and middle, and for a
+ * circle or ellipse that does not keep its distance all round ([keepsItsStray]), sought between each two of them too
+ * ([furthestOff]). A file writes where a plane cuts a cone as an arc through three of its points: it lies on the cone
+ * there and strays between, once each side of the middle. A curve traced along where two surfaces meet is held to them
+ * as it was traced, at its own points.
+ */
+private fun analyticStray(edge: Edge, surface: Surface): Double {
+    val middle = (edge.start + edge.end) / 2
+    val gauge = { t: Double -> abs(surface.signedDistance(edge.curve.point(t))) }
+    val ends = listOf(edge.start, middle, edge.end)
+    if ((edge.curve !is Circle && edge.curve !is Ellipse) || keepsItsStray(edge.curve, surface)) return ends.maxOf(gauge)
+    return maxOf(
+        furthestOff(listOf(edge.start, (edge.start + middle) / 2, middle), gauge),
+        furthestOff(listOf(middle, (middle + edge.end) / 2, edge.end), gauge),
+    )
+}
+
+/** Whether [curve] keeps its distance from [surface] all round: a circle round the surface's axis. */
+private fun keepsItsStray(curve: Curve, surface: Surface): Boolean {
+    val round = curve as? Circle ?: return false
+    val axis = when (surface) {
+        is Plane -> surface.frame
+        is Cylinder -> surface.frame
+        is Cone -> surface.frame
+        is Sphere -> surface.frame
+        is Torus -> surface.frame
+        else -> return false
+    }
+    val sameAxis = (axis.z cross round.frame.z).length <= Tolerance.DEFAULT.angular
+    return sameAxis && (surface is Plane || ((round.frame.origin - axis.origin) cross axis.z).length <= Tolerance.DEFAULT.linear)
 }
 
 /** The control points that draw the curve from [from] to [to]: with positive weights, it lies within their hull. */
@@ -256,8 +287,11 @@ internal fun Face.holds(p: Vec3, tolerance: Tolerance): Boolean {
     if (isWhole) return true
     if (tiled) return tiles.any { it.locate(p, tolerance) != Containment.OUTSIDE }
     val uv = surface.parameters(p)
-    // A set-back corner's face is its whole patch.
-    (surface as? SetbackPatch)?.let { return it.inside(uv) }
+    when (val patch = surface) {
+        is Pipe -> inBallSection(p, uv.x, patch)
+        is SetbackPatch -> patch.inside(uv)
+        else -> null
+    }?.let { return it }
     surface.splineBase?.let { base ->
         // A curve traced along one smooth piece of it runs on past a crease, off the surface: no point of that is in the face.
         val off = p - surface.point(uv)

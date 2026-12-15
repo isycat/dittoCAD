@@ -534,11 +534,21 @@ private fun requireOn(edge: Edge, point: Vec3, near: Double) {
  * Where [contact], a blend's on the face its edge's end runs on smoothly from, meets [line], the edge that face and the
  * one it runs on into touch along: the contact only touches that next face, there, and no crossing of the two is there
  * to find. Found from [near] by going to the nearest point of each in turn, and no further off the line than [tolerance]
- * allows: a file's faces touch only as nearly as it fits them.
+ * allows: a file's faces touch only as nearly as it fits them. Where the two meet at a shallow angle each such step
+ * closes in by only a little, the same share each time, so every two steps are carried on to where they lead.
  */
 internal fun meetingNear(contact: Curve, line: Curve, near: Vec3, tolerance: Tolerance): Vec3 {
-    val found = (0 until MEETING_STEPS).fold(near) { at, _ -> contact.point(contact.parameter(line.point(line.parameter(at)))) }
-    val off = line.point(line.parameter(found)).distanceTo(found)
+    val offOf = { s: Double -> contact.point(s).let { line.point(line.parameter(it)).distanceTo(it) } }
+    val step = { s: Double -> contact.parameter(line.point(line.parameter(contact.point(s)))) }
+    val onward = { s: Double ->
+        val (once, twice) = step(s).let { it to step(it) }
+        val turn = (twice - once) - (once - s)
+        val led = if (turn != 0.0) twice - (twice - once) * (twice - once) / turn else twice
+        (if (led.isFinite() && offOf(led) < offOf(twice)) led else twice).takeIf { it != s }
+    }
+    val at = generateSequence(contact.parameter(line.point(line.parameter(near))), onward).take(MEETING_STEPS + 1).last()
+    val found = contact.point(at)
+    val off = offOf(at)
     if (off > tolerance.linear) failShort(NOT_REACHING, off, listOf(near))
     return found
 }

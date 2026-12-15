@@ -195,13 +195,10 @@ internal class ChainCut(
     /** What the blend is called in a message. */
     private val kind: String get() = if (pieces.first().radius != null) "fillet" else "chamfer"
 
-    /**
-     * The cutter at the one lift that clears every section's corner. Refused where its sides fold, or where two
-     * stretches' sections do not meet where one runs on into the next.
-     */
+    /** The cutter keeps each side's lift through the chain. */
     fun cutter(): Body {
         val lift = lift()
-        val curves = stretches.map { curves(it, it.piece.lifted(lift, it.low..it.high)) }
+        val curves = stretches.map { curves(it, lifted(it, lift)) }
         requireMeeting(curves)
         // The chain's sections: where it starts, between each two stretches, and where it ends.
         val (first, last) = stretches.first() to stretches.last()
@@ -242,25 +239,53 @@ internal class ChainCut(
         return listOf(start, end).map { (plane, edges, name) -> Face(plane, true, listOf(closedLoop(edges, plane, true)), name) }
     }
 
-    /**
-     * The lift at which every section's far side passes beyond the corner the two faces' tangents make in it by a quarter
-     * of the blend's size, and no less than that size: each side, square to the chord, then leaves both faces and the
-     * cutter holds the whole corner the blend takes off. Refused where a side does not leave its face, where the lifted
-     * curve runs back along its contact, as past a hollow rounded more tightly than the lift, or where the faces turn so
-     * far towards each other that their tangents do not cross ahead of the chord.
-     */
-    private fun lift(): Double {
+    /** Equal lifts keep the far side parallel to the chord unless a tight hollow folds a side back. */
+    private fun lift(): Pair<Double, Double> {
         val lift = stretches.maxOf { stretch -> samples(stretch).maxOf { t -> reach(stretch, t) } }.coerceAtLeast(pieces.maxOf { it.size })
         val leaves = lift.isFinite() && stretches.all { stretch ->
             val lifted = stretch.piece.lifted(lift, stretch.low..stretch.high)
             samples(stretch).all { t -> leaves(stretch, t, lifted) }
         }
-        return lift.takeIf { leaves } ?: fail(
+        if (leaves) return lift to lift
+        val separate = lift.takeIf { it.isFinite() && pieces.all { piece -> piece.radius != null } }?.let(::separateLifts)
+        return separate?.takeIf { heights ->
+            stretches.all { stretch ->
+                val lifted = lifted(stretch, heights)
+                samples(stretch).all { t -> leaves(stretch, t, lifted) }
+            }
+        } ?: fail(
             FailureKind.UNSUPPORTED_GEOMETRY,
             "the faces beside the edges turn so far towards each other that the $kind's section cannot be carried along them",
             pieces.map { it.edge.midpoint },
             pieces.flatMap { listOf(it.first.name, it.second.name) }.distinct(),
         )
+    }
+
+    private fun lifted(stretch: Stretch, heights: Pair<Double, Double>): Pair<Curve, Curve> {
+        val (a, b) = if (stretch.swapped) heights.second to heights.first else heights
+        val span = stretch.low..stretch.high
+        val first = stretch.piece.lifted(a, span)
+        return if (a == b) first else first.first to stretch.piece.lifted(b, span).second
+    }
+
+    private fun separateLifts(mean: Double): Pair<Double, Double>? {
+        // The circle's tangents meet over the chord midpoint, where the lifts average to the required clearance.
+        val total = 2 * mean
+        val limits = stretches.map { stretch ->
+            val sides = curves(stretch, stretch.piece.lifted(1.0, stretch.low..stretch.high))
+            val span = samples(stretch)
+            span.minOf { foldAt(sides.first(), sides[1], it) } to span.minOf { foldAt(sides.last(), sides[2], it) }
+        }
+        val low = maxOf(0.0, total - limits.minOf { it.second })
+        val high = minOf(total, limits.minOf { it.first })
+        val left = (low + high) / 2
+        return if (low < high) left to total - left else null
+    }
+
+    private fun foldAt(contact: Curve, lifted: Curve, t: Double): Double {
+        val along = contact.derivative(t)
+        val change = along dot (lifted.derivative(t) - along)
+        return if (change < 0.0) -(along dot along) / change else Double.POSITIVE_INFINITY
     }
 
     /** The parameters of [stretch] its sections are checked at, evenly spread. */

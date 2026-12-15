@@ -3,6 +3,8 @@ package dittocad.kernel.construct
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.orFail
+import dittocad.kernel.geometry.BSplineCurve
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
@@ -10,6 +12,8 @@ import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.clamped
+import dittocad.kernel.geometry.runOnPastBorders
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -17,7 +21,9 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.Vertex
 import kotlin.math.PI
 import kotlin.math.abs
 
@@ -162,12 +168,61 @@ internal class MoveSupports(
                 }
             }
             is Cone -> coneSheet(surface, centre, span, wall.name.value)
+            is BSplineSurface -> return splineSheet(wall, surface, span)
             else -> null
         } ?: return null
         val p = wall.edges.first().midpoint
         // On the wall's own surface, its outline running the way the wall's does.
         val loops = if ((made.normalAt(p) dot wall.normalAt(p)) > 0.0) made.loops else made.loops.map { it.reversed() }
         return Face(wall.surface, wall.forward, loops, made.name, made.origins)
+    }
+
+    /**
+     * The wall's spline run on [span] past each border, a face over the whole of it bounded by its four borders and
+     * running as the wall does: a tube where it closes round one way; null where it closes round both ways or a border
+     * closes to a point.
+     */
+    private fun splineSheet(wall: Face, surface: BSplineSurface, span: Double): Face? {
+        val run = surface.runOnPastBorders(span, tolerance).clamped()
+        val net = run.net
+        val alongU = { j: Int, from: Vertex, to: Vertex ->
+            val curve = BSplineCurve(run.degreeU, run.knotsU, net.map { it[j] }, run.weights?.map { it[j] })
+            Edge(curve, run.knotsU.first(), run.knotsU.last(), from, to)
+        }
+        val alongV = { i: Int, from: Vertex, to: Vertex ->
+            val curve = BSplineCurve(run.degreeV, run.knotsV, net[i], run.weights?.get(i))
+            Edge(curve, run.knotsV.first(), run.knotsV.last(), from, to)
+        }
+        val loops = when {
+            run.periodU != null && run.periodV != null -> return null
+            // A tube round u: its two rims, the first along u and the last back against it.
+            run.periodU != null -> listOf(
+                Loop(listOf(Coedge(Vertex(net.first().first()).let { alongU(0, it, it) }, true))),
+                Loop(listOf(Coedge(Vertex(net.first().last()).let { alongU(net.first().lastIndex, it, it) }, false))),
+            )
+            run.periodV != null -> listOf(
+                Loop(listOf(Coedge(Vertex(net.last().first()).let { alongV(net.lastIndex, it, it) }, true))),
+                Loop(listOf(Coedge(Vertex(net.first().first()).let { alongV(0, it, it) }, false))),
+            )
+            else -> {
+                val corners = listOf(net.first().first(), net.last().first(), net.last().last(), net.first().last())
+                if (corners.indices.any { corners[it].distanceTo(corners[(it + 1) % 4]) <= tolerance.linear }) return null
+                val (low, lowAcross, high, highAcross) = corners.map(::Vertex)
+                // Round the parameters' rectangle the way u turns into v: the outline of the surface's own facing.
+                listOf(
+                    Loop(
+                        listOf(
+                            Coedge(alongU(0, low, lowAcross), true),
+                            Coedge(alongV(net.lastIndex, lowAcross, high), true),
+                            Coedge(alongU(net.first().lastIndex, highAcross, high), false),
+                            Coedge(alongV(0, low, highAcross), false),
+                        ),
+                    ),
+                )
+            }
+        }
+        val name = FaceName("${wall.name.value}.on")
+        return Face(run, wall.forward, if (wall.forward) loops else loops.map { it.reversed() }, name, setOf(name))
     }
 
     /** What each edge with a smooth neighbour sweeps as the face goes, a face made for the arrangement; null where its edge is of no such kind. */

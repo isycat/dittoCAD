@@ -86,7 +86,6 @@ internal class SupportOutlines private constructor(
         private fun open(at: Vec3): Nothing = fail(FailureKind.OPEN_BOUNDARY, "a split face's boundary does not close", listOf(at))
 
         fun pieces(): Map<Edge, List<Edge>> {
-            cuts.loosened.entries.firstOrNull { it.value > tolerance.linear }?.let { open(it.key.position) }
             val stops = curves.associateWith { edge ->
                 mutableListOf(Stop(edge.start, Junction(edge.startVertex, true)), Stop(edge.end, Junction(edge.endVertex, true)))
             }
@@ -129,7 +128,7 @@ internal class SupportOutlines private constructor(
         private fun meet(a: Edge, b: Edge, stops: Map<Edge, MutableList<Stop>>) {
             val wall = wallsOn(b).firstOrNull { it !in wallsOn(a) } ?: return
             val contact = curveSurfaceContact(a.curve, a.start, a.end, wall.surface, tolerance)
-            if (contact.liesOnSurface) open(a.midpoint)
+            if (contact.liesOnSurface) return meetOnSurface(a, b, stops)
             for (at in contact.parameters) {
                 val point = a.curve.point(at)
                 val other = b.parameterOf(point)
@@ -140,6 +139,37 @@ internal class SupportOutlines private constructor(
             }
         }
 
+        // A cut lying on the other's wall meets it where the other crosses its own wall; two lying on each other's walls
+        // run along one curve and meet at each end of either that lies on the other.
+        private fun meetOnSurface(a: Edge, b: Edge, stops: Map<Edge, MutableList<Stop>>) {
+            val wall = wallsOn(a).firstOrNull { it !in wallsOn(b) }
+            val contact = wall?.let { curveSurfaceContact(b.curve, b.start, b.end, it.surface, tolerance) }
+            if (contact != null && !contact.liesOnSurface) {
+                for (at in contact.parameters) {
+                    val point = b.curve.point(at)
+                    val other = a.parameterOf(point)
+                    if (a.curve.point(other).distanceTo(point) > tolerance.linear) continue
+                    val junction = Junction(Vertex(point), false)
+                    stops.getValue(b) += Stop(at, junction)
+                    stops.getValue(a) += Stop(other, junction)
+                }
+                return
+            }
+            endsOn(a, b, stops)
+            endsOn(b, a, stops)
+        }
+
+        private fun endsOn(a: Edge, b: Edge, stops: Map<Edge, MutableList<Stop>>) {
+            for (end in stops.getValue(a).take(2)) {
+                val t = b.parameterOf(end.junction.at)
+                val inside = t > b.start && t < b.end
+                if (inside && b.curve.point(t).distanceTo(end.junction.at) <= tolerance.linear) stops.getValue(b) += Stop(t, end.junction)
+            }
+        }
+
+        // A cut ends at a file's vertex as far off it as the file's own edges there miss it, as the cuts allowed.
+        private fun heldAt(vertex: Vertex): Double = maxOf(tolerance.linear, cuts.loosened[vertex] ?: 0.0)
+
         private fun split(edge: Edge, points: List<Stop>): List<Edge> {
             val ordered = points.filterIndexed { index, stop ->
                 index == 0 || stop.junction.root !== points[index - 1].junction.root
@@ -148,8 +178,8 @@ internal class SupportOutlines private constructor(
             return ordered.zipWithNext { a, b ->
                 val start = a.junction.root.vertex
                 val end = b.junction.root.vertex
-                if (edge.curve.point(a.at).distanceTo(start.position) > tolerance.linear) open(start.position)
-                if (edge.curve.point(b.at).distanceTo(end.position) > tolerance.linear) open(end.position)
+                if (edge.curve.point(a.at).distanceTo(start.position) > heldAt(start)) open(start.position)
+                if (edge.curve.point(b.at).distanceTo(end.position) > heldAt(end)) open(end.position)
                 val rim = onPatch[setOf(start, end)].orEmpty()
                 if (rim.isEmpty()) {
                     Edge(edge.curve, a.at, b.at, start, end)

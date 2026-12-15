@@ -26,13 +26,14 @@ import kotlin.math.abs
  * The ball where three rounds of its radius meet at a corner, made anew where the move leaves them: its centre where
  * their middle lines then meet, each round made anew or left as it was, and it touches each along the circle round its
  * centre square to that round's middle line there. A corner rounded three ways, pulled with a wall beside it that the
- * move parts from one of its rounds, keeps its ball.
+ * move parts from one of its rounds, keeps its ball. Where its rounds are resized it is made at their new [radius].
  */
 internal class BallAnew(
     private val ball: Face,
     val sphere: Sphere,
     private val sides: List<List<Face>>,
     private val tolerance: Tolerance,
+    private val radius: Double = sphere.radius,
 ) : RoundAnew {
     override val face: FaceName get() = ball.name
 
@@ -101,7 +102,7 @@ internal class BallAnew(
 
         private val by: Vec3 = centre - sphere.frame.origin
 
-        override val surface: Surface = Sphere(sphere.frame.copy(origin = centre), sphere.radius)
+        override val surface: Surface = Sphere(sphere.frame.copy(origin = centre), radius)
 
         override fun gone(p: Vec3): Vec3 = by
 
@@ -117,7 +118,7 @@ internal class BallAnew(
         // a little off that point is not carried on as far off it.
         override fun footNear(p: Vec3, on: Surface, beside: Curve?): Vec3 {
             val q = (if (on in rolled) p + by else centre - on.gradient(centre) * on.signedDistance(centre)).let {
-                centre + (it - centre).normalized() * sphere.radius
+                centre + (it - centre).normalized() * radius
             }
             return q - on.gradient(q) * on.signedDistance(q)
         }
@@ -136,11 +137,11 @@ internal class BallAnew(
             }
             val z = if ((square dot was.frame.z) < 0.0) square * -1.0 else square
             val x = (was.frame.x - z * (was.frame.x dot z)).normalized()
-            return Circle(Frame(centre, x, z cross x), sphere.radius)
+            return Circle(Frame(centre, x, z cross x), radius)
         }
 
         /** [edge]'s curve carried with the ball. */
-        private fun carried(edge: Edge): Curve = greatOf(edge)?.let { Circle(it.frame.copy(origin = it.frame.origin + by), it.radius) }
+        private fun carried(edge: Edge): Curve = greatOf(edge)?.let { Circle(it.frame.copy(origin = it.frame.origin + by), radius) }
             ?: notBuilt("a ball made anew ending along a ${edge.curve::class.simpleName} is not built yet")
     }
 

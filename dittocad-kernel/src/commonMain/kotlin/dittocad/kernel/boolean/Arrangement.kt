@@ -58,6 +58,7 @@ import dittocad.kernel.topology.closelyBoxed
 import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
+import dittocad.kernel.topology.rollingContact
 import dittocad.kernel.topology.spanAlong
 import dittocad.numbers.Message
 import kotlin.math.abs
@@ -292,8 +293,7 @@ internal class Arrangement(
     private fun meetingsAhead(): Map<Pair<Face, Face>, Result<SurfaceIntersection>> {
         if (!split.sideBySide || split.width < 2) return emptyMap()
         val traced = met.filter { (face, other) ->
-            (face.surface.isSearched || other.surface.isSearched) && twins[other] !== face && !eitherSideOfAPlane(face, other) &&
-                !ownPair(face, other) && !coincident(face, other, tolerance)
+            needsTrace(face, other)
         }
         val all = traced.map { (face, other) -> Ahead(face, other, askOf(face, other), stopsOf(face, other)) }
         // A meeting this thread keeps is the one asked here would give: it is taken as it is, never worked out again.
@@ -656,6 +656,7 @@ internal class Arrangement(
 
     private fun meetingOf(face: Face, other: Face): SurfaceIntersection {
         whileWanted(going)
+        rollingContact(face, other)?.let { return it }
         val asked = askOf(face, other)
         ahead[face to other]?.let { met ->
             // Kept by this thread as the trace asked here would have kept it.
@@ -842,6 +843,10 @@ internal class Arrangement(
             }
         }
     }
+
+    private fun needsTrace(face: Face, other: Face): Boolean =
+        (face.surface.isSearched || other.surface.isSearched) && twins[other] !== face && !eitherSideOfAPlane(face, other) &&
+            !ownPair(face, other) && !coincident(face, other, tolerance) && rollingContact(face, other) == null
 
     /** Whether [face] of the target and [other] of the tool are two faces of one solid, by the twin either has in the other solid. */
     private fun ownPair(face: Face, other: Face): Boolean =
