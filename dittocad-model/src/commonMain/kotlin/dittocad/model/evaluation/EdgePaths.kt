@@ -75,7 +75,11 @@ private fun pieceOf(edge: Edge, end: Vec3, forward: Boolean): PathPiece = when (
 private fun edgesOf(reference: EdgeReference, bodies: Map<BodyId, Body>): List<Edge> = bodies.values.firstNotNullOfOrNull { body ->
     val first = body.named(reference.first.value)
     val second = body.named(reference.second.value)
-    if (first == null || second == null) null else first.edges.filter { it in second.edges }.ifEmpty { null }
+    if (first == null || second == null) {
+        null
+    } else {
+        first.edges.filter { it in second.edges }.ifEmpty { null }?.let { between -> nearestOf(between, reference) }
+    }
 }.orEmpty()
 
 private fun Body.named(name: String) = faceNamed(FaceName(name))

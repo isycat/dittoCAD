@@ -12,6 +12,7 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.clamped
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -47,7 +48,9 @@ internal object StepSwept {
         val (low, high) = reach.along(spline.point(spline.from), along).let { it.start to it.endInclusive }
         val net = spline.points.map { p -> listOf(p + along * low, p + along * high) }
         val weights = spline.weights?.map { listOf(it, it) }
-        val exact = BSplineSurface(spline.degree, 1, spline.knots, listOf(low, low, high, high), net, weights)
+        // A closed profile written periodic, its knots running past its domain, is clamped as a surface read from a file
+        // is: the wall then closes on itself by its net, its first row of points its last.
+        val exact = BSplineSurface(spline.degree, 1, spline.knots, listOf(low, low, high, high), net, weights).clamped()
         val closed = when (profile) {
             is Line -> Plane(Frame.fromZ(profile.origin, profile.direction cross along, profile.direction))
             is Circle -> if (abs(abs(profile.frame.z dot along) - 1.0) <=
@@ -87,7 +90,7 @@ internal object StepSwept {
         }
         val knotsU =
             listOf(0.0, 0.0, 0.0) + (1 until QUARTERS).flatMap { listOf(it * PI / 2, it * PI / 2) } + listOf(2 * PI, 2 * PI, 2 * PI)
-        val exact = BSplineSurface(2, spline.degree, knotsU, spline.knots, net, weights)
+        val exact = BSplineSurface(2, spline.degree, knotsU, spline.knots, net, weights).clamped()
         // A profile that crosses the axis, as a whole circle about its diameter, sweeps its surface twice, facing in on
         // the far side: it is compared where the profile lies furthest from the axis, the side that sets the turn.
         val furthest = (0..PROFILE_SAMPLES).map { spline.from + (spline.to - spline.from) * it / PROFILE_SAMPLES }

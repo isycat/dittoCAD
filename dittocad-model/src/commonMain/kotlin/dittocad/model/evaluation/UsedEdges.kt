@@ -79,7 +79,7 @@ fun usesEdges(sketch: SketchDefinition): Boolean = sketch.constraints.any { it i
  */
 private fun standingEdgeOf(used: UsedEdge, bodies: Map<BodyId, Body>): Pair<Edge, Transform?>? {
     val (body, own) = bodies.standingOf(used.body) ?: return null
-    val edges = Blends.edgesBetween(body, FaceName(used.edge.first.value), FaceName(used.edge.second.value))
+    val edges = edgesNamedBy(body, used.edge)
     val inPart = { edge: Edge -> own?.point(edge.midpoint) ?: edge.midpoint }
     return edges.sortedWith(compareBy({ inPart(it).x }, { inPart(it).y }, { inPart(it).z })).getOrNull(used.piece)?.let { it to own }
 }
@@ -87,7 +87,7 @@ private fun standingEdgeOf(used: UsedEdge, bodies: Map<BodyId, Body>): Pair<Edge
 /** The edge [used] names among [bodies]; null where it is not there. */
 fun edgeOf(used: UsedEdge, bodies: Map<BodyId, Body>): Edge? {
     val body = bodies[used.body] ?: return null
-    val edges = Blends.edgesBetween(body, FaceName(used.edge.first.value), FaceName(used.edge.second.value))
+    val edges = edgesNamedBy(body, used.edge)
     return edges.sortedWith(compareBy({ it.midpoint.x }, { it.midpoint.y }, { it.midpoint.z })).getOrNull(used.piece)
 }
 

@@ -456,7 +456,9 @@ internal class Arrangement(
         return uses.map { it.second }.filterNot { it.edge in folded }
     }
 
-    private fun piecesOf(coedge: Coedge): List<Coedge> {
+    fun crossings(face: Face): Set<Edge> = interiors[face].orEmpty()
+
+    fun piecesOf(coedge: Coedge): List<Coedge> {
         val along = pieces.getValue(coedge.edge)
         return if (coedge.forward) along else along.asReversed().map(Coedge::reversed)
     }

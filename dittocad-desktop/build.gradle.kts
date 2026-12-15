@@ -3,6 +3,8 @@ import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
 import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream
 import org.apache.commons.compress.archivers.zip.ZipFile
 import org.codehaus.groovy.runtime.InvokerHelper
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 buildscript {
     repositories { mavenCentral() }
@@ -231,8 +233,24 @@ val runtimeJdk: Provider<Directory> = providers.gradleProperty("runtimeJdk").map
 val runtimeVersion = runtimeJdk.map { home ->
     home.file("release").asFile.readLines().first { it.startsWith("JAVA_RUNTIME_VERSION=") }.substringAfter('=').trim('"')
 }
-// Named for its modules too, so a runtime made with others is made beside it, never over one a running app is using.
-val runtimeFolder = runtimeVersion.map { "runtime/$it-cds-management-hotspot" }
+
+// A runtime JDK for another platform (-PruntimeJdk=<a Windows JDK> on Linux, as tools/deploy/cloud-exe.sh builds the
+// Windows exe) is linked by the build's own jlink from its jmods; the two must be the same release, which jlink checks.
+// Its class archive is written by the exe as it unpacks (Portable.cs), since only a JVM of its platform can write it.
+fun platformOf(osName: String) = osName.lowercase().let { os ->
+    when {
+        "windows" in os -> "windows"
+        "mac" in os || "darwin" in os -> "mac"
+        else -> "linux"
+    }
+}
+val runtimeOs = runtimeJdk.map { home ->
+    platformOf(home.file("release").asFile.readLines().first { it.startsWith("OS_NAME=") }.substringAfter('='))
+}
+val runtimeForHere = runtimeOs.map { it == platformOf(System.getProperty("os.name")) }
+// Named for its modules and platform too, so a runtime made otherwise is made beside it, never over one a running app is
+// using.
+val runtimeFolder = runtimeVersion.zip(runtimeOs) { version, os -> "runtime/$version-$os-cds-management-hotspot" }
 val bundledRuntime by tasks.registering(Exec::class) {
     description = "Makes the Java runtime the exe ships with, from the build's JDK or -PruntimeJdk"
     val modules = "java.base,java.desktop,java.logging,java.management,jdk.management,jdk.httpserver,jdk.unsupported"
@@ -240,13 +258,14 @@ val bundledRuntime by tasks.registering(Exec::class) {
     inputs.property("modules", modules)
     inputs.property("jdk", runtimeVersion)
     outputs.dir(target)
-    executable = runtimeJdk.get().file("bin/jlink").asFile.path
+    val here = runtimeForHere.get()
+    val jmods = runtimeJdk.map { it.dir("jmods").asFile.path }
+    executable = (if (here) runtimeJdk.get() else jdk.get().metadata.installationPath).file("bin/jlink").asFile.path
     argumentProviders += CommandLineArgumentProvider {
         listOf(
             "--add-modules", modules, "--strip-debug", "--no-man-pages", "--no-header-files", "--compress", "zip-9",
-            "--generate-cds-archive",
             "--output", target.get().asFile.path,
-        )
+        ) + if (here) listOf("--generate-cds-archive") else listOf("--module-path", jmods.get())
     }
     // jlink writes only into a folder that does not exist yet.
     doFirst { target.get().asFile.deleteRecursively() }
@@ -316,6 +335,140 @@ val appImage by tasks.registering(Exec::class) {
             "--runtime-image", runtime.get().asFile.path, "--icon", icon.get().asFile.path,
         ) + options
     }
+}
+
+/**
+ * The portable exe as tools/deploy/pack-portable.ps1 lays it out: Portable.cs compiled into a Windows stub, then the app
+ * as a zip (its runtime, its jar in app, and dittoCAD.launch naming the JVM's options and main class), then a trailer:
+ * the build's id in 64 bytes, the zip's length, the magic. Built on any platform: the stub is compiled by .NET
+ * Framework's csc on Windows and Mono's mcs elsewhere (Ubuntu's mono-mcs and mono-devel).
+ */
+abstract class PackPortable : DefaultTask() {
+    @get:InputFile
+    abstract val stubSource: RegularFileProperty
+
+    @get:InputFile
+    abstract val icon: RegularFileProperty
+
+    @get:InputFile
+    abstract val jar: RegularFileProperty
+
+    @get:InputDirectory
+    abstract val runtime: DirectoryProperty
+
+    @get:Input
+    abstract val jvmOptions: ListProperty<String>
+
+    @get:Input
+    abstract val mainClass: Property<String>
+
+    @get:Input
+    abstract val commit: Property<String>
+
+    @get:OutputFile
+    abstract val exe: RegularFileProperty
+
+    @get:javax.inject.Inject
+    abstract val exec: ExecOperations
+
+    @TaskAction
+    fun pack() {
+        val out = exe.get().asFile
+        val work = temporaryDir.apply { listFiles()?.forEach { it.deleteRecursively() } }
+        val stub = work.resolve("stub.exe")
+        val attributes = work.resolve("Version.cs").apply {
+            writeText(
+                listOf(
+                    "AssemblyProduct(\"dittoCAD\")",
+                    "AssemblyTitle(\"dittoCAD\")",
+                    "AssemblyVersion(\"$APP_VERSION.0.0\")",
+                    "AssemblyFileVersion(\"$APP_VERSION.0.0\")",
+                    "AssemblyInformationalVersion(\"$APP_VERSION+${commit.get().take(COMMIT_SHOWN)}\")",
+                ).joinToString("\n") { "[assembly: System.Reflection.$it]" },
+            )
+        }
+        val windows = "windows" in System.getProperty("os.name").lowercase()
+        val compiler = if (windows) {
+            File(System.getenv("WINDIR"), "Microsoft.NET/Framework64/v4.0.30319/csc.exe").path
+        } else {
+            System.getenv("PATH").orEmpty().split(File.pathSeparator).map { File(it, "mcs") }.firstOrNull(File::isFile)?.path
+                ?: throw GradleException("No C# compiler to make the exe's stub: install Mono's (apt-get install mono-mcs mono-devel)")
+        }
+        val references =
+            listOf("System", "System.Core", "System.Windows.Forms", "System.IO.Compression", "System.IO.Compression.FileSystem")
+        exec.exec {
+            commandLine(
+                listOf(
+                    compiler,
+                    "-nologo",
+                    "-target:winexe",
+                    "-platform:x64",
+                    "-optimize",
+                    "-out:${stub.path}",
+                    "-win32icon:${icon.get().asFile.path}",
+                ) +
+                    (if (windows) emptyList() else listOf("-sdk:4.5")) +
+                    references.map { "-r:$it.dll" } + listOf(stubSource.get().asFile.path, attributes.path),
+            )
+        }
+        val app = jar.get().asFile
+        val zip = work.resolve("app.zip")
+        ZipArchiveOutputStream(zip).use { z ->
+            fun add(name: String, file: File, stored: Boolean) {
+                val entry = ZipArchiveEntry(file, name).apply { if (stored) method = ZipArchiveEntry.STORED }
+                z.putArchiveEntry(entry)
+                file.inputStream().use { it.copyTo(z) }
+                z.closeArchiveEntry()
+            }
+            val runtimeDir = runtime.get().asFile
+            runtimeDir.walkTopDown().filter(File::isFile).sortedBy { it.path }
+                .forEach { add("runtime/" + it.relativeTo(runtimeDir).invariantSeparatorsPath, it, stored = false) }
+            // A jar's entries are compressed already.
+            add("app/${app.name}", app, stored = true)
+            val launch = jvmOptions.get() + listOf("-cp", "\$HOME\\app\\${app.name}", "main=${mainClass.get()}")
+            z.putArchiveEntry(ZipArchiveEntry("dittoCAD.launch"))
+            z.write(launch.joinToString("\r\n", postfix = "\r\n").toByteArray())
+            z.closeArchiveEntry()
+        }
+        val id = "${app.nameWithoutExtension}-jre".toByteArray().copyOf(ID_BYTES)
+        out.parentFile.mkdirs()
+        out.outputStream().buffered().use { o ->
+            listOf(stub, zip).forEach { part -> part.inputStream().use { it.copyTo(o) } }
+            o.write(id)
+            o.write(ByteBuffer.allocate(Long.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN).putLong(zip.length()).array())
+            o.write(MAGIC.toByteArray())
+        }
+        logger.lifecycle(
+            "PACKED ${out.path} (${out.length() / (1 shl 20)} MB, build ${app.nameWithoutExtension}-jre, commit ${commit.get()})",
+        )
+    }
+
+    companion object {
+        // Portable.cs's trailer: the id's length and the magic.
+        const val ID_BYTES = 64
+        const val MAGIC = "DCADPK01"
+
+        // jpackage's default app version, which the exes have always carried.
+        const val APP_VERSION = "1.0"
+
+        // The commit as Windows shows it in the exe's version, as pack-portable.ps1 writes it.
+        const val COMMIT_SHOWN = 12
+    }
+}
+
+// `gradlew :dittocad-desktop:portableExe [-PtargetOs=windows -PruntimeJdk=<Windows JDK>]`: the one-file Windows exe in
+// build/portable/dittoCAD.exe, carrying the app and its Java runtime. From Linux this is how the cloud builds it
+// (tools/deploy/cloud-exe.sh).
+val portableExe by tasks.registering(PackPortable::class) {
+    description = "Packs the app, its jar and its Java runtime into one portable Windows exe"
+    stubSource.set(rootProject.layout.projectDirectory.file("tools/deploy/Portable.cs"))
+    icon.set(layout.file(appIcons.map { it.outputs.files.singleFile.resolve("dittoCAD.ico") }))
+    jar.set(fatJar.flatMap { it.archiveFile })
+    runtime.set(layout.dir(bundledRuntime.map { it.outputs.files.singleFile }))
+    jvmOptions.set(appJvmOptions)
+    mainClass.set(appMain)
+    commit.set(fatJar.flatMap { it.commit })
+    exe.set(layout.buildDirectory.file("portable/dittoCAD.exe"))
 }
 
 // `gradlew :dittocad-desktop:createExe`: Launch4j wraps the merged jar into build/launch4j/dittoCAD.exe, as for cardSTUDIO.

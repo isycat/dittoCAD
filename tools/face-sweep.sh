@@ -3,10 +3,11 @@
 # with what explains a refusal (FaceMoveSweep.kt), shared out among one JVM a core. Each move that runs past the time
 # given is stopped and written as OVER. The file stays where it is: owners' files are never copied into the repository.
 #
-#   tools/face-sweep.sh [--accuracy file|model] [--how drag|shift|alone|offset] [--by 0.5,-0.5] [--limit ms] [--jobs N]
+#   tools/face-sweep.sh [--accuracy file|model] [--how drag|shift|alone|offset|step] [--by 0.5,-0.5] [--limit ms] [--jobs N]
 #     [--solid part of a name] [--face part of a name] <STEP file> [out folder]
 #
 # --accuracy file works each solid at the accuracy its file states; model (the default) works it as the kernel does.
+# --how step offsets the selected patch with steps at tangent contacts and includes held rounds.
 # --how drag (the default) opens the file as the app does, its fillets and chamfers held as elements, and drags each
 # face's location along its normal (FaceDragSweep.kt); shift calls the kernel's shift of the face alone, as a drag of
 # its location does; alone does so by the direct move only, as a live drag's step, no other way tried; offset moves it along its normal everywhere, as an extension does. The table is <out folder>/sweep.tsv, and <out folder>/summary.txt counts the moves by result and the refusals by cause.

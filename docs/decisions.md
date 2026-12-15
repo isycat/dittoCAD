@@ -4,6 +4,17 @@ Decisions taken on open questions while the owner was away, each a plain rule wi
 any of them; each is built so that it can be undone. A decision here is not approval of a new element kind or stored
 feature type: those are listed last as recommendations and wait for the owner.
 
+## 2026-12-15
+
+### Open with the owner
+
+- **How much does dragging a fillet face change its radius?** The working rule is the radius whose surface
+  passes through the point dragged to. The distance-only move uses the middle of the arc as in decision 20.
+  At a right angle, dragging a convex round inward by a distance increases its radius by that distance
+  divided by `sqrt(2) - 1`. The round still needs a wall on each side.
+- **Fillet followed by a face drag.** The evaluation order when the drag removes the edge the fillet names
+  remains open. Compare both results before changing the order.
+
 ## 2026-11-25
 
 ### Decided
@@ -281,6 +292,21 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
   never had, depends on the pick, and refuses where the whole chain always heals, since its sharp edges stood before
   the fillet. It agrees with deleting a Fillet element, which takes its chain off whole (decision 22). A deliberate
   partial removal would be a gesture of its own, not plain Delete.
+
+## 2026-12-15
+
+### Decided by the owner, 2026-12-15
+
+- **An edge reference may say which of several edges between its two faces it means.** Until now an edge was named
+  only by the two faces it lies between, so where two faces meet along more than one edge (a slot across a face meets
+  its floor along two), a fillet or chamfer of one of them took all of them. An edge reference may now also store
+  `near`, a point in the solid's own coordinates: the middle of the edge where it was picked. It names the edge
+  between the two faces nearest that point; without it, every edge between them, as before. It is written only where
+  the two faces share more than one edge. Where two of them lie equally near the point the blend is refused, saying
+  so. The owner decided to store where the edge is; the form (a point, nearest edge wins, no distance limit) was
+  chosen on her instruction to pick the most robust way. It adds no element kind and no stored type: an attribute of
+  the same reference, with a format bump (150); older files read as before. Model rules it complies with: elements
+  have attributes and no operation is stored; one link mechanism for dependencies. Work: KB-45.
 
 ## 2026-12-14
 

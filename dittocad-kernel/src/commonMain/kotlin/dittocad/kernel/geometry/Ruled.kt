@@ -166,6 +166,22 @@ class NormalFoot internal constructor(
         near.coerceIn(range)
     } ?: u
 
+    /**
+     * The span of the edge's parameter after which the foot comes round to where it started, beside the whole of an
+     * edge that closes: a periodic curve's period, or the knots' span of a B-spline whose ends meet. Null beside an
+     * edge that does not close, or beside part of one.
+     */
+    internal val turn: Double? by lazy {
+        edge.period
+            ?: (edge as? BSplineCurve)?.takeIf {
+                within == null && it.point(it.from).distanceTo(it.point(it.to)) <= Tolerance.DEFAULT.linear
+            }
+                ?.let { it.to - it.from }
+    }
+
+    /** Where the edge's parameter starts a turn: zero on a periodic curve, else the start of its stretch. */
+    internal val turnStart: Double get() = if (edge.period != null) 0.0 else stretch.start
+
     /** How far the edge's parameter runs over a whole turn of a closed curve, else over the foot's stretch: what its chords are counted against. */
     internal val reach: Double get() = edge.period ?: (stretch.endInclusive - stretch.start)
 
@@ -206,7 +222,10 @@ private fun solve(a: Vec3, b: Vec3, c: Vec3, rhs: Vec3): Vec3 {
  * the u and v derivatives crossed.
  */
 data class Ruled(val first: Curve, val second: Curve, val within: ClosedFloatingPointRange<Double>? = null) : Surface {
-    override val periodU: Double? get() = first.period
+    override val periodU: Double? get() = first.period ?: (first as? NormalFoot)?.turn
+
+    /** Where u starts a turn of the curves, where they close. */
+    private val turnStart: Double get() = (first as? NormalFoot)?.turnStart ?: 0.0
 
     /** The two curves at one parameter: their points, or their derivatives. */
     private class Pair2(val u: Double, val first: Vec3, val second: Vec3)
@@ -329,7 +348,7 @@ data class Ruled(val first: Curve, val second: Curve, val within: ClosedFloating
             if (settled || held) break
         }
         // A search that took no step returns its start, held within a ruling's length of the segment as every step is.
-        return Vec2(periodU?.let { wrapped(uv.x, 0.0, it) } ?: uv.x, across(uv.y)) to settled
+        return Vec2(periodU?.let { wrapped(uv.x, turnStart, it) } ?: uv.x, across(uv.y)) to settled
     }
 
     /**

@@ -16,6 +16,7 @@ import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Pipe
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
@@ -399,7 +400,20 @@ internal object RoundReading {
         val sweep = acos((sectionOf(face, near.first().first) dot sectionOf(face, far.first().first)).coerceIn(-1.0, 1.0))
         // An outside edge's round faces away from the axis its arc turns about: its own surface's normal, unturned.
         return Round(face.name, sides, Arc(radius, sweep, face.forward), railed.map { it.first }.toSet(), chain.names()).takeIf {
-            sides.first.none { it in sides.second } && across.none { it.curve is Line && radius > it.length(tolerance) }
+            val short = across.any { it.curve is Line && radius > it.length(tolerance) }
+            sides.first.none { it in sides.second } && (!short || cappedBetween(face, near, far, across))
+        }
+    }
+
+    private fun cappedBetween(face: Face, near: List<Pair<Edge, Face>>, far: List<Pair<Edge, Face>>, across: List<Edge>): Boolean {
+        if (face.surface !is Cylinder) return false
+        fun ends(side: List<Pair<Edge, Face>>) = side.filter { (edge, wall) -> wall.surface is Plane && edge.curve is Line }
+            .flatMapTo(LinkedHashSet()) { (edge, _) -> listOf(edge.startVertex, edge.endVertex) }
+        val first = ends(near)
+        val second = ends(far)
+        return across.any { edge ->
+            edge.curve is Circle && edge.end - edge.start < kotlin.math.PI &&
+                ((edge.startVertex in first && edge.endVertex in second) || (edge.endVertex in first && edge.startVertex in second))
         }
     }
 

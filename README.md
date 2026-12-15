@@ -91,12 +91,40 @@ browser loads the compiler's own ES modules and Wasm, with Skia and js-joda besi
 ./gradlew :dittocad-desktop:run        the app in a window
 ./gradlew :dittocad-desktop:snapshot   the window and the opening card, drawn off-screen into build/snapshots
 ./gradlew :dittocad-desktop:createExe  build/launch4j/dittoCAD.exe, with lib and the Java runtime it ships with beside it
+./gradlew :dittocad-desktop:portableExe   build/portable/dittoCAD.exe, one file carrying the app and its Java runtime
 ./gradlew :dittocad-web:site           the browser app, built into dittocad-web/build/site
 ./gradlew :dittocad-web:serve          that site at http://localhost:8080, through the JDK's own file server
 ./gradlew :dittocad-bench:bench        timings, written to dittocad-bench/build/bench/results.md
 ./gradlew :dittocad-bench:stepDrawingBench -Pstep=<file>   the work of drawing a STEP file, counted, into build/bench/step-drawing.md
 tools/kernel-gate.sh <cut files> <door stop>   in a kernel push's check (tools/check.sh runs it): four public files cut sound, the door stop's move ranges counted
 ```
+
+### The installed exe
+
+The owner's exe is built in a cloud container, never on the PC. `tools/deploy/cloud-exe.sh --publish`, run from a
+clean checkout of `dev` in the cloud, builds the portable Windows exe from Linux (`portableExe` with
+`-PtargetOs=windows`: wgpu's library by Rust's MinGW target, the Java runtime linked for Windows from Azul's JDK of the
+build's release, the stub compiled by Mono) and pushes it to its own branch, one commit with no history:
+
+```
+exe/<time>-<commit>                        <time> the commit's (UTC, yyyymmdd-HHMMSS), <commit> its first 12 hex digits
+  dittoCAD-<commit>.exe.part00, part01...  the exe in parts under GitHub's 50 MB file warning, joined in name order
+  dittoCAD-<commit>.exe.sha256             the joined exe's SHA-256
+https://github.com/isycat/dittoCAD/tree/exe/<time>-<commit>
+https://api.github.com/repos/isycat/dittoCAD/tarball/refs/heads/exe/<time>-<commit>    the branch as one download
+```
+
+The newest branch's name sorts last. It prints UNCHANGED when the newest branch already ships what HEAD ships, and keeps
+the newest three branches. The container needs push access to the repository and installs `mingw-w64`, `mono-mcs` and
+`mono-devel` itself; measured 2026-12-15, a fresh container built it in about 12 minutes and again with Gradle's caches
+warm in about 7.
+
+On the PC, `powershell -File tools\deploy\install-cloud-exe.ps1 -Config <settings.psd1> -Commit <commit or exe/ branch>` (required: it
+refuses without one, never taking the newest) takes that exe's branch, downloads its archive with the token git keeps for github.com, joins the parts, checks the hash
+and hands the exe to `deploy-exe.ps1 -CloudExe`: the exe is unpacked (writing its runtime's class archive), checked
+alone in an empty folder, installed in `PortableDir` and checked again after the install, rolled back to the last exe
+that passed where a check fails. It prints UNCHANGED when that exe is installed or has failed before, with how many
+commits dev is past it.
 
 Fast rounds while working, with the Gradle daemon (not `--no-daemon`): the first build in a fresh daemon takes 15 to
 50 s to start and configure; after that, configuration comes from its cache and lint and test workers stay warm.

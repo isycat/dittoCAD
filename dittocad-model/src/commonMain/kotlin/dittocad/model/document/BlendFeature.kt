@@ -68,8 +68,9 @@ data class BlendFeature(
     // A chain without the face it keeps to is no chain: its edges are kept, each alone.
     override fun without(reference: FeatureReference): BlendFeature? = when (reference) {
         is FeatureReference.Edge -> copy(
-            edges = edges - reference.edge,
-            chains = chains.map { it.copy(edges = it.edges - reference.edge) }.filter { it.edges.isNotEmpty() },
+            edges = edges.filterNot { it.isOneOf(reference.edge) },
+            chains = chains.map { chain -> chain.copy(edges = chain.edges.filterNot { it.isOneOf(reference.edge) }) }
+                .filter { it.edges.isNotEmpty() },
         )
         is FeatureReference.Face -> {
             val (kept, broken) = chains.partition { it.along != reference.face }
@@ -117,3 +118,10 @@ data class EdgeChain(val edges: List<EdgeReference>, val along: FaceReference)
  */
 @Serializable
 data class BlendFork(val at: FaceReference, val size: String, val linked: Boolean = true, val second: String = "")
+
+/**
+ * Whether this is among the edges [taken] names: the same edge, or, where [taken] says no point, any edge between the
+ * same two faces, as taking away a round between them takes every edge of it.
+ */
+fun EdgeReference.isOneOf(taken: EdgeReference): Boolean =
+    this == taken || (taken.near == null && first == taken.first && second == taken.second)

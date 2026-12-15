@@ -12,6 +12,7 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.PathReference
 import dittocad.model.document.TargetMode
+import dittocad.model.document.isOneOf
 import dittocad.model.evaluation.makerOf
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
@@ -238,9 +239,9 @@ private fun Session.blendInputAt(feature: FeatureId, blend: BlendFeature, pick: 
 
 /** What a click on [key] adds to or takes from blend [feature]: the edge, or with "Select tangent edges" on, its run. */
 private fun Session.edgeInput(feature: FeatureId, blend: BlendFeature, key: EdgeKey): Input? {
-    val run = edgesClicked(key, feature).mapNotNull(::edgeReferenceOf)
+    val run = edgesClicked(key, feature).mapNotNull { pickedEdgeReference(it) }
     if (run.size > 1) return Input.Edges(run)
-    return run.singleOrNull()?.let { edge -> blend.edgesNamed.firstOrNull { it == edge } ?: edge }?.let(Input::Edge)
+    return run.singleOrNull()?.let { edge -> blend.edgesNamed.firstOrNull { it.isOneOf(edge) } ?: edge }?.let(Input::Edge)
 }
 
 /** The input a face [name] blend [feature] made on [body] stands for: the edge it rounds, or the face it was blended round. */

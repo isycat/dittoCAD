@@ -1291,6 +1291,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemTwoFacesMeetWhereThe() },
     "two fillets at a corner run side by side" to
         { s, a -> s.problemTwoFilletsAtACorner() },
+    "two edges between {} and {} lie equally near where the edge was picked" to
+        { s, a -> s.problemTwoEdgesBetweenAndLie(a[0], a[1]) },
     "two fillets that are one face close up between {} and {}, which lie on no one surface" to
         { s, a -> s.problemTwoFilletsThatAreOne(a[0], a[1]) },
     "two opposite blends at a vertex of four faces {} are not built yet" to
@@ -1415,4 +1417,18 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemItIsMadeFromItself() },
     "the view it is made from, {}, is not there" to
         { s, a -> s.problemTheViewItIsMade(a[0]) },
+    "no piece of the landing lies over the face" to
+        { s, a -> s.problemNoPieceOfTheLanding() },
+    "a wall beside the face ends before the face lands" to
+        { s, a -> s.problemAWallEndsBeforeTheFaceLands() },
+    "nothing is left of a wall beside the face" to
+        { s, a -> s.problemNothingIsLeftOfAWall() },
+    "a wall beside the face is not left in one piece" to
+        { s, a -> s.problemAWallIsNotLeftInOnePiece() },
+    "a face of this kind is not arranged where it lands" to
+        { s, a -> s.problemAFaceOfThisKindIsNotArranged() },
+    "a wall beside the face has no surface where the face lands" to
+        { s, a -> s.problemAWallHasNoSurfaceWhereItLands() },
+    "a cylinder's face moved in past its axis is not arranged" to
+        { s, a -> s.problemACylinderFaceMovedPastItsAxis() },
 )

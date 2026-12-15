@@ -22,7 +22,7 @@ internal class ChamferBand(
     val edge: Edge,
     uses: List<Pair<Face, Coedge>>,
     val distance: Double,
-    private val name: String,
+    val name: String,
     private val over: ClosedFloatingPointRange<Double>? = null,
 ) {
     val first: Face = uses.single { it.second.forward }.first
@@ -45,7 +45,7 @@ internal class ChamferBand(
     val surface = Ruled(onFirst, onSecond)
 
     /** Whether the edge is convex: the second face turns away from the first's side of it. */
-    private val convex: Boolean by lazy {
+    val convex: Boolean by lazy {
         val at = edge.curve.point(edge.start)
         ((first.normalAt(at) cross edge.curve.derivative(edge.start)) dot second.normalAt(at)) < 0.0
     }
@@ -80,9 +80,12 @@ internal class ChamferBand(
             surface,
             forward,
             listOf(Loop(listOf(Coedge(firstRound, false))), Loop(listOf(Coedge(secondRound, true)))),
-            FaceName(listOf(first.name.value, second.name.value).sorted().joinToString("|", "$name[", "]")),
+            faceName,
         )
     }
+
+    /** The name of the chamfer's face: the chamfer's, with the two faces it lies between. */
+    val faceName: FaceName get() = FaceName(listOf(first.name.value, second.name.value).sorted().joinToString("|", "$name[", "]"))
 
     private companion object {
         const val HALF = 0.5

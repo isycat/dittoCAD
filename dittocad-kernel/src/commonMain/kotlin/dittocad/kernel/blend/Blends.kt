@@ -79,6 +79,8 @@ object Blends {
         smoothOf(body, picked, tolerance).firstOrNull()?.let { (edge, faces) ->
             smoothRefused(edge, faces, "chamfer")
         }
+        picked.singleOrNull()?.takeIf { distance == second }?.let { RevolvedChamfer.of(body, it, distance, name, tolerance) }
+            ?.let { return@outcomeOf it }
         inside(body, picked, Section.Flat(distance, second, along), tolerance) { blended(body, picked, it, name, tolerance) }
     }
 
@@ -105,7 +107,11 @@ object Blends {
             val made = outcomeOf { inside(body, picked, Section.Round(radius), tolerance) { blended(body, picked, it, name, tolerance) } }
             // Where the ball cannot rest inside an inside corner's tighter round it runs along, and the corner is not built
             // otherwise, the round is made again with it, the fillet easing into it.
-            return@outcomeOf (made as? Outcome.Done)?.value ?: overTighterRounds(body, picked, radius, name, tolerance) ?: made.orFail()
+            if (made is Outcome.Done) return@outcomeOf made.value
+            overTighterRounds(body, picked, radius, name, tolerance)?.let { return@outcomeOf it }
+            return@outcomeOf made.retryAtEnds(body, picked, radius) { grown ->
+                inside(grown, picked, Section.Round(radius), tolerance) { blended(grown, picked, it, name, tolerance) }
+            }
         }
         val resized = rounder(body, smooth, radius, tolerance)
         val rest = (picked - smooth.mapTo(LinkedHashSet()) { it.first }).flatMap { edge ->
@@ -113,6 +119,26 @@ object Blends {
         }.distinct()
         if (rest.isEmpty()) return@outcomeOf resized
         inside(resized, rest, Section.Round(radius), tolerance) { blended(resized, rest, it, name, tolerance) }
+    }
+
+    /**
+     * [edges] of [body] filleted as a Fillet element makes them: as [fillet] does, and where it refuses, the edges, one
+     * edge or a smooth run of them, rounded as one cut carried past the run's ends ([CarriedCut]). Not for a round made
+     * again at another size while a face is moved, which asks [fillet] many times and wants its refusals at once.
+     */
+    fun filletMade(
+        body: Body,
+        edges: List<Edge>,
+        radius: Double,
+        name: String,
+        tolerance: Tolerance = Tolerance.DEFAULT,
+        chain: Boolean = false,
+    ): Outcome<Body> {
+        val made = fillet(body, edges, radius, name, tolerance, chain)
+        val section = Section.Round(radius)
+        if (made is Outcome.Done || pastItsFaces(body, edges, section) != null) return made
+        val picked = if (chain) tangentChains(body, edges) else edges
+        return outcomeOf { CarriedCut.of(body, picked, section, name, tolerance) }.orNull()?.let { Outcome.Done(it) } ?: made
     }
 
     /**

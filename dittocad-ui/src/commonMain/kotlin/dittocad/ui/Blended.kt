@@ -11,6 +11,7 @@ import dittocad.model.document.EdgeChain
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
+import dittocad.model.evaluation.edgeReferenceOn
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
 import dittocad.viewport.InPart
@@ -30,7 +31,7 @@ fun Session.blend(picked: Blended, shape: BlendShape) {
     val keyed = picked.edges.filter { edgeReferenceOf(it) != null }.distinct()
     val chains = chainsIn(keyed)
     val chained = chains.flatMap { it.second }.toSet()
-    val named = keyed.filter { it !in chained }.mapNotNull(::edgeReferenceOf).distinct()
+    val named = keyed.filter { it !in chained }.mapNotNull { pickedEdgeReference(it) }.distinct()
     val faces = picked.faces.map { FaceReference(it.name.value) }.distinct()
     if (keyed.isEmpty() && faces.isEmpty() && picked.bodies.isEmpty()) return
     val blend = BlendFeature(named, BLEND_SIZE, shape, faces, picked.bodies.distinct(), chains = chains.map { it.first })
@@ -62,6 +63,13 @@ internal fun Session.chainsIn(edges: List<EdgeKey>): List<Pair<EdgeChain, List<E
             }
         }
     }
+
+/**
+ * The edge [key] picked on a solid shown, as a blend names it ([edgeReferenceOn]): by the two faces it lies between and,
+ * where they meet along more than one edge, where it is; by its faces alone where its solid is not shown.
+ */
+internal fun Session.pickedEdgeReference(key: EdgeKey): EdgeReference? =
+    view.shown.body(key.body)?.body?.let { edgeReferenceOn(it, key.edge) } ?: edgeReferenceOf(key)
 
 /** The edge [key] named by the two faces it lies between, in name order; null for one that does not lie between two. */
 internal fun edgeReferenceOf(key: EdgeKey): EdgeReference? = key.faces.map {

@@ -1,7 +1,10 @@
 # Builds the desktop app image from a worktree at origin/dev, packs it into one portable
 # dittoCAD.exe (Java runtime included) in PortableDir, the only place it installs. Prints a few status lines; the first
 # word says what happened (UNCHANGED, BUILD FAILED, CHECK FAILED, DEPLOYED, CHECKED...).
-#   powershell -File tools\deploy\deploy-exe.ps1 -Config <settings.psd1> [-Force]
+#   powershell -File tools\deploy\deploy-exe.ps1 -Config <settings.psd1> [-Force] [-CloudExe <dittoCAD.exe>]
+# -CloudExe installs an exe the cloud built (tools/deploy/cloud-exe.sh, downloaded by install-cloud-exe.ps1) in place of
+# building one here: it is unpacked to find its runtime and jar, the worktree is checked out at the commit its jar names
+# (for the checks' files), and every check runs on it as on one built here.
 # Two stages, so the exe is installed within minutes of a push (owner rule: 5 minutes from dev to the installed exe):
 # 1. Before the install: the build, the GPU and MCP checks, the pack, and the packed
 #    exe's own window check, alone in an empty folder. A failure installs nothing.
@@ -17,7 +20,7 @@
 # Each deploy adds a line to StateDir	imings.log with how long each step took.
 # Rules it keeps (owner 2026-11-12): one build at a time, only when dev moved and something the exe ships changed;
 # ~10 minutes between deploys, except after a failure; a moved dev is built within 40 minutes of the last deploy.
-param([Parameter(Mandatory)][string]$Config, [switch]$Force)
+param([Parameter(Mandatory)][string]$Config, [switch]$Force, [string]$CloudExe)
 $ErrorActionPreference = 'Continue'
 # wgpu's native library is built with cargo (:wgpuNativeBuild); a process started from here has no cargo on its PATH.
 $cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
@@ -40,14 +43,37 @@ $failed = Join-Path $home_ 'failed.txt'
 $checkOnly = -not $dst
 if ($cfg.Install) { "NOTE Install is no longer used and nothing is written to $($cfg.Install): PortableDir is the only install" }
 if (-not (Test-Path "$wt\.git") -or (git -C $wt rev-parse --show-toplevel 2>$null) -ne ($wt -replace '\\', '/')) { "GUARD worktree missing or wrong: $wt"; exit 2 }
-if ($checkOnly) { $new = (git -C $wt rev-parse HEAD).Trim(); $Force = $true; $state = Join-Path $home_ 'check-only-state.txt'; $failed = Join-Path $home_ 'check-only-failed.txt' }
+if ($CloudExe -and $checkOnly) { "GUARD -CloudExe installs, and the settings name no PortableDir"; exit 2 }
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+# The commit a built jar names in its manifest (Git-Commit), or 'unrecorded'.
+function Jar-Commit($jar) {
+    $zip = [IO.Compression.ZipFile]::OpenRead($jar)
+    try { $reader = New-Object IO.StreamReader($zip.GetEntry('META-INF/MANIFEST.MF').Open()); $manifest = $reader.ReadToEnd(); $reader.Dispose() } finally { $zip.Dispose() }
+    if ($manifest -match 'Git-Commit:\s*([0-9a-f]{40})') { $Matches[1] } else { 'unrecorded' }
+}
+if ($CloudExe) {
+    # Unpacked as the exe unpacks itself (its runtime's class archive written then), into a folder of its own.
+    $cloudImage = Join-Path $home_ 'cloud-image'
+    Remove-Item -Recurse -Force $cloudImage -ErrorAction SilentlyContinue
+    $env:DITTOCAD_CACHE = $cloudImage
+    $u = Start-Process $CloudExe -ArgumentList '--dittocad-unpack' -PassThru -WindowStyle Hidden
+    $env:DITTOCAD_CACHE = $null
+    $null = $u.Handle
+    if (-not $u.WaitForExit(300000) -or $u.ExitCode -ne 0) { "CLOUD EXE FAILED to unpack: $CloudExe"; exit 1 }
+    $img = (Get-ChildItem $cloudImage -Directory | Select-Object -First 1).FullName
+    $new = Jar-Commit (Get-ChildItem "$img\app" -Filter *.jar | Select-Object -First 1).FullName
+    if ($new -eq 'unrecorded') { "CLOUD EXE FAILED: its jar names no commit"; exit 1 }
+    git -C $wt fetch -q origin dev 2>$null
+    $Force = $true
+}
+elseif ($checkOnly) { $new = (git -C $wt rev-parse HEAD).Trim(); $Force = $true; $state = Join-Path $home_ 'check-only-state.txt'; $failed = Join-Path $home_ 'check-only-failed.txt' }
 else {
 git -C $wt fetch -q origin dev 2>$null
 $new = (git -C $wt rev-parse origin/dev).Trim()
 }
 # Pin: a known-good commit to install while dev carries a crash; the file is removed when the fix lands.
 $pinFile = Join-Path $home_ 'pin.txt'
-if (Test-Path $pinFile) { $new = (git -C $wt rev-parse (Get-Content $pinFile).Trim()).Trim() }
+if (-not $CloudExe -and (Test-Path $pinFile)) { $new = (git -C $wt rev-parse (Get-Content $pinFile).Trim()).Trim() }
 $old = if (Test-Path $state) { (Get-Content $state).Trim() } else { '' }
 # Commits that ship nothing in the desktop exe (web-only, docs, tools, tests) count as dev not moving.
 if (-not $Force -and $old -and $new -ne $old) {
@@ -84,18 +110,19 @@ $log = Join-Path $home_ 'build.log'
 # Gradle's daemon for this worktree stays warm between deploys when the settings ask (GradleDaemon = $true): it quits by
 # itself after the idle time gradle.properties names. Otherwise each build starts and stops its own.
 $daemon = if ($cfg.GradleDaemon) { '--daemon' } else { '--no-daemon' }
+if (-not $CloudExe) {
 cmd.exe /c "start /belownormal /affinity C /b /wait cmd.exe /c `"$wt\gradlew.bat -p $wt --console=plain $daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process :dittocad-desktop:appImage -PruntimeJdk=$jdk > `"$log`" 2>&1`""
 if (-not (Select-String -Path $log -Pattern 'BUILD SUCCESSFUL' -Quiet)) {
     Set-Content $failed $new; "BUILD FAILED $new"; Select-String -Path $log -Pattern '^e: |What went wrong|FAILED' | Select-Object -First 8 | ForEach-Object { $_.Line }; exit 1
 }
 Lap 'build'
 $img = "$wt\dittocad-desktop\build\app-image\dittoCAD"
+}
 $jarFile = Get-ChildItem "$img\app" -Filter *.jar | Sort-Object Length -Descending | Select-Object -First 1
 $java = "$img\runtime\bin\java.exe"
 # The toolkit's desktop program (toolkit.ui.host.PrivateDesktop), from the app's own classes: what it starts runs on a
 # private desktop of its own from the start, so a window check runs in that very JVM, never started again there.
 $desktop = Join-Path $home_ 'toolkit-desktop.exe'
-Add-Type -AssemblyName System.IO.Compression.FileSystem
 $desktopFailure = try {
     $zip = [IO.Compression.ZipFile]::OpenRead($jarFile.FullName)
     try {
@@ -120,20 +147,23 @@ $quoted = @($stepFiles | ForEach-Object { "`"$_`"" })
 # which a JVM started under it inherits, and -XX:ActiveProcessorCount=2 in $jvm for the JVMs.
 function Limit-Cores($process) { try { $process.PriorityClass = 'BelowNormal'; $process.ProcessorAffinity = [IntPtr]12 } catch { } }
 # A check's java process, started and not waited for: Wait-Java gives its failure, or null where it passed.
-function Start-Java($name, $limit, [string[]]$more, [switch]$OnPrivateDesktop) {
+# -Uncapped is for the checks after the install: they judge the app as a user runs it (frame pacing, orbit), so they run it on
+# every core at normal priority, one at a time; everything else the deploy starts stays capped.
+function Start-Java($name, $limit, [string[]]$more, [switch]$OnPrivateDesktop, [switch]$Uncapped) {
     $out = Join-Path $home_ "$name.log"
     $own = Join-Path $homes $name
     New-Item -ItemType Directory -Force $own | Out-Null
     # The check's own hang guard ends it first, naming what it waited on and every thread's stack, where it hangs.
     $guard = "-Ddittocad.hungAfterSeconds=$([Math]::Max(1, $limit - 30))"
-    $arguments = $jvm + @("-Duser.home=`"$own`"", $guard) + $more
+    $base = if ($Uncapped) { @($jvm | Where-Object { $_ -notlike '-XX:ActiveProcessorCount=*' }) } else { $jvm }
+    $arguments = $base + @("-Duser.home=`"$own`"", $guard) + $more
     $p = if ($OnPrivateDesktop) {
         Start-Process $desktop -ArgumentList (@("`"$java`"") + $arguments) -PassThru -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError "$out.err"
     } else {
         Start-Process $java -ArgumentList $arguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError "$out.err"
     }
     $null = $p.Handle
-    Limit-Cores $p
+    if (-not $Uncapped) { Limit-Cores $p }
     [pscustomobject]@{ Name = $name; Process = $p; Limit = $limit; Started = Get-Date; Out = $out }
 }
 function Wait-Java($run) {
@@ -150,7 +180,7 @@ function Run-Pool($jobs, $width) {
     $jobs | ForEach-Object { $queue.Enqueue($_) }
     $running = @()
     while ($queue.Count -or $running.Count) {
-        while ($queue.Count -and $running.Count -lt $width) { $j = $queue.Dequeue(); $running += , @{ Job = $j; Run = (Start-Java $j.Name $j.Limit $j.Args) } }
+        while ($queue.Count -and $running.Count -lt $width) { $j = $queue.Dequeue(); $running += , @{ Job = $j; Run = (Start-Java $j.Name $j.Limit $j.Args -Uncapped) } }
         # Woken by the first to end, or by the first one's limit.
         $handles = @($running | ForEach-Object {
             $h = New-Object Threading.ManualResetEvent $false
@@ -203,7 +233,7 @@ if (-not $checkOnly) {
     New-Item -ItemType Directory -Force $packed | Out-Null
     Get-ChildItem $packed -File | Remove-Item -ErrorAction SilentlyContinue
     $exe = "$packed\dittoCAD.exe"
-    & (Join-Path $PSScriptRoot 'pack-portable.ps1') -Image $img -Out $exe -Icon $cfg.Icon | Out-Null
+    if ($CloudExe) { Copy-Item $CloudExe $exe } else { & (Join-Path $PSScriptRoot 'pack-portable.ps1') -Image $img -Out $exe -Icon $cfg.Icon | Out-Null }
     $metadata = if (Test-Path $exe) { Exe-Metadata-Failure $exe } else { "PORTABLE EXE MISSING $exe" }
     if ($metadata) { Set-Content $failed $new; $metadata; 'nothing installed'; exit 1 }
     Lap 'pack'
@@ -231,10 +261,7 @@ if (-not $checkOnly) {
     }
     Lap 'portable check'
     # What is installed, read back from the built jar's manifest (Git-Commit), the jar the exe carries.
-    $zip = [IO.Compression.ZipFile]::OpenRead($jarFile.FullName)
-    $reader = New-Object IO.StreamReader($zip.GetEntry('META-INF/MANIFEST.MF').Open())
-    $manifest = $reader.ReadToEnd(); $reader.Dispose(); $zip.Dispose()
-    $installed = if ($manifest -match 'Git-Commit:\s*([0-9a-f]{40})') { $Matches[1] } else { 'unrecorded' }
+    $installed = Jar-Commit $jarFile.FullName
     if ($installed -ne $new) { "INSTALLED MISMATCH: the installed jar says $installed, the build was for $new" }
     New-Item -ItemType Directory -Force $dst | Out-Null
     $target = Join-Path $dst 'dittoCAD.exe'

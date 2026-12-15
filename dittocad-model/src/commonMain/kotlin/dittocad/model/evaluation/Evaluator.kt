@@ -4218,7 +4218,7 @@ private fun forkedBlend(
 /** [body] with [edges] rounded or bevelled as this blend does, [size] wide, its faces named after [name]. */
 private fun BlendFeature.blendOf(body: Body, edges: List<Edge>, size: BlendSizes, name: String, tolerance: Tolerance): Outcome<Body> =
     when (shape) {
-        BlendShape.FILLET -> Blends.fillet(body, edges, size.first, name, tolerance, tangentFromOldFile)
+        BlendShape.FILLET -> Blends.filletMade(body, edges, size.first, name, tolerance, tangentFromOldFile)
         BlendShape.CHAMFER -> Blends.chamfer(
             body,
             edges,
@@ -4264,7 +4264,7 @@ internal fun blendedEdges(definition: BlendFeature, id: BodyId, body: Body): Lis
 private data class BlendedEdgesOf(val definition: BlendFeature)
 
 private fun edgesNamed(definition: BlendFeature, body: Body): List<Edge> {
-    val named = definition.edges.flatMap { Blends.edgesBetween(body, FaceName(it.first.value), FaceName(it.second.value)) }
+    val named = definition.edges.flatMap { edgesNamedBy(body, it) }
     val chained = definition.chains.flatMap { chainOn(body, it) }
     val faces = definition.faces.map { FaceName(it.value) }
     val round = body.facesAnsweringAny(faces).flatMap { it.edges }
@@ -4279,7 +4279,7 @@ private fun edgesNamed(definition: BlendFeature, body: Body): List<Edge> {
 private fun chainOn(body: Body, chain: EdgeChain): List<Edge> {
     val along = FaceName(chain.along.value)
     val found = LinkedHashSet<Edge>()
-    for (piece in chain.edges.flatMap { Blends.edgesBetween(body, FaceName(it.first.value), FaceName(it.second.value)) }) {
+    for (piece in chain.edges.flatMap { edgesNamedBy(body, it) }) {
         if (piece in found) continue
         val reference = body.facesAnswering(along).firstOrNull { face -> piece in face.edges }
         found += reference?.let { EdgeChains.chainOf(body.faces, piece, it) } ?: listOf(piece)

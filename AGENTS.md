@@ -228,13 +228,10 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
   A compose-lib change dittoCAD needs goes on compose-lib's long-lived `dittocad` branch, with a PR to its `main`
   kept open for upstreaming; dittoCAD never points at a PR's own branch. After a rebase, run
   `git submodule update` before `git add -A`, or the old pointer is staged back.
-- **The backlog is kept with the work, never minutes behind.** Every push that starts, finishes or changes the status of
-  work updates `docs/backlog.md` in the same commit (status, the commit that did it, a line on what is left); work that
-  is not a task yet gets one first. Every new report gets its task and its line in `docs/report-index.md` the moment it
-  is filed. Work outside git (comparison runs, probes, reviews) has its task too, updated when it reports.
-  `tools/backlog/check.py` (run by `tools/check-submodules.sh`) fails a push whose work commits leave
-  `docs/backlog.md` untouched, a report with no existing task, and a stale `docs/backlog.html` (`python3
-  tools/backlog/page.py` rebuilds it).
+- **The backlog lives in dittoSPACE** (project `dittocad`), not in git. A thread that starts, finishes or changes the
+  status of work reports it to the coordinator at once, with the commit that did it and a line on what is left; the
+  coordinator updates dittoSPACE. Work that is not a task yet is reported to the coordinator, who creates it. Every new
+  report gets its task named in its line of `docs/report-index.md` the moment it is filed.
 - Merge work branches into `dev`, and push `dev` and work branches, without asking once their commits pass: fetch
   first, fast-forward only, never force. `main` changes only when the owner asks.
 - Once a branch's work is on `dev` (merged, cherry-picked or squashed), the thread that made it deletes that branch on

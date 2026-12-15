@@ -182,8 +182,8 @@ private class Loops(private val part: Part, private val evaluation: Evaluation) 
     private fun chainOf(feature: Feature, blend: BlendFeature): EdgeChain? {
         val number = numberOf(feature.id.value) ?: return null
         val body = before(feature) ?: return null
-        val frozen = blend.edges.flatMap { Blends.edgesBetween(body, FaceName(it.first.value), FaceName(it.second.value)) }.toSet()
-        val seed = blend.edges.first().let { Blends.edgesBetween(body, FaceName(it.first.value), FaceName(it.second.value)) }
+        val frozen = blend.edges.flatMap { edgesNamedBy(body, it) }.toSet()
+        val seed = blend.edges.first().let { edgesNamedBy(body, it) }
             .firstOrNull() ?: return null
         val made = { edge: Edge -> body.facesOn(edge).none { face -> madeAfter(face, number) } }
         return body.facesOn(seed).firstNotNullOfOrNull { along ->

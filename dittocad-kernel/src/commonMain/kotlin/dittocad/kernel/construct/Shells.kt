@@ -219,6 +219,21 @@ object Shells {
         }
 }
 
+fun Shells.stepFace(body: Body, face: FaceName, distance: Double, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = outcomeOf {
+    FaceMoves.refusingFaults(face) {
+        if (body.faceCalled(face) == null) fail(FailureKind.INVALID_INPUT, "the face $face to move is not a face of the body")
+        if (abs(distance) <= tolerance.linear) return@refusingFaults body
+        FaceMoves.stepped(body, face, distance, tolerance) ?: fail(
+            FailureKind.UNSUPPORTED_GEOMETRY,
+            "the walls of a step around face $face could not be joined to the body",
+            faces = listOf(face),
+        )
+    }
+}
+
+fun Shells.stepFaceWhile(body: Body, face: FaceName, distance: Double, tolerance: Tolerance, going: () -> Boolean): Outcome<Body>? =
+    unlessDropped { wanting(going) { stepFace(body, face, distance, tolerance) } }
+
 /** [shiftFace] for as long as [going] says the body is still wanted: null where it was dropped. */
 fun Shells.shiftFaceWhile(
     body: Body,
@@ -232,6 +247,8 @@ fun Shells.shiftFaceWhile(
             val shifted = body.faceCalled(face)
                 ?: fail(FailureKind.INVALID_INPUT, "the face $face to move is not a face of the body")
             if (by.length <= tolerance.linear) return@outcomeOf body
+            // A flat face with no blend beside it is stepped onto its walls first: the walls stay where they are.
+            stepFirst(body, shifted, by, tolerance)?.let { return@outcomeOf it }
             try {
                 shiftedAlone(body, shifted, by, tolerance, going)
             } catch (refused: FailureException) {
@@ -239,7 +256,12 @@ fun Shells.shiftFaceWhile(
                 // Fillets beside it come off and go back round it where it went; and where the faces round it then meet
                 // differently, they meet anew as they then do ([Reimprint]).
                 Bores.shifted(body, shifted, by, tolerance) ?: unroundedShift(body, face, by, tolerance, going)
-                    ?: reimprinted(body, shifted, by, tolerance) ?: slabShifted(body, shifted, by, tolerance) ?: throw refused
+                    ?: reimprinted(body, shifted, by, tolerance) ?: slabShifted(body, shifted, by, tolerance)
+                    ?: shifted.takeIf { it.surface is Plane }?.let {
+                        SteppedPlane(body, it, tolerance).moved(by) ?: SlidingContacts(body, it, tolerance).moved(by, going)
+                            ?: arranged(body, it, by, tolerance)
+                    }
+                    ?: throw refused
             }
         }
     }
@@ -282,6 +304,8 @@ fun Shells.shiftFaceSweptWhile(
             val shifted = body.faceCalled(face)
                 ?: fail(FailureKind.INVALID_INPUT, "the face $face to move is not a face of the body")
             if (by.length <= tolerance.linear) return@outcomeOf body
+            // A flat face with no blend beside it is stepped onto its walls first: the walls stay where they are.
+            stepFirst(body, shifted, by, tolerance)?.let { return@outcomeOf it }
             try {
                 shiftedAlone(body, shifted, by, tolerance, going)
             } catch (refused: FailureException) {
@@ -289,7 +313,7 @@ fun Shells.shiftFaceSweptWhile(
                 if (!FaceMoves.besideRounds(body, face, tolerance)) {
                     SweptVolumes.moved(body, face, distance, tolerance)
                 } else {
-                    Rounds.around(body, setOf(face), tolerance) { sharp ->
+                    Rounds.around(body, setOf(face), tolerance, riding = true) { sharp ->
                         outcomeOf { SweptVolumes.moved(sharp, face, distance, tolerance) }
                     }.orFail()
                 }
@@ -336,15 +360,23 @@ private fun shiftedAlone(body: Body, shifted: Face, by: Vec3, tolerance: Toleran
  * beside it, or it is refused so too.
  */
 private fun unroundedShift(body: Body, face: FaceName, by: Vec3, tolerance: Tolerance, going: () -> Boolean): Body? {
+    val normal = body.faceCalled(face)?.let { alongNormal(it, by, tolerance) }
+    if (normal != null) RoundSupport(body, tolerance).moved(face, normal)?.let { return it }
     if (!FaceMoves.besideRounds(body, face, tolerance)) return null
-    return Rounds.around(body, setOf(face), tolerance) { sharp ->
+    return Rounds.around(body, setOf(face), tolerance, riding = true) { sharp ->
         outcomeOf {
             val shifted = sharp.faceCalled(face) ?: fail(FailureKind.INVALID_INPUT, "the face $face is not there with its fillets off")
             try {
                 shiftedAlone(sharp, shifted, by, tolerance, going)
             } catch (refused: FailureException) {
                 // Carried sharp, the faces round it meet anew as they then do ([Reimprint]).
-                reimprinted(sharp, shifted, by, tolerance) ?: throw refused
+                // Or stepped onto its walls, or its walls arranged afresh where it lands ([SteppedPlane], [Arranged]).
+                reimprinted(sharp, shifted, by, tolerance)
+                    ?: shifted.takeIf { it.surface is Plane }?.let {
+                        SteppedPlane(sharp, it, tolerance).moved(by)
+                            ?: arranged(sharp, it, by, tolerance)
+                    }
+                    ?: throw refused
             }
         }
     }.orNull() ?: unroundedSlab(body, face, by, tolerance)
@@ -357,7 +389,7 @@ private fun unroundedShift(body: Body, face: FaceName, by: Vec3, tolerance: Tole
  */
 private fun unroundedSlab(body: Body, face: FaceName, by: Vec3, tolerance: Tolerance): Body? {
     body.faceCalled(face)?.takeIf { it.surface is Plane } ?: return null
-    val made = Rounds.around(body, setOf(face), tolerance) { sharp ->
+    val made = Rounds.around(body, setOf(face), tolerance, riding = true) { sharp ->
         outcomeOf {
             val shifted = sharp.faceCalled(face) ?: fail(FailureKind.INVALID_INPUT, "the face $face is not there with its fillets off")
             slabShifted(sharp, shifted, by, tolerance) ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "the face $face is not moved by its slab")
@@ -368,3 +400,21 @@ private fun unroundedSlab(body: Body, face: FaceName, by: Vec3, tolerance: Toler
 
 // A face carried across its body goes a tenth of its own size at a time.
 private const val SHIFT_STEP = 0.1
+
+/**
+ * [face] of [body], flat with no fillet or chamfer beside it, moved [by] as a step laid on its walls ([SteppedPlane]); null
+ * where a blend goes with the face, which keeps its size and is moved with it, or where the step is not made.
+ */
+private fun stepFirst(body: Body, face: Face, by: Vec3, tolerance: Tolerance): Body? {
+    if (face.surface !is Plane) return null
+    val name = face.name
+    val chamfered = body.facesBeside(face).any { beside ->
+        ChamferMoves.chamferOf(body, beside.name, tolerance)?.let { name in it.first || name in it.second } == true
+    }
+    if (chamfered || Rounds.withSwept(body, tolerance).any { name in it.sides.first || name in it.sides.second }) return null
+    return SteppedPlane(body, face, tolerance).moved(by)
+}
+
+/** [face] of [body], flat and carried [by] along its own normal, moved by its neighbours arranged afresh ([Arranged]); null where not made so. */
+private fun arranged(body: Body, face: Face, by: Vec3, tolerance: Tolerance): Body? =
+    alongNormal(face, by, tolerance)?.let { distance -> outcomeOf { Arranged.movedOrNull(body, face.name, distance, tolerance) }.orNull() }

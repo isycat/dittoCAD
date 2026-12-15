@@ -9,6 +9,7 @@ import dittocad.kernel.construct.FullRounds
 import dittocad.kernel.construct.Heals
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.facesReadAsRound
+import dittocad.kernel.construct.resizedAtTrims
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Cone
@@ -285,7 +286,7 @@ internal class HeldBlends(
             own.edges.forEach { edge ->
                 val here = statedBlendsOf(own, edge, solid.body, tolerance, unscoped)
                     .mapNotNull { it.followedOnto(body, scope, solid.body, tolerance) }
-                if (here.isNotEmpty()) found += EdgeReference(scoped(edge.first), scoped(edge.second))
+                if (here.isNotEmpty()) found += edge.copy(first = scoped(edge.first), second = scoped(edge.second))
                 blends += here
             }
         }
@@ -353,7 +354,11 @@ internal class HeldBlends(
         // What comes off is the same whatever size the row asks: kept with the body, a search for the size that fits,
         // trying one size after another, takes it off once. Every face is read, so no body made from this one holds it.
         val faces = rest.flatMapTo(LinkedHashSet()) { it.faces }
-        return if (definition.shape == BlendShape.FILLET && Rounds.withLater(body, faces, tolerance).isNotEmpty()) {
+        val fillet = definition.shape == BlendShape.FILLET
+        val trimmed = if (fillet) Rounds.resizedAtTrims(body, faces, size, tolerance) else null
+        return if (trimmed != null) {
+            Outcome.Done(trimmed)
+        } else if (fillet && Rounds.withLater(body, faces, tolerance).isNotEmpty()) {
             body.keptOrCarried(ResizedUnder(faces, size, tolerance)) {
                 Rounds.resize(body, faces, size, tolerance, alone = true) to
                     body.faces.toSet()
@@ -472,7 +477,7 @@ internal fun Part.blendRows(length: (String) -> Double): List<SizedRow> = featur
 private fun BlendFeature.unscoped(scope: String): BlendFeature {
     val unscope = { face: FaceReference -> FaceReference(face.value.removePrefix(scope)) }
     val own = edgesNamed.filter { it.first.value.startsWith(scope) && it.second.value.startsWith(scope) }
-    return copy(edges = own.map { EdgeReference(unscope(it.first), unscope(it.second)) }, chains = emptyList())
+    return copy(edges = own.map { it.copy(first = unscope(it.first), second = unscope(it.second)) }, chains = emptyList())
 }
 
 /**

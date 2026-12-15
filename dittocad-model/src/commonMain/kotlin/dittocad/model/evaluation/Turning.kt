@@ -346,7 +346,8 @@ private const val PICK_FLAT = "pick a flat face or a plane"
  */
 fun lineOfEdge(edge: EdgeReference, bodies: Map<BodyId, Body>): Line? = bodies.foundStanding({ body ->
     val second = body.named(FaceName(edge.second.value))
-    body.named(FaceName(edge.first.value))?.edges?.firstOrNull { it.curve is Line && second?.edges?.contains(it) == true }
+    body.named(FaceName(edge.first.value))?.edges?.filter { it.curve is Line && second?.edges?.contains(it) == true }
+        ?.ifEmpty { null }?.let { nearestOf(it, edge) }?.first()
         ?.let { found -> Line(found.startVertex.position, (found.endVertex.position - found.startVertex.position).normalized()) }
 }) { line(it) }
 

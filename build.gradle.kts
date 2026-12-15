@@ -216,18 +216,36 @@ val wgpuNativeSource by tasks.registering {
         bindings.asFile.copyRecursively(dir.resolve("ffi/bindings"))
     }
 }
+// The platform the app is built for: this machine's, or with -PtargetOs=windows Windows on x86-64 from another machine,
+// as the cloud packs the Windows exe (tools/deploy/cloud-exe.sh). Its native libraries are built for it and shipped; a
+// build made for another platform runs no tests.
+val hostOs = System.getProperty("os.name").lowercase().let { os ->
+    when {
+        "windows" in os -> "windows"
+        "mac" in os -> "mac"
+        else -> "linux"
+    }
+}
+val targetOs: String = providers.gradleProperty("targetOs").getOrElse(hostOs)
+// Rust's target for a Windows library made elsewhere: MinGW's, whose linker (x86_64-w64-mingw32-gcc) Linux distributions
+// package; MSVC's needs Microsoft's SDK.
+val wgpuCrossTarget: String? = when (targetOs) {
+    hostOs -> null
+    "windows" -> "x86_64-pc-windows-gnu"
+    else -> throw GradleException("-PtargetOs=$targetOs: only windows can be built from another platform")
+}
 val wgpuNativeBuild by tasks.registering(Exec::class) {
-    description = "Builds wgpu's native library for this machine from the patched source"
+    description = "Builds wgpu's native library for the target platform from the patched source"
     val source = wgpuNativeDir.map { it.dir("source") }
     inputs.dir(source)
     // The patched wgpu it builds with as well: a patch to wgpu alone leaves wgpu-native's own source as it was.
     inputs.dir(wgpuNativeDir.map { it.dir("wgpu") })
-    outputs.dir(wgpuNativeDir.map { it.dir("target/release") })
+    outputs.dir(wgpuNativeDir.map { it.dir(listOfNotNull("target", wgpuCrossTarget, "release").joinToString("/")) })
     dependsOn(wgpuNativeSource)
     workingDir(source)
     environment("CARGO_TARGET_DIR", wgpuNativeDir.get().dir("target").asFile.path)
     executable = cargoFound
-    args("build", "--release", "--quiet", "--lib")
+    args(listOf("build", "--release", "--quiet", "--lib") + listOfNotNull(wgpuCrossTarget?.let { "--target=$it" }))
     val missing = cargoMissing
     doFirst {
         if (!missing) return@doFirst
@@ -237,15 +255,15 @@ val wgpuNativeBuild by tasks.registering(Exec::class) {
         )
     }
 }
-// This machine's library as cargo names it, and as wgpu4k looks for it: in its own jar's folder for the platform (where
-// it extracts it from on Linux, every start) and on java.library.path (where it loads it from on Windows and macOS).
+// The target platform's library as cargo names it, and as wgpu4k looks for it: in its own jar's folder for the platform
+// (where it extracts it from on Linux, every start) and on java.library.path (where it loads it from on Windows and
+// macOS).
 val wgpuPlatform = run {
-    val os = System.getProperty("os.name").lowercase()
-    val arch = if (System.getProperty("os.arch") == "aarch64") "aarch64" else "x86-64"
+    val arch = if (wgpuCrossTarget == null && System.getProperty("os.arch") == "aarch64") "aarch64" else "x86-64"
     val name = "WGPU-${libs.versions.wgpu.library.get()}"
-    when {
-        "windows" in os -> listOf("wgpu_native.dll", "win32-x86-64/WGPU.dll", "$name.dll")
-        "mac" in os -> listOf("libwgpu_native.dylib", "darwin-$arch/libWGPU.dylib", "lib$name.dylib")
+    when (targetOs) {
+        "windows" -> listOf("wgpu_native.dll", "win32-x86-64/WGPU.dll", "$name.dll")
+        "mac" -> listOf("libwgpu_native.dylib", "darwin-$arch/libWGPU.dylib", "lib$name.dylib")
         else -> listOf("libwgpu_native.so", "linux-$arch/libWGPU.so", "lib$name.so")
     }
 }
@@ -323,7 +341,9 @@ subprojects {
         // another wgpu than the app's, without its counts of GPU memory.
         val wgpuName = wgpuPlatform.last()
         val launcher = javaLauncher
+        val crossTarget = wgpuCrossTarget
         doFirst {
+            if (crossTarget != null) throw GradleException("a build for $crossTarget (-PtargetOs) runs no tests here")
             temporary.deleteRecursively()
             temporary.mkdirs()
             val shadowing = launcher.get().metadata.installationPath.file("bin/$wgpuName").asFile

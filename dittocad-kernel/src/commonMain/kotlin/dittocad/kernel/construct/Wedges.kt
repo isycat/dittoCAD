@@ -20,6 +20,7 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
@@ -383,8 +384,10 @@ internal object Wedges {
         val (n1, n2) = sectionOf(round, byName)
         val far = farOf(byName.getValue(round.face), axis, n1, n2) ?: return null
         if (abs(abs(plane.frame.z dot far) - 1.0) > SAME) return null
-        return Face(face.surface, face.forward, face.loops, FaceName("${round.face.value}$END"), face.origins + round.face)
+        return Face(face.surface, face.forward, face.loops, endNameOf(round.face), face.origins + round.face)
     }
+
+    fun endNameOf(round: FaceName): FaceName = FaceName("${round.value}$END")
 
     /**
      * Whether a round between walls whose outward normals, square to its axis, are [n1] and [n2] is a full round: its
@@ -399,8 +402,9 @@ internal object Wedges {
 
     /** Whether any of [rounds] on [body] is a full round, one that comes off as a flat end at its far point ([farOf]). */
     fun anyFull(body: Body, rounds: List<Round>): Boolean {
-        val byName = body.faces.associateBy { it.name }
         return rounds.any { round ->
+            val names = round.sides.first + round.sides.second + round.face
+            val byName = names.associateWith { body.faceCalled(it) ?: return@any false }
             val face = byName[round.face] ?: return@any false
             val cylinder = face.surface as? Cylinder ?: return@any false
             val sides = listOf(round.sides.first, round.sides.second)
@@ -760,18 +764,27 @@ internal object Wedges {
      * The faces that cross [rounds] where they are no rails of them, each with whether it is a round hole's wall or else a
      * round boss's: a face that is neither is refused, or left out where not [strict].
      */
-    private fun crossing(body: Body, rounds: List<Round>, strict: Boolean = true): List<Pair<Face, Boolean>> {
+    internal fun crossing(
+        body: Body,
+        rounds: List<Round>,
+        strict: Boolean = true,
+        beside: (Edge) -> List<Face> = { body.facesOf[it].orEmpty() },
+    ): List<Pair<Face, Boolean>> {
         val chain = rounds.flatMap { it.chain }.toSet()
         val rails = rounds.flatMap(Round::rails).toSet()
-        val neighbours = facesOfEdges(body)
         // A piece of the chain not among [rounds], as one that rounded an edge of a fillet taken off with it, is not put
         // back: what it ran along says nothing of what crosses the rest.
         val back = rounds.mapTo(LinkedHashSet()) { it.face }
         // A face the chain rounds, as a shoulder a fillet runs along, ends a piece of it but crosses none.
         val rounded = rounds.flatMapTo(LinkedHashSet()) { it.sides.first + it.sides.second }
         return body.facesCalledAny(chain).filter { it.name in back || it.surface is Sphere }.flatMap { face ->
-            face.edges.filter { it !in rails }.flatMap { edge -> neighbours[edge].orEmpty().filter { !endsAlong(face, it) } }
-        }.filter { it.name !in chain && it.name !in rounded && it.surface !is Plane }.distinct().mapNotNull { face ->
+            face.loops.flatMap { it.coedges }.filter { it.edge !in rails }.flatMap { use ->
+                beside(use.edge).filter { wall ->
+                    wall.name !in chain && wall.name !in rounded && wall.surface !is Plane &&
+                        !endsAlong(face, wall) && !capsRound(face, wall, use)
+                }
+            }
+        }.distinct().mapNotNull { face ->
             val axis = axisOf(face) ?: if (strict) {
                 unsupported(rounds, "a face crossing the fillet, ${face.name.value}, that is not a round hole or rail")
             } else {
@@ -781,6 +794,18 @@ internal object Wedges {
             val out = (point - axis.origin) - axis.z * ((point - axis.origin) dot axis.z)
             face to ((face.normalAt(point) dot out) < 0)
         }
+    }
+
+    // At a convex trim the fillet runs inside the wall. At a boss joined over it the fillet runs outside.
+    private fun capsRound(fillet: Face, wall: Face, use: Coedge): Boolean {
+        val axis = axisOf(wall) ?: return false
+        val point = use.edge.midpoint
+        val normal = wall.normalAt(point)
+        val offset = point - axis.origin
+        if ((normal dot (offset - axis.z * (offset dot axis.z))) <= 0.0) return false
+        val tangent = use.edge.curve.derivative((use.startParameter + use.endParameter) / 2)
+        val inward = fillet.normalAt(point) cross if (use.forward) tangent else -tangent
+        return (inward dot normal) < 0.0
     }
 
     /**

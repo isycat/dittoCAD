@@ -11,6 +11,7 @@ import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.shiftFaceAloneWhile
 import dittocad.kernel.construct.shiftFaceSweptWhile
 import dittocad.kernel.construct.shiftFaceWhile
+import dittocad.kernel.construct.stepFaceWhile
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Tolerance
@@ -51,7 +52,7 @@ fun main(args: Array<String>) {
         val worked = (if (atFileAccuracy) Tolerance(linear = solid.accuracy) else Tolerance.DEFAULT).over(solid.body)
         val blends = blendFaces(solid.body)
         val sweeping = Sweeping(worked, blends, sweep.limit, how)
-        solid.body.faces.filter { it.name !in blends && it.name.value.endsWith(only) }.asSequence()
+        solid.body.faces.filter { (how == "step" || it.name !in blends) && it.name.value.endsWith(only) }.asSequence()
             .flatMap { face -> sweep.distances.map { distance -> { swept(part, solid, face, distance, sweeping).line } } }
     }
     sweep.write(SweepLine.HEADER, moves)
@@ -74,6 +75,7 @@ private fun swept(part: String, solid: ImportedSolid, face: Face, distance: Doub
     // A kernel that throws instead of failing is written as a fault, with what it threw, and the sweep goes on.
     val moved = runCatching {
         when (how) {
+            "step" -> Shells.stepFaceWhile(body, face.name, distance, worked, going)
             "offset" -> Shells.moveFaceWhile(body, face.name, distance, worked, going)
             "alone" -> Shells.shiftFaceAloneWhile(body, face.name, normalOf(face) * distance, worked, going)
             "swept" -> Shells.shiftFaceSweptWhile(body, face.name, normalOf(face) * distance, worked, going)

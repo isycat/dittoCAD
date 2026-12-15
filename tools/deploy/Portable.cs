@@ -91,11 +91,28 @@ static class Portable {
                 File.SetLastWriteTimeUtc(target, FixedTime);
             }
         }
+        ShareJavaClasses(partial);
         try {
             Directory.Move(partial, home);
         } catch (IOException) {
             if (!Directory.Exists(home)) throw;
             Directory.Delete(partial, true);
+        }
+    }
+
+    // The archive of the runtime's own classes that every start maps rather than loads, as jlink's
+    // --generate-cds-archive writes it; a runtime made for Windows on another platform (tools/deploy/cloud-exe.sh)
+    // comes without, since only a Windows JVM can write it. Once per build, as it is unpacked.
+    static void ShareJavaClasses(string build) {
+        string java = Path.Combine(build, "runtime", "bin", "java.exe");
+        string server = Path.Combine(build, "runtime", "bin", "server");
+        if (!File.Exists(java) || File.Exists(Path.Combine(server, "classes.jsa"))) return;
+        foreach (var options in new[] { "-Xshare:dump", "-XX:-UseCompressedOops -XX:SharedArchiveFile=\"" + Path.Combine(server, "classes_nocoops.jsa") + "\" -Xshare:dump" }) {
+            var start = new ProcessStartInfo(java, options) { UseShellExecute = false, CreateNoWindow = true };
+            using (var dump = Process.Start(start)) {
+                dump.WaitForExit();
+                if (dump.ExitCode != 0) throw new IOException("the Java runtime could not archive its classes (java " + options + ", exit " + dump.ExitCode + ")");
+            }
         }
     }
 

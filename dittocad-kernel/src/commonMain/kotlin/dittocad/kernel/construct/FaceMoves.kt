@@ -47,12 +47,29 @@ internal object FaceMoves {
                 }
             }
         } catch (refused: FailureException) {
+            val unsupported = refused.failure.kind == FailureKind.UNSUPPORTED_GEOMETRY && refused.failure.trace == null
+            if (unsupported && body.faceCalled(face)?.surface is Plane) {
+                whileWanted(going)
+                stepped(body, face, distance, tolerance)?.let { return it }
+                ClosingPlanes(body, tolerance).moved(face, distance)?.let { return it }
+            }
+            arranged(Move(body, face, distance, tolerance, going), refused)?.let { return it }
             // A face of a loop where the surface crosses itself, or one meeting another in a knife edge, is refused as
             // that, whatever gave way first but a fault of the kernel's own, kept with where it was (decisions 12 and 21).
             val cause = refused.failure.takeIf { it.kind != FailureKind.INVALID_INPUT && it.trace == null }
                 ?.let { body.crossingRefusal(face, tolerance) ?: body.knifeEdgeRefusal(face) }
             throw cause?.let(::FailureException) ?: refused
         }
+
+    fun stepped(body: Body, name: FaceName, distance: Double, tolerance: Tolerance): Body? {
+        val face = body.faceCalled(name) ?: return null
+        val edge = face.edges.firstOrNull() ?: return null
+        return when (face.surface) {
+            is Cylinder -> RadialStep(body, face, tolerance).moved(distance)
+            is Plane -> SteppedPlane(body, face, tolerance).moved(face.normalAt(edge.midpoint) * distance)
+            else -> null
+        }
+    }
 
     /**
      * What a move of one face of one body makes ready whatever its distance, kept from one trial move to the next: the
@@ -66,8 +83,9 @@ internal object FaceMoves {
         private var runFrom: Body? = null
         private val run = LinkedHashMap<Double, Body>()
 
-        /** What is kept for moves of the face on the body with its fillets off, on the one with its holes filled, and on a pin's end cut off. */
+        // Each way of preparing the body keeps its own moves.
         val under: Ready by lazy { Ready() }
+        val ridden: Ready by lazy { Ready() }
         val within: Ready by lazy { Ready() }
         val pinned: Ready by lazy { Ready() }
 
@@ -109,7 +127,10 @@ internal object FaceMoves {
      * no face, and a wall holed is no move (decisions.md 20).
      */
     private fun grown(body: Body, round: Round, radius: Double, resized: Outcome<Body>): Body {
-        val failure = (resized as? Outcome.Failed)?.failure
+        val failure = when (resized) {
+            is Outcome.Failed -> resized.failure
+            is Outcome.Done -> round.lostSupport { resized.value.faceCalled(it) != null || resized.value.faceNamed(it) != null }
+        }
         val why = when {
             failure == null -> resized.orFail().takeIf {
                 throughs(it) > throughs(body)
@@ -126,7 +147,7 @@ internal object FaceMoves {
                 Message.Size.Length(radius),
             ) + why,
             failure?.at.orEmpty(),
-            listOf(round.face),
+            (listOf(round.face) + failure?.faces.orEmpty()).distinct(),
             Message.of("move it less"),
         )
     }
@@ -142,6 +163,10 @@ internal object FaceMoves {
 
     private fun movedSo(move: Move, ready: Ready): Body = with(move) {
         movable(body, face)
+        ClosingBores(body, tolerance).moved(face, distance) ?: movedOpen(move, ready)
+    }
+
+    private fun movedOpen(move: Move, ready: Ready): Body = with(move) {
         // A fillet moved is the fillet whose middle lies where the move takes its middle.
         // A pipe read with no arc has no sweep to say how far its middle lies from its edges: it is moved as a face.
         Rounds.roundOf(body, face, tolerance.over(body))?.takeUnless { it.arc.sweep.isNaN() }?.let { round ->
@@ -149,6 +174,10 @@ internal object FaceMoves {
             if (radius <= tolerance.linear) return closed(body, round, tolerance)
             return grown(body, round, radius, Rounds.resize(body, setOf(face), radius, tolerance))
         }
+        ClosingRings(body, tolerance).moved(face, distance) ?: alongWalls(move, ready)
+    }
+
+    private fun alongWalls(move: Move, ready: Ready): Body = with(move) {
         // A chamfer moved is the chamfer cut again that much smaller or larger, through whatever crosses it
         // ([ChamferMoves]). Where it has closed, or left nothing of a side, it goes no further by any way.
         val chamfer = ChamferMoves.chamferOf(body, face, tolerance)
@@ -158,15 +187,27 @@ internal object FaceMoves {
         }
         val ended = recut is Outcome.Done || (chamfer != null && ChamferMoves.endsBefore(chamfer, distance, tolerance.over(body)))
         (recut?.takeIf { ended } ?: remade(body, face, distance, tolerance, chamfer == null))?.let { return it.orFail() }
-        val made = outcomeOf { refusingFaults(face) { movedAlone(body, face, distance, tolerance, going) } }
+        val made = movedWithSupport(move)
         // Where the fillets beside the face keep it from moving with them, they come off and go back round it moved.
         val around = if (made is Outcome.Done) null else unrounded(move, ready)
         // What cutting a chamfer again could not carry on, the face moved alone may still reach; where neither goes,
         // the chamfer's refusal names what stood in its way.
         // A round that tapers to nothing between two flat faces, where it cannot be offset, slides along the line they
         // meet on ([TaperedRounds]).
-        made.orNull() ?: around?.orNull() ?: TaperedRounds.moved(body, face, distance, tolerance)
+        made.orNull() ?: around?.orNull() ?: betweenPlanes(move)
             ?: otherwise(move, ready, withBoth(recut ?: made, around))
+    }
+
+    private fun movedWithSupport(move: Move): Outcome<Body> = with(move) {
+        val made = outcomeOf { refusingFaults(face) { movedAlone(body, face, distance, tolerance, going) } }
+        if (made is Outcome.Failed && made.failure.kind == FailureKind.UNSUPPORTED_GEOMETRY) {
+            RoundSupport(body, tolerance).moved(face, distance)?.let { return Outcome.Done(it) }
+        }
+        made
+    }
+
+    private fun betweenPlanes(move: Move): Body? = with(move) {
+        TaperedRounds.moved(body, face, distance, tolerance) ?: ClosingStrip(body, tolerance).moved(face, distance)
     }
 
     /** [move] made where its face is flat and the faces round it meet anew as they then do ([Reimprint]); null otherwise. */
@@ -183,12 +224,22 @@ internal object FaceMoves {
      */
     private fun unrounded(move: Move, ready: Ready): Outcome<Body>? = with(move) {
         if (!ready.beside { besideRounds(body, face, tolerance) }) return null
-        val made = Rounds.around(body, setOf(face), tolerance, ready.sharp { Rounds.sharpAround(body, setOf(face), tolerance) }) { sharp ->
-            outcomeOf { moved(sharp, sharp.faceNamed(face)?.name ?: face, distance, tolerance, ready.under, going) }
+        val bare = ready.sharp { Rounds.sharpAround(body, setOf(face), tolerance) }
+        val made = Rounds.around(body, setOf(face), tolerance, bare, riding = true) { sharp ->
+            val kept = if (sharp === bare.orNull()?.body) ready.under else ready.ridden
+            outcomeOf { moved(sharp, sharp.faceNamed(face)?.name ?: face, distance, tolerance, kept, going) }
         }
         val moving = body.faceCalled(face) ?: return made
         val by = moving.normalAt(moving.edges.first().midpoint) * distance
         return Outcome.Done(heldToBody(made.orNull() ?: return made, body, face, by, tolerance) ?: return null)
+    }
+
+    /** [face] moved by arranging its walls afresh ([Arranged]) after the usual move was [refused] other than for what was asked; null where not made so. */
+    private fun arranged(move: Move, refused: FailureException): Body? = with(move) {
+        if (refused.failure.kind == FailureKind.INVALID_INPUT) return null
+        if (body.faceCalled(face)?.surface.let { it !is Plane && it !is Cylinder }) return null
+        whileWanted(going)
+        return outcomeOf { Arranged.movedOrNull(body, face, distance, tolerance) }.orNull()
     }
 
     /**
@@ -516,4 +567,14 @@ internal object FaceMoves {
         val sense = if (face.forward) 1.0 else -1.0
         return (body.vertices.map { it.position } + turns).map { sense * face.surface.signedDistance(it) }
     }
+}
+
+internal fun Round.lostSupport(present: (FaceName) -> Boolean): Failure? {
+    val (first, second) = sides
+    if (first.any(present) && second.any(present)) return null
+    return Failure(
+        FailureKind.INVALID_RESULT,
+        "the fillet's ball does not fit between ${first.first()} and ${second.first()} all along the edge",
+        faces = (first + second).toList(),
+    )
 }

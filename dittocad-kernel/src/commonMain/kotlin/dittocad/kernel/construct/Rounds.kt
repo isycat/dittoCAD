@@ -85,6 +85,10 @@ internal fun Round.pairs(): List<Pair<FaceName, FaceName>> = sides.first.flatMap
  * how many times a body's fillets were read.
  */
 object RoundWork {
+    var trimEdges: Long = 0L
+        internal set
+    var supportEdges: Long = 0L
+        internal set
     var sweeps: Long = 0L
         internal set
     var balls: Long = 0L
@@ -484,7 +488,9 @@ object Rounds {
     private enum class Reach { CHAIN, OWN }
 
     private fun resized(body: Body, faces: Set<FaceName>, radius: Double, tolerance: Tolerance, reach: Reach): Body =
-        FullRounds.resized(body, faces, radius, tolerance) ?: inPlace(body, faces, radius, tolerance, reach)
+        resizedAtTrims(body, faces, radius, tolerance)
+            ?: FullRounds.resized(body, faces, radius, tolerance)
+            ?: inPlace(body, faces, radius, tolerance, reach)
             ?: resizedUnder(body, faces, radius, tolerance, reach)
             ?: resizedUnderLaid(body, faces, radius, tolerance, reach)
             ?: run {
@@ -618,27 +624,39 @@ object Rounds {
         }
     }
 
-    /**
-     * [body] with every fillet beside [faces] taken off, [edit] made to what is left, and the fillets put back as they
-     * were on the edges between the faces they rounded, each keeping its name: a hole widened under the fillet round its
-     * rim, the fillet rounding the wider rim.
-     */
+    // A move can carry a wide round with its walls if the round cannot be taken off and put back.
     fun around(
         body: Body,
         faces: Set<FaceName>,
         tolerance: Tolerance = Tolerance.DEFAULT,
         sharp: Outcome<Sharp> = sharpAround(body, faces, tolerance),
+        riding: Boolean = false,
         edit: (Body) -> Outcome<Body>,
     ): Outcome<Body> = outcomeOf {
-        val bare = sharp.orFail()
-        rounded(edit(bare.body).orFail(), body, bare.chains, null, tolerance, edgesGone = true)
+        fun restored(bare: Sharp): Body {
+            val made = rounded(edit(bare.body).orFail(), body, bare.chains, null, tolerance, edgesGone = true)
+            bare.chains.forEach { chain ->
+                chain.firstOrNull { made.faceCalled(Wedges.endNameOf(it.face)) != null }?.let(::noEdge)
+            }
+            return made
+        }
+        val whole = outcomeOf { restored(sharp.orFail()) }
+        if (!riding || whole is Outcome.Done) return@outcomeOf whole.orFail()
+        val narrow = sharpAround(body, faces, tolerance, Taken.NARROW)
+        if (narrow === sharp) return@outcomeOf whole.orFail()
+        val made = outcomeOf { restored(narrow.orFail()) }.orNull() ?: return@outcomeOf whole.orFail()
+        val bare = sharp.orNull()
+        if (bare != null && !WideRounds.rides(made, bare.body, bare.chains.flatten(), tolerance.over(body))) {
+            return@outcomeOf whole.orFail()
+        }
+        made
     }
 
     /** A body with the fillets beside some of its faces taken off, and the [chains] that came off, to go back. */
     class Sharp internal constructor(val body: Body, internal val chains: List<List<Round>>)
 
-    /** Which fillets [sharpAround] takes off: those beside the faces, or those faces themselves, left off to be made anew. */
-    enum class Taken { BESIDE, THESE }
+    // Narrow fillets come off while the wide ones move with the walls.
+    enum class Taken { BESIDE, NARROW, THESE }
 
     /**
      * [body] with every fillet beside [faces] taken off, as [around] edits it: whatever the edit, so one made ready
@@ -653,6 +671,7 @@ object Rounds {
         taken: Taken = Taken.BESIDE,
     ): Outcome<Sharp> = when (taken) {
         Taken.BESIDE -> body.sharpAmong.of(faces to tolerance) { sharpened(body, faces, tolerance) }
+        Taken.NARROW -> body.sharpAmong.of(Triple(faces, tolerance, taken)) { narrowed(body, faces, tolerance) }
         Taken.THESE -> outcomeOf {
             val all = withSwept(body, tolerance)
             val bare = offWith(body, all, all.filter { it.face in faces }, tolerance)
@@ -664,6 +683,16 @@ object Rounds {
         MoveWork.readied++
         val all = withSwept(body, tolerance)
         offWith(body, all, all.filter { round -> faces.any { it in round.sides.first || it in round.sides.second } }, tolerance)
+    }
+
+    private fun narrowed(body: Body, faces: Set<FaceName>, tolerance: Tolerance): Outcome<Sharp> {
+        val all = withSwept(body, tolerance)
+        val beside = body.facesCalledAny(faces).flatMap(body::facesBeside).distinct()
+            .mapNotNull { roundOf(body, it.name, tolerance) }
+            .filter { round -> faces.any { it in round.sides.first || it in round.sides.second } }
+        val narrow = beside.filterNot { Wedges.anyFull(body, listOf(it)) }
+        if (narrow.isEmpty() || narrow.size == beside.size) return sharpAround(body, faces, tolerance)
+        return outcomeOf { offWith(body, all, narrow, tolerance) }
     }
 
     /** [body] with the fillets [beside] taken off, each with its chain and with those laid over it, from among [all]. */
@@ -722,8 +751,8 @@ object Rounds {
         val groups = onTighter(merged(chains).let { if (edgesGone) crowded(it, body) else it }, body, tolerance)
         return groups.fold(body) { laid, all ->
             val meeting = { round: Round -> round.pairs().any { (a, b) -> Blends.edgesBetween(laid, a, b).isNotEmpty() } }
-            // A chain every edge of which an edit took away, as a slot's end carried out past the rim, has nothing to round.
-            if (edgesGone && all.none(meeting)) return@fold laid
+            // Only a wide round leaves a flat end when the walls have no shared edge.
+            if (edgesGone && all.none(meeting)) return@fold WideRounds.restore(laid, was, all, radius, tolerance.over(was))
             val chain = if (meetingOnly) all.filter(meeting).ifEmpty { return@fold laid } else all
             val size = radius ?: chain.first().radius
             // A body read from a file is made as closely as the file says, and what is put back on it is held to no more.
@@ -833,12 +862,7 @@ object Rounds {
         val picked = meeting.mapValues { (round, edges) ->
             edges.ifEmpty {
                 if (chain.size > 1 && (left || round.pairs().any { (a, b) -> across(a, b) })) return@mapValues emptyList()
-                val beside = (round.sides.first + round.sides.second).toList()
-                fail(
-                    FailureKind.UNSUPPORTED_GEOMETRY,
-                    "the faces ${beside.joinToString { it.value }} no longer meet, so ${round.face.value} has no edge to round",
-                    faces = listOf(round.face) + beside,
-                )
+                noEdge(round)
             }
         }
         val edges = (picked.values.flatten() + partedBy(made, was, chain, into, picked)).distinct()
@@ -861,6 +885,15 @@ object Rounds {
                 face.namedSo(named)
             },
             filleted.motion,
+        )
+    }
+
+    private fun noEdge(round: Round): Nothing {
+        val beside = (round.sides.first + round.sides.second).toList()
+        fail(
+            FailureKind.UNSUPPORTED_GEOMETRY,
+            "the faces ${beside.joinToString { it.value }} no longer meet, so ${round.face.value} has no edge to round",
+            faces = listOf(round.face) + beside,
         )
     }
 

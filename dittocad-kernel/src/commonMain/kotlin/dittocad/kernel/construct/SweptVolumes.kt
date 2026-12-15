@@ -136,10 +136,16 @@ internal object SweptVolumes {
      * left or none of the face is: no other way of moving it leaves one.
      */
     fun movedOrNull(body: Body, face: FaceName, distance: Double, tolerance: Tolerance): Body? {
-        if (body.facesCalled(face).singleOrNull()?.surface !is Plane) return null
+        val seed = body.facesCalled(face).singleOrNull()?.takeIf { it.surface is Plane } ?: return null
         return when (val made = outcomeOf { moved(body, face, distance, tolerance) }) {
             is Outcome.Done -> made.value
-            is Outcome.Failed -> if (made.failure.kind == FailureKind.INVALID_INPUT) throw FailureException(made.failure) else null
+            is Outcome.Failed -> {
+                if (made.failure.kind == FailureKind.INVALID_INPUT) throw FailureException(made.failure)
+                outcomeOf {
+                    val fitted = body.coneSections(seed, distance, tolerance.over(body)) ?: throw FailureException(made.failure)
+                    moved(fitted, face, distance, tolerance)
+                }.orNull()
+            }
         }
     }
 

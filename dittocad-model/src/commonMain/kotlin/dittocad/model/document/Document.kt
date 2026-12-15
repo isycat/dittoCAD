@@ -697,7 +697,7 @@ fun PlaneReference.relinked(from: FaceLink, to: FaceLink): PlaneReference =
 
 /** This edge, its faces each [FaceReference.repointed]. */
 fun EdgeReference.repointed(from: FaceReference, to: FaceReference): EdgeReference =
-    EdgeReference(first.repointed(from, to), second.repointed(from, to))
+    copy(first = first.repointed(from, to), second = second.repointed(from, to))
 
 /** A reference a feature reads that a user can take away, picked on the model (owner report 364). */
 sealed interface FeatureReference {
@@ -858,9 +858,14 @@ enum class SketchDirection {
     Y,
 }
 
-/** An edge of the part by the two faces it lies between, each by the name its feature gave it, as `F1.top` and `F1.side0`. */
+/**
+ * An edge of the part by the two faces it lies between, each by the name its feature gave it, as `F1.top` and `F1.side0`.
+ * Where the two faces meet along more than one edge, [near] says which: a point in the solid's own coordinates, the
+ * edge's middle when it was picked, and the reference names the one edge between the two faces nearest it. Without it,
+ * every edge between them.
+ */
 @Serializable
-data class EdgeReference(val first: FaceReference, val second: FaceReference)
+data class EdgeReference(val first: FaceReference, val second: FaceReference, val near: List<Double>? = null)
 
 /** How a blend shapes an edge: rounded, a fillet, or cut flat, a chamfer. */
 @Serializable
@@ -1561,8 +1566,9 @@ data class Document(
         // document's overlaps ignored. Version 147 files YAML, never JSON (a JSON file is YAML and reads as before), and a
         // project's own file saying so; no new kind. Version 148 a draft's neutral plane the plane of a flat face it names
         // (`neutral`), an attribute of the same element; absent, the principal plane as before. Version 149 a shell's
-        // walls going `inward`, `outward` or both, attributes of the same element; absent, inward as before.
-        const val VERSION = 149
+        // walls going `inward`, `outward` or both, attributes of the same element; absent, inward as before. Version 150
+        // an edge reference's `near` point, which of several edges between its two faces it names; absent, all of them.
+        const val VERSION = 150
 
         /** The overlap warning threshold a document has until it is set: every overlap is warned of. */
         const val NO_THRESHOLD = "0 mm"
