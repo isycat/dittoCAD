@@ -358,7 +358,7 @@ object Blends {
      */
     private fun inside(body: Body, edges: List<Edge>, section: Section, tolerance: Tolerance, made: (Section) -> Body): Body {
         val result = made(section)
-        pastItsFaces(body, edges, section)?.let { throw FailureException(it) }
+        pastItsFaces(body, edges, section, result)?.let { throw FailureException(it) }
         // A file's edges may stray from their faces, and the faces' box then holds those edges only as far as they stray.
         val was = body.extent
         val margin = tolerance.linear + body.strayMost
@@ -395,34 +395,63 @@ object Blends {
      * whole of: the contact on a face lies the [section]'s setback from the edge across it, and a face no wider than that
      * holds none of it. Null where every contact may lie on its face.
      */
-    private fun pastItsFaces(body: Body, edges: List<Edge>, section: Section): Failure? = edges.firstNotNullOfOrNull { edge ->
-        val uses = body.usesOf[edge].orEmpty()
-        val first = uses.singleOrNull { it.second.forward }?.first
-        val second = uses.singleOrNull { !it.second.forward }?.first
-        val at = edge.midpoint
-        val tangent = edge.curve.derivative(edge.curve.parameter(at))
-        val convex = first != null && second != null && ((first.normalAt(at) cross tangent) dot second.normalAt(at)) < 0.0
-        if (!convex || first == null || second == null) return@firstNotNullOfOrNull null
-        val turn = acos((first.normalAt(at) dot second.normalAt(at)).coerceIn(-1.0, 1.0))
-        val setback = when (section) {
-            is Section.Round -> section.radius * tan(turn / 2)
-            is Section.Flat -> minOf(section.distance, section.second)
+    private fun pastItsFaces(body: Body, edges: List<Edge>, section: Section, made: Body? = null): Failure? =
+        edges.firstNotNullOfOrNull { edge ->
+            val uses = body.usesOf[edge].orEmpty()
+            val first = uses.singleOrNull { it.second.forward }?.first
+            val second = uses.singleOrNull { !it.second.forward }?.first
+            val at = edge.midpoint
+            val tangent = edge.curve.derivative(edge.curve.parameter(at))
+            val convex = first != null && second != null && ((first.normalAt(at) cross tangent) dot second.normalAt(at)) < 0.0
+            if (!convex || first == null || second == null) return@firstNotNullOfOrNull null
+            val turn = acos((first.normalAt(at) dot second.normalAt(at)).coerceIn(-1.0, 1.0))
+            val setback = when (section) {
+                is Section.Round -> section.radius * tan(turn / 2)
+                is Section.Flat -> minOf(section.distance, section.second)
+            }
+            val passes = { face: Face ->
+                section is Section.Round && made != null && restsBeyond(body, edge, face, setback) && staysBy(body, made, face)
+            }
+            listOf(first, second).firstOrNull { setback > it.bounds.size.length && !passes(it) }?.let { face ->
+                Failure(
+                    FailureKind.INVALID_INPUT,
+                    Message.say(
+                        "the ${section.noun} of {} is too large for the edge between ${first.name} and ${second.name}: its edge on " +
+                            "${face.name} would lie {} from it, past the whole face, which is {} across",
+                        Message.Size.Length(section.size),
+                        Message.Size.Length(setback),
+                        Message.Size.Length(face.bounds.size.length),
+                    ),
+                    at = listOf(at),
+                    faces = listOf(first.name, second.name),
+                    fix = Message.of("use a smaller ${section.noun}"),
+                )
+            }
         }
-        listOf(first, second).firstOrNull { setback > it.bounds.size.length }?.let { face ->
-            Failure(
-                FailureKind.INVALID_INPUT,
-                Message.say(
-                    "the ${section.noun} of {} is too large for the edge between ${first.name} and ${second.name}: its edge on " +
-                        "${face.name} would lie {} from it, past the whole face, which is {} across",
-                    Message.Size.Length(section.size),
-                    Message.Size.Length(setback),
-                    Message.Size.Length(face.bounds.size.length),
-                ),
-                at = listOf(at),
-                faces = listOf(first.name, second.name),
-                fix = Message.of("use a smaller ${section.noun}"),
-            )
-        }
+
+    /**
+     * Whether a blend whose edge on [face] would lie [setback] from [edge], past the whole face, may run on onto a face
+     * beyond it instead: one across an edge of [face] that does not touch [edge], at least that wide, as a fillet passes a
+     * strip narrower than its ball and runs off onto the face past the strip.
+     */
+    private fun restsBeyond(body: Body, edge: Edge, face: Face, setback: Double): Boolean {
+        val ends = setOf(edge.startVertex, edge.endVertex)
+        val across = face.edges.filter { it.startVertex !in ends && it.endVertex !in ends }
+        return across.flatMap { body.facesOn(it) }.any { it !== face && it.bounds.size.length >= setback }
+    }
+
+    /**
+     * Whether the faces [result] made, a blend past the whole of [face] of [body], meet only faces about [face]: those
+     * at its corners. A blend made past it that runs on along other faces is no blend of the edge beside it.
+     */
+    private fun staysBy(body: Body, result: Body, face: Face): Boolean {
+        val corners = face.edges.flatMap { listOf(it.startVertex, it.endVertex) }.toSet()
+        val atCorners = face.edges.flatMap { body.facesOn(it) }.flatMap { it.edges }
+            .filter { it.startVertex in corners || it.endVertex in corners }
+        val about = atCorners.flatMap { body.facesOn(it) }.mapTo(LinkedHashSet()) { it.name }
+        val made = { other: Face -> body.faceNamed(other.name) == null }
+        val added = result.descent?.takeIf { it.from === body.answers }?.added ?: result.faces.filter(made)
+        return added.all { blend -> blend.edges.flatMap { result.facesOn(it) }.all { made(it) || it.name in about } }
     }
 
     /**

@@ -1126,7 +1126,7 @@ internal class Resurfacing(
         const val SMOOTH = SMOOTH_NORMALS
         const val MEETING_STEPS = 12
 
-        const val CLOSES = "an offset that closes faces up or turns them inside out is not built yet"
+        const val CLOSES = OFFSETS_CLOSE
 
         const val UNMET = UNMET_CORNER
 

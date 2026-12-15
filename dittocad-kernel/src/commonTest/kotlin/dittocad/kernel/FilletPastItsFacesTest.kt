@@ -9,6 +9,8 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
@@ -41,6 +43,20 @@ class FilletPastItsFacesTest {
         val said = refusedAt(posted, foot)
         assertTrue("too large for these edges" in said && "outside the part" in said, said)
         assertIs<Outcome.Done<Body>>(Blends.fillet(posted, foot, 2.0, "fillet"))
+    }
+
+    @Test
+    fun aRoundPassingAThinPlatesSideRunsOffOntoItsUnderside() {
+        // A plate 0.1 thick, its top edge rounded at 0.5: the ball rests on the top and passes the whole side, leaving
+        // the underside at the edge of a round 0.5 in from the side (Difi ház_3's 0.1 mm lips).
+        val plate = box(10.0, 10.0, 0.1, Vec3.ZERO, "plate")
+        val edge = plate.edges.filter { it.curve is Line && abs(it.midpoint.z - 0.1) < 1e-9 && abs(it.midpoint.x) < 1e-9 }
+        val made = assertIs<Outcome.Done<Body>>(Blends.fillet(plate, edge, 0.5, "fillet")).value
+        // Across the edge the round takes the part of the side's 0.5 by 0.1 strip that lies outside the ball.
+        val (r, t) = 0.5 to 0.1
+        val under = { v: Double -> v / 2 * sqrt(r * r - v * v) + r * r / 2 * asin(v / r) }
+        val removed = (r * t - (under(r) - under(r - t))) * 10.0
+        assertNear(checkedProperties(plate).volume - removed, checkedProperties(made).volume, 1e-9, "volume")
     }
 
     /** What a fillet of 500 on [edges] of [body] is refused with, checked to be at those edges. */

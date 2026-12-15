@@ -284,7 +284,8 @@ internal class OffsetMove(
         return if (alike && a.surface.coincidesWith(b.surface, tolerance, at)) tried { smooth(edge, a, b, at, at) } else null
     }
 
-    private companion object {
+    internal companion object {
+        /** Points along an edge an offset is gauged at. */
         const val EDGE_SAMPLES = 8
         const val REACH = 0.1
 

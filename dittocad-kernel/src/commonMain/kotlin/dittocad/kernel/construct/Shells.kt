@@ -187,7 +187,10 @@ object Shells {
                 tolerance,
                 true,
             )
-            val movedIn = ShellChecks(thickness, tolerance).hollow(body, flat.filter { it.name in stays }, move, name)
+            val movedIn = VanishingFaces(thickness, tolerance).hollow(body, open) { from ->
+                val staying = flat.filter { it.name in stays }.mapNotNull { from.faceNamed(it.name) }
+                ShellChecks(thickness, tolerance).hollow(from, staying, move, name)
+            }
             // Where the leaning face's offset is still a face of the hollow, the hollow lies within it already.
             val hollow = straight.values.flatten().fold(movedIn) { cut, wall ->
                 val within = wall.bounds || cut.faceNamed(behind(wall.face.name)) != null

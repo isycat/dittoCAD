@@ -21,6 +21,12 @@ import kotlin.math.ulp
 /** How a corner is refused whose faces' offsets do not meet at one point. */
 internal const val UNMET_CORNER = "the offsets of the faces round a corner do not meet at one point"
 
+/** How a corner is refused where no point is found on all its faces' surfaces. */
+internal const val FACES_UNMET = "the faces round a corner do not meet at one point"
+
+/** How a change is refused whose offset closes faces up or turns them inside out. */
+internal const val OFFSETS_CLOSE = "an offset that closes faces up or turns them inside out is not built yet"
+
 /**
  * Where the moved surfaces of a corner of [body] meet, where steps towards that point alone stall: beside a line two of
  * them touch along, which the faces that stay give as the edge [facesOf] has between them, and a search of the two
@@ -37,7 +43,7 @@ internal class SurfaceMeetings(
         // Two of them may touch along a line, as a flat face along a cone, which the third crosses at the cone's point:
         // steps towards where all three meet stall beside that line, so the point is taken on it.
         val found = meetingSteps(on, near, MEETING_STEPS).takeIf(meets) ?: onTouching(on, near)?.takeIf(meets)
-            ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "the faces round a corner do not meet at one point", listOf(near))
+            ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, FACES_UNMET, listOf(near))
         return within(whereTouchingLinesCross(on, found)?.takeIf(meets) ?: found, near)
     }
 
