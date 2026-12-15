@@ -54,7 +54,7 @@ internal class ClearedEdges(private val body: Body, private val run: Run, privat
     /** The corners left between two edges of one curve, made one once placed. */
     val ended: Set<Vertex> get() = if (fresh.isEmpty()) setOf(meeting) else emptySet()
 
-    private val rebuilt = HashMap<Edge, Edge>()
+    private val rebuilt = LinkedHashMap<Edge, Edge>()
 
     /** The edges between a moving face and the rim that end at the new corner: placed where the moved faces meet the rim. */
     val made: Set<Edge> get() = rebuilt.filter { (was, now) ->
@@ -177,7 +177,7 @@ internal class ClearedEdges(private val body: Body, private val run: Run, privat
         private val tolerance: Tolerance,
     ) {
         fun run(): Run? {
-            val tried = HashSet<Edge>()
+            val tried = LinkedHashSet<Edge>()
             for (face in body.faces) {
                 if (stays(face)) continue
                 for (edge in face.edges) {

@@ -13,7 +13,7 @@ import dittocad.model.evaluation.setting
 fun Document.placing(moved: Collection<PartPlace>): Document {
     if (moved.isEmpty()) return this
     if (placeIndex.size != places.size) {
-        val parts = moved.mapTo(HashSet()) { it.part }
+        val parts = moved.mapTo(LinkedHashSet()) { it.part }
         return copy(places = places.filterNot { it.part in parts } + moved)
     }
     var list: List<PartPlace> = places
@@ -69,7 +69,7 @@ fun Document.joining(added: List<Joint>): Document {
     next.jointsTaken = null
     next.jointsAddedTo = joints to next.joints
     if (jointsFound) {
-        val byPart = HashMap<PartId, MutableList<Int>>()
+        val byPart = LinkedHashMap<PartId, MutableList<Int>>()
         added.forEachIndexed { n, joint ->
             listOf(joint.a.part, joint.b.part).distinct().forEach { part -> byPart.getOrPut(part, ::ArrayList) += joints.size + n }
         }

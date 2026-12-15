@@ -191,9 +191,9 @@ private fun certifiedRoots(
     bendAt: (Double) -> Double,
 ): List<Double> {
     // Each end of a span is the end of the next, and is halved from again: its point, distance and slope are found once.
-    val points = HashMap<Double, Vec3>()
-    val distances = HashMap<Double, Double>()
-    val slopes = HashMap<Double, Double>()
+    val points = LinkedHashMap<Double, Vec3>()
+    val distances = LinkedHashMap<Double, Double>()
+    val slopes = LinkedHashMap<Double, Double>()
     val point = { t: Double -> points.getOrPut(t) { curve.point(t) } }
     val distance = OfNumber { t -> distances.getOrPut(t) { surface.signedDistance(point(t)) } }
     val slope = OfNumber { t -> slopes.getOrPut(t) { surface.gradient(point(t)) dot curve.derivative(t).normalized() } }
@@ -623,7 +623,7 @@ private fun passedAmong(
     span: Span,
     tolerance: Tolerance,
 ): Set<Double> = passedBy((knots + extremes).distinctBy { it.first }.sortedBy { it.first }, tolerance)
-    .filterTo(HashSet()) { t -> t != span.start && t != span.end && extremes.none { it.first == t } }
+    .filterTo(LinkedHashSet()) { t -> t != span.start && t != span.end && extremes.none { it.first == t } }
 
 /** A place along a curve and the places either side of it. */
 private const val AROUND = 3

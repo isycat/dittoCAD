@@ -151,7 +151,7 @@ object Shells {
      * [body] hollowed to walls [thickness] thick: what lies within [thickness] of its outside kept, the rest cut away,
      * and the faces named [open] taken off so the hollow opens there. The hollow's faces are named after [name] and the
      * faces they lie behind. A fillet no larger than the walls are thick closes up in the hollow, whose faces meet
-     * there in a sharp edge.
+     * there in a sharp edge. Walls grown outward round the body are [OutwardShells]'.
      */
     fun shell(body: Body, thickness: Double, open: Set<FaceName>, name: String, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
         outcomeOf {

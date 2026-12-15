@@ -24,13 +24,13 @@ import dittocad.model.document.Part
  * the faces of each solid read are checked through them.
  */
 internal class StepFiles(private val tolerance: Tolerance, private val tasks: Tasks) {
-    private val solids = HashMap<PackedText, List<ImportedSolid>>()
+    private val solids = LinkedHashMap<PackedText, List<ImportedSolid>>()
 
     /** The solids of each file read here, by the file's text: asked of, read nothing. */
     val kept: Map<PackedText, List<ImportedSolid>> get() = solids
     private var heldLastRun = emptySet<PackedText>()
-    private val named = HashMap<ImportedSolid, KeptAmong<Body>>()
-    private val placed = HashMap<ImportedSolid, KeptAmong<Volume>>()
+    private val named = LinkedHashMap<ImportedSolid, KeptAmong<Body>>()
+    private val placed = LinkedHashMap<ImportedSolid, KeptAmong<Volume>>()
 
     /** STEP files read into solids rather than taken from those kept. */
     var read = 0
@@ -109,7 +109,7 @@ internal class StepFiles(private val tolerance: Tolerance, private val tasks: Ta
 
     /** Keeps only the files [part] holds now, and those it held at the evaluation before. */
     fun keepFor(part: Part) {
-        val held = part.features.mapNotNullTo(HashSet()) { (it.definition as? ImportedFeature)?.takeIf { it.fromFile }?.step }
+        val held = part.features.mapNotNullTo(LinkedHashSet()) { (it.definition as? ImportedFeature)?.takeIf { it.fromFile }?.step }
         solids.keys.retainAll(held + heldLastRun)
         heldLastRun = held
         named.keys.retainAll(solids.values.flatten().toSet())

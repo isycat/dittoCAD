@@ -41,12 +41,12 @@ import kotlin.math.floor
  */
 internal class RegionTracer(private val surface: Surface, private val forward: Boolean, private val tolerance: Tolerance) {
     fun trace(boundary: List<Coedge>, interior: Collection<Edge>, whole: Collection<Loop> = emptyList()): List<List<Loop>> {
-        val boundaryEdges = boundary.map(Coedge::edge).toHashSet()
+        val boundaryEdges = boundary.map(Coedge::edge).toCollection(LinkedHashSet())
         val cuts = withoutDanglingEdges(boundary, interior.filterNot { it in boundaryEdges }.distinct())
         val uses = boundary + cuts.flatMap { listOf(Coedge(it, true), Coedge(it, false)) }
         val place = uses.withIndex().associate { (index, use) -> use to index }
         val standing = standing(whole, uses, place)
-        val stood = standing.flatMapTo(HashSet()) { it.coedges }
+        val stood = standing.flatMapTo(LinkedHashSet()) { it.coedges }
         val walked = walk(if (stood.isEmpty()) uses else uses.filterNot { it in stood })
         BooleanWork.walked(walked.size)
         // In the order a walk of every use would close them: by the first use of each.
@@ -93,7 +93,7 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
         }
         val regions = bands + outers.map { listOf(it) }
         val probes = regions.map { region -> cached { Face(surface, forward, region.map(Traced::loop), PROBE_NAME) } }
-        val homes = HashMap<Int, MutableList<Traced>>()
+        val homes = LinkedHashMap<Int, MutableList<Traced>>()
         for (hole in holes) {
             val may = regions.indices.filter { regions[it].singleOrNull()?.let { outer -> mayHold(outer, hole) } ?: true }
             val home = may.filter { holeLiesIn(hole.loop, probes[it].value) }.minByOrNull { regions[it].sumOf(Traced::area) }
@@ -124,7 +124,7 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
 
     /** The loops the uses close into, each use in exactly one, found from the uses in order. */
     private fun walk(uses: List<Coedge>): List<Loop> {
-        val inUse = uses.toHashSet()
+        val inUse = uses.toCollection(LinkedHashSet())
         val fans = uses.flatMap { listOf(it, it.reversed()) }
             .distinct()
             .groupBy(Coedge::startVertex)
@@ -409,7 +409,7 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
      */
     private fun holeLiesIn(hole: Loop, probe: Face): Boolean {
         BooleanWork.sought()
-        val own = probe.edges.toHashSet()
+        val own = probe.edges.toCollection(LinkedHashSet())
         val edges = hole.coedges.asSequence().map(Coedge::edge).filterNot { it in own }
         return (edges.map(Edge::midpoint) + edges.flatMap(::between))
             .map { probe.locate(it, tolerance) }

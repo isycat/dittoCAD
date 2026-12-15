@@ -92,8 +92,8 @@ private fun Document.following(instance: Assembly): Document {
     val wantedAssemblies = assemblies.filter { source != null && it.parent == source.id }
     val heldParts = parts.filter { it.assembly == instance.id }
     val heldAssemblies = assemblies.filter { it.parent == instance.id }
-    val wantedPartIds = wantedParts.mapTo(HashSet()) { it.id }
-    val wantedAssemblyIds = wantedAssemblies.mapTo(HashSet()) { it.id }
+    val wantedPartIds = wantedParts.mapTo(LinkedHashSet()) { it.id }
+    val wantedAssemblyIds = wantedAssemblies.mapTo(LinkedHashSet()) { it.id }
     val goneParts = heldParts.filter { held -> held.link?.source !in wantedPartIds }.map { it.id }.toSet()
     val goneAssemblies = heldAssemblies.filter { held -> held.link?.source !in wantedAssemblyIds }
         .flatMap { assembliesWithin(it.id) }.toSet()

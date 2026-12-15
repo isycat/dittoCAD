@@ -29,7 +29,7 @@ internal class FullRound(private val round: Face, sides: Pair<List<Face>, List<F
 
     private val walls: List<Face> = listOf(sides.first.first(), sides.second.first())
 
-    private val between: Set<FaceName> = (sides.first + sides.second).mapTo(HashSet()) { it.name }
+    private val between: Set<FaceName> = (sides.first + sides.second).mapTo(LinkedHashSet()) { it.name }
 
     private val middle: Vec3 = round.edges.first().midpoint
 

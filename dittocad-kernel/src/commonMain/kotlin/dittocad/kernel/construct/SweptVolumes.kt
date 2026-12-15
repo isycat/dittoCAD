@@ -149,8 +149,8 @@ internal object SweptVolumes {
      */
     private fun pieced(body: Body, moved: Face, tolerance: Tolerance): Boolean {
         val outward = moved.normalAt(moved.edges.first().midpoint)
-        val corners = moved.edges.flatMapTo(HashSet()) { listOf(it.startVertex, it.endVertex) }
-        return corners.flatMap(body::edgesEnding).flatMapTo(HashSet(), body::facesOn).any { piece ->
+        val corners = moved.edges.flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) }
+        return corners.flatMap(body::edgesEnding).flatMapTo(LinkedHashSet(), body::facesOn).any { piece ->
             piece !== moved && coincident(piece, moved, tolerance) && (piece.normalAt(piece.edges.first().midpoint) dot outward) > 0.0
         }
     }
@@ -255,7 +255,7 @@ internal object SweptVolumes {
             if (out) return false
             val at = moved.edges.first().midpoint
             if (boxCorners().any { ((it - at) dot normal) > tolerance.linear }) return false
-            val own = moved.edges.flatMapTo(HashSet()) { listOf(it.startVertex, it.endVertex) }
+            val own = moved.edges.flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) }
             if (body.vertices.any { it !in own && ((it.position - at) dot normal) > -tolerance.linear }) return false
             return Rounds.withSwept(body, tolerance).none { moved.name in it.sides.first || moved.name in it.sides.second }
         }
@@ -275,7 +275,7 @@ internal object SweptVolumes {
         /** Whether a corner of the body other than the face's own lies between where the face was and where it goes. */
         fun pastCorners(): Boolean {
             val at = moved.edges.first().midpoint
-            val own = moved.edges.flatMapTo(HashSet()) { listOf(it.startVertex, it.endVertex) }
+            val own = moved.edges.flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) }
             return body.vertices.any { it !in own && ((it.position - at) dot normal) in distance..0.0 }
         }
 
@@ -532,7 +532,7 @@ internal object SweptVolumes {
         val nameOf = { index: Int -> if (pieces.size == 1) face else FaceName("${face.value}#$index") }
         val ends = pieces.mapIndexed { index, piece ->
             val name = nameOf(index)
-            Face(piece.surface, piece.forward, piece.loops, name, piece.origins.filterTo(HashSet()) { !it.isVolume() } + name + face)
+            Face(piece.surface, piece.forward, piece.loops, name, piece.origins.filterTo(LinkedHashSet()) { !it.isVolume() } + name + face)
         }
         return Body(others.map { it.asItsWall(face) } + ends, null)
     }

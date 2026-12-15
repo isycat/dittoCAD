@@ -59,7 +59,7 @@ internal object CutRuns {
         val named = named(cut, body)
         // What is left of the run, as a file's fitted fillet strays past the faces it rounded, closes with the rest.
         val left = closing + named.faces.map { it.name }.filter { it.value.startsWith(PREFIX) }
-        return Cut(named, left.filterTo(HashSet()) { name -> named.facesCalled(name).isNotEmpty() })
+        return Cut(named, left.filterTo(LinkedHashSet()) { name -> named.facesCalled(name).isNotEmpty() })
     }
 
     /**
@@ -81,8 +81,8 @@ internal object CutRuns {
          * Null where one is not flat.
          */
         fun besideOf(rounds: List<Round>): List<Face>? {
-            val next = pieces.flatMap { piece -> piece.edges.flatMap { users[it].orEmpty() } }.mapTo(HashSet()) { it.name }
-            val names = pieces.mapTo(HashSet()) { it.name }
+            val next = pieces.flatMap { piece -> piece.edges.flatMap { users[it].orEmpty() } }.mapTo(LinkedHashSet()) { it.name }
+            val names = pieces.mapTo(LinkedHashSet()) { it.name }
             val beside = rounds.filter { it.face in next && it.face !in names }.flatMap { round ->
                 when (rounded.name) {
                     in round.sides.first -> round.sides.second
@@ -310,8 +310,8 @@ internal object CutRuns {
      * face of [body] keep its name: the ends it leaves.
      */
     private fun named(cut: Body, body: Body): Body {
-        val known = body.faces.mapTo(HashSet()) { it.name }
-        val taken = HashSet<FaceName>()
+        val known = body.faces.mapTo(LinkedHashSet()) { it.name }
+        val taken = LinkedHashSet<FaceName>()
         val faces = cut.faces.sortedBy { face -> if (face.name in known) 0 else 1 }.map { face ->
             val wanted = listOf(face.name).filter { it in known } + face.origins.filter { it in known }.sortedBy { it.value }
             wanted.firstOrNull(taken::add)?.let { Face(face.surface, face.forward, face.loops, it, face.origins + it) } ?: face
@@ -339,7 +339,7 @@ internal object CutRuns {
 internal fun Body.withoutPointEdges(point: Double, except: (Edge) -> Boolean = { false }): Body {
     val points = edges.filter { !it.isClosed && it.bounds.size.length <= point && !except(it) }
     if (points.isEmpty()) return this
-    val one = HashMap<Vertex, Vertex>()
+    val one = LinkedHashMap<Vertex, Vertex>()
     fun Vertex.kept(): Vertex = one[this]?.kept() ?: this
     points.forEach { edge ->
         if (edge.startVertex.kept() !==
@@ -349,7 +349,7 @@ internal fun Body.withoutPointEdges(point: Double, except: (Edge) -> Boolean = {
         }
     }
     val gone = points.toSet()
-    val remade = HashMap<Edge, Edge>()
+    val remade = LinkedHashMap<Edge, Edge>()
     fun Edge.kept(): Edge = remade.getOrPut(this) {
         if (startVertex.kept() === startVertex &&
             endVertex.kept() === endVertex

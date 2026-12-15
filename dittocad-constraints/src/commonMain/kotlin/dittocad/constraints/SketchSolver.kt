@@ -238,8 +238,8 @@ class SketchSolver(
                     points,
                     radii,
                     freedom = parts.sumOf { it.freedom },
-                    freePoints = parts.flatMapTo(HashSet()) { it.freePoints },
-                    freeRadii = parts.flatMapTo(HashSet()) { it.freeRadii },
+                    freePoints = parts.flatMapTo(LinkedHashSet()) { it.freePoints },
+                    freeRadii = parts.flatMapTo(LinkedHashSet()) { it.freeRadii },
                     redundant = parts.flatMap { it.redundant }.sorted(),
                     motions = parts.flatMap { it.motions.entries }.associate { it.key to it.value },
                     heights = heights,
@@ -340,7 +340,7 @@ class SketchSolver(
                 coordinates += pointCount + node
             }
         }
-        val relationsOf = HashMap<Int, MutableList<Int>>()
+        val relationsOf = LinkedHashMap<Int, MutableList<Int>>()
         first.forEachIndexed { index, node -> relationsOf.getOrPut(if (node < 0) -1 else joined.root(node)) { ArrayList() } += index }
         val pieces = membersOf.map { (rootOf, coordinates) -> Piece(Unknowns(system, coordinates), relationsOf[rootOf].orEmpty()) }
         return pieces + listOfNotNull(relationsOf[-1]?.let { Piece(Unknowns(system, emptyList()), it) })

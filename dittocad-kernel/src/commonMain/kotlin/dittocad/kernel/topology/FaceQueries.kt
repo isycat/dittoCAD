@@ -477,7 +477,7 @@ internal class ParameterRim(
      */
     private fun linesCrossed(u: Double, period: Double): List<Int> {
         val (first, last) = turnsTo(turnLow, u, period) - 1 to turnsTo(turnHigh, u, period)
-        val found = HashSet<Int>()
+        val found = LinkedHashSet<Int>()
         for (turn in first..last) {
             val line = u + turn * period
             found += turnSpans.holding(Vec3(line, 0.0, 0.0), (abs(u) + abs(turn * period) + abs(line)) * ROUNDINGS)

@@ -511,8 +511,8 @@ private class Cover(
      */
     private fun past(formed: Surface, surface: Surface, at: (Double) -> Vec2, slopes: (Pair<Vec3, Vec3>) -> Pair<Vec3, Vec3>): Sheet {
         // Each point of the border, and the way off it, is asked for again by every patch out from it: worked out once.
-        val leading = HashMap<Double, Pair<Vec3, Vec3>?>()
-        val normals = HashMap<Double, Vec3>()
+        val leading = LinkedHashMap<Double, Pair<Vec3, Vec3>?>()
+        val normals = LinkedHashMap<Double, Vec3>()
         val point = { st: Vec2 ->
             leading.remembered(st.x) {
                 val (off, along) = slopes(surface.derivatives(at(st.x)))

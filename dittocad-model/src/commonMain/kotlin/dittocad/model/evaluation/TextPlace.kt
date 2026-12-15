@@ -35,7 +35,7 @@ private class Contour(val start: Vec2, val pieces: List<Piece>) {
     }
 }
 
-private val parsed = HashMap<String, List<Contour>>()
+private val parsed = LinkedHashMap<String, List<Contour>>()
 
 /** The contours of [character], parsed once, or none for a character the letters lack or that draws nothing. */
 private fun contoursOf(character: String): List<Contour> = parsed.getOrPut(character) {

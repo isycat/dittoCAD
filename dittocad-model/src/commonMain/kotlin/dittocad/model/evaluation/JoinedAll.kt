@@ -28,7 +28,7 @@ internal fun joiningAll(bodies: Map<BodyId, Body>, linear: Double, union: (Body,
     val groups = ArrayList<Pair<BodyId, Body>>()
     val absorbed = ArrayList<BodyId>()
     val failed = ArrayList<Pair<List<BodyId>, Failure>>()
-    val took = HashMap<BodyId, Set<BodyId>>()
+    val took = LinkedHashMap<BodyId, Set<BodyId>>()
     bodies.entries.sortedBy { it.key }.forEach { (id, body) ->
         val met = groups.filter { (_, group) -> group.bounds.overlaps(body.bounds, linear) }
         val joined = met.fold(id to body) { (keeper, joined), (groupId, group) ->

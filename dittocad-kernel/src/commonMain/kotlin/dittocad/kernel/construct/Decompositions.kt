@@ -138,7 +138,7 @@ object Decompositions {
         val linear = maxOf(tolerance.linear, body.fit * TurnedSections.LOOSENESS)
         val angular = linear / sizeOf(body)
         val cuttable = body.faces.filter { it.surface.let { s -> s is Plane || s is Cylinder || s is Cone || s is Sphere } }
-            .mapTo(HashSet()) { it.name }
+            .mapTo(LinkedHashSet()) { it.name }
         return basesOf(body, linear, angular)
             .filter { !prismOnly || !it.turned }
             .flatMap { base -> base.leftOver(body).map { base to it } }
@@ -186,7 +186,7 @@ private class Decomposing(
         val healed = Heals.deleteFaces(body, over, tolerance).orFail()
         val volume = body.properties.volume
         val withouts = groups.map { group ->
-            if (groups.size == 1) healed else Heals.deleteFaces(body, group.mapTo(HashSet()) { it.name }, tolerance).orFail()
+            if (groups.size == 1) healed else Heals.deleteFaces(body, group.mapTo(LinkedHashSet()) { it.name }, tolerance).orFail()
         }
         val pieces = groups.zip(withouts) { group, without -> piecesOf(group, without) }.flatten()
         return Decomposition(base.of(healed, tolerance), pieces)
@@ -342,7 +342,7 @@ private class TurnedAbout(private val origin: Vec3, private val axis: Vec3, priv
                     )
             }
             listOf(seeds, seeds + shoulders)
-        }.map { faces -> faces.mapTo(HashSet()) { it.name } }.distinct()
+        }.map { faces -> faces.mapTo(LinkedHashSet()) { it.name } }.distinct()
     }
 
     private fun isRing(edge: Edge): Boolean = edge.samples(RING_SAMPLES).map { p ->
@@ -377,7 +377,7 @@ private class RunningAlong(private val way: Vec3, private val linear: Double, pr
                 across.heights(face).let { it.start > low + linear || it.endInclusive < high - linear }
             }
         }
-        return listOf(others, others + between).map { faces -> faces.mapTo(HashSet()) { it.name } }.distinct()
+        return listOf(others, others + between).map { faces -> faces.mapTo(LinkedHashSet()) { it.name } }.distinct()
     }
 
     override fun of(healed: Body, tolerance: Tolerance): BaseSection =
@@ -476,7 +476,7 @@ private class PieceOf(
  * [adds], a pin standing out, domed or pointed.
  */
 private class TurnedPieceOf(private val body: Body, private val faces: List<Face>, private val adds: Boolean, private val linear: Double) {
-    private val inGroup = faces.mapTo(HashSet()) { it.name }
+    private val inGroup = faces.mapTo(LinkedHashSet()) { it.name }
 
     // Where the group meets the rest of the solid.
     private val rims = body.faces.filterNot { it.name in inGroup }.flatMap { it.edges }.toSet()
@@ -496,7 +496,7 @@ private class TurnedPieceOf(private val body: Body, private val faces: List<Face
             }
         }
         val ball = faces.firstNotNullOfOrNull { it.surface as? Sphere }
-        val near = edges.flatMapTo(HashSet(), body::facesOn)
+        val near = edges.flatMapTo(LinkedHashSet(), body::facesOn)
         val flats = body.faces.filter { it in near && it.name !in inGroup && it.surface is Plane }
         val found = turning?.let(::listOf) ?: ball?.let { centre -> flats.map { centre.frame.origin to (it.surface as Plane).frame.z } }
         return found.orEmpty().map { (at, way) -> { section(at, way.normalized()) } }

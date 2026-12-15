@@ -177,7 +177,7 @@ internal class Watched(
      * others come, as long as none reaches into the box.
      */
     fun apartFrom(box: Aabb, decided: List<TargetDecision>) {
-        seen += Seen.Apart(box, bodies.keys - decided.filter { it.reason == TargetReason.APART }.mapTo(HashSet()) { it.body })
+        seen += Seen.Apart(box, bodies.keys - decided.filter { it.reason == TargetReason.APART }.mapTo(LinkedHashSet()) { it.body })
     }
 
     /**
@@ -215,7 +215,7 @@ internal class Watched(
  * reads several solids together, worked where the one it changes stands.
  */
 internal fun Watched.inFrameOf(frame: Transform?): Map<BodyId, Body> {
-    val read = HashMap<Volume, Body>()
+    val read = LinkedHashMap<Volume, Body>()
     return Read(this) { volume -> read.getOrPut(volume) { volume.inFrameOf(frame) } }
 }
 
@@ -337,4 +337,4 @@ internal fun List<Seen>.makersMet(): Set<FeatureId> = flatMap { seen ->
         is Seen.Apart -> seen.met
         else -> emptyList()
     }
-}.mapTo(HashSet()) { it.creator }
+}.mapTo(LinkedHashSet()) { it.creator }

@@ -200,7 +200,7 @@ internal class OverRims private constructor(
     val taken: Map<Face, Set<Edge>> = over.entries.groupBy({ it.value.wall }, { setOf(it.key, it.value.rim) })
         .mapValues { (_, sets) -> sets.flatten().toSet() }
 
-    private val joints = HashMap<Vertex, Joint?>()
+    private val joints = LinkedHashMap<Vertex, Joint?>()
 
     /**
      * The surface of [roll]'s blend: round its path from the centre at one end to the one at the other, the centres
@@ -590,16 +590,16 @@ private class Splitting(
     private val radius: Double,
     private val tolerance: Tolerance,
 ) {
-    private val pieces = HashMap<Edge, List<Edge>>()
-    val switches = HashMap<Vertex, Vertex>()
-    val over = HashMap<Edge, Over>()
-    val handovers = HashMap<Vertex, Handover>()
-    val caps = HashMap<Vertex, Cap>()
+    private val pieces = LinkedHashMap<Edge, List<Edge>>()
+    val switches = LinkedHashMap<Vertex, Vertex>()
+    val over = LinkedHashMap<Edge, Over>()
+    val handovers = LinkedHashMap<Vertex, Handover>()
+    val caps = LinkedHashMap<Vertex, Cap>()
 
     /** A stretch rolled over its rim: the edge's piece, and the vertices where its ball comes to the rim. */
     private class Rolled(val piece: Edge, val reach: Reach, val switched: Set<Vertex>)
 
-    private val rimCuts = HashMap<Edge, MutableList<Vertex>>()
+    private val rimCuts = LinkedHashMap<Edge, MutableList<Vertex>>()
 
     private fun cut(rim: Edge, at: Vec3): Vertex = Vertex(rim.curve.point(rim.parameterOf(at))).also {
         rimCuts.getOrPut(rim) { ArrayList() }.add(it)
@@ -701,7 +701,7 @@ private class Splitting(
     }
 
     val body: Body = run {
-        val edgeCuts = HashMap<Edge, List<Edge>>()
+        val edgeCuts = LinkedHashMap<Edge, List<Edge>>()
         val rolled = reaches.groupBy { it.edge }.flatMap { (edge, along) ->
             val (stretches, split) = rolledOf(edge, along)
             edgeCuts[edge] = split

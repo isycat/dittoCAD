@@ -254,7 +254,7 @@ internal class Course(val legs: List<Leg>, val closed: Boolean, val ahead: Boole
  */
 internal class CourseReader(private val frame: Frame, private val path: SweepPath, private val tolerance: Tolerance) {
     private val ahead by lazy { (headingOf(path.pieces.first(), path.start) dot frame.z) > 0.0 }
-    private val mitres = HashMap<Int, Mitre>()
+    private val mitres = LinkedHashMap<Int, Mitre>()
 
     private fun heading(carried: Transform): Vec3 = carried.direction(frame.z) * (if (ahead) 1.0 else -1.0)
 

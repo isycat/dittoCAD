@@ -81,13 +81,13 @@ internal object Bores {
      */
     private fun filledWith(body: Body, face: FaceName, bores: List<Bore>, tolerance: Tolerance): Filled? {
         val (opening, across) = bores.partition { it.mouth != null }
-        val taken = across.flatMapTo(HashSet()) { bore -> bore.faces.map { it.name } }
+        val taken = across.flatMapTo(LinkedHashSet()) { bore -> bore.faces.map { it.name } }
         val emptied = if (taken.isEmpty()) body else Heals.deleteFaces(body, taken, tolerance).orNull()
-        val had = body.faces.mapTo(HashSet()) { it.name }
+        val had = body.faces.mapTo(LinkedHashSet()) { it.name }
         val filled = emptied?.let { plugged(it, opening, had, tolerance) }?.takeIf { alone(it, face, tolerance.over(body)) }
         val again = filled?.let { bored(it, bores, tolerance) } ?: return null
         val volume = MassProperties.of(body).volume
-        val named = again.faces.mapTo(HashSet()) { it.name } == had && again.faces.size == body.faces.size
+        val named = again.faces.mapTo(LinkedHashSet()) { it.name } == had && again.faces.size == body.faces.size
         val filling = emptied.faces.size == body.faces.size - taken.size
         val same = named && filling && abs(MassProperties.of(again).volume - volume) <= SAME * volume
         return if (same) Filled(filled, bores) else null
@@ -107,7 +107,7 @@ internal object Bores {
     private fun keptNames(plugged: Body, had: Set<FaceName>): Body = Body(
         plugged.faces.map { face ->
             val own = face.origins.filter { it in had }.minOrNull()
-            val origins = face.origins.filterTo(HashSet()) { !it.value.startsWith(BORE) }
+            val origins = face.origins.filterTo(LinkedHashSet()) { !it.value.startsWith(BORE) }
             val kept = own == null || (face.name in had && origins.size == face.origins.size)
             if (kept || own == null) face else Face(face.surface, face.forward, face.loops, own, origins)
         },
@@ -119,7 +119,7 @@ internal object Bores {
      * null where they are not filled or [move] makes nothing.
      */
     fun moved(body: Body, filled: Filled?, tolerance: Tolerance, move: (Body) -> Body?): Body? {
-        val had = body.faces.mapTo(HashSet()) { it.name }
+        val had = body.faces.mapTo(LinkedHashSet()) { it.name }
         val made = filled?.let { move(it.body) }?.let { filled.bored(it, tolerance) }
         // A face that answers to no name the body had was made up where the filled holes left the faces round them to meet.
         val known = made?.takeIf { all -> all.faces.all { it.origins.any(had::contains) } }
@@ -136,13 +136,13 @@ internal object Bores {
     fun shifted(body: Body, face: Face, by: Vec3, tolerance: Tolerance): Body? {
         val worked = tolerance.over(body)
         val bore = holeOf(body, face, worked)?.takeIf { abs(by dot (it.walls.first().surface as Cylinder).frame.z) <= worked.linear }
-        val taken = bore?.faces.orEmpty().mapTo(HashSet()) { it.name }
+        val taken = bore?.faces.orEmpty().mapTo(LinkedHashSet()) { it.name }
         val filled = bore?.let { Heals.deleteFaces(body, taken, tolerance).orNull() }
             ?.takeIf { it.faces.size == body.faces.size - taken.size }
         val sent = bore?.let { Bore(it.walls, it.floors, it.tool.transformed(Transform.translation(by)), it.prefix, by) }
         val made = filled?.let { bored(it, listOfNotNull(sent), tolerance) } ?: return null
-        val had = body.faces.mapTo(HashSet()) { it.name }
-        val walls = bore?.walls.orEmpty().mapTo(HashSet()) { it.name }
+        val had = body.faces.mapTo(LinkedHashSet()) { it.name }
+        val walls = bore?.walls.orEmpty().mapTo(LinkedHashSet()) { it.name }
         val known = made.faces.all { it.origins.any(had::contains) } && made.faces.any { it.origins.any(walls::contains) }
         return made.takeIf { known && BodyCheck.soundSince(it, listOf(body), worked) }
     }

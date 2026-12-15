@@ -198,5 +198,5 @@ internal class Piercings(private val tolerance: Tolerance) {
 internal fun shellsOf(body: Body, fresh: Collection<Face>?): (Face) -> Int = if (fresh != null) {
     body.shelledHeld.value::shellOf
 } else {
-    HashMap<Face, Int>().also { of -> body.shells.forEachIndexed { index, shell -> shell.forEach { of[it] = index } } }::getValue
+    LinkedHashMap<Face, Int>().also { of -> body.shells.forEachIndexed { index, shell -> shell.forEach { of[it] = index } } }::getValue
 }

@@ -111,6 +111,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemABlendEndThatPasses(a[0]) },
     "a blend ending where its edge runs on smoothly into an edge not blended is not built yet" to
         { s, a -> s.problemABlendEndingWhereIts() },
+    "a blend ending where the faces it runs between meet smoothly no more is not built yet" to
+        { s, a -> s.problemABlendEndingWhereThe() },
     "a blend face's boundary does not close" to
         { s, a -> s.problemABlendFaceSBoundary() },
     "a blend on a curved edge ending where {} faces meet is not built yet" to
@@ -182,6 +184,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemADraftSAngleLies() },
     "a face drafted must run along the pull, square to the neutral plane" to
         { s, a -> s.problemAFaceDraftedMustRun() },
+    "a face that lies along the neutral plane crosses it nowhere, so has no line to turn about" to
+        { s, a -> s.problemAFaceThatLiesAlong() },
     "a face is not read: " to
         { s, a -> s.problemAFaceIsNotRead() },
     "a face it is the centroid of is not there now" to
@@ -308,6 +312,10 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemARollingBallTouchingFour() },
     "a round face drafted must run along the pull, its axis square to the neutral plane" to
         { s, a -> s.problemARoundFaceDraftedMust() },
+    "a round face that crosses the neutral plane in no circle has none to turn about" to
+        { s, a -> s.problemARoundFaceThatCrosses() },
+    "a round face that lies along the neutral plane and does not cross it has no line to turn about" to
+        { s, a -> s.problemARoundFaceThatLies() },
     "a round face needs a size above nothing" to
         { s, a -> s.problemARoundFaceNeedsA() },
     "a round made anew beside a face it ran smoothly into and no longer would is not built yet" to
@@ -330,6 +338,10 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemAShellOpenedThroughWhich(a[0]) },
     "a shell's walls need a thickness" to
         { s, a -> s.problemAShellSWallsNeed() },
+    "a shell's walls go inward, outward or both, and it takes neither" to
+        { s, a -> s.problemAShellSWallsGo() },
+    "a shell whose walls go both inward and outward is not built yet" to
+        { s, a -> s.problemAShellWhoseWallsGo() },
     "{} a sketch's regions" to
         { s, a -> s.problemASketchSRegions(a[0]) },
     "{} a sketch's regions or an outline frozen from them" to
@@ -555,10 +567,20 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemDoesNotRunAlong(a[0], a[1], a[2]) },
     "draft faces that stand square to the neutral plane" to
         { s, a -> s.problemDraftFacesThatStandSquare() },
+    "draft faces that cross the neutral plane, or stand over it" to
+        { s, a -> s.problemDraftFacesThatCrossThe() },
+    "draft round faces that cross the neutral plane" to
+        { s, a -> s.problemDraftRoundFacesThatCross() },
     "draft round faces whose axis is the pull's" to
         { s, a -> s.problemDraftRoundFacesWhoseAxis() },
+    "drafting a cone leaning to the pull is not built yet" to
+        { s, a -> s.problemDraftingAConeLeaningTo() },
+    "drafting a cylinder leaning to the pull is not built yet" to
+        { s, a -> s.problemDraftingACylinderLeaningTo() },
     "drafting a {} face is not built yet" to
         { s, a -> s.problemDraftingAFaceIsNot(a[0]) },
+    "drafting a torus leaning to the pull is not built yet" to
+        { s, a -> s.problemDraftingATorusLeaningTo() },
     "drafting faces that meet smoothly along a {} is not built yet" to
         { s, a -> s.problemDraftingFacesThatMeetSmoothly(a[0]) },
     "drafting faces that stop meeting smoothly along a straight edge is not built yet" to
@@ -856,6 +878,10 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemPickAFaceToOpen() },
     "pick a flat face of the model for it in the inspector" to
         { s, a -> s.problemPickAFlatFaceOf() },
+    "pick a flat face of that solid" to
+        { s, a -> s.problemPickAFlatFaceOfThat() },
+    "pick a flat face, or a plane" to
+        { s, a -> s.problemPickAFlatFaceOr() },
     "pick a round face: a hole, a boss or a fillet" to
         { s, a -> s.problemPickARoundFaceA() },
     "pick an edge where two faces meet at an angle" to
@@ -864,6 +890,10 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemPickEdgesThePartHas() },
     "pick faces the part has" to
         { s, a -> s.problemPickFacesThePartHas() },
+    "pick inward or outward" to
+        { s, a -> s.problemPickInwardOrOutward() },
+    "pick inward or outward, one of the two" to
+        { s, a -> s.problemPickInwardOrOutwardOne() },
     "pick the edges it runs along" to
         { s, a -> s.problemPickTheEdgesItRuns() },
     "pick the edges it runs along again" to
@@ -1080,6 +1110,10 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemTheFaceItMovesIs(a[0]) },
     "the face it runs up to{} is not there now" to
         { s, a -> s.problemTheFaceItRunsUp(a[0]) },
+    "the face it takes as neutral plane is not a face of the solid it drafts" to
+        { s, a -> s.problemTheFaceItTakesAs() },
+    "the face it takes as neutral plane is not flat" to
+        { s, a -> s.problemTheFaceItTakesAs2() },
     "the face it turns{} is not there" to
         { s, a -> s.problemTheFaceItTurnsIs(a[0]) },
     "the faces {} no longer meet, so {} has no edge to round" to

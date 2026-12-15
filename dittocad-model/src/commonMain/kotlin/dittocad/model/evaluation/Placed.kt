@@ -78,7 +78,7 @@ internal fun placedPast(
 ): Map<OrderStep, PlacedPast> {
     if (flips.isEmpty()) return emptyMap()
     val at = order.withIndex().associate { it.value to it.index }
-    val reach = HashMap<OrderStep, Reached>()
+    val reach = LinkedHashMap<OrderStep, Reached>()
     val reached = { step: OrderStep -> reach.getOrPut(step) { reachOf(step) } }
     return flips.mapNotNull { (step, past) ->
         past.firstOrNull { reached(step).meets(reached(it)) }?.let { other ->

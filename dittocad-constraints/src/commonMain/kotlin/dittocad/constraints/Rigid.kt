@@ -55,13 +55,13 @@ internal class Rigid(
          */
         fun of(assembly: Assembly, tolerance: Double): Rigid? {
             val fixed = assembly.relations.filterIsInstance<Relation.Fixed>()
-            val around = HashMap<PartId, MutableList<Pair<PartId, Transform>>>()
+            val around = LinkedHashMap<PartId, MutableList<Pair<PartId, Transform>>>()
             fixed.forEach { relation ->
                 around.getOrPut(relation.a.part, ::ArrayList) += relation.b.part to relation.relative
                 around.getOrPut(relation.b.part, ::ArrayList) += relation.a.part to relation.relative.inverse()
             }
-            val rootOf = HashMap<PartId, PartId>()
-            val offsetOf = HashMap<PartId, Transform>()
+            val rootOf = LinkedHashMap<PartId, PartId>()
+            val offsetOf = LinkedHashMap<PartId, Transform>()
             val order = assembly.placements.keys.sortedWith(compareBy({ it !in assembly.grounded }, { it.value }))
             for (root in order) {
                 if (root in rootOf) continue

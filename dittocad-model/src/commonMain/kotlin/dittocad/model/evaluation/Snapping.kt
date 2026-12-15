@@ -81,7 +81,7 @@ object Snapping {
         val joined: (PartFace) -> Boolean,
         val reach: Double,
     ) {
-        private val seen = HashMap<Pair<PartId, Face>, Seen?>()
+        private val seen = LinkedHashMap<Pair<PartId, Face>, Seen?>()
 
         private fun look(part: PartId, face: Face, at: Transform) = seen.getOrPut(part to face) { faceSeen(part, face, at) }
 

@@ -7,8 +7,10 @@ import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.gradient
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
@@ -16,15 +18,20 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.interiorPoints
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.math.tan
 
 /**
- * The faces [drafted] tilted by [angle] about where they cross the neutral plane [neutral], each leaning so the body
- * narrows along the plane's normal, the direction it is pulled from a mould: a flat face turns about that line, and a
- * cylinder about the pull becomes a cone, a hole's widening as it goes. Every other face keeps its surface.
+ * The faces [drafted] set at [angle] to the pull, the normal of the neutral plane [neutral], for pulling the body from a
+ * mould along it. Each takes the surface of that one slope through its neutral curve, where its own surface crosses the
+ * neutral plane, its outward normal leaning [angle] towards the pull so the body narrows along it, a hole widening:
+ * through a straight neutral curve that surface is a plane, through a circle about the pull a cone. So a flat face
+ * turns about its line in the neutral plane, whatever angle it stood at; a cylinder lying along the neutral plane goes
+ * flat; and a cylinder, cone or torus about the pull, and any ball, becomes a cone. Every other face keeps its surface.
  */
 internal class DraftMove(
     private val drafted: Set<FaceName>,
@@ -34,82 +41,149 @@ internal class DraftMove(
 ) : SurfaceMove {
     private val pull = neutral.z
 
+    // Each drafted face's surface of one slope, and whether the face holds the body on that surface's own side.
+    private val sloped = LinkedHashMap<FaceName, Pair<Surface, Boolean>>()
+
     // A tilt moves a face along its normal by nothing at the neutral plane: corners start where they were.
     override fun distanceOf(face: Face): Double = 0.0
 
-    override fun surfaceOf(face: Face): Surface {
-        if (face.name !in drafted) return face.surface
-        return when (val surface = face.surface) {
-            is Plane -> tilted(face, surface)
-            is Cylinder -> coned(face, surface)
-            else -> fail(
-                FailureKind.UNSUPPORTED_GEOMETRY,
-                "drafting a ${surface::class.simpleName} face is not built yet",
-                faces = listOf(face.name),
-            )
+    // A face set at a new angle may part the four faces of a corner: it splits in two ([CornerSplits]).
+    override val flips: Boolean get() = true
+
+    override fun surfaceOf(face: Face): Surface = if (face.name in drafted) slopeOf(face).first else face.surface
+
+    override fun forwardOf(face: Face): Boolean = if (face.name in drafted) slopeOf(face).second else face.forward
+
+    private fun slopeOf(face: Face): Pair<Surface, Boolean> = sloped.getOrPut(face.name) {
+        val within = face.interiorPoints().firstOrNull() ?: face.bounds.center
+        when (val surface = face.surface) {
+            is Plane -> tilted(face, surface, within) to face.forward
+            is Cylinder -> when {
+                (surface.frame.z cross pull).length <= tolerance.angular -> coned(face, surface.frame.origin, within, surface.frame.x) {
+                    surface.radius
+                }
+                abs(surface.frame.z dot pull) <= tolerance.angular -> flattened(face, surface, within) to true
+                else -> notBuilt(face, "drafting a cylinder leaning to the pull is not built yet")
+            }
+            is Cone -> if ((surface.frame.z cross pull).length > tolerance.angular) {
+                notBuilt(face, "drafting a cone leaning to the pull is not built yet")
+            } else {
+                coned(face, surface.frame.origin, within, surface.frame.x) { height ->
+                    abs(surface.radius + surface.slope * height * (surface.frame.z dot pull))
+                }
+            }
+            is Sphere -> coned(face, surface.frame.origin, within, pull.anyPerpendicular()) { height ->
+                sqrt((surface.radius * surface.radius - height * height).coerceAtLeast(0.0))
+            }
+            is Torus -> if ((surface.frame.z cross pull).length > tolerance.angular) {
+                notBuilt(face, "drafting a torus leaning to the pull is not built yet")
+            } else {
+                val reach = (within - surface.frame.origin).let { (it - pull * (it dot pull)).length }
+                coned(face, surface.frame.origin, within, surface.frame.x) { height ->
+                    val half = sqrt((surface.minor * surface.minor - height * height).coerceAtLeast(0.0))
+                    if (reach >= surface.major) surface.major + half else surface.major - half
+                }
+            }
+            else -> notBuilt(face, "drafting a ${surface::class.simpleName} face is not built yet")
         }
     }
 
-    /** [plane] turned about where it crosses the neutral plane, its outward normal leaning [angle] towards the pull. */
-    private fun tilted(face: Face, plane: Plane): Plane {
+    private fun notBuilt(face: Face, said: String): Nothing = fail(FailureKind.UNSUPPORTED_GEOMETRY, said, faces = listOf(face.name))
+
+    /** How far [p] stands above the neutral plane along the pull. */
+    private fun above(p: Vec3): Double = (p - neutral.origin) dot pull
+
+    /** [v] without its part along the pull. */
+    private fun level(v: Vec3): Vec3 = v - pull * (v dot pull)
+
+    /** The outward normal of a drafted surface whose level outward direction is [out]: leaning [angle] towards the pull. */
+    private fun leaned(out: Vec3): Vec3 = out * cos(angle) + pull * sin(angle)
+
+    /** [plane] turned about its line in the neutral plane to stand at [angle] to the pull. */
+    private fun tilted(face: Face, plane: Plane, within: Vec3): Plane {
         val outward = if (face.forward) plane.frame.z else -plane.frame.z
-        if (abs(outward dot pull) > tolerance.angular) {
+        val out = level(outward)
+        if (out.length <= tolerance.angular) {
             fail(
                 FailureKind.INVALID_INPUT,
-                "a face drafted must run along the pull, square to the neutral plane",
+                "a face that lies along the neutral plane crosses it nowhere, so has no line to turn about",
                 faces = listOf(face.name),
-                remedy = "draft faces that stand square to the neutral plane",
+                remedy = "draft faces that cross the neutral plane, or stand over it",
             )
         }
-        // The pull lies in the face, so moving its origin along the pull reaches the line it turns about.
-        val pivot = plane.frame.origin - pull * ((plane.frame.origin - neutral.origin) dot pull)
-        val leaned = outward * cos(angle) + pull * sin(angle)
-        return Plane(Frame.fromZ(pivot, if (face.forward) leaned else -leaned, plane.frame.x))
+        // Down the face's own steepest line the height falls by that line's squared length for each of it gone.
+        val steepest = pull - outward * (outward dot pull)
+        val pivot = within - steepest * (above(within) / (steepest dot steepest))
+        val normal = leaned(out.normalized())
+        return Plane(Frame.fromZ(pivot, if (face.forward) normal else -normal, plane.frame.x))
     }
 
-    /** [cylinder], whose axis runs along the pull, as a cone narrowing along it, or a hole's widening, by [angle]. */
-    private fun coned(face: Face, cylinder: Cylinder): Cone {
-        if ((cylinder.frame.z cross pull).length > tolerance.angular) {
+    /** [cylinder], lying along the neutral plane, as the plane at [angle] to the pull through the line it crosses that plane on nearest [within]. */
+    private fun flattened(face: Face, cylinder: Cylinder, within: Vec3): Plane {
+        val axis = cylinder.frame.z
+        val across = (pull cross axis).normalized()
+        val depth = above(cylinder.frame.origin)
+        // A plane the cylinder touches along a line, as a fillet runs into the face beside it, crosses it on that line alone.
+        val half = (cylinder.radius * cylinder.radius - depth * depth).let {
+            if (abs(cylinder.radius - abs(depth)) <=
+                tolerance.linear
+            ) {
+                0.0
+            } else {
+                it
+            }
+        }
+        val side = (face.normalAt(within) dot across).let { if (face.forward) it else -it }
+        if (half < 0.0 || abs(side) <= tolerance.angular) {
             fail(
                 FailureKind.INVALID_INPUT,
-                "a round face drafted must run along the pull, its axis square to the neutral plane",
+                "a round face that lies along the neutral plane and does not cross it has no line to turn about",
                 faces = listOf(face.name),
-                remedy = "draft round faces whose axis is the pull's",
+                remedy = "draft round faces that cross the neutral plane",
             )
         }
-        val foot = cylinder.frame.origin - pull * ((cylinder.frame.origin - neutral.origin) dot pull)
-        // An outside narrows along the pull; a hole, whose outward normal points at its axis, widens.
-        val slope = if (face.forward) -tan(angle) else tan(angle)
-        return Cone(Frame.fromZ(foot, pull, cylinder.frame.x), cylinder.radius, slope)
+        val way = if (side > 0.0) 1.0 else -1.0
+        val line = cylinder.frame.origin - pull * depth + across * (way * sqrt(half))
+        val out = across * (way * if (face.forward) 1.0 else -1.0)
+        return Plane(Frame.fromZ(line, leaned(out), axis))
+    }
+
+    /**
+     * The cone about the pull through [centre] at [angle] to it, through the circle the face's surface crosses the
+     * neutral plane on, of the radius [across] gives for the neutral plane's height above [centre]: narrowing along the
+     * pull where the face looks away from the axis at [within], and a hole's, widening, where it looks towards it.
+     */
+    private fun coned(face: Face, centre: Vec3, within: Vec3, x: Vec3, across: (Double) -> Double): Pair<Cone, Boolean> {
+        val radius = across(-above(centre))
+        val away = face.normalAt(within) dot level(within - centre)
+        if (radius <= tolerance.linear || abs(away) <= tolerance.linear * tolerance.angular) {
+            fail(
+                FailureKind.INVALID_INPUT,
+                "a round face that crosses the neutral plane in no circle has none to turn about",
+                faces = listOf(face.name),
+                remedy = "draft round faces that cross the neutral plane",
+            )
+        }
+        val outside = away > 0.0
+        return Cone(Frame.fromZ(centre - pull * above(centre), pull, x), radius, if (outside) -tan(angle) else tan(angle)) to outside
     }
 
     /**
      * A smooth edge between faces a draft leaves as they were stays as it was; between a drafted face and another that
-     * meet smoothly along a straight edge, as a flat side meets a rounded corner, it runs straight between its moved
-     * corners. Any other is not built yet.
+     * still meet smoothly along a straight edge, as a flat side meets a rounded corner drafted with it, it runs straight
+     * between its moved corners. Where the two meet smoothly no more they cross, and meet anew.
      */
-    override fun smooth(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Curve {
+    override fun smooth(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Curve? {
         if (a.name !in drafted && b.name !in drafted) return edge.curve
-        if (edge.curve !is Line || start.distanceTo(end) <= tolerance.linear) {
-            fail(
-                FailureKind.UNSUPPORTED_GEOMETRY,
-                "drafting faces that meet smoothly along a ${edge.curve::class.simpleName} is not built yet",
-                listOf(edge.midpoint),
-            )
-        }
+        if (edge.curve !is Line || start.distanceTo(end) <= tolerance.linear) return null
         val line = Line(start, (end - start).normalized())
         val (first, second) = surfaceOf(a) to surfaceOf(b)
         val middle = (start + end) * HALF
-        if (abs(first.signedDistance(middle)) > tolerance.linear || abs(second.signedDistance(middle)) > tolerance.linear ||
-            (first.gradient(middle) - second.gradient(middle) * if (a.forward == b.forward) 1.0 else -1.0).length > SMOOTH_NORMALS
-        ) {
-            fail(
-                FailureKind.UNSUPPORTED_GEOMETRY,
-                "drafting faces that stop meeting smoothly along a straight edge is not built yet",
-                listOf(edge.midpoint),
-            )
+        val way = if (forwardOf(a) == forwardOf(b)) 1.0 else -1.0
+        return line.takeIf {
+            abs(first.signedDistance(middle)) <= tolerance.linear && abs(second.signedDistance(middle)) <= tolerance.linear &&
+                (first.gradient(middle) - second.gradient(middle) * way).length <= SMOOTH_NORMALS
         }
-        return line
     }
 
     private companion object {
@@ -124,7 +198,7 @@ internal class DraftMove(
  */
 internal fun Body.roundsCarried(drafted: Set<FaceName>, pull: Vec3, tolerance: Tolerance): Set<FaceName> {
     val users = faces.flatMap { face -> face.edges.map { it to face } }.groupBy({ it.first }, { it.second })
-    val carried = HashSet<FaceName>()
+    val carried = LinkedHashSet<FaceName>()
     // A drafted face, or a round already carried, meeting the round smoothly along [edge].
     val carries = { other: Face, round: Face, edge: Edge ->
         val (a, b) = round.surface.gradient(edge.midpoint).normalized() to other.surface.gradient(edge.midpoint).normalized()

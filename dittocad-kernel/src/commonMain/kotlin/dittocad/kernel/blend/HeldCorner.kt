@@ -60,7 +60,7 @@ internal class HeldCorner private constructor(
             val rounds = faces.mapNotNull { face -> Rounds.roundOf(body, face.name, fit)?.takeIf { abs(it.radius - radius) <= fit.linear } }
             val convex = rounds.map { it.arc.convex }.distinct().singleOrNull()
             val sides = rounds.flatMap { listOf(it.sides.first, it.sides.second) }.takeIf { all -> all.all { it.size == 1 } }
-            val roundFaces = rounds.mapTo(HashSet()) { it.face }
+            val roundFaces = rounds.mapTo(LinkedHashSet()) { it.face }
             val supports = sides?.let { (it.map(Set<FaceName>::single) + faces.map(Face::name).filter { name -> name !in roundFaces }) }
                 ?.distinct()?.mapNotNull(body::faceCalled)?.takeIf { it.size == CORNER_FACES }
             if (convex == null || supports == null) return null
@@ -188,7 +188,7 @@ internal class HeldCorner private constructor(
                     links = cuts.filterKeys { cutAt[it] === at }.mapValues { listOf(it.value) },
                     blendEnds = if (first) mapOf(rim to listOf(end)) else emptyMap(),
                     corners = if (first) listOf(corner) else emptyList(),
-                    gone = held.filterTo(HashSet()) { it in here },
+                    gone = held.filterTo(LinkedHashSet()) { it in here },
                     loose = if (first) misses else emptyMap(),
                     looseEdges = if (first) loose else emptyMap(),
                 )

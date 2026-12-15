@@ -23,9 +23,9 @@ object Chamfers {
      */
     fun of(body: Body, tolerance: Tolerance = Tolerance.DEFAULT, work: WedgeWork? = null): List<List<Chamfer>> {
         val found = ArrayList<List<Chamfer>>()
-        val claimed = HashSet<FaceName>()
-        val stretches = HashMap<FaceName, Chamfer?>()
-        val alone = HashMap<Face, Chamfer?>()
+        val claimed = LinkedHashSet<FaceName>()
+        val stretches = LinkedHashMap<FaceName, Chamfer?>()
+        val alone = LinkedHashMap<Face, Chamfer?>()
         body.faces.filter { it.surface is Plane || it.surface is Cone }.forEach { face ->
             if (face.name in claimed) return@forEach
             val (chamfer, stretch) = ChamferMoves.chamferAndStretchOf(body, face.name, tolerance, work)
@@ -49,8 +49,8 @@ object Chamfers {
     private fun sizeOf(cut: List<Chamfer>): Double = cut.maxOf { maxOf(it.distances.first, it.distances.second) }
 
     private fun besideEachOther(a: List<Chamfer>, b: List<Chamfer>): Boolean {
-        val faces = { cut: List<Chamfer> -> cut.flatMapTo(HashSet()) { it.faces } }
-        val sides = { cut: List<Chamfer> -> cut.flatMapTo(HashSet()) { it.first + it.second } }
+        val faces = { cut: List<Chamfer> -> cut.flatMapTo(LinkedHashSet()) { it.faces } }
+        val sides = { cut: List<Chamfer> -> cut.flatMapTo(LinkedHashSet()) { it.first + it.second } }
         return sides(a).any { it in faces(b) } && sides(b).any { it in faces(a) }
     }
 }

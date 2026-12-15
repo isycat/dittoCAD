@@ -79,7 +79,7 @@ internal class Passed(
         val fromBeyond = between(body, at, beyond, end)?.let { it to Vertex(onBeyond) } ?: unended(body, vertex)
         val section = sectionNear(ball.surface, end.surface, vertex.position, ball.size, tolerance, listOf(onOther, onBeyond))
         val cap = along(section, fromOther.second, fromBeyond.second, vertex.position)
-        val under = end.edges.filterTo(HashSet()) { e -> body.facesOn(e).any { it in gone } }
+        val under = end.edges.filterTo(LinkedHashSet()) { e -> body.facesOn(e).any { it in gone } }
         return Joint(
             ends = mapOf(fromOther),
             contacts = mapOf((edge to other) to fromOther.second, (edge to beyond) to fromBeyond.second),

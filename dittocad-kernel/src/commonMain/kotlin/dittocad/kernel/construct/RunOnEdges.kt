@@ -32,10 +32,10 @@ internal class RunOnEdges(private val body: Body, private val runs: List<Run>) {
     class Run(val edge: Edge, val stays: Face, val before: Coedge, val after: Coedge, val crossing: Vertex, val ends: Map<Vertex, Vec3>)
 
     /** Each edge made, by the edge it replaces: the run edge, and the two parts of each edge either side of it. */
-    private val parts = HashMap<Edge, List<Edge>>()
+    private val parts = LinkedHashMap<Edge, List<Edge>>()
 
     /** The faces made: the face of each run's loop past its crossing. */
-    private val walls = HashMap<Face, Face>()
+    private val walls = LinkedHashMap<Face, Face>()
 
     /** The edges made on no curve of their own: none, each lies on its old curve. */
     val made: Set<Edge> get() = emptySet()

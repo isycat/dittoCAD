@@ -485,8 +485,8 @@ object BodyCheck {
                 val nothing = Kept(operands, emptySet(), facesTheSameWay = false)
                 // A face made again on the same surface, the same way round, with the same loops, is the face as it was.
                 // Faces and edges are each equal to themselves alone: a face is looked for among those of its first edge.
-                val whole = HashMap<Face, Body>()
-                val from = HashMap<Edge, MutableList<Pair<Face, Body>>>()
+                val whole = LinkedHashMap<Face, Body>()
+                val from = LinkedHashMap<Edge, MutableList<Pair<Face, Body>>>()
                 operands.forEach { operand ->
                     operand.faces.forEach { face ->
                         val first = face.loops.firstOrNull()?.coedges?.firstOrNull()?.edge
@@ -503,7 +503,7 @@ object BodyCheck {
                         }?.second
                     }
                 }
-                val sources = HashMap<Face, Body>()
+                val sources = LinkedHashMap<Face, Body>()
                 result.faces.forEach { face -> source(face)?.let { sources[face] = it } }
                 if (sources.isEmpty()) return nothing
                 val sameWay = result.shells.all { shell ->
@@ -522,7 +522,7 @@ object BodyCheck {
                 val descent = result.descent?.takeIf { it.from === operand.answers } ?: return null
                 val added = descent.added ?: return null
                 val across = operand.facesOf
-                val fresh = added.filterTo(HashSet()) { face ->
+                val fresh = added.filterTo(LinkedHashSet()) { face ->
                     val first = face.loops.firstOrNull()?.coedges?.firstOrNull()?.edge
                     first == null || across[first].orEmpty().none { old ->
                         old === face || (old.surface === face.surface && old.forward == face.forward && old.loops == face.loops)
@@ -779,24 +779,24 @@ object BodyCheck {
      * the loops a change may reach are found in the old face's tree of loops ([changedAround]).
      */
     private fun knownApart(face: Face, lays: List<Lazy<Lay>>, tolerance: Tolerance, before: List<Body>): List<Boolean> {
-        val now = face.loops.toHashSet()
+        val now = face.loops.toCollection(LinkedHashSet())
         val sources = before.flatMap { solid -> face.edges.flatMap { solid.facesOf[it].orEmpty() } }.distinct()
             .filter { old ->
                 old.surface === face.surface && old.forward == face.forward &&
                     old.loopsApart(tolerance) { loopsApart(old, tolerance, emptyList()) } == null
             }
             .map { old ->
-                val then = old.loops.toHashSet()
+                val then = old.loops.toCollection(LinkedHashSet())
                 val made = face.loops.filter { it !in then }
                 val gone = old.loops.filter { it !in now }
                 val plane = face.surface as? Plane
                 if (plane != null) {
-                    val reached = changedAround(old, plane, made, gone, tolerance).mapTo(HashSet()) { old.loops[it] }
-                    then.filterTo(HashSet()) { it !in reached }
+                    val reached = changedAround(old, plane, made, gone, tolerance).mapTo(LinkedHashSet()) { old.loops[it] }
+                    then.filterTo(LinkedHashSet()) { it !in reached }
                 } else {
                     val changed = made.map { lay(it, face) } + gone.map { lay(it, old) }
                     face.loops.indices.filter { at -> face.loops[at] in then && changed.none { it.near(lays[at].value, tolerance) } }
-                        .mapTo(HashSet()) { face.loops[it] }
+                        .mapTo(LinkedHashSet()) { face.loops[it] }
                 }
             }
         return face.loops.map { loop -> sources.any { loop in it } }
@@ -944,7 +944,7 @@ object BodyCheck {
         val seeds = asked.faces.filter(body::holds) + asked.around.flatMap { body.facesMeeting(it, tolerance.linear) }
         val shells = seeds.distinctBy(shelled::shellOf).map(shellOf).sortedWith(compareBy(body.inBodyOrder) { it.first() })
         val alone = shelled.count > 1
-        val lumps = HashMap<Int, Body>()
+        val lumps = LinkedHashMap<Int, Body>()
         val lumpOf = { face: Face -> lumps.getOrPut(shelled.shellOf(face)) { Body(shellOf(face)) } }
         val sampled = shells.map { shell ->
             CheckWork.shells++
@@ -1041,7 +1041,7 @@ object BodyCheck {
  * found again in what a blend of one edge made of it, had each held against every one of the operand's.
  */
 internal class Inherited(findings: List<Finding>, private val near: Double) {
-    private val cells = HashMap<Pair<String, Long>, MutableList<Finding>>().also { cells ->
+    private val cells = LinkedHashMap<Pair<String, Long>, MutableList<Finding>>().also { cells ->
         findings.forEach { finding ->
             val at = finding.at ?: return@forEach
             cells.getOrPut(finding.said.texts.first() to key(cellOf(at), Triple(0, 0, 0))) { ArrayList(1) } += finding

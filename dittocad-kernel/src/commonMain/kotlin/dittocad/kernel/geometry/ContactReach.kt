@@ -21,7 +21,7 @@ internal class ContactReach(
     private val tangent: (Double) -> Vec3,
     private val turn: (Double, Double) -> Double,
 ) {
-    private val points = HashMap<Double, Vec3>()
+    private val points = LinkedHashMap<Double, Vec3>()
 
     private fun at(t: Double): Vec3 = points.getOrPut(t) { point(t) }
 

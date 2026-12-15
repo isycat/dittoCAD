@@ -45,7 +45,7 @@ object StepSplit {
      * Each solid's own file is written once, by [tasks]: they share nothing, so they can be written side by side.
      */
     fun of(file: StepFile, title: String, tasks: Tasks = Tasks.ONE_BY_ONE): List<SolidUse> {
-        val names = HashSet<String>()
+        val names = LinkedHashSet<String>()
         // Each styling with the instance it styles, read once for all the solids.
         val styles = StepStyles.stylings(file).map { it to styledItem(it) }
         val uses = usesOf(file)

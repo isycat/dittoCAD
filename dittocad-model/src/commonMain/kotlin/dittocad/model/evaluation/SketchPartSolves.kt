@@ -78,15 +78,15 @@ class SketchPartSolves {
         solves.forEach { radii += it.geometry.radii }
         val freedom = SketchFreedom(
             solves.sumOf { it.freedom.count },
-            solves.flatMapTo(HashSet()) { it.freedom.points },
-            solves.flatMapTo(HashSet()) { it.freedom.curves },
-            HashMap<SketchPointId, List<Vec2>>().also { all -> solves.forEach { all += it.freedom.motions } },
+            solves.flatMapTo(LinkedHashSet()) { it.freedom.points },
+            solves.flatMapTo(LinkedHashSet()) { it.freedom.curves },
+            LinkedHashMap<SketchPointId, List<Vec2>>().also { all -> solves.forEach { all += it.freedom.motions } },
         )
-        val redundant = parts.indices.flatMapTo(HashSet()) { index -> solves[index].redundant.map { parts[index].constraints[it] } }
+        val redundant = parts.indices.flatMapTo(LinkedHashSet()) { index -> solves[index].redundant.map { parts[index].constraints[it] } }
         // Radii in the order the sketch has its rounds, as solving it whole gives them.
         val ordered = sketch.curves.filterIsInstance<SketchCurve.Round>().associate { it.id to radii.getValue(it.id) }
         // Each free point's height as its shape solved it: a point off the plane stays off it, as solving it whole keeps it.
-        val heights = HashMap<SketchPointId, Double>().also { all -> solves.forEach { all += it.geometry.heights } }
+        val heights = LinkedHashMap<SketchPointId, Double>().also { all -> solves.forEach { all += it.geometry.heights } }
         return SketchSolve(sketch, SketchGeometry(points, ordered, heights = heights), freedom, redundant, emptySet(), memory)
     }
 
@@ -122,10 +122,10 @@ class SketchPartSolves {
 
     /** [sketch]'s points tied together by what holds several, by index. */
     private class Tying(private val sketch: SketchDefinition) {
-        private val pointIndex = HashMap<SketchPointId, Int>(sketch.points.size * 2).also { index ->
+        private val pointIndex = LinkedHashMap<SketchPointId, Int>(sketch.points.size * 2).also { index ->
             sketch.points.forEachIndexed { at, point -> index[point.id] = at }
         }
-        private val curveIndex = HashMap<SketchCurveId, Int>(sketch.curves.size * 2).also { index ->
+        private val curveIndex = LinkedHashMap<SketchCurveId, Int>(sketch.curves.size * 2).also { index ->
             sketch.curves.forEachIndexed { at, curve -> index[curve.id] = at }
         }
         private val joined = Joined(sketch.points.size)

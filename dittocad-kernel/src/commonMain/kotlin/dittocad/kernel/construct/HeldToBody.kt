@@ -53,7 +53,7 @@ private fun anew(face: Face, was: Map<FaceName, List<Face>>): Boolean = face.ori
  * all but one of which were cut back away, is that fillet again, not the piece it was numbered.
  */
 private fun wholeAgain(made: Body, body: Body): Body {
-    val names = body.faces.mapTo(HashSet()) { it.name }
+    val names = body.faces.mapTo(LinkedHashSet()) { it.name }
     val pieces = made.faces.groupBy { face -> FaceName(face.name.value.substringBeforeLast(PIECE)) }
     return Body(
         made.faces.map { face ->

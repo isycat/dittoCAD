@@ -40,7 +40,7 @@ internal class RimSweep(private val body: Body, wedges: List<Wedge>, private val
      * loop that a section can be carried round.
      */
     fun loops(): List<List<Coedge>>? {
-        val taken = HashSet<Edge>()
+        val taken = LinkedHashSet<Edge>()
         val whole = body.faces.flatMap { it.loops }.map(Loop::coedges).filter { uses -> uses.all { it.edge in chosen } }
         val loops = whole.filter { uses -> uses.none { it.edge in taken } && taken.addAll(uses.map { it.edge }) }
         return loops.takeIf { taken.size == chosen.size && it.all(::carries) }

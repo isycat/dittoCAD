@@ -48,7 +48,7 @@ class SnapScope(
         val moved = placedSince.filter { it != moving }.mapNotNull { part ->
             boxes[part]?.takeIf { Joining.placementOf(document, part) != it.at }?.let { part to it }
         }
-        val elsewhere = moved.mapTo(HashSet()) { it.first }
+        val elsewhere = moved.mapTo(LinkedHashSet()) { it.first }
         val unmoved = ArrayList<Pair<PartId, PlacedPartBoxes.Entry>>()
         boxes.overlapping(box, reach) { part, entry -> if (part != moving && part !in elsewhere) unmoved += part to entry }
         return (unmoved + moved).map { (part, entry) -> Triple(part, start.partPlaces.getValue(part), entry) }.sortedBy { it.second }
@@ -88,7 +88,7 @@ class SnapScope(
         val widest: Double = faces.maxOfOrNull { it.spread } ?: 0.0
     }
 
-    private val trees = HashMap<Body, Map<Kind, Faces>>()
+    private val trees = LinkedHashMap<Body, Map<Kind, Faces>>()
 
     /** [body]'s faces by kind, in trees made the first time they are asked for, once for every part that shares it. */
     internal fun facesOf(body: Body): Map<Kind, Faces> = trees.getOrPut(body) {

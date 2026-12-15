@@ -41,8 +41,8 @@ internal object RestPatch {
         val laid = old.laid?.takeIf { it.canonical && it.loops.size == oldRims.size && (!it.chart.curved || it.feet != null) }
             ?.takeUnless { face.surface.isSearched }?.on(face) ?: return null
         val loops = laid.loops.map { it ?: return null }
-        val stood = HashMap<List<Vec3>, Int>().also { stood -> oldRims.forEachIndexed { k, rim -> stood[rim] = k } }
-        val now = rims.toHashSet()
+        val stood = LinkedHashMap<List<Vec3>, Int>().also { stood -> oldRims.forEachIndexed { k, rim -> stood[rim] = k } }
+        val now = rims.toCollection(LinkedHashSet())
         val gone = oldRims.indices.filterNot { oldRims[it] in now }.map { loops[it] }
         val come = rims.filterNot { it in stood }.map(laid.chart::unwrap)
         if ((gone.isEmpty() && come.isEmpty()) || come.any { it.loop.size != it.points.size }) return null
@@ -166,7 +166,7 @@ internal object RestPatch {
          * what is made does not close on just those sides, each once.
          */
         private fun made(standing: List<Pair<Int, Int>>): IntArray? {
-            val numbers = HashMap<Vec2, Int>()
+            val numbers = LinkedHashMap<Vec2, Int>()
             standing.forEach { (a, b) -> listOf(a, b).forEach { numbers[flat[it]] = it } }
             val apart = comePlaces.withIndex().all { (k, p) -> numbers.put(p, known + k) == null }
             val outlines = come.map { it.loop } + standing.map { (a, b) -> listOf(flat[a], flat[b]) }
@@ -187,8 +187,8 @@ internal object RestPatch {
             if (!kept) return null
             val live = triangulation.liveCorners(turned = face.forward == laid.chart.swapped)
             val corners = IntArray(live.size) { numbers.getValue(triangulation.points[live[it]]) }
-            val rimmed = (standing + ringed(come.map { it.loop.size }, known)).mapTo(HashSet(), ::key)
-            return corners.takeIf { onceUsed(it.asList()).mapTo(HashSet(), ::key) == rimmed }
+            val rimmed = (standing + ringed(come.map { it.loop.size }, known)).mapTo(LinkedHashSet(), ::key)
+            return corners.takeIf { onceUsed(it.asList()).mapTo(LinkedHashSet(), ::key) == rimmed }
         }
 
         /** The old triangles not taken out and those [made] in their place, in their places' order, as the face's mesh. */

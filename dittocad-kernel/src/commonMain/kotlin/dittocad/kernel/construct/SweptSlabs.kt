@@ -143,7 +143,7 @@ internal object SweptSlabs {
         fun made(): List<Lobe>? {
             val changed = body.faces.filter { wall ->
                 moved.faceCalled(wall.name)?.surface.let { it != null && it !== wall.surface }
-            }.mapTo(HashSet()) { it.name }
+            }.mapTo(LinkedHashSet()) { it.name }
             val (top, bottom) = caps
             val wasTop = run(body, top, changed)
             // The same walls along the top before and after the move.
@@ -243,7 +243,7 @@ internal object SweptSlabs {
             val corner = if (first) ends(run.first().first).first else ends(run.last().first).second
             val top = body.faceCalled(caps.first.name) ?: return null
             val users = body.facesOf
-            val names = run.mapTo(HashSet()) { it.second.name }
+            val names = run.mapTo(LinkedHashSet()) { it.second.name }
             val next = top.loops.flatMap { it.coedges }.firstOrNull { c ->
                 users.getValue(c.edge).none { it.name in names } &&
                     (if (first) ends(c).second else ends(c).first).distanceTo(corner) <= tolerance.linear

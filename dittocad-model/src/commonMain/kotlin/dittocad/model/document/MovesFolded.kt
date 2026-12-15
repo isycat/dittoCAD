@@ -14,7 +14,7 @@ import kotlinx.serialization.json.jsonPrimitive
  */
 internal object MovesFolded {
     fun of(tree: JsonObject): JsonObject {
-        val folded = HashSet<String>()
+        val folded = LinkedHashSet<String>()
         val parts = (tree[PARTS] as? JsonArray)?.let { parts ->
             JsonArray(parts.map { part -> (part as? JsonObject)?.let { folding(it, folded) } ?: part })
         }
@@ -28,7 +28,7 @@ internal object MovesFolded {
         val features = (scope[FEATURES] as? JsonArray)?.mapNotNull { it as? JsonObject } ?: return scope
         val moves = features.filter { (it[DEFINITION] as? JsonObject)?.get(KIND) == JsonPrimitive(MOVE) }
         if (moves.isEmpty()) return scope
-        val placements = HashMap<String, JsonObject>()
+        val placements = LinkedHashMap<String, JsonObject>()
         features.forEach { feature -> (feature[PLACEMENT] as? JsonObject)?.let { placements[idOf(feature)] = it } }
         moves.forEach { move ->
             folded += idOf(move)

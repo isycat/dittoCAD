@@ -64,7 +64,7 @@ internal object FaceMoves {
         private var rounds: Lazy<Boolean>? = null
         private var cutAcross: Lazy<Pair<Body, Body>?>? = null
         private var runFrom: Body? = null
-        private val run = HashMap<Double, Body>()
+        private val run = LinkedHashMap<Double, Body>()
 
         /** What is kept for moves of the face on the body with its fillets off, on the one with its holes filled, and on a pin's end cut off. */
         val under: Ready by lazy { Ready() }
@@ -389,7 +389,7 @@ internal object FaceMoves {
         val pieces = generateSequence(setOf(face) to setOf(face)) { (known, fresh) ->
             (fresh.flatMap(joined).toSet() - known).takeIf { it.isNotEmpty() }?.let { (known + it) to it }
         }.last().first
-        return pieces.mapTo(HashSet()) { it.name }
+        return pieces.mapTo(LinkedHashSet()) { it.name }
     }
 
     /**
@@ -447,7 +447,7 @@ internal object FaceMoves {
         val slot = generateSequence(setOf(face) to setOf(face)) { (known, fresh) ->
             (fresh.flatMap(joined).toSet() - known).takeIf { it.isNotEmpty() }?.let { (known + it) to it }
         }.last().first
-        return slot.mapTo(HashSet()) { it.name } + piecesOf(body, face, tolerance)
+        return slot.mapTo(LinkedHashSet()) { it.name } + piecesOf(body, face, tolerance)
     }
 
     /**

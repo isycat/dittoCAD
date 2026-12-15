@@ -96,7 +96,7 @@ object Interference {
     ): Candidates {
         val boxes = PartBoxes.of(document, madeOf, bodiesOf, placements, before, made)
         // Only the parts of a pair are ever asked of: a part moved costs no body moved until a pair of it is asked.
-        val paired = HashSet<PartId>()
+        val paired = LinkedHashSet<PartId>()
         boxes.pairs.forEach { (a, b) ->
             paired += a
             paired += b
@@ -144,7 +144,7 @@ object Interference {
          * the parts have them, a part that stands where it was drawn by its own bodies; the others each by a copy.
          */
         private inner class Worker(val copies: Boolean) {
-            val placed = HashMap<PartId, List<Pair<Body, Body>>>()
+            val placed = LinkedHashMap<PartId, List<Pair<Body, Body>>>()
 
             /** Where this worker's looks at two meshes write their numbers ([MeshOverlap.Room]). */
             val room = MeshOverlap.Room()
@@ -492,7 +492,7 @@ object Interference {
             val second = meshes.getValue(other.first).getValue(other.second).get() ?: return null
             val reach = Booleans.reachOf(placedOne, placedOther)
             val (ofOne, ofOther) = first.triangles to second.triangles
-            val pairs = MeshOverlap.facesNear(first, second, near + reach, room).mapTo(HashSet()) { pair ->
+            val pairs = MeshOverlap.facesNear(first, second, near + reach, room).mapTo(LinkedHashSet()) { pair ->
                 ofOne.names[(pair ushr Int.SIZE_BITS).toInt()] to ofOther.names[pair.toInt()]
             }
             return FacesNear(reach, pairs, seen(ofOne, one.second), seen(ofOther, other.second))
@@ -500,8 +500,8 @@ object Interference {
 
         // The names of the faces of [body] its mesh's [triangles] show: those whose every face of the body has triangles there.
         private fun seen(triangles: MeshOverlap.Triangles, body: Body): Set<FaceName> {
-            val unshown = body.faces.filter { it !in triangles.shown }.mapTo(HashSet()) { it.name }
-            return body.faces.mapTo(HashSet()) { it.name } - unshown
+            val unshown = body.faces.filter { it !in triangles.shown }.mapTo(LinkedHashSet()) { it.name }
+            return body.faces.mapTo(LinkedHashSet()) { it.name } - unshown
         }
 
         private fun collisionOf(a: PartId, b: PartId, pieces: List<Pair<Body, MassProperties>>): Collision? = pieces.takeIf {

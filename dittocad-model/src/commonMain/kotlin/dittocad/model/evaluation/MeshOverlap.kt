@@ -55,7 +55,7 @@ internal object MeshOverlap {
      * looked at, but for those of a pair of faces already found.
      */
     fun facesNear(one: Placed, other: Placed, near: Double, room: Room = Room()): Set<Long> {
-        val found = HashSet<Long>()
+        val found = LinkedHashSet<Long>()
         if (!one.box.overlaps(other.box, 2 * near)) return found
         val into = other.back after one.at
         val (mine, theirs) = room.mine to room.theirs
@@ -126,7 +126,7 @@ internal object MeshOverlap {
         val names: List<FaceName> = mesh.faces.map { it.face.name }
 
         /** The faces the mesh has triangles of. */
-        val shown: Set<Face> = mesh.faces.filter { it.triangles.isNotEmpty() }.mapTo(HashSet()) { it.face }
+        val shown: Set<Face> = mesh.faces.filter { it.triangles.isNotEmpty() }.mapTo(LinkedHashSet()) { it.face }
 
         init {
             val all = mesh.faces.sumOf { it.triangles.size }

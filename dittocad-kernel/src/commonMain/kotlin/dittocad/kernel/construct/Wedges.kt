@@ -73,8 +73,12 @@ internal object Wedges {
         val corners = was.facesCalledAny(chain).filter { it.surface is Sphere }.map { ball ->
             cornerOf(ball, rounds, wasByName, convex).let { faces -> Corner(ball.name, faces, cornerPoint(faces, byName), radius) }
         }
-        val holeFaces = if (convex) emptySet() else crossing(was, rounds).filter { (_, hole) -> hole }.mapTo(HashSet()) { it.first.name }
-        val laid = rounds.flatMapTo(HashSet()) { it.sides.first + it.sides.second }
+        val holeFaces = if (convex) {
+            emptySet()
+        } else {
+            crossing(was, rounds).filter { (_, hole) -> hole }.mapTo(LinkedHashSet()) { it.first.name }
+        }
+        val laid = rounds.flatMapTo(LinkedHashSet()) { it.sides.first + it.sides.second }
         val sharpSolid = Sharp(sharp, byName, tolerance, holeFaces, laid)
         // Pieces of one fillet that holes part it in round one edge: one wedge fills it. Each runs up to the cube of a
         // ball it ends at and no further: the two meet on the plane through the ball's middle across the fillet, where the
@@ -122,9 +126,9 @@ internal object Wedges {
      */
     fun cutAgain(blended: Body, sharp: Body, was: Body, rounds: List<Round>, tolerance: Tolerance): Body {
         if (rounds.all { it.arc.convex }) return blended
-        val fillets by lazy { Rounds.of(was, tolerance).flatMapTo(HashSet()) { it.chain } }
+        val fillets by lazy { Rounds.of(was, tolerance).flatMapTo(LinkedHashSet()) { it.chain } }
         // Only a hole a face of the new fillet goes into holds any of it: the faces [sharp] has no name for.
-        val had = sharp.faces.mapTo(HashSet()) { it.name }
+        val had = sharp.faces.mapTo(LinkedHashSet()) { it.name }
         val laid = blended.faces.filter { it.name !in had }.flatMap { it.edges }.distinct().flatMap(::samples)
         val walls = crossing(was, rounds, strict = false).filter { (_, hole) -> hole }.map { it.first }
             .filter { wall -> laid.any { insideWall(wall, it, tolerance) } && wall.name !in fillets }
@@ -137,7 +141,7 @@ internal object Wedges {
         if (cut === blended) return blended
         // Each piece of the new fillet the holes leave takes the name of the piece of the old one it stands where, as
         // near as any: the holes part the fillet as they parted it before.
-        val names = rounds.mapTo(HashSet()) { it.face }
+        val names = rounds.mapTo(LinkedHashSet()) { it.face }
         val old = was.facesCalledAny(names + PinchedPieces.of(was, rounds, tolerance))
             .filter { cut.faceOfName(it.name) == null }
         val renamed = nearestOf(cut.faces.filter { it.name !in had && it.name !in names }, old)
@@ -233,7 +237,7 @@ internal object Wedges {
     private fun named(faces: List<Face>, kept: List<FaceName>, rounds: List<Round>): List<Face> {
         val chain = rounds.flatMap { it.chain }.distinct()
         val pieces = rounds.groupBy { it.sides }.values.map { group -> group.map { it.face } }
-        val taken = faces.mapTo(HashSet()) { it.name }
+        val taken = faces.mapTo(LinkedHashSet()) { it.name }
         return faces.map { face ->
             val round = ownName(face, chain, ROUND)
             val wanted = when {
@@ -256,7 +260,7 @@ internal object Wedges {
         // A piece of a fillet more than the chain's names go round, as one a hole pinched off at a point, takes the name
         // of the piece of the old fillet it stands where.
         val pinched = was.facesCalledAny(PinchedPieces.of(was, rounds, tolerance))
-        val taken = named.mapTo(HashSet()) { it.name }
+        val taken = named.mapTo(LinkedHashSet()) { it.name }
         val nearest = nearestOf(named.filter { it.name.value.startsWith(ROUND) }, pinched.filter { it.name !in taken })
         // Any other piece of a fillet a hole parts takes the fillet's name with the first number after it no face bears,
         // as pieces of one face a Boolean parts are numbered.
@@ -762,9 +766,9 @@ internal object Wedges {
         val neighbours = facesOfEdges(body)
         // A piece of the chain not among [rounds], as one that rounded an edge of a fillet taken off with it, is not put
         // back: what it ran along says nothing of what crosses the rest.
-        val back = rounds.mapTo(HashSet()) { it.face }
+        val back = rounds.mapTo(LinkedHashSet()) { it.face }
         // A face the chain rounds, as a shoulder a fillet runs along, ends a piece of it but crosses none.
-        val rounded = rounds.flatMapTo(HashSet()) { it.sides.first + it.sides.second }
+        val rounded = rounds.flatMapTo(LinkedHashSet()) { it.sides.first + it.sides.second }
         return body.facesCalledAny(chain).filter { it.name in back || it.surface is Sphere }.flatMap { face ->
             face.edges.filter { it !in rails }.flatMap { edge -> neighbours[edge].orEmpty().filter { !endsAlong(face, it) } }
         }.filter { it.name !in chain && it.name !in rounded && it.surface !is Plane }.distinct().mapNotNull { face ->

@@ -27,7 +27,7 @@ import kotlin.math.abs
 internal object ChamferChains {
     /** A chamfer round corners read off [body]: its [stretches], the body [sharp] without it, and its [size]. */
     private class Chain(val body: Body, val stretches: List<Chamfer>, val sharp: Body, val size: Double) {
-        val names: Set<FaceName> = stretches.flatMapTo(HashSet()) { it.faces }
+        val names: Set<FaceName> = stretches.flatMapTo(LinkedHashSet()) { it.faces }
     }
 
     /** The chain read last: a drag and a search for how far a face goes move one chamfer of one body many times. */
@@ -58,7 +58,7 @@ internal object ChamferChains {
 
     private fun read(body: Body, face: FaceName, tolerance: Tolerance): Chain? {
         val stretches = stretchesOf(body, face, tolerance) ?: return null
-        val sharp = Heals.deleteFaces(body, stretches.flatMapTo(HashSet()) { it.faces }, tolerance).orNull()
+        val sharp = Heals.deleteFaces(body, stretches.flatMapTo(LinkedHashSet()) { it.faces }, tolerance).orNull()
         return sharp?.let { Chain(body, stretches, it, stretches.first().distances.first) }
     }
 
@@ -70,7 +70,7 @@ internal object ChamferChains {
         body: Body,
         face: FaceName,
         tolerance: Tolerance,
-        read: MutableMap<FaceName, Chamfer?> = HashMap(),
+        read: MutableMap<FaceName, Chamfer?> = LinkedHashMap(),
         work: WedgeWork? = null,
     ): List<Chamfer>? {
         val fine = tolerance.over(body)

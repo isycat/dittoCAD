@@ -17,7 +17,7 @@ import dittocad.model.document.SketchDefinition
 internal class Kept<K : Any, V : Any> {
     private class Entry<K, V>(val of: K, val made: V)
 
-    private val last = HashMap<Any, Entry<K, V>>()
+    private val last = LinkedHashMap<Any, Entry<K, V>>()
 
     /** How many times it was made anew rather than kept, over this one's life. */
     var made = 0
@@ -52,7 +52,7 @@ internal class Kept<K : Any, V : Any> {
 internal class SketchTexts {
     private class Written(val sketch: SketchDefinition, val curves: String, val constraints: String, val text: String)
 
-    private val last = HashMap<Any, Written>()
+    private val last = LinkedHashMap<Any, Written>()
 
     /** [sketch], given for [owner], written out. */
     fun of(owner: Any, sketch: SketchDefinition): String {
@@ -116,7 +116,7 @@ internal class Fronts {
     }.map { part.featureOrNull(it)?.name }
 
     // Each sketch's meetings of curved pieces, kept for the next finding of its regions, by the sketch.
-    private val regionMemories = HashMap<FeatureId, RegionMemory>()
+    private val regionMemories = LinkedHashMap<FeatureId, RegionMemory>()
     private var meetingsFoundByGone = 0L
     private var partsFoundByGone = 0L
     private var partsKeyedByGone = 0L
@@ -125,7 +125,7 @@ internal class Fronts {
     fun regionsOf(id: FeatureId): RegionMemory = regionMemories.getOrPut(id) { RegionMemory() }
 
     // Each sketch's parts as last solved, by the sketch.
-    private val partSolves = HashMap<FeatureId, SketchPartSolves>()
+    private val partSolves = LinkedHashMap<FeatureId, SketchPartSolves>()
     private var partsSolvedByGone = 0L
 
     /** Sketch [id]'s parts as last solved, for its next solve. */

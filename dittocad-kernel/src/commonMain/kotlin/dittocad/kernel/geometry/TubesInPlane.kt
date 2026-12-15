@@ -138,7 +138,7 @@ private fun stretchProven(tube: TubePair.Tube, other: TubePair.Tube, stretch: Cl
         else -> return false
     }
     val reach = tube.radius + other.radius
-    val excess = HashMap<Double, Double>()
+    val excess = LinkedHashMap<Double, Double>()
     val beyond = { t: Double ->
         excess.getOrPut(t) { tube.spine.point(t).let { p -> p.distanceTo(other.spine.point(other.spine.parameter(p))) - reach } }
     }

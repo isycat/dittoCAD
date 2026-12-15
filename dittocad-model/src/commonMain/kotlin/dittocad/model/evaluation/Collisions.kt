@@ -33,7 +33,7 @@ object Collisions {
 
     /** Every pair of [document]'s parts, one of them [of], that run into each other. */
     fun pairs(document: Document, bodiesOf: (PartId) -> Collection<Volume>, meshes: Meshes, of: Set<PartId>? = null): Set<Set<PartId>> =
-        Collider(document, bodiesOf, meshes).pairs(document, of ?: document.parts.mapTo(HashSet()) { it.id })
+        Collider(document, bodiesOf, meshes).pairs(document, of ?: document.parts.mapTo(LinkedHashSet()) { it.id })
 
     /** How many pairs of triangles have been compared for meshes crossing, and points asked whether they lie in a body: work, counted. */
     var trianglePairsAsked = 0L
@@ -70,7 +70,7 @@ class Collider(
     }
 
     // Each part's box in its own frame, found the first time the part is asked of.
-    private val own = HashMap<PartId, Aabb?>()
+    private val own = LinkedHashMap<PartId, Aabb?>()
 
     private fun ownOf(part: PartId): Aabb? =
         own.getOrPut(part) { bodiesOf(part).takeIf { part in start.partPlaces }?.map { it.bounds }?.reduceOrNull(Aabb::union) }
@@ -81,7 +81,7 @@ class Collider(
     // The parts a step has moved: no longer where the kept boxes have them.
     private val moved = LinkedHashSet<PartId>()
 
-    private val triangleTrees = HashMap<BodyMesh, MeshTree>()
+    private val triangleTrees = LinkedHashMap<BodyMesh, MeshTree>()
     private val crossings = MeshCrossings(2 * meshes.tolerance)
 
     /** The first pair of [document]'s parts, one of them [moving], that run into each other, in the document's order; pairs in [already] left out. */
@@ -106,7 +106,7 @@ class Collider(
     /** The parts whose boxes, as [document] places them, meet [part]'s, in the document's order. */
     private fun near(document: Document, part: PartId): List<PartId> {
         val box = boxOf(document, part) ?: return emptyList()
-        val found = HashSet<PartId>()
+        val found = LinkedHashSet<PartId>()
         Collisions.boxesTested += boxes.overlapping(box, 0.0) { part, _ -> if (part !in moved) found += part }
         moved.filter { other -> boxOf(document, other)?.overlaps(box) == true }.forEach(found::add)
         return inOrder(found)

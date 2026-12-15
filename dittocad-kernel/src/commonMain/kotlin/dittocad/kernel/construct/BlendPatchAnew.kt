@@ -57,7 +57,7 @@ internal class BlendPatchAnew(
     private val surface: BSplineSurface = patch.surface as? BSplineSurface
         ?: notBuilt("a ${patch.surface::class.simpleName} where rounds meet is not made anew yet")
 
-    private val names: Set<FaceName> = neighbours.mapTo(HashSet()) { it.second.name }
+    private val names: Set<FaceName> = neighbours.mapTo(LinkedHashSet()) { it.second.name }
 
     private fun notBuilt(what: String): Nothing = fail(
         FailureKind.UNSUPPORTED_GEOMETRY,

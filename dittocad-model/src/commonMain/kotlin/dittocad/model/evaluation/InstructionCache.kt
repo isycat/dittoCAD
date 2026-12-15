@@ -73,8 +73,8 @@ internal class InstructionFailure(val said: Message, val failure: Failure? = nul
  * last two evaluations used, so undoing an edit is free and a long session stays bounded.
  */
 internal class InstructionCache(private val tolerance: Tolerance) {
-    private val built = HashMap<InstructionKey, Body>()
-    private var usedThisRun = HashSet<InstructionKey>()
+    private val built = LinkedHashMap<InstructionKey, Body>()
+    private var usedThisRun = LinkedHashSet<InstructionKey>()
     private var usedLastRun = emptySet<InstructionKey>()
 
     /** Instructions built rather than taken from the cache, over this cache's lifetime. */
@@ -97,14 +97,14 @@ internal class InstructionCache(private val tolerance: Tolerance) {
     /** Ends an evaluation that stopped early: keeps what it and the last finished one used, and drops the rest. */
     fun stopRun() {
         built.keys.retainAll(usedThisRun + usedLastRun)
-        usedThisRun = HashSet()
+        usedThisRun = LinkedHashSet()
     }
 
     /** Ends an evaluation: keeps what this one and the one before used, and drops the rest. */
     fun endRun() {
         built.keys.retainAll(usedThisRun + usedLastRun)
         usedLastRun = usedThisRun
-        usedThisRun = HashSet()
+        usedThisRun = LinkedHashSet()
     }
 
     private fun make(scope: String, solid: Solid, values: (String) -> Quantity?, sketches: (String) -> SketchShape): Body {

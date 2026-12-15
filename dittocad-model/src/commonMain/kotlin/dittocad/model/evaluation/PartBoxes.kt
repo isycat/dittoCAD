@@ -74,7 +74,7 @@ class PartBoxes private constructor(
                     return before.again(document, madeOf, bodiesOf, Read(document.partPlaces, made, placements), moved + remade)
                 }
             }
-            val placed = HashMap<PartId, Placed>(document.parts.size * 2)
+            val placed = LinkedHashMap<PartId, Placed>(document.parts.size * 2)
             val changed = ArrayList<PartId>()
             document.parts.forEach { part ->
                 val made = madeOf(part.id)
@@ -93,7 +93,7 @@ class PartBoxes private constructor(
             val order = document.partPlaces
             if (before == null) {
                 val pairs = allPairs(placed, order)
-                val partners = HashMap<PartId, MutableSet<PartId>>()
+                val partners = LinkedHashMap<PartId, MutableSet<PartId>>()
                 pairs.forEach { (a, b) ->
                     partners.getOrPut(a, ::LinkedHashSet) += b
                     partners.getOrPut(b, ::LinkedHashSet) += a
@@ -101,7 +101,7 @@ class PartBoxes private constructor(
                 val space = PartSpace.of(placed.map { (id, at) -> PartSpace.Entry(id, at, at.box) })
                 return PartBoxes(placed, Read(order, made, placements), space, partners, pairs).also { it.partsHeld = placed.size }
             }
-            val gone = before.placed.keys.filterNotTo(HashSet()) { it in placed }
+            val gone = before.placed.keys.filterNotTo(LinkedHashSet()) { it in placed }
             return again(placed, before, changed, gone).boxes(placed, Read(order, made, placements))
         }
 
@@ -119,7 +119,7 @@ class PartBoxes private constructor(
         ): PartBoxes {
             val before = this
             val placements = now.placedBy
-            val changes = HashMap<PartId, Placed?>()
+            val changes = LinkedHashMap<PartId, Placed?>()
             val anew = ArrayList<PartId>()
             for (id in changed) {
                 val was = before.placed[id]
@@ -135,7 +135,7 @@ class PartBoxes private constructor(
                 anew += id
             }
             val placed = before.placed.edited(changes)
-            val gone = changes.keys.filterTo(HashSet()) { it !in placed && it in before.placed }
+            val gone = changes.keys.filterTo(LinkedHashSet()) { it !in placed && it in before.placed }
             return again(placed, before, anew, gone).boxes(placed, now)
         }
 
@@ -191,7 +191,7 @@ class PartBoxes private constructor(
 
         /** Parts' partners as [before] had them, edited: only the parts an edit names are copied. */
         private class Partnering(private val before: Map<PartId, Set<PartId>>) {
-            private val edits = HashMap<PartId, MutableSet<PartId>?>()
+            private val edits = LinkedHashMap<PartId, MutableSet<PartId>?>()
 
             // The partners of [id] to change: [before]'s, copied when first changed.
             private fun of(id: PartId): MutableSet<PartId> =

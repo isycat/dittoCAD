@@ -95,7 +95,7 @@ class PlacedPartBoxes private constructor(private val read: Read, private val en
         madeOf: (PartId) -> Any,
         changed: Set<PartId>,
     ): Map<PartId, Entry?> {
-        val changes = HashMap<PartId, Entry?>()
+        val changes = LinkedHashMap<PartId, Entry?>()
         for (id in changed) {
             val now = if (id in document.partsById) madeOf(id) else null
             val at = Joining.placementOf(document, id)
@@ -123,7 +123,7 @@ class PlacedPartBoxes private constructor(private val read: Read, private val en
             ) {
                 before.changedIn(document, made)?.let { return before.again(document, bodiesOf, madeOf, made, it) }
             }
-            val entries = HashMap<PartId, Entry>(document.parts.size * 2)
+            val entries = LinkedHashMap<PartId, Entry>(document.parts.size * 2)
             var boxed = 0
             for (part in document.parts) {
                 val now = madeOf(part.id)

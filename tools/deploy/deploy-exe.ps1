@@ -1,10 +1,10 @@
-# Builds the desktop app image from a worktree at origin/dev, trains its AOT cache and packs it into one portable
+# Builds the desktop app image from a worktree at origin/dev, packs it into one portable
 # dittoCAD.exe (Java runtime included) in PortableDir, the only place it installs. Prints a few status lines; the first
 # word says what happened (UNCHANGED, BUILD FAILED, CHECK FAILED, DEPLOYED, CHECKED...).
 #   powershell -File tools\deploy\deploy-exe.ps1 -Config <settings.psd1> [-Force]
 # Two stages, so the exe is installed within minutes of a push (owner rule: 5 minutes from dev to the installed exe):
-# 1. Before the install: the build, the GPU and MCP checks with the AOT training beside them, the pack, and the packed
-#    exe's own window check, alone in an empty folder with its AOT cache required. A failure installs nothing.
+# 1. Before the install: the build, the GPU and MCP checks, the pack, and the packed
+#    exe's own window check, alone in an empty folder. A failure installs nothing.
 # 2. After the install: every other check (the window check on every file, UI check, orbit, UI edits, window edits, face
 #    moves), several at once (CheckParallel, 3 unless the settings say). A blocking failure puts back the last exe that
 #    passed every check (StateDir\good) and marks the commit failed; DEPLOYED then CHECKED means every check passed.
@@ -13,8 +13,7 @@
 # every check and stops, printing CHECKS OK or CHECK FAILED. A new --ui-edit check lands on probation: until it has
 # passed once on the PC its failure is reported and blocks nothing (core-checks.txt beside this).
 # The settings file (see deploy.example.psd1) names the build worktree, the install folder (PortableDir), the JDK the
-# image ships, a folder for state and logs, and optional extra files: STEP files to open in the checks and the AOT
-# training, and face moves that once crashed the app. It writes nowhere else: no launcher folder, no images.
+# image ships, a folder for state and logs, and optional extra files: STEP files to open in the checks, and face moves that once crashed the app. It writes nowhere else: no launcher folder, no images.
 # Each deploy adds a line to StateDir	imings.log with how long each step took.
 # Rules it keeps (owner 2026-11-12): one build at a time, only when dev moved and something the exe ships changed;
 # ~10 minutes between deploys, except after a failure; a moved dev is built within 40 minutes of the last deploy.
@@ -85,7 +84,7 @@ $log = Join-Path $home_ 'build.log'
 # Gradle's daemon for this worktree stays warm between deploys when the settings ask (GradleDaemon = $true): it quits by
 # itself after the idle time gradle.properties names. Otherwise each build starts and stops its own.
 $daemon = if ($cfg.GradleDaemon) { '--daemon' } else { '--no-daemon' }
-cmd.exe /c "start /normal /b /wait cmd.exe /c `"$wt\gradlew.bat -p $wt --console=plain $daemon :dittocad-desktop:appImage -PruntimeJdk=$jdk > `"$log`" 2>&1`""
+cmd.exe /c "start /belownormal /affinity C /b /wait cmd.exe /c `"$wt\gradlew.bat -p $wt --console=plain $daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process :dittocad-desktop:appImage -PruntimeJdk=$jdk > `"$log`" 2>&1`""
 if (-not (Select-String -Path $log -Pattern 'BUILD SUCCESSFUL' -Quiet)) {
     Set-Content $failed $new; "BUILD FAILED $new"; Select-String -Path $log -Pattern '^e: |What went wrong|FAILED' | Select-Object -First 8 | ForEach-Object { $_.Line }; exit 1
 }
@@ -113,10 +112,13 @@ $homes = Join-Path $home_ 'homes'
 Remove-Item -Recurse -Force $homes -ErrorAction SilentlyContinue
 $scratchHome = Join-Path $home_ 'home'
 New-Item -ItemType Directory -Force $scratchHome, $homes | Out-Null
-$jvm = @('-Djpackage.app-version=1.0', '--enable-native-access=ALL-UNNAMED', '-XX:+ExplicitGCInvokesConcurrent', '-XX:GCTimeRatio=4', '-XX:MaxHeapFreeRatio=30', '-XX:MinHeapFreeRatio=10', '-XX:G1PeriodicGCInterval=5000', '-XX:-UsePerfData')
+$jvm = @('-XX:ActiveProcessorCount=2', '-Djpackage.app-version=1.0', '--enable-native-access=ALL-UNNAMED', '-XX:+ExplicitGCInvokesConcurrent', '-XX:GCTimeRatio=4', '-XX:MaxHeapFreeRatio=30', '-XX:MinHeapFreeRatio=10', '-XX:G1PeriodicGCInterval=5000', '-XX:-UsePerfData')
 $model = Join-Path $home_ 'smoke-model.dittocad'
 Copy-Item -Force "$wt\samples\sample-model.dittocad" $model
 $quoted = @($stepFiles | ForEach-Object { "`"$_`"" })
+# Nothing the deploy starts takes more than two cores, at low priority (owner, 2026-12-15): cores 2 and 3, mask 0xC,
+# which a JVM started under it inherits, and -XX:ActiveProcessorCount=2 in $jvm for the JVMs.
+function Limit-Cores($process) { try { $process.PriorityClass = 'BelowNormal'; $process.ProcessorAffinity = [IntPtr]12 } catch { } }
 # A check's java process, started and not waited for: Wait-Java gives its failure, or null where it passed.
 function Start-Java($name, $limit, [string[]]$more, [switch]$OnPrivateDesktop) {
     $out = Join-Path $home_ "$name.log"
@@ -131,6 +133,7 @@ function Start-Java($name, $limit, [string[]]$more, [switch]$OnPrivateDesktop) {
         Start-Process $java -ArgumentList $arguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError "$out.err"
     }
     $null = $p.Handle
+    Limit-Cores $p
     [pscustomobject]@{ Name = $name; Process = $p; Limit = $limit; Started = Get-Date; Out = $out }
 }
 function Wait-Java($run) {
@@ -177,53 +180,24 @@ function Exe-Metadata-Failure($exe) {
 }
 $cp = @('-cp', "`"$($jarFile.FullName)`"", 'dittocad.desktop.MainKt')
 
-# --- Before the install: the build, two quick checks and the AOT cache, side by side. ---
-# The AOT cache the image's launcher names (-XX:AOTCache=$APPDIR\dittoCAD.aot): without it the JVM does not start.
-# Trained on a real off-screen window opening the sample and every STEP file, clicking faces on each (2026-11-16:
-# 607 classes left out of the cache, against 2,307 when trained on the off-screen UI check). The training is no check:
-# it leaves out the pointer rate check, which waits out the collision search first, and a step of it failing costs only
-# the cache what that step would have loaded. The installed exe's own window check, below, is the check.
-$aot = "$img\app\dittoCAD.aot"
-$aotFloorMb = 150
-Remove-Item $aot -ErrorAction SilentlyContinue
-# The cache records its jar's and runtime's times; the portable exe unpacks every file with this one time, so the
-# image gets it before training (Portable.cs FixedTime).
+# --- Before the install: the build and two quick checks. No program is run only to load the app and record what it ran
+# (an AOT training run took 8 cores for minutes, 2026-12-15): nothing synthetic runs in the build. ---
+# The portable exe unpacks every file with this one time (Portable.cs FixedTime): the same bytes give the same exe.
 $fixedTime = New-Object DateTime 2020, 1, 1, 0, 0, 0, ([DateTimeKind]::Utc)
 if (-not $checkOnly) {
     Get-ChildItem $img -Recurse -File | ForEach-Object { $_.LastWriteTimeUtc = $fixedTime }
-    # Recorded by the training run, then made into the cache by a JVM of its own: made at the training run's exit, the
-    # cache was made beside the collision search that run had left going, which took the cache twice as long.
-    $aotConfig = "$img\app\dittoCAD.aotconf"
-    Remove-Item $aotConfig -ErrorAction SilentlyContinue
-    # On a private desktop from the start: started on this one, the window check starts itself again there, and the JVM
-    # recording the training is one that leaves the window to its child (a 22 MB cache, 2026-12-10).
-    $training = Start-Java 'aot-training' 600 (@('-XX:AOTMode=record', "-XX:AOTConfiguration=`"$aotConfig`"", '-Ddittocad.windowCheck.pointerRate=off') + $cp + @('--window-check', "`"$model`"") + $quoted) -OnPrivateDesktop
 }
 $checks = @(
     (Run-Java 'gpu-check' 90 ($cp + @('--gpu-check', "`"$(Join-Path $home_ 'gpu-check.png')`"", "`"$model`""))),
     (Run-Java 'mcp-check' 120 ($cp + @('--mcp-check', "`"$model`"")))
 ) | Where-Object { $_ }
 if ($checks) {
-    if ($training) { Stop-Tree $training.Process }
     Set-Content $failed $new; "CHECK FAILED ${new}: the installed app stays as it was"; $checks; exit 1
 }
 Lap 'gpu and mcp checks'
 if (-not $checkOnly) {
-    $trainingFailure = Wait-Java $training
-    Lap 'aot training'
-    $making = if (Test-Path $aotConfig) { Run-Java 'aot-cache' 300 @('-XX:AOTMode=create', "-XX:AOTConfiguration=`"$aotConfig`"", "-XX:AOTCache=`"$aot`"", '-cp', "`"$($jarFile.FullName)`"") }
-    Remove-Item $aotConfig -ErrorAction SilentlyContinue
-    if (-not (Test-Path $aot)) { Set-Content $failed $new; "AOT TRAINING FAILED ${new}: $trainingFailure $making. The installed app stays as it was"; exit 1 }
-    if ($trainingFailure) { "AOT TRAINING STEP FAILED, cache made: $trainingFailure" }
-    # A cache trained on the window holds the app's classes: 300 to 359 MB (2026-11 to 2026-12). One far smaller was
-    # trained on a JVM that ran little of the app, and gives the exe's start nothing.
-    $aotMb = [int]((Get-Item $aot).Length / 1MB)
-    if ($aotMb -lt $aotFloorMb) { Set-Content $failed $new; "AOT CACHE TOO SMALL ${new}: $aotMb MB, under $aotFloorMb MB: the training ran little of the app. The installed app stays as it was"; exit 1 }
-    "AOT CACHE $aotMb MB, trained on the sample$(($stepFiles | ForEach-Object { ', ' + (Split-Path $_ -Leaf) }) -join '')"
-    (Get-Item $aot).LastWriteTimeUtc = $fixedTime
-    Lap 'aot cache made'
-    # The portable exe (pack-portable.ps1): one file carrying the app, its Java runtime and the AOT cache, packed in the
-    # state folder and checked alone in an empty folder, unpacking into an empty cache, with the AOT cache required: that
+    # The portable exe (pack-portable.ps1): one file carrying the app and its Java runtime, packed in the
+    # state folder and checked alone in an empty folder, unpacking into an empty cache: that
     # it starts, opens, draws and answers. The pointer rate is the full window check's, after the install.
     $packed = Join-Path $home_ 'portable'
     New-Item -ItemType Directory -Force $packed | Out-Null
@@ -237,10 +211,11 @@ if (-not $checkOnly) {
     Remove-Item -Recurse -Force $trial -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force "$trial\run", "$trial\cache" | Out-Null
     Copy-Item $exe "$trial\run\"
-    $env:DITTOCAD_CACHE = "$trial\cache"; $env:JAVA_TOOL_OPTIONS = "-XX:AOTMode=required -Duser.home=$scratchHome -Ddittocad.windowCheck.pointerRate=off"
+    $env:DITTOCAD_CACHE = "$trial\cache"; $env:JAVA_TOOL_OPTIONS = "-XX:ActiveProcessorCount=2 -Duser.home=$scratchHome -Ddittocad.windowCheck.pointerRate=off"
     $pp = Start-Process "$trial\run\dittoCAD.exe" -ArgumentList '--window-check', "`"$model`"" -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $home_ 'portable-check.log') -RedirectStandardError (Join-Path $home_ 'portable-check.log.err')
     $env:DITTOCAD_CACHE = $null; $env:JAVA_TOOL_OPTIONS = $null
     $null = $pp.Handle
+    Limit-Cores $pp
     if (-not $pp.WaitForExit(300000)) { Stop-Tree $pp; $portableCheck = 'TIMEOUT' } else { $portableCheck = $pp.ExitCode }
     Remove-Item -Recurse -Force $trial -ErrorAction SilentlyContinue
     if ($portableCheck -ne 0) {
@@ -285,17 +260,18 @@ if (-not $checkOnly) {
 
 # --- After the install: every other check, several at once. A blocking failure puts the last exe that passed them all
 # back in place. ---
-$width = if ($cfg.CheckParallel) { [int]$cfg.CheckParallel } else { 3 }
+$width = if ($cfg.CheckParallel) { [int]$cfg.CheckParallel } else { 1 }
 # Face moves that once crashed the app, each through the bench in this worktree, one after another beside the checks:
 # each must finish; a refusal is fine.
 $faceChain = $null
 if ($faceMoves) {
     $commands = @($faceMoves | ForEach-Object {
         $flog = Join-Path $home_ "face-move-check-$($_.Solid)-$($_.Face)$($_.Pull).log"
-        "`"$wt\gradlew.bat`" -p $wt --console=plain $daemon :dittocad-bench:stepFaceBench `"-Pstep=$($_.File -replace '\\', '/')`" -PstepOnly=$($_.Solid) -PstepFace=$($_.Face) -PstepPull=$($_.Pull) > `"$flog`" 2>&1"
+        "`"$wt\gradlew.bat`" -p $wt --console=plain $daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process :dittocad-bench:stepFaceBench `"-Pstep=$($_.File -replace '\\', '/')`" -PstepOnly=$($_.Solid) -PstepFace=$($_.Face) -PstepPull=$($_.Pull) > `"$flog`" 2>&1"
     })
     $faceChain = Start-Process cmd.exe -ArgumentList '/c', "`"$($commands -join ' & ')`"" -PassThru -WindowStyle Hidden
     $null = $faceChain.Handle
+    Limit-Cores $faceChain
 }
 $blocking = New-Object Collections.ArrayList
 $probation = New-Object Collections.ArrayList

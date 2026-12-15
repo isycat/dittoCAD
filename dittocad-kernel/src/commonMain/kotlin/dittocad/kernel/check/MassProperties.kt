@@ -93,8 +93,8 @@ data class MassProperties(val volume: Double, val area: Double, val centroid: Ve
          */
         fun taken(from: Body, left: Body, near: Aabb): Double {
             val middle = (near.min + near.max) / 2.0
-            val had = from.faces.toHashSet()
-            val kept = left.faces.toHashSet()
+            val had = from.faces.toCollection(LinkedHashSet())
+            val kept = left.faces.toCollection(LinkedHashSet())
             fun about(face: Face) = face.measure.let { it.volume - (middle dot it.facing) / SPACE_DIMENSIONS }
             return left.faces.filterNot(had::contains).sumOf(::about) - from.faces.filterNot(kept::contains).sumOf(::about)
         }

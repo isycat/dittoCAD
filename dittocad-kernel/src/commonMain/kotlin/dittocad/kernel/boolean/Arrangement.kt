@@ -112,7 +112,7 @@ internal class Arrangement(
     private val edgeFaces: Map<Edge, List<Face>> = target.facesOf + tool.facesOf
 
     /** Where a face of one solid and one of the other meet, where their surfaces touch along a curve ([touchingMeeting]). */
-    private val touchingMeetings = HashMap<Pair<Face, Face>, SurfaceIntersection.Curves?>()
+    private val touchingMeetings = LinkedHashMap<Pair<Face, Face>, SurfaceIntersection.Curves?>()
 
     /**
      * Each face of the tool that is a face of the target too, on one surface with one boundary over one region, with the
@@ -128,7 +128,7 @@ internal class Arrangement(
     private val strays = target.looseness + tool.looseness
 
     /** How far each face reaches past its surface's border ([reachPast]), found once each. */
-    private val reachesPast = HashMap<Face, Double>()
+    private val reachesPast = LinkedHashMap<Face, Double>()
 
     /**
      * The vertices where an edge crosses a face shallowly, with how far along the edge where it lies off its own faces
@@ -138,7 +138,7 @@ internal class Arrangement(
      * of a nanometre off its face, crossing a carriage's face drawn three hundredths of a degree from it, is a quarter of
      * a micron from where the curve of the two faces crosses it.
      */
-    private val crossedShallowly = HashMap<Vertex, MutableList<Slide>>()
+    private val crossedShallowly = LinkedHashMap<Vertex, MutableList<Slide>>()
 
     /** How far along [edge] the point where it crosses a face may slide ([along]). */
     private class Slide(val edge: Edge, val along: Double)
@@ -152,7 +152,7 @@ internal class Arrangement(
         overlapping(edges.edges, faces.faces.filter { it !in shared }, tolerance.linear, Edge::bounds, Face::extent)
 
     /** The faces of the solids, on this thread, as their surfaces' parameters hold them ([followOf]): made before any is asked. */
-    private val sides = HashMap<Face, Sided>()
+    private val sides = LinkedHashMap<Face, Sided>()
 
     /**
      * The cells of space this thread tells hold no point of a face ([FaceCells]). Made before anything worked out ahead
@@ -191,16 +191,16 @@ internal class Arrangement(
      * and the cells it tells hold no point of a face ([FaceCells]).
      */
     private inner class Own(val copies: Boolean) {
-        private val surfaces = HashMap<Face, Surface>()
-        private val curves = HashMap<Edge, Curve>()
-        private val faces = HashMap<Face, Face>()
-        private val edges = HashMap<Edge, Edge>()
-        private val ofCopies = HashMap<Edge, Edge>()
+        private val surfaces = LinkedHashMap<Face, Surface>()
+        private val curves = LinkedHashMap<Edge, Curve>()
+        private val faces = LinkedHashMap<Face, Face>()
+        private val edges = LinkedHashMap<Edge, Edge>()
+        private val ofCopies = LinkedHashMap<Edge, Edge>()
 
         val cells: FaceCells = if (copies) FaceCells(tolerance) { reachAlong(ofCopies[it] ?: it) } else this@Arrangement.cells
 
         /** Its faces as their surfaces' parameters hold them ([sideOf]), each seen once: the arrangement's own on its faces. */
-        val sides: MutableMap<Face, Sided> = if (copies) HashMap() else this@Arrangement.sides
+        val sides: MutableMap<Face, Sided> = if (copies) LinkedHashMap() else this@Arrangement.sides
 
         fun surfaceOf(face: Face): Surface = if (copies) surfaces.getOrPut(face) { face.surface.unshared() } else face.surface
 
@@ -236,7 +236,7 @@ internal class Arrangement(
      * [TANGENT_REACH] times as far as its edge lies off where that is further: a NIST part's round written 27 microns
      * off its wall is passed 66 microns off where a floor crosses the seam.
      */
-    private val loose: Map<Vertex, Double> = HashMap<Vertex, Double>().also { loose ->
+    private val loose: Map<Vertex, Double> = LinkedHashMap<Vertex, Double>().also { loose ->
         strays.forEach { (edge, by) ->
             // As far as the edge lies off, as a tangent meeting carries it, and no nearer than LOOSEST_FIT.
             val within = maxOf(LOOSEST_FIT, by * TANGENT_REACH)
@@ -256,13 +256,13 @@ internal class Arrangement(
      */
     val loosened: Map<Vertex, Double> get() = stoppedOff
 
-    private val stoppedOff = HashMap<Vertex, Double>()
+    private val stoppedOff = LinkedHashMap<Vertex, Double>()
 
-    private val vertexSets = HashMap<Face, List<Vertex>>()
+    private val vertexSets = LinkedHashMap<Face, List<Vertex>>()
 
     /** How far each vertex asked after lies off each face's surface ([offOf]). */
-    private val vertexOffs = HashMap<Face, HashMap<Vertex, Double>>()
-    private val boundaries = HashMap<Face, List<Edge>>()
+    private val vertexOffs = LinkedHashMap<Face, LinkedHashMap<Vertex, Double>>()
+    private val boundaries = LinkedHashMap<Face, List<Edge>>()
 
     /** How many pairs of faces, one of each solid, have boxes that meet: the pairs looked at. */
     val pairs: Int get() = met.size
@@ -341,7 +341,7 @@ internal class Arrangement(
     private val cutters = cuts.groupBy({ it.face to it.edge }, { it.by }).mapValues { (_, names) -> names.toSet() }
 
     /** The edges along which one solid's boundary cuts the other's faces. */
-    val cutEdges: Set<Edge> = cuts.mapTo(HashSet()) { it.edge }
+    val cutEdges: Set<Edge> = cuts.mapTo(LinkedHashSet()) { it.edge }
 
     /** The cuts where a face of each solid passes through the other's, inside both: each has the other solid on one side of it only. */
     val throughEdges: Set<Edge> = cuts.groupBy({ it.edge }, { it.face }).filterValues { it.distinct().size > 1 }.keys
@@ -480,7 +480,7 @@ internal class Arrangement(
      * another of its edges only where that solid touches itself, as it does with no vertex there.
      */
     private fun splitsAtVertices(edges: Body, points: Body): List<Split> {
-        val own = edges.vertices.mapTo(HashSet(), canonical::getValue)
+        val own = edges.vertices.mapTo(LinkedHashSet(), canonical::getValue)
         val others = points.vertices.map(canonical::getValue).distinct().filter { it !in own }
         return overlapping(edges.edges, others, tolerance.linear, Edge::bounds, ::pointBox)
             .mapNotNull { (edge, vertex) -> splitAt(edge, vertex) }
@@ -495,7 +495,7 @@ internal class Arrangement(
      */
     private fun alongside(found: List<Split>, faces: Body): List<Split> {
         val points = found.map { it.vertex }.distinct()
-        val split = found.mapTo(HashSet()) { it.edge to it.vertex }
+        val split = found.mapTo(LinkedHashSet()) { it.edge to it.vertex }
         return overlapping(faces.edges, points, tolerance.linear, Edge::bounds, ::pointBox)
             .filter { it !in split }
             .mapNotNull { (edge, vertex) -> splitAt(edge, vertex) }
@@ -689,7 +689,7 @@ internal class Arrangement(
      * stopped on, its own included, once for every face either meets, and each asked a whole search of a spline's or an
      * offset wall's nearest.
      */
-    private fun offOf(vertex: Vertex, face: Face): Double = vertexOffs.getOrPut(face, ::HashMap).getOrPut(vertex) {
+    private fun offOf(vertex: Vertex, face: Face): Double = vertexOffs.getOrPut(face) { LinkedHashMap() }.getOrPut(vertex) {
         BooleanWork.vertexOffs++
         abs(face.surface.signedDistance(vertex.position))
     }
@@ -848,7 +848,7 @@ internal class Arrangement(
     /** Whether [face] of the target and [other] of the tool are one face: one surface, one boundary, one region. */
     private fun twinned(face: Face, other: Face): Boolean {
         if (!face.surface.coincidesWith(other.surface, tolerance, face.edges.first().startVertex.position)) return false
-        val corners = { of: Face -> of.edges.flatMapTo(HashSet()) { listOf(canonical[it.startVertex], canonical[it.endVertex]) } }
+        val corners = { of: Face -> of.edges.flatMapTo(LinkedHashSet()) { listOf(canonical[it.startVertex], canonical[it.endVertex]) } }
         val middles = { of: Face -> of.edges.map { it.midpoint } }
         val alike = { a: List<Vec3>, b: List<Vec3> -> a.all { p -> b.any { it.distanceTo(p) <= tolerance.linear } } }
         if (corners(face) != corners(other) || !alike(middles(face), middles(other)) || !alike(middles(other), middles(face))) return false

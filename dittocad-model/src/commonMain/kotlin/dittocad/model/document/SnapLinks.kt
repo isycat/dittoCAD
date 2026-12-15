@@ -151,10 +151,10 @@ sealed interface Anchor {
 private const val HALF = 0.5
 
 /** The construction features [this] place is named by, itself or the places it is made from. */
-val Anchor.constructionRead: Set<FeatureId> get() = named.filterIsInstance<Anchor.Construction>().mapTo(HashSet()) { it.feature }
+val Anchor.constructionRead: Set<FeatureId> get() = named.filterIsInstance<Anchor.Construction>().mapTo(LinkedHashSet()) { it.feature }
 
 /** The sketches [this] place is named by, itself or the places it is made from. */
-val Anchor.sketchesRead: Set<FeatureId> get() = named.filterIsInstance<Anchor.Sketched>().mapTo(HashSet()) { it.sketch }
+val Anchor.sketchesRead: Set<FeatureId> get() = named.filterIsInstance<Anchor.Sketched>().mapTo(LinkedHashSet()) { it.sketch }
 
 /** The places [this] is made from, itself where it is made from none. */
 private val Anchor.named: List<Anchor> get() = when (this) {

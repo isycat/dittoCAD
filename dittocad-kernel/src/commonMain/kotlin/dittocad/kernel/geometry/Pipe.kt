@@ -590,7 +590,7 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
 
     /** The unit tangent at a parameter, measured the first time it is asked for in one search and given again after. */
     private fun tangentsMeasured(): (Double) -> Vec3 {
-        val measured = HashMap<Double, Vec3>()
+        val measured = LinkedHashMap<Double, Vec3>()
         return { t -> measured.getOrPut(t) { derivative(t).normalized().also { ContactWork.rates += 1 } } }
     }
 

@@ -221,7 +221,7 @@ class ScopeOrder(
 
     /** The shortest way from what [start] needs, through needs, to a step [found] accepts, that step last. */
     private fun pathFrom(start: OrderStep, found: (OrderStep) -> Boolean): List<OrderStep>? {
-        val from = HashMap<OrderStep, OrderStep>()
+        val from = LinkedHashMap<OrderStep, OrderStep>()
         val pending = ArrayDeque(listOf(start))
         while (pending.isNotEmpty()) {
             val at = pending.removeFirst()
@@ -373,7 +373,7 @@ private class StepGates(needs: FeatureNeeds, nodeOf: (FeatureId) -> OrderStep?) 
             )
     }
 
-    private val placed = HashSet<OrderStep>()
+    private val placed = LinkedHashSet<OrderStep>()
 
     /** Whether [step] may go now; where not, it is held until the step it waits for is placed. */
     fun open(step: OrderStep): Boolean {
@@ -407,7 +407,7 @@ private class StepGates(needs: FeatureNeeds, nodeOf: (FeatureId) -> OrderStep?) 
 /** Needs of which some are written out only when asked for, [gated], each once. */
 private class GatedNeeds(private val explicit: Map<OrderStep, Set<OrderStep>>, private val gated: (OrderStep) -> Set<OrderStep>) :
     AbstractMap<OrderStep, Set<OrderStep>>() {
-    private val written = HashMap<OrderStep, Set<OrderStep>>()
+    private val written = LinkedHashMap<OrderStep, Set<OrderStep>>()
 
     override fun get(key: OrderStep): Set<OrderStep>? = explicit[key]?.let { needs ->
         written.getOrPut(key) { gated(key).takeIf { it.isNotEmpty() }?.let { needs + it } ?: needs }
@@ -486,7 +486,7 @@ private fun featureNeeds(part: Part, active: List<Feature>, reading: Reading, le
     val heldTo = held.flatMap { other -> volumes.of(other).orEmpty().map { it to other } }.groupBy({ it.first }, { it.second })
     // Where which volume a face lies on is not known, every edit may reach every volume, as every cut may.
     val pool = if (volumes.known) free else changing
-    val pooled = pool.mapTo(HashSet()) { it.id }
+    val pooled = pool.mapTo(LinkedHashSet()) { it.id }
     val reads = linked.associate { feature ->
         val creators = creatorsRead(feature, readsShape)
         val bodyScopes = creators.mapNotNull { byId[it]?.element }
@@ -500,9 +500,9 @@ private fun featureNeeds(part: Part, active: List<Feature>, reading: Reading, le
     fun waits(reader: Feature, other: Feature): Boolean =
         reads[reader.id]?.waits(reader, other, made.getValue(other.id), takenInFirst) == true
     // What each feature needs before it, however far back, of what it names and reads by name.
-    val needs = HashMap<FeatureId, Set<FeatureId>>()
+    val needs = LinkedHashMap<FeatureId, Set<FeatureId>>()
     fun needing(id: FeatureId): Set<FeatureId> = needs.getOrPut(id) { reachable(listOf(id)) { base[it].orEmpty().toList() } }
-    val gates = HashMap<FeatureId, Earlier>()
+    val gates = LinkedHashMap<FeatureId, Earlier>()
     val explicit = base + linked.mapNotNull { feature ->
         val (creators, earlier, buildsOnIt) = reads.getValue(feature.id)
         val held = if (volumes.known) volumes.among(creators).flatMap { heldTo[it].orEmpty() } else emptyList()
@@ -543,7 +543,7 @@ private data class Reads(val creators: List<FeatureId>, val earlier: Earlier, va
  * of a body the element makes. The element comes first.
  */
 private fun takenInFirst(part: Part, active: List<Feature>, neededBy: Map<FeatureId, List<FeatureId>>): (Feature, Feature) -> Boolean {
-    val buildingOn = HashMap<ElementId, Set<FeatureId>>()
+    val buildingOn = LinkedHashMap<ElementId, Set<FeatureId>>()
     return { feature, other ->
         val around = feature.element?.let { listOf(it) + part.ancestors(it) }.orEmpty()
         val at = around.indexOf(other.element)
@@ -588,7 +588,7 @@ private val Feature.addsToOneAtMost: Boolean get() = scope?.let { it.mode == Tar
  */
 private class Volumes(val known: Boolean, private val whole: Map<FeatureId, FeatureId>) {
     /** The volumes the makers [creators] made, each by the one name its volume goes by; one for all where unknown. */
-    fun among(creators: List<FeatureId>): Set<FeatureId> = if (known) creators.mapTo(HashSet()) { whole[it] ?: it } else EVERY
+    fun among(creators: List<FeatureId>): Set<FeatureId> = if (known) creators.mapTo(LinkedHashSet()) { whole[it] ?: it } else EVERY
 
     /** The volumes [feature] is held to; null for one that may change any volume it meets. */
     fun of(feature: Feature): Set<FeatureId>? = when (val definition = feature.definition) {
@@ -621,7 +621,7 @@ private class Volumes(val known: Boolean, private val whole: Map<FeatureId, Feat
 
 /** The features reachable from any of [start] by [next], [start] among them. */
 private fun reachable(start: List<FeatureId>, next: (FeatureId) -> List<FeatureId>): Set<FeatureId> {
-    val seen = start.toHashSet()
+    val seen = start.toCollection(LinkedHashSet())
     val pending = ArrayDeque(start)
     while (pending.isNotEmpty()) next(pending.removeLast()).filter(seen::add).forEach(pending::addLast)
     return seen
@@ -634,7 +634,7 @@ private fun reachable(start: List<FeatureId>, next: (FeatureId) -> List<FeatureI
 private fun kahn(needs: Map<OrderStep, Set<OrderStep>>, precedence: Comparator<OrderStep>, gates: StepGates): List<OrderStep> {
     // Each step by its place in precedence, worked out once, so the steps ready are weighed as numbers.
     val steps = needs.keys.sortedWith(precedence)
-    val rank = HashMap<OrderStep, Int>(steps.size * 2).also { ranks -> steps.forEachIndexed { at, step -> ranks[step] = at } }
+    val rank = LinkedHashMap<OrderStep, Int>(steps.size * 2).also { ranks -> steps.forEachIndexed { at, step -> ranks[step] = at } }
     val waiting = IntArray(steps.size) { needs.getValue(steps[it]).size }
     val neededBy = Array(steps.size) { ArrayList<Int>(0) }
     needs.forEach { (step, needed) -> needed.forEach { other -> rank[other]?.let { neededBy[it] += rank.getValue(step) } } }

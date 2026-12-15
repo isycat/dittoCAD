@@ -167,7 +167,7 @@ class StepFile internal constructor(
     private val index: Index by lazy {
         indexed?.let { return@lazy it }
         scans++
-        val byType = HashMap<String, MutableList<StepEntity>>()
+        val byType = LinkedHashMap<String, MutableList<StepEntity>>()
         var last = 0
         entities.values.forEach { entity ->
             entity.records.keys.forEach { byType.getOrPut(it) { ArrayList() } += entity }
@@ -282,8 +282,8 @@ private class Parser(private val text: String, private var at: Int = 0, keeping:
     // over, and the RC buggy's front suspension held a name, an empty text and a .T. for every instance as it was read.
     // An instance read alone, as its values are asked for, keeps nothing: what it reads goes with it.
     private val names = if (keeping) Kept() else null
-    private val enumerations = if (keeping) HashMap<String, StepValue.Enumeration>() else null
-    private val texts = if (keeping) HashMap<String, StepValue.Text>() else null
+    private val enumerations = if (keeping) LinkedHashMap<String, StepValue.Enumeration>() else null
+    private val texts = if (keeping) LinkedHashMap<String, StepValue.Text>() else null
     private val strings = if (keeping) Kept() else null
 
     fun file(tasks: Tasks): StepFile {
@@ -302,7 +302,7 @@ private class Parser(private val text: String, private var at: Int = 0, keeping:
         stretches.forEach { stretch -> stretch.instances.forEach { slots[it.id] = it } }
         val unique = slots.count { it != null }
         if (unique < count) return StepFile(schemas, stretches.flatMap { it.instances }.associateBy { it.id }, text)
-        val types = stretches.flatMapTo(HashSet()) { it.byType.keys }
+        val types = stretches.flatMapTo(LinkedHashSet()) { it.byType.keys }
         val byType = types.associateWith { type ->
             stretches.flatMap { it.byType[type].orEmpty() }.let { found ->
                 if ((1 until found.size).all { found[it - 1].id < found[it].id }) found else found.sortedBy { it.id }
@@ -333,7 +333,7 @@ private class Parser(private val text: String, private var at: Int = 0, keeping:
     private fun stretch(until: Int): Stretch {
         val instances = ArrayList<StepEntity>()
         // The instances with a record of each type, grouped as they are read.
-        val byType = HashMap<String, MutableList<StepEntity>>()
+        val byType = LinkedHashMap<String, MutableList<StepEntity>>()
         while (true) {
             skipSpace()
             if (at >= until || peekWord(END)) return Stretch(instances, at, byType)
@@ -342,7 +342,7 @@ private class Parser(private val text: String, private var at: Int = 0, keeping:
     }
 
     /** The instance at the cursor, added to [byType] under each type it has a record of. */
-    private fun instance(byType: HashMap<String, MutableList<StepEntity>>): StepEntity {
+    private fun instance(byType: LinkedHashMap<String, MutableList<StepEntity>>): StepEntity {
         val start = at
         expect('#')
         val id = natural()

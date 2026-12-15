@@ -317,7 +317,7 @@ internal class CornerParts(private val body: Body, private val column: Column, p
             outcomeOf { crossingsAlong(edge, moved.surfaceOf(face), tolerance) }.orNull()
         }
 
-        private val crossings = HashMap<Pair<Edge, Face>, List<Double>?>()
+        private val crossings = LinkedHashMap<Pair<Edge, Face>, List<Double>?>()
 
         /** Where [start]'s sides, moved, cross [edge], each the crossing nearest the corner moved; null where either misses it. */
         private fun along(start: Start, edge: Edge): Pair<Double, Double>? {

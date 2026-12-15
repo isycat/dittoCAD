@@ -197,8 +197,8 @@ private class Changed(val now: List<Loop>, val was: List<Loop>) {
     companion object {
         fun of(was: Face, now: Face): Changed {
             if (was.loops === now.loops) return Changed(emptyList(), emptyList())
-            val before = was.loops.toHashSet()
-            val after = now.loops.toHashSet()
+            val before = was.loops.toCollection(LinkedHashSet())
+            val after = now.loops.toCollection(LinkedHashSet())
             return Changed(now.loops.filter { it !in before }, was.loops.filter { it !in after })
         }
     }
@@ -397,7 +397,7 @@ class Tessellator(
             val now = body.facesOf
             // Each face's loops the edit changed, worked out once a face: only through those can what lies near an
             // edge differ, so a hole's edge is held against the moved rim alone, not against every other hole again.
-            val changed = HashMap<Face, Changed>()
+            val changed = LinkedHashMap<Face, Changed>()
             previous.edges.filter { line ->
                 val edge = line.edge
                 val was = then[edge] ?: return@filter false
@@ -799,7 +799,7 @@ class Tessellator(
     private fun refine(placed: Placed, refinement: Refinement, seeds: Int) {
         val (limit, turns) = refinement.limit to refinement.turns
         val triangulation = placed.triangulation
-        val stuck = HashSet<Int>()
+        val stuck = LinkedHashSet<Int>()
         var added = seeds
         // A triangle strays as far as it did when it was made, so each pass measures only the triangles made since the
         // last: those measured before are within the tolerance, replaced or stuck.
@@ -1182,7 +1182,7 @@ private class Welds(points: List<Vec3>, private val gap: Double) {
     // made a key for each of 27 cells about each boundary point, and a list of their points, a twelfth of meshing
     // MiniSB's solids (2026-11-20). Cells whose numbers meet share a list: a point of another cell lies beyond the
     // reach of a weld, or is passed over as further than the one nearest.
-    private val cells = HashMap<Long, MutableList<Vec3>>().also { cells ->
+    private val cells = LinkedHashMap<Long, MutableList<Vec3>>().also { cells ->
         if (gap > WELDED) points.forEach { p -> cells.getOrPut(key(at(p.x), at(p.y), at(p.z))) { ArrayList(1) }.add(p) }
     }
 

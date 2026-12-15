@@ -106,6 +106,20 @@ class ShellDraftTest {
         }
     }
 
+    /** A shell's walls go inward or outward as it says; outward the block is their hollow. Both, or neither, is refused. */
+    @Test
+    fun aBlockShelledOutwardIsTheHollowOfItsWallsAndReadsBackAsWritten() {
+        val (part, block) = block()
+        val top = listOf(FaceReference("${block.value}.top"))
+        val (grown, _) = part.adding("shell", ShellFeature("1 mm", top, inward = false, outward = true))
+        assertNear(42.0 * 32.0 * 21.0 - 40.0 * 30.0 * 20.0, volumeOf(evaluate(grown), block), "walls grown round a block, open at the top")
+        assertEquals(grown, DocumentFormat.decode(DocumentFormat.encode(Document.of(grown))).parts.single())
+        listOf(true to true, false to false).forEach { (inward, outward) ->
+            val (refused, shell) = part.adding("shell", ShellFeature("1 mm", top, inward = inward, outward = outward))
+            assertIs<FeatureOutcome.Failed>(Evaluator().evaluate(refused).outcomes[shell], "inward $inward, outward $outward")
+        }
+    }
+
     @Test
     fun aBlocksSidesDraftedNarrowItUpwards() {
         val (part, block) = block()
@@ -120,6 +134,29 @@ class ShellDraftTest {
             DraftFeature(sides, "5 deg", SketchPlane.XY, listOf("0 mm", "0 mm", "20 mm"), flipped = true),
         )
         assertNear(20.0 / 6 * (slice(0.0) + 4 * slice(10.0) + slice(20.0)), volumeOf(evaluate(flipped), block), "pulled down from the top")
+    }
+
+    /** A draft that names a flat face of its solid takes that face's plane as neutral plane and pulls along its outward normal. */
+    @Test
+    fun aDraftAboutAFlatFaceOfItsSolidPullsAlongThatFacesNormal() {
+        val (part, block) = block()
+        val sides = (0..3).map { FaceReference("${block.value}.side$it") }
+        val t = tan(5 * PI / 180)
+        // About the top the sides keep their place there and the block widens below it; about the bottom, above it.
+        val slice = { z: Double -> (40 + 2 * z * t) * (30 + 2 * z * t) }
+        val widened = 20.0 / 6 * (slice(0.0) + 4 * slice(10.0) + slice(20.0))
+        listOf("top", "bottom").forEach { face ->
+            val (drafted, _) = part.adding("draft", DraftFeature(sides, "5 deg", neutral = FaceReference("${block.value}.$face")))
+            assertNear(widened, volumeOf(evaluate(drafted), block), "widening away from the $face")
+            assertEquals(
+                drafted,
+                DocumentFormat.decode(DocumentFormat.encode(Document.of(drafted))).parts.single(),
+                "reads back as written",
+            )
+        }
+        val (round, draft) = part.adding("draft", DraftFeature(sides, "5 deg", neutral = FaceReference("${block.value}.side0")))
+        val refused = assertIs<FeatureOutcome.Failed>(Evaluator().evaluate(round).outcomes[draft]).problem
+        assertTrue("crosses it nowhere" in refused.message, refused.message)
     }
 
     @Test

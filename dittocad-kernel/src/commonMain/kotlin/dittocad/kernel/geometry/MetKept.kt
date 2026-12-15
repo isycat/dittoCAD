@@ -19,7 +19,7 @@ internal class MetKept {
     fun add(with: Set<Surface>, branch: Curve, keep: Int) {
         while (true) {
             val was = kept.load()
-            val now = HashMap(was).apply { put(with, (was[with].orEmpty() + branch).takeLast(keep)) }
+            val now = LinkedHashMap(was).apply { put(with, (was[with].orEmpty() + branch).takeLast(keep)) }
             if (kept.compareAndSet(was, now)) return
         }
     }

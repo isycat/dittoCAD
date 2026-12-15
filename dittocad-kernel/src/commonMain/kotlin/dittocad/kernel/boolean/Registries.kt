@@ -17,7 +17,7 @@ import kotlin.math.floor
 internal class VertexTable(private val tolerance: Tolerance) {
     private data class Cell(val x: Long, val y: Long, val z: Long)
 
-    private val cells = HashMap<Cell, MutableList<Vertex>>()
+    private val cells = LinkedHashMap<Cell, MutableList<Vertex>>()
     private val cellSize = tolerance.linear * CELLS_PER_TOLERANCE
 
     /** How many cells have been looked in for a vertex: the work done with this. */
@@ -76,9 +76,9 @@ internal class EdgeRegistry(
     private val own: Tolerance,
     private val strays: Map<Edge, Double> = emptyMap(),
 ) {
-    private val loose = HashMap<Edge, Double>()
-    private val byEnds = HashMap<Set<Vertex>, MutableList<Edge>>()
-    private val solids = HashMap<Edge, Body>()
+    private val loose = LinkedHashMap<Edge, Double>()
+    private val byEnds = LinkedHashMap<Set<Vertex>, MutableList<Edge>>()
+    private val solids = LinkedHashMap<Edge, Body>()
 
     /**
      * The edge of [curve] from [start] at parameter [from] to [end] at [to], shared with any edge that runs alike. An

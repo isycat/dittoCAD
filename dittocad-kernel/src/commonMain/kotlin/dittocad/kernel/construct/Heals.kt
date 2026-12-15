@@ -36,7 +36,7 @@ object Heals {
 
     /** A fault of the kernel's own on the way is a delete refused and said as that ([FAULT]): whoever asks is told, and is not stopped. */
     private fun deleted(body: Body, faces: Set<FaceName>, tolerance: Tolerance, rounds: Lazy<Map<FaceName, FaceName>>) = outcomeOf {
-        val missing = faces - body.faces.mapTo(HashSet()) { it.name }
+        val missing = faces - body.faces.mapTo(LinkedHashSet()) { it.name }
         if (faces.isEmpty() || missing.isNotEmpty()) {
             val named = missing.joinToString { it.value }
             fail(FailureKind.INVALID_INPUT, "the faces $named to delete are not faces of the solid", faces = missing.toList())
@@ -89,7 +89,7 @@ object Heals {
 
     /** The fillets [faces] each come off with ([roundsOf]), or null where one of them is no fillet's face. */
     private fun chainsOf(faces: Set<FaceName>, rounds: Lazy<Map<FaceName, FaceName>>): Set<FaceName>? =
-        faces.takeIf { asked -> asked.all { it in rounds.value } }?.mapTo(HashSet(), rounds.value::getValue)
+        faces.takeIf { asked -> asked.all { it in rounds.value } }?.mapTo(LinkedHashSet(), rounds.value::getValue)
 
     /**
      * [body] with the fillets [chains] taken off, each with its chain ([Rounds.remove]), [underLaid] what taking them off
@@ -113,11 +113,11 @@ object Heals {
      */
     private fun cutRun(body: Body, faces: Set<FaceName>, tolerance: Tolerance, worked: Tolerance): Body? {
         val first = body.faces.first { it.name in faces }
-        if (Strips.chainOf(body, first).mapTo(HashSet()) { it.name } != faces) return null
+        if (Strips.chainOf(body, first).mapTo(LinkedHashSet()) { it.name } != faces) return null
         val cut = CutRuns.ofStrip(body, faces, tolerance) ?: return null
         // What is left of the strip closes along its sides; the ends the cut left close with it, as the strip's ends do.
         val beside = cut.body.facesOf
-        val rails = cut.body.facesCalledAny(faces).filter { it.name in cut.closing }.flatMapTo(HashSet()) { piece ->
+        val rails = cut.body.facesCalledAny(faces).filter { it.name in cut.closing }.flatMapTo(LinkedHashSet()) { piece ->
             piece.edges.filter { edge -> beside.getValue(edge).any { it.name !in cut.closing } }
         }
         val made = if (cut.closing.isEmpty()) {
@@ -142,20 +142,20 @@ object Heals {
     fun wholeOf(body: Body, faces: Set<FaceName>, tolerance: Tolerance = Tolerance.DEFAULT): Set<FaceName>? {
         val beside = Neighbours(body)
         val rounds = roundsOf(body, tolerance)
-        val picked = body.faces.filterTo(HashSet()) { it.name in faces }
+        val picked = body.faces.filterTo(LinkedHashSet()) { it.name in faces }
         val rings = generateSequence(beside.withCutOff(picked)) { taken ->
             beside.withCutOff(beside.grown(taken)).takeIf { it.size > taken.size }
         }
         val strip = picked.singleOrNull()?.let { Strips.chainOf(body, it) }
-        val later = Rounds.withLater(body, faces, tolerance).let { names -> body.faces.filterTo(HashSet()) { it.name in names } }
+        val later = Rounds.withLater(body, faces, tolerance).let { names -> body.faces.filterTo(LinkedHashSet()) { it.name in names } }
         return (sequenceOf(strip, later.ifEmpty { null }).filterNotNull() + rings).filter { it.size > picked.size }
             .takeWhile { taken -> body.shells.none(taken::containsAll) }
-            .map { taken -> taken.mapTo(HashSet()) { it.name } }
+            .map { taken -> taken.mapTo(LinkedHashSet()) { it.name } }
             .firstOrNull { taken ->
                 val left = (deleted(body, taken, tolerance, rounds) as? Outcome.Done)?.value
                 // Two faces a delete joins into one are both still there, under the one's names.
                 left != null && left.faces.size <= body.faces.size - taken.size &&
-                    left.faces.flatMapTo(HashSet()) { it.origins }.containsAll(body.faces.mapTo(HashSet()) { it.name } - taken)
+                    left.faces.flatMapTo(LinkedHashSet()) { it.origins }.containsAll(body.faces.mapTo(LinkedHashSet()) { it.name } - taken)
             }
     }
 
@@ -164,7 +164,7 @@ object Heals {
      * the edge the sides of a strip meet on ([Strips]). Refused where they close no whole solid, as the first try found.
      */
     private fun closed(body: Body, faces: Set<FaceName>, tolerance: Tolerance, worked: Tolerance): Body {
-        val taken = body.faces.filterTo(HashSet()) { it.name in faces }
+        val taken = body.faces.filterTo(LinkedHashSet()) { it.name in faces }
         val tries = (sequenceOf(emptySet<Edge>()) + Strips.railsOf(body, taken).asSequence()).map { rails ->
             outcomeOf {
                 val made = Resurfacing(body, Unrounding(faces, rails), tolerance).result()
@@ -179,6 +179,6 @@ object Heals {
 
     /** [body] without [faces] where the faces round them close the gap with no new corner ([Fills]); null where they do not. */
     private fun filled(body: Body, faces: Set<FaceName>, tolerance: Tolerance): Body? =
-        Fills(body, body.faces.filterTo(HashSet()) { it.name in faces }, tolerance).result()
+        Fills(body, body.faces.filterTo(LinkedHashSet()) { it.name in faces }, tolerance).result()
             ?.takeIf { BodyCheck.soundSince(it, listOf(body), tolerance) }
 }

@@ -47,10 +47,10 @@ private fun Feature.reads(): Set<FeatureId> = dependencies() + faceLinks.flatMap
  */
 fun Part.unreached(): Set<Pair<FeatureId, FeatureId>> {
     val byId = features.associateBy { it.id }
-    val holds = HashMap<ElementId, Set<ElementId>>()
+    val holds = LinkedHashMap<ElementId, Set<ElementId>>()
     return features.filterNot { it.suppressed }.flatMap { feature ->
         val held = feature.element?.let { holds.getOrPut(it) { within(it) } } ?: return@flatMap emptyList()
-        val linked = feature.faceLinks.flatMapTo(HashSet()) { featuresIn(FaceReference(it.made)) + it.body.creator }
+        val linked = feature.faceLinks.flatMapTo(LinkedHashSet()) { featuresIn(FaceReference(it.made)) + it.body.creator }
         (feature.dependencies() - linked).filter { read -> byId[read]?.let { it.takesAPlace && it.element !in held } == true }
             .map { feature.id to it }
     }.toSet()

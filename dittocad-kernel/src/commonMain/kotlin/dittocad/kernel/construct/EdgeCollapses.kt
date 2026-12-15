@@ -16,7 +16,7 @@ import dittocad.kernel.topology.withLoops
  * middle was, and a [Resurfacing] then places it on the moved surfaces. No two of [gone] share a corner.
  */
 internal class EdgeCollapses(private val body: Body, private val gone: List<Edge>) {
-    private val merged = HashMap<Vertex, Vertex>().also { corners ->
+    private val merged = LinkedHashMap<Vertex, Vertex>().also { corners ->
         gone.forEach { edge ->
             val corner = Vertex((edge.startVertex.position + edge.endVertex.position) / 2.0)
             corners[edge.startVertex] = corner
@@ -30,7 +30,7 @@ internal class EdgeCollapses(private val body: Body, private val gone: List<Edge
     fun result(): Body {
         val corners = merged
         val out = gone.toSet()
-        val made = HashMap<Edge, Edge>()
+        val made = LinkedHashMap<Edge, Edge>()
         val rebuilt = { edge: Edge ->
             made.getOrPut(edge) {
                 val (start, end) = (corners[edge.startVertex] ?: edge.startVertex) to (corners[edge.endVertex] ?: edge.endVertex)

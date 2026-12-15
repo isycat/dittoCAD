@@ -116,7 +116,7 @@ private class HopCut(private val body: Body, hops: List<Hop>, private val size: 
 
     private val first: Int = coedges.indexOfFirst { it.edge === e }
     private val use: Coedge = coedges[first]
-    private val run: List<Coedge> = hops.filter { it.crossing == null }.mapTo(HashSet()) { it.edge }.let { whole ->
+    private val run: List<Coedge> = hops.filter { it.crossing == null }.mapTo(LinkedHashSet()) { it.edge }.let { whole ->
         (1 until coedges.size).map { coedges[(first + it) % coedges.size] }.takeWhile { it.edge in whole }
             .takeIf { it.size == whole.size } ?: notBuilt("with whole edges apart from the crossing one", e.midpoint)
     }

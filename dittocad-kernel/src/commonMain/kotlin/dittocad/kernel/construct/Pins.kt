@@ -95,8 +95,8 @@ internal object Pins {
              * them is not a straight line, or the foot and the end are not apart along the axis.
              */
             fun of(body: Body, wall: Face, move: SurfaceMove, turned: Turned): Pin? {
-                val moving = body.faces.filterTo(HashSet()) { move.surfaceOf(it) != it.surface }
-                val pieces = moving.filterTo(HashSet()) { it.surface == wall.surface }
+                val moving = body.faces.filterTo(LinkedHashSet()) { move.surfaceOf(it) != it.surface }
+                val pieces = moving.filterTo(LinkedHashSet()) { it.surface == wall.surface }
                 val users = body.facesOf
                 val edges = pieces.flatMap { it.edges }.distinct()
                 val others = { edge: Edge -> users.getValue(edge).filter { it !in pieces } }
@@ -110,7 +110,7 @@ internal object Pins {
                 val footAt = foot.flatMap { corners(it.bounds.min, it.bounds.max) }.map(turned::along).let { it.min()..it.max() }
                 val endAt = ends.map { turned.along(it.midpoint) }.let { it.min()..it.max() }
                 val apart = endAt.start > footAt.endInclusive || endAt.endInclusive < footAt.start
-                return if (apart) Pin(footAt, endAt, pieces, foot.flatMapTo(HashSet()) { others(it) }, seams) else null
+                return if (apart) Pin(footAt, endAt, pieces, foot.flatMapTo(LinkedHashSet()) { others(it) }, seams) else null
             }
 
             private fun corners(low: Vec3, high: Vec3): List<Vec3> =
@@ -170,7 +170,7 @@ internal object Pins {
         val distance = asked.distance
         val tolerance = asked.tolerance
         val axis = turned.frame.z * pin.toward
-        val names = body.faces.mapTo(HashSet()) { it.name }
+        val names = body.faces.mapTo(LinkedHashSet()) { it.name }
 
         // The layer runs as deep into what the pin stands on as its foot runs along the axis and as far again as the
         // wall goes, and on past the cut halfway to the end.
@@ -208,7 +208,7 @@ internal object Pins {
         private fun layer(): Body? {
             val outer = listOf(from, to).maxOf { turned.radiusOf(shifted, it) / turned.radiusAt(it) }
             val whole = layer(2.0 - outer)
-            val pieces = pin.pieces.mapTo(HashSet()) { it.name }
+            val pieces = pin.pieces.mapTo(LinkedHashSet()) { it.name }
             val flats = body.faces.filter { f ->
                 val plane = f.surface as? Plane
                 plane != null && f !in pin.pieces && f !in pin.beside && abs(plane.frame.z dot axis) <= tolerance.angular &&
@@ -324,7 +324,7 @@ internal object Pins {
          */
         private fun renamed(made: Body): Body = Body(
             Simplifier(tolerance, names).run(made.faces).map { f ->
-                val own = f.origins.filterTo(HashSet()) { it in names }
+                val own = f.origins.filterTo(LinkedHashSet()) { it in names }
                 if (f.name !in names && own.size == 1) Face(f.surface, f.forward, f.loops, own.single(), f.origins) else f
             },
         )

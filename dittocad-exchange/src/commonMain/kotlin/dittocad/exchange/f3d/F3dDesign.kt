@@ -54,7 +54,7 @@ private object DesignIndex {
     private const val MAX_IDS = 10_000_000
 
     fun classes(meta: ByteArray): Map<Long, String> {
-        val classes = HashMap<Long, String>()
+        val classes = LinkedHashMap<Long, String>()
         for (match in ENTRY.findAll(meta.decodeLatin1())) {
             val guid = match.groupValues[1].uppercase()
             ids(meta, match.range.last + 1)?.forEach { id -> classes.getOrPut(id) { guid } }
@@ -95,7 +95,7 @@ private object DesignObjects {
         val typeClass = headers.groupBy { it.second }.mapValues { (_, all) ->
             all.mapNotNull { classes[it.third] }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
         }
-        val parts = HashMap<Long, MutableList<ByteArray>>()
+        val parts = LinkedHashMap<Long, MutableList<ByteArray>>()
         headers.forEachIndexed { k, (start, type, id) ->
             val kind = typeClass[type] ?: return@forEachIndexed
             if (kind !in READ || classes[id] != kind) return@forEachIndexed
@@ -154,7 +154,7 @@ private class DesignTree(private val objects: Map<Long, Pair<String, ByteArray>>
         // most of the design hangs from.
         val roots = components.keys.filter { c -> uses.none { (o, use) -> use.first == c && o in placed } }
         val root = roots.maxByOrNull { reach(it) } ?: return null
-        val at = HashMap<Long, MutableList<F3dPlacement>>()
+        val at = LinkedHashMap<Long, MutableList<F3dPlacement>>()
         fun walk(component: Long, path: List<Pair<String, String>>, chain: Set<Long>, placing: Transform, depth: Int) {
             at.getOrPut(component) { ArrayList() } += F3dPlacement(path, placing)
             if (depth > MAX_DEPTH) return

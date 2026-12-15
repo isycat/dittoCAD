@@ -35,7 +35,7 @@ internal object LocationsFolded {
 
     fun of(tree: JsonObject): Folded {
         val turns = mutableListOf<Turn>()
-        val origins = HashMap<Int, List<String>>()
+        val origins = LinkedHashMap<Int, List<String>>()
         val parts = (tree[PARTS] as? JsonArray)?.let { parts ->
             JsonArray(parts.mapIndexed { index, part -> (part as? JsonObject)?.let { folding(it, index, turns, origins) } ?: part })
         }

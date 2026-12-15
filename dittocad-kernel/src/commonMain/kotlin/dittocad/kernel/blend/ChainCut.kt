@@ -69,8 +69,8 @@ internal class ChainCut(
         }
         val froms = pieces.indices.map { if (forward[it]) spans[it].start else spans[it].endInclusive }.toMutableList()
         val tos = pieces.indices.map { if (forward[it]) spans[it].endInclusive else spans[it].start }.toMutableList()
-        val leading = HashMap<Int, Run>()
-        val trailing = HashMap<Int, Run>()
+        val leading = LinkedHashMap<Int, Run>()
+        val trailing = LinkedHashMap<Int, Run>()
         pieces.indices.mapNotNull { i -> after(i)?.let { i to it } }.forEach { (i, j) ->
             val (one, other) = pieces[i] to pieces[j]
             val vertex = shared(one, other)

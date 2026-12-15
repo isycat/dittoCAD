@@ -1203,8 +1203,8 @@ class BSplineCurve(val degree: Int, givenKnots: List<Double>, givenPoints: List<
      * is taken from it.
      */
     private inner class Asked(private val shared: Measured?) {
-        private val known = HashMap<Double, Bent>()
-        private val arriving = HashMap<Double, Bent>()
+        private val known = LinkedHashMap<Double, Bent>()
+        private val arriving = LinkedHashMap<Double, Bent>()
 
         fun at(t: Double): Bent = shared?.at(t) ?: known.getOrPut(t) { bent(jet(t)) }
 

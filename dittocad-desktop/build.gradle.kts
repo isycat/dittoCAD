@@ -282,8 +282,8 @@ tasks.named("check") { dependsOn(runtimeCheck) }
 
 // `gradlew :dittocad-desktop:appImage [-PruntimeJdk=<jdk>]`: the app as jpackage lays it out, in build/app-image/dittoCAD:
 // dittoCAD.exe, the runtime and, in app, the merged jar. Its launcher starts any runtime, an early-access one too, which
-// Launch4j's crashes on (a JDK 28 runtime is the one whose AOT cache keeps compiled code). It names an AOT cache beside
-// the jar, app\dittoCAD.aot, trained by the deploy on this very jar: without one the JVM says so and starts as usual.
+// Launch4j's crashes on. No AOT cache is named: training one meant running the app only to record what it loaded, a
+// synthetic load the build never makes (owner, 2026-12-15).
 val appImage by tasks.registering(Exec::class) {
     description = "Lays the app out with jpackage's launcher, its runtime and its jar"
     dependsOn(bundledRuntime, appIcons)
@@ -295,7 +295,7 @@ val appImage by tasks.registering(Exec::class) {
     // Plain values, so the configuration cache keeps no reference to this script.
     val name = rootProject.name
     val main = appMain
-    val options = (appJvmOptions + "-XX:AOTCache=\$APPDIR\\dittoCAD.aot").flatMap { listOf("--java-options", it) }
+    val options = appJvmOptions.flatMap { listOf("--java-options", it) }
     inputs.file(app)
     inputs.dir(runtime)
     outputs.dir(target)

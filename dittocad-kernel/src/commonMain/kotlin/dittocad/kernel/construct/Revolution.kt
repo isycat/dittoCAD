@@ -205,7 +205,7 @@ internal class Revolution(
                 },
             ),
             first.name,
-            faces.flatMapTo(HashSet()) { it.origins },
+            faces.flatMapTo(LinkedHashSet()) { it.origins },
         )
     }
 
@@ -249,7 +249,7 @@ internal class Revolution(
     /** What a point of the profile turns into: a circle, or an arc and its two ends, or a pole on the axis. */
     private class Turned(val first: Vertex, val last: Vertex, val arc: Edge?)
 
-    private val turned = HashMap<Vec2, Turned>()
+    private val turned = LinkedHashMap<Vec2, Turned>()
 
     private fun turnedAt(p: Vec2): Turned = turned.getOrPut(p) {
         if (turning.onAxis(p)) {
@@ -263,7 +263,7 @@ internal class Revolution(
     }
 
     /** Each piece's edge where the turn starts and where it ends, shared by its side and the end face; one for a piece on the axis. */
-    private val profileEdges = HashMap<Pair<ProfilePiece, Boolean>, Edge>()
+    private val profileEdges = LinkedHashMap<Pair<ProfilePiece, Boolean>, Edge>()
 
     private fun profileEdge(piece: ProfilePiece, atEnd: Boolean): Edge =
         profileEdges.getOrPut(piece to (atEnd && !turning.alongAxis(piece))) {
@@ -306,7 +306,7 @@ internal class Revolution(
         val centre = piece.centre?.takeIf(turning::onAxis) ?: return emptySet()
         val radius = centre.distanceTo(piece.from)
         val pieces = piece.split(listOf(FORMER_SPLIT, -FORMER_SPLIT).map { centre + Vec2(cos(it), sin(it)) * radius })
-        return if (pieces.size > 1) pieces.mapTo(HashSet()) { FaceName("$prefix.${it.name}") } else emptySet()
+        return if (pieces.size > 1) pieces.mapTo(LinkedHashSet()) { FaceName("$prefix.${it.name}") } else emptySet()
     }
 
     /**

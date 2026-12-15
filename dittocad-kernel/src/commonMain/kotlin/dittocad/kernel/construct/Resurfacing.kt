@@ -116,8 +116,8 @@ internal interface SurfaceMove {
     /** Whether the body the move makes is a step on the way to the one asked for, passed through and not kept. */
     val onItsWay: Boolean get() = false
 
-    /** [edge]'s curve where its faces [a] and [b] meet smoothly, moved with them to run [start] to [end]. */
-    fun smooth(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Curve
+    /** [edge]'s curve where its faces [a] and [b] meet smoothly, moved with them to run [start] to [end]; null where the move parts them to cross and meet anew. */
+    fun smooth(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Curve?
 
     /** Where the move takes [p], a corner of [faces], with one of them it carries whole; null where it carries none so. */
     fun cornerCarried(faces: List<Face>, p: Vec3): Vec3? = null
@@ -273,17 +273,17 @@ internal class Resurfacing(
     private val touching = TouchingCorners(move, tolerance, surfaces, ::stays, facesOf, edgesAt)
 
     /** Corners of four faces whose offsets do not meet at one point: they split in two ([CornerSplits]). */
-    private val unmet = HashSet<Vertex>()
+    private val unmet = LinkedHashSet<Vertex>()
 
     /**
      * Corners of three faces whose offsets no longer meet, and why: the edge between two of them has closed up, as the
      * arc a chamfer's cone ends on at a flat face that stays, once the cone moved in comes to its point below that
      * face. An edge with such a corner at each end is given up for the one between the faces at its ends ([EdgeFlips]).
      */
-    private val lost = HashMap<Vertex, FailureException>()
+    private val lost = LinkedHashMap<Vertex, FailureException>()
 
     /** Corners of five faces or more whose offsets do not meet at one point: a face of each is taken to a corner of its own. */
-    private val fanned = HashSet<Vertex>()
+    private val fanned = LinkedHashSet<Vertex>()
 
     /**
      * How near [end]'s moved corner an edge's curve ends: a file's loose corner is held as loosely as the file held it,
@@ -336,7 +336,7 @@ internal class Resurfacing(
     }
 
     /** The edges whose moved curve runs from their end to their start: a curve that cannot be turned round is kept as found. */
-    private val backwards = HashSet<Edge>()
+    private val backwards = LinkedHashSet<Edge>()
 
     private val edges: Map<Edge, Edge> by lazy { body.edges.associateWith(::moved) }
 
@@ -632,7 +632,7 @@ internal class Resurfacing(
      * come through between its faces. A lost corner on none of them is refused as it was found.
      */
     private fun closedUp(): Pair<List<Edge>, List<Edge>> {
-        val taken = HashSet<Vertex>()
+        val taken = LinkedHashSet<Vertex>()
         val ends = { edge: Edge -> listOf(edge.startVertex, edge.endVertex) }
         val free = { edge: Edge -> ends(edge).all { it in lost } && ends(edge).none { end -> taken.any { it === end } } }
         val take = { edge: Edge -> taken.addAll(ends(edge)) }
@@ -670,7 +670,7 @@ internal class Resurfacing(
      * a nut's cone either side of where its top circle touched a flat; no two sharing a corner.
      */
     private fun collapsing(): List<Edge> {
-        val taken = HashSet<Vertex>()
+        val taken = LinkedHashSet<Vertex>()
         return body.edges.filter { edge ->
             val (start, end) = vertices.getValue(edge.startVertex) to vertices.getValue(edge.endVertex)
             val moved = start !== edge.startVertex && end !== edge.endVertex
@@ -695,7 +695,7 @@ internal class Resurfacing(
      * allows, no two sharing a corner.
      */
     private fun flipping(): List<Edge> {
-        val taken = HashSet<Vertex>()
+        val taken = LinkedHashSet<Vertex>()
         return body.edges.filter { edge ->
             turned(edge) && EdgeFlips.flippable(edge, facesOf, facesAt) &&
                 taken.none { it === edge.startVertex || it === edge.endVertex } && taken.addAll(listOf(edge.startVertex, edge.endVertex))
@@ -1659,7 +1659,7 @@ private const val SEAM_MARGIN = 0.5
  * the last [KEPT_MEETINGS], for every move. The rest are kept for this move alone.
  */
 private class Followed {
-    private val moved = HashMap<Pair<Surface, Surface>, MutableList<Curve>>()
+    private val moved = LinkedHashMap<Pair<Surface, Surface>, MutableList<Curve>>()
 
     fun on(first: Surface, second: Surface, staying: Boolean): Branches {
         val spline = (first as? BSplineSurface ?: second as? BSplineSurface)?.takeIf { staying }

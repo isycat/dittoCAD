@@ -31,7 +31,7 @@ internal class KeptEdges(
     /** The curves of [whole]'s edges, each with the names of the two faces it lay between. */
     private val curvesBetween: Map<Curve, List<Set<FaceName>>> by lazy {
         val users = whole.facesOf
-        whole.edges.groupBy({ it.curve }, { edge -> users.getValue(edge).mapTo(HashSet()) { it.name } })
+        whole.edges.groupBy({ it.curve }, { edge -> users.getValue(edge).mapTo(LinkedHashSet()) { it.name } })
     }
 
     /**
@@ -39,7 +39,7 @@ internal class KeptEdges(
      * left between them, only its ends to be found again.
      */
     private fun wasBetween(edge: Edge): Boolean =
-        curvesBetween[edge.curve]?.contains(facesOf.getValue(edge).mapTo(HashSet()) { it.name }) == true
+        curvesBetween[edge.curve]?.contains(facesOf.getValue(edge).mapTo(LinkedHashSet()) { it.name }) == true
 
     /** Whether [edge] is one the move keeps on its curve between the faces it lay between. */
     private fun kept(edge: Edge): Boolean = edge !in made.rejoined || wasBetween(edge)

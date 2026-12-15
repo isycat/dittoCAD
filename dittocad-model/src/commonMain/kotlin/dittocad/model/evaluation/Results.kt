@@ -324,7 +324,7 @@ class Evaluation(
         Evaluation(
             order, bodies, parameters, outcomes, tools, problems, elementBodies, sketches, scripts, featureBodies, datums,
             scriptHandles, derived, frames, reads, materials, givenColours, faceMakers, placed, orders, inOrder, joins,
-            LinksSolved(links.features, links.held.mapTo(HashSet()) { written[it] ?: it }, links.elements, links.parameters), acted,
+            LinksSolved(links.features, links.held.mapTo(LinkedHashSet()) { written[it] ?: it }, links.elements, links.parameters), acted,
         )
     }
 

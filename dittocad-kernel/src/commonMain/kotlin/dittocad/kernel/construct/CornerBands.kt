@@ -353,7 +353,7 @@ internal fun chainedLoops(uses: List<Coedge>, added: List<Edge>): List<Loop>? {
  * [from], moves as the face it was.
  */
 internal class PartedMove(private val inner: SurfaceMove, private val from: Map<FaceName, FaceName>) : SurfaceMove {
-    private val was = HashMap<Face, Face>()
+    private val was = LinkedHashMap<Face, Face>()
 
     private fun asWas(face: Face): Face = from[face.name]?.let { name ->
         was.getOrPut(face) { Face(face.surface, face.forward, face.loops, name, face.origins) }
@@ -381,7 +381,7 @@ internal class PartedMove(private val inner: SurfaceMove, private val from: Map<
 
     override val onItsWay: Boolean get() = inner.onItsWay
 
-    override fun smooth(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Curve = inner.smooth(edge, asWas(a), asWas(b), start, end)
+    override fun smooth(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Curve? = inner.smooth(edge, asWas(a), asWas(b), start, end)
 
     override fun cornerCarried(faces: List<Face>, p: Vec3): Vec3? = inner.cornerCarried(faces.map(::asWas), p)
 

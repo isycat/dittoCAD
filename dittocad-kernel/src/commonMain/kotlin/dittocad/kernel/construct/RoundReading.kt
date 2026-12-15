@@ -105,7 +105,7 @@ internal object RoundReading {
     private fun roundAlone(body: Body, at: Face, tolerance: Tolerance): Round? {
         val facesOf = facesOfEdges(body)
         at.roundRead?.takeIf { it.holdsIn(body, facesOf, tolerance) }?.let { return it.round }
-        val asked = HashMap<Edge, List<Face>>()
+        val asked = LinkedHashMap<Edge, List<Face>>()
         val telling = object : Map<Edge, List<Face>> by facesOf {
             override fun get(key: Edge): List<Face>? = facesOf[key].also { asked[key] = it.orEmpty() }
         }
@@ -137,7 +137,7 @@ internal object RoundReading {
         private val beside: Array<List<Face>> = Array(edges.size) { asked.getValue(edges[it]) }
 
         /** The faces beside the edges asked of. */
-        val faces: Set<Face> get() = beside.flatMapTo(HashSet()) { it }
+        val faces: Set<Face> get() = beside.flatMapTo(LinkedHashSet()) { it }
 
         // Told by its answers ([Body.Descent]), which hold nothing of the body itself.
         @Volatile
@@ -164,7 +164,7 @@ internal object RoundReading {
      * a curved edge or a ball or neither, is the face's own, worked out once whichever bodies hold it.
      */
     private class Seen(val neighbours: Map<Edge, List<Face>>, val tolerance: Tolerance, val swept: Boolean) {
-        private val read = HashMap<Face, Swept?>()
+        private val read = LinkedHashMap<Face, Swept?>()
 
         /**
          * [face] as a fillet along a curved edge, if such are looked for and it is one ([readAmongNeighbours]), asked
@@ -175,16 +175,16 @@ internal object RoundReading {
         // Each face read as a fillet among a chain, with the pieces of its own surface among it in the chain's order:
         // its rails are found piece by piece, and its sides told from its first rail. The rest of the chain counts
         // only by what it holds.
-        private val rounds = HashMap<Triple<Face, Int, List<Face>>, Round?>()
+        private val rounds = LinkedHashMap<Triple<Face, Int, List<Face>>, Round?>()
 
         // Whether a face runs on into the chain of one beside it across their edge, whichever face's chain is followed.
-        private val meeting = HashMap<Triple<Face, Edge, Face>, Meets>()
+        private val meeting = LinkedHashMap<Triple<Face, Edge, Face>, Meets>()
 
         fun meets(member: Face, other: Face, edge: Edge, ask: () -> Meets): Meets = meeting.getOrPut(Triple(member, edge, other), ask)
 
         // Each chain asked among, numbered by what it holds, and the last asked, with its names and each surface's
         // pieces in its order: a chain's faces are each asked among the same chain in turn.
-        private val chainNumbers = HashMap<Set<Face>, Int>()
+        private val chainNumbers = LinkedHashMap<Set<Face>, Int>()
         private var lastChain: Pair<Set<Face>, Among>? = null
 
         private class Among(val number: Int, val names: Set<FaceName>, val pieces: Map<Pair<Surface, Boolean>, List<Face>>)
@@ -544,7 +544,7 @@ internal object RoundReading {
      * the order every member's edges are asked.
      */
     private fun grown(seen: Seen, face: Face, alike: (Face) -> Boolean): Set<Face> {
-        val beside = HashMap<Face, List<Pair<Face, Meets>>>()
+        val beside = LinkedHashMap<Face, List<Pair<Face, Meets>>>()
         var found: Set<Face> = linkedSetOf(face)
         while (true) {
             val next = LinkedHashSet(found)

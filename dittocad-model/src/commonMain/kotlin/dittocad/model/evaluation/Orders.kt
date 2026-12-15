@@ -37,14 +37,15 @@ internal class Orders(private val did: Did = Did()) {
     ) {
         /** Each of [active]'s places by its id, the first of an id. */
         val activePlaces: Map<FeatureId, Int> by lazy {
-            HashMap<FeatureId, Int>(2 * active.size).also { places -> for (at in active.indices.reversed()) places[active[at].id] = at }
+            LinkedHashMap<FeatureId, Int>(2 * active.size)
+                .also { places -> for (at in active.indices.reversed()) places[active[at].id] = at }
         }
     }
 
-    private val kept = HashMap<ElementId?, Kept>()
+    private val kept = LinkedHashMap<ElementId?, Kept>()
 
     // The scopes asked about since they were last taken: those one evaluation went through.
-    private val asked = HashSet<ElementId?>()
+    private val asked = LinkedHashSet<ElementId?>()
 
     /**
      * The order of each scope asked about since this was last asked, by scope: those the evaluation that ends here

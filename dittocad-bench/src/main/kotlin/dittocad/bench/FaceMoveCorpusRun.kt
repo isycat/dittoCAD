@@ -72,7 +72,7 @@ private fun Running.made(case: FaceMoveCorpus.Case, part: Part, base: Evaluation
     }
 
 /** What every case of a run is made in: the file opened as [document], evaluated by [evaluator], [limit] ms a case. */
-private class Running(val document: Document, val evaluator: Evaluator, val limit: Long) {
+internal class Running(val document: Document, val evaluator: Evaluator, val limit: Long) {
     private val byName = document.parts.groupBy { it.name }
 
     private val bases = HashMap<PartId, Evaluation>()
@@ -109,10 +109,10 @@ private const val DONE_ARG = 6
 internal const val ALL = "all"
 
 /** How many limits a case may run past its own before it is held to run on without stopping. */
-private const val HUNG_LIMITS = 6
+internal const val HUNG_LIMITS = 6
 
 /** The least time a case is given before it is held to run on without stopping. */
-private const val HUNG_LEAST_MS = 60_000L
+internal const val HUNG_LEAST_MS = 60_000L
 
 /** The exit status of a share ended by a case that ran on: tools/face-move-corpus.sh starts it again. */
 private const val HUNG_EXIT = 3

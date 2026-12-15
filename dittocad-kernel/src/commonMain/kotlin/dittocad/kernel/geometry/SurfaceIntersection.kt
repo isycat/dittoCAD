@@ -82,7 +82,7 @@ internal fun intersectAside(asked: Meet, going: () -> Boolean, wanted: Wanted? =
  */
 internal fun SurfaceIntersection.onto(a: Surface, b: Surface, asA: Surface, asB: Surface): SurfaceIntersection {
     if (this !is SurfaceIntersection.Curves || (a === asA && b === asB)) return this
-    val moved = HashMap<Curve, Curve>()
+    val moved = LinkedHashMap<Curve, Curve>()
     val onto = { curve: Curve ->
         moved.getOrPut(curve) {
             when {

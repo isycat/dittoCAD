@@ -38,7 +38,7 @@ internal class Targeting(
 
     /** [made], the tool in the part, and carried once to where the solids of each motion stand ([carriedTo]). */
     private class Tool(val made: Body) {
-        private val carried = HashMap<Transform, Body>()
+        private val carried = LinkedHashMap<Transform, Body>()
 
         fun at(own: Transform?): Body = own?.let { carried.getOrPut(it) { made.carriedTo(it) } } ?: made
 
@@ -58,7 +58,7 @@ internal class Targeting(
         val missing = scope.include.filterNot { it in bodies }
         if (missing.isNotEmpty()) throw FeatureFailure(notThere(part, missing))
         val candidates = bodies.named.sorted().filter { it.creator != maker }
-        val toolFaces = tool.faces.flatMapTo(HashSet()) { it.origins }
+        val toolFaces = tool.faces.flatMapTo(LinkedHashSet()) { it.origins }
         val decided = candidates.map { decide(it, at, scope, acting, toolFaces) }
         if (scope.mode == TargetMode.INFERRED) bodies.apartFrom(tool.bounds, decided.map { it.first })
         return Resolved(

@@ -118,7 +118,7 @@ internal fun cutTilesIn(body: Body): Body {
         }
     }
     // Every edge of a face round a tube parted where any such face's plane crosses it, once, for each face that has it.
-    val cuts = HashMap<Edge, List<Double>>()
+    val cuts = LinkedHashMap<Edge, List<Double>>()
     tubes.forEach { face ->
         val offset = partingOf(face)
         face.edges.forEach { edge -> cuts[edge] = (cuts[edge].orEmpty() + crossingsOf(edge, offset)).sorted() }

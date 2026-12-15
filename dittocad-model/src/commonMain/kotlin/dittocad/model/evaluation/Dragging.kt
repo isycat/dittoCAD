@@ -65,7 +65,7 @@ class Dragging(
     /** Every part a step has placed: any of them may now stand elsewhere than where the drag began, with the pattern copies. */
     val placedSoFar: Set<PartId> get() = placed + copies
 
-    private val placed = HashSet<PartId>()
+    private val placed = LinkedHashSet<PartId>()
 
     /** How many joints were related, all told: what the drag's steps cost, for tests. */
     var jointsRelated: Long = 0
@@ -135,7 +135,7 @@ class Dragging(
      */
     private fun pieceOf(document: Document, from: PartId, tried: Joint?): Piece {
         val parts = linkedSetOf(from)
-        val seen = HashSet<Int>()
+        val seen = LinkedHashSet<Int>()
         val held = ArrayList<Held>()
         val waiting = ArrayDeque(listOf(from))
         while (waiting.isNotEmpty()) {

@@ -19,9 +19,9 @@ import dittocad.kernel.topology.Vertex
  * a corner the gap took with it, or faces that never met.
  */
 internal class Fills(private val body: Body, private val taken: Set<Face>, private val tolerance: Tolerance) {
-    private val gone: Set<Edge> = taken.flatMapTo(HashSet()) { it.edges }
+    private val gone: Set<Edge> = taken.flatMapTo(LinkedHashSet()) { it.edges }
 
-    private val rim: Set<Vertex> = gone.flatMapTo(HashSet()) { listOf(it.startVertex, it.endVertex) }
+    private val rim: Set<Vertex> = gone.flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) }
 
     private val kept: List<Face> = body.faces.filterNot { it in taken }
 

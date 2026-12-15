@@ -31,6 +31,7 @@ import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.check.area
 import dittocad.kernel.construct.Axis2
+import dittocad.kernel.construct.OutwardShells
 import dittocad.kernel.construct.Prisms
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
@@ -44,6 +45,7 @@ import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.whileStillWanted
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.forgetLately
 import dittocad.kernel.math.Aabb
@@ -149,7 +151,7 @@ class Evaluator(
     private val tasks: Tasks = Tasks.ONE_BY_ONE,
     private val traces: Tasks = Tasks.ONE_BY_ONE,
 ) {
-    private val parts = HashMap<PartId, PartEvaluator>()
+    private val parts = LinkedHashMap<PartId, PartEvaluator>()
     private var computedByGoneParts = 0
     private var aheadByGoneParts = 0
     private var builtByGoneParts = 0
@@ -316,7 +318,7 @@ class Evaluator(
     }
 
     // Each part, by its id's text, as it was when every file it holds was found read.
-    private val allRead = HashMap<String, Part>()
+    private val allRead = LinkedHashMap<String, Part>()
 
     /**
      * Whether every file [part] holds is read, as it was when last found so: where it is that part, or that part with one
@@ -428,12 +430,12 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
      * What each feature made, by all that decides it but the bodies it was given: of those, each result keeps what its
      * computation saw, and stands while that holds.
      */
-    val cache = HashMap<String, MutableList<Remembered<Computed>>>()
-    private val elementResults = HashMap<String, Pair<List<Any?>, Model>>()
-    private val sketchResults = HashMap<String, SketchComputed>()
+    val cache = LinkedHashMap<String, MutableList<Remembered<Computed>>>()
+    private val elementResults = LinkedHashMap<String, Pair<List<Any?>, Model>>()
+    private val sketchResults = LinkedHashMap<String, SketchComputed>()
 
     // Sketches solved anew where the edges their curves use lie, by their key and those places.
-    private val usedSolves = HashMap<String, SketchSolve?>()
+    private val usedSolves = LinkedHashMap<String, SketchSolve?>()
     val instructions = InstructionCache(tolerance)
 
     /**
@@ -507,7 +509,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val placements = ready.placements
         val datums = ready.construction.datums
         val sketches = ready.sketches
-        val consulted = sketches.values.mapTo(HashSet()) { it.key }
+        val consulted = sketches.values.mapTo(LinkedHashSet()) { it.key }
         val run = { holds: Boolean ->
             Run(part, parameters, datums, sketches, placements, Asked(superseded, passing, holds, consulted), solving).also {
                 it.links = links
@@ -798,7 +800,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val holds: Boolean get() = asked.holds
 
         /** What each element evaluated so far made, for an instance of it to stand for. */
-        val made = HashMap<ElementId, Model>()
+        val made = LinkedHashMap<ElementId, Model>()
 
         /** For each fillet row, the others it may be made together with where they meet ([meetingRows]). */
         val meeting: Map<FeatureId, List<Feature>> by lazy { meetingRows(part) }
@@ -807,10 +809,10 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         var joined: Map<FeatureId, String>? = null
 
         /** The rows that meet others, by id. */
-        val met: Set<FeatureId> by lazy { meeting.values.flatMapTo(HashSet()) { rows -> rows.map { it.id } } }
+        val met: Set<FeatureId> by lazy { meeting.values.flatMapTo(LinkedHashSet()) { rows -> rows.map { it.id } } }
 
         /** Sketches solved anew where the edges their curves use lie, kept between evaluations. */
-        var usedSolves: MutableMap<String, SketchSolve?> = HashMap()
+        var usedSolves: MutableMap<String, SketchSolve?> = LinkedHashMap()
 
         /** What each feature reads through the links made by snapping that hold its numbers. */
         var links: Map<FeatureId, Set<FeatureId>> = emptyMap()
@@ -920,7 +922,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             private fun drawnOf(sketch: FeatureId): SketchDefinition? = (part.featureOrNull(sketch)?.definition as? SketchFeature)?.sketch
 
             /** The cache keys of the sketches solved anew where the edges they use lie. */
-            val usedKeys: MutableSet<String> = HashSet()
+            val usedKeys: MutableSet<String> = LinkedHashSet()
 
             /** Where the edges the curves of [sketch] use lie among [bodies], in its plane; null where it uses none or has no plane. */
             fun usedOf(sketch: FeatureId, bodies: Map<BodyId, Body>): UsedPlaces? {
@@ -1663,7 +1665,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
          * Once each, as the script asks for it.
          */
         private fun outlinesOf(code: CodeFeature, at: Transform): (String) -> SketchShape {
-            val found = HashMap<String, SketchShape>()
+            val found = LinkedHashMap<String, SketchShape>()
             return { input ->
                 found.getOrPut(input) {
                     val shape = code.inputs[input]?.let { link ->
@@ -1764,7 +1766,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             // A blend of a file's solid it holds is the file's own at the file's size; at another it is taken off and made anew.
             // Only the volumes it names an edge of, or holds a blend of, are read: an edit of any other leaves it as it was.
             // A full round the row asks at the file's own size follows its walls where an edit moved them.
-            val files = { run.part.fileSolids { stepFiles.solidsOf(it) } }
+            val files = { run.part.fileSolidsNamedBy(definition) { stepFiles.solidsOf(it) } }
             val heldIn = HeldBlends(definition, tolerance, run.part.blendRows { length(it, word) }, files)
             val standing = bodies.havingStanding("edges or held blends of $definition") { id, body ->
                 blendedEdges(definition, id, body).isNotEmpty() || heldIn.of(body).isNotEmpty()
@@ -1834,7 +1836,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                             it
                     }
                 }
-            val ends = { edges: List<Edge> -> edges.flatMapTo(HashSet()) { listOf(it.startVertex, it.endVertex) } }
+            val ends = { edges: List<Edge> -> edges.flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) } }
             val group = generateSequence(listOf(feature to own)) { found ->
                 val reached = ends(found.flatMap { it.second })
                 found +
@@ -1845,7 +1847,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             }.zipWithNext().first { (before, after) -> before.size == after.size }.first
             if (group.size == 1) return null
             val radii = LinkedHashMap<Edge, Double>()
-            val owner = HashMap<Edge, Feature>()
+            val owner = LinkedHashMap<Edge, Feature>()
             group.forEach { (row, edges) ->
                 val size = if (row === feature) radius else length((row.definition as BlendFeature).size, "radius")
                 edges.filter { it !in radii }.forEach {
@@ -2410,6 +2412,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
      */
     private fun shelled(definition: ShellFeature, bodies: Watched, name: String, parameters: Map<String, Quantity>): Computed {
         val thickness = measuredLength(definition.thickness, "thickness", parameters)
+        val outward = definition.wallsOutward()
         val open = definition.open.map { FaceName(it.value) }
         val opened = { body: Body ->
             body.faces.filter { face -> open.any { it == face.name || it in face.origins } }.map { it.name }.toSet()
@@ -2421,7 +2424,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             throw FeatureFailure(NOTHING_TO_HOLLOW)
         }
         val results = chosen.mapValues { (_, volume) ->
-            kernel(Shells.shell(volume.solid, thickness, opened(volume.solid), name, tolerance))
+            val shell = if (outward) OutwardShells::shell else Shells::shell
+            kernel(shell(volume.solid, thickness, opened(volume.solid), name, tolerance))
         }
         return modifiedVolumes(results.standingAs(chosen))
     }
@@ -2441,9 +2445,10 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             throw FeatureFailure(Problem("none of the faces it drafts is there", remedy = "pick faces the part has"))
         }
         // The neutral plane, read in the part, carried to where each solid stands: its pull direction carried as a
-        // direction is, so a mirror image tapers as its source does, mirrored.
+        // direction is, so a mirror image tapers as its source does, mirrored. A neutral face is read on the solid
+        // itself, as it stands there.
         val results = drafting.mapValues { (_, volume) ->
-            val plane = volume.standingPlane(neutral)
+            val plane = definition.neutral?.let { neutralOn(volume.solid, it, definition.flipped) } ?: volume.standingPlane(neutral)
             kernel(Shells.draft(volume.solid, drafted(volume.solid), angle, plane, tolerance))
         }
         return modifiedVolumes(results.standingAs(drafting))
@@ -3003,7 +3008,7 @@ private class Carried(
     private val begun = top.begun
     private val kept = ledger.kept()
     private val datums = LinkedHashMap(run.datums)
-    private val made = HashMap(run.made)
+    private val made = LinkedHashMap(run.made)
     private val solving = run.solving
 
     /** The features whose construction the edit placed anew: the one edited, and the one it changed, a construction it reads. */
@@ -3076,13 +3081,13 @@ private class Skips(private val tolerance: Tolerance, private val steps: Steps, 
         // None edited since, as an edit put back, takes it all as it stands.
         val edited = whole.editedIn(run, ordered, begun, lent) ?: return null
         // What the run placed before, as it was, for the steps gone through from the first where these cannot be taken up.
-        val placed = LinkedHashMap(run.datums) to HashMap(run.made)
+        val placed = LinkedHashMap(run.datums) to LinkedHashMap(run.made)
         whole.restore(run)
         // How its volumes stand to an earlier state is not carried: each step taken up is held as in its own turn, and
         // the volumes the whole run changed since its first step are as many as there are.
         val taken = Ledger(Lineage(steps), whole.ledger, lineageKnown = false).apply { wroteIn(emptySet(), fresh) }
         val holding = holdingIn(taken, whole.ledger, tolerance, fresh.takeIf { !run.passing })
-        if (whole.later.takeUpEdited(edited, HashSet(), whole::neededBy, holding, againIn(taken, again))) {
+        if (whole.later.takeUpEdited(edited, LinkedHashSet(), whole::neededBy, holding, againIn(taken, again))) {
             // The solves of sketches edited are kept under keys of their own.
             taken.used += begun.used
             taken.lineage.held()
@@ -3138,7 +3143,7 @@ private class Skips(private val tolerance: Tolerance, private val steps: Steps, 
                 val written = ledger.bodiesWritten()
                 val taken = Ledger(Lineage(steps), before.ledger).also(ledger::replayOnto).apply { wroteIn(written, fresh) }
                 val takenUp = before.later.takeUp(
-                    HashSet(written),
+                    LinkedHashSet(written),
                     carried.edited,
                     before::neededBy,
                     holdingIn(taken, before.ledger, tolerance, fresh.takeIf { !run.passing }),
@@ -3161,7 +3166,7 @@ private class Skips(private val tolerance: Tolerance, private val steps: Steps, 
                     later,
                     wrote,
                     ordered.neededBy(after, run),
-                    Placed(LinkedHashMap(run.datums), HashMap(run.made), run.solver.kept),
+                    Placed(LinkedHashMap(run.datums), LinkedHashMap(run.made), run.solver.kept),
                 )
             } else {
                 null
@@ -3224,7 +3229,7 @@ private class Whole(
     private val links = run.links
     private val needing = order.neededBy(order.steps, run)
     private val datums = LinkedHashMap(run.datums)
-    private val made = HashMap(run.made)
+    private val made = LinkedHashMap(run.made)
     private val solving = run.solving
     private val solved = run.solver.kept
 
@@ -3234,8 +3239,8 @@ private class Whole(
     // For each sketch and construction placed before any step, every feature that builds on it or holds a link reading it: found once,
     // so an edit of one asks no other feature.
     private val onFirst: Map<FeatureId, List<Feature>> by lazy {
-        val firsts = part.features.filter { it.solvedFirstHere }.mapTo(HashSet()) { it.id }
-        HashMap<FeatureId, MutableList<Feature>>().also { on ->
+        val firsts = part.features.filter { it.solvedFirstHere }.mapTo(LinkedHashSet()) { it.id }
+        LinkedHashMap<FeatureId, MutableList<Feature>>().also { on ->
             part.features.forEach { feature ->
                 feature.builtOn(links).filter(firsts::contains).forEach { on.getOrPut(it, ::ArrayList) += feature }
             }
@@ -3272,7 +3277,7 @@ private class Whole(
     private fun madeFrom(run: PartEvaluator.Run, first: FeatureId): List<FeatureId>? {
         if (part.feature(first).suppressed || run.part.feature(first).suppressed || first in run.solving.links) return null
         val through = ArrayDeque(listOf(first))
-        val reached = hashSetOf(first)
+        val reached = linkedSetOf(first)
         val steps = ArrayList<FeatureId>()
         while (through.isNotEmpty()) {
             for (builder in onFirst[through.removeFirst()].orEmpty()) {
@@ -3305,7 +3310,7 @@ private class Whole(
 private fun firstsWithin(part: Part, elements: List<ElementId>): List<FeatureId> = if (elements.isEmpty()) {
     emptyList()
 } else {
-    val within = elements.flatMapTo(HashSet()) { part.within(it) }
+    val within = elements.flatMapTo(LinkedHashSet()) { part.within(it) }
     part.features.filter { it.solvedFirstHere && it.element in within }.map { it.id }
 }
 
@@ -3417,9 +3422,9 @@ private fun Ledger.loopsOf(ordered: ScopeOrder, run: PartEvaluator.Run) = ordere
  * reads ([Builds.COMES_AFTER]) reads what it changes, which is told by the volumes ([Later]), so is not among them.
  */
 private fun ScopeOrder.neededBy(after: List<OrderStep>, run: PartEvaluator.Run): Map<FeatureId, List<FeatureId>> {
-    val neededBy = HashMap<FeatureId, MutableList<FeatureId>>()
+    val neededBy = LinkedHashMap<FeatureId, MutableList<FeatureId>>()
     // An element taken in reads what the element its instances are of makes.
-    val included = after.mapNotNullTo(HashSet()) { (it as? OrderStep.Include)?.element }
+    val included = after.mapNotNullTo(LinkedHashSet()) { (it as? OrderStep.Include)?.element }
     run.instancesOf.forEach { (source, instances) ->
         instances.filter { it in included }.forEach { neededBy.getOrPut(FeatureId(source.value), ::ArrayList) += FeatureId(it.value) }
     }
@@ -3480,7 +3485,7 @@ private fun carriedAt(run: PartEvaluator.Run, feature: FeatureId, lent: Boolean)
     // Gone through whole already, the part is looked through once more for the steps made from it, through sketches.
     val builtOn = run.part.features.associate { it.id to it.builtOn(run.links) }
     val through = ArrayDeque(listOf(feature))
-    val reached = hashSetOf(feature)
+    val reached = linkedSetOf(feature)
     val steps = ArrayList<Feature>()
     while (through.isNotEmpty()) {
         val on = through.removeFirst()
@@ -3600,7 +3605,7 @@ internal class Computed(
         val scope = feature.scope.takeIf { feature.definition.operation != null && feature.definition.operation != Operation.NewBody }
             ?: return this
         val standing = resolution.decisions.filter { it.body in there }
-        val decided = standing.mapTo(HashSet()) { it.body }
+        val decided = standing.mapTo(LinkedHashSet()) { it.body }
         val keptOut = scope.exclude.filter { it in there && it !in decided && it.creator != feature.id }
             .map { TargetDecision(it, TargetReason.EXCLUDED) }
         if (keptOut.isEmpty() && standing.size == resolution.decisions.size) return this
@@ -3623,10 +3628,10 @@ internal class Computed(
      * named as none of that volume was [before], nor any of the volume it acted with.
      */
     fun namingAmong(before: Map<BodyId, Volume>): Computed {
-        val own = tool?.faces?.mapTo(HashSet()) { it.name } ?: return this
+        val own = tool?.faces?.mapTo(LinkedHashSet()) { it.name } ?: return this
         // Names are the same where a solid stands and where it is placed.
         val split = bodies.any { (id, volume) ->
-            val had = before[id]?.solid?.faces.orEmpty().mapTo(HashSet()) { it.name }
+            val had = before[id]?.solid?.faces.orEmpty().mapTo(LinkedHashSet()) { it.name }
             volume.solid.faces.any { it.name !in had && it.name !in own }
         }
         if (!split) return this
@@ -3743,7 +3748,7 @@ private class Ledger(val lineage: Lineage, from: Ledger? = null, copying: Boolea
     private val scripts: MutableMap<FeatureId, Script> = from.carried(copying) { it.scripts }
     private val handles: MutableMap<FeatureId, List<ScriptHandle>> = from.carried(copying) { it.handles }
     val problems: MutableList<Problem> = from?.problems?.let { if (copying) ArrayList(it) else CarriedList(it) } ?: ArrayList()
-    val used: MutableSet<String> = from?.used?.let { if (copying) HashSet(it) else CarriedSet(it) } ?: HashSet()
+    val used: MutableSet<String> = from?.used?.let { if (copying) LinkedHashSet(it) else CarriedSet(it) } ?: LinkedHashSet()
     val order: MutableList<FeatureId> = from?.order?.let { if (copying) ArrayList(it) else CarriedList(it) } ?: ArrayList()
     val elementBodies: MutableMap<ElementId, Map<BodyId, Volume>> = from.carried(copying) { it.elementBodies }
     private val featureBodies: MutableMap<FeatureId, Map<BodyId, Volume>> = from.carried(copying) { it.featureBodies }
@@ -4098,7 +4103,7 @@ private class Scope(
  */
 private fun scopeOf(part: Part, shared: List<Parameter>): Scope {
     val (ofDocument, documentProblems) = parameterValues(shared, ParameterScope.DOCUMENT)
-    val own = part.parameters.mapTo(HashSet()) { it.name }
+    val own = part.parameters.mapTo(LinkedHashSet()) { it.name }
     val (inScope, partProblems) = parameterValues(part.parameters, ParameterScope.PART, ofDocument - own)
     val collisions = shared.filter { it.name in own }.map {
         Problem(
@@ -4199,11 +4204,11 @@ private fun forkedBlend(
 ): Body {
     val own = definition.forks.filter { !it.linked }.mapNotNull { fork -> body.shellAt(fork.at)?.let { fork to it } }
         .distinctBy { it.second }
-    val apart = own.flatMap { (_, shell) -> shell.flatMap { it.edges } }.toHashSet()
+    val apart = own.flatMap { (_, shell) -> shell.flatMap { it.edges } }.toCollection(LinkedHashSet())
     val rest = blendedEdges(definition, id, body).filter { it !in apart }
     var result = if (rest.isEmpty()) body else blend(body, rest, sizeAt(null))
     for ((fork, _) in own) {
-        val shell = result.shellAt(fork.at)?.flatMap { it.edges }?.toHashSet() ?: continue
+        val shell = result.shellAt(fork.at)?.flatMap { it.edges }?.toCollection(LinkedHashSet()) ?: continue
         val its = blendedEdges(definition, id, result).filter { it in shell }
         if (its.isNotEmpty()) result = blend(result, its, sizeAt(fork.at))
     }
@@ -4250,7 +4255,7 @@ internal fun blendedEdges(definition: BlendFeature, id: BodyId, body: Body): Lis
     return body.keptOrCarried(BlendedEdgesOf(definition)) {
         val names = definition.edges.flatMap { listOf(FaceName(it.first.value), FaceName(it.second.value)) } +
             definition.faces.map { FaceName(it.value) }
-        val read = body.facesAnsweringAny(names).flatMapTo(HashSet()) { body.facesBeside(it) + it }
+        val read = body.facesAnsweringAny(names).flatMapTo(LinkedHashSet()) { body.facesBeside(it) + it }
         edgesNamed(definition, body) to read
     }
 }
@@ -4502,8 +4507,8 @@ internal var unitedPairsTried = 0L
 private class Sweeps(private val tolerance: Tolerance) {
     private data class Key(val profile: Profile, val start: Frame, val distance: Double, val named: String)
 
-    private val last = HashMap<String, Map<Key, Body>>()
-    private val now = HashMap<String, HashMap<Key, Body>>()
+    private val last = LinkedHashMap<String, Map<Key, Body>>()
+    private val now = LinkedHashMap<String, LinkedHashMap<Key, Body>>()
 
     /** How many regions were swept anew rather than kept. */
     var made = 0L
@@ -4519,7 +4524,7 @@ private class Sweeps(private val tolerance: Tolerance) {
         val key = Key(profile, start, abs(distance), named)
         val result = last[name]?.get(key)?.let { Outcome.Done(it) }
             ?: Solids.extrude(profile, start, abs(distance), named, tolerance).also { made++ }
-        if (result is Outcome.Done) now.getOrPut(name, ::HashMap)[key] = result.value
+        if (result is Outcome.Done) now.getOrPut(name) { LinkedHashMap() }[key] = result.value
         return result
     }
 

@@ -108,7 +108,7 @@ internal class Blend(
     val size: Double,
     val second: Double = size,
 ) {
-    val sideFaces: Set<FaceName> = sides.flatMapTo(HashSet()) { it.first + it.second }
+    val sideFaces: Set<FaceName> = sides.flatMapTo(LinkedHashSet()) { it.first + it.second }
 
     /**
      * Whether it rounds or cuts an edge of [under], so was made after it: it has a face of that one for a side, while
@@ -121,7 +121,7 @@ internal class Blend(
  * The blends of [body]: its chains of fillets, and its chamfers; with why either could not be read, where it could not.
  * One pass over its faces.
  */
-private fun blendsOf(body: Body, tolerance: Tolerance): Pair<List<Blend>, List<String>> {
+internal fun blendsOf(body: Body, tolerance: Tolerance): Pair<List<Blend>, List<String>> {
     // Work dropped on the way is no failure to read them: it stays dropped.
     val rounds = runCatching { Rounds.withSwept(body, tolerance) }.onFailure { if (it is DroppedException) throw it }
     val cuts = runCatching { Chamfers.of(body, tolerance) }.onFailure { if (it is DroppedException) throw it }
@@ -130,7 +130,7 @@ private fun blendsOf(body: Body, tolerance: Tolerance): Pair<List<Blend>, List<S
     }
     val chamfers = cuts.getOrNull().orEmpty().map { cut ->
         val (first, second) = cut.first().distances
-        Blend(cut.flatMapTo(HashSet()) { it.faces }, cut.map { it.first to it.second }, BlendShape.CHAMFER, first, second)
+        Blend(cut.flatMapTo(LinkedHashSet()) { it.faces }, cut.map { it.first to it.second }, BlendShape.CHAMFER, first, second)
     }
     val unread = listOfNotNull(
         rounds.exceptionOrNull()?.let { "its fillets stay as the file has them: the engine failed (${it.message})" },
@@ -144,13 +144,13 @@ private fun blendsOf(body: Body, tolerance: Tolerance): Pair<List<Blend>, List<S
  * over are, by a count of those left under each, so the order costs the links between them, not the blends cubed.
  */
 private fun underFirst(blends: List<Blend>): List<Blend> {
-    val bySide = HashMap<FaceName, MutableList<Blend>>()
+    val bySide = LinkedHashMap<FaceName, MutableList<Blend>>()
     blends.forEach { blend -> blend.sideFaces.forEach { bySide.getOrPut(it) { ArrayList() } += blend } }
     // Each blend's blends lying over it: those with one of its faces for a side.
     val over = blends.associateWith { under ->
         under.faces.flatMap { bySide[it].orEmpty() }.filter { it !== under && it.liesOver(under) }.distinct()
     }
-    val waiting = HashMap<Blend, Int>()
+    val waiting = LinkedHashMap<Blend, Int>()
     over.values.forEach { above -> above.forEach { waiting[it] = (waiting[it] ?: 0) + 1 } }
     val ready = ArrayDeque(blends.filter { (waiting[it] ?: 0) == 0 })
     val order = ArrayList<Blend>(blends.size)
@@ -164,7 +164,7 @@ private fun underFirst(blends: List<Blend>): List<Blend> {
         }
     }
     // Blends laid over each other both ways round, as no file makes, go after the rest in the order they were read.
-    return order + blends.filter { it !in order.toHashSet() }
+    return order + blends.filter { it !in order.toCollection(LinkedHashSet()) }
 }
 
 /**
@@ -211,7 +211,7 @@ internal fun sizeOf(radius: Double, near: Double): Double = (0..MOST_PLACES).asS
 
 /** The first of [base], "[base] 2", "[base] 3" and on that none of [taken] is. */
 private fun freeName(base: String, taken: Collection<String>): String {
-    val names = taken.toHashSet()
+    val names = taken.toCollection(LinkedHashSet())
     return generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base $it" }.first { it !in names }
 }
 

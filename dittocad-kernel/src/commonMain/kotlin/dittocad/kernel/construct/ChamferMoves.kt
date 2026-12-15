@@ -302,7 +302,7 @@ object ChamferMoves {
             if (picked in found) found else listOf(picked) + found
         }
         work?.let { it.faces += candidates.size }
-        val held = pieces.toHashSet()
+        val held = pieces.toCollection(LinkedHashSet())
         val around = pieces.flatMap { piece ->
             acrossOf(piece, neighbours).filter { it.second !in held }.map { (coedge, other) -> Beside(piece, coedge, other) }
         }
@@ -576,8 +576,8 @@ object ChamferMoves {
         val work: WedgeWork,
     ) {
         private val picked = shape.pieces.first()
-        private val names = shape.pieces.mapTo(HashSet()) { it.name }
-        private val beside = (shape.firsts + shape.seconds).mapTo(HashSet()) { it.name }
+        private val names = shape.pieces.mapTo(LinkedHashSet()) { it.name }
+        private val beside = (shape.firsts + shape.seconds).mapTo(LinkedHashSet()) { it.name }
         private val scale = (1.0 - distance / shape.closesAt).let { if (it * shape.size <= fine.linear) 0.0 else it }
         private val movedSurface = picked.surface.offset(distance * (if (picked.forward) 1.0 else -1.0))
         private val tag = { role: String -> FaceName("${picked.name}$MARK$role") }
@@ -740,7 +740,7 @@ object ChamferMoves {
          * the open, and shows, says that something stands where the wedge was to pass.
          */
         private fun finished(made: Body): Body {
-            val own = body.faces.mapTo(HashSet()) { it.name }
+            val own = body.faces.mapTo(LinkedHashSet()) { it.name }
             val answering = made.faces.flatMap { face -> face.origins.filter { it in own } }.groupingBy { it }.eachCount()
             val renamed = made.faces.map { face ->
                 val from = face.origins.filter { it in own }
@@ -791,7 +791,7 @@ object ChamferMoves {
                     face to Face(face.surface, face.forward, face.loops, name, setOf(name))
                 }
             }
-            val gone = names - over.values.mapTo(HashSet()) { it.name }
+            val gone = names - over.values.mapTo(LinkedHashSet()) { it.name }
             val first = renamed.minByOrNull { it.second.name } ?: return emptyMap()
             return renamed.associate { (face, named) ->
                 face to

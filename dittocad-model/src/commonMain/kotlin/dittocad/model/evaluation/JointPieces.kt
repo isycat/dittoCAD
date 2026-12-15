@@ -41,7 +41,7 @@ internal class JointPieces private constructor(
 
     // [piece], solved where its joints are numbered by their places among [joints], numbered as the pieces are.
     private fun numbered(piece: Piece, by: (Int) -> Int): Piece =
-        if (gone.isEmpty()) piece else Piece(piece.parts, piece.joints.map(by), piece.solved, piece.redundant.mapTo(HashSet(), by))
+        if (gone.isEmpty()) piece else Piece(piece.parts, piece.joints.map(by), piece.solved, piece.redundant.mapTo(LinkedHashSet(), by))
 
     /**
      * The placing [previous] of a document carried on to [document], that document with only the parts [moved] placed
@@ -52,12 +52,12 @@ internal class JointPieces private constructor(
     fun placedAgain(document: Document, made: Made, previous: Joined, moved: Set<PartId>): Joined? {
         if (document.joints !== joints && document.joints != joints) return null
         val again = moved.mapNotNull(pieceOf::get).distinct()
-        val changes = HashMap<PartId, Transform?>()
+        val changes = LinkedHashMap<PartId, Transform?>()
         for (part in moved) changes[part] = Joining.placementOf(document, part).takeIf { part in document.partsById }
-        val pieces = HashMap<PartId, Piece>()
+        val pieces = LinkedHashMap<PartId, Piece>()
         var freedom = previous.freedom
-        val motions = HashMap<PartId, List<Motion>?>()
-        val redundant = HashSet(previous.redundant)
+        val motions = LinkedHashMap<PartId, List<Motion>?>()
+        val redundant = LinkedHashSet(previous.redundant)
         for (was in again) {
             val relations = JointHolds(made).let { holds ->
                 was.joints.map(::placeOf).flatMap { index ->
@@ -112,12 +112,12 @@ internal class JointPieces private constructor(
             touched += piece
             groups += piece.parts to relationsOf(piece)
         }
-        val pieces = HashMap<PartId, Piece>()
+        val pieces = LinkedHashMap<PartId, Piece>()
         for ((parts, related) in groups) {
             val piece = solved(document, parts, related, holding) ?: return null
             piece.parts.forEach { pieces[it] = piece }
         }
-        val wasRedundant = touched.flatMapTo(HashSet()) { piece -> piece.redundant.filterNot { it in this.gone }.map(::placeOf) }
+        val wasRedundant = touched.flatMapTo(LinkedHashSet()) { piece -> piece.redundant.filterNot { it in this.gone }.map(::placeOf) }
         val parting = Parting(gone, taken, holding, wasRedundant, if (toldIn(document, gone) == null) joints.size else 0)
         return after.carriedWithout(document, previous, parting, touched, pieces).takeIf { holds.problems.isEmpty() }
     }
@@ -157,7 +157,7 @@ internal class JointPieces private constructor(
     private fun heldWithout(document: Document, touched: List<Piece>, groups: List<Pair<Set<PartId>, List<Pair<Int, Relation>>>>): PartId? {
         val holding = held ?: return null
         if (pieceOf[holding]?.let { it !in touched } == true || groups.any { holding in it.first }) return holding
-        val joined = groups.flatMapTo(HashSet()) { it.first }
+        val joined = groups.flatMapTo(LinkedHashSet()) { it.first }
         for ((part, piece) in pieceOf) if (piece !in touched) joined += part
         return joined.minByOrNull { document.partPlaces[it] ?: Int.MAX_VALUE }
     }
@@ -170,7 +170,7 @@ internal class JointPieces private constructor(
         // Where the joint at [place] before stands now; null where it was taken away.
         fun now(place: Int): Int? = if (taken.holds(place)) null else place - taken.before(place)
 
-        fun renumber(joints: Collection<Int>): Set<Int> = joints.mapNotNullTo(HashSet(), ::now)
+        fun renumber(joints: Collection<Int>): Set<Int> = joints.mapNotNullTo(LinkedHashSet(), ::now)
     }
 
     /**
@@ -186,8 +186,8 @@ internal class JointPieces private constructor(
         pieces: Map<PartId, Piece>,
     ): Joined {
         val gone = parting.gone
-        val changes = HashMap<PartId, Transform?>()
-        val motions = HashMap<PartId, List<Motion>?>()
+        val changes = LinkedHashMap<PartId, Transform?>()
+        val motions = LinkedHashMap<PartId, List<Motion>?>()
         var freedom = previous.freedom
         for (was in touched) {
             freedom -= was.solved.freedom
@@ -204,7 +204,7 @@ internal class JointPieces private constructor(
             freedom += piece.solved.freedom
         }
         val numbered = solvedAgain.associateWith { numbered(it, ::numberOf) }
-        val edits = HashMap<PartId, Piece?>()
+        val edits = LinkedHashMap<PartId, Piece?>()
         for (piece in touched) piece.parts.forEach { edits[it] = null }
         for ((part, piece) in pieces) edits[part] = numbered.getValue(piece)
         val problems = previous.problems.entries.mapNotNull { (at, problem) -> parting.now(at)?.let { it to problem } }.toMap()
@@ -221,7 +221,7 @@ internal class JointPieces private constructor(
     companion object {
         /** [relations] parted into pieces: the parts each relates to one another, with the relations among them. */
         private fun piecesOf(relations: List<Pair<Int, Relation>>): List<Pair<Set<PartId>, List<Pair<Int, Relation>>>> {
-            val sets = HashMap<PartId, PartId>()
+            val sets = LinkedHashMap<PartId, PartId>()
             fun of(part: PartId): PartId {
                 var at = part
                 while (sets.getOrPut(at) { at } != at) at = sets.getValue(at)
@@ -253,16 +253,16 @@ internal class JointPieces private constructor(
             problems: Map<Int, Problem>,
         ): Joined? {
             val pieces = piecesOf(relations)
-            val joined = pieces.flatMapTo(HashSet()) { it.first }
+            val joined = pieces.flatMapTo(LinkedHashSet()) { it.first }
             val held = grounded.map { PartId(it.value) }.firstOrNull { it in joined }
-            val pieceOf = HashMap<PartId, Piece>()
+            val pieceOf = LinkedHashMap<PartId, Piece>()
             for ((parts, related) in pieces) {
                 val piece = solved(document, parts, related, held, start) ?: return null
                 piece.parts.forEach { pieceOf[it] = piece }
             }
             val placements = LinkedHashMap(start)
-            val motions = HashMap<PartId, List<Motion>>()
-            val redundant = HashSet<Int>()
+            val motions = LinkedHashMap<PartId, List<Motion>>()
+            val redundant = LinkedHashSet<Int>()
             var freedom = 0
             for (piece in pieceOf.values.distinct()) {
                 piece.solved.placements.forEach { (part, at) -> placements[PartId(part.value)] = at }

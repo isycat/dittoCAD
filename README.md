@@ -105,6 +105,8 @@ Fast rounds while working, with the Gradle daemon (not `--no-daemon`): the first
 ./gradlew lint                                   every module, after a one-file change: about 3 to 7 s
 ./gradlew :dittocad-ui:ktlintCheck :dittocad-ui:detekt    one module's lint: about 2 to 5 s
 ./gradlew :dittocad-ui:jvmCheck                  one module's lint and JVM tests
+tools/kernel-loop.sh run <sample> <out>          a kernel change compiled, put in a warm JVM, and a sample of corpus
+                                                 cases made with it: seconds (tools/face-move-corpus/README.md)
 tools/check.sh                                   before a push, in the cloud: the modules this branch changed, those that
                                                  use them, and the kernel gate and face recount for kernel code
 tools/check.sh --full                            everything; the daily check of dev

@@ -33,7 +33,7 @@ internal object ChamferedSlabs {
             val wallSide = if (face in chamfer.first) chamfer.second else chamfer.first
             wallSide.map { it to chamfer.faces.first() }
         }.toMap()
-        val cut = Heals.deleteFaces(body, chamfers.flatMapTo(HashSet()) { it.faces }, tolerance).orNull()
+        val cut = Heals.deleteFaces(body, chamfers.flatMapTo(LinkedHashSet()) { it.faces }, tolerance).orNull()
             ?.let { sharp -> SweptVolumes.movedOrNull(sharp, face, distance, tolerance) }
             ?.let { slab -> cutAgain(slab, face, walls.keys, size, tolerance) }
         return cut?.let { named(it, walls) }?.takeIf { BodyCheck.soundSince(it, listOf(body), fine) }

@@ -49,8 +49,8 @@ internal class RenumberedLists<K>(private val base: Map<K, List<Int>>, private v
      */
     fun without(key: K, others: Collection<K>): RenumberedLists<K> {
         val places = base[key] ?: return this
-        val taken = places.toHashSet()
-        val changes = HashMap<K, List<Int>?>()
+        val taken = places.toCollection(LinkedHashSet())
+        val changes = LinkedHashMap<K, List<Int>?>()
         changes[key] = null
         for (other in others) {
             if (other !=

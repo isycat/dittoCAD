@@ -40,9 +40,9 @@ object EmbeddedDocument {
 
     /** The hash of the solids of [file], as [GEOMETRY] records it. */
     fun geometryHash(file: StepFile): String {
-        val hashes = HashMap<Int, String>()
+        val hashes = LinkedHashMap<Int, String>()
         val solids = file.ofTypes(SOLIDS)
-        return SHA256 + sha256(solids.joinToString(",") { hashOf(it, file, hashes, HashSet()) }.encodeToByteArray())
+        return SHA256 + sha256(solids.joinToString(",") { hashOf(it, file, hashes, LinkedHashSet()) }.encodeToByteArray())
     }
 
     /** The document embedded in [file], current or changed, or null when it holds none. */

@@ -56,10 +56,10 @@ internal object StepStyles {
     fun attributesOf(styling: StepEntity): List<StepValue> = styling.attributes(STYLING.last(styling::has))
 
     fun of(file: StepFile): Map<Int, Colour> {
-        val colours = HashMap<Int, Colour>()
+        val colours = LinkedHashMap<Int, Colour>()
         stylings(file).forEach { styling ->
             val (_, styles, item) = attributesOf(styling)
-            val colour = styles.items().firstNotNullOfOrNull { colourIn(file, it, HashSet()) } ?: return@forEach
+            val colour = styles.items().firstNotNullOfOrNull { colourIn(file, it, LinkedHashSet()) } ?: return@forEach
             (item as? StepValue.Reference)?.let { colours[it.id] = colour }
         }
         return colours
@@ -106,7 +106,7 @@ internal object StepStyles {
      */
     fun write(writer: StepWriter, styled: List<Pair<String, Colour>>, context: String) {
         if (styled.isEmpty()) return
-        val styles = HashMap<Colour, String>()
+        val styles = LinkedHashMap<Colour, String>()
         val items = styled.map { (item, colour) ->
             val style = styles.getOrPut(colour) {
                 val rgb = writer.add(

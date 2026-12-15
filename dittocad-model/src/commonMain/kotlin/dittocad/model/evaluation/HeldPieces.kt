@@ -58,7 +58,7 @@ class HeldPieces private constructor(
         ): HeldPieces {
             val changed = before?.read?.changedIn(document, parameters, made)
             if (before != null && changed != null) return before.again(document, parameters, made, changed, answer)
-            val pieces = HashMap<PartId, Piece>()
+            val pieces = LinkedHashMap<PartId, Piece>()
             for (joint in document.joints) {
                 for (end in listOf(joint.a.part, joint.b.part)) {
                     if (end in pieces) continue
@@ -70,8 +70,8 @@ class HeldPieces private constructor(
             return HeldPieces(
                 Read(document, parameters, made),
                 pieces,
-                all.filterTo(HashSet(), ::stops),
-                all.filterTo(HashSet(), Piece::copied),
+                all.filterTo(LinkedHashSet(), ::stops),
+                all.filterTo(LinkedHashSet(), Piece::copied),
             )
                 .also { it.piecesAsked = all.size }
         }
@@ -91,10 +91,10 @@ class HeldPieces private constructor(
         changed: Set<PartId>,
         answer: (PartId) -> Piece,
     ): HeldPieces {
-        val gone = changed.mapNotNullTo(HashSet(), pieceOf::get)
+        val gone = changed.mapNotNullTo(LinkedHashSet(), pieceOf::get)
         if (gone.isEmpty()) return HeldPieces(Read(document, parameters, made), pieceOf, blocked, copied)
         val again = LinkedHashSet<PartId>().also { parts -> gone.forEach { parts += it.parts } }
-        val changes = HashMap<PartId, Piece?>()
+        val changes = LinkedHashMap<PartId, Piece?>()
         val added = ArrayList<Piece>()
         for (part in again) {
             if (part in changes) continue

@@ -91,7 +91,7 @@ private class Following(
     }
 
     /** The points of each surface asked for at each pair of parameters: a patch's rim is mostly its neighbours'. */
-    private val points = HashMap<Pair<Surface, Vec2>, Vec3>()
+    private val points = LinkedHashMap<Pair<Surface, Vec2>, Vec3>()
 
     private fun pointOf(surface: Surface, uv: Vec2): Vec3 = points.getOrPut(surface to uv) { surface.point(uv) }
 

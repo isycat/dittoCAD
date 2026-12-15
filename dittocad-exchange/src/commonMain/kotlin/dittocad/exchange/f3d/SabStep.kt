@@ -103,7 +103,7 @@ private class Cursor(private val values: List<SabValue>, private var at: Int = 0
 /** One body written: every record it refers to, each once, into a STEP file of its own. */
 private class BodyWriting(private val file: SabFile, private val unit: Double, private val placement: Placement) {
     private val w = StepWriter()
-    private val written = HashMap<Int, String>()
+    private val written = LinkedHashMap<Int, String>()
     private var tolerance = 0.0
 
     private fun record(index: Int): SabRecord = file[index] ?: unread("record $index is referred to and missing")

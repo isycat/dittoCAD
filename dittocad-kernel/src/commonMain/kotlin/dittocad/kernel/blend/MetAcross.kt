@@ -34,7 +34,7 @@ internal class MetAcross(private val body: Body, private val made: Set<FaceName>
     }
 
     // Corners fall in cells a tolerance wide: one within a tolerance of another lies in its cell or a neighbour.
-    private val cells = HashMap<Triple<Long, Long, Long>, MutableList<Vertex>>()
+    private val cells = LinkedHashMap<Triple<Long, Long, Long>, MutableList<Vertex>>()
 
     private fun cellOf(v: Vertex): Triple<Long, Long, Long> = v.position.let { Triple(cell(it.x), cell(it.y), cell(it.z)) }
 
@@ -97,7 +97,7 @@ internal class MetAcross(private val body: Body, private val made: Set<FaceName>
 
     private val welded: Boolean = pieces.isNotEmpty() || moved.isNotEmpty()
 
-    private val edges = HashMap<Edge, Coedge?>()
+    private val edges = LinkedHashMap<Edge, Coedge?>()
     private val keptEdges = ArrayList<Edge>()
 
     /** [edge] between the corners it now has, as one of the edges kept, or null where it has no length. */
@@ -194,7 +194,7 @@ internal class MetAcross(private val body: Body, private val made: Set<FaceName>
             it.size == 2 && it[0] !== it[1] && coincident(it[0], it[1], tolerance) &&
                 it[0].forward == it[1].forward
         }
-        val group = HashMap<Face, MutableSet<Face>>()
+        val group = LinkedHashMap<Face, MutableSet<Face>>()
         pairs.forEach { (a, b) ->
             val joint = (group[a].orEmpty() + group[b].orEmpty() + setOf(a, b)).toMutableSet()
             joint.forEach { group[it] = joint }
@@ -207,7 +207,7 @@ internal class MetAcross(private val body: Body, private val made: Set<FaceName>
         val group = groupsOf(faces.filter { it.name in made })
         if (group.isEmpty()) return faces
         val simplifier = Simplifier(tolerance)
-        val done = HashSet<Face>()
+        val done = LinkedHashSet<Face>()
         return faces.flatMap { face ->
             val members = group[face] ?: return@flatMap listOf(face)
             if (face in done) return@flatMap emptyList()

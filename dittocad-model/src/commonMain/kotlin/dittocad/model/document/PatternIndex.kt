@@ -35,7 +35,7 @@ internal class PatternIndex private constructor(
     fun sourcePlaces(part: PartId): List<Int> = sourcesOf[part].orEmpty().mapNotNull(::placeOf)
 
     /** The copies of the patterns not gone, each read as it is asked for. */
-    fun copyParts(): Set<PartId> = patternOf.keys.filterTo(HashSet(), ::holds)
+    fun copyParts(): Set<PartId> = patternOf.keys.filterTo(LinkedHashSet(), ::holds)
 
     /** These with copy [part] taken out of its pattern, those after it there one sooner. */
     fun withoutCopy(part: PartId): PatternIndex {
@@ -57,13 +57,13 @@ internal class PatternIndex private constructor(
 
     companion object {
         fun of(patterns: List<PartPattern>): PatternIndex {
-            val patternOf = HashMap<PartId, Int>()
-            val copyAt = HashMap<Int, Map<PartId, Int>>()
-            val sourcesOf = HashMap<PartId, MutableList<Int>>()
+            val patternOf = LinkedHashMap<PartId, Int>()
+            val copyAt = LinkedHashMap<Int, Map<PartId, Int>>()
+            val sourcesOf = LinkedHashMap<PartId, MutableList<Int>>()
             var copies = 0
             var alone = true
             patterns.forEachIndexed { number, pattern ->
-                val places = HashMap<PartId, Int>()
+                val places = LinkedHashMap<PartId, Int>()
                 pattern.copies.forEachIndexed { at, copy ->
                     if (patternOf.containsKey(copy.part)) alone = false else patternOf[copy.part] = number
                     places[copy.part] = at

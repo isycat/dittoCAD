@@ -78,7 +78,7 @@ internal class Reimprint(
     private val moved = surfaces.keys
 
     /** How far each moved face moved, measured once: every rim edge's run-out reads it. */
-    private val movedFar = HashMap<Face, Double>()
+    private val movedFar = LinkedHashMap<Face, Double>()
 
     init {
         ReimprintWork.runs++
@@ -129,7 +129,7 @@ internal class Reimprint(
 
     /** Every face sharing a vertex with a moved face, the moved faces among them. */
     private fun ring(): Set<Face> {
-        val corners = moved.flatMapTo(HashSet()) { face -> face.edges.flatMap { listOf(it.startVertex, it.endVertex) } }
+        val corners = moved.flatMapTo(LinkedHashSet()) { face -> face.edges.flatMap { listOf(it.startVertex, it.endVertex) } }
         return body.faces.filterTo(LinkedHashSet()) { face ->
             face in moved ||
                 face.edges.any { it.startVertex in corners || it.endVertex in corners }
@@ -203,10 +203,10 @@ internal class Reimprint(
      * the next tick mark's ceiling along a ring's wall, is no part of it.
      */
     private fun flushBeside(cluster: Set<Face>): Set<Face> {
-        val cornersOf = { face: Face -> face.edges.flatMapTo(HashSet()) { listOf(it.startVertex, it.endVertex) } }
+        val cornersOf = { face: Face -> face.edges.flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) } }
         val nearCorners = cluster.associateWith(cornersOf)
-        val clusterCorners = nearCorners.values.flatMapTo(HashSet()) { it }
-        val reachedAt = HashMap<Vertex, Boolean>()
+        val clusterCorners = nearCorners.values.flatMapTo(LinkedHashSet()) { it }
+        val reachedAt = LinkedHashMap<Vertex, Boolean>()
         return body.faces.filterTo(LinkedHashSet()) { face ->
             // A face with no edges, as a bearing's ball, has no corner to touch the cluster by, nor an edge to judge it at.
             face !in cluster && face.edges.isNotEmpty() && cluster.any { near ->
@@ -259,7 +259,7 @@ internal class Reimprint(
         val reached = LinkedHashSet<Face>()
 
         /** Each piece's edge, made once: the cells are walked on it and the faces made of it. */
-        private val edgeOf = HashMap<Piece, Edge>()
+        private val edgeOf = LinkedHashMap<Piece, Edge>()
 
         /** Whether old edges' ways are held along their curves first ([admissible]); set by each [result]. */
         private var loose = false
@@ -522,7 +522,7 @@ internal class Reimprint(
             if (a.faces.any { it in moved } || b.faces.any { it in moved }) return emptySet()
             return a.faces.flatMap { face -> face.loops.flatMap { it.coedges } }
                 .filter { use -> facesOf.getValue(use.edge).any { it in b.faces } && (at == null || liesOn(use.edge, at)) }
-                .mapNotNullTo(HashSet()) { use ->
+                .mapNotNullTo(LinkedHashSet()) { use ->
                     val middle = use.edge.midpoint
                     val t = curve.parameter(middle)
                     if (curve.point(t).distanceTo(middle) > tol) return@mapNotNullTo null
@@ -588,7 +588,7 @@ internal class Reimprint(
         private val chosen = LinkedHashSet<Cell>()
 
         /** The piece each cell taken past the seeds was reached across by its own face, or null where another face wanted it. */
-        private val entries = HashMap<Cell, Piece?>()
+        private val entries = LinkedHashMap<Cell, Piece?>()
 
         /** Each piece's uses by the cells [taken] holds: its sheet and the way it runs it, +1 along the piece, -1 against. */
         private fun usesOf(piece: Piece, taken: (Cell) -> Boolean = { it in chosen }): List<Pair<Sheet, Int>> =
@@ -791,7 +791,7 @@ internal class Reimprint(
                 owned.map { (region, loops, owners) ->
                     val face = owners.first()
                     // Every piece answers to what the face answered to, so what finds the face by name finds its pieces.
-                    val origins = owners.drop(1).flatMapTo(HashSet()) { it.origins } + face.origins
+                    val origins = owners.drop(1).flatMapTo(LinkedHashSet()) { it.origins } + face.origins
                     val whole = shares.getValue(face) == 1
                     when {
                         whole || face in moved -> Face(sheet.surface, sheet.forward, loops, face.name, origins)
@@ -824,7 +824,7 @@ internal class Reimprint(
          * surface it did not meet before, as a Boolean names a piece by the other solid's faces that cut it.
          */
         private fun cuttersOf(face: Face, sheet: Sheet, region: List<List<Dart>>): List<FaceName> {
-            val met = face.edges.flatMapTo(HashSet()) { facesOf.getValue(it) }
+            val met = face.edges.flatMapTo(LinkedHashSet()) { facesOf.getValue(it) }
             return region.flatten().mapNotNull { it.piece }.flatMap { piece -> piece.others(sheet).filter { it.faces.none(met::contains) } }
                 .flatMap { it.faces }.map { it.name }
         }
@@ -873,7 +873,7 @@ internal class Reimprint(
         private fun edgeOf(piece: Piece): Edge = edgeOf.getOrPut(piece) { Edge(piece.curve, piece.t0, piece.t1, piece.v0, piece.v1) }
 
         /** The rim pieces' own edges, for walking cells on: each a stretch of its rim edge. */
-        private val rimEdgeOf = HashMap<RimPiece, Edge>()
+        private val rimEdgeOf = LinkedHashMap<RimPiece, Edge>()
 
         private inner class Sheet(val surface: Surface, val forward: Boolean) {
             val faces = ArrayList<Face>()
@@ -885,7 +885,7 @@ internal class Reimprint(
             }.distinct().filter { edge -> facesOf.getValue(edge).any { it !in cluster } }
             val rimPieces = ArrayList<RimPiece>()
             var cells: List<Cell> = emptyList()
-            private val cellOfDart = HashMap<Pair<Piece, Int>, Cell>()
+            private val cellOfDart = LinkedHashMap<Pair<Piece, Int>, Cell>()
             private val tracer = RegionTracer(surface, forward, tolerance)
 
             fun cellOf(piece: Piece, way: Int): Cell? = cellOfDart[piece to way]
@@ -914,7 +914,7 @@ internal class Reimprint(
              */
             fun orbits(darts: List<Dart>): List<List<Dart>>? {
                 val next = nextOf(darts) ?: return null
-                val seen = HashSet<Dart>()
+                val seen = LinkedHashSet<Dart>()
                 val orbits = ArrayList<List<Dart>>()
                 for (dart in darts) {
                     if (dart in seen) continue
@@ -934,7 +934,7 @@ internal class Reimprint(
             /** Each of [darts] with the one after it round its cell; null where two leave a corner alike. */
             private fun nextOf(darts: List<Dart>): Map<Dart, Dart>? {
                 val leaving = darts.groupBy { it.from }
-                val next = HashMap<Dart, Dart>()
+                val next = LinkedHashMap<Dart, Dart>()
                 for (dart in darts) {
                     val frame = frameAt(dart.to.position)
                     val back = angle(frame, dart.arriving())
@@ -1099,11 +1099,11 @@ internal fun reimprinted(body: Body, face: Face, by: Vec3, tolerance: Tolerance)
     // would be made anew between it and a face it parts from is made so, as the move of it alone makes it ([ShiftMove]).
     val carried = carriedWith(body, face, by, worked)
     // A face in pieces on one surface, as a flank cut where two roots cross, moves whole: every piece touching it goes too.
-    val anew = carried.anew.mapTo(HashSet()) { it.face }
+    val anew = carried.anew.mapTo(LinkedHashSet()) { it.face }
     val pieces = LinkedHashSet(listOf(face) + carried.whole)
     var grew = true
     while (grew) {
-        val corners = pieces.flatMapTo(HashSet()) { piece -> piece.edges.flatMap { listOf(it.startVertex, it.endVertex) } }
+        val corners = pieces.flatMapTo(LinkedHashSet()) { piece -> piece.edges.flatMap { listOf(it.startVertex, it.endVertex) } }
         grew = pieces.addAll(
             body.faces.filter { other ->
                 other.forward == face.forward && other.edges.any { it.startVertex in corners || it.endVertex in corners } &&
@@ -1123,7 +1123,7 @@ internal fun reimprinted(body: Body, face: Face, by: Vec3, tolerance: Tolerance)
         }
     }
     if (parted) return null
-    val shift = ShiftMove(pieces.mapTo(HashSet()) { it.name }, by, worked, body.bounds.size.length, anew = carried.anew)
+    val shift = ShiftMove(pieces.mapTo(LinkedHashSet()) { it.name }, by, worked, body.bounds.size.length, anew = carried.anew)
     val remade = body.facesCalledAny(anew)
     // A round that cannot be made anew leaves the move refused as it was; one that turns inside out is not a face this
     // arrangement can keep facing as it did.

@@ -36,18 +36,18 @@ internal class EdgeFlips(
     private val facesAt: Map<Vertex, List<Face>> = facesAtVertices(body)
 
     /** Where an edge's end goes: keyed by the edge and the vertex it ended at. */
-    private val endsAt = HashMap<Pair<Edge, Vertex>, Vertex>()
+    private val endsAt = LinkedHashMap<Pair<Edge, Vertex>, Vertex>()
 
     /** The coedges each new edge is used by, by the coedge each comes after in its loop. */
-    private val after = HashMap<Coedge, Coedge>()
+    private val after = LinkedHashMap<Coedge, Coedge>()
 
     /** The edges made, each on no curve yet: a line between its corners until a [Resurfacing] finds where its faces meet. */
-    val made: Set<Edge> get() = after.values.mapTo(HashSet()) { it.edge }
+    val made: Set<Edge> get() = after.values.mapTo(LinkedHashSet()) { it.edge }
 
     fun result(): Body {
         flips.forEach(::flip)
         val gone = flips.toSet()
-        val made = HashMap<Edge, Edge>()
+        val made = LinkedHashMap<Edge, Edge>()
         val rebuilt = { edge: Edge ->
             made.getOrPut(edge) {
                 val start = endsAt[edge to edge.startVertex] ?: edge.startVertex

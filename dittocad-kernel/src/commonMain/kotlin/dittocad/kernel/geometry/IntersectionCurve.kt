@@ -597,7 +597,7 @@ class IntersectionCurve internal constructor(
 
     /** A search along [axis] for the extremes that reach past the highest and lowest points found yet ([outermost]). */
     private inner class Outermost(private val axis: Vec3) {
-        private val levels = HashMap<Double, Double>()
+        private val levels = LinkedHashMap<Double, Double>()
         private var most = Double.NEGATIVE_INFINITY
         private var least = Double.POSITIVE_INFINITY
 

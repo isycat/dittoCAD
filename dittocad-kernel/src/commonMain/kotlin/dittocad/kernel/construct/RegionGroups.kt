@@ -24,7 +24,7 @@ fun Regions.found(corners: List<Vec2>, curves: List<Drawn>, frame: Frame, memory
     val drawing = DrawingParts(corners, curves, pieces.map(::boxOf), margin)
     val last = memory?.seen.orEmpty()
     val seen = drawing.parts().map { part -> drawing.cutOf(part, memory, last[part.first()]) }
-    memory?.seen = seen.associateByTo(HashMap()) { it.cut.curves.first() }
+    memory?.seen = seen.associateByTo(LinkedHashMap()) { it.cut.curves.first() }
     val cuts = seen.map { it.cut }
     val cut = joined(corners, cuts)
     // Whether two pieces still meet is asked within the size of all the pieces cut, as for the drawing whole.
@@ -88,7 +88,7 @@ private class DrawingParts(val corners: List<Vec2>, val curves: List<Drawn>, val
         val loose = looseWithin(low, high)
         if (memory != null && last != null && unchanged(part, loose, last)) return last.also { memory.cuts.keep(it.key, it.cut.found) }
         memory?.let { it.groupsKeyed++ }
-        val own = (part.flatMapTo(HashSet()) { ends[it] } + loose).sorted()
+        val own = (part.flatMapTo(LinkedHashSet()) { ends[it] } + loose).sorted()
         val local = own.withIndex().associate { (index, corner) -> corner to index }
         val key = GroupKey(own.map(corners::get), part.map { renumbered(curves[it], local::getValue) }, margin)
         return SeenPart(

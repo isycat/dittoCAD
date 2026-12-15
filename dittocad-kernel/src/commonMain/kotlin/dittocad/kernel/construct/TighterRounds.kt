@@ -12,11 +12,11 @@ import kotlin.math.abs
  * after the other, the later would have to take off a round the earlier has already eased into.
  */
 internal fun onTighter(groups: List<List<Round>>, body: Body, tolerance: Tolerance): List<List<Round>> {
-    val tighter = HashMap<FaceName, Double?>()
+    val tighter = LinkedHashMap<FaceName, Double?>()
     val under = groups.map { group ->
         val radius = group.first().radius
         val inside = { side: FaceName -> RoundReading.roundOf(body, side, tolerance)?.takeUnless { it.arc.convex }?.radius }
-        group.flatMap { it.sides.first + it.sides.second }.filterTo(HashSet()) { side ->
+        group.flatMap { it.sides.first + it.sides.second }.filterTo(LinkedHashSet()) { side ->
             (tighter.getOrPut(side) { inside(side) } ?: Double.POSITIVE_INFINITY) < radius - tolerance.linear
         }
     }

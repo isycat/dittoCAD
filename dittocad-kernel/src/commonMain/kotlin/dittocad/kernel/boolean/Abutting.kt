@@ -82,7 +82,7 @@ private class Abutting(solids: List<Body>, private val tolerance: Tolerance) {
     /** The walls the solids share, each face in one at most; null where a face is in more. */
     private fun walls(): List<Wall>? {
         val found = faces.indices.groupBy { at ->
-            faces[at].edges.flatMapTo(HashSet(), ::endsOf)
+            faces[at].edges.flatMapTo(LinkedHashSet(), ::endsOf)
             // A whole face, a ball's or a ring's, has no edge and is no wall two solids share.
         }.filterKeys { it.isNotEmpty() }.values.filter { it.size > 1 }.flatMap { alike ->
             alike.flatMapIndexed { at, wall ->
@@ -138,7 +138,7 @@ private class Abutting(solids: List<Body>, private val tolerance: Tolerance) {
         val worked = cut.all { inOnePiece(members[it]) } &&
             apart.none { (edge, round) -> round.size != 2 || rootOf(round[0]) == rootOf(round[1]) || sameSide(round[0], round[1], edge) }
         if (worked) {
-            val joined = walls.flatMapTo(HashSet()) { wall -> wall.runs.flatMap { it.toList() } }
+            val joined = walls.flatMapTo(LinkedHashSet()) { wall -> wall.runs.flatMap { it.toList() } }
             val own = (firstOf[turn] until firstOf[turn + 1]).filter { standing[it] && faces[it].edges.any(joined::contains) }
             // Solids that meet along an edge only are parted there, and every face of the result is made anew ([separateAtSharedEdges]).
             val anew = if (apart.isEmpty()) cut.map { members[it].first() } + own else (0 until firstOf[turn + 1]).filter { standing[it] }
@@ -170,9 +170,9 @@ private class Abutting(solids: List<Body>, private val tolerance: Tolerance) {
 
     /** Whether [pieces], faces of one merged face, still meet one another along edges, all of them. */
     private fun inOnePiece(pieces: List<Int>): Boolean {
-        val reached = hashSetOf(pieces.first())
+        val reached = linkedSetOf(pieces.first())
         val next = ArrayDeque(reached)
-        val own = pieces.toHashSet()
+        val own = pieces.toCollection(LinkedHashSet())
         while (next.isNotEmpty()) {
             faces[next.removeFirst()].edges.flatMap(::along).filter { it in own && reached.add(it) }.forEach(next::add)
         }
@@ -190,10 +190,10 @@ private class Abutting(solids: List<Body>, private val tolerance: Tolerance) {
 
 /** The edges and corners that solids sharing walls come to have in common: each stands for all it was joined with. */
 private class Shared {
-    private val edges = HashMap<Edge, Edge>()
-    private val runs = HashMap<Edge, List<Edge>>()
-    private val corners = HashMap<Vertex, Vertex>()
-    private val made = HashMap<Edge, Edge>()
+    private val edges = LinkedHashMap<Edge, Edge>()
+    private val runs = LinkedHashMap<Edge, List<Edge>>()
+    private val corners = LinkedHashMap<Vertex, Vertex>()
+    private val made = LinkedHashMap<Edge, Edge>()
 
     private fun edgeFor(edge: Edge): Edge = edges[edge]?.takeIf { it !== edge }?.let(::edgeFor)?.also { edges[edge] = it } ?: edge
 

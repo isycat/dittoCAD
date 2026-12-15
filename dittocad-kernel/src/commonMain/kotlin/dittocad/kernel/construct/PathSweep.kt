@@ -51,9 +51,9 @@ internal class PathSweep(
     private val sections: List<Frame> =
         (legs.map(Leg::before) + listOfNotNull(legs.last().motion(1.0).takeUnless { course.closed })).map(frame::transformed)
 
-    private val vertices = HashMap<Pair<Vec2, Int>, Vertex>()
-    private val sectionEdges = HashMap<Pair<ProfilePiece, Int>, Edge>()
-    private val rails = HashMap<Pair<Vec2, Int>, Edge>()
+    private val vertices = LinkedHashMap<Pair<Vec2, Int>, Vertex>()
+    private val sectionEdges = LinkedHashMap<Pair<ProfilePiece, Int>, Edge>()
+    private val rails = LinkedHashMap<Pair<Vec2, Int>, Edge>()
 
     fun build(profile: Profile): Body {
         val loops = profile.loops.mapIndexed { index, loop -> piecesOf(loop, index) }
@@ -110,7 +110,7 @@ internal class PathSweep(
                 },
             ),
             first.name,
-            faces.flatMapTo(HashSet()) { it.origins },
+            faces.flatMapTo(LinkedHashSet()) { it.origins },
         )
     }
 

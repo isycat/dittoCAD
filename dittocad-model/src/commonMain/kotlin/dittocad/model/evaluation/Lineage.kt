@@ -18,7 +18,7 @@ internal class Lineage(private val steps: Steps) {
     var base = 0
         private set
 
-    var changed: MutableSet<BodyId>? = HashSet()
+    var changed: MutableSet<BodyId>? = LinkedHashSet()
         private set
 
     /**
@@ -38,7 +38,7 @@ internal class Lineage(private val steps: Steps) {
     /** Stands as [other] does, each going on apart from there. */
     fun take(other: Lineage) {
         base = other.base
-        changed = other.changed?.let(::HashSet)
+        changed = other.changed?.let(::LinkedHashSet)
     }
 
     /** Whether a step taken up again applies as in its turn, this [pinned] ([asInTurnOf]). */
@@ -64,7 +64,7 @@ internal class Lineage(private val steps: Steps) {
         val wasBase = base
         val wasChanged = this.changed
         base = last.from
-        this.changed = HashSet(changed)
+        this.changed = LinkedHashSet(changed)
         inTurn = pinned
         return apply().also {
             inTurn = false
@@ -86,7 +86,7 @@ internal class Lineage(private val steps: Steps) {
     fun appliedInTurn(step: OrderStep, leads: Leads, from: Int, touched: () -> Set<BodyId>, fresh: () -> Int): Int {
         val turn = fresh()
         val now = touched()
-        turns += Turn(step, base, turn, HashSet(changed.orEmpty()), leads.on(turn, fresh), now)
+        turns += Turn(step, base, turn, LinkedHashSet(changed.orEmpty()), leads.on(turn, fresh), now)
         val to = fresh()
         steps.went(from, to, now)
         return to
@@ -155,16 +155,16 @@ internal class Steps {
     // A state but the first: the state it was made from, the volumes touched on the way and how far it lies from the first.
     private class Made(val from: Int, val touched: Set<BodyId>, val depth: Int)
 
-    private val last = HashMap<OrderStep, Applied>()
+    private val last = LinkedHashMap<OrderStep, Applied>()
 
     /** How many states [between] walked through, over this one's life: the few between the two asked of. */
     var walked = 0
         private set
 
-    private val made = HashMap<Int, Made>()
+    private val made = LinkedHashMap<Int, Made>()
 
     // The state each step's result last taken up in its turn led to ([Lineage.held]), kept with the way to it.
-    private val tookUp = HashMap<OrderStep, Int>()
+    private val tookUp = LinkedHashMap<OrderStep, Int>()
 
     /**
      * [step] was last taken up in its turn ([Lineage.appliedInTurn]), its result leading to state [to]: kept, with the
@@ -191,7 +191,7 @@ internal class Steps {
      * The volumes that may differ between states [a] and [b]: those touched on the way between them; null where not known.
      */
     fun between(a: Int, b: Int): Set<BodyId>? {
-        val differ = HashSet<BodyId>()
+        val differ = LinkedHashSet<BodyId>()
         var one = a
         var other = b
         while (one != other) {
@@ -231,7 +231,7 @@ internal class Steps {
             last.keys.retainAll(stands)
             tookUp.keys.retainAll(stands)
         }
-        val wanted = HashSet<Int>()
+        val wanted = LinkedHashSet<Int>()
         last.values.map { listOf(it.from, it.to) }.plus(tookUp.values.map(::listOf)).forEach { states ->
             states.forEach { start ->
                 generateSequence(start) { made[it]?.from }.takeWhile { it != FIRST && wanted.add(it) }.count()

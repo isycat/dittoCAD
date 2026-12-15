@@ -83,7 +83,7 @@ internal object MeshPatch {
     fun of(face: Face, rims: List<List<Vec3>>, old: FaceMesh, oldRims: List<List<Vec3>>, fill: Fill): FaceMesh? {
         val laid = old.laid?.on(face) ?: return null
         val stood = oldRims.indices.associateBy { oldRims[it] }
-        val now = rims.toHashSet()
+        val now = rims.toCollection(LinkedHashSet())
         val gone = oldRims.indices.filterNot { oldRims[it] in now }.map { laid.loops[it] }
         val come = rims.filterNot { it in stood }.map { rim -> laid.chart.laidNear(rim, laid.middle)?.let { Come(rim, it) } }
         if (null in gone || null in come) return null
@@ -170,7 +170,7 @@ internal object MeshPatch {
          * came after them. Null where a loop that came passes through a point left [standing].
          */
         private fun places(standing: List<Pair<Int, Int>>): Map<Vec2, Int>? {
-            val places = HashMap<Vec2, Int>()
+            val places = LinkedHashMap<Vec2, Int>()
             standing.forEach { (a, b) -> listOf(a, b).forEach { places[flat[it]] = it } }
             val apart = under.flatten().withIndex().all { (k, p) -> places.put(p, old.positions.size + k) == null }
             return places.takeIf { apart }
@@ -185,8 +185,8 @@ internal object MeshPatch {
             if (firstCrossing(outlines) != null) return null
             // The triangles made wind in the chart as the old mesh's do.
             val turned = area(flat, old.triangles, out.indexOf(true)) < 0
-            val rimmed = (standing + ringed(come.map { it.rim.size }, old.positions.size)).mapTo(HashSet(), ::key)
-            val closes = { made: Made -> onceUsed(made.corners.asList()).mapTo(HashSet(), ::key) == rimmed }
+            val rimmed = (standing + ringed(come.map { it.rim.size }, old.positions.size)).mapTo(LinkedHashSet(), ::key)
+            val closes = { made: Made -> onceUsed(made.corners.asList()).mapTo(LinkedHashSet(), ::key) == rimmed }
             return triangulated(places, outlines, standing, turned)?.takeIf(closes)
         }
 

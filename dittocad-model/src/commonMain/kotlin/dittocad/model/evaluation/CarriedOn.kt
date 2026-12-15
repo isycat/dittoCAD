@@ -9,10 +9,10 @@ package dittocad.model.evaluation
  */
 internal class CarriedMap<K, V : Any>(internal val base: Map<K, V>) : AbstractMutableMap<K, V>() {
     // Keys of the base given another value, each in its place.
-    private val replaced = HashMap<K, V>()
+    private val replaced = LinkedHashMap<K, V>()
 
     // Keys of the base taken away; one put again after is in [added].
-    private val gone = HashSet<K>()
+    private val gone = LinkedHashSet<K>()
 
     // Keys the base does not hold, or holds but took away first, in the order they came.
     private val added = LinkedHashMap<K, V>()
@@ -32,7 +32,7 @@ internal class CarriedMap<K, V : Any>(internal val base: Map<K, V>) : AbstractMu
     internal val after: Map<K, V> get() = added
 
     /** Every key it gave another value than [base] has, took away or added. */
-    internal fun changedKeys(): Set<K> = HashSet<K>().also { into ->
+    internal fun changedKeys(): Set<K> = LinkedHashSet<K>().also { into ->
         into += replaced.keys
         into += gone
         into += added.keys
@@ -146,7 +146,7 @@ internal class CarriedList<T>(private val base: List<T>) : AbstractMutableList<T
 
 /** A set that begins as [base], which it never changes, and keeps what is added to it apart ([CarriedMap]). */
 internal class CarriedSet<T>(private val base: Set<T>) : AbstractMutableSet<T>() {
-    private val added = HashSet<T>()
+    private val added = LinkedHashSet<T>()
 
     /** Adds to [target] what was added to [base]. */
     internal fun addedInto(target: MutableSet<T>) {
@@ -271,7 +271,7 @@ private fun <K, V : Any> Map<K, V>.changedKeysSince(earlier: Map<K, V>): Set<K>?
     val mine = carriedChain()
     val theirs = earlier.carriedChain()
     val common = mine.firstOrNull { map -> theirs.any { it === map } } ?: return null
-    val keys = HashSet<K>()
+    val keys = LinkedHashSet<K>()
     for (chain in listOf(mine, theirs)) {
         for (map in chain) {
             if (map === common) break

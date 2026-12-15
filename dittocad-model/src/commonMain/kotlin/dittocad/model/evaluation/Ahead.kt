@@ -160,7 +160,7 @@ internal object Ahead {
      */
     fun meeting(waiting: List<Chain>, met: List<Map<FeatureId, Set<FeatureId>>>): List<List<Int>> {
         val group = IntArray(waiting.size) { it }
-        val firstToMeet = HashMap<FeatureId, Int>()
+        val firstToMeet = LinkedHashMap<FeatureId, Int>()
         waiting.forEachIndexed { index, chain ->
             chain.steps.flatMap { met[index][it.id].orEmpty() }.forEach { maker ->
                 firstToMeet[maker]?.let { group.join(it, index) } ?: firstToMeet.put(maker, index)
@@ -175,7 +175,7 @@ internal object Ahead {
      * which may wait for it in order. A script that only makes a volume of its own changes none.
      */
     private fun leftToOrder(live: List<Feature>, makers: (Feature) -> List<FeatureId>): Set<FeatureId> {
-        val left = HashSet<FeatureId>()
+        val left = LinkedHashSet<FeatureId>()
         var changed = false
         live.forEach { feature ->
             val reading = feature.reads(makers) + feature.definition.sketchesRead
@@ -236,7 +236,7 @@ internal object Ahead {
             }
         }
         val all = solids.map { it.box }.reduceOrNull(Aabb::union)
-        val through = chains.map { chain -> chain.steps.filter { runsThrough(it, part) }.mapTo(HashSet()) { it.id } }
+        val through = chains.map { chain -> chain.steps.filter { runsThrough(it, part) }.mapTo(LinkedHashSet()) { it.id } }
         val group = IntArray(chains.size) { it }
         chains.forEachIndexed { index, chain ->
             chain.steps.filter { it.scope?.mode == TargetMode.INFERRED }.forEach { step ->
@@ -287,7 +287,7 @@ internal object Ahead {
      * [elements] they lie in; one that [waits], as [Chain.waits] tells.
      */
     fun together(part: Part, steps: List<Feature>, elements: Set<ElementId> = emptySet(), waits: Boolean = false): Chain {
-        val sketches = HashSet<FeatureId>()
+        val sketches = LinkedHashSet<FeatureId>()
         val reading = ArrayDeque(steps.flatMap { it.definition.sketchesRead })
         while (reading.isNotEmpty()) {
             val sketch = reading.removeFirst()
@@ -295,7 +295,7 @@ internal object Ahead {
         }
         // Its steps and the sketches they read, in the part's order: found among them, never among all the part's features.
         val held = (steps + sketches.mapNotNull(part::featureOrNull)).distinctBy { it.id }.sortedBy { part.featurePlaces[it.id] }
-        val own = steps.mapTo(HashSet()) { it.id }
+        val own = steps.mapTo(LinkedHashSet()) { it.id }
         val chain = part.copy(features = held, elements = part.elements.filter { it.id in elements })
         return Chain(held.filter { it.id in own }, chain, waits)
     }

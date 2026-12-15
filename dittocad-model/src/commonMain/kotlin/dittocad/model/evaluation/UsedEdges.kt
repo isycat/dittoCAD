@@ -207,7 +207,7 @@ fun SketchDefinition.using(edges: List<Pair<UsedEdge, Edge>>, frame: Frame): Usi
             else -> listOf(Triple(used, null, place))
         }
     }
-    val points = HashMap<Pair<Long, Long>, SketchPointId>()
+    val points = LinkedHashMap<Pair<Long, Long>, SketchPointId>()
 
     // A point at [at], or the one already made there, so curves meeting at a corner share it.
     fun SketchDefinition.pointAt(at: Vec2): Pair<SketchDefinition, SketchPointId> {

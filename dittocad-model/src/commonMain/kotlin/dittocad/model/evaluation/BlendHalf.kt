@@ -53,8 +53,8 @@ fun Evaluation.blendHalves(blend: FeatureId, definition: BlendFeature): List<Ble
 private fun keyOf(shells: List<List<Face>>, index: Int, blend: FeatureId, body: BodyId): FaceReference? {
     val shell = shells[index]
     val others = shells.filterIndexed { other, _ -> other != index }
-    val otherBases = others.flatMapTo(HashSet()) { other -> other.map { baseOf(it.name) } }
-    val otherNames = others.flatMapTo(HashSet()) { other -> other.map { it.name.value } }
+    val otherBases = others.flatMapTo(LinkedHashSet()) { other -> other.map { baseOf(it.name) } }
+    val otherNames = others.flatMapTo(LinkedHashSet()) { other -> other.map { it.name.value } }
     val bases = shell.map { baseOf(it.name) }.distinct().sortedBy { it.value }.filter { it !in otherBases }
     val names = shell.map { it.name.value }.sorted().filter { it !in otherNames }
     fun cut(name: String) = makerOf(FaceName(name)).let { it != blend && it != body.creator }

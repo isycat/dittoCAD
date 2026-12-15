@@ -108,7 +108,7 @@ internal fun separatePinchedVertices(body: Body): Body {
     val corners = body.faces.flatMap { face ->
         face.loops.flatMap { loop -> loop.coedges.indices.map { loop.coedges[it] to loop.coedges[(it + 1) % loop.coedges.size] } }
     }
-    val renamed = HashMap<EdgeEnd, Vertex>()
+    val renamed = LinkedHashMap<EdgeEnd, Vertex>()
     corners.groupBy { (into, _) -> into.endVertex }.forEach { (vertex, here) ->
         fans(here).drop(1).forEach { fan ->
             val own = Vertex(vertex.position)
@@ -171,7 +171,7 @@ private data class EdgeEnd(val edge: Edge, val start: Boolean)
 /** The ends of edges at one vertex in the fans [corners] join them in, each corner joining an edge's end to the next's start. */
 private fun fans(corners: List<Pair<Coedge, Coedge>>): List<List<EdgeEnd>> {
     val endOf = { use: Coedge, last: Boolean -> EdgeEnd(use.edge, use.forward != last) }
-    val parent = HashMap<EdgeEnd, EdgeEnd>()
+    val parent = LinkedHashMap<EdgeEnd, EdgeEnd>()
     fun root(end: EdgeEnd): EdgeEnd = parent.getOrPut(end) { end }.let { if (it == end) end else root(it) }
     corners.forEach { (into, out) ->
         val (a, b) = root(endOf(into, true)) to root(endOf(out, false))

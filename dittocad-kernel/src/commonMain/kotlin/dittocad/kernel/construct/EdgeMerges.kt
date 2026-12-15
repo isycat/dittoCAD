@@ -31,7 +31,7 @@ internal class EdgeMerges(private val body: Body, private val merges: List<Edge>
     }.toMap()
 
     /** The edge made of each run of edges, by the edges of the run. */
-    private val joined = HashMap<Set<Edge>, Edge>()
+    private val joined = LinkedHashMap<Set<Edge>, Edge>()
 
     /** The edges made that lie between two corners, on no curve yet: where their two faces meet is found for them. */
     val made: Set<Edge> get() = joined.values.filterNot { it.isClosed }.toSet()

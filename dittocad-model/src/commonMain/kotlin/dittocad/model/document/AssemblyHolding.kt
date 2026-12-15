@@ -54,9 +54,9 @@ internal class AssemblyHolding private constructor(
 
         private fun found(parts: List<Part>, assemblies: List<Assembly>): AssemblyHolding {
             // By the ids' text, so no id is boxed for each part.
-            val parentOf = HashMap<String, String?>(assemblies.size * 2)
+            val parentOf = LinkedHashMap<String, String?>(assemblies.size * 2)
             assemblies.forEach { parentOf[it.id.value] = it.parent?.value }
-            val into = HashMap<String, ArrayList<Int>>(assemblies.size * 2)
+            val into = LinkedHashMap<String, ArrayList<Int>>(assemblies.size * 2)
             parts.forEachIndexed { index, part ->
                 // Each assembly holding it, the nearest first; no further than there are assemblies, so a loop of parents ends.
                 var at = part.assembly?.value

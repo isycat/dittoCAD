@@ -108,7 +108,7 @@ object Blends {
             return@outcomeOf (made as? Outcome.Done)?.value ?: overTighterRounds(body, picked, radius, name, tolerance) ?: made.orFail()
         }
         val resized = rounder(body, smooth, radius, tolerance)
-        val rest = (picked - smooth.mapTo(HashSet()) { it.first }).flatMap { edge ->
+        val rest = (picked - smooth.mapTo(LinkedHashSet()) { it.first }).flatMap { edge ->
             body.facesOn(edge).map { it.name }.let { (a, b) -> edgesBetween(resized, a, b) }
         }.distinct()
         if (rest.isEmpty()) return@outcomeOf resized
@@ -122,7 +122,7 @@ object Blends {
      */
     private fun overNarrowFaces(body: Body, picked: List<Edge>, radius: Double, name: String, tolerance: Tolerance): Body? {
         val narrow = narrowFaces(body, picked, radius, tolerance).takeIf { it.isNotEmpty() } ?: return null
-        val healed = Heals.deleteFaces(body, narrow.mapTo(HashSet()) { it.name }, tolerance).orFail()
+        val healed = Heals.deleteFaces(body, narrow.mapTo(LinkedHashSet()) { it.name }, tolerance).orFail()
         val met = narrow.flatMap { face -> beside(body, face, picked).let { (a, b) -> edgesBetween(healed, a.name, b.name) } }
         val rest = picked.filter { edge -> body.facesOn(edge).none { it in narrow } }.flatMap { edge ->
             body.facesOn(edge).map { it.name }.let { (a, b) -> edgesBetween(healed, a, b) }
@@ -139,7 +139,7 @@ object Blends {
     private fun overSmallerRounds(body: Body, picked: List<Edge>, radius: Double, name: String, tolerance: Tolerance): Body? {
         val section = Section.Round(radius)
         // No ball rolls in the corner of an edge whose faces run smoothly into each other: its round is made anew instead.
-        val smooth = smoothOf(body, picked, tolerance).mapTo(HashSet()) { it.first }
+        val smooth = smoothOf(body, picked, tolerance).mapTo(LinkedHashSet()) { it.first }
         val smaller = picked.filter { it !in smooth }.mapNotNull { edge ->
             val users = body.usesOf[edge].orEmpty().takeIf { it.size == 2 } ?: return@mapNotNull null
             body.passedBy(edge, radius, picked, tolerance) { strip ->
@@ -147,7 +147,7 @@ object Blends {
             }?.takeIf { it.smaller }
         }.ifEmpty { return null }
         val sides = picked.map { edge -> body.facesOn(edge).map(Face::name) }
-        val strips = smaller.mapTo(HashSet()) { it.strip.name }
+        val strips = smaller.mapTo(LinkedHashSet()) { it.strip.name }
         val sharp = Rounds.sharpAround(body, strips, tolerance)
         // Where no round beside the strips comes off, the fillets made on what is left would come here again without end.
         if ((sharp as? Outcome.Done)?.value?.chains?.isEmpty() == true) return null
@@ -449,8 +449,8 @@ object Blends {
      * chamfer of two distances by the planes of the chamfers at each corner, each face cut back by its own distance.
      */
     private fun amongPlanes(body: Body, edges: List<Edge>): Boolean {
-        val picked = edges.toHashSet()
-        val ends = edges.flatMapTo(HashSet()) { listOf(it.startVertex, it.endVertex) }
+        val picked = edges.toCollection(LinkedHashSet())
+        val ends = edges.flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) }
         return edges.all { it.curve is Line } && body.faces.all { face ->
             face.surface is Plane || face.edges.none { edge -> edge in picked || edge.startVertex in ends || edge.endVertex in ends }
         }
@@ -575,7 +575,7 @@ private class BlendBuild(
     private val heldJoints: Map<Vertex, Joint> = held.fold(emptyMap()) { all, corner -> all + corner.joints }
 
     /** The chosen edges a blend is swept along: all but those a held ball covers. */
-    private val built = held.flatMapTo(HashSet()) { it.held }.let { covered -> chosen.filter { it !in covered } }
+    private val built = held.flatMapTo(LinkedHashSet()) { it.held }.let { covered -> chosen.filter { it !in covered } }
     private val varyingRims: Map<Edge, VaryingRim> = built.filter {
         (sections.getValue(it) as? Section.Round)?.varies == true && it.curve is Circle && Rim.fits(it, usersOf(it), tolerance)
     }.associateWith(::varyingRim)
@@ -587,7 +587,7 @@ private class BlendBuild(
     }.toSet()
 
     /** Balls rolled along edges between their own two faces, each rolled once however often it is asked for. */
-    private val plainBalls = HashMap<Edge, RollingBall?>()
+    private val plainBalls = LinkedHashMap<Edge, RollingBall?>()
 
     private fun plainBall(edge: Edge): RollingBall? = plainBalls.getOrPut(edge) {
         outcomeOf { RollingBall(edge, usersOf(edge), sections.getValue(edge), name, tolerance) }.orNull()
@@ -627,7 +627,7 @@ private class BlendBuild(
         OverStrip.of(edge, usersOf(edge), uses, tolerance, rolled)?.let { edge to it }
     }.toMap()
     private val buried: Set<Face> =
-        overStrips.values.mapTo(HashSet()) { it.strip } + steps.map { it.face } + passedOver.values.flatMap { it.gone }
+        overStrips.values.mapTo(LinkedHashSet()) { it.strip } + steps.map { it.face } + passedOver.values.flatMap { it.gone }
     private val pastStrips: Map<Edge, Edge> =
         overStrips.entries.associate { (edge, over) -> over.past to edge } + passedOver.values.associate { it.past to it.edge }
     private val balls: Map<Edge, RollingBall> = curved.filter {
@@ -645,7 +645,7 @@ private class BlendBuild(
     private val sweeps: Map<Edge, Sweep> = built
         .filterNot { it in rims || it in curved || it in varying || it in varyingRims || it in overRolls }
         .associateWith(::sweep)
-    private val turns = HashMap<Vertex, List<Turn>>()
+    private val turns = LinkedHashMap<Vertex, List<Turn>>()
 
     /**
      * The turns of the faces round [vertex] there, each loop's use arriving at it and the next, leaving it: found for
@@ -743,7 +743,7 @@ private class BlendBuild(
             steps.flatMap { it.ends }
         // A smooth edge from a corner of the blended edges, as a round's rail on the wall it runs on into, is rolled across
         // there where the run of blended edges turns past a short one.
-        val corners = chosen.flatMapTo(HashSet()) { listOf(it.startVertex, it.endVertex) }
+        val corners = chosen.flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) }
         // A ball handed on at a corner rolls as far as the corner ends it, where it touches the faces there.
         balls.values.forEach { ball ->
             val endsAt = listOf(ball.edge.startVertex, ball.edge.endVertex).filter { it in handed }.associateWith { corner ->
@@ -758,7 +758,7 @@ private class BlendBuild(
         // Each face made anew is kept with what it was made as, so the body made carries the lookups of this one.
         val changing = changing()
         val replaced = replacedAmong(changing)
-        val flat = changing.filter { it.surface is Plane && touched(it) }.mapTo(HashSet()) { it.name }
+        val flat = changing.filter { it.surface is Plane && touched(it) }.mapTo(LinkedHashSet()) { it.name }
         val closed =
             rims.values.filter { it.edge.isClosed }.map(Rim::face) + balls.values.filter { it.edge.isClosed }.map(RollingBall::band) +
                 bands.values.filter { it.edge.isClosed }.map(ChamferBand::band)
@@ -774,7 +774,7 @@ private class BlendBuild(
         val appended = swept + joints.values.flatMap(Joint::corners)
         val blended = MetAcross(
             carriedBody(body, replaced, appended),
-            swept.mapTo(HashSet()) {
+            swept.mapTo(LinkedHashSet()) {
                 it.name
             },
             tolerance,
@@ -1010,7 +1010,7 @@ private class BlendBuild(
         // An edge the blends either side take the whole of, meeting across it, has no length left and is gone ([MetAcross]).
         val met = reEndings.filterValues { abs(it.length) * it.curve.derivative(it.start).length <= tolerance.linear }.keys
         val crowded = spans.filter { (was, now) -> was !in met && now.length <= tolerance.linear }
-        val carried = joints.values.flatMapTo(HashSet()) { joint ->
+        val carried = joints.values.flatMapTo(LinkedHashSet()) { joint ->
             joint.ends.keys + joint.gone + joint.past?.let { it.ends.keys + it.gone }.orEmpty()
         }
         val rimLimits = rims.values.associateWith { it.limit(chosen.toSet(), carried) }

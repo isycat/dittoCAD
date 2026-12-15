@@ -64,9 +64,9 @@ class Solving(
      * [read] gives them for each: each element's own and those of the elements around it.
      */
     fun volumesWithin(part: Part, read: (SnapLink) -> List<BodyId>): Map<ElementId, Set<BodyId>> {
-        val within = HashMap<ElementId, MutableSet<BodyId>>()
+        val within = LinkedHashMap<ElementId, MutableSet<BodyId>>()
         fun reading(element: ElementId?, held: List<SnapLink>) = element?.let { listOf(it) + part.ancestors(it) }.orEmpty()
-            .forEach { scope -> held.forEach { link -> within.getOrPut(scope, ::HashSet) += read(link) } }
+            .forEach { scope -> held.forEach { link -> within.getOrPut(scope) { LinkedHashSet() } += read(link) } }
         elements.forEach { (id, held) -> reading(id, held) }
         links.forEach { (id, held) -> reading(part.featureOrNull(id)?.element, held) }
         return within
@@ -183,17 +183,17 @@ internal class LinkSolver(
 
     /** The elements links put otherwise than this run placed them, found so far: placed anew together. */
     private val placingAnew = ArrayList<Element>()
-    private val placingAnewIds = HashSet<ElementId>()
+    private val placingAnewIds = LinkedHashSet<ElementId>()
 
     /** The features within elements links put otherwise than they are written, found so far: made anew together. */
     private val makingAnew = ArrayList<Feature>()
 
     /** The scopes, null the part's own, left unfinished by what is placed or made anew within them. */
-    private val unfinished = HashSet<ElementId?>()
+    private val unfinished = LinkedHashSet<ElementId?>()
 
     /** The scopes holding a feature to be made anew by what it made, which go on to their end, and the bodies it made. */
-    private val remade = HashSet<ElementId?>()
-    private val stale = HashSet<BodyId>()
+    private val remade = LinkedHashSet<ElementId?>()
+    private val stale = LinkedHashSet<BodyId>()
 
     /**
      * Element [element], to be included among [bodies], the bodies of its scope made so far, and for one within another
@@ -429,7 +429,7 @@ internal class LinkSolver(
         }.keys
         if (apart.isNotEmpty() || elementsApart.isNotEmpty()) throw SolvedPlaceMoved(apart, elementsApart)
         if (met.isEmpty() && placedMet.isEmpty()) return LinksSolved.NONE
-        val held = met.values.flatMapTo(HashSet()) { it.links } + placedMet.values.flatMap { it.second }
+        val held = met.values.flatMapTo(LinkedHashSet()) { it.links } + placedMet.values.flatMap { it.second }
         return LinksSolved(changed, held, solving.placed.filterKeys { it in placedMet }, solving.settable.setBy(met.keys))
     }
 
@@ -545,7 +545,7 @@ internal class RunSoFar(
 ) {
     /** The points of the sketches placed among [bodies], each sketch solved there once as it is first asked. */
     val sketched: SketchPoints by lazy {
-        val solved = HashMap<FeatureId, Pair<Frame, SketchGeometry>?>()
+        val solved = LinkedHashMap<FeatureId, Pair<Frame, SketchGeometry>?>()
         SketchPoints { sketch, point ->
             // A free point off the plane at its height, as the sketch solved it.
             solved.getOrPut(sketch) { sketchOn.of(sketch, bodies) }?.let { (frame, geometry) -> geometry.at(point)?.let(frame::toWorld) }

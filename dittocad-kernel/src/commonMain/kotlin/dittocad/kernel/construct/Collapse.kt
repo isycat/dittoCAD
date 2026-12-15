@@ -54,10 +54,10 @@ internal class Collapse(
             .groupBy({ it.first }, { it.second })
 
     /** Vertices brought to one point: each to the one that stands for it. */
-    private val standIn = HashMap<Vertex, Vertex>()
+    private val standIn = LinkedHashMap<Vertex, Vertex>()
 
     /** Edges shrunk to a point. */
-    private val shrunk = HashSet<Edge>()
+    private val shrunk = LinkedHashSet<Edge>()
 
     /**
      * A fillet's second rail, given up for its first: the rail kept, in the pieces it runs in along the faces beside
@@ -66,37 +66,37 @@ internal class Collapse(
      * way round, the bore of a turntable parted along a seam under its rim's round had its two pieces run end to start
      * in the top's loop, which then did not close (Wabeco).
      */
-    private val rails = HashMap<Edge, Pair<List<Coedge>, Coedge>>()
+    private val rails = LinkedHashMap<Edge, Pair<List<Coedge>, Coedge>>()
 
     /**
      * The further pieces of a rail a face beside the closing one cuts into from one side, as a pocket does that breaks
      * through a wall into the fillet above it: given up with the rail's first piece.
      */
-    private val spared = HashSet<Edge>()
+    private val spared = LinkedHashSet<Edge>()
 
     /**
      * What such a face cut into the closing one, by the piece of the rail before each cut: the closing face's edges
      * with it, which the face that goes on past the rail takes over, a loop of its own with the edges it already had
      * between the two pieces, the pocket's whole rim.
      */
-    private val cuts = HashMap<Edge, List<Coedge>>()
+    private val cuts = LinkedHashMap<Edge, List<Coedge>>()
 
     /**
      * The rails given up of each face that closes as two fillets in one ([closeDouble]): those on its side between
      * the two, by the face that closes.
      */
-    private val between = HashMap<Edge, Face>()
+    private val between = LinkedHashMap<Edge, Face>()
 
     /**
      * The ends a face that closes as a full round shares with the next full round of its run along a rib, as a file
      * writes a rib's round in pieces: the side put back over the rib runs on across them.
      */
-    private val crossings = HashSet<Edge>()
+    private val crossings = LinkedHashSet<Edge>()
 
     fun result(): Body {
         if (closing.isEmpty()) return body
         closing.forEach(::close)
-        val placed = HashMap<Edge, Edge>()
+        val placed = LinkedHashMap<Edge, Edge>()
         val standing = { edge: Edge -> placed.getOrPut(edge) { between(edge) } }
         val faces = body.faces.filterNot { it in closing }.mapNotNull { face ->
             val loops = face.loops.flatMap { loop ->
@@ -316,10 +316,10 @@ internal class Collapse(
             val places = grouped(railsOf(face).map { face.normalAtMiddleOf(it.edge) })
             face.loops.size == 1 && places.size == DOUBLE && fullRound(places)
         }
-        seeds.flatMapTo(HashSet()) { seed ->
+        seeds.flatMapTo(LinkedHashSet()) { seed ->
             val normals = railsOf(seed).filter { it.edge !in touches }.associateWith { seed.normalAtMiddleOf(it.edge) }
             val walls = normals.filter { (_, n) -> normals.values.any { (it dot n) < OPPOSITE - 1.0 } }.keys
-                .flatMapTo(HashSet()) { rail -> facesOf.getValue(rail.edge).filter { it !== seed } }
+                .flatMapTo(LinkedHashSet()) { rail -> facesOf.getValue(rail.edge).filter { it !== seed } }
             generateSequence(setOf(seed)) { found ->
                 val more = found.flatMap { piece ->
                     piece.edges.filterNot { alongRail(piece, it) }.flatMap { edge -> facesOf.getValue(edge) }
@@ -459,9 +459,9 @@ private class SidesBetween(
     }.toMap()
 
     fun result(): List<Face> {
-        val joined = HashMap<Face, Face>()
+        val joined = LinkedHashMap<Face, Face>()
         fun first(face: Face): Face = generateSequence(face) { joined[it] }.last()
-        val seen = HashSet<At>()
+        val seen = LinkedHashSet<At>()
         val made = ArrayList<Pair<Face, Loop>>()
         loops.forEachIndexed { loop, (face, uses) ->
             uses.indices.map { At(loop, it, false) }.filter { uses[it.index].edge !in between }.forEach { start ->
@@ -606,7 +606,7 @@ private fun partedAtTouches(body: Body, closing: Set<Face>, rail: (Face, Edge, M
     }
     val now = body.faces.zip(faces).toMap()
     val was = moved.entries.associate { (old, new) -> new to old }
-    val rest = partedAtTouches(Body(faces, null), closing.mapTo(HashSet()) { now.getValue(it) }) { face, edge, facesOf ->
+    val rest = partedAtTouches(Body(faces, null), closing.mapTo(LinkedHashSet()) { now.getValue(it) }) { face, edge, facesOf ->
         rail(face, was[edge] ?: edge, facesOf)
     }
     return Parted(rest.body, rest.closing, rest.made + nothing, was + rest.was.mapValues { (_, old) -> was[old] ?: old })
@@ -656,7 +656,7 @@ private fun aroundTo(facesOf: Map<Edge, List<Face>>, round: Face, edge: Edge, co
         next.edges.singleOrNull { it !== along && (it.startVertex === corner || it.endVertex === corner) }?.let { it to next }
     }.take(facesOf.size).toList()
     val (last, at) = passed.last()
-    return passed.mapTo(HashSet()) { it.first }.takeIf { facesOf.getValue(last).any { it === side && it !== at } }
+    return passed.mapTo(LinkedHashSet()) { it.first }.takeIf { facesOf.getValue(last).any { it === side && it !== at } }
 }
 
 /** How far apart the normals of a face and a round it touches at a corner may lie. */

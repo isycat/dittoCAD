@@ -3,6 +3,7 @@ package dittocad.kernel
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.Axis2
+import dittocad.kernel.construct.OutwardShells
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
@@ -10,6 +11,7 @@ import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -94,6 +96,31 @@ class ShellTest {
             },
             "the hollow's floor is named after the shell and the face below it",
         )
+    }
+
+    /** Walls grown outward: the body is their hollow, open flush through a flat face that stays; a thickness below nothing is still refused. */
+    @Test
+    fun aBlockOrACylinderShelledOutwardIsTheHollowOfWallsGrownRoundIt() {
+        val open = checkedProperties(OutwardShells.shell(block(), 1.0, setOf(FaceName("box.top")), "s").orThrow()).volume
+        assertNear(42.0 * 32.0 * 21.0 - 40.0 * 30.0 * 20.0, open, what = "walls round a block, open at the top")
+        val closed = checkedProperties(OutwardShells.shell(block(), 1.0, emptySet(), "s").orThrow()).volume
+        assertNear(42.0 * 32.0 * 22.0 - 40.0 * 30.0 * 20.0, closed, what = "walls all round a block")
+        val post = cylinder(10.0, 30.0)
+        val top = post.faces.filter { it.surface is Plane }.maxBy { it.bounds.center.z }
+        val cup = checkedProperties(OutwardShells.shell(post, 1.0, setOf(top.name), "s").orThrow()).volume
+        assertNear(PI * (121.0 * 31.0 - 100.0 * 30.0), cup, what = "a cup round a cylinder")
+        val sleeve = checkedProperties(
+            OutwardShells.shell(
+                post,
+                1.0,
+                post.faces.filter {
+                    it.surface is Plane
+                }.map { it.name }.toSet(),
+                "s",
+            ).orThrow(),
+        ).volume
+        assertNear(PI * (121.0 - 100.0) * 30.0, sleeve, what = "a sleeve round a cylinder, open at both ends")
+        assertIs<Outcome.Failed>(Shells.shell(block(), -1.0, setOf(FaceName("box.top")), "s"))
     }
 
     @Test

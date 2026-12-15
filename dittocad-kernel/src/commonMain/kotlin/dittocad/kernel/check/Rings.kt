@@ -36,7 +36,7 @@ internal class Rings(private val tolerance: Tolerance) {
     fun of(body: Body, fresh: List<Face>? = null, before: List<Body> = emptyList()): Ring? {
         val shellOf = shellsOf(body, fresh)
         // Each face's axis found once, never again for each pair it is asked in.
-        val axes = HashMap<Face, Axis?>()
+        val axes = LinkedHashMap<Face, Axis?>()
         val axis = { face: Face -> axes.getOrPut(face) { axisOf(face.surface) } }
         val pairs = if (fresh == null) {
             val turned = body.faces.filter { axis(it) != null }

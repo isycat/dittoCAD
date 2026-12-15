@@ -36,7 +36,7 @@ internal class BallAnew(
 ) : RoundAnew {
     override val face: FaceName get() = ball.name
 
-    private val between: Set<FaceName> = sides.flatten().mapTo(HashSet()) { it.name }
+    private val between: Set<FaceName> = sides.flatten().mapTo(LinkedHashSet()) { it.name }
 
     private val middle: Vec3 = ball.edges.first().midpoint
 

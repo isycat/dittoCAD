@@ -112,9 +112,9 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
 
     /** The distance the solid's context says its geometry is accurate to, in millimetres: how far a B-spline edge may stray. */
     private var accuracy = 0.0
-    private val vertices = HashMap<Int, Vertex>()
-    private val edges = HashMap<Int, Edge>()
-    private val surfaces = HashMap<Int, StepSwept.Swept>()
+    private val vertices = LinkedHashMap<Int, Vertex>()
+    private val edges = LinkedHashMap<Int, Edge>()
+    private val surfaces = LinkedHashMap<Int, StepSwept.Swept>()
 
     /** The file's solids, in the order it numbers them; a file of none says what it holds instead. */
     private fun solidEntities(): List<StepEntity> {
@@ -131,15 +131,15 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
     }
 
     fun solids(): List<ImportedSolid> {
-        val names = HashSet<String>()
-        val placed = HashSet<String>()
+        val names = LinkedHashSet<String>()
+        val placed = LinkedHashSet<String>()
         return solidEntities().flatMap { solid ->
             useUnitsOf(solid)
             val attributes = solid.attributes()
             val name = attributes[0].label().ifBlank { "solid ${solid.id}" }.let { unique(it, names) }
             val outerShell = file[attributes[1]]
             // One solid's faces go by names apart, its voids' with the rest: each shell counts its faces from the first.
-            val faceNames = HashSet<String>()
+            val faceNames = LinkedHashSet<String>()
             // A shell written with a few faces against the rest is read with all facing alike, and out of what they bound.
             val written = shell(outerShell, name, faceNames, turned = false)
             val outer = facingAlike(written).let { if (it === written) it else facingOut(it) }
@@ -211,10 +211,10 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
     private val colours: Map<Int, Colour> by lazy { StepStyles.of(file) }
 
     /** The colours of each solid's faces the file styles, by the solid's name. */
-    private val faceColours = HashMap<String, MutableMap<FaceName, Colour>>()
+    private val faceColours = LinkedHashMap<String, MutableMap<FaceName, Colour>>()
 
     /** The faces of each solid that could not be read, by the solid's name, each with why. */
-    private val unread = HashMap<String, MutableList<Finding>>()
+    private val unread = LinkedHashMap<String, MutableList<Finding>>()
 
     /**
      * The faces of [shell] that can be read: a face on geometry the kernel cannot hold yet is left out, and said, so the
@@ -269,7 +269,7 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
         return parts(shared, bounded, loops, forward).mapIndexed { half, (surface, partLoops) ->
             // The second of two halves is named after the first.
             val partName = if (half == 0) name else unique("$name.half", names)
-            colour?.let { faceColours.getOrPut(solid) { HashMap() }[FaceName(partName)] = it }
+            colour?.let { faceColours.getOrPut(solid) { LinkedHashMap() }[FaceName(partName)] = it }
             Face(surface, forward, partLoops, FaceName(partName))
         }
     }

@@ -26,7 +26,7 @@ internal class Placements(
     companion object {
         fun of(part: Part, parameters: Map<String, Quantity>): Placements {
             val problems = mutableListOf<Problem>()
-            val frames = HashMap<ElementId?, Transform>()
+            val frames = LinkedHashMap<ElementId?, Transform>()
             frames[null] = Transform.IDENTITY
             // Each element from where what holds it stands, once; the part holds the outermost.
             fun place(element: ElementId?): Transform = frames[element] ?: part.element(checkNotNull(element)).let { held ->

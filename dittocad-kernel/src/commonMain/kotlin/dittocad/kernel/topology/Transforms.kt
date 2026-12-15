@@ -73,9 +73,9 @@ private fun Body.transformed(transform: Transform, like: Body?, boxes: List<Aabb
  * search, 2026-11-24). An edge traced where two faces meet runs on those faces' copies, as it ran on the faces.
  */
 fun Body.unsearched(): Body {
-    val surfaces = HashMap<Surface, Surface>()
+    val surfaces = LinkedHashMap<Surface, Surface>()
     val copyOf = { surface: Surface -> surfaces.getOrPut(surface) { surface.unshared() } }
-    val curves = HashMap<Curve, Curve>()
+    val curves = LinkedHashMap<Curve, Curve>()
     val edgesNow = edges.associateWith { edge ->
         val curve = curves.getOrPut(edge.curve) {
             when (val curve = edge.curve) {
@@ -229,7 +229,7 @@ internal fun Body.used(by: Int) {
  * its faces and kept with its edges: worked out again, the same, when next asked for. A collision search lets go of a part's once no pair left reads it.
  */
 fun Body.letGoOfReads() {
-    val held = HashSet<Forgettable>()
+    val held = LinkedHashSet<Forgettable>()
     heldAtRest(held)
     held.forEach(Forgettable::forget)
 }

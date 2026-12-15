@@ -14,7 +14,7 @@ import dittocad.kernel.topology.reachable
 internal class Neighbours(private val body: Body) {
     /** The edges on the rim of an opening in each face that has one. */
     private val rims: Map<Face, Set<Edge>> = body.faces.filter { it.loops.size > 1 }.associateWith { face ->
-        face.loops.filter { BodyCheck.hole(face, it) }.flatMapTo(HashSet()) { loop -> loop.coedges.map { it.edge } }
+        face.loops.filter { BodyCheck.hole(face, it) }.flatMapTo(LinkedHashSet()) { loop -> loop.coedges.map { it.edge } }
     }
 
     private val users: Map<Edge, List<Face>> =
@@ -35,7 +35,7 @@ internal class Neighbours(private val body: Body) {
      * group left joined to no larger one. A boss's cap goes with its wall, and the far end of a slot with its middle.
      */
     fun withCutOff(taken: Set<Face>): Set<Face> {
-        val stood = taken.flatMapTo(HashSet()) { reachable(it, ::joined) } - taken
+        val stood = taken.flatMapTo(LinkedHashSet()) { reachable(it, ::joined) } - taken
         val groups = generateSequence(stood to emptyList<List<Face>>()) { (left, groups) ->
             left.firstOrNull()?.let { seed -> reachable(seed) { face -> joined(face).filter { it in left } } }
                 ?.let { group -> left - group.toSet() to groups + listOf(group) }

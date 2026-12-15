@@ -151,4 +151,5 @@ internal inline fun <T> about(faces: List<FaceName>, at: () -> Vec3, block: () -
  */
 fun withCause(what: String, cause: String): String = if (wordsOf(cause).all(wordsOf(what)::contains)) what else "$what: $cause"
 
-private fun wordsOf(text: String): Set<String> = text.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filterTo(HashSet()) { it.isNotEmpty() }
+private fun wordsOf(text: String): Set<String> = text.lowercase().split(Regex("[^\\p{L}\\p{N}]+"))
+    .filterTo(LinkedHashSet()) { it.isNotEmpty() }

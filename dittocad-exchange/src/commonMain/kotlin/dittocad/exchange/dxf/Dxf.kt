@@ -115,7 +115,7 @@ object Dxf {
 
     /** Each section's groups, by its name. */
     private fun sections(groups: List<Group>): Map<String, List<Group>> {
-        val sections = HashMap<String, List<Group>>()
+        val sections = LinkedHashMap<String, List<Group>>()
         var at = 0
         while (at < groups.size) {
             val name = groups.getOrNull(at + 1)?.takeIf { groups[at].isMarker("SECTION") && it.code == 2 }

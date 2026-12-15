@@ -49,7 +49,7 @@ object ProjectFiles {
         val assemblies = document.assemblies.associateBy { it.id }
         val names = Names()
         placed.values.forEach { folder -> names.take(folderOfFile(folder.removeSuffix("/")), fileName(folder.removeSuffix("/"))) }
-        val folders = HashMap<AssemblyId, String>()
+        val folders = LinkedHashMap<AssemblyId, String>()
         fun folderOf(id: AssemblyId?): String = id?.let { assembly ->
             folders.getOrPut(assembly) {
                 placed[assembly.value]?.let { return@getOrPut it }
@@ -178,16 +178,16 @@ object ProjectFiles {
 
     /** The names given in each directory, so none is given twice there. */
     private class Names {
-        private val taken = HashMap<String, MutableSet<String>>()
+        private val taken = LinkedHashMap<String, MutableSet<String>>()
 
         /** [name] in [folder] kept as it is, so nothing new is given it. */
         fun take(folder: String, name: String) {
-            taken.getOrPut(folder) { HashSet() } += name
+            taken.getOrPut(folder) { LinkedHashSet() } += name
         }
 
         /** [wanted] in [folder], or with a number after it where that is taken. */
         fun free(folder: String, wanted: String): String {
-            val used = taken.getOrPut(folder) { HashSet() }
+            val used = taken.getOrPut(folder) { LinkedHashSet() }
             val name = generateSequence(1) { it + 1 }.map { if (it == 1) wanted else "$wanted-$it" }.first { it !in used }
             used += name
             return name

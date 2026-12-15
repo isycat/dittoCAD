@@ -55,7 +55,7 @@ internal class OffsetMove(
      * places a corner at either end of it and again for the edge itself, about a dozen times a move of a file's face
      * whose curved neighbours are carried with it, each a nearest point searched for at every one of hundreds of points.
      */
-    private val carriedCurves = HashMap<Carrying, BSplineCurve?>()
+    private val carriedCurves = LinkedHashMap<Carrying, BSplineCurve?>()
 
     /**
      * A curve carried along a surface, the way it faces, so far: the same curve and surface, not ones alike, for each

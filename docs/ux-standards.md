@@ -1456,9 +1456,13 @@ Every file or directory dittoCAD asks for (Open, Save, Save as, Save as project,
 into) is asked by one picker, `FilePicker`, drawn in dittoCAD's own window over everything else, never
 the system's dialog: the same layout, keys and behaviour each time. `NoSystemFileDialogsTest` fails any module that
 uses a system file dialog (AWT's, Swing's, Windows' or a native library's). The browser's app is apart: a page cannot
-read the disk, and the browser hands it a file only through its own file picker or a drop. Its Open lists the files
-kept in the browser and always offers **Choose a file on this computer** (the browser's picker, for the types Open
-takes); a file dropped anywhere on the page answers it, and one of another type is refused saying why. Dropped while
+read the disk, and the browser hands it a file only through its own file picker or a drop. Its Open is a dialog as
+every other: the page dimmed behind it, the title and a close button, Cancel at the foot, Escape closing it. It leads
+with one place for a file from the computer: a dashed area saying **Drop a file here**, the types Open takes under it,
+and **Choose a file on this computer** (the browser's picker, for those types); the area turns the accent colour while
+files are dragged over the page. Under it, the files **kept in this browser**, each with its icon, one click opening
+it; with none kept, that list is left out rather than said to be empty. A file dropped anywhere on the page answers
+Open, and one of another type is refused under the area saying why. Dropped while
 nothing asks, files open as Open opens them, a hint over the page saying so while they are dragged. A file from the
 computer is kept in the browser under its own name, numbered where the name is taken, never over one kept there.
 

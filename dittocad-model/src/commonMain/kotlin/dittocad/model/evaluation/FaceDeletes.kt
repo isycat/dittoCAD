@@ -23,7 +23,7 @@ internal fun Part.deletedFaces(
 ): Map<BodyId, Body> {
     val names = definition.faces.map { FaceName(it.value) }.toSet()
     val deleting = bodies.filterKeys { definition.body == null || it == definition.body }.mapValues { (_, body) ->
-        body.facesAnsweringAny(names).mapTo(HashSet()) { it.name }
+        body.facesAnsweringAny(names).mapTo(LinkedHashSet()) { it.name }
     }.filterValues { it.isNotEmpty() }
     if (deleting.isEmpty()) {
         refuse(

@@ -145,7 +145,7 @@ internal class Reach {
     // Volumes shared among copies, never changed; each body's last place among them found once.
     private class Shared(val bodies: List<Volume>) {
         private val places: Map<Volume, Int> by lazy {
-            HashMap<Volume, Int>(2 * bodies.size).also { places -> bodies.forEachIndexed { place, body -> places[body] = place } }
+            LinkedHashMap<Volume, Int>(2 * bodies.size).also { places -> bodies.forEachIndexed { place, body -> places[body] = place } }
         }
 
         // The last place of [body] that is not [gone]: its last place, else, where it is there more than once, one before.

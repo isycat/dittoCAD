@@ -145,7 +145,8 @@ internal class RollingBall(
     }
 
     /** The ends of the edge where its two faces touch, running on into each other: the fillet narrows to nothing there. */
-    val vanishing: Set<Vertex> = listOf(edge.startVertex, edge.endVertex).filterTo(HashSet()) { end -> !edge.isClosed && vanishes(end) }
+    val vanishing: Set<Vertex> = listOf(edge.startVertex, edge.endVertex)
+        .filterTo(LinkedHashSet()) { end -> !edge.isClosed && vanishes(end) }
 
     /** Whether the two faces touch at [end], running on into each other there. */
     private fun vanishes(end: Vertex): Boolean = touchingAt(first, second, end.position, size, tolerance)

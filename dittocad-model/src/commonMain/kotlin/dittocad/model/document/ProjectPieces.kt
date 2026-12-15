@@ -123,7 +123,7 @@ object ProjectPieces {
     private class Reading(private val source: Source, private val directories: Map<String, String>) {
         val parsed = LinkedHashMap<String, JsonObject>()
         val folders = LinkedHashMap<String, String>()
-        private val whole = HashSet<String>()
+        private val whole = LinkedHashSet<String>()
 
         fun holds(ids: Set<String>) = ids.all { it in folders }
 
@@ -182,7 +182,7 @@ object ProjectPieces {
      * [ProjectFiles.nameOf] gives it. Only directory names are listed; no file is read.
      */
     private fun directoriesOf(source: Source): Map<String, String> {
-        val found = HashMap<String, String>()
+        val found = LinkedHashMap<String, String>()
         fun walk(folder: String) {
             source.list(folder).filter { it.endsWith("/") }.forEach { inner ->
                 ID_IN_NAME.find(inner)?.let { found[it.groupValues[1].uppercase()] = folder + inner }

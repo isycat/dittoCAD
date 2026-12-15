@@ -544,7 +544,7 @@ internal fun BSplineCurve.followed(
     // Each try asks where the move takes points it asked of the tries before, about half of them at the very same
     // parameter, and the raised curve's tries all of them again: each is asked once. A move along a file's B-spline face
     // finds the face's normal at each, a whole search for the nearest point (Voron toolhead: most of a refused move).
-    val asked = HashMap<Double, Vec3>()
+    val asked = LinkedHashMap<Double, Vec3>()
     val once = { t: Double -> asked.getOrPut(t) { move(t) } }
     val inside = kinks.filter { it > from && it < to }.distinct().sorted()
     return kinked(inside).followedAsIs(once, within, ends, endsWithin, inside)

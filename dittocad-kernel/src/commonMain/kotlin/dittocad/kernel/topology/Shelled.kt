@@ -51,7 +51,7 @@ internal class Shelled(
             val still = if (madeBefore.isEmpty()) Asked.NONE else asked
             return Shelled(ids, count, characteristics, troubled, carried || madeBefore.isEmpty(), held, next, still)
         }
-        val made = added.toHashSet()
+        val made = added.toCollection(LinkedHashSet())
         // A patch meeting no face kept is a whole shell: gone, or made anew with a number of its own.
         val (goneRims, goneWhole) = patches(gone, before.facesOf).partition { it.rim.isNotEmpty() }
         val (madeRims, madeWhole) = patches(made, after.facesOf).partition { it.rim.isNotEmpty() }
@@ -89,7 +89,7 @@ internal class Shelled(
     ) {
         val paired = patches.paired
         val numbered = patches.madeWhole.withIndex().associate { (index, patch) -> patch to next + index }
-        val wholeGone = patches.goneWhole.mapTo(HashSet()) { shellOf(it.faces.first()) }
+        val wholeGone = patches.goneWhole.mapTo(LinkedHashSet()) { shellOf(it.faces.first()) }
         val now: Trie<Face, Int> = (paired.entries.map { (was, into) -> into to shellOf(was.faces.first()) } + numbered.toList())
             .fold(ids) { trie, (patch, shell) -> patch.faces.fold(trie) { put, face -> put.put(face, shell) } }
             .let { trie -> gone.filterNot { it in made }.fold(trie) { left, face -> left.remove(face) } }
@@ -131,7 +131,7 @@ internal class Shelled(
         // Each shell's characteristic changed by the faces, edges and corners the patches took out and put in: `F - (L - F)`
         // counts a face twice less its loops. Whole shells gone or made are counted apart.
         private fun changed(): Trie<Int, Int> {
-            val change = HashMap<Int, Int>()
+            val change = LinkedHashMap<Int, Int>()
             val add = { shell: Int, by: Int -> change[shell] = (change[shell] ?: 0) + by }
             val goneFaces = paired.keys.flatMap { it.faces }
             val madeFaces = paired.values.flatMap { it.faces }
@@ -143,9 +143,9 @@ internal class Shelled(
                 after.facesOf[edge]?.firstOrNull()?.let { add(shellNow(it), -1) }
             }
             val counts = { shell: Int -> shell !in wholeGone && shell < next }
-            edges.flatMapTo(HashSet()) { listOf(it.startVertex, it.endVertex) }.forEach { vertex ->
-                before.facesAt[vertex].orEmpty().mapTo(HashSet(), ::shellOf).filter(counts).forEach { add(it, -1) }
-                after.facesAt[vertex].orEmpty().mapTo(HashSet(), ::shellNow).filter(counts).forEach { add(it, 1) }
+            edges.flatMapTo(LinkedHashSet()) { listOf(it.startVertex, it.endVertex) }.forEach { vertex ->
+                before.facesAt[vertex].orEmpty().mapTo(LinkedHashSet(), ::shellOf).filter(counts).forEach { add(it, -1) }
+                after.facesAt[vertex].orEmpty().mapTo(LinkedHashSet(), ::shellNow).filter(counts).forEach { add(it, 1) }
             }
             return change.entries.filter { it.value != 0 }.fold(characteristics) { trie, (shell, by) ->
                 val was = checkNotNull(trie[shell]) { "every shell has its characteristic" }
@@ -205,11 +205,11 @@ internal class Shelled(
 
         // The connected patches of [faces], joined through edges each holds, with the edges each meets others along.
         private fun patches(faces: Set<Face>, across: Map<Edge, List<Face>>): List<Patch> {
-            val seen = HashSet<Face>()
+            val seen = LinkedHashSet<Face>()
             return faces.mapNotNull { seed ->
                 if (!seen.add(seed)) return@mapNotNull null
                 val patch = ArrayList<Face>().apply { add(seed) }
-                val rim = HashSet<Edge>()
+                val rim = LinkedHashSet<Edge>()
                 var next = 0
                 while (next < patch.size) {
                     patch[next++].edges.forEach { edge ->

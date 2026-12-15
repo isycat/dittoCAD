@@ -918,7 +918,7 @@ data class Feature(
 
     // What it reads of other features, worked out once a feature: each evaluation asks it of every feature there is.
     internal val built: List<Pair<Builds, Collection<FeatureId>>> by lazy { buildsWorkedOut() }
-    internal val dependsOn: Set<FeatureId> by lazy { built.flatMapTo(HashSet()) { it.second } - id }
+    internal val dependsOn: Set<FeatureId> by lazy { built.flatMapTo(LinkedHashSet()) { it.second } - id }
 
     // What it reads of the part's other steps but the faces it uses: what it names, the volumes it names, its source.
     internal val readsApart: List<FeatureId> by lazy { with(Ahead) { (dependsOn + volumesNamed() + sourceRead()).toList() } }
@@ -1003,7 +1003,7 @@ data class Part(
 
     /** Each feature's place in [features] by its id, the first of an id. */
     val featurePlaces: Map<FeatureId, Int> by lazy {
-        placesCarried ?: HashMap<FeatureId, Int>(2 * features.size).also { places ->
+        placesCarried ?: LinkedHashMap<FeatureId, Int>(2 * features.size).also { places ->
             for (place in features.indices.reversed()) places[features[place].id] = place
         }
     }
@@ -1017,7 +1017,7 @@ data class Part(
     // makes that leaves every feature's link as it was, so an edit of one feature does not look through every feature.
     @Transient private var copiesCarried: Map<FeatureId, List<FeatureId>>? = null
     internal val linkedCopies: Map<FeatureId, List<FeatureId>> by lazy {
-        copiesCarried ?: HashMap<FeatureId, MutableList<FeatureId>>().also { copies ->
+        copiesCarried ?: LinkedHashMap<FeatureId, MutableList<FeatureId>>().also { copies ->
             for (feature in features) {
                 val source = feature.link?.source?.takeIf { it != feature.id } ?: continue
                 copies.getOrPut(source) { ArrayList() } += feature.id
@@ -1169,7 +1169,7 @@ data class Document(
     val partPlaces: Map<PartId, Int> get() = partPlacesMade.value
 
     @Transient private val partPlacesMade = lazy {
-        placesCarried ?: HashMap<PartId, Int>(2 * parts.size).also { places ->
+        placesCarried ?: LinkedHashMap<PartId, Int>(2 * parts.size).also { places ->
             for (place in parts.indices.reversed()) places[parts[place].id] = place
         }
     }
@@ -1229,7 +1229,7 @@ data class Document(
     val jointsByPart: Map<PartId, List<Int>> get() = jointsByPartMade.value
 
     @Transient private val jointsByPartMade = lazy {
-        jointsCarried?.takeIf { it.first === joints }?.second ?: HashMap<PartId, MutableList<Int>>().also { of ->
+        jointsCarried?.takeIf { it.first === joints }?.second ?: LinkedHashMap<PartId, MutableList<Int>>().also { of ->
             joints.forEachIndexed { index, joint ->
                 listOf(joint.a.part, joint.b.part).distinct().forEach {
                     of.getOrPut(it, ::ArrayList) +=
@@ -1249,7 +1249,7 @@ data class Document(
     val patternOfCopy: Map<PartId, PartPattern> get() = patternOfCopyMade.value
 
     @Transient private val patternOfCopyMade = lazy {
-        patternsCarried?.takeIf { it.first === patterns }?.second ?: HashMap<PartId, PartPattern>().also { of ->
+        patternsCarried?.takeIf { it.first === patterns }?.second ?: LinkedHashMap<PartId, PartPattern>().also { of ->
             patterns.forEach { pattern -> pattern.copies.forEach { of.getOrPut(it.part) { pattern } } }
         }
     }
@@ -1274,7 +1274,7 @@ data class Document(
 
     @Transient private val linkedToMade = lazy {
         linkedToCarried?.let { (byId, linked) -> partsById.changedFrom(byId)?.let { linked.relinked(byId, partsById, it) } }
-            ?: HashMap<PartId, MutableSet<PartId>>().also { of ->
+            ?: LinkedHashMap<PartId, MutableSet<PartId>>().also { of ->
                 for (part in parts) part.link?.source?.let { of.getOrPut(it, ::LinkedHashSet) += part.id }
             }
     }
@@ -1303,7 +1303,7 @@ data class Document(
     @Transient internal var placeIndexCarried: Map<PartId, Int>? = null
 
     internal val placeIndex: Map<PartId, Int> by lazy {
-        placeIndexCarried ?: HashMap<PartId, Int>(2 * places.size).also { index ->
+        placeIndexCarried ?: LinkedHashMap<PartId, Int>(2 * places.size).also { index ->
             for (at in places.indices) index[places[at].part] = at
         }
     }
@@ -1410,7 +1410,7 @@ data class Document(
                 },
             )
         }
-        val partners = held.flatMapTo(HashSet()) { listOf(joints[it].a.part, joints[it].b.part) }
+        val partners = held.flatMapTo(LinkedHashSet()) { listOf(joints[it].a.part, joints[it].b.part) }
         removed.jointsCarried = removed.joints to jointsByPart.withoutPlaces(id, partners)
     }
 
@@ -1559,8 +1559,10 @@ data class Document(
         // regular, its walls' lengths. Version 144 a sketch's points flat or free, in one list; its points and lines held to
         // the model by ordinary links; no space block. Version 145 a parameter's optional min and max. Version 146 a
         // document's overlaps ignored. Version 147 files YAML, never JSON (a JSON file is YAML and reads as before), and a
-        // project's own file saying so; no new kind.
-        const val VERSION = 147
+        // project's own file saying so; no new kind. Version 148 a draft's neutral plane the plane of a flat face it names
+        // (`neutral`), an attribute of the same element; absent, the principal plane as before. Version 149 a shell's
+        // walls going `inward`, `outward` or both, attributes of the same element; absent, inward as before.
+        const val VERSION = 149
 
         /** The overlap warning threshold a document has until it is set: every overlap is warned of. */
         const val NO_THRESHOLD = "0 mm"
@@ -1607,7 +1609,7 @@ private fun Map<PartId, Set<PartId>>.relinked(
     now: Map<PartId, Part>,
     changed: Set<PartId>,
 ): Map<PartId, Set<PartId>> {
-    val edits = HashMap<PartId, Set<PartId>>()
+    val edits = LinkedHashMap<PartId, Set<PartId>>()
     for (id in changed) {
         val (before, after) = was[id]?.link?.source to now[id]?.link?.source
         if (before == after) continue

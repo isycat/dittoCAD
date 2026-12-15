@@ -94,7 +94,7 @@ internal class MoveRange(
     fun horizons(): ClosedFloatingPointRange<Double> = listOf(-1.0, 1.0).map { sign -> sign * (horizon(sign) ?: 0.0) }.let { it[0]..it[1] }
 
     /** What each distance tried said: a distance is tried once, a refusal at the end of a range costing a whole search. */
-    private val tried = HashMap<Double, Boolean>()
+    private val tried = LinkedHashMap<Double, Boolean>()
 
     private fun moves(distance: Double): Boolean = tried.getOrPut(distance) {
         whileWanted(going)

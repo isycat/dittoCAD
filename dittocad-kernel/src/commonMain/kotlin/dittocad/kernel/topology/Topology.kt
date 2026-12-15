@@ -1034,7 +1034,7 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     internal val bounded: Boolean by cached { faces.none { it.loops.isEmpty() } }
 
     /** The faces that share an edge with [face], found through the edges each face lies on, gathered once for the solid. */
-    fun facesBeside(face: Face): Set<Face> = face.edges.flatMapTo(HashSet()) { facesOf[it].orEmpty() }.apply { remove(face) }
+    fun facesBeside(face: Face): Set<Face> = face.edges.flatMapTo(LinkedHashSet()) { facesOf[it].orEmpty() }.apply { remove(face) }
 
     /** Each edge with the faces it lies on, gathered once for the solid: a move, its check and its shells each ask. */
     internal val facesOf: Map<Edge, List<Face>> get() = facesOfHeld.value
@@ -1073,7 +1073,7 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     /** Faces grouped by connection through shared edges. */
     val shells: List<List<Face>> by cached {
         val facesOfEdge = facesOf
-        val seen = HashSet<Face>()
+        val seen = LinkedHashSet<Face>()
         faces.mapNotNull { seed ->
             if (seed in seen) null else reachable(seed) { face -> face.edges.flatMap(facesOfEdge::getValue) }.also(seen::addAll)
         }
@@ -1136,14 +1136,14 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     private val answering: Map<FaceName, List<Face>> get() = answeringHeld.value
 
     internal val answeringHeld: TillRest<Map<FaceName, List<Face>>> = tillRest {
-        HashMap<FaceName, MutableList<Face>>().also { by ->
+        LinkedHashMap<FaceName, MutableList<Face>>().also { by ->
             faces.forEach { face -> face.origins.forEach { by.getOrPut(it) { ArrayList() } += face } }
         }
     }
 
     /** Each vertex with the edges at it, in the body's order of edges, gathered once for the solid. */
     internal val edgesAt: Map<Vertex, List<Edge>> by cached {
-        HashMap<Vertex, MutableList<Edge>>().also { at ->
+        LinkedHashMap<Vertex, MutableList<Edge>>().also { at ->
             edges.forEach { edge ->
                 at.getOrPut(edge.startVertex) { ArrayList() } += edge
                 if (edge.endVertex !== edge.startVertex) at.getOrPut(edge.endVertex) { ArrayList() } += edge
@@ -1167,7 +1167,7 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
 /** [seed] and everything reachable from it through [neighbours], breadth first. */
 internal fun <T> reachable(seed: T, neighbours: (T) -> List<T>): List<T> {
     // Each found once, in the order each ring of them is reached: the set of those seen is never copied, ring by ring.
-    val seen = hashSetOf(seed)
+    val seen = linkedSetOf(seed)
     val found = arrayListOf(seed)
     var next = 0
     while (next < found.size) neighbours(found[next++]).forEach { if (seen.add(it)) found += it }

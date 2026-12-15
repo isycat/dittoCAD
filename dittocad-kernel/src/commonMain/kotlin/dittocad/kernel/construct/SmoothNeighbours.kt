@@ -77,7 +77,7 @@ internal class SmoothNeighbours private constructor(
      * face carried, where it meets itself, goes as the face does there, and so does an edge between a carried face and
      * one it carries in turn.
      */
-    override fun smooth(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Curve = movedBeside(a, b)
+    override fun smooth(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Curve? = movedBeside(a, b)
         ?.let { moved -> offset.carriedAlong(edge, moved, if (moved === a) b else a, distanceOf(moved)) }
         ?: a.takeIf { it === b && it.name in bent }?.let { goneWith(edge, it, start, end) }
         ?: carrierOf(a, b)?.let { goneWith(edge, it, start, end) }
@@ -92,7 +92,7 @@ internal class SmoothNeighbours private constructor(
     }
 
     /** Each edge's curve gone as the face carrying it goes, its ends free ([curveGone]): a move asks it at each corner it checks. */
-    private val gone = HashMap<Edge, Gone>()
+    private val gone = LinkedHashMap<Edge, Gone>()
 
     override fun goneAlike(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Curve? =
         carrierOf(a, b)?.let { goneWith(edge, nearerOf(edge, a, b), start, end) } ?: inner.goneAlike(edge, a, b, start, end)

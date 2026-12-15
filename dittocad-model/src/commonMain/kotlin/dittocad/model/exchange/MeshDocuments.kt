@@ -204,7 +204,7 @@ object MeshDocuments {
         val wanted = solids.distinctBy { it.body }
         val missing = wanted.filter { it.body !in have }
         val made = missing.zip(tasks.all(missing.map { solid -> { SolidMesh.of(solid, fineness) } }))
-        val byBody = HashMap<Body, SolidMesh>(wanted.size * 2)
+        val byBody = LinkedHashMap<Body, SolidMesh>(wanted.size * 2)
         wanted.forEach { solid -> have[solid.body]?.let { byBody[solid.body] = it } }
         made.forEach { (solid, mesh) -> byBody[solid.body] = mesh }
         return PrintMeshes(fineness, byBody, made.size)

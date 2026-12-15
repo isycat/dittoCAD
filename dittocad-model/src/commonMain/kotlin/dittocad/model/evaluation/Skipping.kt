@@ -42,10 +42,10 @@ internal class LaterStep(
  */
 internal class Later {
     private val steps = ArrayList<LaterStep>()
-    private val byFeature = HashMap<FeatureId, Int>()
-    private val readers = HashMap<BodyId, MutableList<Int>>()
-    private val lastTouching = HashMap<BodyId, Int>()
-    private val touching = HashMap<BodyId, MutableList<Int>>()
+    private val byFeature = LinkedHashMap<FeatureId, Int>()
+    private val readers = LinkedHashMap<BodyId, MutableList<Int>>()
+    private val lastTouching = LinkedHashMap<BodyId, Int>()
+    private val touching = LinkedHashMap<BodyId, MutableList<Int>>()
     private val beside = ArrayList<Int>()
 
     /**
@@ -130,8 +130,8 @@ internal class Later {
         private val again: (LaterStep, Set<BodyId>, Aabb?) -> LaterStep?,
     ) {
         private val pending = Heap<Int>(naturalOrder())
-        private val queued = HashSet<Int>()
-        private val needed = HashSet<Int>()
+        private val queued = LinkedHashSet<Int>()
+        private val needed = LinkedHashSet<Int>()
 
         fun all(edited: FeatureId): Boolean {
             wrote(changed, -1)

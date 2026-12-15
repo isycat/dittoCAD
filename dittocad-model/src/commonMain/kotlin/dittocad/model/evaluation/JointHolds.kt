@@ -26,7 +26,7 @@ import dittocad.constraints.PartId as Placed
  * What joints hold, made from the parts as [made] has them: the relations each holds and the stops each sets, as the
  * parts stand; why each that holds or sets nothing does not, by its place among the document's joints, into [problems].
  */
-internal class JointHolds(private val made: Made, val problems: MutableMap<Int, Problem> = HashMap()) {
+internal class JointHolds(private val made: Made, val problems: MutableMap<Int, Problem> = LinkedHashMap()) {
     /** The relations [document]'s joints hold, by their place among them, its parts placed by [placements]. */
     fun relationsOf(document: Document, placements: Map<PartId, Transform>): List<Pair<Int, Relation>> =
         document.joints.flatMapIndexed { index, joint -> relationsOf(index, joint, placements) }

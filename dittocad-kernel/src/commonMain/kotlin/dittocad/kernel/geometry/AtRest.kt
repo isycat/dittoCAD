@@ -155,7 +155,7 @@ object AtRest {
      */
     fun forgetAllBut(kept: () -> Iterable<Body>): Int {
         val first = head.exchange(null) ?: return 0
-        val keep = HashSet<Forgettable>()
+        val keep = LinkedHashSet<Forgettable>()
         for (body in kept()) body.heldAtRest(keep)
         return forget(first, keep, relist = true)
     }

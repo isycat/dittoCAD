@@ -26,10 +26,10 @@ import kotlin.math.sqrt
  * centre lies outside the face. A cell past the surface's border is told nothing of.
  */
 internal class FaceCells(private val tolerance: Tolerance, private val reach: (Edge) -> Double) {
-    private val bounds = HashMap<Edge, EdgeBounds>()
+    private val bounds = LinkedHashMap<Edge, EdgeBounds>()
 
     /** The last few cells whose sheet of each face's surface was found all inside the face or all outside it. */
-    private val told = HashMap<Face, ArrayDeque<Told>>()
+    private val told = LinkedHashMap<Face, ArrayDeque<Told>>()
 
     /** Whether a cell holds no point of whichever of [face] and [other] lies on the surface it is seen from. */
     fun holdsNone(face: Face, other: Face): (Cell) -> Boolean = { cell ->
@@ -106,7 +106,7 @@ internal data class CoedgeValue(val curve: Curve, val start: Double, val end: Do
  * its curve reaches furthest along an axis between them ([Curve.outermost]), as the edge's own bounds are.
  */
 private class EdgeBounds(private val edge: Edge) {
-    private val pieces = HashMap<Int, Aabb>()
+    private val pieces = LinkedHashMap<Int, Aabb>()
 
     /** How far, at least, every point of the edge lies from [p], up to [upTo]: no more than that is sought. */
     fun clearance(p: Vec3, upTo: Double): Double = clearance(1, edge.start to edge.end, p, upTo)

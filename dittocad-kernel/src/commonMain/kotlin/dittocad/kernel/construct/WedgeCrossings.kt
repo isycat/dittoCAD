@@ -107,7 +107,7 @@ internal fun crossingGroups(body: Body, replaced: Set<FaceName>, beside: Set<Fac
         acrossOf(face, neighbours).filter { (coedge, other) -> other.name !in apart && meetingOf(face, coedge, other) == Meeting.OUTSIDE }
             .map { it.second }
     }.distinct()
-    val seen = HashSet<Face>()
+    val seen = LinkedHashSet<Face>()
     return opening.mapNotNull { seed ->
         if (seed in seen) return@mapNotNull null
         val pocket = reachable(seed) { face ->
@@ -236,7 +236,7 @@ private fun wallsOf(group: CrossingGroup, around: Aabb, tolerance: Tolerance): L
         bends.none { bend -> bend.joins(face) && sides.getValue(bend).let { it != null && it !== face } }
     }
     val live = bends.filter { sides.getValue(it) == null && it.one in left && it.other in left }
-    val seen = HashSet<Face>()
+    val seen = LinkedHashSet<Face>()
     return left.mapNotNull { seed ->
         if (seed in seen) return@mapNotNull null
         val one = reachable(seed) { face -> seams.filter { it.joins(face) && it.across(face) in left }.map { it.across(face) } }
@@ -427,7 +427,7 @@ private fun chainSide(chain: List<Face>, around: Aabb, tolerance: Tolerance): Si
     val flat = { p: Vec3 -> drawing.toLocal(p).let { Vec2(it.x, it.y) } }
     val ends = chain.filter { face -> joints.count { it.joins(face) } == 1 }
     val ordered = ordered(chain, joints, ends.firstOrNull() ?: chain.first())
-    val used = HashSet<Joint>()
+    val used = LinkedHashSet<Joint>()
     val pairs = if (ends.isEmpty()) ordered.indices.map { ordered[it] to ordered[(it + 1) % ordered.size] } else ordered.zipWithNext()
     val corners = pairs.map { (face, next) ->
         flat(joints.first { it !in used && it.joins(face) && it.joins(next) }.also { used += it }.edge.midpoint)
@@ -527,7 +527,7 @@ internal fun wallPieces(body: Body, tolerance: Tolerance): Set<FaceName> {
         val (a, b) = faces
         a !== b && a.surface.coincidesWith(b.surface, tolerance, edge.midpoint)
     }.values.flatten().distinct()
-    return pieces.flatMapTo(HashSet()) { listOf(it.name, FaceName(sideName(it))) }
+    return pieces.flatMapTo(LinkedHashSet()) { listOf(it.name, FaceName(sideName(it))) }
 }
 
 /**

@@ -63,8 +63,8 @@ private fun reachingGroups(rows: List<Feature>): List<List<Feature>> {
     fun join(a: Int, b: Int) {
         parent[root(a)] = root(b)
     }
-    val first = HashMap<Pair<ElementId?, String>, Int>()
-    val whole = HashMap<ElementId?, Int>()
+    val first = LinkedHashMap<Pair<ElementId?, String>, Int>()
+    val whole = LinkedHashMap<ElementId?, Int>()
     rows.forEachIndexed { index, row ->
         val names = (row.definition as BlendFeature).facesNamed()
         if (names == null) whole.getOrPut(row.element) { index }.let { join(index, it) }
@@ -79,6 +79,6 @@ private fun reachingGroups(rows: List<Feature>): List<List<Feature>> {
 private fun BlendFeature.facesNamed(): Set<String>? = if (bodies.isNotEmpty()) {
     null
 } else {
-    (edges + chains.flatMap { it.edges }).flatMapTo(HashSet()) { listOf(it.first.value, it.second.value) } +
+    (edges + chains.flatMap { it.edges }).flatMapTo(LinkedHashSet()) { listOf(it.first.value, it.second.value) } +
         faces.map { it.value } + chains.map { it.along.value }
 }

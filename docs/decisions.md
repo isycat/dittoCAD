@@ -282,6 +282,18 @@ Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01
   the fillet. It agrees with deleting a Fillet element, which takes its chain off whole (decision 22). A deliberate
   partial removal would be a gesture of its own, not plain Delete.
 
+## 2026-12-14
+
+### Decided by the owner, 2026-12-14
+
+- **A shell's walls go inward, outward or both.** Until now a Shell element's walls went only inward from the solid's
+  faces. A shell may now also grow its walls outward, the solid their hollow. Which way the walls
+  go is chosen as a multi-select (inward, outward, either or both) and is stored: two attributes of the same Shell
+  element, with a format bump; older files read as inward. It adds no element kind and no stored type, and a negative
+  thickness is never the stored form. Open with the owner: the thickness of each side where both are chosen; until
+  that is decided a shell taking both is refused, saying so. Model rules it complies with: elements have attributes
+  and no operation is stored. Work: KB-43.
+
 ## 2026-12-13
 
 ### Decided by the owner, 2026-12-13

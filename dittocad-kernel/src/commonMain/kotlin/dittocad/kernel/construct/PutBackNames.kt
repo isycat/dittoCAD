@@ -21,7 +21,7 @@ internal class PutBackNames(
     private val gone: () -> Map<FaceName, Set<FaceName>>,
 ) {
     private val places = was.faces.associate { it.name to it.bounds.center }
-    private val taken = HashSet<FaceName>()
+    private val taken = LinkedHashSet<FaceName>()
     private val exact = namesBy(pieces)
     private val throughGone by lazy {
         namesBy { side -> (if (kept(side)) null else gone()[side])?.flatMap(pieces)?.distinct() ?: pieces(side) }
@@ -40,7 +40,7 @@ internal class PutBackNames(
     fun of(face: Face, sides: Set<String>): FaceName? =
         nearest(exact[sides], face) ?: nearest(throughGone[sides], face) ?: pieceOf(exact[sides] ?: throughGone[sides], face)
 
-    private val parts = HashMap<FaceName, Int>()
+    private val parts = LinkedHashMap<FaceName, Int>()
 
     /** [face] named as a further piece of the nearest of [names], which it is one more of. */
     private fun pieceOf(names: List<FaceName>?, face: Face): FaceName? =

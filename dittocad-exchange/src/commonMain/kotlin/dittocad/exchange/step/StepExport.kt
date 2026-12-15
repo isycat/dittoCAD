@@ -141,7 +141,7 @@ object StepExport {
         val writer = StepWriter()
         val writing = Writing(writer, tolerance)
         val products = ArrayList<StepProduct>()
-        val seen = HashSet<StepProduct>()
+        val seen = LinkedHashSet<StepProduct>()
         fun gather(product: StepProduct) {
             if (!seen.add(product)) return
             products += product
@@ -183,8 +183,8 @@ object StepExport {
 }
 
 private class Writing(private val w: StepWriter, private val tolerance: Tolerance) {
-    private val vertices = HashMap<Vertex, String>()
-    private val edges = HashMap<Edge, String>()
+    private val vertices = LinkedHashMap<Vertex, String>()
+    private val edges = LinkedHashMap<Edge, String>()
 
     /** The solids and faces written with a colour, each by its instance. */
     val styled = ArrayList<Pair<String, Colour>>()

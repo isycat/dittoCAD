@@ -38,13 +38,13 @@ internal class HandedEdges(private val body: Body, private val chains: List<Chai
     private val facesOf: Map<Edge, List<Face>> = facesOfEdges(body)
 
     /** The new end of an edge at one of its old ends: keyed by the edge and the vertex it ended at. */
-    private val endsAt = HashMap<Pair<Edge, Vertex>, Vertex>()
+    private val endsAt = LinkedHashMap<Pair<Edge, Vertex>, Vertex>()
 
     /** The new edge beside each edge of a run, where one is made. */
-    private val beside = HashMap<Edge, Edge>()
+    private val beside = LinkedHashMap<Edge, Edge>()
 
     /** The edges rebuilt with a new end, by the edge each was. */
-    private val rebuilt = HashMap<Edge, Edge>()
+    private val rebuilt = LinkedHashMap<Edge, Edge>()
 
     /** The edges made: the new ones beside each run, and those between a moving face and a run's third face that end at a new corner. */
     val made: Set<Edge>
@@ -156,7 +156,7 @@ internal class HandedEdges(private val body: Body, private val chains: List<Chai
         return if (forward) steps else steps.reversed().map { Coedge(it.edge, !it.forward) }
     }
 
-    private fun Loop.vertices(): Set<Vertex> = coedges.mapTo(HashSet()) { it.startVertex }
+    private fun Loop.vertices(): Set<Vertex> = coedges.mapTo(LinkedHashSet()) { it.startVertex }
 
     /**
      * The runs of [body]'s edges to hand over: each edge between a face that moves and one that stays, [stays], lying
@@ -187,7 +187,7 @@ internal class HandedEdges(private val body: Body, private val chains: List<Chai
         }
 
         fun runs(): List<Chain> {
-            val used = HashSet<Edge>()
+            val used = LinkedHashSet<Edge>()
             return handed.keys.mapNotNull { edge -> if (edge in used) null else runThrough(edge)?.also { used += it.edges } }
         }
 

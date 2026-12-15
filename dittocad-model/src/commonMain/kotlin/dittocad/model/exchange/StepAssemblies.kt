@@ -35,7 +35,7 @@ fun assemblyOf(uses: List<SolidUse>, file: String): Document? {
         ->
         nested(document, ids, use.within)
     }
-    val names = HashSet<String>()
+    val names = LinkedHashSet<String>()
     val products = own.groupBy { it.occurrence }.values.groupBy { occurrence -> occurrence.map { it.solid }.sorted() }.values
     val made = products.fold(withAssemblies) { document, product ->
         product(document, product, file, names) { occurrence -> holderOf(occurrence, assemblies) }
@@ -67,8 +67,8 @@ private class Repeats(private val uses: List<SolidUse>) {
     private val byPlace: Map<Pair<String, Int>, SolidUse> = uses.associateBy { it.occurrence to it.solid }
 
     /** The first use of the same product, by the key of each further use. */
-    private val sources: Map<String, String> = HashMap<String, String>().also { sources ->
-        val first = HashMap<String, String>()
+    private val sources: Map<String, String> = LinkedHashMap<String, String>().also { sources ->
+        val first = LinkedHashMap<String, String>()
         chains.entries.sortedBy { it.value.size }.forEach { (key, chain) ->
             val product = chain.last().product
             val inside = chain.dropLast(1).any { it.key in sources }

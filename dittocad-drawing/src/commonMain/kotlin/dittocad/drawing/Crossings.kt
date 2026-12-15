@@ -20,7 +20,7 @@ internal class Crossings(private val lines: List<List<Vec2>>) {
     }
     private val wholes: Map<Int, Piece> = pieces.filter { it.index == WHOLE }.associateBy { it.line }
     private val cell = pieces.map { it.a.distanceTo(it.b) }.sorted().let { if (it.isEmpty()) MIN_CELL else max(it[it.size / 2], MIN_CELL) }
-    private val cells: Map<Long, IntArray> = HashMap<Long, MutableList<Int>>().apply {
+    private val cells: Map<Long, IntArray> = LinkedHashMap<Long, MutableList<Int>>().apply {
         pieces.forEachIndexed { index, piece -> cellsOf(piece).forEach { getOrPut(it) { ArrayList() } += index } }
     }.mapValues { it.value.toIntArray() }
 

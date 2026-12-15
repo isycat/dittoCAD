@@ -69,7 +69,7 @@ class NormalFoot internal constructor(
     /** The direction from the edge's point [along] into the surface, square to the edge: the side the foot lies on. */
     private fun across(along: EdgeAt): Vec3 {
         val square = surface.gradient(along.point) cross along.velocity
-        if (square.length == 0.0) {
+        if (!(square.length > 0.0)) {
             fail(FailureKind.INVALID_INPUT, "a chamfer's edge runs along the normal of a face beside it", listOf(along.point))
         }
         return square.normalized() * side

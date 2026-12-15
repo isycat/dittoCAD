@@ -44,7 +44,7 @@ class EditedMap<K, V : Any> private constructor(
             earlier is EditedMap<K, *> && earlier.base === base -> earlier.changes
             else -> return null
         }
-        return (changes.keys + others.keys).filterTo(HashSet()) { key ->
+        return (changes.keys + others.keys).filterTo(LinkedHashSet()) { key ->
             this[key] !== earlier[key] || containsKey(key) != earlier.containsKey(key)
         }
     }
@@ -59,7 +59,7 @@ class EditedMap<K, V : Any> private constructor(
     fun edited(changes: Map<K, V?>): EditedMap<K, V> {
         if (changes.isEmpty()) return EditedMap(base, this.changes, moved, size, token, emptySet())
         val gathered = LinkedHashMap(this.changes)
-        val moved = HashSet(moved)
+        val moved = LinkedHashSet(moved)
         var size = size
         for ((key, value) in changes) {
             val had = containsKey(key)

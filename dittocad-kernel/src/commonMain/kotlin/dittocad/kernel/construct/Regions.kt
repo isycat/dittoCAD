@@ -296,7 +296,7 @@ private fun drawingsOf(corners: List<Vec2>, curves: List<Drawn>, frame: Frame, a
         return leaving[(back - 1 + leaving.size) % leaving.size]
     }
     // Each way walked once, round the first cycle it lies on.
-    val used = HashSet<Way>()
+    val used = LinkedHashSet<Way>()
     val cycles = ways.mapNotNull { first ->
         first.takeIf { it !in used }?.let {
             generateSequence(first) { way -> next(way).takeIf { it != first } }.take(ways.size).toList().also(used::addAll)
@@ -444,8 +444,8 @@ internal object RegionWork {
  * one thread at a time.
  */
 class RegionMemory {
-    private var last = HashMap<Any, List<Vec2>>()
-    private var next = HashMap<Any, List<Vec2>>()
+    private var last = LinkedHashMap<Any, List<Vec2>>()
+    private var next = LinkedHashMap<Any, List<Vec2>>()
 
     /** How many meetings of curved pieces were found rather than kept, over its life: work, counted and never timed. */
     var found = 0L
@@ -454,13 +454,13 @@ class RegionMemory {
     /** Starts the next finding of the sketch's regions: what the last one asked for and this one does not is forgotten. */
     fun begin() {
         last = next
-        next = HashMap()
+        next = LinkedHashMap()
         cuts.begin()
         loops.begin()
     }
 
     // Each part last cut, by the first of its curves: found again without building its key while all it holds is as it was.
-    internal var seen = HashMap<Int, SeenPart>()
+    internal var seen = LinkedHashMap<Int, SeenPart>()
 
     // Each part of a drawing apart from the rest, cut, by all it was cut from; and its loops, by its cut and the size
     // they were looked for within.
@@ -476,15 +476,15 @@ class RegionMemory {
 
     /** What one finding of a drawing's regions asked for, kept for the next: what the next does not ask for is forgotten. */
     internal class Kept<K : Any, V : Any> {
-        private var last = HashMap<K, V>()
-        private var next = HashMap<K, V>()
+        private var last = LinkedHashMap<K, V>()
+        private var next = LinkedHashMap<K, V>()
 
         var found = 0L
             private set
 
         fun begin() {
             last = next
-            next = HashMap()
+            next = LinkedHashMap()
         }
 
         fun of(key: K, find: () -> V): V = next.getOrPut(key) { last[key] ?: find().also { found++ } }

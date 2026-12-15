@@ -71,7 +71,7 @@ class Settable(
 
         /** The parameters in [part]'s scope in [document] that are drivable: its own, and those above it it does not hide. */
         fun of(document: Document, part: Part): Settable {
-            val own = part.parameters.mapTo(HashSet()) { it.name }
+            val own = part.parameters.mapTo(LinkedHashSet()) { it.name }
             val names = own + document.parametersAbove(part.id).map { it.name }
             return Settable(names - document.lockedIn(part))
         }

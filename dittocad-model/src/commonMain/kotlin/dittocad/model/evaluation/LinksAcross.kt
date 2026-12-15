@@ -55,14 +55,14 @@ private val SnapLink.across: Boolean get() = to.part != handle.part && handle.of
  */
 fun Document.jointPlacedRead(placements: Map<PartId, Transform>): ((PartId) -> Transform)? {
     if (!linksAcrossParts || placements.isEmpty()) return null
-    val read = snapLinks.filter { it.across }.flatMapTo(HashSet()) { listOf(it.handle.part, it.to.part) }
+    val read = snapLinks.filter { it.across }.flatMapTo(LinkedHashSet()) { listOf(it.handle.part, it.to.part) }
     val moved = read.any { part -> placements[part]?.let { it != Joining.placementOf(this, part) } == true }
     return if (moved) { part -> placements[part] ?: Joining.placementOf(this, part) } else null
 }
 
 /** The parts whose places the links holding something of part [part] read: those evaluated before it, where they can be. */
 fun Document.partsLinkedFrom(part: PartId): Set<PartId> =
-    snapLinks.filter { it.handle.part == part && it.across }.mapTo(HashSet()) { it.to.part }
+    snapLinks.filter { it.handle.part == part && it.across }.mapTo(LinkedHashSet()) { it.to.part }
 
 /**
  * [this] place, read in [there], its part's evaluation, as a place of part [part] fixed where [into] brings it: a point at

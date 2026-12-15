@@ -5,12 +5,16 @@ import dittocad.kernel.construct.Shells
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Frame
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.sqrt
 import kotlin.math.tan
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -47,11 +51,39 @@ class DraftedRoundsTest {
         assertNear(expected, checkedProperties(Shells.draft(rounded, walls, angle, Frame.WORLD).orThrow()).volume, 1e-12)
     }
 
+    /**
+     * A side drafted alone parts from the rounds beside it, which stay: it crosses each where it met it smoothly. Each
+     * slice loses the strip the side moves in by, less the two corners of that strip the rounds had already taken.
+     */
     @Test
-    fun aRoundBesideASideLeftAsItWasIsStillRefused() {
-        val one = sides.sorted().take(1).toSet()
-        val failed = assertIs<Outcome.Failed>(Shells.draft(rounded, one, angle, Frame.WORLD))
-        assertEquals(FailureKind.UNSUPPORTED_GEOMETRY, failed.failure.kind)
-        assertTrue("smoothly" in failed.failure.message, failed.failure.message)
+    fun aSideDraftedAloneCrossesTheRoundsBesideIt() {
+        val one = sides.sorted().first()
+        val drafted = Shells.draft(rounded, setOf(one), angle, Frame.WORLD).orThrow()
+        val length = if (abs((checkNotNull(rounded.faceNamed(one)).surface as Plane).frame.z.x) > HALF) 30.0 else 40.0
+        val (r, steps) = 3.0 to 2000
+        // The corner of a strip [d] wide outside a round of radius r: ∫ r - √(r² - u²) du from r - d to r.
+        val corner = { d: Double -> r * d - r * r * PI / 4 + (r - d) / 2 * sqrt(r * r - (r - d) * (r - d)) + r * r / 2 * asin((r - d) / r) }
+        val lost = { z: Double -> (z * tan(angle)).let { d -> d * length - 2 * corner(d) } }
+        val taken =
+            (0..steps).sumOf { i ->
+                lost(20.0 * i / steps) * if (i == 0 || i == steps) {
+                    1
+                } else if (i % 2 == 1) {
+                    4
+                } else {
+                    2
+                }
+            } * 20.0 / steps / 3
+        assertNear(
+            checkedProperties(rounded).volume - taken,
+            checkedProperties(drafted).volume,
+            1e-9,
+            "one side leaning in between its rounds",
+        )
+        assertEquals(4, drafted.faces.count { it.surface is Cylinder }, "the rounds as they were")
+    }
+
+    private companion object {
+        const val HALF = 0.5
     }
 }

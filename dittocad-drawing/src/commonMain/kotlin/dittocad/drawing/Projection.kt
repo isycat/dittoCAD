@@ -101,8 +101,8 @@ internal class Projection(
     private val cutFaces: Set<Face> = emptySet(),
     private val kept: Map<SeenSolid, List<ViewLine>> = emptyMap(),
 ) {
-    private val boxes = HashMap<SeenSolid, SeenBox>()
-    private val outlines = HashMap<Pair<Face, SeenSolid>, Outline>()
+    private val boxes = LinkedHashMap<SeenSolid, SeenBox>()
+    private val outlines = LinkedHashMap<Pair<Face, SeenSolid>, Outline>()
     private val here = bodies.map { it.first }.toSet()
 
     /** The bodies whose lines are made again: those not kept, and those a body that came or went overlaps. */
@@ -230,7 +230,7 @@ internal class Projection(
             val (a, b, c) = (0 until CORNERS).map { positions[triangles[triangle * CORNERS + it]] }
             (((b - a) cross (c - a)) dot toward) > 0.0
         }
-        val sides = HashMap<Long, Int>()
+        val sides = LinkedHashMap<Long, Int>()
         val turning = ArrayList<Pair<Int, Int>>()
         for (triangle in 0 until triangles.size / CORNERS) {
             for (corner in 0 until CORNERS) {
@@ -267,7 +267,7 @@ internal class Projection(
 
     /** [sides] joined end to end into as few lines as they make. */
     private fun chained(sides: List<Pair<Int, Int>>): List<List<Int>> {
-        val at = HashMap<Int, MutableList<Int>>()
+        val at = LinkedHashMap<Int, MutableList<Int>>()
         sides.forEachIndexed { index, (a, b) ->
             at.getOrPut(a) { ArrayList() } += index
             at.getOrPut(b) { ArrayList() } += index

@@ -51,14 +51,14 @@ internal class Simplifier(
         val groups = UnionFind(faces.size)
         val index = faces.withIndex().associate { (i, face) -> face to i }
         // The anchors each group answers to: two groups that answer to different ones stay apart.
-        val from = faces.map { face -> face.origins.filterTo(HashSet()) { it in anchors } }.toMutableList()
+        val from = faces.map { face -> face.origins.filterTo(LinkedHashSet()) { it in anchors } }.toMutableList()
         usesOf(faces).filterValues { it.size == 2 }.forEach { (edge, users) ->
             val (a, b) = users.map { it.first }
             val (first, second) = groups.find(index.getValue(a)) to groups.find(index.getValue(b))
             val joins = first != second && !(a in untouched && b in untouched) && !apart(from[first], from[second]) && across(a, b)
             if (joins && sameSide(a, b, edge)) {
                 groups.union(first, second)
-                from[groups.find(first)] = (from[first] + from[second]).toHashSet()
+                from[groups.find(first)] = (from[first] + from[second]).toCollection(LinkedHashSet())
             }
         }
         return faces.indices.groupBy(groups::find).values.flatMap { members -> merged(members.map(faces::get)) }
@@ -182,7 +182,7 @@ internal class Simplifier(
             .groupBy({ it.first }, { it.second })
             .mapValues { (_, edges) -> edges.toSet() }
         // The first use, in the faces' order, that ends at each vertex: the joined edge runs along its curve.
-        val arriving = HashMap<Vertex, Pair<Coedge, Coedge>>()
+        val arriving = LinkedHashMap<Vertex, Pair<Coedge, Coedge>>()
         faces.forEach { face ->
             face.loops.forEach { loop ->
                 loop.coedges.forEachIndexed { index, coedge ->
@@ -190,8 +190,8 @@ internal class Simplifier(
                 }
             }
         }
-        val replaced = HashSet<Edge>()
-        val joins = HashMap<Vertex, Edge>()
+        val replaced = LinkedHashSet<Edge>()
+        val joins = LinkedHashMap<Vertex, Edge>()
         edgesAt.forEach { (vertex, edges) ->
             if (at(vertex) && edges.none { it in replaced } && joinable(edges, uses, vertex)) {
                 val (first, second) = arriving.getValue(vertex)
@@ -265,10 +265,10 @@ internal class Simplifier(
         SimplifierWork.looked(coedges.size)
         val size = coedges.size
         // Only the first use in the loop to end at a vertex goes through it, as one join at a time found it.
-        val starts = HashMap<Vertex, Int>()
+        val starts = LinkedHashMap<Vertex, Int>()
         coedges.forEachIndexed { index, coedge -> if (coedge.endVertex in joins) starts.getOrPut(coedge.endVertex) { index } }
         if (starts.isEmpty()) return loop
-        val pairs = starts.values.toHashSet()
+        val pairs = starts.values.toCollection(LinkedHashSet())
         val begin = pairs.min()
         val kept = ArrayList<Coedge>(size)
         var step = 0

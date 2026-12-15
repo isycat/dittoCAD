@@ -42,8 +42,8 @@ internal fun splineWalls(faces: List<Face>, tolerance: Tolerance): SplineWalls {
         }
     }
     if (links.isEmpty()) return SplineWalls(faces, emptySet())
-    val laid = HashMap<Face, Face>()
-    val walls = HashSet<Surface>()
+    val laid = LinkedHashMap<Face, Face>()
+    val walls = LinkedHashSet<Surface>()
     rings(links).forEach { ring ->
         wallOf(ring, tolerance)?.let { pieces ->
             laid += ring.zip(pieces)
@@ -55,7 +55,7 @@ internal fun splineWalls(faces: List<Face>, tolerance: Tolerance): SplineWalls {
 
 /** Each set of linked faces that runs round in a ring, in its order round: every face linked to two others, or two linked to each other alone. */
 private fun rings(links: Map<Face, Set<Face>>): List<List<Face>> {
-    val seen = HashSet<Face>()
+    val seen = LinkedHashSet<Face>()
     return links.keys.mapNotNull { start ->
         if (start in seen) return@mapNotNull null
         val order = mutableListOf(start)

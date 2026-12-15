@@ -28,7 +28,7 @@ data class TargetsBefore(private val before: Map<FeatureId, List<BodyId>> = empt
                 now.seen(previous.targetsOf(feature)?.targets.orEmpty(), previous)
         }
         if (changed.isEmpty() && before.isEmpty()) return this
-        val next = HashMap(before)
+        val next = LinkedHashMap(before)
         for (feature in changed) {
             if (feature !in next) next[feature] = previous.targetsOf(feature)?.targets.orEmpty()
         }
@@ -59,7 +59,7 @@ data class TargetsBefore(private val before: Map<FeatureId, List<BodyId>> = empt
  * no change of what it acts on.
  */
 private fun Evaluation.seen(bodies: List<BodyId>, also: Evaluation? = null): Set<BodyId> =
-    bodies.mapTo(HashSet()) { id -> keeperOf(id) ?: also?.keeperOf(id) ?: id }
+    bodies.mapTo(LinkedHashSet()) { id -> keeperOf(id) ?: also?.keeperOf(id) ?: id }
 
 /** The volume [id] was taken into by a composite's Combine children; null where it was not. */
 private fun Evaluation.keeperOf(id: BodyId): BodyId? =

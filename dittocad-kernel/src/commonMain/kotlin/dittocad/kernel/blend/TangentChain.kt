@@ -28,10 +28,10 @@ internal fun tangentChains(body: Body, edges: List<Edge>, joins: (Edge) -> Boole
 
 /** The edges and faces of [body] round each vertex and edge, to find what an edge runs on into. */
 private class Links(body: Body) {
-    private val facesOf = HashMap<Edge, MutableList<Face>>().apply {
+    private val facesOf = LinkedHashMap<Edge, MutableList<Face>>().apply {
         body.faces.forEach { face -> face.edges.forEach { getOrPut(it, ::ArrayList) += face } }
     }
-    private val atVertex = HashMap<Vertex, MutableList<Edge>>().apply {
+    private val atVertex = LinkedHashMap<Vertex, MutableList<Edge>>().apply {
         body.edges.forEach { edge ->
             getOrPut(edge.startVertex, ::ArrayList) += edge
             if (!edge.isClosed) getOrPut(edge.endVertex, ::ArrayList) += edge

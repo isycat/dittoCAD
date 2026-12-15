@@ -196,7 +196,7 @@ internal class Corners(
     }
 
     /** Each corner come apart in two, by the short edge between them ([PartedCorner]), worked out once for both its ends. */
-    private val parted = HashMap<Edge, PartedCorner?>()
+    private val parted = LinkedHashMap<Edge, PartedCorner?>()
 
     /**
      * The corner come apart in two that [vertex] is one end of, where [sweep] ends there and another blend like it ends

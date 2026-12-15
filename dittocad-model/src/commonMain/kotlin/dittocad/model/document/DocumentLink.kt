@@ -156,7 +156,7 @@ fun Document.importingDocument(file: String, name: String, source: Document): Pa
 
 /** The document with every part of [source] imported, each into the assembly [mapped] gives its own, else [top]. */
 private fun Document.importingParts(file: String, source: Document, mapped: Map<AssemblyId, AssemblyId>, top: AssemblyId?): Document {
-    val ids = HashMap<PartId, PartId>()
+    val ids = LinkedHashMap<PartId, PartId>()
     val imported = source.parts.fold(this) { document, part ->
         val (added, id) = document.importingPart(file, source, part.id, part.assembly?.let(mapped::get) ?: top) ?: return@fold document
         ids[part.id] = id

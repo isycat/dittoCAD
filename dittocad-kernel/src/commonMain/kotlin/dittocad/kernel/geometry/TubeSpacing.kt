@@ -95,7 +95,7 @@ internal class TubeSpacing(first: TubePair.Tube, second: TubePair.Tube, region: 
         private val smallest: Double,
     ) {
         private val apart = tube.radius + other.radius
-        private val values = HashMap<Double, Double>()
+        private val values = LinkedHashMap<Double, Double>()
         private var halvings = 0
 
         /** f at [t], found once: the ends of a span halved are its halves'. */

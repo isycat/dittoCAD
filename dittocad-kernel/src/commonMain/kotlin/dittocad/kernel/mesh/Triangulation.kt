@@ -29,7 +29,7 @@ internal class Triangulation(initial: List<Vec2>) {
     private val slots = maxOf(INITIAL_SLOTS, (initial.size + SUPER_POINTS) * 2 * VERTICES)
     private val pointSlots = maxOf(INITIAL_SLOTS, (initial.size + SUPER_POINTS) * 2)
     val points = ArrayList<Vec2>(initial.size + SUPER_POINTS)
-    private val indexOf = HashMap<Vec2, Int>()
+    private val indexOf = LinkedHashMap<Vec2, Int>()
     private var corners = IntArray(slots)
     private var beyond = IntArray(slots)
     private var held = BooleanArray(slots)

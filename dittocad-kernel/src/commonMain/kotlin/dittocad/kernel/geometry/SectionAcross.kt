@@ -2,6 +2,7 @@ package dittocad.kernel.geometry
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -26,13 +27,31 @@ class SectionAcross internal constructor(
 
     private fun at(t: Double): Vec2 {
         val v = from + (to - from) * t
-        return generateSequence(near to Double.MAX_VALUE) { (u, _) ->
-            val uv = Vec2(u, v)
-            val p = surface.point(uv)
-            val step = cutter.signedDistance(p) / (cutter.gradient(p) dot surface.derivatives(uv).first)
-            (u - step) to abs(step)
-        }.drop(1).take(STEPS).firstOrNull { (u, step) -> step <= SETTLED * (1.0 + abs(u)) }?.let { Vec2(it.first, v) }
+        return (outcomeOf { newton(v) }.orNull() ?: bracketed(v))?.let { Vec2(it, v) }
             ?: fail(FailureKind.INVALID_INPUT, "a blend does not reach the face at its end", listOf(surface.point(Vec2(near, v))))
+    }
+
+    /** Newton's method on u from [near]; null where it does not settle, or a step runs off without end. */
+    private fun newton(v: Double): Double? = generateSequence(near to Double.MAX_VALUE) { (u, _) ->
+        val uv = Vec2(u, v)
+        val p = surface.point(uv)
+        val step = cutter.signedDistance(p) / (cutter.gradient(p) dot surface.derivatives(uv).first)
+        if (step.isFinite()) (u - step) to abs(step) else null
+    }.drop(1).take(STEPS).firstOrNull { (u, step) -> step <= SETTLED * (1.0 + abs(u)) }?.first
+
+    /**
+     * Where the section at [v] crosses the cutter nearest to [near], found without the cutter's slope: where the cutter
+     * runs along the blend at [near], as a round the blended edge runs into, Newton's step there is without end. The
+     * cutter is no nearer than its distance from the section's point, so the search steps out both ways by that
+     * distance, doubled each time, until the distance changes sign, and finds the crossing between.
+     */
+    private fun bracketed(v: Double): Double? {
+        val off = OfNumber { u -> outcomeOf { cutter.signedDistance(surface.point(Vec2(u, v))) }.orNull() ?: Double.NaN }
+        val start = off(near)
+        if (start == 0.0 || !start.isFinite()) return near.takeIf { start == 0.0 }
+        return generateSequence(abs(start)) { it * 2.0 }.take(STEPS).flatMap { sequenceOf(near - it, near + it) }
+            .firstOrNull { u -> off(u).let { it.isFinite() && (it <= 0.0) != (start <= 0.0) } }
+            ?.let { past -> monotoneRoot(off, minOf(near, past), maxOf(near, past)) }
     }
 
     override fun point(t: Double): Vec3 = surface.point(at(t))

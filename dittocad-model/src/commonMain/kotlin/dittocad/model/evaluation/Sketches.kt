@@ -494,7 +494,7 @@ private class Setup(
 
     // The points the edges curves use already hold, so curves meeting at a corner of the model hold it once; filled as
     // the relations are built, so declared before them.
-    private val heldOnEdges = HashSet<Int>()
+    private val heldOnEdges = LinkedHashSet<Int>()
 
     private val built: List<Pair<SketchRelation, Int?>> =
         (
@@ -922,7 +922,7 @@ private fun regionsOf(
     val (points, radii) = geometry.points to geometry.radii
     val ids = points.keys.toList()
     // Joined in place, one joint at a time: a map copied for each would grow as the square of the joints.
-    val joined = HashMap(ids.associateWith { it }).also { roots ->
+    val joined = LinkedHashMap(ids.associateWith { it }).also { roots ->
         sketch.constraints.filterIsInstance<SketchConstraint.Coincident>().forEach { joint ->
             val (a, b) = rootOf(roots, joint.a) to rootOf(roots, joint.b)
             if (a != b) roots[b] = a
@@ -937,7 +937,7 @@ private fun regionsOf(
     val held = sketch.constraints.filterIsInstance<SketchConstraint.OnCurve>().groupBy({ it.curve }, { cornerOf(it.point) })
     // Construction curves guide the drawing and bound nothing, nor does a curve with a point off the plane: a region is
     // flat by what its curves are, never by free points happening to line up (decision 3).
-    val free = sketch.points.filter { it.free }.mapTo(HashSet()) { it.id }
+    val free = sketch.points.filter { it.free }.mapTo(LinkedHashSet()) { it.id }
     val pieces = sketch.curves.filterNot { curve -> curve.construction || curve.points.any { it in free } }
         .map { curve -> Split(curve, held[curve.id].orEmpty().distinct(), cornerOf, geometry, places) }
     // A circle with one corner on it is split there and across from there, at a corner of its own.
@@ -980,7 +980,7 @@ private class RegionNames(
     private val radii = geometry.radii
 
     // A crossing is named by the curves that cross there, and which of their crossings it is.
-    private val crossingNames = HashMap<String, Int>().let { before ->
+    private val crossingNames = LinkedHashMap<String, Int>().let { before ->
         crossings.map { (a, b) -> listOf(a.value, b.value).sorted().joinToString(CROSSING) }
             .map { pair -> pair + ORDINAL + (before[pair] ?: 0).also { before[pair] = it + 1 } }
     }
@@ -993,10 +993,10 @@ private class RegionNames(
 
     // Each place by the first of its indices, and each circle by its centre and radius: found at once, not by a search.
     private val placeIndex: Map<Vec2, Int> by lazy {
-        HashMap<Vec2, Int>(places.size * 2).also { found -> places.forEachIndexed { index, at -> found.getOrPut(at) { index } } }
+        LinkedHashMap<Vec2, Int>(places.size * 2).also { found -> places.forEachIndexed { index, at -> found.getOrPut(at) { index } } }
     }
     private val circles: Map<Pair<Vec2?, Double?>, SketchCurveId> by lazy {
-        HashMap<Pair<Vec2?, Double?>, SketchCurveId>().also { found ->
+        LinkedHashMap<Pair<Vec2?, Double?>, SketchCurveId>().also { found ->
             sketch.curves.filterIsInstance<SketchCurve.Circle>().forEach { found.getOrPut(points[it.centre] to radii[it.id]) { it.id } }
         }
     }

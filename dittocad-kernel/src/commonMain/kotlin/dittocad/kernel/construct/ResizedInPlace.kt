@@ -33,7 +33,7 @@ internal object ResizedInPlace {
         }
         // The rounds rolled along a face made anew, each between it and another: made anew too, after it, and so on.
         val remade = generateSequence(asked to asked) { (known, fresh) ->
-            val names = known.mapTo(HashSet()) { it.face }
+            val names = known.mapTo(LinkedHashSet()) { it.face }
             val more = fresh.flatMap { beside(byName.getValue(it.face)) }.distinct().filter { it.name !in names }
                 .mapNotNull(roundOf).filter { round -> (round.sides.first + round.sides.second).any(names::contains) }
             if (more.isEmpty()) null else (known + more) to more
@@ -66,7 +66,7 @@ internal object ResizedInPlace {
     private fun ordered(rounds: List<Round>, asked: List<Round>): List<Round> =
         generateSequence(emptyList<Round>() to rounds) { (placed, left) ->
             if (left.isEmpty()) return@generateSequence null
-            val waiting = left.filterNot { it in asked }.mapTo(HashSet()) { it.face }
+            val waiting = left.filterNot { it in asked }.mapTo(LinkedHashSet()) { it.face }
             val next = left.filter { round -> round in asked || (round.sides.first + round.sides.second).none(waiting::contains) }
             if (next.isEmpty()) notBuilt(left.first().face, "a round that runs between rounds made anew in turn")
             (placed + next) to (left - next.toSet())

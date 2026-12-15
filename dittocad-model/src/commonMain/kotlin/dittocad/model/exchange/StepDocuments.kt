@@ -107,8 +107,8 @@ object StepDocuments {
     private class StepTree(private val document: Document, private val solids: Map<PartId, List<StepSolid>>) {
         private val parts = document.parts.associateBy { it.id }
         private val assemblies = document.assemblies.associateBy { it.id }
-        private val partProducts = HashMap<PartId, StepProduct?>()
-        private val assemblyProducts = HashMap<AssemblyId, StepProduct?>()
+        private val partProducts = LinkedHashMap<PartId, StepProduct?>()
+        private val assemblyProducts = LinkedHashMap<AssemblyId, StepProduct?>()
 
         /** The uses of what [holder] holds, in the order the document lists them; null for the document's own level. */
         fun usesIn(holder: AssemblyId?): List<StepUse> {
@@ -200,7 +200,7 @@ object StepDocuments {
      */
     private fun readersOf(document: Document, uses: List<SolidUse>): Map<String, Int> {
         val held = document.parts.flatMap { part ->
-            part.features.mapNotNullTo(HashSet()) { (it.definition as? ImportedFeature)?.takeIf { it.fromFile }?.step }
+            part.features.mapNotNullTo(LinkedHashSet()) { (it.definition as? ImportedFeature)?.takeIf { it.fromFile }?.step }
         }.groupingBy { it }.eachCount()
         return uses.associate { use -> use.step to (held[use.packed] ?: 0) }
     }
@@ -209,7 +209,7 @@ object StepDocuments {
     fun partOf(uses: List<SolidUse>, file: String, name: String): Part {
         // A file's solids are separate volumes, as every CAD system reads them, never joined into one.
         val (holding, element) = if (uses.size > 1) Part(name = name).addingElement(name, joined = false) else Part(name = name) to null
-        val assemblies = HashMap<String, ElementId>()
+        val assemblies = LinkedHashMap<String, ElementId>()
         return uses.fold(holding) { start, use ->
             val (grouped, inside) = use.within.fold(start to element) { (part, parent), assembly ->
                 assemblies[assembly.key]?.let { return@fold part to it }

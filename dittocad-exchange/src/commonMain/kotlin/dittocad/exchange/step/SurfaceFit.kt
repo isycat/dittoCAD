@@ -59,7 +59,7 @@ private abstract class Domain(val surface: Surface) {
     /** Where in the surface's parameters the square's ([s], [t]) maps to. */
     abstract fun uv(s: Double, t: Double): Vec2
 
-    private val points = HashMap<Pair<Double, Double>, Vec3>()
+    private val points = LinkedHashMap<Pair<Double, Double>, Vec3>()
 
     /** The surface at every pair of [ss] and [ts], s by t: each point found once, however many rounds of knots ask for it. */
     fun grid(ss: List<Double>, ts: List<Double>): List<List<Vec3>> =
@@ -112,7 +112,7 @@ private class Outline(surface: Surface, outline: List<Piece>) : Domain(surface) 
     }
 
     // Each side is read once per place along it, not once per point of the grid.
-    private val read = List(SIDES) { HashMap<Double, Vec2>() }
+    private val read = List(SIDES) { LinkedHashMap<Double, Vec2>() }
 
     private fun side(k: Int, x: Double): Vec2 = read[k].getOrPut(x) { sides[k].at(x) }
 
@@ -145,7 +145,7 @@ private class Band(surface: Surface, private val period: Double, first: List<Pie
     private val runs = listOf(Run(first), Run(second))
 
     // Each loop is found once per angle, not once per point of the grid.
-    private val across = HashMap<Double, Pair<Vec2, Vec2>>()
+    private val across = LinkedHashMap<Double, Pair<Vec2, Vec2>>()
 
     override fun uv(s: Double, t: Double): Vec2 {
         val u = start + period * s

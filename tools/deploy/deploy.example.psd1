@@ -11,7 +11,7 @@
     PortableDir = 'D:\workspace\dittoCAD-dist'
     # Optional: the exe's icon.
     Icon       = ''
-    # Optional: STEP files the window and UI checks open after the sample, and the AOT cache is trained on. Only read.
+    # Optional: STEP files the window and UI checks open after the sample,. Only read.
     StepFiles  = @()
     # Optional: face moves that once crashed the app; each must finish (a refusal is fine).
     # @{ File = '<step file>'; Solid = 27; Face = 'face48'; Pull = '0.5' }
@@ -31,8 +31,8 @@
     # @{ File = '<assembly step file>'; Edits = @('assembly-reports', 'delete-linked') }
     # @{ File = '<assembly step file>'; Edits = @('stands-as-filed') }
     UiEdits    = @()
-    # Optional: how many checks run at once after the install (3 unless set).
-    CheckParallel = 3
+    # Optional: how many checks run at once after the install (1 unless set).
+    CheckParallel = 1
     # Optional: keep the worktree's Gradle daemon warm between deploys; it quits by itself after gradle.properties'
     # idle time. Without it each build starts and stops a daemon of its own.
     GradleDaemon = $false

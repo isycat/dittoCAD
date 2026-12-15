@@ -316,7 +316,13 @@ private class WindowRun(
         }
         val share = looked.count { (x, y) -> coloured(pixels[x, y].toArgb()) }.toDouble() / looked.size
         val shown = "%.1f%% of its middle coloured".format(share * PERCENT)
-        if (share < SCREENSHOT_COVERED) stop("$name: a bug report's screenshot of the window does not show the model ($shown)")
+        if (share < SCREENSHOT_COVERED) {
+            // Kept for a person to look at: this has read 0.7% and 1.2% of a model that reads 18% in most runs.
+            val folder = File(System.getProperty(PICTURES_PROPERTY) ?: System.getProperty("java.io.tmpdir")).also { it.mkdirs() }
+            val saved = folder.resolve("${file.nameWithoutExtension}-screenshot-failed.png")
+            ImageIO.write(picture.toAwtImage(), "png", saved)
+            stop("$name: a bug report's screenshot of the window does not show the model ($shown): ${saved.absolutePath}")
+        }
         println("Window check: a bug report's screenshot of $name is ${picture.width} × ${picture.height} pixels, $shown")
     }
 
@@ -326,11 +332,12 @@ private class WindowRun(
      */
     private fun holeShot(session: Session) {
         val (top, camera) = onWindowThread { holeView(session) } ?: return println("Window check: $name has no hole to look into")
-        onWindowThread {
-            session.view.select(Selection.Faces(listOf(top)))
-            session.view.camera = camera
+        presents("$name's hole looked into") {
+            onWindowThread {
+                session.view.select(Selection.Faces(listOf(top)))
+                session.view.camera = camera
+            }
         }
-        presents("$name's hole looked into")
         val picture = windowPicture(window()).getOrElse {
             stop("$name: the hole's picture could not be taken: ${it.message}")
         }
@@ -347,17 +354,20 @@ private class WindowRun(
      */
     private fun edgePicked(session: Session) {
         val edge = onWindowThread { anEdge(session) } ?: return println("Window check: $name shows no edge to pick")
-        onWindowThread { session.view.select(Selection.Edges(listOf(edge))) }
         // The edge lit is a frame of the model; the inspector is composed in the window frame before it.
-        presents("$name's edge picked")
+        presents("$name's edge picked") { onWindowThread { session.view.select(Selection.Edges(listOf(edge))) } }
         answers("$name's edge picked")
         onWindowThread { session.view.select(Selection.Empty) }
         println("Window check: $name: an edge picked and its inspector drawn")
     }
 
-    /** The GPU presents a frame more than it had. */
-    private fun presents(what: String) {
+    /**
+     * The GPU presents a frame more than it had, counted from before [act] runs: a frame the change lights can be
+     * presented before a count taken after it, and the wait would then never end.
+     */
+    private fun presents(what: String, act: () -> Unit = {}) {
         val before = presented()
+        act()
         showNewerPictures()
         waitFor(what, ::presenting) { presented().takeIf { it > before } }
     }

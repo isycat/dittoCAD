@@ -50,9 +50,9 @@ class PartLinks(document: Document) {
 
     /** The parts whose places links hold among [changed], and those whose links read one of those, in turn. */
     fun reaching(changed: Set<PartId>): MutableSet<PartId> {
-        val reached = changed.filterTo(HashSet()) { it in byPart }
+        val reached = changed.filterTo(LinkedHashSet()) { it in byPart }
         val asked = ArrayDeque(changed)
-        val seen = HashSet(changed)
+        val seen = LinkedHashSet(changed)
         while (asked.isNotEmpty()) {
             for (reader in readers[asked.removeFirst()].orEmpty()) {
                 if (seen.add(reader)) asked += reader
@@ -85,8 +85,8 @@ object PartPlaceSolving {
     ): PartsPlaced {
         val byPart = links.byPart
         if (byPart.isEmpty()) return PartsPlaced(emptyMap(), emptySet(), links)
-        val places = HashMap<PartId, Transform>()
-        val held = HashSet<SnapLink>()
+        val places = LinkedHashMap<PartId, Transform>()
+        val held = LinkedHashSet<SnapLink>()
         fun placeOf(part: PartId) = places[part] ?: Joining.placementOf(document, part)
         // Where [document] is one these links were solved in, [again]'s, with only some parts made or placed otherwise
         // since: the parts their links read from those, in turn, alone placed again; every other stands where it was
@@ -145,7 +145,7 @@ object PartPlaceSolving {
 fun Document.partPlaceReads(part: PartId): Set<PartId> {
     val reads = snapLinks.filter { it.handle.of == HandleOwner.Part && it.to.part != it.handle.part }
         .groupBy({ it.handle.part }, { it.to.part })
-    val seen = HashSet<PartId>()
+    val seen = LinkedHashSet<PartId>()
     val pending = ArrayDeque(reads[part].orEmpty())
     while (pending.isNotEmpty()) {
         val next = pending.removeFirst()

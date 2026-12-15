@@ -7,8 +7,8 @@ package dittocad.kernel.geometry
  * answers hold, as a traced curve its knots, is [weigh]ed to count it ([knotsKeptLately]).
  */
 internal class Recent<K : Any, V : Any>(private val kept: Int, private val weigh: (K, V) -> Long = { _, _ -> 0L }) {
-    private var last = HashMap<K, V>()
-    private var next = HashMap<K, V>()
+    private var last = LinkedHashMap<K, V>()
+    private var next = LinkedHashMap<K, V>()
 
     init {
         lately.get() += this
@@ -19,7 +19,7 @@ internal class Recent<K : Any, V : Any>(private val kept: Int, private val weigh
     operator fun set(asked: K, answer: V) {
         if (next.size >= kept) {
             last = next
-            next = HashMap()
+            next = LinkedHashMap()
         }
         next[asked] = answer
     }
@@ -28,8 +28,8 @@ internal class Recent<K : Any, V : Any>(private val kept: Int, private val weigh
     fun held(): Long = (last.entries + next.entries).sumOf { (asked, answer) -> weigh(asked, answer) }
 
     fun forget() {
-        last = HashMap()
-        next = HashMap()
+        last = LinkedHashMap()
+        next = LinkedHashMap()
     }
 }
 

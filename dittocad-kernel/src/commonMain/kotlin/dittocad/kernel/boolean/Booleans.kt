@@ -296,7 +296,7 @@ private class BooleanOperation(
         requireManifold(manifold)
         val (body, loosened) = settled(
             separatePinchedVertices(
-                separateShellVertices(Body(Simplifier(tolerance, apart, (target.faces + tool.faces).toHashSet()).run(manifold))),
+                separateShellVertices(Body(Simplifier(tolerance, apart, LinkedHashSet(target.faces + tool.faces)).run(manifold))),
             ),
             arrangement.loosened,
         )
@@ -324,7 +324,7 @@ private class BooleanOperation(
     private fun farFaces(solid: Body, other: Body): Set<Face> {
         val margin = farReach(tolerance, target, tool)
         val reach = other.extent
-        val far = solid.faces.filterTo(HashSet()) { !it.extent.overlaps(reach, margin) }
+        val far = solid.faces.filterTo(LinkedHashSet()) { !it.extent.overlaps(reach, margin) }
         return if (far.size == solid.faces.size) emptySet() else far
     }
 
@@ -334,7 +334,7 @@ private class BooleanOperation(
      */
     private fun inOrder(solid: Body, kept: List<Pair<Face, FaceName>>, far: Set<Face>): List<Pair<Face, FaceName>> {
         val piecesOf = kept.groupBy { it.second }
-        val placed = HashSet<FaceName>()
+        val placed = LinkedHashSet<FaceName>()
         return solid.faces.flatMap { face ->
             when {
                 face in far -> listOf(face to face.name)
@@ -391,11 +391,11 @@ private class BooleanOperation(
      */
     private fun sides(pieces: List<Face>, whole: Body, other: Body, arrangement: Arrangement): Map<Face, Side> {
         val cuts = arrangement.cutEdges
-        val byEdge = HashMap<Edge, MutableList<Face>>()
+        val byEdge = LinkedHashMap<Edge, MutableList<Face>>()
         pieces.forEach { piece -> piece.edges.forEach { byEdge.getOrPut(it) { ArrayList(2) } += piece } }
-        val clear = HashMap<Edge, Boolean>()
-        val sides = HashMap<Face, Side>()
-        val passedFrom = HashMap<Face, Face>()
+        val clear = LinkedHashMap<Edge, Boolean>()
+        val sides = LinkedHashMap<Face, Side>()
+        val passedFrom = LinkedHashMap<Face, Face>()
         fun spread(seed: Face, side: Side) {
             sides[seed] = side
             val frontier = ArrayDeque(listOf(seed))

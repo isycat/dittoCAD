@@ -166,7 +166,7 @@ internal class RolledRound(
 ) : RoundAnew {
     override val face: FaceName get() = round.name
 
-    private val between: Set<FaceName> = (sides.first + sides.second).mapTo(HashSet()) { it.name }
+    private val between: Set<FaceName> = (sides.first + sides.second).mapTo(LinkedHashSet()) { it.name }
 
     private val middle: Vec3 = round.edges.first().midpoint
 

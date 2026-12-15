@@ -47,19 +47,19 @@ internal class CornerSplits(
     private val facesAt: Map<Vertex, List<Face>> = facesAtVertices(body)
 
     /** Where an edge's end goes: keyed by the edge and the vertex it ended at. */
-    private val endsAt = HashMap<Pair<Edge, Vertex>, Vertex>()
+    private val endsAt = LinkedHashMap<Pair<Edge, Vertex>, Vertex>()
 
     /** The new edges' uses, by the coedge each comes after in its loop. */
-    private val after = HashMap<Coedge, Coedge>()
+    private val after = LinkedHashMap<Coedge, Coedge>()
 
     /** The edges made between the corners each split leaves, on no curve yet: where their two faces meet is found for them. */
     val made: Set<Edge> get() = between
 
-    private val between = HashSet<Edge>()
+    private val between = LinkedHashSet<Edge>()
 
     fun result(): Body {
         corners.forEach(::split)
-        val made = HashMap<Edge, Edge>()
+        val made = LinkedHashMap<Edge, Edge>()
         val rebuilt = { edge: Edge ->
             made.getOrPut(edge) {
                 val start = endsAt[edge to edge.startVertex] ?: edge.startVertex

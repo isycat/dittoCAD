@@ -1,5 +1,7 @@
 package dittocad.kernel.construct
 
+import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.tried
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.ContactCurve
@@ -69,7 +71,7 @@ internal class BlendBridges(
         internal val turned: Set<Pair<Face, Edge>> = emptySet(),
     ) {
         /** The corners at the ends of the section the stretch parts. */
-        internal val was: Set<Vertex> get() = ends.keys.mapTo(HashSet()) { it.second }
+        internal val was: Set<Vertex> get() = ends.keys.mapTo(LinkedHashSet()) { it.second }
 
         /** The corners the placed edges end at, placed where they now lie. */
         val corners: Set<Vertex> get() = placed.flatMap { listOf(it.startVertex, it.endVertex) }.toSet()
@@ -95,7 +97,7 @@ internal class BlendBridges(
         val gone = bridges.mapNotNull { it.gone }.toSet()
         val dropped = bridges.flatMap { it.dropped }.toSet()
         val turned = bridges.flatMap { it.turned }.toSet()
-        val rebuilt = HashMap<Edge, Edge>()
+        val rebuilt = LinkedHashMap<Edge, Edge>()
         val edgeOf = { edge: Edge ->
             rebuilt.getOrPut(edge) {
                 val start = ends[edge to edge.startVertex]
@@ -327,6 +329,11 @@ internal class BlendBridges(
         edge.curve
     } else {
         move.curveCarried(edge, a, b) ?: move.smooth(edge, a, b, edge.startVertex.position, edge.endVertex.position)
+            ?: fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                "a blend ending where the faces it runs between meet smoothly no more is not built yet",
+                listOf(edge.midpoint),
+            )
     }
 
     /** The face across the edge of [round] other than [section], of the edges [at] a corner. */
