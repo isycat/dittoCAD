@@ -159,7 +159,10 @@ internal class Collapse(
 
     /** Whether [edge] is a rail of [face]: one [railOf] or [isRail] says is, or an edge of no length where a face touched it. */
     private fun alongRail(face: Face, edge: Edge): Boolean =
-        edge in touches || (railOf?.invoke(face, parted.was[edge] ?: edge) ?: isRail(face, edge))
+        edge in touches || (!amongClosing(edge) && (railOf?.invoke(face, parted.was[edge] ?: edge) ?: isRail(face, edge)))
+
+    /** Whether [edge] lies between faces that all close: a fillet laid across another, both coming off, meet on no rail. */
+    private fun amongClosing(edge: Edge): Boolean = facesOf.getValue(edge).all { it in closing }
 
     /** Whether [face], closing up, runs smoothly along [edge] into a face that stays. */
     private fun isRail(face: Face, edge: Edge): Boolean = smoothInto(facesOf, closing, face, edge)

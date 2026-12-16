@@ -1,19 +1,24 @@
 package dittocad.kernel.blend
 
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.boolean.runOnReach
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.orFail
+import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.intersect
+import dittocad.kernel.geometry.runOnPastBorders
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
@@ -41,7 +46,10 @@ internal class CarriedCut(
     private val ball: RollingBall,
     private val name: String,
     private val tolerance: Tolerance,
+    private val curvedCarry: Boolean,
 ) {
+    private val own = setOf(ball.first.name, ball.second.name)
+
     private val edge = ball.edge
     private val size = ball.size
     val path = ball.path
@@ -99,6 +107,20 @@ internal class CarriedCut(
         )
     }
 
+    /**
+     * The curve the two faces' surfaces meet in through [from] and [to]: the edge's own where it reaches them, else, the
+     * wedge carried past the edge's ends, their meeting followed on out there.
+     */
+    private fun meetingThrough(from: Vec3, to: Vec3): Curve {
+        val off = { curve: Curve, p: Vec3 -> curve.point(curve.parameter(p)).distanceTo(p) }
+        if (off(edge.curve, from) + off(edge.curve, to) <= tolerance.linear * 2) return edge.curve
+        val region = Aabb(from, from).including(to).including(edge.midpoint).grown(size)
+        val meeting = intersect(ball.first.surface, ball.second.surface, tolerance, region)
+        val curves = (meeting as? SurfaceIntersection.Curves)?.curves.orEmpty()
+        return curves.minByOrNull { off(it, from) + off(it, to) }?.takeIf { off(it, from) + off(it, to) <= tolerance.linear * 2 }
+            ?: noSection(from)
+    }
+
     /** The curve [surface] is cut in by [plane] that passes [from] and [to]. */
     private fun sectionOf(surface: Surface, plane: Plane, from: Vec3, to: Vec3): Curve {
         if (surface is Plane) return Line(from, (to - from).normalized())
@@ -106,12 +128,14 @@ internal class CarriedCut(
         val curves = (intersect(surface, plane, tolerance, region) as? SurfaceIntersection.Curves)?.curves.orEmpty()
         val off = { curve: Curve, p: Vec3 -> curve.point(curve.parameter(p)).distanceTo(p) }
         return curves.minByOrNull { off(it, from) + off(it, to) }?.takeIf { off(it, from) + off(it, to) <= tolerance.linear * 2 }
-            ?: fail(
-                FailureKind.UNSUPPORTED_GEOMETRY,
-                "a fillet's section does not cross a face in one curve",
-                listOf(from),
-            )
+            ?: noSection(from)
     }
+
+    private fun noSection(at: Vec3): Nothing = fail(
+        FailureKind.UNSUPPORTED_GEOMETRY,
+        "a fillet's section does not cross a face in one curve",
+        listOf(at),
+    )
 
     /** [edges] in a loop of a face on [surface], run so that from [test]'s middle the face lies towards [inward]. */
     private fun loopOf(edges: List<Edge>, surface: Surface, forward: Boolean, test: Edge, inward: Vec3): Loop {
@@ -136,7 +160,7 @@ internal class CarriedCut(
         val middle = Cut((from + to) / 2)
         val onFirst = along(ball.firstContact, low.onFirst, high.onFirst, middle.onFirst.position)
         val onSecond = along(ball.secondContact, low.onSecond, high.onSecond, middle.onSecond.position)
-        val apex = along(edge.curve, low.apex, high.apex, middle.apex.position)
+        val apex = along(meetingThrough(low.apex.position, high.apex.position), low.apex, high.apex, middle.apex.position)
         val across = { one: Edge, other: Edge -> other.curve.point(other.parameterOf(one.midpoint)) - one.midpoint }
         val blend = Face(
             ball.surface,
@@ -207,7 +231,44 @@ internal class CarriedCut(
             (corners.maxOf { (it - from) dot heading.normalized() }.coerceAtLeast(0.0) + size) / heading.length
         }
         rest != null && edge.curve.period != null && ending.isNotEmpty() -> rest / 2
+        curvedCarry && path is IntersectionCurve && path.period == null -> clearOf(path.knots, at, way)
         else -> 0.0
+    }
+
+    /**
+     * How far along [knots] past [at], going [way], the ball's centre first stands a radius out past every other face at
+     * the edge's end there; not at all where it never does.
+     */
+    private fun clearOf(knots: List<Double>, at: Double, way: Double): Double = clearing(knots, at, way).first
+
+    /** How far past [at] the centre first stands clear, and whether the path ends before it does. */
+    private fun clearing(knots: List<Double>, at: Double, way: Double): Pair<Double, Boolean> {
+        val vertex = endAt(at)
+        val heading = path.derivative(at) * way
+        // A wall the path runs into ends the wedge where it stands ([ending]); the faces the path leaves through are passed.
+        val ends = body.facesAt[vertex].orEmpty().filter { it.name !in own && (it.normalAt(vertex.position) dot heading) > 0.0 }
+        if (ends.isEmpty()) return (if (ending.isEmpty()) 0.0 else size / speed(at)) to false
+        val out = { p: Vec3 -> ends.all { it.surface.signedDistance(p) * (if (it.forward) 1.0 else -1.0) >= size } }
+        val ahead = (if (way > 0) knots else knots.asReversed()).filter { (it - at) * way > 0.0 }
+        val clear = ahead.firstOrNull { out(path.point(it)) }
+        return (clear?.let { abs(it - at) } ?: 0.0) to (clear == null)
+    }
+
+    /** The free ends of a curved open path, each as its parameter and the way past it. */
+    private val curvedEnds: List<Pair<Double, Double>> by lazy {
+        val open = curvedCarry && path is IntersectionCurve && path.period == null
+        if (!open) emptyList() else span().let { (from, to) -> listOf(from to -1.0, to to 1.0) }.filter { (at, _) -> endAt(at) !in joints }
+    }
+
+    /** Whether the wedge differs from one ended square: carried past an end along a curved path, or let by a wall alongside. */
+    val carries: Boolean by lazy {
+        ending.size != walls.size || curvedEnds.any { (at, way) -> clearOf((path as IntersectionCurve).knots, at, way) > 0.0 }
+    }
+
+    /** Whether the path stops at a B-spline face's border before the ball clears an end: its faces must run on. */
+    val runsOut: Boolean by lazy {
+        listOf(ball.first, ball.second).any { it.surface is BSplineSurface } &&
+            curvedEnds.any { (at, way) -> clearing((path as IntersectionCurve).knots, at, way).second }
     }
 
     /** Whether [other] rises from [face] along the edge [between] them: an inside corner there. */
@@ -218,20 +279,30 @@ internal class CarriedCut(
         return ((face.normalAt(at) cross runs) dot other.normalAt(at)) > tolerance.angular
     }
 
+    /** The flat faces that end the wedge: the [walls] but, carried along a curved path, those it rolls by. */
+    private val ending: List<Face> by lazy { walls.filterNot { curvedCarry && alongside(it) } }
+
     /**
-     * The flat faces that end the wedge: those beside either of its two faces across an inside corner (filling, an
-     * outside one), which stand in the ball's way, the whole edge lying to one side of each.
+     * The flat faces beside either of the wedge's two faces across an inside corner (filling, an outside one), which
+     * stand in the ball's way, the whole edge lying to one side of each.
      */
-    private val ending: List<Face> by lazy {
+    private val walls: List<Face> by lazy {
         listOf(ball.first, ball.second).flatMap { face ->
             face.edges.filter { it !== edge }.flatMap { between ->
-                body.facesOn(between).filter { other -> other !== face && other.surface is Plane && rises(face, other, between) == convex }
-                    .filter { other -> other !== ball.first && other !== ball.second }
+                body.facesOn(between).filter { other ->
+                    other.name !in own && other.surface is Plane && rises(face, other, between) == convex
+                }
             }
         }.distinct().filter { wall ->
             val ahead = { p: Vec3 -> (wall.surface.signedDistance(p) * (if (wall.forward) 1.0 else -1.0)) * (if (convex) 1.0 else -1.0) }
             listOf(edge.startVertex.position, edge.midpoint, edge.endVertex.position).all { ahead(it) >= -tolerance.linear }
         }
+    }
+
+    // A wall the edge runs along at both its ends, square to it there, does not stand in the ball's way: the ball rolls by it.
+    private fun alongside(wall: Face): Boolean = listOf(edge.start, edge.end).all { t ->
+        val way = edge.curve.derivative(t).normalized()
+        abs(wall.normalAt(edge.curve.point(t)) dot way) <= tolerance.angular
     }
 
     /** [tool] less what of it lies past each of the [ending] faces' planes. */
@@ -352,11 +423,33 @@ internal class CarriedCut(
             if (edges.isEmpty() || !tangentChains(body, edges.take(1)).containsAll(edges)) return null
             val ends = edges.filterNot(Edge::isClosed).flatMap { listOf(it.startVertex, it.endVertex) }
             val joints = ends.filterTo(LinkedHashSet()) { vertex -> ends.count { it === vertex } > 1 }
-            val done = edges.map { edge ->
-                val uses = body.facesOn(edge).map { face -> face to face.loops.flatMap(Loop::coedges).first { it.edge === edge } }
-                CarriedCut(body, joints, RollingBall(edge, uses, section, name, tolerance), name, tolerance)
-            }.fold(body) { cut, piece -> piece.result(cut) }
-            return done.takeIf { BodyCheck.findingsSince(it, listOf(body), tolerance).isEmpty() }
+            val reach = body.runOnReach((section as? Section.Round)?.radius ?: 0.0)
+            val cuts = { curved: Boolean, runOn: Boolean ->
+                edges.map { edge ->
+                    val uses = body.facesOn(edge).map { face ->
+                        (if (runOn) runOn(face, reach, tolerance) else face) to face.loops.flatMap(Loop::coedges).first { it.edge === edge }
+                    }
+                    CarriedCut(body, joints, RollingBall(edge, uses, section, name, tolerance), name, tolerance, curved)
+                }
+            }
+            // Carried past its ends along a curved path, a wedge runs on over its faces' surfaces where its path stops at
+            // their borders first; where no end is carried, that is refused, or the solid so made is not sound, it ends square
+            // at the edge's ends.
+            val plain = outcomeOf { cuts(true, false) }.orNull()
+            val curved = plain?.let { pieces -> if (pieces.any { it.runsOut }) outcomeOf { cuts(true, true) }.orNull() else pieces }
+            curved?.takeIf { pieces -> pieces.any { it.carries } }?.let { pieces -> outcomeOf { made(body, pieces, tolerance) }.orNull() }
+                ?.let { return it }
+            return made(body, cuts(false, false), tolerance)
+        }
+
+        private fun made(body: Body, pieces: List<CarriedCut>, tolerance: Tolerance): Body? =
+            pieces.fold(body) { cut, piece -> piece.result(cut) }.takeIf { BodyCheck.findingsSince(it, listOf(body), tolerance).isEmpty() }
+
+        // [face] where it lies on a B-spline, that surface run on past its borders by [reach], the face where it was.
+        private fun runOn(face: Face, reach: Double, tolerance: Tolerance): Face {
+            val surface = face.surface as? BSplineSurface ?: return face
+            val on = surface.runOnPastBorders(reach, tolerance)
+            return if (on === surface) face else Face(on, face.forward, face.loops, face.name, face.origins)
         }
     }
 }

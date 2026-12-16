@@ -144,6 +144,7 @@ internal class TouchingCorners(
      * surface.
      */
     fun corner(vertex: Vertex, faces: List<Face>): Vec3? {
+        onTouchingSeam(vertex, faces)?.let { return it }
         val holds = { at: Vec3 -> faces.all { abs(surfaces.getValue(it).signedDistance(at)) <= tolerance.linear } }
         val seams = fewSurfaces(faces, vertex.position)
         val lines = curves(vertex, faces, offsets = seams)
@@ -153,6 +154,23 @@ internal class TouchingCorners(
                 .firstNotNullOfOrNull { (one, other) -> crossingOf(one, other, start, tolerance)?.takeIf(holds) }?.let { return it }
         }
         return crossed(vertex, faces, lines) ?: if (seams) null else onOffsetCurves(vertex, faces)
+    }
+
+    /**
+     * The corner of a closed edge alone between two [faces] whose moved surfaces touch along it, as a shaft's wall moved
+     * out onto the circle of a groove's tube: the point on the curve they touch along nearest where the corner was.
+     * Steps towards where the two meet stop anywhere in the band about that curve where they lie within the tolerance of
+     * each other, far wider than the tolerance, and the edge's curve then misses its own corner. The corner of such an
+     * edge only marks where the closed curve starts, so any point on the curve serves. Null where the two have no such
+     * curve in closed form.
+     */
+    private fun onTouchingSeam(vertex: Vertex, faces: List<Face>): Vec3? {
+        val p = vertex.position
+        if (faces.size != 2 || edgesAt.getValue(vertex).any { !it.isClosed }) return null
+        val moved = surfaces.getValue(faces[0]) to surfaces.getValue(faces[1])
+        val met = intersect(moved.first, moved.second, tolerance) as? SurfaceIntersection.Curves ?: return null
+        val touched = met.curves.filter { touchesAlong(it, moved, p, tolerance) }
+        return touched.map { it.point(it.parameter(p)) }.minByOrNull { it.distanceTo(p) }
     }
 
     /**
@@ -402,3 +420,17 @@ internal fun carriedAlong(edge: Edge, faces: Pair<Surface, Surface>, ends: Pair<
 
 /** How many points along a file's curve carried to its moved corners are asked to lie on both its faces. */
 private const val ALONG_SAMPLES = 32
+
+/**
+ * Whether [curve] is where [offsets] touch, at its point nearest [at]: on both, their normals one line. There the two
+ * lie within the tolerance of each other over a band about the curve far wider than the tolerance, and a point that
+ * steps placed on both anywhere in that band is on their meeting as much as any other.
+ */
+internal fun touchesAlong(curve: Curve, offsets: Pair<Surface, Surface>, at: Vec3, tolerance: Tolerance): Boolean {
+    val point = curve.point(curve.parameter(at))
+    val both = listOf(offsets.first, offsets.second)
+    if (both.any { abs(it.signedDistance(point)) > tolerance.linear }) return false
+    val normals = both.map { it.gradient(point) }
+    if (normals.any { it.length == 0.0 }) return false
+    return (normals[0].normalized() cross normals[1].normalized()).length <= tolerance.angular
+}

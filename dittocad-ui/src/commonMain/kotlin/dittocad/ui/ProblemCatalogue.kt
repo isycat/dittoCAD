@@ -348,6 +348,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemASketchSRegionsOr(a[0]) },
     "a slab whose sides meet smoothly laid on its walls is not built yet" to
         { s, a -> s.problemASlabWhoseSidesMeet() },
+    "a slab under a face with a seam it runs along twice is not built yet" to
+        { s, a -> s.problemASlabUnderAFace() },
     "a spiral of centres reaches its axis" to
         { s, a -> s.problemASpiralOfCentresReaches() },
     "a split face has an unpaired ring" to
@@ -625,6 +627,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemFacesOfItThatMeet() },
     "faces that meet smoothly moved by different distances are not built yet" to
         { s, a -> s.problemFacesThatMeetSmoothlyMoved() },
+    "faces that meet smoothly turn apart at a corner" to
+        { s, a -> s.problemFacesThatMeetSmoothlyTurn() },
     "{} failed: " to
         { s, a -> s.problemFailed(a[0]) },
     "fillets at a corner whose balls do not meet in one ball touching all three faces are not " +
@@ -1050,6 +1054,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemTheConstructionLineTurnsAbout(a[0]) },
     "the construction plane it is drawn on is not there" to
         { s, a -> s.problemTheConstructionPlaneItIs() },
+    "the corner a shell's walls make at the edge of {} and {} is not built yet" to
+        { s, a -> s.problemTheCornerAShellS(a[0], a[1]) },
     "the count '{}' is not a whole number from 2 to {}" to
         { s, a -> s.problemTheCountIsNotA(a[0], a[1]) },
     "the count across '{}' is not a whole number from 1 to {}" to
@@ -1175,6 +1181,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemTheMeshOfDidNot(a[0], a[1], a[2]) },
     "the move closes every face up and leaves nothing of the volume" to
         { s, a -> s.problemTheMoveClosesEveryFace() },
+    "the offset of an edge of {} strays from its face's offset" to
+        { s, a -> s.problemTheOffsetOfAnEdge(a[0]) },
     "the path does not meet the plane its profile is drawn on at an end, or where it closes " +
         "round" to
         { s, a -> s.problemThePathDoesNotMeet() },
@@ -1212,6 +1220,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemTheWallBehindAndA(a[0]) },
     "the walls of a cut into it make no one run" to
         { s, a -> s.problemTheWallsOfACut() },
+    "the walls of a solid in several pieces, or with a cavity inside, are not built yet" to
+        { s, a -> s.problemTheWallsOfASolid() },
     "their surfaces do not meet there" to
         { s, a -> s.problemTheirSurfacesDoNotMeet() },
     "them changes across a seam: carried past the edges there it is not built yet" to

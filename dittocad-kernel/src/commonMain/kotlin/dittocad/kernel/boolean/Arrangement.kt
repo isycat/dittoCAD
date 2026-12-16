@@ -38,6 +38,7 @@ import dittocad.kernel.geometry.isSearched
 import dittocad.kernel.geometry.onto
 import dittocad.kernel.geometry.remember
 import dittocad.kernel.geometry.remembered
+import dittocad.kernel.geometry.runsOn
 import dittocad.kernel.geometry.runsOnPast
 import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.geometry.unshared
@@ -1198,8 +1199,17 @@ internal fun coincident(a: Face, b: Face, tolerance: Tolerance): Boolean {
     if (!a.surface.coincidesWith(b.surface, tolerance, at)) return false
     val aPoints = a.edges.flatMap { listOf(it.startVertex.position, it.midpoint) }
     val bPoints = b.edges.flatMap { listOf(it.startVertex.position, it.midpoint) }
-    return aPoints.all { abs(b.surface.signedDistance(it)) <= tolerance.linear } &&
-        bPoints.all { abs(a.surface.signedDistance(it)) <= tolerance.linear }
+    // A surface run on past its borders holds the other's points past them too: both are measured on it.
+    val (onA, onB) = wider(a.surface, b.surface)?.let { it to it } ?: (a.surface to b.surface)
+    return aPoints.all { abs(onB.signedDistance(it)) <= tolerance.linear } &&
+        bPoints.all { abs(onA.signedDistance(it)) <= tolerance.linear }
+}
+
+/** Of two surfaces one of which is the other run on past its borders, that one; null where neither is. */
+private fun wider(a: Surface, b: Surface): Surface? = when {
+    a is BSplineSurface && b is BSplineSurface && a.runsOn(b) && a.ranOnFrom == b -> a
+    a is BSplineSurface && b is BSplineSurface && b.runsOn(a) && b.ranOnFrom == a -> b
+    else -> null
 }
 
 /** Gives faces that would share a name an index, ordered by position so the same model numbers them the same way. */

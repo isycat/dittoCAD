@@ -4,6 +4,8 @@ import dittocad.kernel.boolean.BooleanWork
 import dittocad.kernel.construct.CrossingWalls
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.construct.SupportOutlines
+import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
@@ -18,6 +20,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -165,5 +168,13 @@ class SupportOutlinesTest {
             traced
         }
         assertEquals(counts.first(), counts.last())
+    }
+
+    @Test
+    fun twoWallsOfOnePlaneWhoseLandingsOverlapLeaveTheOutlineOpen() {
+        val near = assertNotNull(box(1.0, 6.0, 2.0, Vec3(3.0, 0.0, -1.0), "near").faceCalled(FaceName("near.side3")))
+        val far = assertNotNull(box(1.0, 6.0, 2.0, Vec3(3.0, 4.0, -1.0), "far").faceCalled(FaceName("far.side3")))
+        val refused = SupportOutlines.of(top, listOf(near, far), Tolerance.DEFAULT)
+        assertEquals(FailureKind.OPEN_BOUNDARY, assertIs<Outcome.Failed>(refused).failure.kind)
     }
 }

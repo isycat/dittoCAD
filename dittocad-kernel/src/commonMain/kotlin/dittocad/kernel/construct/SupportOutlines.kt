@@ -140,7 +140,7 @@ internal class SupportOutlines private constructor(
         }
 
         // A cut lying on the other's wall meets it where the other crosses its own wall; two lying on each other's walls
-        // run along one curve and meet at each end of either that lies on the other.
+        // run along one curve and meet end to end, where neither runs over the other: there each landing is cut twice.
         private fun meetOnSurface(a: Edge, b: Edge, stops: Map<Edge, MutableList<Stop>>) {
             val wall = wallsOn(a).firstOrNull { it !in wallsOn(b) }
             val contact = wall?.let { curveSurfaceContact(b.curve, b.start, b.end, it.surface, tolerance) }
@@ -155,15 +155,16 @@ internal class SupportOutlines private constructor(
                 }
                 return
             }
-            endsOn(a, b, stops)
-            endsOn(b, a, stops)
+            (overlapAt(a, b) ?: overlapAt(b, a))?.let(::open)
         }
 
-        private fun endsOn(a: Edge, b: Edge, stops: Map<Edge, MutableList<Stop>>) {
-            for (end in stops.getValue(a).take(2)) {
-                val t = b.parameterOf(end.junction.at)
-                val inside = t > b.start && t < b.end
-                if (inside && b.curve.point(t).distanceTo(end.junction.at) <= tolerance.linear) stops.getValue(b) += Stop(t, end.junction)
+        // Where [a]'s middle or an end of it lies on [b] short of b's ends.
+        private fun overlapAt(a: Edge, b: Edge): Vec3? {
+            val ends = listOf(b.start, b.end).map(b.curve::point)
+            return listOf(a.curve.point(a.start), a.curve.point(a.end), a.midpoint).firstOrNull { point ->
+                val t = b.parameterOf(point)
+                val on = b.curve.point(t).distanceTo(point) <= tolerance.linear
+                t > b.start && t < b.end && on && ends.all { it.distanceTo(point) > tolerance.linear }
             }
         }
 

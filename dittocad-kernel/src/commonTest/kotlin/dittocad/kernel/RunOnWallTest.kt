@@ -77,6 +77,19 @@ class RunOnWallTest {
         }
     }
 
+    @Test
+    fun aWallAndItsRunOnAreOneSurfaceThatHoldsPointsPastTheFileBorderOnlyOnTheRunOn() {
+        val tolerance = Tolerance.DEFAULT
+        val at = wall.point(Vec2(1.5, 5.0))
+        assertTrue(run.coincidesWith(wall, tolerance, at) && wall.coincidesWith(run, tolerance, at))
+        assertTrue(run.coincidesWith(wall.runOnPastBorders(REACH / 2, tolerance), tolerance, at), "two run-ons of one wall")
+        val moved = wall.copy(net = wall.net.map { row -> row.map { it + Vec3(0.0, 0.0, 1.0) } })
+        assertTrue(!run.coincidesWith(moved, tolerance, at), "another wall")
+        val past = run.point(Vec2(run.knotsU.first(), 5.0))
+        val gap = { on: BSplineSurface -> past.distanceTo(on.point(on.parameters(past))) }
+        assertTrue(gap(run) <= tolerance.linear && gap(wall) > tolerance.linear, "${'$'}{gap(run)} ${'$'}{gap(wall)}")
+    }
+
     private companion object {
         const val REACH = 20.0
     }

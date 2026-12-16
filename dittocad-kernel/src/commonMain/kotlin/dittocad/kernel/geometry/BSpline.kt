@@ -710,6 +710,106 @@ class BSplineCurve(val degree: Int, givenKnots: List<Double>, givenPoints: List<
 
     override val period: Double? get() = null
 
+    /**
+     * A bound on the curvature over the parameters from [from] to [to]: of the curve cut to that stretch by knots inserted
+     * at its ends, from the control points of its weighted points' derivatives, measured from its start. With weights,
+     * C' = (G' - (C - c) w') / w and C'' = (G'' - 2 C' w' - (C - c) w'') / w, where G is the weighted points moved by
+     * the start c times their weight, each derivative within the hull of its control points and C - c no further than
+     * its furthest control point. The speed along the middle's tangent is at least the least reach of G' along it, less
+     * that furthest point times the most w' runs, over the most weight. Infinite where a weight is not above zero, where
+     * the curve turns a corner wider than the angular tolerance at a knot it repeats, or where that speed is not above zero.
+     */
+    fun curvatureOver(from: Double, to: Double): Double {
+        val (low, high) = maxOf(minOf(from, to), basis.from) to minOf(maxOf(from, to), basis.to)
+        val inner = basis.knots.filter { it > low && it < high }
+        return when {
+            corners(low, high).isNotEmpty() -> Double.POSITIVE_INFINITY
+            degree < 2 -> if (inner.isEmpty() && ws == null) 0.0 else Double.POSITIVE_INFINITY
+            high <= low -> 0.0
+            else -> stretchBound(low, high)
+        }
+    }
+
+    /** The knots strictly between [from] and [to] where the curve turns a corner wider than the angular tolerance. */
+    fun corners(from: Double, to: Double): List<Double> {
+        val k = basis.knots
+        return k.filter { it > from && it < to }.distinct().filter { u ->
+            k.count { it == u } >= degree &&
+                cornerAt(u) > Tolerance.DEFAULT.angular
+        }
+    }
+
+    /** [curvatureOver] of the stretch from [low] to [high], once its corners are ruled out. */
+    private fun stretchBound(low: Double, high: Double): Double {
+        val (knots, weighted) = cut(low, high)
+        val weights = weighted.map { it.second }
+        if (weights.any { it <= 0.0 }) return Double.POSITIVE_INFINITY
+        val start = point(low)
+        val moved = weighted.map { (p, w) -> p - start * w }
+        val furthest = moved.indices.maxOf { (moved[it] / weights[it]).length }
+        val first = rates(knots, moved, weights, degree)
+        val second = rates(knots.drop(1), first.first, first.second, degree - 1)
+        val along = derivative((low + high) / 2).normalized()
+        val leastWeight = weights.min()
+        val runs = first.second.maxOf { abs(it) }
+        val speed = (first.first.minOf { it dot along } - furthest * runs) / weights.max()
+        val fastest = (first.first.maxOf { it.length } + furthest * runs) / leastWeight
+        val secondRuns = second.second.maxOfOrNull { abs(it) } ?: 0.0
+        val bending = (second.first.maxOfOrNull { it.length } ?: 0.0) + 2 * fastest * runs + furthest * secondRuns
+        return if (speed <= 0.0) Double.POSITIVE_INFINITY else bending / leastWeight / (speed * speed)
+    }
+
+    /**
+     * The knots and weighted points, each a point times its weight with the weight, of the curve from [low] to [high]:
+     * each end inserted as a knot until it is repeated [degree] times, and the points outside the stretch dropped.
+     */
+    private fun cut(low: Double, high: Double): Pair<List<Double>, List<Pair<Vec3, Double>>> {
+        var knots = basis.knots.toList()
+        var weighted = points.indices.map { i -> (ws?.get(i) ?: 1.0).let { w -> points[i] * w to w } }
+        listOf(low, high).forEach { u ->
+            repeat(degree - knots.count { it == u }) {
+                val span = knots.indexOfLast { it <= u }.coerceAtMost(knots.size - degree - 2)
+                val before = weighted
+                weighted = (0..before.size).map { i ->
+                    when {
+                        i <= span - degree -> before[i]
+                        i > span -> before[i - 1]
+                        else -> {
+                            val share = (u - knots[i]) / (knots[i + degree] - knots[i])
+                            (before[i - 1].first * (1 - share) + before[i].first * share) to
+                                (before[i - 1].second * (1 - share) + before[i].second * share)
+                        }
+                    }
+                }
+                knots = knots.take(span + 1) + u + knots.drop(span + 1)
+            }
+        }
+        // The stretch's own points: the curve passes through the point before a knot repeated [degree] times, counted
+        // from that knot's last copy at the start and its first copy at the end.
+        val first = knots.lastIndexOf(low) - degree
+        val last = knots.indexOf(high) - 1
+        return knots.subList(first, last + degree + 2).toList() to weighted.subList(first, last + 1).toList()
+    }
+
+    /** The control points of the derivative of a curve of [order] on [knots] with weighted [points] and [weights]. */
+    private fun rates(knots: List<Double>, points: List<Vec3>, weights: List<Double>, order: Int): Pair<List<Vec3>, List<Double>> =
+        (0 until points.size - 1).map { i ->
+            val run = knots[i + order + 1] - knots[i + 1]
+            if (run >
+                0.0
+            ) {
+                (points[i + 1] - points[i]) * (order / run) to (weights[i + 1] - weights[i]) * (order / run)
+            } else {
+                Vec3.ZERO to 0.0
+            }
+        }.let { pairs -> pairs.map { it.first } to pairs.map { it.second } }
+
+    /** The angle between its direction just before and just after [u]: nothing where it runs on smoothly there. */
+    internal fun cornerAt(u: Double): Double = jet(u, true).first.normalized().let { before ->
+        val after = jet(u).first.normalized()
+        kotlin.math.atan2((before cross after).length, before dot after)
+    }
+
     private val xs = DoubleArray(givenPoints.size) { givenPoints[it].x }
     private val ys = DoubleArray(givenPoints.size) { givenPoints[it].y }
     private val zs = DoubleArray(givenPoints.size) { givenPoints[it].z }
@@ -1491,6 +1591,9 @@ data class BSplineSurface(
     @Volatile
     internal var runOnKnown: Pair<Pair<Double, Tolerance>, BSplineSurface>? = null
 
+    /** The surface this one is run on from ([runOnPastBorders]): the same surface, at the same parameters, over less of them. */
+    internal var ranOnFrom: BSplineSurface? = null
+
     /**
      * The branches this surface was followed along where it meets another, by the two surfaces: two faces that both stay
      * through a move meet where they met, and each trial move of a range would follow them again ([Shells.moveRange]).
@@ -2110,7 +2213,7 @@ data class BSplineSurface(
     }
 
     override fun coincidesWith(other: Surface, tolerance: Tolerance, at: Vec3): Boolean =
-        other == this || (other is BSplineSurface && sameSweep(this, other, tolerance))
+        other == this || (other is BSplineSurface && (runsOn(other) || other.runsOn(this) || sameSweep(this, other, tolerance)))
 
     /**
      * Each pair of neighbours of a spread of the surface's points, those along u and those along v: how far apart they
@@ -3051,3 +3154,6 @@ fun BSplineSurface.readTo(accuracy: Double): BSplineSurface = copy().also {
     it.shapeRead = shapeRead
     it.fileAccuracy = accuracy
 }
+
+/** Whether this is [other] run on past its borders, or both are one surface run on. */
+internal fun BSplineSurface.runsOn(other: BSplineSurface): Boolean = ranOnFrom.let { it != null && (it == other || it == other.ranOnFrom) }

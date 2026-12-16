@@ -1057,7 +1057,7 @@ internal class Resurfacing(
         val reaches = { curve: Curve, byEnds: Set<Curve> ->
             when {
                 !edge.isClosed -> passes(curve, edge, start, end)
-                placed -> miss(curve, byEnds) <= tolerance.linear * ENDS
+                placed -> placedBy(miss(curve, byEnds), curve, first to second, middle)
                 else -> miss(curve, byEnds + curve) <= tolerance.linear * ENDS
             }
         }
@@ -1092,6 +1092,13 @@ internal class Resurfacing(
      */
     private fun touchingStill(edge: Edge, a: Face, b: Face): Boolean =
         edge !in anew && edge.curve !is TouchingBranch && stays(a) && stays(b) && smoothAlong(edge, a, b, tolerance)
+
+    /**
+     * Whether [curve], [missed] by the middle point the steps placed at [middle] on both [offsets], is placed by it:
+     * passed as near as the ends ask, or touched along there ([touchesAlong]).
+     */
+    private fun placedBy(missed: Double, curve: Curve, offsets: Pair<Surface, Surface>, middle: Vec3): Boolean =
+        missed <= tolerance.linear * ENDS || touchesAlong(curve, offsets, middle, tolerance)
 
     /** Refuses [edge], where its faces' offsets were found to meet nowhere near it. */
     private fun unfound(edge: Edge): Nothing =

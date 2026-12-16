@@ -246,13 +246,17 @@ private fun conesTouching(a: Cone, b: Cone, tolerance: Tolerance): List<Curve>? 
     return if (touches) listOf(Line(from, between / between.length)) else emptyList()
 }
 
-/** Where a torus meets a cylinder, a cone or another torus about its own axis, in closed form; null for any other pair. */
+/**
+ * Where a torus meets a cylinder, a cone or another torus about its own axis, in closed form, or is the same torus,
+ * however its seam lies; null for any other pair.
+ */
 private fun aboutATorusAxis(a: Surface, b: Surface, tolerance: Tolerance): SurfaceIntersection? = when {
     a is Cylinder && b is Torus && sharesAxis(a, b, tolerance) -> cylinderTorus(a, b, tolerance)
     a is Torus && b is Cylinder && sharesAxis(b, a, tolerance) -> cylinderTorus(b, a, tolerance)
     a is Cone && b is Torus && sharesAxis(a.frame, b, tolerance) -> coneTorus(a, b, tolerance)
     a is Torus && b is Cone && sharesAxis(b.frame, a, tolerance) -> coneTorus(b, a, tolerance)
-    a is Torus && b is Torus && sharesAxis(a, b, tolerance) && !a.coincidesWith(b, tolerance, a.frame.origin) -> torusTorus(a, b, tolerance)
+    a is Torus && b is Torus && a.coincidesWith(b, tolerance, a.frame.origin) -> SurfaceIntersection.Coincident
+    a is Torus && b is Torus && sharesAxis(a, b, tolerance) -> torusTorus(a, b, tolerance)
     else -> null
 }
 
@@ -279,11 +283,12 @@ private fun cylinderCone(cylinder: Cylinder, cone: Cone, tolerance: Tolerance): 
 }
 
 /**
- * Where two surfaces meet in closed form or along a formula followed: about one axis ([aboutOneAxis]), or a cylinder and
- * a cone along the cylinder's lines ([cylinderCone]). Null for any other pair.
+ * Where two surfaces meet in closed form or along a formula followed: about one axis ([aboutOneAxis]), a cylinder and
+ * a cone along the cylinder's lines ([cylinderCone]), or two tubes of one radius whose spines touch in one plane
+ * ([tubesRunningOn]). Null for any other pair.
  */
 private fun byFormula(a: Surface, b: Surface, tolerance: Tolerance): SurfaceIntersection? =
-    aboutOneAxis(a, b, tolerance) ?: cylinderCone(a, b, tolerance)
+    aboutOneAxis(a, b, tolerance) ?: cylinderCone(a, b, tolerance) ?: tubesRunningOn(a, b, tolerance)
 
 /** Where a cone meets a cylinder or a cone about its own axis, in closed form; null for any other pair. */
 private fun aboutAConesAxis(a: Surface, b: Surface, tolerance: Tolerance): SurfaceIntersection? = when {
@@ -504,9 +509,27 @@ private fun pipeTouching(a: Surface, b: Surface, tolerance: Tolerance, region: A
     return when {
         a is Pipe && measured(b) -> pipeOnSurface(b, a, tolerance, region)
         b is Pipe && measured(a) -> pipeOnSurface(a, b, tolerance, region)
+        a is Pipe && rollsOn(a, b) -> touchingAlong(ContactCurve(a.spine, b))
+        b is Pipe && rollsOn(b, a) -> touchingAlong(ContactCurve(b.spine, a))
         else -> null
     }
 }
+
+/**
+ * Whether every ball of [pipe] touches [surface] by how its spine was made: traced where [surface]'s offset by the
+ * pipe's radius meets another, as a rolling ball's centre path between two faces is. Their meeting is that touch,
+ * which a trace cannot follow, for a cone or a B-spline as for a surface whose distance is measured.
+ */
+private fun rollsOn(pipe: Pipe, surface: Surface): Boolean {
+    val spine = pipe.spine as? IntersectionCurve ?: return false
+    if (pipe.varies) return false
+    val offsets = listOf(pipe.radius, -pipe.radius).mapNotNull { outcomeOf { surface.offset(it) }.orNull() }
+    return offsets.any { offset -> listOf(spine.first, spine.second).any { sameRunOn(it, offset) } }
+}
+
+/** Whether two offsets are one B-spline's, the same way and as far, one of them of it run on past its borders. */
+private fun sameRunOn(a: Surface, b: Surface): Boolean =
+    a is OffsetSurface && b is OffsetSurface && a.distance == b.distance && (a.base.runsOn(b.base) || b.base.runsOn(a.base))
 
 /**
  * Where every ball of [pipe] over [region] touches [surface], as a fillet's canal touches a face it rounds into: the two

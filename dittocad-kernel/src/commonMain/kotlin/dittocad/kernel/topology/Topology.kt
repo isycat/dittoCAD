@@ -316,8 +316,17 @@ class Edge internal constructor(
         return found.area
     }
 
-    /** The parameters strictly within this edge's span where its curve's height along [axis] has a local extreme. */
-    fun extremes(axis: Vec3): List<Double> = curve.extremes(axis, start, end)
+    /**
+     * The parameters strictly within this edge's span where its curve's height along [axis] has a local extreme: kept for
+     * the last few axes asked, as each face pair a Boolean weighs asks them of the same edges again ([extremesKept]).
+     */
+    fun extremes(axis: Vec3): List<Double> = extremesKept.firstOrNull { it.first == axis }?.second
+        ?: curve.extremes(axis, start, end).also { found -> extremesKept = (extremesKept + (axis to found)).takeLast(KEPT) }
+
+    // A contact's extremes along an axis are searched for along its traced spine: the walls of a shell asked them of the
+    // same few edges for every face pair across two slabs, 2 s a join of two six-faced slabs.
+    @Volatile
+    private var extremesKept: List<Pair<Vec3, List<Double>>> = emptyList()
 
     /** The parameters among [values], moved by whole periods, that lie strictly within this edge's span. */
     fun withinSpan(values: List<Double>): List<Double> {

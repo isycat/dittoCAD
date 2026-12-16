@@ -26,6 +26,13 @@ import kotlin.math.abs
 
 /** Bodies made from others by moving their faces: offsets, shells and drafts. */
 object Shells {
+    /** How far a shell moves the face [name]: not at all where it [stays], out through an [opening], in elsewhere. */
+    private fun moved(name: FaceName, stays: Set<FaceName>, opening: Set<FaceName>, thickness: Double): Double = when (name) {
+        in stays -> 0.0
+        in opening -> thickness
+        else -> -thickness
+    }
+
     /**
      * [body] with every face moved [distance] along its outward normal, out for a positive distance and in for a
      * negative one, its faces keeping their names. A curved face whose radius the distance takes to nothing closes up:
@@ -175,22 +182,19 @@ object Shells {
             val straight = flat.filter(walls::smooth).associateWith { face -> walls.beside(face, { "${behind(it).value}.$KEPT" }, behind) }
             val carried = straight.keys.map { it.name }.toSet()
             val stays = flat.map { it.name }.toSet() - carried
-            val move = OffsetMove(
-                { face ->
-                    when (face.name) {
-                        in stays -> 0.0
-                        in carried -> -thickness
-                        in open -> thickness
-                        else -> -thickness
-                    }
-                },
-                tolerance,
-                true,
-            )
-            val movedIn = VanishingFaces(thickness, tolerance).hollow(body, open) { from ->
-                val staying = flat.filter { it.name in stays }.mapNotNull { from.faceNamed(it.name) }
-                ShellChecks(thickness, tolerance).hollow(from, staying, move, name)
+            val opening = open - carried
+            val move = OffsetMove({ moved(it.name, stays, opening, thickness) }, tolerance, true)
+            val tried = outcomeOf {
+                VanishingFaces(thickness, tolerance).hollow(body, open) { from ->
+                    val staying = flat.filter { it.name in stays }.mapNotNull { from.faceNamed(it.name) }
+                    ShellChecks(thickness, tolerance).hollow(from, staying, move, name)
+                }
             }
+            // Walls that leave no solid behind are no corner to build: that refusal stands.
+            if (tried is Outcome.Failed && tried.failure.kind != FailureKind.INVALID_INPUT) {
+                return@outcomeOf FaceSlabs(thickness, tolerance.over(body)).hollow(body, open)
+            }
+            val movedIn = tried.orFail()
             // Where the leaning face's offset is still a face of the hollow, the hollow lies within it already.
             val hollow = straight.values.flatten().fold(movedIn) { cut, wall ->
                 val within = wall.bounds || cut.faceNamed(behind(wall.face.name)) != null

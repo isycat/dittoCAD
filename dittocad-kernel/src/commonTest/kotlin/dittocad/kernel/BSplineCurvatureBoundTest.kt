@@ -1,0 +1,80 @@
+package dittocad.kernel
+
+import dittocad.kernel.geometry.BSplineCurve
+import dittocad.kernel.geometry.curvature
+import dittocad.kernel.math.Vec3
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * A bound on a B-spline curve's curvature over a stretch, from its derivatives' control points: never below the
+ * curvature anywhere on the stretch, and none where the curve turns a corner at a knot it repeats.
+ */
+class BSplineCurvatureBoundTest {
+    private fun mostBent(curve: BSplineCurve, from: Double, to: Double): Double =
+        (0..SAMPLES).maxOf { curve.curvature(from + (to - from) * it / SAMPLES).length }
+
+    @Test
+    fun theBoundIsNeverBelowTheCurvature() {
+        val curve = BSplineCurve(
+            3,
+            listOf(0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0),
+            listOf(Vec3(0.0, 0.0, 0.0), Vec3(1.0, 2.0, 0.0), Vec3(3.0, 2.0, 1.0), Vec3(4.0, 0.0, 1.0), Vec3(6.0, 1.0, 0.0)),
+        )
+        listOf(0.0 to 1.0, 0.1 to 0.4, 0.45 to 0.9, 0.6 to 0.7).forEach { (from, to) ->
+            val bound = curve.curvatureOver(from, to)
+            assertTrue(bound >= mostBent(curve, from, to), "bound $bound over $from to $to")
+        }
+        assertTrue(curve.curvatureOver(0.6, 0.7).isFinite(), "a short stretch that runs one way has a bound")
+    }
+
+    @Test
+    fun aCornerAtARepeatedKnotHasNoBoundAndASmoothJoinHasOne() {
+        val knots = listOf(0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0)
+        val start = listOf(Vec3(0.0, 0.0, 0.0), Vec3(1.0, 1.0, 0.0), Vec3(2.0, 1.0, 0.0))
+        val end = listOf(Vec3(4.0, 0.0, 0.0), Vec3(5.0, 2.0, 0.0), Vec3(6.0, 2.0, 1.0))
+        val corner = BSplineCurve(3, knots, start + Vec3(3.0, 3.0, 0.0) + end)
+        assertEquals(Double.POSITIVE_INFINITY, corner.curvatureOver(0.5, 1.5))
+        val smooth = BSplineCurve(
+            3,
+            knots,
+            start + Vec3(3.0, 1.0, 0.0) + listOf(Vec3(4.0, 1.0, 0.0), Vec3(5.0, 2.0, 0.0), Vec3(6.0, 2.0, 1.0)),
+        )
+        val bound = smooth.curvatureOver(0.5, 1.5)
+        assertTrue(bound.isFinite() && bound >= mostBent(smooth, 0.5, 1.5), "bound $bound across the smooth join")
+    }
+
+    @Test
+    fun aWeightedArcIsBoundedByItsOwnBend() {
+        // A quarter of a circle of radius two and half a quarter of an ellipse, each as a weighted quadratic.
+        val half = kotlin.math.sqrt(0.5)
+        val circle = BSplineCurve(
+            2,
+            listOf(0.0, 0.0, 0.0, 1.0, 1.0, 1.0),
+            listOf(Vec3(2.0, 0.0, 0.0), Vec3(2.0, 2.0, 0.0), Vec3(0.0, 2.0, 0.0)),
+            listOf(1.0, half, 1.0),
+        )
+        val ellipse = BSplineCurve(
+            2,
+            listOf(0.0, 0.0, 0.0, 1.0, 1.0, 1.0),
+            listOf(Vec3(3.0, 0.0, 0.0), Vec3(3.0, 1.0, 0.0), Vec3(0.0, 1.0, 0.0)),
+            listOf(1.0, half, 1.0),
+        )
+        listOf(
+            circle to (0.0 to 1.0),
+            circle to (0.2 to 0.3),
+            ellipse to (0.0 to 1.0),
+            ellipse to (0.6 to 0.9),
+        ).forEach { (curve, stretch) ->
+            val (from, to) = stretch
+            val bound = curve.curvatureOver(from, to)
+            assertTrue(bound >= mostBent(curve, from, to), "bound $bound over $from to $to")
+        }
+        assertTrue(circle.curvatureOver(0.2, 0.3).isFinite() && ellipse.curvatureOver(0.6, 0.9).isFinite(), "short stretches are bounded")
+    }
+
+    private companion object {
+        const val SAMPLES = 2000
+    }
+}

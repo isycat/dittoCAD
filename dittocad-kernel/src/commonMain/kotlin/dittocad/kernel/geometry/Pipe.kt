@@ -625,16 +625,35 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
     @Volatile
     private var bounded: List<Pair<Pair<Double, Double>?, List<Triple<Double, Double, Double>>>> = emptyList()
 
-    private fun boundedPieces(over: Pair<Double, Double>?): List<Triple<Double, Double, Double>> {
-        val (low, high) = over ?: spine.period?.let { 0.0 to it } ?: (spine as? ConicalSpiral)?.span?.let { it.start to it.endInclusive }
+    /** The parameters the whole spine runs over. */
+    private fun spineSpan(): Pair<Double, Double> =
+        spine.period?.let { 0.0 to it } ?: (spine as? ConicalSpiral)?.span?.let { it.start to it.endInclusive }
             ?: (spine as? EasedSpine)?.span?.let { it.start to it.endInclusive }
             ?: (spine as? IntersectionCurve)?.let { 0.0 to it.trace.lengths.last() }
             ?: (spine as? TouchingBranch)?.let { 0.0 to it.span }
+            ?: (spine as? BSplineCurve)?.knots?.let { it.first() to it.last() }
             ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "contacts along open centre paths are not built yet")
-        return (0 until PIECES).map { index ->
+
+    private fun boundedPieces(over: Pair<Double, Double>?): List<Triple<Double, Double, Double>> {
+        val (low, high) = over ?: spineSpan()
+        // A spine's corners end pieces: the contact's tangent jumps there, and is bounded on either side.
+        val corners = (spine as? BSplineCurve)?.corners(low, high).orEmpty()
+        return (0 until PIECES).flatMap { index ->
             val (from, to) = low + (high - low) * index / PIECES to low + (high - low) * (index + 1) / PIECES
-            Triple(from, to, bendOver(from, to))
+            val cuts = listOf(from) + corners.filter { it > from && it < to } + to
+            cuts.zipWithNext().flatMap { (a, b) -> bounded(a, b) }
         }
+    }
+
+    /**
+     * The piece from [from] to [to] with its bend's bound, halved where none holds until each half has one or is no
+     * longer than the tolerance: a bound read off a spine's control points loosens as the stretch it covers grows.
+     */
+    private fun bounded(from: Double, to: Double): List<Triple<Double, Double, Double>> {
+        val bend = bendOver(from, to)
+        if (bend.isFinite() || point(from).distanceTo(point(to)) <= Tolerance.DEFAULT.linear) return listOf(Triple(from, to, bend))
+        val middle = (from + to) / 2
+        return bounded(from, middle) + bounded(middle, to)
     }
 
     /** A bound on how far the contact's tangent turns over the parameters from [from] to [to]: its curvature's over its arc. */
@@ -855,6 +874,7 @@ internal fun Curve.curvatureOver(from: Double, to: Double): Double = when (this)
     is IntersectionCurve -> trace.curvatureOver(from, to)
     is TouchingBranch -> curvatureOver(from, to)
     is EasedSpine -> curvatureOver(from, to)
+    is BSplineCurve -> curvatureOver(from, to)
     else -> curvatureBound()
 }
 

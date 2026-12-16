@@ -213,7 +213,7 @@ private const val WEIGHT_MATCH = 1e-9
 fun BSplineSurface.runOnPastBorders(reach: Double, tolerance: Tolerance): BSplineSurface {
     runOnKnown?.takeIf { it.first == reach to tolerance }?.let { return it.second }
     val run = onPast(reach, tolerance).transposed().onPast(reach, tolerance).transposed()
-    return (if (run == this) this else run).also { runOnKnown = (reach to tolerance) to it }
+    return (if (run == this) this else run.also { it.ranOnFrom = ranOnFrom ?: this }).also { runOnKnown = (reach to tolerance) to it }
 }
 
 /** This surface run on past both ends of u, each line along u straight on the way it leaves. */

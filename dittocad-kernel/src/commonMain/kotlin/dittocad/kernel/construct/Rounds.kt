@@ -403,15 +403,7 @@ object Rounds {
             }
     }
 
-    /** The faces of [all] the fillets, each with the chain it is of: read once for every chain whose end pieces are asked after. */
-    private data class ChainsOf(val rounds: Set<FaceName>, val chainOf: Map<FaceName, Set<FaceName>>) {
-        constructor(all: List<Round>) : this(
-            all.flatMapTo(LinkedHashSet()) { it.chain + it.face },
-            all.flatMap { round -> (round.chain + round.face).map { it to round.chain + round.face } }.toMap(),
-        )
-    }
-
-    private fun removed(body: Body, rounds: List<Round>, tolerance: Tolerance): Body {
+    private fun removed(body: Body, rounds: List<Round>, tolerance: Tolerance, nested: Boolean = false): Body {
         val rails = rounds.flatMap { it.rails }.toSet()
         val closing = rounds.flatMap { it.chain }.toSet()
         // A run of the chain a later face cut along its side comes off first, the face it rounds carried on flat.
@@ -430,13 +422,13 @@ object Rounds {
         val closed = outcomeOf { Resurfacing(wider, Unrounding(closing + ends, rails), tolerance).result() }
         // A ball a file wrote as a patch, where fillets that come off meet one that stays, is no fillet's to take: a
         // wedge filled beside it would leave it standing, and is not cut to find that out.
-        val ended = body.facesCalledAny(closing).flatMap { it.edges }.toSet().let { edges ->
-            body.faces.filter { it.name !in closing && it.surface.splineBase != null && it.edges.any(edges::contains) }
-                .any { BallAnew.sphereOf(it) != null }
-        }
-        val wedged = { if (ended) null else outcomeOf { Wedges.removed(body, rounds, tolerance) }.orNull() }
+        val wedged = { if (endsOnBall(body, closing)) null else outcomeOf { Wedges.removed(body, rounds, tolerance) }.orNull() }
         // Fillets the faces round them cannot be carried across come off where their sides' surfaces meet again.
-        return closed.orNull() ?: RingRounds.removed(body, closing, rounds, tolerance) ?: wedged() ?: closed.orFail()
+        return closed.orNull() ?: RingRounds.removed(body, closing, rounds, tolerance) ?: wedged()
+            ?: Junctions(withSwept(body, tolerance), tolerance).laidBack(body, rounds, closing, nested) { taking, back ->
+                val sharp = removed(body, taking, tolerance, nested = true)
+                rounded(sharp, body, underFirst(together(sharp, back, tolerance)), null, tolerance, meetingOnly = true)
+            } ?: closed.orFail()
     }
 
     /** What [cut] leaves of the chain closed as any fillet's faces are, along the rails its fillets have on what the cut left. */
@@ -1202,3 +1194,18 @@ private fun rounding(body: Body, chain: List<Round>): (Edge) -> Boolean {
     val faces = facesOfEdges(body)
     return { edge -> faces[edge].orEmpty().mapTo(LinkedHashSet()) { it.name } in pairs }
 }
+
+/** The faces of [all] the fillets, each with the chain it is of: read once for every chain whose end pieces are asked after. */
+private data class ChainsOf(val rounds: Set<FaceName>, val chainOf: Map<FaceName, Set<FaceName>>) {
+    constructor(all: List<Round>) : this(
+        all.flatMapTo(LinkedHashSet()) { it.chain + it.face },
+        all.flatMap { round -> (round.chain + round.face).map { it to round.chain + round.face } }.toMap(),
+    )
+}
+
+/** Whether a ball a file wrote as a patch stands where [closing] fillets meet one that stays. */
+private fun endsOnBall(body: Body, closing: Set<FaceName>): Boolean =
+    body.facesCalledAny(closing).flatMap { it.edges }.toSet().let { edges ->
+        body.faces.filter { it.name !in closing && it.surface.splineBase != null && it.edges.any(edges::contains) }
+            .any { BallAnew.sphereOf(it) != null }
+    }

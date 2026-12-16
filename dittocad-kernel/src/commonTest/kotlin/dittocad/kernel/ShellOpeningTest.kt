@@ -12,6 +12,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
 import kotlin.math.PI
+import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -250,38 +251,71 @@ class ShellOpeningTest {
     }
 
     /**
-     * What cannot be opened says why. A cone's frustum whose top is 1.96 mm in radius has nothing behind its top under
-     * walls of 2 mm: the cone moved in comes to its point below the top. A drilled block with its top's edges all
-     * chamfered 1 mm, under walls of 3 mm, has the wall under the hole's chamfer run into the walls under the rim's:
-     * the hollow would fall into two, which is not built.
+     * What cannot be opened says why: a cone's frustum whose top is 1.96 mm in radius has nothing behind its top under
+     * walls of 2 mm, the cone moved in coming to its point below the top.
      */
     @Test
     fun aShellThatCannotOpenSaysWhatIsInTheWay() {
         val post = Shells.draft(cylinder(10.0, 30.0), setOf(FaceName("cylinder.side0")), 15 * PI / 180, Frame.WORLD).orThrow()
         val closed = assertIs<Outcome.Failed>(Shells.shell(post, 2.0, setOf(FaceName("cylinder.top")), "s")).failure
         assertEquals("walls this thick leave nothing behind cylinder.top to open it into", closed.message)
-        val block = box(40.0, 30.0, HEIGHT)
-        val drilled = Booleans.subtract(block, cylinder(5.0, 30.0, Frame(Vec3(20.0, 15.0, -5.0), Vec3.X, Vec3.Y), "hole")).orThrow()
-        val chamfered = Blends.chamfer(drilled, drilled.faceNamed(FaceName("box.top"))!!.edges, 1.0, "c").orThrow()
-        val merged = assertIs<Outcome.Failed>(Shells.shell(chamfered, 3.0, setOf(FaceName("box.top")), "s")).failure
-        assertTrue(merged.message.startsWith("walls 3 mm thick run into each other: the wall behind "), merged.message)
-        assertTrue(merged.at.single().z == HEIGHT, "on the top, where the walls meet: ${merged.at}")
-        // Walls of 2.5 mm leave the two apart: 5.24 mm in from the sides against 9.54 mm round the hole.
-        checkedProperties(Shells.shell(chamfered, 2.5, setOf(FaceName("box.top")), "s").orThrow())
-        // Chamfered 2.6 mm, the walls' faces cross so far that the moved body is no sound one to find them on, and the
-        // shell was refused as "an offset that closes faces up or turns them inside out is not built yet" (21 shells
-        // of the probe). It says the same of the same two walls: 6.84 mm in from the sides against 11.84 round the hole.
-        val wider = Blends.chamfer(drilled, drilled.faceNamed(FaceName("box.top"))!!.edges, 2.6, "c").orThrow()
-        val crossed = assertIs<Outcome.Failed>(Shells.shell(wider, 3.0, setOf(FaceName("box.top")), "s")).failure
-        assertTrue(crossed.message.startsWith("walls 3 mm thick run into each other: the wall behind "), crossed.message)
-        assertTrue(crossed.message.endsWith(", and a shell whose walls merge is not built yet"), crossed.message)
-        assertEquals("use thinner walls", crossed.remedy)
-        assertTrue(crossed.at.single().z == HEIGHT, "on the top, where the walls meet: ${crossed.at}")
-        // Walls of 1.5 mm leave them apart: 4.72 mm in from the sides against 9.72 mm round the hole.
-        checkedProperties(Shells.shell(wider, 1.5, setOf(FaceName("box.top")), "s").orThrow())
+    }
+
+    /**
+     * A block 40 by 30 by 20 drilled through with a hole of radius 5, the edges of its top all chamfered, opened at the
+     * top. Every edge of it is convex, so the hollow is where each face's offset leaves it: in from the sides and the
+     * foot, out from the hole, and below the chamfers moved in. Under walls of 3 mm the wall under the hole's chamfer
+     * runs into the walls under the rim's near the top, and the hollow falls into two there. At each height its section
+     * is a rectangle less a disc about the hole, the disc cut where it runs past the rectangle's long sides.
+     */
+    @Test
+    fun aHollowThatFallsInTwoUnderItsTopIsMade() {
+        val drilled = Booleans.subtract(
+            box(40.0, 30.0, HEIGHT),
+            cylinder(HOLE, 30.0, Frame(Vec3(20.0, 15.0, -5.0), Vec3.X, Vec3.Y), "hole"),
+        ).orThrow()
+        listOf(1.0 to 3.0, 1.0 to 2.5, 2.6 to 3.0, 2.6 to 1.5).forEach { (chamfer, walls) ->
+            val chamfered = Blends.chamfer(drilled, drilled.faceNamed(FaceName("box.top"))!!.edges, chamfer, "c").orThrow()
+            val shelled = checkedProperties(Shells.shell(chamfered, walls, setOf(FaceName("box.top")), "s").orThrow()).volume
+            assertNear(
+                chamfered.properties.volume - drilledHollow(chamfer, walls),
+                shelled,
+                relative = 1e-7,
+                what = "chamfer $chamfer, walls $walls",
+            )
+        }
+    }
+
+    /** The hollow of [aHollowThatFallsInTwoUnderItsTopIsMade]'s block, by Simpson's rule up each stretch of its height. */
+    private fun drilledHollow(chamfer: Double, walls: Double): Double {
+        val slant = walls * sqrt(2.0)
+        val area = { z: Double ->
+            val inside = maxOf(walls, z - (HEIGHT - chamfer) + slant)
+            val r = maxOf(HOLE + walls, z - (HEIGHT - chamfer) + HOLE + slant)
+            val (w, h) = (20.0 - inside) to (15.0 - inside)
+            4 * w * h - if (r <= h) PI * r * r else 2 * (h * sqrt(r * r - h * h) + r * r * asin(h / r))
+        }
+        // Where the chamfers moved in start to narrow the rectangle and widen the disc, and where the disc reaches the long sides.
+        val bends = HEIGHT - chamfer - slant + walls
+        val reaches = HEIGHT - chamfer - slant + (15.0 - HOLE) / 2
+        val levels = listOf(walls, bends, reaches, HEIGHT).filter { it in walls..HEIGHT }.distinct().sorted()
+        val steps = 2000
+        return levels.zipWithNext().sumOf { (low, high) ->
+            val step = (high - low) / steps
+            step / 3 * (0..steps).sumOf { k ->
+                area(low + k * step) * if (k == 0 || k == steps) {
+                    1.0
+                } else if (k % 2 == 1) {
+                    4.0
+                } else {
+                    2.0
+                }
+            }
+        }
     }
 
     private companion object {
         const val HEIGHT = 20.0
+        const val HOLE = 5.0
     }
 }
