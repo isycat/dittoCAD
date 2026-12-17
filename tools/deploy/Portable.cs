@@ -6,6 +6,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using System.Windows.Forms;
 
 // dittoCAD as one portable exe. The app (jar, Java runtime, native libraries, AOT cache) is a zip appended to this exe,
@@ -38,6 +39,7 @@ static class Portable {
 
     [STAThread]
     static int Main(string[] args) {
+        bool unpackOnly = args.Length == 1 && args[0] == "--dittocad-unpack";
         try {
             string exe = Process.GetCurrentProcess().MainModule.FileName;
             string id;
@@ -51,10 +53,12 @@ static class Portable {
             if (!Directory.Exists(home)) Unpack(exe, zipStart, zipLength, cache, home);
             Directory.SetLastWriteTimeUtc(home, DateTime.UtcNow);
             ForgetOldBuilds(cache, id);
-            if (args.Length == 1 && args[0] == "--dittocad-unpack") return 0;
+            if (unpackOnly) return 0;
             return Launch(exe, home, args);
         } catch (Exception e) {
-            MessageBox.Show("dittoCAD could not start: " + e.Message, "dittoCAD", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            // Unpacking is asked for by a script that reads the exit code: a dialog would only hold it up.
+            if (unpackOnly) Console.Error.WriteLine("dittoCAD could not unpack: " + e.Message);
+            else MessageBox.Show("dittoCAD could not start: " + e.Message, "dittoCAD", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
     }
@@ -92,12 +96,24 @@ static class Portable {
             }
         }
         ShareJavaClasses(partial);
-        try {
-            Directory.Move(partial, home);
-        } catch (IOException) {
-            if (!Directory.Exists(home)) throw;
-            Directory.Delete(partial, true);
+        MoveIntoPlace(partial, home);
+    }
+
+    // Windows refuses to rename a folder while anything holds a file in it open, as a scanner may just after the files
+    // are written, so the rename is tried again, the waits doubling, about 13 s in all.
+    static void MoveIntoPlace(string partial, string home) {
+        for (int wait = 100; !Directory.Exists(home); wait *= 2) {
+            try {
+                Directory.Move(partial, home);
+                return;
+            } catch (IOException) {
+                if (wait > 6400 && !Directory.Exists(home)) throw;
+            } catch (UnauthorizedAccessException) {
+                if (wait > 6400 && !Directory.Exists(home)) throw;
+            }
+            Thread.Sleep(wait);
         }
+        Directory.Delete(partial, true);
     }
 
     // The archive of the runtime's own classes that every start maps rather than loads, as jlink's

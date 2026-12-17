@@ -308,6 +308,8 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemARevolutionSProfileReaches() },
     "a rim of {} radius does not reach past the roots, at {}" to
         { s, a -> s.problemARimOfRadiusDoes(a[0], a[1]) },
+    "a ruled surface folds back on itself" to
+        { s, a -> s.problemARuledSurfaceFolds() },
     "a rolling ball touching four or more faces at one corner of a larger cap is not built yet" to
         { s, a -> s.problemARollingBallTouchingFour() },
     "a round face drafted must run along the pull, its axis square to the neutral plane" to
@@ -1441,4 +1443,6 @@ internal val PROBLEM_CATALOGUE: List<Pair<String, (Strings, List<String>) -> Str
         { s, a -> s.problemAWallHasNoSurfaceWhereItLands() },
     "a cylinder's face moved in past its axis is not arranged" to
         { s, a -> s.problemACylinderFaceMovedPastItsAxis() },
+    "the faces round it would meet so that the solid grows where the face goes in, or shrinks where it goes out" to
+        { s, a -> s.problemTheSolidWouldGrowWhereTheFaceGoesIn() },
 )

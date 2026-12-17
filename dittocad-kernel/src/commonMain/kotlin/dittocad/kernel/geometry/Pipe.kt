@@ -626,13 +626,18 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
     private var bounded: List<Pair<Pair<Double, Double>?, List<Triple<Double, Double, Double>>>> = emptyList()
 
     /** The parameters the whole spine runs over. */
-    private fun spineSpan(): Pair<Double, Double> =
-        spine.period?.let { 0.0 to it } ?: (spine as? ConicalSpiral)?.span?.let { it.start to it.endInclusive }
-            ?: (spine as? EasedSpine)?.span?.let { it.start to it.endInclusive }
-            ?: (spine as? IntersectionCurve)?.let { 0.0 to it.trace.lengths.last() }
-            ?: (spine as? TouchingBranch)?.let { 0.0 to it.span }
-            ?: (spine as? BSplineCurve)?.knots?.let { it.first() to it.last() }
-            ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "contacts along open centre paths are not built yet")
+    private fun spineSpan(): Pair<Double, Double> = spine.period?.let { 0.0 to it } ?: openSpan()
+        ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "contacts along open centre paths are not built yet")
+
+    /** The parameters an open spine runs over, where it says; null for a closed one or one that does not. */
+    internal fun openSpan(): Pair<Double, Double>? = (spine as? ConicalSpiral)?.span?.let { it.start to it.endInclusive }
+        ?: (spine as? EasedSpine)?.span?.let { it.start to it.endInclusive }
+        ?: (spine as? IntersectionCurve)?.let { 0.0 to it.trace.lengths.last() }
+        ?: (spine as? TouchingBranch)?.let { 0.0 to it.span }
+        ?: (spine as? BSplineCurve)?.knots?.takeIf { spine.period == null }?.let { it.first() to it.last() }
+
+    /** [t] held where an open spine runs, as far as it says: past its ends the spine has no points to touch from. */
+    internal fun held(t: Double): Double = if (spine.period != null) t else openSpan()?.let { (low, high) -> t.coerceIn(low, high) } ?: t
 
     private fun boundedPieces(over: Pair<Double, Double>?): List<Triple<Double, Double, Double>> {
         val (low, high) = over ?: spineSpan()

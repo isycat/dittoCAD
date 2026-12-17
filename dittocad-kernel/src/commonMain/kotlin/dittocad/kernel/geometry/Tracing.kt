@@ -216,6 +216,40 @@ internal fun branchFrom(a: Surface, b: Surface, seed: Seed, region: Aabb): Inter
     }
 }
 
+/**
+ * [drawn], a curve where two surfaces meet, on [a] and [b], those surfaces run on past where a file drew them: its
+ * stretch on the drawn surfaces, walked on at an end that leaves them as far as a walk goes in [region], ending at any
+ * of [ends] ([Marcher.walkOut]). Within their drawn borders the surfaces run on are the drawn ones, and the stretch
+ * there is not traced again.
+ */
+internal fun ranOn(drawn: IntersectionCurve, a: Surface, b: Surface, region: Aabb, ends: List<Vec3>): IntersectionCurve {
+    val (points, tangents) = drawn.trace.let { it.points to it.tangents }
+    val onDrawn = { p: Vec3 -> a.pastDrawn(p) == 0.0 && b.pastDrawn(p) == 0.0 }
+    val (from, to) = points.indexOfFirst(onDrawn) to points.indexOfLast(onDrawn)
+    if (drawn.trace.closed || from < 0 || to <= from) return drawn
+    val meeting = Meeting(a, b)
+    val marcher = Marcher(meeting, region, closedOn(meeting, region) + ends, drawnBorders = true)
+    val out = { at: Int, way: Double, leaves: Boolean ->
+        if (leaves) marcher.walkOut(points[at], tangents[at] * way) { false } else WalkedOut(listOf(points[at]), emptyList())
+    }
+    val (before, after) = out(from, -1.0, from > 0) to out(to, 1.0, to < points.size - 1)
+    val knots = before.points.asReversed() + points.subList(from + 1, to + 1) + after.points.drop(1)
+    val bends = before.bends.asReversed() + (from until to).map(drawn.trace.numbers::curvatureOf) + after.bends
+    return IntersectionCurve(a, b, Trace(knots, meeting.tangents(knots, false), false, bends))
+}
+
+/**
+ * How far [p] lies past the border a file drew a B-spline to, where it is run on past it ([BSplineSurface.ranOnFrom]),
+ * measured along it: out there each of its lines goes on straight, as [beyond] has a border's slope carried on. Run on,
+ * the surface keeps the drawn one's parameters. Nothing for any other surface.
+ */
+private fun Surface.pastDrawn(p: Vec3): Double {
+    val drawn = splineBase?.ranOnFrom ?: return 0.0
+    val uv = parameters(p)
+    val within = Vec2(uv.x.coerceIn(drawn.spanU), uv.y.coerceIn(drawn.spanV))
+    return if (within == uv) 0.0 else point(uv).distanceTo(point(within))
+}
+
 /** The branches followed so far in one search of [region], each from the first seed found on it: they grow with the search and end with it. */
 internal class Branches(
     private val meeting: Meeting,
@@ -1098,6 +1132,8 @@ internal class Marcher(
     private val closed: List<Vec3> = emptyList(),
     past: Double = 0.0,
     private val halvesWithin: Double = 0.0,
+    /** Whether past where a file drew a surface run on the walk steps as past a border ([pastDrawn]). */
+    private val drawnBorders: Boolean = false,
 ) {
     private val a = meeting.first
     private val b = meeting.second
@@ -1328,8 +1364,12 @@ internal class Marcher(
         val sine = meeting.crossingSine(from)
         val outA = a.beyond(here)
         val outB = b.beyond(here)
-        // Within [halvesWithin] past a border, where a caller wants the walk to reach a point, steps halve as inside.
-        val shortest = if (maxOf(outA, outB) > maxOf(reach * OFF_SURFACE, halvesWithin)) margin * NEAR_JUMP else 0.0
+        // Within [halvesWithin] past a border, where a caller wants the walk to reach a point, steps halve as inside. Past
+        // where a file drew a surface run on, where asked, the walk steps as past a border: its lines carried on straight
+        // bend no more there, and a curve crossing there at 0.05° tried 70,000 ever shorter steps before it was lost.
+        val drawnOut = { if (drawnBorders) maxOf(a.pastDrawn(here), b.pastDrawn(here)) else 0.0 }
+        val out = maxOf(outA, outB).takeIf { it > 0.0 } ?: drawnOut()
+        val shortest = if (out > maxOf(reach * OFF_SURFACE, halvesWithin)) margin * NEAR_JUMP else 0.0
         // Past a border the halvings end on the shortest step itself: a seed out there is followed where that step is
         // proven ([ends]), and the halvings alone stop short of it by up to half again. Tried in a loop of numbers: a
         // sequence of lengths boxed each, 0.7 GB of the RC buggy's collision search. One test of a spline's bend serves

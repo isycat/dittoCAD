@@ -253,12 +253,34 @@ data class Ruled(val first: Curve, val second: Curve, val within: ClosedFloating
      * ruling's way is that of the rulings beside it, on the side they have a length: the surface there is their limit.
      */
     override fun normal(uv: Vec2): Vec3 = derivatives(uv).let { (du, dv) ->
-        if (dv.length > NO_RULING * (1.0 + du.length)) return (du cross dv).normalized()
+        if (dv.length > NO_RULING * (1.0 + du.length)) {
+            return (du cross dv).takeIf { it.length > NO_RULING * (1.0 + du.length) * (1.0 + dv.length) }?.normalized() ?: limitNormal(uv)
+        }
         // The rulings grow from nothing as fast as the curves part, which may be slowly: steps out double until one has a length.
         val beside = generateSequence(ACCELERATION_STEP * (1.0 + abs(uv.x))) { it * 2 }.take(SEARCH_DOUBLINGS).map { step ->
             listOf(uv.x - step, uv.x + step).map { u -> first.point(u).let { second.point(u) - it } }.maxBy { it.length }
         }.firstOrNull { it.length > NO_RULING * (1.0 + du.length) } ?: dv
-        (du cross beside).normalized()
+        (du cross beside).takeIf { it.length > NO_RULING * (1.0 + du.length) * (1.0 + beside.length) }?.normalized() ?: limitNormal(uv)
+    }
+
+    /**
+     * The normal where the surface has none of its own, the curves standing still or running along the ruling there:
+     * the limit of the normals beside it, where the two sides agree on it. Where they point apart the surface folds
+     * back on itself there and has no one normal.
+     */
+    private fun limitNormal(uv: Vec2): Vec3 {
+        val sides = listOf(-1.0, 1.0).map { side ->
+            generateSequence(ACCELERATION_STEP * (1.0 + abs(uv.x))) { it * 2 }.take(SEARCH_DOUBLINGS).map { step ->
+                derivatives(Vec2(uv.x + side * step, uv.y)).let { (du, dv) -> du cross dv }
+            }.firstOrNull { it.length > NO_RULING }?.normalized()
+        }
+        val (before, after) = sides
+        return when {
+            before != null && after != null && (before dot after) > 0.0 -> (before + after).normalized()
+            before != null && after == null -> before
+            after != null && before == null -> after
+            else -> fail(FailureKind.UNSUPPORTED_GEOMETRY, "a ruled surface folds back on itself", listOf(point(uv)))
+        }
     }
 
     /** A point whose parameters were found, with them and the length of the ruling there. */
@@ -301,13 +323,21 @@ data class Ruled(val first: Curve, val second: Curve, val within: ClosedFloating
      * may cross: what is wanted of the surface is near the face.
      */
     internal fun beyondFace(p: Vec3): Double {
-        val range = within ?: return 0.0
+        val range = within ?: railsRun() ?: return 0.0
         val uv = parameters(p)
         val held = Vec2(wrappedNear(uv.x).coerceIn(range), uv.y.coerceIn(0.0, 1.0))
         val offset = p - point(held)
         val normal = normal(held)
         return (offset - normal * (offset dot normal)).length
     }
+
+    /**
+     * Where both curves run, where a curve is a contact along an open spine ([ContactCurve.held]): past its end it has
+     * no points, and the surface none. Null where neither says.
+     */
+    private fun railsRun(): ClosedFloatingPointRange<Double>? =
+        listOf(first, second).filterIsInstance<ContactCurve>().mapNotNull { it.openSpan() }.takeIf { it.isNotEmpty() }
+            ?.let { spans -> spans.maxOf { it.first }..spans.minOf { it.second } }
 
     /** [u] brought round a closed curve's turn to the side nearer where the face runs. */
     private fun wrappedNear(u: Double): Double = within?.let { range ->
@@ -402,7 +432,7 @@ data class Ruled(val first: Curve, val second: Curve, val within: ClosedFloating
     private fun held(u: Double): Double = within?.let { range ->
         val reach = (range.endInclusive - range.start) * WITHIN_REACH
         wrappedNear(u).coerceIn(range.start - reach, range.endInclusive + reach)
-    } ?: (first as? NormalFoot)?.held(u) ?: u
+    } ?: (first as? NormalFoot)?.held(u) ?: listOf(first, second).filterIsInstance<ContactCurve>().fold(u) { at, c -> c.held(at) }
 
     private fun along(u: Double, p: Vec3): Double {
         val (a, b) = segmentAt(u).let { it.first to it.second }

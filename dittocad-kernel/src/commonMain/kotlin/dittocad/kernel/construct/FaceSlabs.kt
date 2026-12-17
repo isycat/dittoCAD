@@ -345,11 +345,15 @@ internal class FaceSlabs(private val thickness: Double, private val tolerance: T
     /** The slabs under the faces of [body] but those in [open], and the fills at its inside corners, joined. */
     private fun walls(body: Body, open: Set<FaceName>): Body {
         val kept = body.faces.filter { it.name !in open }
-        val slabs = regions(body, kept).mapIndexed { i, region ->
-            region.singleOrNull()?.let { of(it, "slab$i") } ?: (outcomeOf { spread(region, "slab$i") } as? Outcome.Done)?.value
-                ?: joined(region.mapIndexed { k, face -> of(face, "slab$i.$k") })
-        } + fills(body, kept.map { it.name }.toSet()) + runOns(body, open)
-        return joined(slabs)
+        // Every piece is built before any is joined: a piece that cannot be is refused at once, not after the joins of
+        // all those before it.
+        val regions = regions(body, kept).mapIndexed { i, region ->
+            region.singleOrNull()?.let { listOf(of(it, "slab$i")) }
+                ?: (outcomeOf { spread(region, "slab$i") } as? Outcome.Done)?.value?.let { listOf(it) }
+                ?: region.mapIndexed { k, face -> of(face, "slab$i.$k") }
+        }
+        val others = fills(body, kept.map { it.name }.toSet()) + runOns(body, open)
+        return joined(regions.map(::joined) + others)
     }
 
     /**
@@ -677,7 +681,11 @@ internal class FaceSlabs(private val thickness: Double, private val tolerance: T
      */
     private fun joined(bodies: List<Body>): Body {
         if (bodies.size == 1) return bodies.single()
-        val centres = bodies.map { it.bounds.let { b -> (b.min + b.max) / 2.0 } }
+        // Where a piece lies is read off its corners: its exact bounds would trace every curved edge it has.
+        val centres = bodies.map { b ->
+            b.vertices.map { it.position }.takeIf { it.isNotEmpty() }?.let { ps -> ps.reduce(Vec3::plus) / ps.size.toDouble() }
+                ?: b.bounds.let { box -> (box.min + box.max) / 2.0 }
+        }
         val ways = listOf<(Vec3) -> Double>({ it.x }, { it.y }, { it.z })
         val way = ways.maxBy { w -> centres.maxOf(w) - centres.minOf(w) }
         val order = bodies.indices.sortedBy { way(centres[it]) }.map { bodies[it] }

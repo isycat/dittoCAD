@@ -270,8 +270,12 @@ object Rounds {
         val all = withSwept(body, tolerance)
         val asked = all.filter { round -> faces.any { it == round.face || it in round.chain } }
         if (faces.any { name -> asked.none { name == it.face || name in it.chain } }) return emptySet()
-        val chained = { a: Round, b: Round -> a.face == b.face || a.face in b.chain || b.face in a.chain }
-        val whole = { rounds: List<Round> -> all.filter { round -> rounds.any { chained(it, round) } } }
+        // Those of [all] chained to one of [rounds]: of the same face, or one's face in the other's chain.
+        val whole = { rounds: List<Round> ->
+            val named = rounds.mapTo(LinkedHashSet()) { it.face }
+            val chained = rounds.flatMapTo(LinkedHashSet()) { it.chain }
+            all.filter { round -> round.face in named || round.face in chained || round.chain.any(named::contains) }
+        }
         val grown = generateSequence(whole(asked)) { held ->
             val ending = endingOn(body, all, if (endingOnLater) held else whole(asked))
             whole(held + laterThan(all, held) + ending).takeIf { it.size > held.size }
@@ -324,37 +328,6 @@ object Rounds {
     }
 
     /**
-     * [chains] with those of one radius whose edges meet at a corner of [body] taken as one, and put back in one go: they
-     * meet there as one fillet does round its corner. Apart, the one put back later would be laid over the other.
-     */
-    private fun together(body: Body, chains: List<List<Round>>, tolerance: Tolerance): List<List<Round>> {
-        val corners = chains.map { chain ->
-            chain.flatMap { round -> round.pairs().flatMap { (a, b) -> Blends.edgesBetween(body, a, b) } }
-                .flatMap { listOf(it.startVertex.position, it.endVertex.position) }
-        }
-        val meet = { i: Int, j: Int ->
-            abs(chains[i].first().radius - chains[j].first().radius) <= tolerance.linear &&
-                corners[i].any { at -> corners[j].any { it.distanceTo(at) <= tolerance.linear } }
-        }
-        val groups = ArrayList<MutableList<Int>>()
-        chains.indices.forEach { index ->
-            val joined = groups.filter { group -> group.any { meet(it, index) } }
-            groups.removeAll(joined)
-            groups += (joined.flatten() + index).toMutableList()
-        }
-        return groups.map { group -> group.sorted().flatMap { chains[it] } }
-    }
-
-    /**
-     * Those of [all] laid over one of [under]: a fillet rounds an edge of one made before it, and so has it for a
-     * side, while the earlier one, made when that edge was not there, does not have the later one for a side of its own.
-     */
-    private fun laterThan(all: List<Round>, under: List<Round>): List<Round> {
-        val sidesOf = under.associate { it.face to it.sides.first + it.sides.second }
-        return all.filter { round -> (round.sides.first + round.sides.second).any { side -> sidesOf[side]?.contains(round.face) == false } }
-    }
-
-    /**
      * Those of [all] that end on one of [under], neither rounding an edge of the other: across an edge of theirs that is
      * no rail lies a face of [under], or a piece of their own end that meets one of [under] ([endPieces]). One goes as it
      * does because the other is there: with that one gone, it runs on to where it would have without it.
@@ -364,8 +337,10 @@ object Rounds {
         val held = under.flatMapTo(LinkedHashSet()) { it.chain + it.face }
         val heldSides = under.flatMapTo(LinkedHashSet()) { it.sides.first + it.sides.second }
         val chains = ChainsOf(all)
-        return all.filter { round ->
-            val chain = all.filter { it.face in round.chain || it.face == round.face }
+        val byFace = all.withIndex().groupBy({ it.value.face }) { it }
+        // What a fillet's chain is found to end on is the chain's: found once for every fillet listed as of it.
+        val ends = LinkedHashMap<Set<FaceName>, Boolean>()
+        val endsOn = { chain: List<Round> ->
             val names = chain.flatMapTo(LinkedHashSet()) { it.chain + it.face }
             val rails = chain.flatMapTo(LinkedHashSet()) { it.rails }
             val across = body.facesCalledAny(names).flatMap { piece -> piece.edges.filter { it !in rails } }
@@ -378,6 +353,7 @@ object Rounds {
                         }
                     )
         }
+        return all.filter { round -> ends.getOrPut(round.chain + round.face) { endsOn(chainOf(round, byFace)) } }
     }
 
     /**
@@ -1150,13 +1126,24 @@ internal fun chainsOf(rounds: List<Round>, faces: Set<FaceName>): List<List<Roun
             faces = notRounds,
         )
     }
-    val joined = rounds.map { it.chain + it.face }.fold(emptyList<Set<FaceName>>()) { chains, chain ->
-        val (meeting, apart) = chains.partition { joinedChain -> chain.any(joinedChain::contains) }
-        apart + listOf(meeting.fold(chain, Set<FaceName>::plus))
+    // Chains that share a fillet are joined as they are met: each name led to the name standing for its chain.
+    val leader = LinkedHashMap<FaceName, FaceName>()
+    fun lead(name: FaceName): FaceName {
+        var at = name
+        while (true) {
+            val next = leader.getOrPut(at) { at }
+            if (next == at) return at
+            leader[at] = leader.getValue(next)
+            at = next
+        }
     }
-    return joined.filter { chain -> faces.any(chain::contains) }
-        .sortedBy { chain -> rounds.indexOfFirst { it.face in chain } }
-        .map { chain -> rounds.filter { it.face in chain } }
+    rounds.forEach { round ->
+        lead(round.face)
+        round.chain.forEach { leader[lead(it)] = lead(round.face) }
+    }
+    val asked = faces.filter(leader::containsKey).mapTo(LinkedHashSet(), ::lead)
+    // Each joined chain in the order its first fillet is listed, with the fillets in theirs.
+    return rounds.groupBy { lead(it.face) }.filterKeys { it in asked }.values.toList()
 }
 
 /**
@@ -1209,3 +1196,38 @@ private fun endsOnBall(body: Body, closing: Set<FaceName>): Boolean =
         body.faces.filter { it.name !in closing && it.surface.splineBase != null && it.edges.any(edges::contains) }
             .any { BallAnew.sphereOf(it) != null }
     }
+
+/**
+ * [chains] with those of one radius whose edges meet at a corner of [body] taken as one, and put back in one go: they
+ * meet there as one fillet does round its corner. Apart, the one put back later would be laid over the other.
+ */
+private fun together(body: Body, chains: List<List<Round>>, tolerance: Tolerance): List<List<Round>> {
+    val corners = chains.map { chain ->
+        chain.flatMap { round -> round.pairs().flatMap { (a, b) -> Blends.edgesBetween(body, a, b) } }
+            .flatMap { listOf(it.startVertex.position, it.endVertex.position) }
+    }
+    val meet = { i: Int, j: Int ->
+        abs(chains[i].first().radius - chains[j].first().radius) <= tolerance.linear &&
+            corners[i].any { at -> corners[j].any { it.distanceTo(at) <= tolerance.linear } }
+    }
+    val groups = ArrayList<MutableList<Int>>()
+    chains.indices.forEach { index ->
+        val joined = groups.filter { group -> group.any { meet(it, index) } }
+        groups.removeAll(joined)
+        groups += (joined.flatten() + index).toMutableList()
+    }
+    return groups.map { group -> group.sorted().flatMap { chains[it] } }
+}
+
+/**
+ * Those of [all] laid over one of [under]: a fillet rounds an edge of one made before it, and so has it for a
+ * side, while the earlier one, made when that edge was not there, does not have the later one for a side of its own.
+ */
+private fun laterThan(all: List<Round>, under: List<Round>): List<Round> {
+    val sidesOf = under.associate { it.face to it.sides.first + it.sides.second }
+    return all.filter { round -> (round.sides.first + round.sides.second).any { side -> sidesOf[side]?.contains(round.face) == false } }
+}
+
+/** The fillets of [round]'s chain, in the order they are listed ([byFace]: each listed fillet by its face, with its place). */
+private fun chainOf(round: Round, byFace: Map<FaceName, List<IndexedValue<Round>>>): List<Round> =
+    (round.chain + round.face).flatMap { byFace[it].orEmpty() }.sortedBy { it.index }.map { it.value }

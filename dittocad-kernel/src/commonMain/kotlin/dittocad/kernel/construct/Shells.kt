@@ -2,6 +2,7 @@ package dittocad.kernel.construct
 
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.check.area
 import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
@@ -20,6 +21,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.facesCalledAny
+import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.over
 import kotlin.math.PI
 import kotlin.math.abs
@@ -254,24 +256,53 @@ fun Shells.shiftFaceWhile(
             val shifted = body.faceCalled(face)
                 ?: fail(FailureKind.INVALID_INPUT, "the face $face to move is not a face of the body")
             if (by.length <= tolerance.linear) return@outcomeOf body
-            // A flat face with no blend beside it is stepped onto its walls first: the walls stay where they are.
-            stepFirst(body, shifted, by, tolerance)?.let { return@outcomeOf it }
-            try {
-                shiftedAlone(body, shifted, by, tolerance, going)
-            } catch (refused: FailureException) {
-                // A round hole whose faces would meet the body's differently where it is sent is filled and bored again there.
-                // Fillets beside it come off and go back round it where it went; and where the faces round it then meet
-                // differently, they meet anew as they then do ([Reimprint]).
-                Bores.shifted(body, shifted, by, tolerance) ?: unroundedShift(body, face, by, tolerance, going)
-                    ?: reimprinted(body, shifted, by, tolerance) ?: slabShifted(body, shifted, by, tolerance)
-                    ?: shifted.takeIf { it.surface is Plane }?.let {
-                        SteppedPlane(body, it, tolerance).moved(by) ?: SlidingContacts(body, it, tolerance).moved(by, going)
-                            ?: arranged(body, it, by, tolerance)
-                    }
-                    ?: throw refused
-            }
+            wentItsWay(body, shifted, by, tolerance, shiftedAny(body, shifted, by, tolerance, going))
         }
     }
+}
+
+/** [shifted] of [body] carried [by], by the first way that makes it. */
+private fun shiftedAny(body: Body, shifted: Face, by: Vec3, tolerance: Tolerance, going: () -> Boolean): Body {
+    val face = shifted.name
+    // A flat face with no blend beside it is stepped onto its walls first: the walls stay where they are.
+    stepFirst(body, shifted, by, tolerance)?.let { return it }
+    return try {
+        shiftedAlone(body, shifted, by, tolerance, going)
+    } catch (refused: FailureException) {
+        // A round hole whose faces would meet the body's differently where it is sent is filled and bored again there.
+        // Fillets beside it come off and go back round it where it went; and where the faces round it then meet
+        // differently, they meet anew as they then do ([Reimprint]).
+        Bores.shifted(body, shifted, by, tolerance) ?: unroundedShift(body, face, by, tolerance, going)
+            ?: reimprinted(body, shifted, by, tolerance) ?: slabShifted(body, shifted, by, tolerance)
+            ?: shifted.takeIf { it.surface is Plane }?.let {
+                SteppedPlane(body, it, tolerance).moved(by) ?: SlidingContacts(body, it, tolerance).moved(by, going)
+                    ?: arranged(body, it, by, tolerance)
+            }
+            ?: throw refused
+    }
+}
+
+/**
+ * [made], [face] of [body] carried [by], where it went the way the face did: a face every point of which goes in
+ * cannot leave the solid larger, nor one every point of which goes out leave it smaller: a narrow strip carried
+ * in past its own width came back as though carried out, its corner made sharp.
+ */
+private fun wentItsWay(body: Body, face: Face, by: Vec3, tolerance: Tolerance, made: Body): Body {
+    val worked = tolerance.over(body)
+    val along = (face.edges.map { it.midpoint } + face.interiorPoints()).map { by dot face.normalAt(it) }
+    val change = made.properties.volume - body.properties.volume
+    val least = face.area() * worked.linear
+    val inward = along.all { it < -worked.linear } && change > least
+    val outward = along.all { it > worked.linear } && change < -least
+    if (inward || outward) {
+        fail(
+            FailureKind.INVALID_RESULT,
+            "the faces round it would meet so that the solid grows where the face goes in, or shrinks where it goes out",
+            at = listOf(face.bounds.center),
+            faces = listOf(face.name),
+        )
+    }
+    return made
 }
 
 /**

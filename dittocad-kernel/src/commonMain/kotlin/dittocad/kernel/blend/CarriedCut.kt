@@ -424,26 +424,35 @@ internal class CarriedCut(
             val ends = edges.filterNot(Edge::isClosed).flatMap { listOf(it.startVertex, it.endVertex) }
             val joints = ends.filterTo(LinkedHashSet()) { vertex -> ends.count { it === vertex } > 1 }
             val reach = body.runOnReach((section as? Section.Round)?.radius ?: 0.0)
-            val cuts = { curved: Boolean, runOn: Boolean ->
-                edges.map { edge ->
-                    val uses = body.facesOn(edge).map { face ->
-                        (if (runOn) runOn(face, reach, tolerance) else face) to face.loops.flatMap(Loop::coedges).first { it.edge === edge }
-                    }
-                    CarriedCut(body, joints, RollingBall(edge, uses, section, name, tolerance), name, tolerance, curved)
+            // A piece on its faces run on is given the path its ball rolls on them as drawn, which it walks on from.
+            val piece = { edge: Edge, curved: Boolean, drawn: Curve? ->
+                val uses = body.facesOn(edge).map { face ->
+                    val held = if (drawn != null && !runsInto(body, face, edge)) runOn(face, reach, tolerance) else face
+                    held to face.loops.flatMap(Loop::coedges).first { it.edge === edge }
                 }
+                CarriedCut(body, joints, RollingBall(edge, uses, section, name, tolerance, drawn), name, tolerance, curved)
             }
-            // Carried past its ends along a curved path, a wedge runs on over its faces' surfaces where its path stops at
+            val cuts = { curved: Boolean -> edges.map { piece(it, curved, null) } }
+            // Carried past its ends along a curved path, a wedge runs on over its faces' surfaces where its own path stops at
             // their borders first; where no end is carried, that is refused, or the solid so made is not sound, it ends square
             // at the edge's ends.
-            val plain = outcomeOf { cuts(true, false) }.orNull()
-            val curved = plain?.let { pieces -> if (pieces.any { it.runsOut }) outcomeOf { cuts(true, true) }.orNull() else pieces }
+            val plain = outcomeOf { cuts(true) }.orNull()
+            val curved = plain?.let { pieces ->
+                outcomeOf { edges.zip(pieces).map { (edge, cut) -> if (cut.runsOut) piece(edge, true, cut.path) else cut } }.orNull()
+            }
             curved?.takeIf { pieces -> pieces.any { it.carries } }?.let { pieces -> outcomeOf { made(body, pieces, tolerance) }.orNull() }
                 ?.let { return it }
-            return made(body, cuts(false, false), tolerance)
+            return made(body, cuts(false), tolerance)
         }
 
         private fun made(body: Body, pieces: List<CarriedCut>, tolerance: Tolerance): Body? =
             pieces.fold(body) { cut, piece -> piece.result(cut) }.takeIf { BodyCheck.findingsSince(it, listOf(body), tolerance).isEmpty() }
+
+        // Past an end of [edge], a face that meets another B-spline face there would run on along that face at a shallow angle.
+        private fun runsInto(body: Body, face: Face, edge: Edge): Boolean = face.edges.filter { it !== edge }.any { side ->
+            listOf(edge.startVertex, edge.endVertex).any { it === side.startVertex || it === side.endVertex } &&
+                body.facesOn(side).any { other -> other !== face && other.surface is BSplineSurface }
+        }
 
         // [face] where it lies on a B-spline, that surface run on past its borders by [reach], the face where it was.
         private fun runOn(face: Face, reach: Double, tolerance: Tolerance): Face {

@@ -22,6 +22,7 @@ import dittocad.kernel.geometry.monotoneRoot
 import dittocad.kernel.geometry.roundThrough
 import dittocad.kernel.geometry.runsAlong
 import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
@@ -458,8 +459,8 @@ private class Remaking(
                 }
             }
         }
-        // A ball where three rounds meet at a corner is made anew where their middle lines then meet.
-        val ball = if (between.size == BallAnew.SIDES) BallAnew.sphereOf(round) else null
+        // A ball where three or more rounds meet is made anew where their middle lines then meet.
+        val ball = if (between.size >= BallAnew.SIDES) BallAnew.sphereOf(round) else null
         if (ball != null) return BallAnew(round, ball, between, tolerance)
         if (round.surface is BSplineSurface && between.size > 2) {
             return BlendPatchAnew(round, beside(round).filter { it.second !== round }, around, tolerance)
@@ -492,24 +493,31 @@ private fun lengthwise(edge: Edge, round: Face, other: Face, tolerance: Toleranc
 }
 
 /**
- * Whether [edge] is a rail of [round], a file's round written as a B-spline: it bends across the patch far less than
- * the patch's sharpest edge does, as a rail does beside the arcs that end it. Which way the patch runs is read off its
- * edges, not off the patch at the edge, which a file may fit loosely along its rails; a patch that bends alike both
- * ways in its middle, as a ball or a corner's patch, runs every way.
+ * Whether [edge] is a rail of [round], a file's round written as a B-spline: it bends across the patch unlike the
+ * round's arcs do, as a rail does beside the arcs that end it, whether it runs on straight or wraps round a pin
+ * hardly wider than the round, bending then near as sharply but the other way. How sharply an edge bends is read off
+ * the edge, not off the patch at it, which a file may fit loosely along its rails; the round's bend across is read on
+ * the patch beside its edges. A patch that bends alike both ways in its middle, as a ball or a corner's patch, runs
+ * every way.
  */
-private fun railOf(edge: Edge, round: Face): Boolean {
-    val middle = round.edges.map { it.midpoint }.reduce(Vec3::plus) / round.edges.size.toDouble()
-    if (!round.surface.bending(middle - round.surface.gradient(middle) * round.surface.signedDistance(middle)).runs) return true
-    val bends = round.edges.associateWith { normalBend(it, round.surface) }
-    return bends.getValue(edge) < bends.values.max() * RAIL
+internal fun railOf(edge: Edge, round: Face): Boolean {
+    // Read on the patch, beside each edge and amid them, never off it: a long round's middle in space may lie far off it.
+    val beside = round.edges.map { round.surface.parameters(it.midpoint) }
+    val amid = beside.reduce(Vec2::plus).let { Vec2(it.x / beside.size, it.y / beside.size) }
+    if (!round.surface.bending(round.surface.point(amid)).runs) return true
+    val across = beside.map { round.surface.bending(round.surface.point(it)).sharpest }.average()
+    return abs(normalBend(edge, round.surface) - across) > abs(across) * RAIL
 }
 
-/** How sharply [edge] bends across [surface] at its middle: its curvature along the surface's normal there. */
+/**
+ * How sharply [edge] bends across [surface] at its middle: its curvature along the surface's normal there, signed as a
+ * surface's bend is, so that the centre of the bend lies at the point less the normal over it.
+ */
 private fun normalBend(edge: Edge, surface: Surface): Double {
     val middle = (edge.start + edge.end) / 2
     val step = (edge.end - edge.start) * STEP
     val acceleration = (edge.curve.derivative(middle + step) - edge.curve.derivative(middle - step)) / (2 * step)
-    return abs(bending(edge.curve.derivative(middle), acceleration) dot surface.gradient(edge.midpoint).normalized())
+    return -(bending(edge.curve.derivative(middle), acceleration) dot surface.gradient(edge.midpoint).normalized())
 }
 
 /**
@@ -546,7 +554,7 @@ private fun rides(other: Face, round: Face?, beside: (Face) -> List<Pair<Edge, F
 // The cosine of half a right angle: an edge nearer a round's length than its girth runs along it.
 private const val LENGTHWISE = 0.7071067811865476
 
-// How much less sharply than a round's arcs its rails at most bend across it.
+// How far the bend across a round of its rails at least lies from its arcs', of that.
 private const val RAIL = 0.5
 
 // The share of an edge's span either side of its middle its acceleration is read over.

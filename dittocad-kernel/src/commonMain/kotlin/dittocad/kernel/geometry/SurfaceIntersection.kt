@@ -659,8 +659,12 @@ private fun parallelPlaneCylinder(plane: Plane, cylinder: Cylinder, tolerance: T
     val foot = cylinder.frame.origin - plane.frame.z * distance
     val apart = abs(distance) - cylinder.radius
     if (apart > tolerance.linear) return NO_CURVES
-    if (apart >= -tolerance.linear) return touchingAlong(Line(foot, axis))
-    val half = sqrt(cylinder.radius * cylinder.radius - distance * distance)
+    // A cylinder within rounding of the plane touches it, as cylinders touch (CylindersTouchingAlongALineTest). Further in,
+    // under a tolerance loosened for a file's faces, it crosses the plane in two lines as far apart as the root of how far
+    // it reaches in: they are one touching line only where they lie within the tolerance of each other, since other
+    // faces' cuts find the two lines' ends where they are.
+    val half = sqrt(maxOf(0.0, cylinder.radius * cylinder.radius - distance * distance))
+    if (apart >= -Tolerance.DEFAULT.linear || half <= tolerance.linear) return touchingAlong(Line(foot, axis))
     val sideways = (axis cross plane.frame.z).normalized()
     return SurfaceIntersection.Curves(listOf(Line(foot + sideways * half, axis), Line(foot - sideways * half, axis)))
 }

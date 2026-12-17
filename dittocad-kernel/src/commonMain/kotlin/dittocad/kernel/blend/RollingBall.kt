@@ -29,6 +29,7 @@ import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.geometry.offset
+import dittocad.kernel.geometry.ranOn
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
@@ -55,6 +56,11 @@ internal class RollingBall(
     section: Section,
     private val name: String,
     private val tolerance: Tolerance,
+    /**
+     * The path the ball rolls on the faces as a file drew them, where these are those run on past their borders: the
+     * path is then that, walked on where it leaves them ([ranOn]), neither followed nor searched for anew.
+     */
+    private val drawnPath: Curve? = null,
 ) {
     val first: Face = uses.single { it.second.forward }.first
     val second: Face = uses.single { !it.second.forward }.first
@@ -290,11 +296,13 @@ internal class RollingBall(
         // The path is the branch through any true centre of the ball, followed from one without covering the region in
         // cells: covering it found every branch to keep the nearest, in cells as small as the faces' crossing angle asks
         // all along the path (60,824 for two B-spline faces crossing at 0.13°, the create's most work).
-        val followed = centreOnFaces()?.let { seed ->
+        val followed = drawnPath?.let { path ->
+            listOf((path as? IntersectionCurve)?.let { ranOn(it, firstOffset, secondOffset, region, ends) } ?: path)
+        } ?: centreOnFaces()?.let { seed ->
             val key = FollowedFrom(seed.point)
             kept(intersect(asked.copy(within = key), Wanted(key, { false }, from = Seed(seed, ends, past))) { true })
         }.orEmpty()
-        val searched = followed.ifEmpty { kept(intersect(asked, null) { true }) }
+        val searched = followed.ifEmpty { if (drawnPath != null) emptyList() else kept(intersect(asked, null) { true }) }
         val unsearched = maxOf(firstOffset.beyond(nearCentre), secondOffset.beyond(nearCentre)) > region.size.length * PAST_BORDER
         searched.minByOrNull { it.point(it.parameter(nearCentre)).distanceTo(nearCentre) }?.let(::betweenEnds)
             ?: nearCentre.takeIf { unsearched && onBoth(it) }?.let { branchNear(firstOffset, secondOffset, it, region, tangentEnds, past) }
