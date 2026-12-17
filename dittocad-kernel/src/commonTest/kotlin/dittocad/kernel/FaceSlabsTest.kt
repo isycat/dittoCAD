@@ -1,5 +1,6 @@
 package dittocad.kernel
 
+import dittocad.kernel.boolean.BooleanWork
 import dittocad.kernel.construct.FaceSlabs
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
@@ -11,6 +12,7 @@ import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import kotlin.test.Test
+import kotlin.test.assertEquals
 
 /**
  * Shells whose walls are built as the slabs under the faces that stay, the fills between them inside the body's
@@ -71,7 +73,28 @@ class FaceSlabsTest {
         )
     }
 
+    /**
+     * A block whose top is two flat faces a hair off level with each other, the turn between them 2e-9 radians, under
+     * the tolerance's 1e-10 for a direction but its walls' sides along their edge 1e-9 apart, well within its 1e-7 for
+     * a length: their slabs are one, as a flat top's are, and the walls take the same Boolean work.
+     */
+    @Test
+    fun facesAHairOffSmoothHaveOneSlab() {
+        fun walled(rise: Double): Pair<Double, Long> {
+            val body = prism(Vec2(0.0, 0.0), Vec2(SIDE, 0.0), Vec2(SIDE, SIDE), Vec2(SIDE / 2, SIDE + rise), Vec2(0.0, SIDE))
+            val foot = body.faces.single { it.bounds.maxZ < Tolerance.DEFAULT.linear }
+            val before = BooleanWork.runs
+            val walls = FaceSlabs(WALL, Tolerance.DEFAULT).hollow(body, setOf(foot.name))
+            return checkedProperties(walls).volume to BooleanWork.runs - before
+        }
+        val (flat, flatWork) = walled(0.0)
+        val (bent, bentWork) = walled(SIDE / 2 * HAIR)
+        assertNear(flat, bent, relative = 1e-6, what = "the bent top's walls")
+        assertEquals(flatWork, bentWork, "the bent top's slabs are joined as the flat top's")
+    }
+
     private companion object {
+        const val HAIR = 2e-9
         const val SIDE = 10.0
         const val LENGTH = 10.0
         const val WALL = 0.5

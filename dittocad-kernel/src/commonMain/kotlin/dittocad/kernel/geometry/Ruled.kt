@@ -339,6 +339,9 @@ data class Ruled(val first: Curve, val second: Curve, val within: ClosedFloating
         listOf(first, second).filterIsInstance<ContactCurve>().mapNotNull { it.openSpan() }.takeIf { it.isNotEmpty() }
             ?.let { spans -> spans.maxOf { it.first }..spans.minOf { it.second } }
 
+    /** Where a search holds the curves' parameter ([held]), as far as it is known: the stretch its rulings are had over. */
+    internal val runs: ClosedFloatingPointRange<Double>? get() = tabledStretch ?: railsRun()
+
     /** [u] brought round a closed curve's turn to the side nearer where the face runs. */
     private fun wrappedNear(u: Double): Double = within?.let { range ->
         periodU?.let { wrapped(u, (range.start + range.endInclusive) / 2 - it / 2, it) }

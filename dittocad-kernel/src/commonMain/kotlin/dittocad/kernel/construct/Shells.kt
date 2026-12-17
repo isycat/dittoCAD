@@ -12,6 +12,7 @@ import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.diagnostics.unlessDropped
 import dittocad.kernel.diagnostics.wanting
 import dittocad.kernel.diagnostics.whileWanted
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
@@ -61,7 +62,14 @@ object Shells {
                 fail(FailureKind.INVALID_INPUT, "the faces ${missing.joinToString()} to draft are not faces of the body")
             }
             val drafted = faces + body.roundsCarried(faces, neutral.z, tolerance)
-            Resurfacing(body, DraftMove(drafted, angle, neutral, tolerance), tolerance).result()
+            try {
+                Resurfacing(body, DraftMove(drafted, angle, neutral, tolerance), tolerance).result()
+            } catch (refused: FailureException) {
+                filletsLaidBack(body, faces, tolerance) { sharp ->
+                    val bare = faces + sharp.roundsCarried(faces, neutral.z, tolerance)
+                    Resurfacing(sharp, DraftMove(bare, angle, neutral, tolerance), tolerance).result()
+                } ?: throw refused
+            }
         }
 
     /**
@@ -181,7 +189,10 @@ object Shells {
             val walls = LeaningWalls(body, thickness, tolerance)
             val flat = body.facesCalledAny(open).filter { it.surface is Plane }
             // Beside a face that leans next to one opened straight, the hollow is cut back to that face's own offset.
-            val straight = flat.filter(walls::smooth).associateWith { face -> walls.beside(face, { "${behind(it).value}.$KEPT" }, behind) }
+            // Where no such wall is built, the walls are laid face by face as the hollow's rule has them ([FaceSlabs]).
+            val straight = outcomeOf {
+                flat.filter(walls::smooth).associateWith { face -> walls.beside(face, { "${behind(it).value}.$KEPT" }, behind) }
+            }.orNull() ?: return@outcomeOf FaceSlabs(thickness, tolerance.over(body)).hollow(body, open)
             val carried = straight.keys.map { it.name }.toSet()
             val stays = flat.map { it.name }.toSet() - carried
             val opening = open - carried
@@ -358,6 +369,19 @@ fun Shells.shiftFaceSweptWhile(
             }
         }
     }
+}
+
+/**
+ * [edit] made on [body] with the fillets beside [faces] taken off and laid back on the faces as it leaves them, as a
+ * fillet rides along with a face that moves; null where there are none, or one runs on a B-spline face, where laying
+ * it back costs far more than the edit, or where that is refused too.
+ */
+private fun filletsLaidBack(body: Body, faces: Set<FaceName>, tolerance: Tolerance, edit: (Body) -> Body): Body? {
+    if (faces.none { FaceMoves.besideRounds(body, it, tolerance) }) return null
+    val sharp = Rounds.sharpAround(body, faces, tolerance)
+    val laid = sharp.orNull()?.chains.orEmpty().flatten().flatMap { it.sides.first + it.sides.second + it.face }
+    if (laid.any { body.faceCalled(it)?.surface is BSplineSurface }) return null
+    return Rounds.around(body, faces, tolerance, sharp) { outcomeOf { edit(it) } }.orNull()
 }
 
 /** How far [by] carries the flat [face] along its outward normal; null where it is not flat or goes another way. */

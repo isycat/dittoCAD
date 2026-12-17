@@ -1175,9 +1175,16 @@ internal class TracePiece(private val trace: TraceNumbers, val index: Int, priva
         else -> trace.coordinate(ends, axis)
     }
 
-    private fun firstDifference(point: Int, axis: Int): Double = control(point + 1, axis) - control(point, axis)
+    // From the headings themselves, not as a difference of control points: on a piece shorter than its knots' coordinates
+    // resolve, the first two points round to one, and the curve had no direction at its end where two surfaces touch.
+    private fun firstDifference(point: Int, axis: Int): Double = when (point) {
+        0 -> trace.headingOf(index, axis) * (length / CUBIC)
+        1 -> chord(axis) - (trace.headingOf(index, axis) + trace.headingOf(ends, axis)) * (length / CUBIC)
+        else -> trace.headingOf(ends, axis) * (length / CUBIC)
+    }
 
-    private fun secondDifference(point: Int, axis: Int): Double = firstDifference(point + 1, axis) - firstDifference(point, axis)
+    private fun secondDifference(point: Int, axis: Int): Double =
+        (control(point + 2, axis) - control(point + 1, axis)) - (control(point + 1, axis) - control(point, axis))
 
     private fun fraction(t: Double) = (t - from) / length
 

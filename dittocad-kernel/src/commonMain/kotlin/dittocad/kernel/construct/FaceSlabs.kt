@@ -46,14 +46,27 @@ internal class FaceSlabs(private val thickness: Double, private val tolerance: T
         val parent = IntArray(kept.size) { it }
         fun root(i: Int): Int = if (parent[i] == i) i else root(parent[i]).also { parent[i] = it }
         kept.flatMap { a -> a.edges.flatMap { e -> body.facesOn(e).filter { it !== a }.mapNotNull { index[it] }.map { Triple(a, e, it) } } }
-            .filter { (a, e, j) -> smooth(a, kept[j], e.midpoint) }
+            .filter { (a, e, j) -> smooth(a, kept[j], e) }
             .forEach { (a, _, j) -> parent[root(index.getValue(a))] = root(j) }
         return kept.indices.groupBy(::root).values.map { group -> group.map { kept[it] } }
     }
 
-    /** Whether [a] and [b] meet smoothly at [m], their normals the same there. */
-    private fun smooth(a: Face, b: Face, m: Vec3): Boolean =
-        (a.normalAt(m) cross b.normalAt(m)).length <= tolerance.angular && (a.normalAt(m) dot b.normalAt(m)) > 0.0
+    /**
+     * Whether [a] and [b] meet smoothly along [e] for their slabs: the edge moved in along either face's normal is the
+     * same within the tolerance all along it, so the two slabs share their side there and are one. Faces a file meets
+     * a few nanoradians off smooth have slabs whose sides lie a nanometre apart, which no trace tells apart.
+     */
+    private fun smooth(a: Face, b: Face, e: Edge): Boolean = edgeSamples(e).all { t ->
+        val p = e.curve.point(t)
+        val (na, nb) = a.normalAt(p) to b.normalAt(p)
+        (na dot nb) > 0.0 && level(na, nb)
+    }
+
+    /** Whether two normals of faces meeting at a point move it in to the same point within the tolerance. */
+    private fun level(n: Vec3, m: Vec3): Boolean = (n - m).length * thickness <= tolerance.linear
+
+    private fun edgeSamples(e: Edge): List<Double> =
+        List(OffsetMove.EDGE_SAMPLES + 1) { e.start + (e.end - e.start) * it / OffsetMove.EDGE_SAMPLES }
 
     /**
      * The slab under the faces of [region], which meet each other smoothly: their surfaces moved in meet along their
@@ -100,7 +113,7 @@ internal class FaceSlabs(private val thickness: Double, private val tolerance: T
         private fun normal(v: Vertex, f: Face): Vec3 {
             val n = f.normalAt(v.position)
             val first = normals.getOrPut(v) { n }
-            if ((first cross n).length > tolerance.angular) {
+            if (!level(first, n)) {
                 fail(FailureKind.UNSUPPORTED_GEOMETRY, "faces that meet smoothly turn apart at a corner", faces = listOf(f.name))
             }
             return first
@@ -136,7 +149,7 @@ internal class FaceSlabs(private val thickness: Double, private val tolerance: T
     private fun side(face: Face, use: Coedge, name: String, rims: Rims): Face {
         val e = use.edge
         val bottom = rims.bottomOf(e, face)
-        val surface = swept(face, e) ?: Ruled(e.curve, bottom.curve)
+        val surface = swept(face, e) ?: Ruled(e.curve, bottom.curve, e.start..e.end)
         val loops = if (e.isClosed) {
             listOf(Loop(listOf(Coedge(rims.topOf(e), !use.forward))), Loop(listOf(Coedge(bottom, use.forward))))
         } else {

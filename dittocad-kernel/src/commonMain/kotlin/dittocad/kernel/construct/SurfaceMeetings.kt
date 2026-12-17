@@ -89,7 +89,7 @@ internal class SurfaceMeetings(
         return if (pair == null || other == null) {
             null
         } else {
-            touchingLine(moved[pair.first], moved[pair.second], near)?.let { crossingOn(it, other, near, MEETING_STEPS) }
+            touchingLine(moved[pair.first], moved[pair.second], near)?.let { crossingNear(it, other, near) }
         }
     }
 
@@ -97,8 +97,16 @@ internal class SurfaceMeetings(
     fun onTouching(moved: List<Surface>, near: Vec3): Vec3? = moved.indices.firstNotNullOfOrNull { third ->
         val (a, b) = moved.filterIndexed { index, _ -> index != third }
         val other = moved[third]
-        tried { touchingLine(a, b, near) }?.let { crossingOn(it, other, near, MEETING_STEPS) }
+        tried { touchingLine(a, b, near) }?.let { crossingNear(it, other, near) }
     }
+
+    /**
+     * Where [other] crosses the [line] two surfaces touch along, nearest [near], within the reach a touching line is
+     * searched over: a line that runs level with [other], as where a flat face and a round along the same axis touch
+     * beside a third flat face along that axis too, meets it, if anywhere, unboundedly far off, where no corner is.
+     */
+    private fun crossingNear(line: Curve, other: Surface, near: Vec3): Vec3? =
+        crossingOn(line, other, near, MEETING_STEPS)?.takeIf { it.distanceTo(near) <= body.bounds.size.length }
 
     /**
      * The curve [first] and [second] touch along nearest [near], if they touch. Two faces that both stay touch along

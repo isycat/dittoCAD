@@ -48,7 +48,7 @@ internal class FilletOp(
     /** The part with the case's change; null where the app has nothing to change, as a face no Fillet element holds. */
     private fun changed(): Part? = when (case.op) {
         FaceMoveCorpus.CREATE -> case.other?.let { other ->
-            val edge = EdgeReference(FaceReference(face.name.value), FaceReference(other))
+            val edge = EdgeReference(FaceReference(face.name.value), FaceReference(other), case.near)
             part.adding(FILLET, BlendFeature(listOf(edge), "${case.by} mm")).first
         }
         FaceMoveCorpus.RESIZE -> resized()

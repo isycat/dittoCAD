@@ -29,7 +29,10 @@ internal class ContactReach(
     fun along(axis: Vec3, pieces: List<Triple<Double, Double, Double>>): List<Double> {
         val search = Search(axis)
         pieces.forEach { (from, to, _) -> search.read(from, to) }
-        return pieces.flatMap { (from, to, bend) -> search.within(from, to, bend) }
+        val found = pieces.flatMap { (from, to, bend) -> search.within(from, to, bend) }
+        // A search passes over an extreme where two pieces meet, which it read first: the highest and lowest ends stand for it.
+        val ends = pieces.flatMap { (from, to, _) -> listOf(from, to) }
+        return found + listOf(ends.maxBy { at(it) dot axis }, ends.minBy { at(it) dot axis })
     }
 
     private inner class Search(private val axis: Vec3) {

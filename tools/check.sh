@@ -4,8 +4,8 @@
 # when the kernel's own code changed, the kernel gate and the face recount. Green: push.
 #   tools/check.sh                what this branch changed (committed or not)
 #   tools/check.sh --full         everything: lint unitTests wasmTests, the desktop snapshot, the optimised site, the
-#                                 kernel gate and the face recount; the daily check of dev, in three Gradle runs (compile
-#                                 and lint, JVM tests, V8 tests) with the daemons stopped between them
+#                                 kernel gate and the face recount; the daily check of dev, in four Gradle runs (compile
+#                                 and lint, the site, JVM tests, V8 tests) with the daemons stopped between them
 #   --dry-run shows what it would run; --since <commit> checks what changed since that commit; --workers N sets Gradle's
 #   workers (default gradle.properties' two: a 16 GB container ran out of memory at four)
 # A change to the build itself checks every module, a moved submodule the modules
@@ -36,12 +36,14 @@ done
 kernel=0
 stages=()
 if [ "$full" -eq 1 ]; then
-  # Three Gradle runs, the daemons stopped between them, so the compilers and the tests never hold memory at once: run as
+  # Four Gradle runs, the daemons stopped between them, so the compilers and the tests never hold memory at once: run as
   # one, the Gradle daemon (4 GB), the Kotlin daemon (6 GB), two test JVMs and d8 (4 GB) together ran a 15 GB container
   # out of memory three days running (2026-12-12 to 12-14), and the kernel killed the Gradle daemon. The first run
-  # compiles everything and lints, the second runs the JVM tests and the third the V8 tests, both with nothing to compile.
-  tasks=(lint :dittocad-desktop:snapshot :dittocad-web:site testClasses jvmTestClasses compileTestDevelopmentExecutableKotlinWasmJs)
-  stages=(unitTests wasmTests)
+  # compiles everything and lints; the second builds the optimised site on its own, because Binaryen's wasm-opt beside
+  # a full Kotlin daemon ran out of memory too (2026-12-16 and 12-17); the third runs the JVM tests and the fourth the V8
+  # tests, both with nothing to compile.
+  tasks=(lint :dittocad-desktop:snapshot testClasses jvmTestClasses compileTestDevelopmentExecutableKotlinWasmJs)
+  stages=(:dittocad-web:site unitTests wasmTests)
   kernel=1
 else
   git fetch -q origin dev

@@ -59,11 +59,60 @@ internal class Touch(val first: Surface, val second: Surface, val point: Vec3) {
     /** The point of [first] over the plane point [at]. */
     fun lift(at: Vec2): Vec3 = point + space(at) + normal * height(first, at)
 
-    /** [surface]'s second derivatives as a height over the tangent plane: its bends along each axis and its twist. */
-    private fun bends(surface: Surface): Triple<Double, Double, Double> {
-        val h = surface.hessian(point)
+    /**
+     * [surface]'s second derivatives as a height over the tangent plane: its bends along each axis and its twist. On a
+     * B-spline, those of the piece before each knot line through the point where [side] says so, else of the piece after.
+     */
+    private fun bends(surface: Surface, side: Side = Side.AFTER): Triple<Double, Double, Double> {
+        val spline = surface as? BSplineSurface
+        val at = side.at
+        val h = if (spline != null && at != null) spline.distanceHessian(point, side.beforeU, side.beforeV, at) else surface.hessian(point)
         val rise = surface.gradient(point) dot normal
         return Triple(-h.form(across) / rise, -(across dot (h * along)) / rise, -h.form(along) / rise)
+    }
+
+    /** Which piece of a B-spline a bend is read on, at a knot line through the point along u and along v. */
+    private data class Side(val beforeU: Boolean, val beforeV: Boolean, val at: Vec2? = null) {
+        companion object {
+            val AFTER = Side(beforeU = false, beforeV = false)
+        }
+    }
+
+    /**
+     * The pieces of [surface] that meet at the point, where it is a B-spline whose knot lines pass through it, each
+     * with whether a way out of the point heads into it: a knot line where the pieces join smoothly but bend apart, as
+     * where a file's surface is run on straight past its border, holds the touch of each piece on its own side.
+     */
+    private fun sidesOf(surface: Surface): List<Pair<Side, (Vec3) -> Boolean>> {
+        val spline = surface as? BSplineSurface ?: return listOf(Side.AFTER to { _: Vec3 -> true })
+        val found = spline.parameters(point)
+        // A knot line the point lies on, as nearly as the tolerance tells, is where it is read: each piece's bend there.
+        val knotU = spline.knotsU.distinct().firstOrNull { k ->
+            k > spline.spanU.start && k < spline.spanU.endInclusive &&
+                spline.point(Vec2(k, found.y)).distanceTo(point) <= Tolerance.DEFAULT.linear
+        }
+        val knotV = spline.knotsV.distinct().firstOrNull { k ->
+            k > spline.spanV.start && k < spline.spanV.endInclusive &&
+                spline.point(Vec2(found.x, k)).distanceTo(point) <= Tolerance.DEFAULT.linear
+        }
+        val (onU, onV) = (knotU != null) to (knotV != null)
+        val uv = Vec2(knotU ?: found.x, knotV ?: found.y)
+        val at = spline.curved(uv)
+        val metric = listOf(at.du dot at.du, at.du dot at.dv, at.dv dot at.dv)
+        val under = metric[0] * metric[2] - metric[1] * metric[1]
+        // The way out as parts of du and dv, by least squares on the surface's two derivatives.
+        val parts = { d: Vec3 ->
+            val (x, y) = (d dot at.du) to (d dot at.dv)
+            Vec2((metric[2] * x - metric[1] * y) / under, (metric[0] * y - metric[1] * x) / under)
+        }
+        return listOf(false, true).filter { onU || !it }.flatMap { beforeU ->
+            listOf(false, true).filter { onV || !it }.map { beforeV ->
+                Side(beforeU, beforeV, uv) to { d: Vec3 ->
+                    val w = parts(d)
+                    (!onU || (w.x < 0.0) == beforeU) && (!onV || (w.y < 0.0) == beforeV)
+                }
+            }
+        }
     }
 
     /**
@@ -78,21 +127,45 @@ internal class Touch(val first: Surface, val second: Surface, val point: Vec3) {
 
     /** The unit directions, all four ways along the two null directions, in which the curve leaves the point. */
     val directions: List<Vec3> = run {
-        val (a1, b1, c1) = bends(first)
-        val (a2, b2, c2) = bends(second)
+        val (sidesA, sidesB) = parted(first) to parted(second)
+        if (sidesA.size == 1 && sidesB.size == 1) {
+            waysOut(bends(first), bends(second))
+        } else {
+            sidesA.flatMap { (sideA, headsA) ->
+                sidesB.flatMap { (sideB, headsB) -> waysOut(bends(first, sideA), bends(second, sideB)).filter { headsA(it) && headsB(it) } }
+            }
+        }
+    }
+
+    /**
+     * [sidesOf] where the pieces meeting at the point bend apart, else the one side: pieces a knot line joins with the
+     * same bend, as nearly as rounding tells, hold one touch, read on either.
+     */
+    private fun parted(surface: Surface): List<Pair<Side, (Vec3) -> Boolean>> {
+        val sides = sidesOf(surface)
+        val read = sides.map { bends(surface, it.first) }
+        val scale = read.maxOf { maxOf(abs(it.first), abs(it.second), abs(it.third)) }
+        val apart = read.any { b ->
+            val differences = listOf(b.first - read[0].first, b.second - read[0].second, b.third - read[0].third)
+            differences.any { abs(it) > Tolerance.DEFAULT.angular * scale }
+        }
+        return if (apart) sides else listOf(Side.AFTER to { _: Vec3 -> true })
+    }
+
+    /** The four ways along the two null directions of the difference of [first] and [second]'s bends, none where it is definite. */
+    private fun waysOut(first: Triple<Double, Double, Double>, second: Triple<Double, Double, Double>): List<Vec3> {
+        val (a1, b1, c1) = first
+        val (a2, b2, c2) = second
         val (a, b, c) = Triple(a1 - a2, b1 - b2, c1 - c2)
         val spread = sqrt(((a - c) / 2) * ((a - c) / 2) + b * b)
         val (high, low) = (a + c) / 2 + spread to (a + c) / 2 - spread
         if (minOf(abs(high), abs(low)) <= OSCULATING * maxOf(abs(high), abs(low))) {
             fail(FailureKind.UNSUPPORTED_GEOMETRY, "curves where two surfaces osculate rather than cross are not built yet", listOf(point))
         }
-        if (high * low > 0.0) {
-            emptyList()
-        } else {
-            val turn = atan2(2 * b, a - c) / 2
-            val lean = atan(sqrt(-high / low))
-            listOf(turn + lean, turn - lean, turn + lean + PI, turn - lean + PI).map { space(Vec2(cos(it), sin(it))) }
-        }
+        if (high * low > 0.0) return emptyList()
+        val turn = atan2(2 * b, a - c) / 2
+        val lean = atan(sqrt(-high / low))
+        return listOf(turn + lean, turn - lean, turn + lean + PI, turn - lean + PI).map { space(Vec2(cos(it), sin(it))) }
     }
 
     fun transformed(transform: Transform) = Touch(first.transformed(transform), second.transformed(transform), transform.point(point))

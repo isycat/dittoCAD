@@ -22,6 +22,7 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
@@ -260,6 +261,48 @@ private fun Body.endsInFace(piece: Wedge, end: Vertex, tolerance: Tolerance): Bo
         on.any { it.surface.coincidesWith(own.surface, tolerance, past) }
     }
     return on.isNotEmpty() && !sameEdge
+}
+
+/**
+ * The round face [arc]'s edge ends on at [end], beside neither of its faces, facing back along the arc as a wall the arc
+ * runs into does, which the arc's circle, carried on [run] past there going [way], does not meet again: the cut carried
+ * on is ended by its surface. Null where there is none.
+ */
+private fun Body.roundWall(arc: Wedge, end: Vertex, way: Double, run: Double, tolerance: Tolerance): Face? {
+    val circle = arc.edge.curve as Circle
+    val at = if (end === arc.edge.endVertex) arc.edge.end else arc.edge.start
+    val (low, high) = if (way > 0) at to at + run else at - run to at
+    val onward = circle.derivative(at).normalized() * way
+    val beside = (arc.first.edges + arc.second.edges).filter { it !== arc.edge && (it.startVertex === end || it.endVertex === end) }
+    return beside.flatMap(::facesOn).distinct().filter { it !== arc.first && it !== arc.second && it.surface is Cylinder }
+        .singleOrNull()?.takeIf { wall ->
+            val again = curveSurfaceContact(circle, low, high, wall.surface, tolerance).parameters
+            (wall.normalAt(end.position) dot onward) < -tolerance.angular && again.none { abs(it - at) * circle.radius > tolerance.linear }
+        }
+}
+
+/** The round walls [arc]'s ends run into ([roundWall]), by the end each ends. */
+private fun Body.roundWalls(arc: Wedge, run: Double, tolerance: Tolerance): Map<Vertex, Face> =
+    listOf(arc.edge.startVertex to -1.0, arc.edge.endVertex to 1.0).mapNotNull { (end, way) ->
+        roundWall(arc, end, way, run, tolerance)?.let { end to it }
+    }.toMap()
+
+/** [cut] less what of it lies past each of [walls]' cylinders, on the side away from [arc]'s edge. */
+private fun keptBy(cut: Body, walls: Collection<Face>, arc: Wedge, name: String, tolerance: Tolerance): Body =
+    walls.fold(cut) { kept, wall -> keptBy(kept, wall, arc, name, tolerance) }
+
+/** [cut] less what of it lies past [wall]'s cylinder, on the side away from [arc]'s edge, by a cylinder named [name]. */
+private fun keptBy(cut: Body, wall: Face, arc: Wedge, name: String, tolerance: Tolerance): Body {
+    val cylinder = wall.surface as Cylinder
+    val axis = cylinder.frame
+    val along = cut.vertices.map { (it.position - axis.origin) dot axis.z }
+    val reach = cut.bounds.size.length
+    val from = along.min() - reach
+    val towards = (cut.bounds.center - axis.origin).let { it - axis.z * (it dot axis.z) }.normalized()
+    val frame = Frame(axis.origin + axis.z * from, -towards, axis.z cross -towards)
+    val solid = Solids.cylinder(cylinder.radius, along.max() + reach - from, name, frame, tolerance).orFail()
+    val outside = cylinder.signedDistance(arc.edge.midpoint) > 0.0
+    return (if (outside) Booleans.subtract(cut, solid, tolerance) else Booleans.intersect(cut, solid, tolerance)).orFail()
 }
 
 /**
@@ -1098,24 +1141,19 @@ internal class SectionCut private constructor(
         val run = arc.size / circle.radius
         val free = { at: Double -> body.locate(circle.point(at), tolerance) == Containment.OUTSIDE }
         val near = { p: Vec3, to: Double -> to + wrapped(circle.parameter(p) - to + PI, 0.0, TWO_PI) - PI }
+        val walled = body.roundWalls(arc, run, tolerance)
         val from = roundEnd(body, arc, arc.edge.startVertex, tolerance)?.let { near(it, arc.edge.start) }
-            ?: (arc.edge.start - if (free(arc.edge.start - run)) run else 0.0)
+            ?: (arc.edge.start - if (free(arc.edge.start - run) || arc.edge.startVertex in walled) run else 0.0)
         val to = roundEnd(body, arc, arc.edge.endVertex, tolerance)?.let { near(it, arc.edge.end) }
-            ?: (arc.edge.end + if (free(arc.edge.end + run)) run else 0.0)
+            ?: (arc.edge.end + if (free(arc.edge.end + run) || arc.edge.endVertex in walled) run else 0.0)
+        if (walled.isNotEmpty()) return keptBy(ring(arc, from, to - from), walled.values, arc, "${blendName(arc).value}.$WITHIN", tolerance)
         if (to - from >= TWO_PI) return ring(arc)
         // Where it stops in an inside corner, it is kept off the wall there, which would otherwise lose a sliver.
         val ends = listOf(arc.edge.startVertex to (from == arc.edge.start), arc.edge.endVertex to (to == arc.edge.end)).filter { it.second }
         return ends.fold(ring(arc, from, to - from)) { cut, (end, _) ->
             wallsAt(body, arc, end, tolerance).fold(cut) { kept, wall ->
-                val behind =
-                    made(
-                        Booleans.intersect(
-                            sideOf(wall, kept, arc, behind = true),
-                            halfAt(arc, end, kept, "${blendName(arc).value}.$WITHIN", tolerance),
-                            tolerance,
-                        ),
-                    )
-                made(Booleans.subtract(kept, behind, tolerance))
+                val half = halfAt(arc, end, kept, "${blendName(arc).value}.$WITHIN", tolerance)
+                made(Booleans.subtract(kept, made(Booleans.intersect(sideOf(wall, kept, arc, behind = true), half, tolerance)), tolerance))
             }
         }
     }

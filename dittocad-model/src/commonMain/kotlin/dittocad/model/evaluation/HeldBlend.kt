@@ -140,8 +140,8 @@ internal fun heldBlendsOf(definition: BlendFeature, body: Body, tolerance: Toler
 
 /**
  * Those of [blends], all between the faces [a] and [b], that are this row's: all of them, unless other [rows] of its part
- * name the two faces too, when each row holds the blend of its own size ([shared]), sizes within [near] the same. The
- * [rows] are asked for only where there is more than one blend to share out.
+ * name the two faces too, when each row holds the blend of its own size ([shared]), sizes within [near] the same. A
+ * single blend is shared out too: a row picked later on an edge between the two faces does not take the file's.
  */
 private fun BlendFeature.ownAmong(
     blends: List<HeldBlend>,
@@ -150,7 +150,7 @@ private fun BlendFeature.ownAmong(
     near: Double,
     rows: () -> List<SizedRow>,
 ): List<HeldBlend> {
-    if (blends.size < 2) return blends
+    if (blends.isEmpty()) return blends
     val naming = rows().filter { row -> row.definition.shape == shape && row.definition.edgesNamed.any { it.joins(a, b) } }
     val own = naming.indexOfFirst { it.definition == this }.takeIf { it >= 0 } ?: naming.indexOfFirst { it.definition.edges == edges }
     return if (naming.size < 2 || own < 0) blends else shared(blends, naming, near)[own].orEmpty()

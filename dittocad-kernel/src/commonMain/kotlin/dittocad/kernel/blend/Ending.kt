@@ -83,6 +83,7 @@ internal val VaryingRim.ending: Ending get() = Ending(edge, plane, wall, ::conta
  * not cross it there, as a round wall running on from a corner's round along an edge not blended, it stops ([stoppedEnd]).
  */
 internal fun Corners.cutEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, faces: List<Face>): Joint = closedUp(vertex, ending)
+    ?: runOnStop(vertex, ending, turns, faces)
     ?: if (faces.size > CORNER_FACES && turns.size == faces.size) {
         fannedEnd(vertex, ending, turns, tolerance)
     } else {

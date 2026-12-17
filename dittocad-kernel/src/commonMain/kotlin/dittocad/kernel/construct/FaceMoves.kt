@@ -54,12 +54,38 @@ internal object FaceMoves {
                 ClosingPlanes(body, tolerance).moved(face, distance)?.let { return it }
             }
             arranged(Move(body, face, distance, tolerance, going), refused)?.let { return it }
+            // A cylinder that is no fillet, refused every other way, is stepped where it leaves the faces it ran smoothly into.
+            steppedCylinder(body, face, distance, tolerance, unsupported)?.let { return it }
             // A face of a loop where the surface crosses itself, or one meeting another in a knife edge, is refused as
             // that, whatever gave way first but a fault of the kernel's own, kept with where it was (decisions 12 and 21).
             val cause = refused.failure.takeIf { it.kind != FailureKind.INVALID_INPUT && it.trace == null }
                 ?.let { body.crossingRefusal(face, tolerance) ?: body.knifeEdgeRefusal(face) }
             throw cause?.let(::FailureException) ?: refused
         }
+
+    // A cylinder that is no fillet, whose every sharp wall is a plane its step leaves put (across its axis or through
+    // it), stepped once every other way has refused it as unsupported; null for any other face, or where it cannot be.
+    private fun steppedCylinder(body: Body, name: FaceName, distance: Double, tolerance: Tolerance, unsupported: Boolean): Body? =
+        if (unsupported && plainCylinder(body, name, tolerance)) {
+            outcomeOf { stepped(body, name, distance, tolerance) }.orNull()
+        } else {
+            null
+        }
+
+    private fun plainCylinder(body: Body, name: FaceName, tolerance: Tolerance): Boolean {
+        val face = body.faceCalled(name) ?: return false
+        val axis = (face.surface as? Cylinder)?.frame ?: return false
+        val put = face.edges.all { edge ->
+            body.facesOn(edge).all { wall ->
+                val plane = wall.surface as? Plane
+                val across = plane != null && (plane.frame.z cross axis.z).length <= tolerance.angular
+                val through = plane != null && abs(plane.frame.z dot axis.z) <= tolerance.angular &&
+                    abs(plane.signedDistance(axis.origin)) <= tolerance.linear
+                wall === face || across || through || smoothAlong(edge, face, wall, tolerance)
+            }
+        }
+        return put && Rounds.roundOf(body, name, tolerance) == null
+    }
 
     fun stepped(body: Body, name: FaceName, distance: Double, tolerance: Tolerance): Body? {
         val face = body.faceCalled(name) ?: return null
@@ -163,7 +189,20 @@ internal object FaceMoves {
 
     private fun movedSo(move: Move, ready: Ready): Body = with(move) {
         movable(body, face)
-        ClosingBores(body, tolerance).moved(face, distance) ?: movedOpen(move, ready)
+        ClosingBores(body, tolerance).moved(face, distance) ?: outcomeOf { movedOpen(move, ready) }.let { made ->
+            made.orNull() ?: vanished(move) ?: WidenedBoss.moved(move.body, move.face, move.distance, move.tolerance)
+                ?: DeepenedGrooves.moved(move.body, move.face, move.distance, move.tolerance) ?: made.orFail()
+        }
+    }
+
+    /**
+     * [move]'s face pulled out past where the faces round it meet, by any way that could not make it: gone. Not a
+     * fillet's or chamfer's own face, which moved is that blend made another size.
+     */
+    private fun vanished(move: Move): Body? = with(move) {
+        FaceVanishing.moved(body, face, distance, tolerance) { picked ->
+            Rounds.roundOf(body, picked.name, tolerance.over(body)) == null && ChamferMoves.chamferOf(body, picked.name, tolerance) == null
+        }
     }
 
     private fun movedOpen(move: Move, ready: Ready): Body = with(move) {

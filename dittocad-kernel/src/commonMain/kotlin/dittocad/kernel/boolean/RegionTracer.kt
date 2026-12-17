@@ -189,12 +189,21 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
         return runs(turned, reach, apart).flatMap { run -> if (run.size == 1) run else further(run, reach, apart) }
     }
 
-    /** [uses] in order, in runs of neighbours whose points [reach] along lie within [apart] of each other. */
+    /**
+     * [uses] in order, in runs of neighbours whose points [reach] along lie within [apart] of each other, each further
+     * than that from where its curve leaves. A use whose point lies nearer than that, a piece no longer than the
+     * tolerance either side, says nothing of its way out beyond its angle, and keeps the place that gives it: the
+     * pieces either side of where an edge crossed a wall within the tolerance, two thousandths of a millimetre long,
+     * were taken as leaving together though they left opposite ways, and a wheel's wall was walked round the wrong turn.
+     */
     private fun runs(uses: List<Coedge>, reach: Double, apart: Double): List<List<Coedge>> {
         val ends = uses.map { chordEnd(it, reach) }
+        val leaving = uses.map { use -> use.edge.curve.point(if (use.forward) use.edge.start else use.edge.end) }
+        val told = uses.indices.map { i -> ends[i].distanceTo(leaving[i]) > apart }
         val made = mutableListOf(mutableListOf(uses.first()))
         for (i in 1 until uses.size) {
-            if (ends[i].distanceTo(ends[i - 1]) <= apart) made.last() += uses[i] else made += mutableListOf(uses[i])
+            val together = told[i] && told[i - 1] && ends[i].distanceTo(ends[i - 1]) <= apart
+            if (together) made.last() += uses[i] else made += mutableListOf(uses[i])
         }
         return made
     }

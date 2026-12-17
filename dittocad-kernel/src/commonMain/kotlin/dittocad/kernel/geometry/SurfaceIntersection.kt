@@ -486,7 +486,48 @@ private fun withPlane(
     }
     is Pipe -> pipeClear(plane, other, tolerance) ?: pipeOnSurface(plane, other, tolerance, region)
         ?: traced(plane, other, tolerance, region, going, past, wanted)
-    is Ruled, is SetbackPatch, is BSplineSurface, is OffsetSurface -> traced(plane, other, tolerance, region, going, past, wanted)
+    is Ruled -> alongARail(plane, other, tolerance) ?: traced(plane, other, tolerance, region, going, past, wanted)
+    is SetbackPatch, is BSplineSurface, is OffsetSurface -> traced(plane, other, tolerance, region, going, past, wanted)
+}
+
+/**
+ * Where [plane] meets [ruled], one of whose curves lies in it: along that curve, and along each ruling whose other end
+ * lies in the plane too. A ruling's point lies off the plane in proportion to how far along it it lies, so the rest of
+ * the surface is off it, on the side its ruling's other end is. The rulings are those over the stretch the surface
+ * runs ([Ruled.runs]). Two walls' sides along one straight edge, a cone's flat and a B-spline's ruled one where the
+ * faces meet a ten-thousandth of a radian off smooth, lie within the tolerance of each other a micron from the edge:
+ * a search of the region for where they meet walked 200,000 cells. A ruling along which the other end only touches the
+ * plane, its distance on one side either way, is one the two touch along. Null where neither curve lies in the plane or
+ * the surface does not say where it runs.
+ */
+private fun alongARail(plane: Plane, ruled: Ruled, tolerance: Tolerance): SurfaceIntersection? {
+    val range = ruled.runs ?: return null
+    val (rail, far) = listOf(ruled.first to ruled.second, ruled.second to ruled.first)
+        .firstOrNull { (curve, _) -> curve.liesIn(plane, tolerance) } ?: return null
+    val contact = curveSurfaceContact(far, range.start, range.endInclusive, plane, tolerance)
+    if (contact.liesOnSurface) return SurfaceIntersection.Coincident
+    val roots = contact.parameters.sorted()
+    val sides = (listOf(range.start) + roots + range.endInclusive).zipWithNext { from, to ->
+        plane.signedDistance(far.point((from + to) / 2))
+    }
+    val rulings = roots.mapIndexedNotNull { k, u ->
+        val (foot, end) = rail.point(u) to far.point(u)
+        val way = end - foot
+        if (way.length <= tolerance.linear) return@mapIndexedNotNull null
+        Triple(foot, Line(foot, way / way.length), sides[k] * sides[k + 1] > 0.0)
+    }
+    return SurfaceIntersection.Curves(
+        listOf(rail) + rulings.map { it.second },
+        rulings.map { it.first },
+        rulings.filter { it.third }.map { it.second },
+    )
+}
+
+/** Whether a line or a circle lies in [plane]; false for any other curve. */
+private fun Curve.liesIn(plane: Plane, tolerance: Tolerance): Boolean = when (this) {
+    is Line -> abs(direction.normalized() dot plane.frame.z) <= tolerance.angular && abs(plane.signedDistance(origin)) <= tolerance.linear
+    is Circle -> (frame.z cross plane.frame.z).length <= tolerance.angular && abs(plane.signedDistance(frame.origin)) <= tolerance.linear
+    else -> false
 }
 
 /**

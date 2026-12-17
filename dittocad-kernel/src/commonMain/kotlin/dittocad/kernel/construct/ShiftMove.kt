@@ -448,21 +448,11 @@ private class Remaking(
 
     /** [round] made anew between the two faces it runs between, each perhaps in pieces. */
     private fun anew(round: Face): RoundAnew {
-        val between = sides.getValue(round).map { it.second }.fold(emptyList<List<Face>>()) { groups, side ->
-            groups.indexOfFirst { coincident(it.first(), side, tolerance) }.let { at ->
-                if (at <
-                    0
-                ) {
-                    groups.plusElement(listOf(side))
-                } else {
-                    groups.mapIndexed { index, group -> if (index == at) group + side else group }
-                }
-            }
-        }
+        val between = bySurface(sides.getValue(round).map { it.second }, tolerance)
         // A ball where three or more rounds meet is made anew where their middle lines then meet.
         val ball = if (between.size >= BallAnew.SIDES) BallAnew.sphereOf(round) else null
         if (ball != null) return BallAnew(round, ball, between, tolerance)
-        if (round.surface is BSplineSurface && between.size > 2) {
+        if (round.surface is BSplineSurface && between.size != 2) {
             return BlendPatchAnew(round, beside(round).filter { it.second !== round }, around, tolerance)
         }
         if (between.size != 2) notBuilt(round)
@@ -490,6 +480,15 @@ private fun lengthwise(edge: Edge, round: Face, other: Face, tolerance: Toleranc
         else -> return true
     }
     return abs(edge.curve.derivative((edge.start + edge.end) / 2).normalized() dot runs) > LENGTHWISE
+}
+
+/**
+ * [faces] grouped by the surface each lies on, in their order: pieces of one surface are one side of a round, though
+ * a file's edges between them lie off it as loosely as the file fits them.
+ */
+internal fun bySurface(faces: List<Face>, tolerance: Tolerance): List<List<Face>> = faces.fold(emptyList()) { groups, face ->
+    val at = groups.indexOfFirst { it.first().surface.coincidesWith(face.surface, tolerance, pointOn(face)) }
+    if (at < 0) groups.plusElement(listOf(face)) else groups.mapIndexed { index, group -> if (index == at) group + face else group }
 }
 
 /**

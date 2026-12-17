@@ -3,7 +3,6 @@ package dittocad.kernel
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
-import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Frame
@@ -12,8 +11,6 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertIs
-import kotlin.test.assertTrue
 
 private const val BASE = 10.0
 private const val HEIGHT = 9.8
@@ -24,7 +21,7 @@ private val KNOTS = listOf(0.0, 0.0, 1.0, 1.0)
 /**
  * A narrow face between two that lean together, as the flat a file leaves at a wedge's tip, written as a B-spline
  * through its plane, one side upright and the other leaning: pulled out it narrows and closes where the two meet, and
- * goes no further. A pull past that is refused saying how far it goes. (A plane there is a chamfer, which says so.)
+ * goes no further. Pulled past that, the tip is gone and the wedge is sharp. (A plane there is a chamfer.)
  */
 class FaceClosesTest {
     /** A wedge [BASE] wide at its foot, its tip cut flat [TIP] wide at [HEIGHT] up, one side upright and the other leaning in. */
@@ -63,11 +60,10 @@ class FaceClosesTest {
     }
 
     @Test
-    fun aTipPulledPastWhereItClosesIsRefusedSayingHowFarItGoes() {
+    fun aTipPulledPastWhereItClosesIsGoneAndTheWedgeSharp() {
         val body = wedge()
-        val refused = assertIs<Outcome.Failed>(Shells.moveFace(body, tip(body), 2 * closesAt))
-        val said = refused.failure.message
-        assertTrue(said.startsWith("the face closes up between the faces beside it once pulled out"), said)
-        assertTrue(refused.failure.remedy?.startsWith("move it") == true, "${refused.failure.remedy}")
+        val moved = Shells.moveFace(body, tip(body), 2 * closesAt).orThrow()
+        assertNear(BASE * (HEIGHT + closesAt) / 2 * DEEP, checkedProperties(moved).volume, what = "the wedge closed to its edge")
+        assertEquals(body.faces.size - 1, moved.faces.size, "the tip is gone")
     }
 }
