@@ -41,6 +41,7 @@ import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.FaceMesh
 import dittocad.viewport.Camera
 import dittocad.viewport.FaceKey
+import dittocad.viewport.Framing
 import dittocad.viewport.GridLine
 import dittocad.viewport.GridLines
 import dittocad.viewport.HiddenLayer
@@ -431,7 +432,7 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
         val forward = -toEye
         // The painter's lights (View): a key light above and left of the view, and the halfway direction for the highlight.
         val key = (camera.up * KEY_UP - camera.right * KEY_LEFT + toEye * KEY_TOWARDS).normalized()
-        eyes = aim(camera, boundsOf(frame))
+        eyes = aim(camera, boundsOf(frame), frame.framing, frame.backdrop.grid)
         val edgeRgb = frame.look.edges.let { Vec3f(it.red / CHANNEL, it.green / CHANNEL, it.blue / CHANNEL) }
         val shading = Shading(
             Light(key.toVec3f(), toEye.toVec3f(), (key + toEye).normalized().toVec3f()),
@@ -469,16 +470,18 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
         }
     }
 
-    /** kool's camera for [camera]; a parallel one reaches past [bounds] in depth, so nothing is cut. */
-    private fun aim(camera: Camera, bounds: Pair<Vec3, Double>?): de.fabmax.kool.scene.Camera {
+    /** kool's camera for [framing]; a parallel one reaches past [bounds] and the visible [grid] in depth, so nothing is cut. */
+    private fun aim(camera: Camera, bounds: Pair<Vec3, Double>?, framing: Framing, grid: GridLines?): de.fabmax.kool.scene.Camera {
         val (eye, up, target) = Triple(camera.eye.toVec3f(), camera.up.toVec3f(), camera.target.toVec3f())
         return if (camera.orthographic) {
             parallel.apply {
                 setupCamera(position = eye, up = up, lookAt = target)
-                val depth = bounds?.let { (centre, radius) -> ((centre - camera.eye) dot -camera.facing) to radius * (1 + DEPTH_MARGIN) }
+                val forward = -camera.facing
+                val depth = bounds?.let { (centre, radius) -> ((centre - camera.eye) dot forward) to radius * (1 + DEPTH_MARGIN) }
                 val (middle, reach) = depth ?: (camera.distance to camera.distance)
+                val (near, far) = gridDepthRange(camera, framing, grid, middle - reach, middle + reach)
                 val height = 2 * camera.distance * kotlin.math.tan(camera.fieldOfView / 2)
-                setCentered(height.toFloat(), (middle - reach).toFloat(), (middle + reach).toFloat())
+                setCentered(height.toFloat(), near.toFloat(), far.toFloat())
             }
         } else {
             perspective.apply {
@@ -487,6 +490,33 @@ class ModelView(cullLines: Boolean = true, private val packs: BodyPacks = PacksM
                 clipNear = (camera.distance * NEAR).toFloat()
             }
         }
+    }
+
+    /** Depth range along a parallel view covering both the model ([modelNear]..[modelFar]) and the ground [grid] across [framing]. */
+    private fun gridDepthRange(
+        camera: Camera,
+        framing: Framing,
+        grid: GridLines?,
+        modelNear: Double,
+        modelFar: Double,
+    ): Pair<Double, Double> {
+        if (grid == null) return modelNear to modelFar
+        val forward = -camera.facing
+        val ground = (camera.turn.point(Vec3.Z) - camera.turn.point(Vec3.ZERO)).normalized()
+        val tilt = forward dot ground
+        if (tilt == 0.0) return modelNear to modelFar
+        val mid = (grid.centre - camera.eye) dot forward
+        val cap = grid.reach * GridLines.RING
+        val w = framing.width.toDouble()
+        val h = framing.height.toDouble()
+        val hits = listOf(0.0 to 0.0, w to 0.0, 0.0 to h, w to h).map { (x, y) ->
+            val origin = camera.ray(x, y, framing.width, framing.height).origin
+            (((grid.centre - origin) dot ground) / tilt).coerceIn(mid - cap, mid + cap)
+        }
+        val near = minOf(modelNear, hits.min())
+        val far = maxOf(modelFar, hits.max())
+        val pad = (far - near) * NEAR
+        return (near - pad) to (far + pad)
     }
 
     /**

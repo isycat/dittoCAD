@@ -10,6 +10,7 @@ import dittocad.viewport.GridLine
 import dittocad.viewport.GridLines
 import dittocad.viewport.Look
 import dittocad.viewport.ModelFrame
+import dittocad.viewport.Projection
 import dittocad.viewport.Ray
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
@@ -127,5 +128,22 @@ class GridPictureTest {
         val over = pixelsWhere(camera) { ground, box -> box < ground }
         assertTrue(over.size > 500, "the box covers the ground over ${over.size} pixels")
         assertEquals(0, over.count { lit(rgb[it]) }, "pixels of the grid's lines drawn over the box in front of the ground")
+    }
+
+    /** In an orthographic view, the grid is not clipped at the model's depth bounds near the top or bottom of the view. */
+    @Test
+    fun orthographicGridReachesTopAndBottomOfView() {
+        val camera = Camera(
+            target = Vec3(40.0, 20.0, 15.0),
+            distance = 400.0,
+            yaw = 1.0,
+            pitch = 0.5,
+            projection = Projection.ORTHOGRAPHIC,
+        )
+        val rgb = drawn(camera)
+        val topBand = (0 until HEIGHT / 6).flatMap { y -> (0 until WIDTH).map { x -> y * WIDTH + x } }
+        val bottomBand = (HEIGHT * 5 / 6 until HEIGHT).flatMap { y -> (0 until WIDTH).map { x -> y * WIDTH + x } }
+        assertTrue(topBand.any { lit(rgb[it]) }, "grid lines reach the top of an orthographic view")
+        assertTrue(bottomBand.any { lit(rgb[it]) }, "grid lines reach the bottom of an orthographic view")
     }
 }
