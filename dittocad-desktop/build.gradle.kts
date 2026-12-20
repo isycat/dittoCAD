@@ -71,27 +71,37 @@ application {
     applicationDefaultJvmArgs = appJvmOptions
 }
 
-// the app icon artwork (branding/icon_2.png) scaled by the app's own code (AppIcon.kt) into the exe's icon and the app's icon. It runs
-// on the compiled classes and the libraries, not the app's resources, which take its output.
+// the app icon artwork (branding/icon_2.png rounded tile + branding/icon_mark.png borderless mark) scaled by the app's
+// own code (AppIcon.kt) into the exe's icon, window icon and opening-card/title-bar icon.
 val artFile = rootProject.layout.projectDirectory.file("branding/icon_2.png")
+val markFile = rootProject.layout.projectDirectory.file("branding/icon_mark.png")
 val iconFolder = layout.buildDirectory.dir("icons")
 val appIcons by tasks.registering(JavaExec::class) {
-    description = "Scales branding/icon_2.png into the exe's icon and the app's icon"
+    description = "Scales branding/icon_2.png and branding/icon_mark.png into the exe, window and app icons"
     classpath = files(sourceSets["main"].output.classesDirs, configurations.runtimeClasspath)
     mainClass.set("dittocad.desktop.AppIconKt")
     systemProperty("java.awt.headless", "true")
-    val (art, out) = artFile to iconFolder // locals, so the configuration cache keeps the files rather than this script
+    val (art, mark, out) = Triple(artFile, markFile, iconFolder) // locals, so the configuration cache keeps the files rather than this script
     inputs.file(art)
-    argumentProviders.add(CommandLineArgumentProvider { listOf(art.asFile.absolutePath, out.get().asFile.absolutePath) })
+    inputs.file(mark)
+    argumentProviders.add(
+        CommandLineArgumentProvider {
+            listOf(
+                art.asFile.absolutePath,
+                mark.asFile.absolutePath,
+                out.get().asFile.absolutePath,
+            )
+        },
+    )
     outputs.dir(out)
     // Only what this run writes is there afterwards.
     doFirst { out.get().asFile.deleteRecursively() }
 }
 
-// The app's icon for the opening card, the title bar and the window.
+// The app's borderless mark (opening card, title bar) and rounded-tile window icon (taskbar, Alt-Tab).
 tasks.processResources {
     from(appIcons) {
-        include("app-icon.png")
+        include("app-icon.png", "window-icon.png")
         into("dittocad")
     }
 }

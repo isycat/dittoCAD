@@ -112,8 +112,9 @@ internal fun runDittoWindow(
                 }
             }
             val painted = rememberAppIcon()
+            val windowIcon = rememberWindowIcon()
             CompositionLocalProvider(toolkit.ui.LocalAppIcon provides painted) {
-                DittoWindow(workspace, session.documents, program, rememberHostWindowState(kept.preferences), painted, main)
+                DittoWindow(workspace, session.documents, program, rememberHostWindowState(kept.preferences), windowIcon, main)
             }
         }
     }
