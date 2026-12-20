@@ -56,6 +56,7 @@ class PickerRequest(
     val name: String = "",
     val start: Path? = null,
     val confirm: String = mode.confirm,
+    val offerGit: Boolean = false,
 )
 
 /** What is at a location: a folder, a file, or nothing. */

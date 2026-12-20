@@ -14,9 +14,13 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Deferred
@@ -100,8 +104,51 @@ class FilePickerViewTest {
         }
     }
 
-    /** The picker asking to save a STEP file named plate, opened in [start], drawn as the window draws it. */
-    private fun ComposeUiTest.shown(start: Path, types: List<FileType> = listOf(STEP)): Pair<FilePicker, () -> Deferred<Path?>> {
+    @Test
+    fun noProblemShowsNoErrorBannerAndShowingOneNeverMovesTheFoot() = uiTest {
+        val (picker, _) = shown(root.resolve("parts"))
+        onNodeWithTag(FILE_PICKER_PROBLEM).assertDoesNotExist()
+        onNodeWithTag(FILE_PICKER_GIT_TOGGLE).assertDoesNotExist()
+        val nameTop = onNodeWithTag(FILE_PICKER_NAME).getBoundsInRoot().top
+        runOnUiThread { checkNotNull(picker.asking).browser.problem = "A name is needed" }
+        waitForIdle()
+        onNodeWithTag(FILE_PICKER_PROBLEM).assertIsDisplayed()
+        assertEquals(nameTop, onNodeWithTag(FILE_PICKER_NAME).getBoundsInRoot().top, "foot never shifts when a problem shows")
+        onNodeWithContentDescription(Language.spoken.pickerDismiss()).performClick()
+        waitForIdle()
+        onNodeWithTag(FILE_PICKER_PROBLEM).assertDoesNotExist()
+    }
+
+    @Test
+    fun saveAsProjectGitToggleRevealsRemoteUrlAndNormalizesHttpsLink() = uiTest {
+        val (picker, answer) = shown(root.resolve("parts"), listOf(PROJECT), name = "project.dittocad", offerGit = true)
+        onNodeWithTag(FILE_PICKER_GIT_TOGGLE).assertIsDisplayed()
+        onNodeWithTag(FILE_PICKER_GIT_SETTINGS).assertDoesNotExist()
+        onNodeWithTag(FILE_PICKER_GIT_TOGGLE).performClick()
+        waitForIdle()
+        onNodeWithTag(FILE_PICKER_GIT_SETTINGS).assertIsDisplayed()
+        onNodeWithTag(FILE_PICKER_GIT_URL).performTextReplacement("not a url")
+        onNodeWithTag(FILE_PICKER_CONFIRM).performClick()
+        waitForIdle()
+        onNodeWithTag(FILE_PICKER_PROBLEM).assertIsDisplayed()
+        assertEquals(false, answer().isCompleted, "invalid git URL blocks saving")
+
+        onNodeWithTag(FILE_PICKER_GIT_URL).performTextReplacement("https://github.com/isycat/cat-handle")
+        waitForIdle()
+        onNodeWithTag(FILE_PICKER_PROBLEM).assertDoesNotExist()
+        onNodeWithTag(FILE_PICKER_CONFIRM).performClick()
+        settleUntil("the project picker answered") { answer().isCompleted }
+        assertEquals(root.resolve("parts/project.dittocad"), answer().await())
+        assertEquals(ProjectGitSetup("https://github.com/isycat/cat-handle.git"), picker.lastGitSetup)
+    }
+
+    /** The picker asking to save a file named [name], opened in [start], drawn as the window draws it. */
+    private fun ComposeUiTest.shown(
+        start: Path,
+        types: List<FileType> = listOf(STEP),
+        name: String = "plate",
+        offerGit: Boolean = false,
+    ): Pair<FilePicker, () -> Deferred<Path?>> {
         val places = listOf(PlaceGroup("Places", listOf(FilePlace("Home", root, PlaceKind.HOME))))
         val picker = FilePicker({ places }, HostOs.WINDOWS)
         val keys = PickerAction.entries.associate { it.id to it.keysOn(HostOs.WINDOWS) }
@@ -109,7 +156,7 @@ class FilePickerViewTest {
         setContent {
             val scope = rememberCoroutineScope()
             if (answer == null) {
-                val request = PickerRequest("Save as", PickerMode.SAVE, types, "plate", start)
+                val request = PickerRequest("Save as", PickerMode.SAVE, types, name, start, offerGit = offerGit)
                 answer = scope.async { picker.ask(request) }
             }
             DittoTheme {
@@ -126,6 +173,7 @@ class FilePickerViewTest {
     private companion object {
         val STEP = FileType("STEP files", listOf("step"))
         val LONG = FileType("STEP files with the dittoCAD document", listOf("stepx", "step", "stp"))
+        val PROJECT = FileType("dittoCAD projects", listOf("dittocad"))
     }
 }
 

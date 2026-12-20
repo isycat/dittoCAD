@@ -1469,8 +1469,12 @@ computer is kept in the browser under its own name, numbered where the name is t
 - **Layout.** The window dimmed behind an opaque card: the title and a close button; then Back, Forward and Up, the
   **location** (each directory a step to click; a click past the steps turns it into a field to type or paste a location
   into), the directory's search, New directory, hidden files and Refresh; down the side the system's **places**; the directory's
-  rows, directories first, sortable by name, date and size; and at the foot a line kept for what is refused, then, saving,
-  the name and the type, then Cancel and the main button (Open, Save or Choose directory). The foot never moves.
+  rows, directories first, sortable by name, date and size; and at the foot, saving, the name and the type, then Cancel
+  and the main button (Open, Save or Choose directory). Save as project also offers a **Set up git** toggle in the foot
+  that reveals a **Repository URL** field (accepting `.git` URLs and `https` web links) to initialize git and set
+  `origin` in the saved project directory. Refusals and directory errors appear in a compact dismissible warning banner
+  docked at the bottom of the directory list only when there is a problem, leaving no empty gap when idle and never
+  shifting the foot.
 - **Places**, read from the system as the picker opens: home, desktop, documents and downloads where they are there
   (Windows' own known directories, OneDrive's included), then the drives: on Windows each drive letter, its name beside it,
   mapped network drives under Network; on macOS the computer and each volume in /Volumes, shares under Network; on

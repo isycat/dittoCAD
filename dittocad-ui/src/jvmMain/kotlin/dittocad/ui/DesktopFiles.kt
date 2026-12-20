@@ -92,8 +92,11 @@ class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
 
     override fun placeIn(folder: String, name: String, form: FileForm): String = File(folder, "$name.${form.extension}").path
 
-    override suspend fun chooseProject(title: String): String? =
-        picker.ask(PickerRequest(title, PickerMode.SAVE, listOf(PROJECT), ProjectFiles.ROOT))?.toString()
+    override suspend fun chooseProject(title: String): ProjectChoice? {
+        val chosen = picker.ask(PickerRequest(title, PickerMode.SAVE, listOf(PROJECT), ProjectFiles.ROOT, offerGit = true))?.toString()
+            ?: return null
+        return ProjectChoice(chosen, picker.lastGitSetup)
+    }
 
     override suspend fun readProject(place: String): Map<String, String> = withContext(offWindowFiles) {
         val root = File(place).absoluteFile
@@ -105,15 +108,18 @@ class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
         }
     }
 
-    override suspend fun writeProject(place: String, files: Map<String, String>, gone: Set<String>?) = withContext(offWindowFiles) {
-        val folder = File(place).absoluteFile.parentFile
-        try {
-            files.forEach { (at, text) -> replace(File(folder, at).also { it.parentFile.mkdirs() }, text.encodeToByteArray()) }
-            (gone ?: ProjectFiles.stale(filesIn(folder).toSet(), files.keys)).forEach { File(folder, it).delete() }
-            emptiedIn(folder)
-        } catch (failed: IOException) {
-            throw FileFailure(Language.spoken.pickerCouldNotBeWritten(folder.path, failed.message.orEmpty()), failed)
+    override suspend fun writeProject(place: String, files: Map<String, String>, gone: Set<String>?, git: ProjectGitSetup?) {
+        withContext(offWindowFiles) {
+            val folder = File(place).absoluteFile.parentFile
+            try {
+                files.forEach { (at, text) -> replace(File(folder, at).also { it.parentFile.mkdirs() }, text.encodeToByteArray()) }
+                (gone ?: ProjectFiles.stale(filesIn(folder).toSet(), files.keys)).forEach { File(folder, it).delete() }
+                emptiedIn(folder)
+            } catch (failed: IOException) {
+                throw FileFailure(Language.spoken.pickerCouldNotBeWritten(folder.path, failed.message.orEmpty()), failed)
+            }
         }
+        if (git != null) ProjectGitRunner.setup(File(place).toPath(), git)
     }
 
     override suspend fun openPiece(place: String, piece: String): ProjectPieces.Opened = withContext(offWindowFiles) {

@@ -17,7 +17,7 @@ import java.nio.file.Path
 import kotlin.coroutines.CoroutineContext
 
 /** The parts of the file picker the keyboard moves between (Tab, F6), in their order. */
-enum class PickerArea { PLACES, LOCATION, SEARCH, LIST, NAME, BUTTONS }
+enum class PickerArea { PLACES, LOCATION, SEARCH, LIST, GIT_REMOTE, NAME, BUTTONS }
 
 /** The buttons at the picker's foot, in their order: the keyboard moves between them with Left and Right. */
 enum class PickerButton { CANCEL, CONFIRM }
@@ -81,8 +81,30 @@ class FilePicker(
         /** The places in the side's order, one after another. */
         val allPlaces: List<FilePlace> = places.flatMap { it.places }
 
-        /** The areas the keyboard moves between, in order: the name only where it saves. */
-        val areas: List<PickerArea> = PickerArea.entries.filter { it != PickerArea.NAME || request.mode == PickerMode.SAVE }
+        /** Whether Save as project initializes git in the project directory. */
+        var setUpGit by mutableStateOf(false)
+
+        /** Optional git remote URL (`.git` or normal `https` web link) configured when [setUpGit] is on. */
+        var gitRemote by mutableStateOf("")
+
+        /** The areas the keyboard moves between, in order: git remote when offered and enabled, name only where it saves. */
+        val areas: List<PickerArea>
+            get() = PickerArea.entries.filter { area ->
+                when (area) {
+                    PickerArea.NAME -> request.mode == PickerMode.SAVE
+                    PickerArea.GIT_REMOTE -> request.offerGit && setUpGit
+                    else -> true
+                }
+            }
+
+        /** Checks the optional git remote URL before confirming; sets [FileBrowser.problem] and returns false if invalid. */
+        fun validGitSetup(): Boolean {
+            if (!request.offerGit || !setUpGit) return true
+            if (ProjectGit.parseRemote(gitRemote) !is RemoteInput.Invalid) return true
+            browser.problem = Language.spoken.pickerGitRemoteInvalid()
+            moveTo(PickerArea.GIT_REMOTE)
+            return false
+        }
 
         /** The labels with underlined letters, their letters, and what each does: the main button, then the name field. */
         val mnemonics: List<Pair<String, Int?>> = listOfNotNull(request.confirm, NAME_LABEL.takeIf { request.mode == PickerMode.SAVE })
@@ -119,8 +141,20 @@ class FilePicker(
         /** Files dropped on the picker from the system's file manager: as typing the first one's location. */
         fun dropped(paths: List<String>) = launch { choose(browser.choice.dropped(paths)) }
 
+        /** Whether activating the row at [index] is allowed by git validation (always true for directories or non-save modes). */
+        fun canActivate(index: Int): Boolean {
+            val isSaveFile = browser.mode == PickerMode.SAVE && browser.shown.getOrNull(index)?.folder == false
+            return !isSaveFile || validGitSetup()
+        }
+
+        /** Confirms the current choice after validating any enabled git remote URL. */
+        suspend fun confirmChoice() {
+            if (validGitSetup()) choose(browser.choice.confirm())
+        }
+
         /** A double click on the row at [index]: a folder opens, a file is chosen. */
         fun activate(index: Int) {
+            if (!canActivate(index)) return
             moveTo(PickerArea.LIST)
             launch { choose(browser.choice.activate(index)) }
         }
@@ -137,6 +171,10 @@ class FilePicker(
     var lastType: FileType? = null
         private set
 
+    /** The git setup requested as the last project save was answered; null where git setup was not requested or cancelled. */
+    var lastGitSetup: ProjectGitSetup? = null
+        private set
+
     /** The folder the last answer was in, where a picker given nowhere to start opens next. */
     private var lastFolder: Path? = null
 
@@ -151,6 +189,11 @@ class FilePicker(
                 now.answer.await().also { chosen ->
                     chosen?.parent?.let { lastFolder = it }
                     lastType = now.browser.type
+                    lastGitSetup = if (chosen != null && request.offerGit && now.setUpGit) {
+                        ProjectGitSetup(ProjectGit.remoteUrlOf(now.gitRemote))
+                    } else {
+                        null
+                    }
                 }
             } finally {
                 asking = null
@@ -194,22 +237,11 @@ class FilePicker(
                     browser.history.go(it.path)
                     now.moveTo(PickerArea.LIST)
                 }
-                now.area == PickerArea.BUTTONS -> if (now.button ==
-                    PickerButton.CANCEL
-                ) {
-                    now.cancel()
-                } else {
-                    now.choose(browser.choice.confirm())
-                }
-                now.area == PickerArea.NAME -> now.choose(browser.choice.confirm())
-                browser.cursor >= 0 -> now.choose(browser.choice.activate(browser.cursor))
-                else -> if (browser.mode ==
-                    PickerMode.OPEN
-                ) {
-                    browser.problem = Language.spoken.pickerSelectFileToOpen()
-                } else {
-                    now.choose(browser.choice.confirm())
-                }
+                now.area == PickerArea.BUTTONS -> if (now.button == PickerButton.CANCEL) now.cancel() else now.confirmChoice()
+                now.area == PickerArea.NAME || now.area == PickerArea.GIT_REMOTE -> now.confirmChoice()
+                browser.cursor >= 0 -> if (now.canActivate(browser.cursor)) now.choose(browser.choice.activate(browser.cursor))
+                browser.mode == PickerMode.OPEN -> browser.problem = Language.spoken.pickerSelectFileToOpen()
+                else -> now.confirmChoice()
             }
         }
     }
@@ -217,6 +249,7 @@ class FilePicker(
     /** The main button: Open, Save or Choose directory, as asked. */
     fun confirm() {
         val now = asking ?: return
+        if (!now.validGitSetup()) return
         now.launch { now.choose(now.browser.choice.confirm()) }
     }
 
@@ -304,9 +337,10 @@ class FilePicker(
         return now.mnemonics.indexOfFirst { (label, at) -> at != null && label[at].uppercaseChar() == letter }.takeIf { it >= 0 }
     }
 
-    /** Whether a text field of the picker has the keyboard: the location typed in, the search, the name, a rename. */
+    /** Whether a text field of the picker has the keyboard: the location typed in, the search, the git remote, the name, a rename. */
     private fun typedIn(now: Asking): Boolean = now.browser.edits.renaming != null ||
-        now.area == PickerArea.LOCATION || now.area == PickerArea.SEARCH || now.area == PickerArea.NAME
+        now.area == PickerArea.LOCATION || now.area == PickerArea.SEARCH ||
+        now.area == PickerArea.GIT_REMOTE || now.area == PickerArea.NAME
 
     /**
      * Whether a text field edits with [pressed]: what it types, and Backspace, Delete, Home, End, Left and Right, with
@@ -334,9 +368,9 @@ class FilePicker(
         now.placeCursor = (now.placeCursor + by).coerceIn(0, (now.allPlaces.size - 1).coerceAtLeast(0))
     }
 
-    /** Moves in the list; from the location, the name or the buttons the keyboard goes to the list first. */
+    /** Moves in the list; from the location, the name, the git remote or the buttons the keyboard goes to the list first. */
     private fun rows(now: Asking, move: () -> Unit) {
-        if (now.area != PickerArea.SEARCH && now.area != PickerArea.NAME) now.moveTo(PickerArea.LIST)
+        if (now.area != PickerArea.SEARCH && now.area != PickerArea.NAME && now.area != PickerArea.GIT_REMOTE) now.moveTo(PickerArea.LIST)
         move()
     }
 

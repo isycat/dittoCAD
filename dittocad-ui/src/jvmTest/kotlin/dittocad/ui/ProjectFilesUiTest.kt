@@ -22,6 +22,8 @@ class ProjectFilesUiTest {
     private class MemoryFiles : PlacedFiles {
         val stored = sortedMapOf<String, String>()
         var root: String? = null
+        var gitChoice: ProjectGitSetup? = null
+        var gitSetUp: Pair<String, ProjectGitSetup>? = null
 
         override suspend fun pick(): OpenedFile? = null
 
@@ -33,7 +35,7 @@ class ProjectFilesUiTest {
 
         override suspend fun chooseFolder(title: String): String? = null
 
-        override suspend fun chooseProject(title: String): String? = root
+        override suspend fun chooseProject(title: String): ProjectChoice? = root?.let { ProjectChoice(it, gitChoice) }
 
         override fun placeIn(folder: String, name: String, form: FileForm): String = "$folder/$name.${form.extension}"
 
@@ -46,11 +48,12 @@ class ProjectFilesUiTest {
             inside.filterKeys { it in ProjectFiles.own(inside.keys, place.substringAfterLast('/')) }
         }
 
-        override suspend fun writeProject(place: String, files: Map<String, String>, gone: Set<String>?) {
+        override suspend fun writeProject(place: String, files: Map<String, String>, gone: Set<String>?, git: ProjectGitSetup?) {
             val folder = folderOf(place)
             val existing = stored.keys.filter { it.startsWith(folder) }.map { it.removePrefix(folder) }.toSet()
             (gone ?: ProjectFiles.stale(existing, files.keys)).forEach { stored.remove(folder + it) }
             files.forEach { (at, text) -> stored[folder + at] = text }
+            if (git != null) gitSetUp = place to git
         }
 
         /** The places of the files read by themselves, as a piece reads them. */
@@ -107,6 +110,16 @@ class ProjectFilesUiTest {
         assertEquals("6 mm", hole.expression)
         assertEquals("kept beside it", files.stored["work/bracket/README.md"], "a file the project does not make is left alone")
         assertEquals(listOf(root), partFiles.recent)
+    }
+
+    @Test
+    fun saveAsProjectRunsGitSetupWhenRequested() = runBlocking {
+        val root = "work/bracket/${ProjectFiles.ROOT}"
+        val setup = ProjectGitSetup("https://github.com/isycat/bracket.git")
+        files.root = root
+        files.gitChoice = setup
+        partFiles.perform(FileRequest.Save(sample, ask = true, asProject = true))
+        assertEquals(root to setup, files.gitSetUp)
     }
 
     @Test

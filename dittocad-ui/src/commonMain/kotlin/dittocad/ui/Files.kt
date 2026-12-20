@@ -170,9 +170,10 @@ interface PlacedFiles : DocumentFiles {
 
     /**
      * Asks, under [title], where a project's own file goes (decision 16): [ProjectFiles.ROOT] suggested, or any name
-     * ending in `.dittocad`; its place, the project's files written beside it, or null when the user cancels.
+     * ending in `.dittocad`; its place and optional git setup, the project's files written beside it, or null when the
+     * user cancels.
      */
-    suspend fun chooseProject(title: String): String? = null
+    suspend fun chooseProject(title: String): ProjectChoice? = null
 
     /** The place of a file named [name], in [form], in the folder at [folder]. */
     fun placeIn(folder: String, name: String, form: FileForm): String
@@ -187,9 +188,9 @@ interface PlacedFiles : DocumentFiles {
      * Writes [files], each by its place under the project's own file at [place], each made whole beside itself before it
      * replaces it, and takes away those of [gone], a piece's ([ProjectPieces.stale]), no other file touched; where [gone]
      * is null, the whole project was written, and every one of the project's own files it no longer holds goes
-     * ([ProjectFiles.stale]).
+     * ([ProjectFiles.stale]). Where [git] is given, initializes git in the project directory once the files are written.
      */
-    suspend fun writeProject(place: String, files: Map<String, String>, gone: Set<String>? = null): Unit =
+    suspend fun writeProject(place: String, files: Map<String, String>, gone: Set<String>? = null, git: ProjectGitSetup? = null): Unit =
         throw FileFailure("dittoCAD here cannot write projects: save it as a dittoCAD file")
 
     /**
@@ -484,8 +485,9 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
      */
     private suspend fun saveProject(session: Session, place: String?): Boolean {
         val placed = files as? PlacedFiles ?: throw FileFailure("dittoCAD here cannot write projects: save it as a dittoCAD file")
-        val root = place ?: placed.chooseProject(Language.spoken.saveAsAProject(session.title)) ?: return false
-        placed.writeProject(root, ProjectFiles.write(session.saving(), fileNameIn(root)))
+        val chosen = place?.let(::ProjectChoice) ?: placed.chooseProject(Language.spoken.saveAsAProject(session.title)) ?: return false
+        val root = chosen.place
+        placed.writeProject(root, ProjectFiles.write(session.saving(), fileNameIn(root)), git = chosen.git)
         projects += root
         session.markSaved(projectTitleOf(root), root)
         remember(root)

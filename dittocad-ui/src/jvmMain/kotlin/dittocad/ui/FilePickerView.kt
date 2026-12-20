@@ -1,5 +1,7 @@
 package dittocad.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,6 +44,7 @@ import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Usb
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -49,6 +52,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -384,6 +388,9 @@ private fun Rows(now: FilePicker.Asking, focus: FocusRequester, modifier: Modifi
                 else -> Language.spoken.pickerOnlyHidden()
             }
             if (empty != null) Text(empty, Modifier.align(Alignment.Center).padding(24.dp), color = colors.onSurfaceVariant)
+            browser.problem?.let { problem ->
+                ProblemBanner(problem, Modifier.align(Alignment.BottomCenter)) { browser.problem = null }
+            }
             spaceMenu?.let { at -> RowMenu(now, null, at) { spaceMenu = null } }
         }
     }
@@ -581,22 +588,43 @@ private fun FileRow(now: FilePicker.Asking, row: FileEntry, index: Int) {
     }
 }
 
+/** Compact warning banner docked over the bottom of the directory list when a picker action is refused. */
+@Composable
+private fun ProblemBanner(problem: String, modifier: Modifier = Modifier, dismiss: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier.fillMaxWidth().padding(8.dp).testTag(FILE_PICKER_PROBLEM),
+        shape = MaterialTheme.shapes.small,
+        color = colors.surfaceContainerHighest,
+        border = BorderStroke(1.dp, WarningColour),
+        shadowElevation = 4.dp,
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(Icons.Outlined.WarningAmber, null, Modifier.size(16.dp), tint = WarningColour)
+            Text(
+                problem,
+                Modifier.weight(1f),
+                color = colors.onSurface,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            PanelButton(Icons.Outlined.Close, Language.spoken.pickerDismiss(), onClick = dismiss)
+        }
+    }
+}
+
 @Composable
 private fun Foot(picker: FilePicker, now: FilePicker.Asking, focus: Map<PickerArea, FocusRequester>) {
     val browser = now.browser
     val colors = MaterialTheme.colorScheme
     val letters = now.mnemonics.toMap()
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        // Its line is always there, empty or not, so the foot never moves when something is refused.
-        Text(
-            browser.problem.orEmpty(),
-            Modifier.fillMaxWidth().testTag(FILE_PICKER_PROBLEM),
-            color = WarningColour,
-            style = MaterialTheme.typography.bodySmall,
-            maxLines = 1,
-            minLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (now.request.offerGit) GitSetupSection(now, focus.getValue(PickerArea.GIT_REMOTE))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             when (browser.mode) {
                 PickerMode.SAVE -> {
@@ -611,6 +639,7 @@ private fun Foot(picker: FilePicker, now: FilePicker.Asking, focus: Map<PickerAr
                         { typed ->
                             browser.name = typed.text
                             now.nameSelection = typed.selection
+                            browser.problem = null
                         },
                         Modifier.weight(1f).focusRequester(focus.getValue(PickerArea.NAME))
                             .onFocusChanged { if (it.isFocused) now.moveTo(PickerArea.NAME) }.testTag(FILE_PICKER_NAME),
@@ -654,6 +683,70 @@ private fun Foot(picker: FilePicker, now: FilePicker.Asking, focus: Map<PickerAr
                     onClick = picker::confirm,
                     modifier = ring(PickerButton.CONFIRM).pointerTarget().testTag(FILE_PICKER_CONFIRM),
                 ) { Text(underlinedMark(markedAt(now.request.confirm, letters[now.request.confirm]))) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GitSetupSection(now: FilePicker.Asking, remoteFocus: FocusRequester) {
+    val colors = MaterialTheme.colorScheme
+    val toggle = { enabled: Boolean ->
+        now.setUpGit = enabled
+        now.browser.problem = null
+        if (!enabled && now.area == PickerArea.GIT_REMOTE) now.moveTo(PickerArea.NAME)
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            Modifier.clip(MaterialTheme.shapes.small).clickable { toggle(!now.setUpGit) }.pointerTarget().padding(end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Switch(checked = now.setUpGit, onCheckedChange = toggle, modifier = Modifier.testTag(FILE_PICKER_GIT_TOGGLE))
+            Text(Language.spoken.pickerSetUpGit(), style = MaterialTheme.typography.bodyMedium)
+        }
+        AnimatedVisibility(visible = now.setUpGit) {
+            val parsed = ProjectGit.parseRemote(now.gitRemote)
+            Column(Modifier.fillMaxWidth().testTag(FILE_PICKER_GIT_SETTINGS), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(Language.spoken.pickerGitRemoteUrl(), style = MaterialTheme.typography.bodyMedium)
+                    Field(
+                        now.gitRemote,
+                        { typed ->
+                            now.gitRemote = typed
+                            now.browser.problem = null
+                        },
+                        Modifier.weight(1f).focusRequester(remoteFocus)
+                            .onFocusChanged { if (it.hasFocus) now.moveTo(PickerArea.GIT_REMOTE) }
+                            .testTag(FILE_PICKER_GIT_URL),
+                        code = true,
+                        invalid = parsed is RemoteInput.Invalid,
+                        placeholder = Language.spoken.pickerGitRemotePlaceholder(),
+                    )
+                }
+                when (parsed) {
+                    RemoteInput.None -> Unit
+                    RemoteInput.Invalid -> Text(
+                        Language.spoken.pickerGitRemoteInvalid(),
+                        color = WarningColour,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    is RemoteInput.Valid -> if (!parsed.url.equals(now.gitRemote.trim(), ignoreCase = true)) {
+                        Text(
+                            Language.spoken.pickerGitRemoteOrigin(parsed.url),
+                            color = colors.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
         }
     }
@@ -743,3 +836,6 @@ const val FILE_PICKER_BUTTONS = "file-picker-buttons"
 const val FILE_PICKER_CONFIRM = "file-picker-confirm"
 const val FILE_PICKER_PROBLEM = "file-picker-problem"
 const val FILE_PICKER_REPLACE = "file-picker-replace"
+const val FILE_PICKER_GIT_TOGGLE = "file-picker-git-toggle"
+const val FILE_PICKER_GIT_SETTINGS = "file-picker-git-settings"
+const val FILE_PICKER_GIT_URL = "file-picker-git-url"

@@ -1,0 +1,51 @@
+package dittocad.ui
+
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
+
+/**
+ * Initializes git in a newly saved project's directory and configures its `origin` remote when requested, running off
+ * the interface thread ([offWindowFiles]).
+ */
+internal object ProjectGitRunner {
+    /**
+     * Ensures the directory holding [projectFile] is a git repository and sets `origin` when [setup] carries a
+     * [ProjectGitSetup.remoteUrl]. Throws [FileFailure] naming the reason if git cannot run or exits non-zero.
+     */
+    suspend fun setup(projectFile: Path, setup: ProjectGitSetup, git: String = "git") = withContext(offWindowFiles) {
+        val directory = projectFile.toAbsolutePath().parent
+        if (!Files.exists(directory.resolve(GIT_DIR))) {
+            runRequired(directory, listOf(git, "init"))
+        }
+        val remote = setup.remoteUrl?.takeIf(String::isNotBlank) ?: return@withContext
+        val existing = run(directory, listOf(git, "remote", "get-url", ORIGIN))
+        val action = if (existing.code == 0) "set-url" else "add"
+        runRequired(directory, listOf(git, "remote", action, ORIGIN, remote))
+    }
+
+    private fun runRequired(directory: Path, command: List<String>) {
+        val result = run(directory, command)
+        if (result.code != 0) {
+            val detail = result.output.ifBlank { "exit ${result.code}" }
+            throw FileFailure(Language.spoken.pickerGitSetupFailed(detail))
+        }
+    }
+
+    private fun run(directory: Path, command: List<String>): CommandResult = try {
+        val process = ProcessBuilder(command).directory(directory.toFile()).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
+        CommandResult(process.waitFor(), output)
+    } catch (failed: IOException) {
+        throw FileFailure(Language.spoken.pickerGitSetupFailed(failed.message ?: command.first()), failed)
+    } catch (interrupted: InterruptedException) {
+        Thread.currentThread().interrupt()
+        throw FileFailure(Language.spoken.pickerGitSetupFailed(interrupted.message.orEmpty()), interrupted)
+    }
+
+    private class CommandResult(val code: Int, val output: String)
+
+    private const val GIT_DIR = ".git"
+    private const val ORIGIN = "origin"
+}
