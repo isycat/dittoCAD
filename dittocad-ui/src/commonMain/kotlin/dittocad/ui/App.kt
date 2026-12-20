@@ -192,7 +192,14 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
         }
         // The inspector stands down with nothing selected, unless the settings keep it (regression case 324) or a tool is
         // open, which opens it where it was folded: an open tool always shows its panel.
-        val shows = { panel: OverPanel -> panel != Panel.INSPECTOR.over || inspectorShows(workspace, session) }
+        // The Git panel shows only for open project directories inside a Git repository (Decision 16).
+        val shows = { panel: OverPanel ->
+            when (panel) {
+                Panel.INSPECTOR.over -> inspectorShows(workspace, session)
+                Panel.GIT.over -> workspace.git.activeFor(session) != null
+                else -> true
+            }
+        }
         val toolOpen = watched(session) { session.openTool() != null }
         LaunchedEffect(toolOpen) { if (toolOpen) workspace.panels.unfold(Panel.INSPECTOR) }
         // What is to take the keys in the inspector is shown, as an open tool's panel is.
@@ -281,7 +288,7 @@ private fun FrameRateShown(workspace: Workspace, area: PanelArea, modifier: Modi
         modifier.offset {
             val docked = area.over.filterKeys { key ->
                 when (key) {
-                    is Panel -> workspace.panels[key].let { it.side == PanelSide.LEFT && it.at == null }
+                    is Panel -> workspace.panels[key].let { it.side == PanelSide.LEFT && it.at == null && !it.bottom }
                     Docked.CUBE -> workspace.places.cube.at(PanelSide.LEFT, true)
                     Docked.BAR -> workspace.places.bar.at(PanelSide.LEFT, true)
                     else -> false
@@ -547,6 +554,7 @@ private fun ColumnScope.PanelFor(panel: Panel, workspace: Workspace, session: Se
                 InspectorContent(session)
             }
         }
+        Panel.GIT -> GitPanel(workspace, session, share)
     }
 }
 

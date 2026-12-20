@@ -88,6 +88,24 @@ import kotlin.time.TimeSource
 fun Session.change(next: Part) = changeDocument(document.updatingPart(active) { next })
 
 /**
+ * Replaces this session's document with [next] read afresh from disk (after a Git branch switch, pull, discard or
+ * revert), preserving camera framing and resetting dirty and undo state to match disk.
+ */
+fun Session.reloadFromDisk(next: Document, nextTitle: String, nextPlace: String?) {
+    leaveTool()
+    val normalized = (if (next.parts.isEmpty()) next.addingPart(Session.firstPartName(next)).first else next).copy(groups = emptyList())
+    history = emptyList<Pair<Document, Hiding>>() to emptyList()
+    made = null
+    making = null
+    linkOffer = null
+    drafts.clear()
+    view.groups.load(next.groups)
+    view.select(Selection.Empty)
+    markSaved(nextTitle, nextPlace, normalized)
+    asOpened = normalized
+}
+
+/**
  * One open document and what the user is doing with it: its parts, each evaluated on its own with the document's
  * parameters in scope, and the one being edited, [part]. Every edit makes a new document and evaluates the parts it
  * changed, and can be undone; how the document is looked at and what is picked is its [view]. A document opened from or

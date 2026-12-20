@@ -294,8 +294,8 @@ class WindowContentTest {
         val places = dittoPanels(preferences)
         assertEquals(Panel.entries, places.order.map(Panel::of))
         places.move(Panel.INSPECTOR.over, Panel.ELEMENTS.over)
-        assertEquals(listOf(Panel.INSPECTOR, Panel.ELEMENTS), places.order.map(Panel::of))
-        assertEquals(listOf(Panel.INSPECTOR, Panel.ELEMENTS), dittoPanels(preferences).order.map(Panel::of), "kept")
+        assertEquals(listOf(Panel.INSPECTOR, Panel.ELEMENTS, Panel.GIT), places.order.map(Panel::of))
+        assertEquals(listOf(Panel.INSPECTOR, Panel.ELEMENTS, Panel.GIT), dittoPanels(preferences).order.map(Panel::of), "kept")
     }
 
     @Test

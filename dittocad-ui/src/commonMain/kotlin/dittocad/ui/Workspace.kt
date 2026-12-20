@@ -79,6 +79,8 @@ class Workspace(
     hostKeymap: toolkit.appshell.keys.Keymap<com.isycat.editormodule.Command>? = null,
     /** The host's panels over the viewport, where dittoCAD runs on the editor module host: where the person left them. */
     hostPanels: com.isycat.editormodule.host.OverPanels? = null,
+    /** How the platform talks to Git for open projects (desktop alone; null in the browser). */
+    gitBackend: GitBackend? = null,
 ) {
     /** The language the interface speaks from the start, as chosen in the settings: made before anything reads a word. */
     val language = LanguageChoice(preferences)
@@ -238,6 +240,9 @@ class Workspace(
     /** Whether each way of the hold tools places a datum from what is picked, found once for it ([WaysPlaced]). */
     internal val waysPlaced = WaysPlaced()
     val files: PartFiles? = documentFiles?.let { PartFiles(this, it, preferences) }
+
+    /** Internal CAD Git controller for open project directories inside a Git repository. */
+    val git = GitController(this, gitBackend)
 
     /** The part in front, if a part's tab is in front. */
     val front: Session? get() = (shown as? Tab.Part)?.session

@@ -13,6 +13,7 @@ import dittocad.render.ReadbackImage
 import dittocad.render.SurfaceAsked
 import dittocad.render.startGpuAhead
 import dittocad.ui.DesktopFiles
+import dittocad.ui.DesktopGitBackend
 import dittocad.ui.DittoColorScheme
 import dittocad.ui.DittoScreen
 import dittocad.ui.DrawingCommands
@@ -236,7 +237,11 @@ private fun writeSnapshots(snapshot: Launch.Snapshot, files: List<String>) {
 fun openedWorkspace(files: List<String>): Workspace {
     // The model is drawn by the GPU as each frame of the picture is, on the calling thread.
     val model = ReadbackImage()
-    val workspace = Workspace(documentFiles = DesktopFiles(), modelDrawing = { canvas, frame, _ -> model.draw(canvas, frame) })
+    val workspace = Workspace(
+        documentFiles = DesktopFiles(),
+        modelDrawing = { canvas, frame, _ -> model.draw(canvas, frame) },
+        gitBackend = DesktopGitBackend(),
+    )
     val parts = checkNotNull(workspace.files) { "The desktop opens files" }
     runBlocking { files.forEach { parts.perform(FileRequest.OpenAt(File(it).absolutePath)) } }
     parts.failure?.let { error(it) }
@@ -278,6 +283,7 @@ private fun desktopWorkspace(
     DesktopSlicers(),
     hostKeymap = program.settings.keymap,
     hostPanels = program.panels,
+    gitBackend = DesktopGitBackend(),
 ).also { it.mcp.resume() }
 
 /**

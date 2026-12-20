@@ -116,6 +116,7 @@ fun DittoServices(workspace: Workspace) {
     workspace.reporting?.let { reporting ->
         LaunchedEffect(reporting) { reporting.serve { workspace.notices.notify(workspace.shown, it) } }
     }
+    LaunchedEffect(workspace.git) { workspace.git.serve() }
     // A tool's key still down at the hold time chosen is a hold (docs/ux-standards.md §2).
     val pressing = workspace.heldKeys.held
     val longPress = workspace.holdTime.chosen.millis
@@ -237,6 +238,7 @@ fun BoxScope.DittoLayers(workspace: Workspace) {
     }
     workspace.stepOpenings.asking?.let { StepOpeningDialog(it) }
     workspace.closing?.let { tab -> ClosingDialog(workspace, tab) }
+    workspace.git.pendingDialog?.let { dialog -> GitDialogHost(workspace, dialog) }
     // Over everything else: what is asked of the files waits on it.
     workspace.FilePickerShown()
 }

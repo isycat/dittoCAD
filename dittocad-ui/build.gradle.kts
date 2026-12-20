@@ -47,6 +47,9 @@ kotlin {
             optIn("dittocad.viewport.InPart")
             optIn("dittocad.viewport.MeshPlacing")
         }
+        commonTest.dependencies {
+            implementation(kotlin("test"))
+        }
         jvmTest.dependencies {
             implementation(kotlin("test"))
             // The GPU's drawing of the model, as the desktop app gives the viewport.

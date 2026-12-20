@@ -67,7 +67,7 @@ internal fun runDittoWindow(
     main: @Composable AppWindowScope.() -> Unit,
 ): Nothing {
     val program = ditto.program
-    val modules = listOf(dittocad.ui.DittoCadModule(workspace))
+    val modules = listOf(dittocad.ui.DittoCadModule(workspace), dittocad.ui.CadGitModule(workspace))
     // Open and Save As ask in dittoCAD's own picker, drawn in the window.
     val dialogs: HostDialogs = workspace.pickerDialogs() ?: com.isycat.editormodule.frame.SystemDialogs
     if ("--off-screen" in args) toolkit.ui.host.PrivateDesktop.startThere(args)?.let { exitProcess(it) }

@@ -94,15 +94,17 @@ fun DrawingScreen(workspace: Workspace, tab: Tab.Drawing, modifier: Modifier = M
             },
         ) {
             // The sheet fits between the panels docked at either side.
+            val shows = { panel: OverPanel -> panel != Panel.GIT.over || workspace.git.activeFor(session) != null }
             val density = LocalDensity.current
             val clear = PANEL_EDGES.map { side ->
-                val docked = places.panels.filter { places[it].side == side && places[it].at == null }.maxOfOrNull { places[it].width }
+                val docked = places.panels.filter { shows(it) && places[it].side == side && places[it].at == null }
+                    .maxOfOrNull { places[it].width }
                 with(density) { docked?.let { (it + PANEL_GAP * 2).toPx() } ?: 0f }
             }.let { (left, right) -> left to right }
             SideEffect { editor.framing.clear = clear }
             SheetCanvas(picture, editor.framing, editor, Modifier.fillMaxSize())
-            // The part screen's two panels, where the user put them: the drawing and its views where the elements
-            // stand, and what is picked, with the dimensions, where the inspector does.
+            // The part screen's panels, where the user put them: the drawing and its views where the elements
+            // stand, what is picked with the dimensions where the inspector does, and Git when a Git project is open.
             val panel = @Composable { scope: ColumnScope, which: OverPanel ->
                 with(scope) { DrawingPanel(Panel.of(which), workspace, tab, editor, drawing) }
             }
@@ -122,12 +124,13 @@ fun DrawingScreen(workspace: Workspace, tab: Tab.Drawing, modifier: Modifier = M
                                 0f
                             },
                         ),
+                        shows = shows,
                     ) { panel(this, it) }
                 }
             }
             OverPanelsFloating(places, maxWidth, maxHeight, PANEL_GAP, HEADER, {
                 area.origin.y
-            }, dockPreview(), { _, _ -> 0.dp }) { panel(this, it) }
+            }, dockPreview(), { _, _ -> 0.dp }, shows) { panel(this, it) }
             Column(
                 Modifier.align(Alignment.TopCenter).padding(PANEL_GAP),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -160,6 +163,7 @@ private fun ColumnScope.DrawingPanel(panel: Panel, workspace: Workspace, tab: Ta
                 DimensionsSection(editor, drawing)
             }
         }
+        Panel.GIT -> GitPanel(workspace, tab.session, share)
     }
 }
 

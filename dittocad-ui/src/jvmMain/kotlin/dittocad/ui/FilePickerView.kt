@@ -52,7 +52,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -697,14 +696,13 @@ private fun GitSetupSection(now: FilePicker.Asking, remoteFocus: FocusRequester)
         if (!enabled && now.area == PickerArea.GIT_REMOTE) now.moveTo(PickerArea.NAME)
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(
-            Modifier.clip(MaterialTheme.shapes.small).clickable { toggle(!now.setUpGit) }.pointerTarget().padding(end = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Switch(checked = now.setUpGit, onCheckedChange = toggle, modifier = Modifier.testTag(FILE_PICKER_GIT_TOGGLE))
-            Text(Language.spoken.pickerSetUpGit(), style = MaterialTheme.typography.bodyMedium)
-        }
+        SwitchField(
+            label = Language.spoken.pickerSetUpGit(),
+            checked = now.setUpGit,
+            onChange = toggle,
+            modifier = Modifier.clip(MaterialTheme.shapes.small).clickable { toggle(!now.setUpGit) }.pointerTarget(),
+            tag = FILE_PICKER_GIT_TOGGLE,
+        )
         AnimatedVisibility(visible = now.setUpGit) {
             val parsed = ProjectGit.parseRemote(now.gitRemote)
             Column(Modifier.fillMaxWidth().testTag(FILE_PICKER_GIT_SETTINGS), verticalArrangement = Arrangement.spacedBy(4.dp)) {

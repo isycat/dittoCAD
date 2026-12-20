@@ -19,10 +19,27 @@ internal object ProjectGitRunner {
         if (!Files.exists(directory.resolve(GIT_DIR))) {
             runRequired(directory, listOf(git, "init"))
         }
+        ensureWritingIgnored(directory)
         val remote = setup.remoteUrl?.takeIf(String::isNotBlank) ?: return@withContext
         val existing = run(directory, listOf(git, "remote", "get-url", ORIGIN))
         val action = if (existing.code == 0) "set-url" else "add"
         runRequired(directory, listOf(git, "remote", action, ORIGIN, remote))
+    }
+
+    private fun ensureWritingIgnored(directory: Path) {
+        try {
+            val ignoreFile = directory.resolve(GITIGNORE)
+            val existing = if (Files.exists(ignoreFile)) Files.readString(ignoreFile) else ""
+            if (existing.lineSequence().any { it.trim() == WRITING_IGNORE }) return
+            val next = when {
+                existing.isEmpty() -> "$WRITING_IGNORE\n"
+                existing.endsWith("\n") -> "$existing$WRITING_IGNORE\n"
+                else -> "$existing\n$WRITING_IGNORE\n"
+            }
+            Files.writeString(ignoreFile, next)
+        } catch (failed: IOException) {
+            throw FileFailure(Language.spoken.pickerGitSetupFailed(failed.message ?: GITIGNORE), failed)
+        }
     }
 
     private fun runRequired(directory: Path, command: List<String>) {
@@ -47,5 +64,7 @@ internal object ProjectGitRunner {
     private class CommandResult(val code: Int, val output: String)
 
     private const val GIT_DIR = ".git"
+    private const val GITIGNORE = ".gitignore"
+    private const val WRITING_IGNORE = "*.writing"
     private const val ORIGIN = "origin"
 }

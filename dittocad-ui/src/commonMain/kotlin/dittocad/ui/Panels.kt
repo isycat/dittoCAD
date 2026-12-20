@@ -73,7 +73,7 @@ import com.isycat.editormodule.host.OverPlace
 /** The edges of the viewport a panel docks at. */
 val PANEL_EDGES = listOf(PanelSide.LEFT, PanelSide.RIGHT)
 
-/** dittoCAD's two panels, which the host keeps over the viewport ([OverPanels]): each with its icon and where it starts. */
+/** dittoCAD's panels, which the host keeps over the viewport ([OverPanels]): each with its icon and where it starts. */
 enum class Panel(id: String, private val titleSaid: () -> String, val icon: ImageVector, start: OverPlace) {
     ELEMENTS("elements", {
         Language.spoken.elements()
@@ -81,6 +81,9 @@ enum class Panel(id: String, private val titleSaid: () -> String, val icon: Imag
     INSPECTOR("inspector", {
         Language.spoken.inspector()
     }, Icons.Outlined.Tune, OverPlace(PanelSide.RIGHT, collapsed = false, width = 320.dp)),
+    GIT("git", {
+        Language.spoken.gitPanelTitle()
+    }, Icons.Outlined.AccountTree, OverPlace(PanelSide.LEFT, collapsed = false, width = 272.dp, bottom = true)),
     ;
 
     /** The panel as the host keeps it. */

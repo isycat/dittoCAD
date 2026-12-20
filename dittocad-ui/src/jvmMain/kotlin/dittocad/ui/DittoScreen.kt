@@ -45,7 +45,7 @@ fun DittoScreen(workspace: Workspace) {
         val dialogs = workspace.pickerDialogs() ?: SystemDialogs
         HostDocuments(
             APP_NAME,
-            HostExtensions.of(listOf(DittoCadModule(workspace))),
+            HostExtensions.of(listOf(DittoCadModule(workspace), CadGitModule(workspace))),
             Log(),
             dialogs,
             scope,

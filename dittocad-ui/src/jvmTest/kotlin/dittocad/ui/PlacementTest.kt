@@ -123,12 +123,12 @@ class PlacementTest {
         val workspace = workspace()
         workspace.front!!.let { it.view.select(Selection.Part(it.active)) }
         setContent { DittoScreen(workspace) }
-        assertEquals(listOf(Panel.ELEMENTS, Panel.INSPECTOR), workspace.panels.order.map(Panel::of))
+        assertEquals(listOf(Panel.ELEMENTS, Panel.INSPECTOR, Panel.GIT), workspace.panels.order.map(Panel::of))
         val elements = onNodeWithTag("$PANEL_TITLE:${Panel.ELEMENTS.title}").fetchSemanticsNode().boundsInRoot
         val inspector = onNodeWithTag("$PANEL_TITLE:${Panel.INSPECTOR.title}")
         // Just above the folded Elements' title's middle, which the Inspector's own middle stays far below.
         carry(inspector, Offset(inspector.fetchSemanticsNode().boundsInRoot.center.x, elements.center.y - 4f))
-        assertEquals(listOf(Panel.INSPECTOR, Panel.ELEMENTS), workspace.panels.order.map(Panel::of), "the Inspector goes first")
+        assertEquals(listOf(Panel.INSPECTOR, Panel.ELEMENTS, Panel.GIT), workspace.panels.order.map(Panel::of), "the Inspector goes first")
         assertEquals(PanelSide.LEFT, workspace.panels[Panel.INSPECTOR].side, "still docked at the left")
         assertEquals(null, workspace.panels[Panel.INSPECTOR].at)
     }

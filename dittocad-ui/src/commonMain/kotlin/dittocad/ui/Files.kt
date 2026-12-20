@@ -2,6 +2,7 @@ package dittocad.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -324,13 +325,21 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
     val writesProjects: Boolean get() = files is PlacedFiles
 
     /** The places of the own files of the projects open or saved: each saved back as its project, file by file. */
-    private val projects = mutableSetOf<String>()
+    internal val projects = mutableSetOf<String>()
 
     /** The pieces of projects open by themselves, by the place of the file each was opened from, which it is saved back as. */
-    private val pieces = mutableMapOf<String, OpenPiece>()
+    internal val pieces = mutableMapOf<String, OpenPiece>()
+
+    /** Bumped whenever project or piece membership changes, so Compose readers of [projectRootOf] recompose reactively. */
+    var projectMembershipRevision: Int by mutableIntStateOf(0)
+        internal set
+
+    /** The workspace and platform file store backing open project reload. */
+    internal val owner: Workspace get() = workspace
+    internal val placedStore: PlacedFiles? get() = files as? PlacedFiles
 
     /** A piece of the project whose own file is at [root], called [title], as it was last read or saved. */
-    private class OpenPiece(val root: String, val piece: ProjectPieces.Piece, val title: String)
+    internal class OpenPiece(val root: String, val piece: ProjectPieces.Piece, val title: String)
 
     /** The places of the files opened or saved lately, the latest first. */
     var recent: List<String> by mutableStateOf(
@@ -489,8 +498,10 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         val root = chosen.place
         placed.writeProject(root, ProjectFiles.write(session.saving(), fileNameIn(root)), git = chosen.git)
         projects += root
+        projectMembershipRevision++
         session.markSaved(projectTitleOf(root), root)
         remember(root)
+        workspace.git.onProjectSaved(root)
         return true
     }
 
@@ -501,8 +512,10 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         val saved = ProjectPieces.write(session.saving(), open.piece, fileNameIn(open.root))
         placed.writeProject(open.root, saved.files, ProjectPieces.stale(open.piece, saved.files.keys))
         pieces[place] = OpenPiece(open.root, saved.piece, open.title)
+        projectMembershipRevision++
         session.markSaved(open.title, place)
         remember(place)
+        workspace.git.onProjectSaved(open.root)
         return true
     }
 
@@ -694,6 +707,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         val title = opened.document.assemblies.firstOrNull { it.id.value == opened.head }?.name
             ?: opened.document.parts.first { it.id.value == opened.head }.name
         pieces[place] = OpenPiece(root, opened.piece, title)
+        projectMembershipRevision++
         return opened.document
     }
 
@@ -701,7 +715,10 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
     private suspend fun projectAt(root: String): Document {
         val placed = files as? PlacedFiles ?: throw FileFailure(CANNOT_READ_PROJECTS)
         return try {
-            ProjectFiles.read(placed.readProject(root), fileNameIn(root)).also { projects += root }
+            ProjectFiles.read(placed.readProject(root), fileNameIn(root)).also {
+                projects += root
+                projectMembershipRevision++
+            }
         } catch (unreadable: IllegalArgumentException) {
             throw FileFailure("${projectTitleOf(root)} is not a project dittoCAD can read: ${unreadable.message}", unreadable)
         }
@@ -914,6 +931,60 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         const val RECENT = "files.recent"
         const val RECENT_FILES = 10
     }
+}
+
+/**
+ * The own file of the project [place] belongs to when [place] is an open project or a piece of one; null for
+ * standalone files or unsaved documents. Reads [PartFiles.projectMembershipRevision] for reactive Compose tracking.
+ */
+fun PartFiles.projectRootOf(place: String?): String? {
+    projectMembershipRevision
+    if (place == null) return null
+    return if (place in projects) place else pieces[place]?.root
+}
+
+/**
+ * Reloads open project and piece sessions whose root lives inside [repoRoot] from disk after a Git operation changed
+ * the working tree. Returns null on success or the first read problem encountered.
+ */
+suspend fun PartFiles.reloadOpenProjects(repoRoot: String): String? {
+    val placed = placedStore ?: return null
+    val prefix = repoRoot.replace('\\', '/').trimEnd('/').lowercase() + "/"
+    var firstProblem: String? = null
+    owner.documents.forEach { session ->
+        val place = session.place ?: return@forEach
+        val root = projectRootOf(place) ?: return@forEach
+        val inRepo = owner.git.activeFor(session)?.repoRoot?.let { samePath(it, repoRoot) } == true ||
+            root.replace('\\', '/').lowercase().startsWith(prefix)
+        if (!inRepo) return@forEach
+        val problem = reloadOneProjectSession(placed, session, place, root)
+        if (problem != null && firstProblem == null) firstProblem = problem
+    }
+    return firstProblem
+}
+
+private suspend fun PartFiles.reloadOneProjectSession(placed: PlacedFiles, session: Session, place: String, root: String): String? = try {
+    when {
+        place in projects -> {
+            val reloaded = ProjectFiles.read(placed.readProject(place), fileNameIn(place))
+            session.reloadFromDisk(reloaded, projectTitleOf(place), place)
+            null
+        }
+        place in pieces -> {
+            val opened = placed.openPiece(root, place)
+            val title = opened.document.assemblies.firstOrNull { it.id.value == opened.head }?.name
+                ?: opened.document.parts.first { it.id.value == opened.head }.name
+            pieces[place] = PartFiles.OpenPiece(root, opened.piece, title)
+            projectMembershipRevision++
+            session.reloadFromDisk(opened.document, title, place)
+            null
+        }
+        else -> null
+    }
+} catch (failed: FileFailure) {
+    failed.message ?: place
+} catch (unreadable: IllegalArgumentException) {
+    unreadable.message ?: place
 }
 
 /** [document], called [title], as STEP text, carrying the document where [embed]; with what STEP leaves out of the geometry. */
