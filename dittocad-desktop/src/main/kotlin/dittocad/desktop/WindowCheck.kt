@@ -191,7 +191,7 @@ private fun checkWorkspace(kept: Path, surface: ModelDrawing, files: DesktopFile
     surface,
     bugReports = reportsIn(kept, window),
     hostKeymap = program.settings.keymap,
-    hostPanels = program.settings.overPanels,
+    hostPanels = program.panels,
 )
 
 /** Makes each of [edits] in [window], as [WINDOW_EDITS] names them, in place of the check's own steps. */

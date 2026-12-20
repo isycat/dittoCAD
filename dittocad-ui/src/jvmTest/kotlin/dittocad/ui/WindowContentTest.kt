@@ -658,13 +658,20 @@ class WindowContentTest {
 
     @Test
     fun theMenuListsTheCommandsWithTheirKeysEachOnce() = uiTest {
-        setContent { DittoScreen(workspace()) }
+        val workspace = workspace()
+        setContent { DittoScreen(workspace) }
+        val elementsBefore = onAllNodesWithText(Panel.ELEMENTS.title).fetchSemanticsNodes().size
+        val inspectorBefore = onAllNodesWithText(Panel.INSPECTOR.title).fetchSemanticsNodes().size
         onNodeWithContentDescription(HOST_MENU, substring = true).performClick()
         onNodeWithText("Export…").assertExists()
         onNodeWithText("Ctrl+P").assertExists()
         // The host's New, Open, Save and Close stand for dittoCAD's own: none of them twice.
         onNodeWithText("New document").assertDoesNotExist()
         onNodeWithText("Close tab").assertDoesNotExist()
+        // Panels fold from their own title bars, not from the app menu.
+        assertEquals(elementsBefore, onAllNodesWithText(Panel.ELEMENTS.title).fetchSemanticsNodes().size, "no Elements toggle in menu")
+        assertEquals(inspectorBefore, onAllNodesWithText(Panel.INSPECTOR.title).fetchSemanticsNodes().size, "no Inspector toggle in menu")
+        assertEquals(null, dittoHostSettings(null, dittoProgram("dittocad") { workspace }).overPanels)
     }
 }
 

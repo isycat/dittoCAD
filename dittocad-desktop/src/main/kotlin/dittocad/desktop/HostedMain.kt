@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import dittocad.ui.Workspace
 import dittocad.ui.caught
 import dittocad.ui.dittoHostSettings
+import dittocad.ui.dittoPanels
 import dittocad.ui.dittoProgram
 import toolkit.files.Preferences
 import toolkit.files.Product
@@ -29,6 +30,8 @@ internal class DittoProgram(offScreen: Boolean) {
     private val store = Preferences(home.resolve("preferences")).takeUnless { offScreen }
 
     val settings = dittoHostSettings(store, program)
+
+    val panels = dittoPanels(store)
 
     /** The workspace the program shows, made with [settings]' keymap. */
     fun runs(made: Workspace) {

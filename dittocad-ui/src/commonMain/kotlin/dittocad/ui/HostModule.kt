@@ -392,7 +392,8 @@ fun dittoProgram(id: String, icon: @Composable () -> Painter? = { null }, worksp
 
 /**
  * The host's settings for [program], kept in [store] (none where nothing is kept): its keymap, bound as [program]'s
- * standard scheme says, and dittoCAD's panels over its documents. The desktop and the browser each run with these.
+ * standard scheme says. The desktop and the browser each run with these; dittoCAD keeps its panels over its documents
+ * itself ([dittoPanels]) rather than listing fold toggles in the host's menu.
  */
 fun dittoHostSettings(
     store: toolkit.files.Preferences?,
@@ -403,7 +404,6 @@ fun dittoHostSettings(
     program.keyScopes,
     program.mainView,
     standard = program.standardKeys,
-    overPanels = dittoPanels(store),
 )
 
 /**

@@ -277,7 +277,7 @@ private fun desktopWorkspace(
     reports,
     DesktopSlicers(),
     hostKeymap = program.settings.keymap,
-    hostPanels = program.settings.overPanels,
+    hostPanels = program.panels,
 ).also { it.mcp.resume() }
 
 /**

@@ -14,6 +14,7 @@ import dittocad.ui.StoragePreferences
 import dittocad.ui.UndeliveredKeys
 import dittocad.ui.Workspace
 import dittocad.ui.dittoHostSettings
+import dittocad.ui.dittoPanels
 import dittocad.ui.dittoProgram
 import kotlinx.browser.document
 import kotlinx.browser.window
@@ -30,7 +31,8 @@ fun main() {
     lateinit var workspace: Workspace
     val program = dittoProgram("dittocad") { workspace }
     // The keys the host binds are the ones dittoCAD runs: one keymap, the host's, kept in the page's storage.
-    val settings = dittoHostSettings(Preferences.shared(), program)
+    val store = Preferences.shared()
+    val settings = dittoHostSettings(store, program)
     // The model is drawn by the GPU on a canvas of its own; a browser without WebGPU is told so where the model would be.
     val surface = if (hasWebGpu() && NO_WEBGPU !in window.location.search) WebSurface() else NoWebGpu()
     // The GPU's pipelines are made while the start page shows, before a model is opened.
@@ -42,7 +44,7 @@ fun main() {
         modelDrawing = surface,
         motion = WebHidMotion.input(),
         hostKeymap = settings.keymap,
-        hostPanels = settings.overPanels,
+        hostPanels = dittoPanels(store),
     )
     // Leaving the page asks first, as the browser does, when a part has changes not saved.
     window.addEventListener("beforeunload") { event -> if (workspace.documents.any(Session::dirty)) event.preventDefault() }

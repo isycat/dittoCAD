@@ -41,7 +41,6 @@ fun DittoScreen(workspace: Workspace) {
                 program.keyScopes,
                 program.mainView,
                 madeKeymap = workspace.keymap.keymap,
-                overPanels = workspace.panels,
             )
         val dialogs = workspace.pickerDialogs() ?: SystemDialogs
         HostDocuments(
