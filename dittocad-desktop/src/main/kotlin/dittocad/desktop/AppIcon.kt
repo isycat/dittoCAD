@@ -23,11 +23,17 @@ fun main(args: Array<String>) {
     val markSource = checkNotNull(ImageIO.read(markArt)) { "$markArt is not an image ImageIO reads" }
     require(markSource.width == markSource.height) { "$markArt is ${markSource.width} by ${markSource.height}; an icon is square" }
     IconFile.write(EXE_ICON_SIZES.map { scaled(tileSource, it) }, folder.resolve(ICON_FILE))
+    folder.resolve(APP_ICNS_FILE).writeBytes(DocumentIconArt.icns { scaled(tileSource, it) })
     check(ImageIO.write(scaled(tileSource, WINDOW_ICON_PIXELS), "png", folder.resolve(WINDOW_ICON_FILE))) { "No PNG writer" }
     check(ImageIO.write(scaled(markSource, APP_ICON_PIXELS), "png", folder.resolve(APP_ICON_FILE))) { "No PNG writer" }
+    DocumentIconArt.writeAll(markSource, folder, "dittoCAD")
 }
 
 const val ICON_FILE = "dittoCAD.ico"
+const val APP_ICNS_FILE = "dittoCAD.icns"
+const val DOC_ICON_ICO = "dittoCAD-doc.ico"
+const val DOC_ICON_ICNS = "dittoCAD-doc.icns"
+const val DOC_ICON_PNG = "dittoCAD-doc.png"
 const val APP_ICON_FILE = "app-icon.png"
 const val WINDOW_ICON_FILE = "window-icon.png"
 

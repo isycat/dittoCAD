@@ -76,6 +76,7 @@ private fun darkWindows(background: java.awt.Color) = Toolkit.getDefaultToolkit(
 
 /** The check [launch] asks for, run in place of the app: each ends the process. */
 private fun runCheck(launch: Launch) {
+    launch.thumbnail?.let(::writeThumbnail)
     launch.gpuCheck?.let { gpuCheck(it, launch.files) }
     if (launch.mcpCheck) mcpCheck(launch.files)
     launch.uiCheck?.let { uiCheck(it, launch.files, launch.uiEdits) }
@@ -267,9 +268,9 @@ private fun desktopWorkspace(
 ) = Workspace(
     null,
     preferences,
-    DesktopFiles(),
+    ThumbnailCachingFiles(),
     engine,
-    WindowsFileOpeners.here(),
+    DesktopFileOpeners.here(),
     drawing,
     HidMotion.started(),
     McpServer(),

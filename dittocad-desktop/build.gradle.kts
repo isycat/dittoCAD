@@ -42,6 +42,8 @@ dependencies {
     runtimeOnly(libs.skiko.linux)
     runtimeOnly(libs.skiko.macos.x64)
     runtimeOnly(libs.skiko.macos.arm64)
+    // Native OS thumbnailer helpers (Windows COM IThumbnailProvider DLL, Linux thumbnailer ELF, macOS Quick Look extension).
+    runtimeOnly("com.isycat:toolkit-single-native:0.28.0")
     testImplementation(kotlin("test"))
     testImplementation(libs.compose.ui.test)
 }
@@ -81,7 +83,8 @@ val appIcons by tasks.registering(JavaExec::class) {
     classpath = files(sourceSets["main"].output.classesDirs, configurations.runtimeClasspath)
     mainClass.set("dittocad.desktop.AppIconKt")
     systemProperty("java.awt.headless", "true")
-    val (art, mark, out) = Triple(artFile, markFile, iconFolder) // locals, so the configuration cache keeps the files rather than this script
+    // Locals so the configuration cache keeps the files rather than this script.
+    val (art, mark, out) = Triple(artFile, markFile, iconFolder)
     inputs.file(art)
     inputs.file(mark)
     argumentProviders.add(
@@ -98,10 +101,11 @@ val appIcons by tasks.registering(JavaExec::class) {
     doFirst { out.get().asFile.deleteRecursively() }
 }
 
-// The app's borderless mark (opening card, title bar) and rounded-tile window icon (taskbar, Alt-Tab).
+// The app's borderless mark (opening card, title bar), rounded-tile window icon (taskbar, Alt-Tab),
+// and light folded-page document icons (Windows DefaultIcon and Linux hicolor MIME icons).
 tasks.processResources {
     from(appIcons) {
-        include("app-icon.png", "window-icon.png")
+        include("app-icon.png", "window-icon.png", "dittoCAD-doc.ico", "dittoCAD-doc.png")
         into("dittocad")
     }
 }
@@ -320,7 +324,11 @@ val appImage by tasks.registering(Exec::class) {
     val runtime = layout.buildDirectory.dir(runtimeFolder.map { "launch4j/$it" })
     val staging = layout.buildDirectory.dir("app-input")
     val target = layout.buildDirectory.dir("app-image")
-    val icon = iconFolder.map { it.file("dittoCAD.ico") }
+    val icon = iconFolder.map {
+        val os = System.getProperty("os.name").lowercase()
+        it.file(if ("mac" in os) "dittoCAD.icns" else "dittoCAD.ico")
+    }
+    val docIcns = iconFolder.map { it.file("dittoCAD-doc.icns") }
     // Plain values, so the configuration cache keeps no reference to this script.
     val name = rootProject.name
     val main = appMain
@@ -344,6 +352,133 @@ val appImage by tasks.registering(Exec::class) {
             "--input", staging.get().asFile.path, "--main-jar", app.get().asFile.name, "--main-class", main,
             "--runtime-image", runtime.get().asFile.path, "--icon", icon.get().asFile.path,
         ) + options
+    }
+    doLast {
+        val mac = System.getProperty("os.name").startsWith("Mac")
+        if (!mac) return@doLast
+        val bundle = target.get().dir("$name.app").asFile
+        if (!bundle.isDirectory) return@doLast
+        val icnsFile = docIcns.get().asFile
+        if (icnsFile.isFile) {
+            icnsFile.copyTo(bundle.resolve("Contents/Resources/${icnsFile.name}"), overwrite = true)
+        }
+        val plist = bundle.resolve("Contents/Info.plist")
+        if (plist.isFile) {
+            val docTypesXml = """
+                <key>CFBundleDocumentTypes</key>
+                <array>
+                    <dict>
+                        <key>CFBundleTypeName</key><string>dittoCAD document</string>
+                        <key>CFBundleTypeRole</key><string>Editor</string>
+                        <key>LSHandlerRank</key><string>Owner</string>
+                        <key>CFBundleTypeIconFile</key><string>dittoCAD-doc</string>
+                        <key>LSItemContentTypes</key><array><string>com.isycat.dittocad.document</string></array>
+                        <key>CFBundleTypeExtensions</key><array><string>dittocad</string></array>
+                    </dict>
+                    <dict>
+                        <key>CFBundleTypeName</key><string>STEP file</string>
+                        <key>CFBundleTypeRole</key><string>Editor</string>
+                        <key>LSHandlerRank</key><string>Alternate</string>
+                        <key>CFBundleTypeIconFile</key><string>dittoCAD-doc</string>
+                        <key>LSItemContentTypes</key><array><string>public.step</string></array>
+                        <key>CFBundleTypeExtensions</key><array><string>step</string><string>stp</string></array>
+                    </dict>
+                    <dict>
+                        <key>CFBundleTypeName</key><string>STEP file with a dittoCAD document</string>
+                        <key>CFBundleTypeRole</key><string>Editor</string>
+                        <key>LSHandlerRank</key><string>Owner</string>
+                        <key>CFBundleTypeIconFile</key><string>dittoCAD-doc</string>
+                        <key>LSItemContentTypes</key><array><string>com.isycat.dittocad.stepx</string></array>
+                        <key>CFBundleTypeExtensions</key><array><string>stepx</string></array>
+                    </dict>
+                </array>
+                <key>UTExportedTypeDeclarations</key>
+                <array>
+                    <dict>
+                        <key>UTTypeIdentifier</key><string>com.isycat.dittocad.document</string>
+                        <key>UTTypeDescription</key><string>dittoCAD document</string>
+                        <key>UTTypeIconFile</key><string>dittoCAD-doc</string>
+                        <key>UTTypeConformsTo</key><array><string>public.data</string><string>public.text</string></array>
+                        <key>UTTypeTagSpecification</key>
+                        <dict>
+                            <key>public.filename-extension</key><array><string>dittocad</string></array>
+                            <key>public.mime-type</key><string>application/x-dittocad</string>
+                        </dict>
+                    </dict>
+                    <dict>
+                        <key>UTTypeIdentifier</key><string>com.isycat.dittocad.stepx</string>
+                        <key>UTTypeDescription</key><string>STEP file with a dittoCAD document</string>
+                        <key>UTTypeIconFile</key><string>dittoCAD-doc</string>
+                        <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+                        <key>UTTypeTagSpecification</key>
+                        <dict>
+                            <key>public.filename-extension</key><array><string>stepx</string></array>
+                            <key>public.mime-type</key><string>application/x-dittocad-stepx</string>
+                        </dict>
+                    </dict>
+                </array>
+            """.trimIndent()
+            val text = plist.readText()
+            if ("CFBundleDocumentTypes" !in text) {
+                plist.writeText(text.replace("</dict>\n</plist>", "$docTypesXml\n</dict>\n</plist>"))
+            }
+        }
+        val macThumbSource = ZipFile.builder().setFile(app.get().asFile).get().use { z ->
+            val e = z.getEntry("toolkit/single/native/macos/thumbnailer_mac.m") ?: return@use null
+            val out = temporaryDir.apply { mkdirs() }.resolve("thumbnailer_mac.m")
+            z.getInputStream(e).use { input -> out.outputStream().use { input.copyTo(it) } }
+            out
+        }
+        if (macThumbSource != null) {
+            val appex = bundle.resolve("Contents/PlugIns/dittoCADThumbnailer.appex")
+            val bin = appex.resolve("Contents/MacOS").apply { mkdirs() }.resolve("dittoCADThumbnailer")
+            val compile = ProcessBuilder(
+                "xcrun", "clang", "-fobjc-arc", "-O2", "-e", "_NSExtensionMain",
+                "-framework", "Foundation", "-framework", "QuickLookThumbnailing",
+                "-framework", "ImageIO", "-framework", "CoreGraphics",
+                macThumbSource.absolutePath, "-o", bin.absolutePath,
+            ).redirectErrorStream(true).start()
+            val log = compile.inputStream.bufferedReader().readText()
+            check(compile.waitFor() == 0) { "dittoCAD macOS thumbnailer compile failed:\n$log" }
+            appex.resolve("Contents/Info.plist").writeText(
+                """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+                <plist version="1.0">
+                <dict>
+                    <key>CFBundleDevelopmentRegion</key><string>en</string>
+                    <key>CFBundleDisplayName</key><string>dittoCAD Thumbnails</string>
+                    <key>CFBundleExecutable</key><string>dittoCADThumbnailer</string>
+                    <key>CFBundleIdentifier</key><string>com.isycat.dittocad.thumbnailer</string>
+                    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+                    <key>CFBundleName</key><string>dittoCADThumbnailer</string>
+                    <key>CFBundlePackageType</key><string>XPC!</string>
+                    <key>CFBundleShortVersionString</key><string>1.0</string>
+                    <key>CFBundleVersion</key><string>1</string>
+                    <key>NSExtension</key>
+                    <dict>
+                        <key>NSExtensionAttributes</key>
+                        <dict>
+                            <key>QLSupportedContentTypes</key>
+                            <array>
+                                <string>com.isycat.dittocad.document</string>
+                                <string>public.step</string>
+                                <string>com.isycat.dittocad.stepx</string>
+                            </array>
+                            <key>QLThumbnailMinimumDimension</key><integer>0</integer>
+                        </dict>
+                        <key>NSExtensionPointIdentifier</key><string>com.apple.quicklook.thumbnail</string>
+                        <key>NSExtensionPrincipalClass</key><string>DittoThumbnailProvider</string>
+                    </dict>
+                </dict>
+                </plist>
+                """.trimIndent() + "\n",
+            )
+        }
+        val sign = ProcessBuilder("codesign", "--force", "--deep", "--sign", "-", bundle.absolutePath)
+            .redirectErrorStream(true).start()
+        val signLog = sign.inputStream.bufferedReader().readText()
+        check(sign.waitFor() == 0) { "codesign failed:\n$signLog" }
     }
 }
 

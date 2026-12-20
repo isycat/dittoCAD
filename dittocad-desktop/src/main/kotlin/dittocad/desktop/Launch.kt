@@ -18,6 +18,7 @@ data class Launch(
     val recover: String? = null,
     val mcpCheck: Boolean = false,
     val afterWarmUp: Boolean = false,
+    val thumbnail: Thumbnail? = null,
 ) {
     /**
      * Pictures drawn off-screen: the window's content to [picture], the opening card's face to [card] where named, and a
@@ -25,9 +26,25 @@ data class Launch(
      */
     data class Snapshot(val picture: String, val card: String?, val selectHole: Boolean, val palette: Boolean, val drawing: String? = null)
 
+    /** Off-screen preview thumbnail request (`--thumbnail <input> <output.png> [size]`). */
+    data class Thumbnail(val input: String, val output: String, val size: Int = DEFAULT_THUMBNAIL_SIZE)
+
     companion object {
-        /** [args] read as `[--gpu-check <png>] [--ui-check <png> [--ui-edit <edit> ...]] [--snapshot <png> [--card <png>] [--drawing <png>] [--select-hole] [--palette]] [file ...]`. */
+        /** Default square pixel size for `--thumbnail`. */
+        const val DEFAULT_THUMBNAIL_SIZE = 256
+
+        /** [args] read as `[--thumbnail <in> <out.png> [size]] [--gpu-check <png>] [--ui-check <png> [--ui-edit <edit> ...]] [--snapshot <png> [--card <png>] [--drawing <png>] [--select-hole] [--palette]] [file ...]`. */
         fun of(args: Array<String>): Launch {
+            val thumbAt = args.indexOf(THUMBNAIL)
+            if (thumbAt >= 0) {
+                require(thumbAt + 2 < args.size) { "$THUMBNAIL needs <input> <output.png> [size]" }
+                val size = args.getOrNull(thumbAt + 3)?.toIntOrNull() ?: DEFAULT_THUMBNAIL_SIZE
+                return Launch(
+                    files = emptyList(),
+                    snapshot = null,
+                    thumbnail = Thumbnail(args[thumbAt + 1], args[thumbAt + 2], size),
+                )
+            }
             val valued = args.withIndex().filter { (_, arg) -> arg in VALUED }
             valued.forEach { (at, arg) -> require(at + 1 < args.size) { "$arg needs a file after it" } }
             val taken = valued.flatMap { (at, _) -> listOf(at, at + 1) }.toSet()
@@ -50,6 +67,7 @@ data class Launch(
         }
 
         private const val OPTION = "--"
+        private const val THUMBNAIL = "--thumbnail"
         private const val SNAPSHOT = "--snapshot"
         private const val CARD = "--card"
         private const val DRAWING = "--drawing"
