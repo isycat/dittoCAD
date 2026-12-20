@@ -111,7 +111,7 @@ class WindowsFileOpeners(private val exe: File) : FileOpeners {
         val docIcon = resolveDocumentIcon()
         val thumbDll = resolveThumbnailerDll()
         val entries = desiredEntries(exe, docIcon, thumbDll)
-        return entries.all(::matchesRegistry) && chosenOtherwise().isEmpty()
+        return entries.all(::matchesRegistry) && matchesThumbIsolation(thumbDll) && chosenOtherwise().isEmpty()
     }
 
     override fun takeThem() {
@@ -119,10 +119,16 @@ class WindowsFileOpeners(private val exe: File) : FileOpeners {
         val thumbDll = installThumbnailerDll() ?: resolveThumbnailerDll()
         val root = WinReg.HKEY_CURRENT_USER
         val stale = desiredEntries(exe, docIcon, thumbDll).filterNot(::matchesRegistry)
-        if (stale.isNotEmpty()) {
+        val isolationStale = !matchesThumbIsolation(thumbDll)
+        if (stale.isNotEmpty() || isolationStale) {
             stale.forEach { (key, name, data) ->
                 if (!Advapi32Util.registryKeyExists(root, key)) Advapi32Util.registryCreateKey(root, key)
                 Advapi32Util.registrySetStringValue(root, key, name, data)
+            }
+            if (thumbDll != null && isolationStale) {
+                val clsidKey = "$CLASSES\\CLSID\\$THUMBNAIL_CLSID"
+                if (!Advapi32Util.registryKeyExists(root, clsidKey)) Advapi32Util.registryCreateKey(root, clsidKey)
+                Advapi32Util.registrySetIntValue(root, clsidKey, "DisableProcessIsolation", 1)
             }
             Shell32Notify.INSTANCE.SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, null, null)
         }
@@ -134,6 +140,15 @@ class WindowsFileOpeners(private val exe: File) : FileOpeners {
                     "pick dittoCAD and tick Always",
             )
         }
+    }
+
+    private fun matchesThumbIsolation(thumbDll: File?): Boolean {
+        if (thumbDll == null) return true
+        val root = WinReg.HKEY_CURRENT_USER
+        val clsidKey = "$CLASSES\\CLSID\\$THUMBNAIL_CLSID"
+        return Advapi32Util.registryKeyExists(root, clsidKey) &&
+            Advapi32Util.registryValueExists(root, clsidKey, "DisableProcessIsolation") &&
+            runCatching { Advapi32Util.registryGetIntValue(root, clsidKey, "DisableProcessIsolation") }.getOrNull() == 1
     }
 
     private fun matchesRegistry(entry: Triple<String, String, String>): Boolean {
