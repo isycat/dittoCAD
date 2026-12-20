@@ -215,10 +215,15 @@ private class Decomposing(
         val faces = body.facesCalledAny(over)
         val besides = faces.flatMap { face -> face.edges.map { it to face } }.groupBy({ it.first }, { it.second })
         val near = tolerance.copy(linear = linear, angular = angular)
+        val pointOf = { face: Face ->
+            face.edges.firstOrNull()?.startVertex?.position
+                ?: face.interiorPoints().firstOrNull()
+                ?: face.surface.point(Vec2(0.0, 0.0))
+        }
         val alike = { face: Face ->
             faces.filter { other ->
                 other !== face && face.surface !is Plane &&
-                    face.surface.coincidesWith(other.surface, near, other.edges.first().startVertex.position)
+                    face.surface.coincidesWith(other.surface, near, pointOf(other))
             }
         }
         return faces.fold(emptyList()) { groups, face ->
@@ -428,7 +433,10 @@ private class PieceOf(
             fail(FailureKind.INVALID_INPUT, "the floors of a cut into it lie at more than one height", faces = floors.map { it.name })
         }
         // The way out of the solid at the floor: into what a cut takes away, or away from the base at a boss's top.
-        val out = floors.firstOrNull()?.let { floor -> if (floor.normalAt(floor.interiorPoints().first()) dot way > 0) way else way * -1.0 }
+        val out = floors.firstOrNull()?.let { floor ->
+            val at = floor.interiorPoints().firstOrNull() ?: floor.surface.point(Vec2(0.0, 0.0))
+            if (floor.normalAt(at) dot way > 0) way else way * -1.0
+        }
         val outward = Across(out ?: way, probe.x, Vec3.ZERO, linear, angular)
         val floorAt = floors.firstOrNull()?.let { outward.height((it.surface as Plane).frame.origin) }
         val (reach, normal, at) = if (adds) bossReach(walls, outward, floorAt) else cutReach(walls, outward, floorAt)

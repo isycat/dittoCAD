@@ -81,6 +81,7 @@ object Tubes {
         val samples = face.edges.flatMap { edge ->
             (0..SAMPLES).map { edge.curve.point(edge.start + (edge.end - edge.start) * it / SAMPLES) }
         }
+        if (samples.isEmpty()) notABar("a face of it has no edges")
         return when (val surface = face.surface) {
             is Cylinder -> {
                 val frame = surface.frame

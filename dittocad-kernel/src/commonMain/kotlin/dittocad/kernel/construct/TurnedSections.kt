@@ -299,7 +299,10 @@ internal class HalfPlane(val origin: Vec3, val axis: Vec3, val across: Vec3, val
             SectionPiece(Traced.Line(under, Vec2(0.0, 1.0)), listOf(under, foot), (under + foot) * HALF, emptyList()),
             SectionPiece(alongTheAxis, listOf(tip, under), (tip + under) * HALF, emptyList()),
         )
-        return sections.loops(pieces + closing).single()
+        return sections.loops(pieces + closing).singleOrNull() ?: fail(
+            FailureKind.INVALID_INPUT,
+            "a piece turned about an axis standing out of it does not close into one loop",
+        )
     }
 
     /** [piece], a wall that runs on past its one end, carried along its line to [x] along the axis. */
@@ -352,7 +355,10 @@ internal class HalfPlane(val origin: Vec3, val axis: Vec3, val across: Vec3, val
             SectionPiece(Traced.Line(axisEnd, Vec2(0.0, 1.0)), listOf(axisEnd, out), (axisEnd + out) * HALF, emptyList()),
             SectionPiece(alongTheAxis, listOf(tip, axisEnd), (tip + axisEnd) * HALF, emptyList()),
         )
-        return sections.loops(carried + closing).single()
+        return sections.loops(carried + closing).singleOrNull() ?: fail(
+            FailureKind.INVALID_INPUT,
+            "a cut turned about an axis in it does not close into one loop",
+        )
     }
 
     /**
